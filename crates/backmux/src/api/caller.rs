@@ -8,7 +8,6 @@ use std::{
 pub struct CallerScope {
     pub operator: bool,
     pub(crate) local_account: bool,
-    pub(crate) explicit_session: bool,
     pub(crate) connection: Arc<std::sync::OnceLock<String>>,
     pub cwd: Option<PathBuf>,
     /// Canonical 12-hex record IDs successfully started by this broker through delegation.

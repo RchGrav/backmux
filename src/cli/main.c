@@ -308,12 +308,10 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_workspace_request(&user_store, cmd_argv[1], cmd_argv[2]);
     } else if (!strcmp(canon, "mcp") && cmd_argc == 2 && !strcmp(cmd_argv[0], "_peer")) {
         rc = backmux_mcp_peer(cmd_argv[1]);
-    } else if (!strcmp(canon, "acp") && cmd_argc >= 1 && !strcmp(cmd_argv[0], "test")) {
-        rc = bm_cli_operation("acp", cmd_argc, cmd_argv);
-    } else if (!strcmp(canon, "remote") || !strcmp(canon, "mcp") || !strcmp(canon, "acp") || !strcmp(canon, "connect") || !strcmp(canon, "interface")) {
-        /* Root's brokers are system-managed processes, so their sockets and queues are in the system store. */
-        const struct backmux_store *acp_store = inv.euid_root && !inv.have_sudo_user ? &system_store : &user_store;
-        rc = !strcmp(canon, "interface") ? backmux_cli_interface(BACKMUX_BUILD_VERSION, acp_store, cmd_argc, cmd_argv) : !strcmp(canon, "mcp") ? backmux_cli_mcp(BACKMUX_BUILD_VERSION, cmd_argc, cmd_argv) : !strcmp(canon, "acp") ? backmux_cmd_acp_action(&inv, acp_store, cmd_argc, cmd_argv, cli_start_broker) : !strcmp(canon, "connect") ? backmux_cmd_connect_action(&inv, &user_store, cmd_argc, cmd_argv) : backmux_cmd_remote_action(&inv, &user_store, cmd_argc, cmd_argv);
+    } else if (!strcmp(canon, "remote") || !strcmp(canon, "mcp") || !strcmp(canon, "connect")) {
+        rc = !strcmp(canon, "mcp") ? backmux_cli_mcp(BACKMUX_BUILD_VERSION, cmd_argc, cmd_argv)
+           : !strcmp(canon, "connect") ? backmux_cmd_connect_action(&inv, &user_store, cmd_argc, cmd_argv)
+           : backmux_cmd_remote_action(&inv, &user_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "layout") || !strcmp(canon, "manager")) {
         rc = !strcmp(canon, "layout") ? backmux_cmd_layout_action(&inv, &user_store, cmd_argc, cmd_argv)
                                        : backmux_cmd_manager_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv, oo.json);

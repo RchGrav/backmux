@@ -6,7 +6,6 @@ usage: backmux remote add <name> -- <command>...
        backmux remote unlink <name>
        backmux remote color <name> [<color>]
        backmux remote rename <name> <new-name>
-       backmux remote agent-install <name> <harness>
        backmux remote agent-auth <name> <harness> [-- <command>...]
 
 Configure remote machines
@@ -46,9 +45,6 @@ new machine with ssh and saves it under its host name.
                  the new name, and the old name still reaches it. A link
                  connects again under the new name; processes running
                  there keep running.
-  agent-install <name> <harness>
-                 Install or update the pinned
-                 ACP adapter for this user.
   agent-auth <name> <harness> [-- <command>...]
                  Sign in through the shim
                  with local OAuth callbacks.

@@ -1,8 +1,6 @@
 //! Adapter between the console's process snapshots and the ACP registry.
-use backmux::acp::{
-    harnesses::{compact_harness_label, harness_label},
-    identity::{program_name, AgentMatcher},
-    registry,
+use backmux::agent_registry::{
+    self, compact_harness_label, harness_label, program_name, AgentMatcher,
 };
 use libc::{c_char, c_int};
 use std::{
@@ -105,8 +103,8 @@ pub unsafe extern "C" fn bm_agent_match(
     } else {
         Path::new(OsStr::from_bytes(CStr::from_ptr(home).to_bytes()))
     };
-    let cache = stamp(registry::cache_path(home));
-    let local = std::env::var_os(registry::ENV_REGISTRY_FILE)
+    let cache = stamp(agent_registry::cache_path(home));
+    let local = std::env::var_os(agent_registry::ENV_REGISTRY_FILE)
         .filter(|s| !s.is_empty())
         .map(|s| stamp(s.into()));
     SNAPSHOT.with_borrow_mut(|slot| {
@@ -118,7 +116,7 @@ pub unsafe extern "C" fn bm_agent_match(
                 .as_ref()
                 .filter(|f| f.revision.is_some())
                 .map(|f| f.path.as_path());
-            let registry = registry::load_registry_cached_only_with(home, path);
+            let registry = agent_registry::load_manifest_cached_only_with(home, path);
             *slot = Some(Snapshot {
                 cache,
                 local,

@@ -119,29 +119,14 @@ def receipts(client):
 
 def agent_history(client):
     task = client.action("task.create", title="Inspect sessions", select=True)["data"]["task"]["id"]
-    fixture = Path(__file__).resolve().with_name("fake_acp_agent.py")
-    broker = cli("acp", "--serve", "--cwd", str(project), "--", sys.executable, str(fixture))
+    target = cli("detach", "--name", "task-agent", "--", "cat", cwd=str(project))
     try:
-        client.action("agent.attach", broker=broker)
-        job = client.action("agent.prompt", broker=broker, text="firsttaskmarker", expect="accepted")
-        result = client.follow(job["data"]["id"])
-        assert result["status"] == "ok" and result["task"]["id"] == task, result
-        client.action("agent.clear", broker=broker)
-        client.action("task.leave", task=task)
-        job = client.action("agent.prompt", broker=broker, text="aftertaskmarker", expect="accepted")
-        assert "task" not in client.follow(job["data"]["id"])
-        entry = local("task.activity", task=task)["events"][2]
-        assert entry["detail"]["session"] == f"backmux:{broker}:1", entry
-        assert "firsttaskmarker" not in str(entry)
-        assert local("history.search", task=task, query="firsttaskmarker")["matches"]
-        assert not local("history.search", task=task, query="aftertaskmarker")["matches"]
-        client.action("task.select", task=task)
-        sent = client.action("agent.delegate", agent=broker, message="delegated work")
+        sent = client.action("agent.delegate", agent=target, message="delegated work")
         event = local("task.activity", task=task)["events"][-1]
         assert event["detail"]["delivery"]["id"] == sent["data"]["delivery"]["id"], event
         assert "delegated work" not in str(event)
     finally:
-        cli("end", broker)
+        cli("end", target)
 
 
 def activity(client):

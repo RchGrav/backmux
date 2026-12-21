@@ -67,7 +67,10 @@ impl AgentProfile {
             return Err("Select a valid harness ID.".into());
         }
         if let Some(name) = &self.policy {
-            if !crate::acp::policy::validate_policy_name(name) {
+            if name.is_empty()
+                || name.len() > 64
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            {
                 return Err("Invalid launch policy name.".into());
             }
         }
@@ -231,17 +234,8 @@ pub fn generate_name(harness: &str, existing: &[AgentProfile]) -> String {
 
 /// Chooses a non-colliding session/record name (`base`, `base-2`, ...) for a
 /// profile launch when the user did not supply an explicit `-n <name>`.
-pub fn unique_profile_session_name(store: &Path, cwd: &Path, base: &str) -> String {
+pub fn unique_profile_session_name(store: &Path, _cwd: &Path, base: &str) -> String {
     let mut taken = std::collections::HashSet::new();
-    for s in crate::ui::session_mgr::list_folder_sessions(store, cwd) {
-        taken.insert(s.broker_id.to_ascii_lowercase());
-        if let Some(n) = s.record_name {
-            taken.insert(n.to_ascii_lowercase());
-        }
-        if let Some(n) = s.explicit_name {
-            taken.insert(n.to_ascii_lowercase());
-        }
-    }
     if let Ok(rd) = std::fs::read_dir(store.join("records")) {
         for entry in rd.flatten() {
             let path = entry.path();
@@ -284,6 +278,55 @@ pub fn unique_profile_session_name(store: &Path, cwd: &Path, base: &str) -> Stri
         }
     }
     base.to_string()
+}
+
+/// Resolves a deterministic launch name for `Ctrl-Space /` and named profiles:
+/// reclaims `<base>` when no live running record uses it, or allocates the
+/// lowest free `<base>-2..N` when `<base>` is currently running.
+pub fn resolve_deterministic_launch_name(store: &Path, base: &str) -> String {
+    let mut live_taken = std::collections::HashSet::new();
+    for dir in [store.to_path_buf(), store.join("runs"), store.join("records")] {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                continue;
+            };
+            let Some(name) = v["name"].as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let state = v["state"].as_str().unwrap_or("");
+            let ended = v["ended_at"].as_str().is_some_and(|s| !s.is_empty());
+            let is_live = if state.is_empty() {
+                !ended
+            } else {
+                state == "running" && !ended
+            };
+            if is_live {
+                live_taken.insert(name.to_ascii_lowercase());
+            }
+        }
+    }
+    let trimmed = base.trim();
+    let stem = if trimmed.is_empty() { "agent" } else { trimmed };
+    if !live_taken.contains(&stem.to_ascii_lowercase()) {
+        return stem.to_string();
+    }
+    for n in 2..10_000 {
+        let cand = format!("{stem}-{n}");
+        if !live_taken.contains(&cand.to_ascii_lowercase()) {
+            return cand;
+        }
+    }
+    stem.to_string()
 }
 
 #[cfg(test)]
@@ -359,5 +402,41 @@ mod tests {
 
         std::fs::write(store.join("logs/b2c3d4e5f6a1.acp.name"), "coder-2\n").unwrap();
         assert_eq!(unique_profile_session_name(store, &cwd, "coder"), "coder-3");
+    }
+
+    #[test]
+    fn resolve_deterministic_launch_name_reclaims_idle_and_numbers_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        assert_eq!(resolve_deterministic_launch_name(store, "omega"), "omega");
+
+        // Ended record is reclaimed immediately as `omega`.
+        std::fs::write(
+            store.join("a1b2c3d4e5f6.json"),
+            r#"{"id":"a1b2c3d4e5f6","name":"omega","state":"exited","ended_at":"2026-12-21T00:00:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_deterministic_launch_name(store, "omega"), "omega");
+
+        // Running `omega` yields deterministic `omega-2`.
+        std::fs::write(
+            store.join("b2c3d4e5f6a1.json"),
+            r#"{"id":"b2c3d4e5f6a1","name":"omega","state":"running"}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_deterministic_launch_name(store, "omega"), "omega-2");
+
+        // Running `omega-2` + ended `omega-3` -> reclaims `omega-3`.
+        std::fs::write(
+            store.join("c3d4e5f6a1b2.json"),
+            r#"{"id":"c3d4e5f6a1b2","name":"omega-2","state":"running"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            store.join("d4e5f6a1b2c3.json"),
+            r#"{"id":"d4e5f6a1b2c3","name":"omega-3","state":"exited"}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_deterministic_launch_name(store, "omega"), "omega-3");
     }
 }

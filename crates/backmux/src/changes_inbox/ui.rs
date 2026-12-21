@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::ui::diff::LineKind;
+use crate::diff::LineKind;
 
 use super::model::{
     is_similar_excluded, resolve_editor_command, scan_store_changes, similar_profile, AgentChanges,
@@ -111,7 +111,7 @@ pub struct ChangesInbox {
     pub(super) path_page: usize,
     pub(super) filter_editing: bool,
     pub(super) filter_query: String,
-    pub(super) exclusions: Vec<Vec<u32>>,
+    pub(super) exclusions: Vec<Vec<u64>>,
 }
 
 impl ChangesInbox {

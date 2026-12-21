@@ -18,14 +18,6 @@ pub const BMUX_CATALOG: &[(&str, &str)] = &[
         "Inspect an agent, its direct provider mappings and proxy support without starting it.",
     ),
     (
-        "agents.install",
-        "Install an agent by registry ID. Review the package before setting confirmed.",
-    ),
-    (
-        "agents.prepare",
-        "Cache dependencies for an installed adapter by registry ID.",
-    ),
-    (
         "providers.list",
         "List provider definitions.",
     ),
@@ -62,80 +54,12 @@ pub const BMUX_CATALOG: &[(&str, &str)] = &[
         "Read a route record by broker ID.",
     ),
     (
-        "connections.create",
-        "Start a broker with id, route and optional directory. Live routes require confirmed.",
-    ),
-    (
         "compatibility.list",
         "Read compatibility results, newest first. Accepts offset and limit.",
     ),
     (
-        "compatibility.test",
-        "Test an adapter with a route. Live tests require confirmed and route.budget in US dollars.",
-    ),
-    (
         "sessions.list",
-        "List running brokers.",
-    ),
-    (
-        "sessions.inspect",
-        "Inspect broker capabilities.",
-    ),
-    (
-        "sessions.attach",
-        "Join a broker and take control.",
-    ),
-    (
-        "sessions.load",
-        "Rejoin the current broker session by its session ID.",
-    ),
-    (
-        "sessions.release",
-        "Release this client attachment.",
-    ),
-    (
-        "sessions.history",
-        "List recorded sessions for a broker.",
-    ),
-    (
-        "sessions.discover",
-        "List the sessions reported by the harness.",
-    ),
-    (
-        "sessions.changes",
-        "List file changes for a broker or saved reference. Set diff for text hunks.",
-    ),
-    (
-        "sessions.options",
-        "Read the current session options.",
-    ),
-    (
-        "sessions.configure",
-        "Change a session option.",
-    ),
-    (
-        "sessions.steer",
-        "Send a steering message during a turn.",
-    ),
-    (
-        "sessions.clear",
-        "Start a new conversation on this broker.",
-    ),
-    (
-        "sessions.prompt",
-        "Submit text to broker. May spend provider credit.",
-    ),
-    (
-        "sessions.events",
-        "Read events by broker and optional cursor.",
-    ),
-    (
-        "sessions.cancel",
-        "Request cancellation of foreground work or one activity.",
-    ),
-    (
-        "sessions.close",
-        "Close the session on broker.",
+        "List live native agent peers.",
     ),
     (
         "usage.list",
@@ -283,13 +207,7 @@ fn definition_for(config: &Config, name: &str) -> Result<Value, Error> {
         description["group"] = json!("sessions");
         return Ok(description);
     }
-    let mut spec = service(name)?.clone();
-    if name == "connections.create" {
-        spec["resultLinks"] = json!([
-            {"action":"sessions.attach","lifetime":"process","arguments":{"broker":"data.broker"}},
-            {"action":"connections.inspect","lifetime":"process","arguments":{"broker":"data.broker"}}
-        ]);
-    }
+    let spec = service(name)?.clone();
     Ok(spec)
 }
 

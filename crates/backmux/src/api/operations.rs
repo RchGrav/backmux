@@ -166,7 +166,7 @@ impl Operation {
         }
         if let Some((child, mode)) = child {
             if mode == ChildIo::Login {
-                super::remote_agent::cancel_login(child);
+                super::native::cancel_login(child);
             } else {
                 terminate(&mut child.lock().unwrap(), mode.owns_group());
             }

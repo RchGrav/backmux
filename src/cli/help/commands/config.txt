@@ -64,42 +64,29 @@ with status 1 and describes the default.
     off; -k adds it even then). backmux help connect.
 
   agent-features on|off
-    Whether backmux interface shows its agent commands (on unless set
-    off). Off: the interface menu leaves out /agent, /diff, /clear, /mcp,
-    and /acp, the status line says no agents, and plain text in the input
-    gets a notice. The rest of Backmux is unchanged in this build.
+    Reserved toggle for agent menu features (on unless set off).
 
   default-agent <id>|profile:<name>
-    Choose the global agent for new Backmux interfaces. Use a registry
-    ID or a saved agent profile, for example profile:reviewer.
+    Choose the default agent for the Agents panel and launcher. Use a
+    registry ID or a saved agent profile, for example profile:reviewer.
     Registry IDs accept lowercase letters, digits and hyphens. Profile
     names also accept uppercase letters, underscores and periods.
     Both allow 1 to 64 characters. Use backmux config unset default-agent
     to clear the selection. Existing sessions keep running.
-    Press Ctrl-Space A to manage the global agent in the Agents panel.
-
-  default-policy <name>
-    Policy applied to interface agent launches when --policy is not
-    passed (defaults to "default" when unset). Use backmux config unset
-    default-policy to return to "default".
+    Press Ctrl-Space A to manage agents and profiles in the Agents panel.
 
   editor <cmd>
     Default terminal editor opened in a pane when pressing e (Edit) in
-    the ACP file changes window. Precedence: editor setting, VISUAL,
-    EDITOR, then the first executable on PATH among nvim, vim, vi, nano,
-    emacs, and termide. Use backmux config unset editor to clear it.
+    the file changes window. Precedence: editor setting, VISUAL, EDITOR,
+    then the first executable on PATH among nvim, vim, vi, nano, emacs,
+    and termide. Use backmux config unset editor to clear it.
 
-  start shell|interface
-    What bare backmux opens on a terminal: the shell (default when unset) or
-    backmux interface. Inside a Backmux pane or without a terminal, bare
-    backmux prints help either way.
+  start shell
+    What bare backmux opens on a terminal: the shell. Inside a Backmux
+    pane or without a terminal, bare backmux prints help.
 
   wizard done|skipped
-    Whether first-run setup was saved or declined. While wizard and
-    default-agent are unset (unless agent-features is off), bare backmux
-    hides chat, shows a Ctrl-Space / hint on the bottom bar, and
-    backmux interface runs first-run setup. Unset both to run first-run setup
-    again; /wizard runs the full setup questions at any time.
+    Whether first-run setup was saved or declined.
 
   export-crt on|off
     Whether HTML and MP4 exports use the CRT (cathode-ray tube) view.

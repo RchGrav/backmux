@@ -15,7 +15,7 @@ BM="${BACKMUX_TEST_BIN:-$root/backmux-test}"
 BM="$(cd "$(dirname "$BM")" && pwd)/$(basename "$BM")"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/bm-wave2b.XXXXXXXX")"
 export HOME="$tmp" XDG_STATE_HOME="$tmp/.local/state" XDG_CONFIG_HOME="$tmp/.config"
-export BACKMUX_ACP_REGISTRY_FILE="$tmp/registry.json"
+export BACKMUX_AGENT_REGISTRY_FILE="$tmp/registry.json"
 unset BACKMUX_ID BACKMUX_NAME BACKMUX_TOKEN BACKMUX_RUN_ID BACKMUX_PARENT BACKMUX_STORE
 
 cleanup() {
@@ -35,7 +35,7 @@ bm() { env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_TOKEN -u BACKMUX_RUN_ID "$BM
 mkdir -p "$tmp/project"
 cd "$tmp/project"
 git init -q
-printf '{"version":"test","agents":[]}\n' > "$BACKMUX_ACP_REGISTRY_FILE"
+printf '{"version":"test","agents":[]}\n' > "$BACKMUX_AGENT_REGISTRY_FILE"
 bm config set wizard skipped >/dev/null
 bm config set chat-name tester >/dev/null
 

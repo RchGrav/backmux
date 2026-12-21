@@ -331,22 +331,7 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     memcpy(previous, p->view_name, sizeof(previous));
     p->view_name[0] = 0;
     char harness[AGENT_NAME_MAX] = "";
-    if (p->interface && p->broker[0]) {
-        struct backmux_run_record br;
-        char br_path[BACKMUX_PATH_MAX];
-        if (backmux_load_record_by_id(m->store->record_dir, p->broker, &br, br_path, sizeof(br_path)) == 0) {
-            if (!br.has_exit_code && !br.has_ended_at && backmux_record_is_acp_broker(&br)) {
-                char label[AGENT_NAME_MAX] = "";
-                if (backmux_agent_of_record(&br, label, sizeof(label)) && !backmux_agent_name(label, harness, sizeof(harness)))
-                    snprintf(harness, sizeof(harness), "%s", label);
-            }
-            if (r.auto_remove && br.has_name && br.name[0]) {
-                snprintf(p->view_name, sizeof(p->view_name), "%s", *name ? name : p->id);
-                snprintf(name, sizeof(name), "%s", br.name);
-            }
-            backmux_free_run_record(&br);
-        }
-    }
+    (void)harness;
     if (strcmp(prev_agent, p->agent) != 0) m->dirty = true;
     if (strcmp(p->broker_harness, harness)) {
         snprintf(p->broker_harness, sizeof(p->broker_harness), "%s", harness);

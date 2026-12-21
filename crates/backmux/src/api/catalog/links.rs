@@ -90,14 +90,6 @@ impl Config {
                 "process",
                 json!({"target":"data.process","id":"data.messages[].id"}),
             ),
-            "agent.start" => {
-                link("agent.attach", "process", json!({"broker":"data.broker"}));
-                link(
-                    "process.observe",
-                    "process",
-                    json!({"target":"data.broker"}),
-                );
-            }
             "record.launch" | "record.relaunch" => {
                 link("record.show", "record", json!({"target":"data.recipe"}));
                 link(
@@ -266,7 +258,6 @@ impl Config {
                 | "process.start"
                 | "process.restart"
                 | "process.observe"
-                | "agent.start"
                 | "pane.open"
         ) {
             for action in ["process.end", "process.stop", "process.kill"] {

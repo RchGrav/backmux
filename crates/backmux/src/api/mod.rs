@@ -5,8 +5,6 @@
 //! identify stored records independently of the transport and the caller.
 
 mod actions;
-mod admin;
-pub(crate) mod agent_history;
 mod agents;
 mod application;
 mod caller;
@@ -36,7 +34,6 @@ mod record_failure;
 mod recording;
 mod records;
 mod references;
-mod remote_agent;
 mod removal;
 mod reply;
 mod retention;
@@ -58,14 +55,13 @@ pub use crate::bmux::journal::{HistoryCursor, HistoryPage, InferenceHistory};
 pub use application::Application;
 pub use caller::CallerScope;
 pub use catalog::{install_command_help, CommandHelp};
-pub use collaboration::a2a::linked_machines;
+pub use collaboration::chat_log::linked_machines;
 pub use collaboration::audience::{addressed_text, message_channel};
 pub use collaboration::delivery::{DeliveryStatus, MessageReceipt, MessageRoute};
 pub use collaboration::inbox::{InboxFailure, InboxMessage, InboxReceipt, InboxSink};
 pub use collaboration::received::{
     MessageContent, MessageHistory, MessageSink, MessageStatus, ReceivedMessage,
 };
-pub use collaboration::withdraw::WithdrawReceipt;
 pub use console::ConsoleProbe;
 pub(crate) use dispatch::CommandResult;
 pub use dispatch::{EventReader, PendingRead, Subscription};
@@ -79,7 +75,6 @@ pub use machines::{
 pub use operations::OperationHandle;
 pub use pane::{install_linked_holder, LinkedHolder, PaneAttachment, PanePlacement, PanePlan};
 pub use peer::{install_peer_resolver, PeerResolver};
-pub(crate) use process::current_boot_id;
 pub use process::{
     install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessRow,
     ProcessRows, ProcessScope, ProcessSource, ProcessState, ProcessSummary, ProcessTree,
@@ -96,14 +91,13 @@ pub use records::{
     install_layout_list, install_layout_reader, LayoutEntry, LayoutList, LayoutReader,
 };
 pub use references::{OccurrenceRef, ProcessRef, ProcessTarget, RunRef, SessionRef};
-pub use remote_agent::{install_transport_resolver, TransportResolver};
 pub use removal::{Removal, RemovalReceipt, RemovedRecord};
 pub use reply::Reply;
 pub use retention::{
     RecordSource, RecordSummary, RetentionChange, RetentionItem, RetentionReceipt, RetentionUpdate,
 };
 pub use services::BMUX_CATALOG;
-pub(crate) use services::{client_method, session_method};
+pub(crate) use services::client_method;
 pub use settings::{
     install_settings_service, SettingAction, SettingOutcome, SettingReceipt, SettingsService,
 };

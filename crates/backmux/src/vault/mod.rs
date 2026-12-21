@@ -7,6 +7,7 @@
 //! - Bytes 44..:   XChaCha20-Poly1305 ciphertext + 16-byte authentication tag
 
 pub mod crypto;
+pub mod dotenv;
 pub mod machine_id;
 pub mod mask;
 mod preview;
@@ -165,10 +166,6 @@ impl Vault {
     /// an exclusive advisory lock, reloading from disk first to avoid lost writes.
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), VaultError> {
         self.write_secret(name,value,None)
-    }
-
-    pub(crate) fn set_from_picker(&mut self,name:&str,value:&str,replace:bool)->Result<(),VaultError>{
-        self.write_secret(name,value,Some(replace))
     }
 
     pub(crate) fn write_secret(&mut self, name: &str, value: &str, expected: Option<bool>) -> Result<(), VaultError> {

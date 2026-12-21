@@ -1,18 +1,16 @@
 //! The host verifies sender identity before delivering to a local recipient.
 //! Linked transports and hosts without native bindings use the command adapter.
-pub mod a2a;
 pub mod audience;
+pub mod chat_log;
 pub mod delivery;
 pub mod inbox;
 pub mod received;
-pub mod withdraw;
 use super::{
     catalog::invalid,
-    launch::{BrokerLaunch, BrokerPlan},
     native::{Output, Runner},
     Config, Error, Reply,
 };
-use crate::acp::harnesses::find_harness;
+use crate::agent_registry::find_harness;
 use serde_json::{json, Value};
 
 fn fields(name: &str) -> (&'static str, &'static str) {
@@ -106,35 +104,33 @@ impl Runner<'_> {
         let message = x[text].as_str().unwrap();
         let Some(harness) = x["harness"].as_str() else {
             let delivery = self.send_message(target, message)?;
+            if !self.config.store_dir.as_os_str().is_empty() && name == "message.send" {
+                let _ = chat_log::append_chat_log(&self.config.store_dir, "web", true, target, message);
+            }
             return Ok(Reply::ok(json!({"delivery":delivery})));
         };
 
         let caller = &self.config.caller;
-        let plan = BrokerPlan {
-            name: Some(target.to_owned()),
-            harness: Some(find_harness(harness).map_or(harness, |spec| spec.name).to_owned()),
-            host: x["host"].as_str().map(str::to_owned),
-            cwd: x["cwd"].as_str().map(str::to_owned),
-            ..Default::default()
-        };
-        let receipt = self.broker(BrokerLaunch::delegate(plan))?;
-        let id = receipt.broker.id().to_owned();
+        let bin = find_harness(harness).map_or(harness, |spec| spec.bin);
+        let mut plan = super::launch::LaunchPlan::new(
+            super::launch::LaunchMode::Pty,
+            vec![bin.to_owned()],
+        );
+        plan.name = Some(target.to_owned());
+        plan.cwd = x["cwd"].as_str().map(str::to_owned);
+        plan.host = x["host"].as_str().map(str::to_owned);
+        let receipt = self.launch(plan, None)?;
+        let id = receipt.run_id.id().to_owned();
         caller.record_delegated_id(&id);
         if let Some(op) = self.operation {
-            op.update(json!({"phase":"started","broker":id,"execution":receipt.execution}));
+            op.update(json!({"phase":"started","process":id,"execution":receipt.execution}));
         }
-
-        // A failed pane request leaves the broker available for delivery.
-        let pane = match self.delegated_pane(&receipt) {
-            Ok(Some(placement)) => placement,
-            Ok(None) => match self.delivery_command(&["open".into(), id.clone()], None, "open") {
-                Ok(_) => json!({"opened":true}),
-                Err(reply) => json!({"opened":false,"error":reply.body["error"]}),
-            },
+        let pane = match self.delivery_command(&["open".into(), id.clone()], None, "open") {
+            Ok(_) => json!({"opened":true}),
             Err(reply) => json!({"opened":false,"error":reply.body["error"]}),
         };
         if let Some(op) = self.operation {
-            op.update(json!({"phase":"pane","broker":id,"pane":pane}));
+            op.update(json!({"phase":"pane","process":id,"pane":pane}));
         }
         let mut data = json!(receipt);
         data["pane"] = pane;
@@ -248,9 +244,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn delegation_marks_launch_as_delegated() {
-        let launch = BrokerLaunch::delegate(BrokerPlan::default());
-        assert_eq!(launch.policy, None);
-        assert!(launch.delegated && !launch.operator && !launch.administrative);
+    fn parse_queued_position_extracts_number() {
+        assert_eq!(parse_queued_position("queued (position 3)"), Some(3));
+        assert_eq!(parse_queued_position("no queue"), None);
     }
 }

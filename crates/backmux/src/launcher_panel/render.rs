@@ -48,11 +48,11 @@ impl LauncherPanel {
             text: clip_cols(&hdr, cols),
         });
 
-        // Row 1: compact legend / separator.
+        // Row 1: compact legend / separator (fits cleanly inside 68-col window).
         spans.push(LauncherSpan {
             row: 1,
             role: ROLE_DIM,
-            text: clip_cols(" Native CLI + auto-MCP (Enter launch · i interface · Esc close)", cols),
+            text: clip_cols(" Shell-hosted CLI + auto-MCP (Enter launch · Tab host · Esc close)", cols),
         });
 
         // Reserve bottom row for status/message if present.
@@ -71,8 +71,10 @@ impl LauncherPanel {
             };
             let selected = idx == self.selected;
             let marker = if selected { "▸ " } else { "  " };
-            let status = if entry.is_interface_fallback() {
-                "[i] ACP fallback"
+            let status = if entry.is_profile() && entry.is_installed() {
+                "profile · MCP"
+            } else if entry.is_profile() {
+                "profile · missing CLI"
             } else if entry.is_installed() {
                 "installed · MCP"
             } else {
@@ -81,7 +83,7 @@ impl LauncherPanel {
             let line = format!("{marker}{:<24} {}", entry.display_name, status);
             let role = if selected {
                 ROLE_SEL
-            } else if entry.is_interface_fallback() {
+            } else if entry.is_profile() {
                 ROLE_KEY
             } else if entry.is_installed() {
                 ROLE_OK

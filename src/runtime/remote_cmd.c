@@ -31,7 +31,6 @@ static const char usage[] =
     "       backmux remote unlink <name>\n"
     "       backmux remote color <name> [<color>]\n"
     "       backmux remote rename <name> <new-name>\n"
-    "       backmux remote agent-install <name> <harness>\n"
     "       backmux remote agent-auth <name> <harness> [-- <command>...]\n";
 
 #define LINK_WAIT_MS 15000
@@ -402,8 +401,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     struct registry_call call = {.out = stdout, .err = stderr, .wake_fd = -1};
     if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list"))) return list(&call, store, home);
     if (argc == 2 && !strcmp(argv[0], "link")) return registry(&call, store, home, BM_MACHINE_LINK, argv[1], 0, NULL);
-    if (argc == 2 && !strcmp(argv[0], "check")) return registry(&call, store, home, BM_MACHINE_CHECK, argv[1], 0, NULL);
-    if (argc == 3 && !strcmp(argv[0], "agent-install")) return remote_agent_install(home, argv[1], argv[2]);
+    if (argc == 2 && !strcmp(argv[0], "check")) { return registry(&call, store, home, BM_MACHINE_CHECK, argv[1], 0, NULL); }
     if (argc >= 3 && !strcmp(argv[0], "agent-auth")) {
         int extra_at = (argc >= 4 && !strcmp(argv[3], "--")) ? 4 : 3;
         return remote_agent_auth(store, home, argv[1], argv[2], argc - extra_at, argv + extra_at);

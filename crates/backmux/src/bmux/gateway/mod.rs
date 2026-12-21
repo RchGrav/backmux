@@ -111,7 +111,6 @@ struct Session {
 pub struct Gateway {
     pub token: String,
     pub stats: Arc<Mutex<Stats>>,
-    gate: Arc<fixture::Gate>,
     runtime: Option<tokio::runtime::Runtime>,
     socket: PathBuf,
 }
@@ -206,7 +205,7 @@ impl Gateway {
             .fallback(handle)
             .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
             .with_state(session);
-        let listener = crate::acp::sock::bind_service_socket(socket)
+        let listener = crate::util::sys::bind_service_socket(socket)
             .map_err(|e| format!("Cannot open the model gateway socket. {e}"))?;
         let listener = listener.set_nonblocking(true)
             .and_then(|()| tokio::net::UnixListener::from_std(listener))
@@ -219,7 +218,6 @@ impl Gateway {
         });
         drop(scope);
         Ok(Self {
-            gate,
             stats,
             token,
             runtime: Some(runtime),
@@ -387,11 +385,6 @@ async fn handle(
         protocol::reply(source, &reply, &names)
     })
     .into_response()
-}
-
-pub(crate) fn broker_route(broker: &str) -> Option<Route> {
-    let store = providers::store().ok()?;
-    Some(super::saved::Connection::get(&store, broker).ok()?.route)
 }
 
 #[cfg(test)]

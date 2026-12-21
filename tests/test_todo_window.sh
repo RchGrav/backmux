@@ -12,7 +12,7 @@ bm="$(cd "$(dirname "$bm")" && pwd)/$(basename "$bm")"
 shot_dir="${BACKMUX_TODO_SHOT_DIR:-}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/bm-todo-ui.XXXXXXXX")"
 export HOME="$tmp" XDG_STATE_HOME="$tmp/.local/state" XDG_CONFIG_HOME="$tmp/.config"
-export BACKMUX_ACP_REGISTRY_FILE="$tmp/registry.json"
+export BACKMUX_AGENT_REGISTRY_FILE="$tmp/registry.json"
 unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT BACKMUX_STORE
 cleanup() {
     local id
@@ -28,7 +28,7 @@ trap cleanup EXIT
 mkdir -p "$tmp/project"
 cd "$tmp/project"
 git init -q
-printf '{"version":"test","agents":[]}\n' > "$BACKMUX_ACP_REGISTRY_FILE"
+printf '{"version":"test","agents":[]}\n' > "$BACKMUX_AGENT_REGISTRY_FILE"
 "$bm" config set wizard skipped >/dev/null
 "$bm" config set chat-name tester >/dev/null
 

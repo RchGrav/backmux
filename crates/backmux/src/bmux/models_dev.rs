@@ -5,7 +5,8 @@ use super::{
     providers::{self, Endpoint, Result},
     saved, Model, Provider,
 };
-use crate::acp::{probe_io::CancelPipe, registry::wait_child_cancellable};
+use crate::util::cancel::CancelPipe;
+use crate::util::pid_wait::wait_child_cancellable;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -119,7 +120,7 @@ fn entry(id: &str, p: &Value) -> Option<Entry> {
         _ if id == "google" && env.iter().any(|v| v == "GEMINI_API_KEY") => "GEMINI_API_KEY",
         _ => return None,
     };
-    if !variable(key) || crate::acp::provider_keys::catalog_name(id, key).is_none() {
+    if !variable(key) || crate::util::provider_keys::catalog_name(id, key).is_none() {
         return None;
     }
     // Native SDK entries can omit the API URL. Only use a documented
@@ -127,10 +128,10 @@ fn entry(id: &str, p: &Value) -> Option<Entry> {
     let base = if p["npm"] == "@ai-sdk/openai-compatible" {
         p["api"].as_str()?.trim_end_matches('/')
     } else {
-        let k = crate::acp::provider_keys::KEYS
+        let k = crate::util::provider_keys::KEYS
             .iter()
             .find(|k| k.provider == id && k.variable == key)?;
-        let ("openai", url) = crate::acp::provider_setup::endpoint(*k)? else {
+        let ("openai", url) = crate::util::provider_keys::endpoint(*k)? else {
             return None;
         };
         url.trim_end_matches('/')
@@ -293,7 +294,7 @@ impl Catalog {
                 id: id.clone(),
                 name: e.name.clone(),
                 base: e.base.clone(),
-                credential: Some(crate::acp::provider_keys::catalog_name(id, &e.variable)?),
+                credential: Some(crate::util::provider_keys::catalog_name(id, &e.variable)?),
                 catalog_variable: Some(e.variable.clone()),
                 responses: false,
                 messages: false,

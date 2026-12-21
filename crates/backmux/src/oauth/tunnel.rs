@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::acp::probe::CancelPipe;
+use crate::util::cancel::CancelPipe;
 use crate::oauth::OAuthError;
 
 /// Maximum read/write chunk size per tunnel frame (64 KiB).

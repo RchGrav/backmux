@@ -671,6 +671,78 @@
       "resolved": false,
       "updated_ms": 1797849653636,
       "workpad": false
+    },
+    {
+      "body": "Amended docs/pinotcord-spec.md Section 4.2 & 5.2 with Hybrid-Composer Mode (footer_rows = N): partitions primary screen at H = rows - N into upper PRIMARY_HISTORY transcript [0..H-1] and pinned bottom N composer/HUD [H..rows-1] (0 B composer XOR churn on scroll, exact evicted[0..min(K,H)] backward Unshift, 3-way automatic N detection covering DECSTBM + CUU/ED0/LF + 64-bit row-hash CUP shifts without process-name hardcoding, mouse-reporting coexistence, scroll_up footer slide-out, and hosting-shell inherited_rows boundary).",
+      "id": 395,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797850486336,
+      "workpad": false
+    },
+    {
+      "body": "Amended docs/pinotcord-spec.md Section 3 & 3.2: replaced rigid 96..=191 never-evict + 192..=255 split with contiguous 96.. allocation, aged-frequency (freq >>= 1) + seniority eviction, downward shift into prime 7-bit 96..=127 on Full Keyframes (triggered aggressively when next_id >= 128), trailing upper byte-plane reclamation when max_id <= 255, and epoch-scoped glyph tables tagged on PRIMARY_HISTORY slices.",
+      "id": 396,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797851502173,
+      "workpad": false
+    },
+    {
+      "body": "Amended docs/pinotcord-spec.md Sections 4.1-4.4: prohibited per-escape EL/ED damage hooks (old SPEC.md A->B->A rule); specified drain-before-diff fake-destruction suppression for beats, sub-beats, and live PNSTRM01 ticks; locked 100%-dense 8-bit forward-jump/literal/repeat planar bytecode (0x00..=0x7E 1B skip 1..=127, 0x7F+varint skip >=128 so 200 fake damages = 2B [0x7F,0x48], 0x80..=0xDF lit 1..=96, 0xE0..=0xFE/0xFF rep, implicit trailing skip); reused exact same decoder in Sub-Beat table.",
+      "id": 397,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797851803070,
+      "workpad": false
+    },
+    {
+      "body": "Slice 1 (3ef396e2): Deleted redundant A2A layer (a2a.rs, a2a.* actions/schemas, a2a.jsonl) and wired Web Chat & Agents directly to chat_log.rs (chat.peers, chat.history, process.list, message.send, <store>/chat/*.log). Verified tests/test_mcp_http_chat.py PASS; git grep -n -i a2a crates/ empty.",
+      "id": 398,
+      "issue": 59,
+      "resolved": false,
+      "updated_ms": 1797852447473,
+      "workpad": false
+    },
+    {
+      "body": "Slice 2 (dfa510a1) + Slice 3 cleanup (6fdb2d17): Deleted ACP stack, crates/backmux/src/ui/, ffi_{acp,acp_msg,policy,ui}, C ACP/interface/policy files, backmux interface, ratatui & crossterm deps (cargo tree empty for both), and ACP Todo runner branch. Replaced with compact agent_registry importer (strips -acp wrappers and distribution.npx/uvx.package bins, deterministic backmux-registry://native/<id>@<ver> IDs). Overall diff dev..HEAD: 459 files changed, +4470 / -90251 (-85,781 net lines); backmux binary 30,360,184 B -> 27,478,664 B (-2,881,520 B / -9.5%), backmux-dynamic 27,478,672 B, backmux-shim 1,128,224 B. Updated test_help.sh, test_screen.sh:145 (agent-registry.json), test_wave3a_polish.sh (removed deleted BM-14 .acp.queue block). Verified make lint, clippy -D warnings, cargo test (318+72 PASS), macOS CI PASS.",
+      "id": 399,
+      "issue": 61,
+      "resolved": false,
+      "updated_ms": 1797852447485,
+      "workpad": false
+    },
+    {
+      "body": "Slice 3 (6fdb2d17): Added Monty recipes scripts/recipes/agent_{discover,plan,custom}.py + .backmux/scripts/ override support (moved agent.profiles & credentials.list into Runner::typed so Monty invokes them directly); multi-angle Ctrl-Space A matrix (By Harness / By Model, strictly filtered to activated OAuth accounts & Vault keys with credential type labels, [Custom] hook); deterministic named Ctrl-Space / shell-hosted launcher (reclaims idle/ended <name>, allocates <name>-2..N when running, BACKMUX_REGISTRY_ID, zero ACP fallback); launch-provenance masked .env Vault uncovering (bmv1:<vault_name>:...last5, Linux /proc + macOS proc_pidinfo ancestry, exact shell-host wrapper check in child_env.c, O_NOFOLLOW + S_ISREG, unsets BACKMUX_DOTENV_PATH, masks output as [secret:<name>]). Verified test_wave6a_agents_vault.py PASS, test_native_launcher.sh PASS, todo_native_runner.py PASS, and inspected 80x24 & 120x40 PNG screenshots (zero clipping of data, zero secret leaks).",
+      "id": 400,
+      "issue": 62,
+      "resolved": false,
+      "updated_ms": 1797852447514,
+      "workpad": false
+    },
+    {
+      "body": "Rebased onto origin/dev 5710c0fe (branch head 15b6737a). All Wave 6A checks green on Mac Studio (test_mcp_http_chat.py, test_project_history.sh, make lint, clippy -D warnings, test_macos_ci.sh). Kept in Human Review pending WSL2 re-verification.",
+      "id": 404,
+      "issue": 59,
+      "resolved": false,
+      "updated_ms": 1797855378825,
+      "workpad": false
+    },
+    {
+      "body": "Rebased onto origin/dev 5710c0fe (branch head 15b6737a). Restored ACP-free native terminal peer inference (api/agents/peers.rs), agent.auth login_result + cancel_login SIGTERM forwarding, history builtin_manifest merge, and native managed-agent recognition (msg_sender.c). Migrated active test suites off ACP/interface and removed 31 obsolete ACP/interface/policy/todo-ACP test files (protected files untouched). All Mac Studio checks pass.",
+      "id": 405,
+      "issue": 61,
+      "resolved": false,
+      "updated_ms": 1797855378837,
+      "workpad": false
+    },
+    {
+      "body": "Rebased onto origin/dev 5710c0fe (branch head 15b6737a). Landed all 6 review hardening fixes: Linux clippy Path cfg, Host::vault_previews gating (credentials.list & agent.profiles), LauncherPanel profile cwd/model + auto BACKMUX_DOTENV_PATH + 68-col legend (PNG verified at 80x24 & 120x40), AgentsPanel + child_env.c provenance + default-agent fix, canonical PATH check in verify_registry_command, secret zeroization + stale actions.json cleanup, plus non-TTY pipe bm_pipe_lines_peek for wait --match partial lines and BSD grep -rl socket fix. Ready for WSL2 re-verification.",
+      "id": 406,
+      "issue": 62,
+      "resolved": false,
+      "updated_ms": 1797855378866,
+      "workpad": false
     }
   ],
   "events": [
@@ -4974,6 +5046,171 @@
       "seq": 391,
       "state": "Todo",
       "time_ms": 1797849653824
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 59,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 392,
+      "state": "In Progress",
+      "time_ms": 1797849853886
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 61,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 393,
+      "state": "In Progress",
+      "time_ms": 1797849853897
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 62,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 394,
+      "state": "In Progress",
+      "time_ms": 1797849853919
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "Amended docs/pinotcord-spec.md Section 4.2 & 5.2 with Hybrid-Composer Mode (footer_rows = N): partitions primary screen at H = rows - N into upper PRIMARY_HISTORY transcript [0..H-1] and pinned bottom N composer/HUD [H..rows-1] (0 B composer XOR churn on scroll, exact evicted[0..min(K,H)] backward Unshift, 3-way automatic N detection covering DECSTBM + CUU/ED0/LF + 64-bit row-hash CUP shifts without process-name hardcoding, mouse-reporting coexistence, scroll_up footer slide-out, and hosting-shell inherited_rows boundary).",
+      "related": null,
+      "revision": 0,
+      "seq": 395,
+      "state": "Backlog",
+      "time_ms": 1797850486336
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "Amended docs/pinotcord-spec.md Section 3 & 3.2: replaced rigid 96..=191 never-evict + 192..=255 split with contiguous 96.. allocation, aged-frequency (freq >>= 1) + seniority eviction, downward shift into prime 7-bit 96..=127 on Full Keyframes (triggered aggressively when next_id >= 128), trailing upper byte-plane reclamation when max_id <= 255, and epoch-scoped glyph tables tagged on PRIMARY_HISTORY slices.",
+      "related": null,
+      "revision": 0,
+      "seq": 396,
+      "state": "Backlog",
+      "time_ms": 1797851502173
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "Amended docs/pinotcord-spec.md Sections 4.1-4.4: prohibited per-escape EL/ED damage hooks (old SPEC.md A->B->A rule); specified drain-before-diff fake-destruction suppression for beats, sub-beats, and live PNSTRM01 ticks; locked 100%-dense 8-bit forward-jump/literal/repeat planar bytecode (0x00..=0x7E 1B skip 1..=127, 0x7F+varint skip >=128 so 200 fake damages = 2B [0x7F,0x48], 0x80..=0xDF lit 1..=96, 0xE0..=0xFE/0xFF rep, implicit trailing skip); reused exact same decoder in Sub-Beat table.",
+      "related": null,
+      "revision": 0,
+      "seq": 397,
+      "state": "Backlog",
+      "time_ms": 1797851803070
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 59,
+      "note": "Slice 1 (3ef396e2): Deleted redundant A2A layer (a2a.rs, a2a.* actions/schemas, a2a.jsonl) and wired Web Chat & Agents directly to chat_log.rs (chat.peers, chat.history, process.list, message.send, <store>/chat/*.log). Verified tests/test_mcp_http_chat.py PASS; git grep -n -i a2a crates/ empty.",
+      "related": null,
+      "revision": 0,
+      "seq": 398,
+      "state": "In Progress",
+      "time_ms": 1797852447473
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 61,
+      "note": "Slice 2 (dfa510a1) + Slice 3 cleanup (6fdb2d17): Deleted ACP stack, crates/backmux/src/ui/, ffi_{acp,acp_msg,policy,ui}, C ACP/interface/policy files, backmux interface, ratatui & crossterm deps (cargo tree empty for both), and ACP Todo runner branch. Replaced with compact agent_registry importer (strips -acp wrappers and distribution.npx/uvx.package bins, deterministic backmux-registry://native/<id>@<ver> IDs). Overall diff dev..HEAD: 459 files changed, +4470 / -90251 (-85,781 net lines); backmux binary 30,360,184 B -> 27,478,664 B (-2,881,520 B / -9.5%), backmux-dynamic 27,478,672 B, backmux-shim 1,128,224 B. Updated test_help.sh, test_screen.sh:145 (agent-registry.json), test_wave3a_polish.sh (removed deleted BM-14 .acp.queue block). Verified make lint, clippy -D warnings, cargo test (318+72 PASS), macOS CI PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 399,
+      "state": "In Progress",
+      "time_ms": 1797852447485
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 62,
+      "note": "Slice 3 (6fdb2d17): Added Monty recipes scripts/recipes/agent_{discover,plan,custom}.py + .backmux/scripts/ override support (moved agent.profiles & credentials.list into Runner::typed so Monty invokes them directly); multi-angle Ctrl-Space A matrix (By Harness / By Model, strictly filtered to activated OAuth accounts & Vault keys with credential type labels, [Custom] hook); deterministic named Ctrl-Space / shell-hosted launcher (reclaims idle/ended <name>, allocates <name>-2..N when running, BACKMUX_REGISTRY_ID, zero ACP fallback); launch-provenance masked .env Vault uncovering (bmv1:<vault_name>:...last5, Linux /proc + macOS proc_pidinfo ancestry, exact shell-host wrapper check in child_env.c, O_NOFOLLOW + S_ISREG, unsets BACKMUX_DOTENV_PATH, masks output as [secret:<name>]). Verified test_wave6a_agents_vault.py PASS, test_native_launcher.sh PASS, todo_native_runner.py PASS, and inspected 80x24 & 120x40 PNG screenshots (zero clipping of data, zero secret leaks).",
+      "related": null,
+      "revision": 0,
+      "seq": 400,
+      "state": "In Progress",
+      "time_ms": 1797852447514
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 59,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 401,
+      "state": "Human Review",
+      "time_ms": 1797852447541
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 61,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 402,
+      "state": "Human Review",
+      "time_ms": 1797852447558
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 62,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 403,
+      "state": "Human Review",
+      "time_ms": 1797852447591
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 59,
+      "note": "Rebased onto origin/dev 5710c0fe (branch head 15b6737a). All Wave 6A checks green on Mac Studio (test_mcp_http_chat.py, test_project_history.sh, make lint, clippy -D warnings, test_macos_ci.sh). Kept in Human Review pending WSL2 re-verification.",
+      "related": null,
+      "revision": 0,
+      "seq": 404,
+      "state": "Human Review",
+      "time_ms": 1797855378825
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 61,
+      "note": "Rebased onto origin/dev 5710c0fe (branch head 15b6737a). Restored ACP-free native terminal peer inference (api/agents/peers.rs), agent.auth login_result + cancel_login SIGTERM forwarding, history builtin_manifest merge, and native managed-agent recognition (msg_sender.c). Migrated active test suites off ACP/interface and removed 31 obsolete ACP/interface/policy/todo-ACP test files (protected files untouched). All Mac Studio checks pass.",
+      "related": null,
+      "revision": 0,
+      "seq": 405,
+      "state": "Human Review",
+      "time_ms": 1797855378837
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 62,
+      "note": "Rebased onto origin/dev 5710c0fe (branch head 15b6737a). Landed all 6 review hardening fixes: Linux clippy Path cfg, Host::vault_previews gating (credentials.list & agent.profiles), LauncherPanel profile cwd/model + auto BACKMUX_DOTENV_PATH + 68-col legend (PNG verified at 80x24 & 120x40), AgentsPanel + child_env.c provenance + default-agent fix, canonical PATH check in verify_registry_command, secret zeroization + stale actions.json cleanup, plus non-TTY pipe bm_pipe_lines_peek for wait --match partial lines and BSD grep -rl socket fix. Ready for WSL2 re-verification.",
+      "related": null,
+      "revision": 0,
+      "seq": 406,
+      "state": "Human Review",
+      "time_ms": 1797855378866
     }
   ],
   "format": "backmux.tickets.v1",
@@ -5994,10 +6231,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Remove redundant A2A layer (a2a.rs / a2a.*) and wire Web Chat & Agents directly to native backmux msg",
-      "updated_ms": 1797834601571
+      "updated_ms": 1797855378825
     },
     {
       "assignee": null,
@@ -6035,10 +6272,10 @@
       ],
       "priority": "critical",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Delete entire ACP stack & backmux interface (~70k lines + ratatui/crossterm) and replace with compact Native Agent Registry Importer",
-      "updated_ms": 1797849653712
+      "updated_ms": 1797855378837
     },
     {
       "assignee": null,
@@ -6059,10 +6296,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Monty-scripted multi-angle Agents Menu, deterministic named Prefix-/ system-shell launcher, and launch-provenance .env Vault uncovering",
-      "updated_ms": 1797849653749
+      "updated_ms": 1797855378866
     },
     {
       "assignee": null,
@@ -6084,7 +6321,7 @@
       "state": "Backlog",
       "ticket": true,
       "title": "Build pinotcord (16fps planar-XOR 2-tier radix-16 infinite-seek recorder, corridor-Bezier mouse, Unix socket & zero-Tokio WebGL cord) per docs/pinotcord-spec.md",
-      "updated_ms": 1797849653787
+      "updated_ms": 1797851803070
     },
     {
       "assignee": null,

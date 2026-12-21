@@ -142,7 +142,7 @@ test_chat_agents_only_and_assist() {
   fake_harness childbot || return 1
   mkdir -p "$HOME/.cache/backmux" || return 1
   printf '%s\n' '{"agents":[{"id":"registrybot","distribution":{"npx":{"package":"@demo/childbot@1.0.0"}}}]}' \
-    >"$HOME/.cache/backmux/acp-registry.json" || return 1
+    >"$HOME/.cache/backmux/agent-registry.json" || return 1
   actor_chown "$HOME/.cache/backmux"
   "$BACKMUX_TEST_BIN" detach --name childapp -- sh -c '"$1"; :' sh "$TEST_ROOT/bin/childbot" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait childapp --match childbot-UP --timeout 5000 >/dev/null || return 1
@@ -576,7 +576,7 @@ test_registry_watermark() {
   printf '{"agents":[{"id":"test-logo","icon":"file://%s"}]}\n' "$icon" >"$registry"
   printf '%s\n' '#!/bin/sh' 'stty raw -echo' 'printf "\033[2J\033[HREADY\n"' 'exec cat' >"$TEST_ROOT/test-logo"
   chmod +x "$TEST_ROOT/test-logo"
-  "$b" -dt --name term --size 80 26 -e "BACKMUX_ACP_REGISTRY_FILE=$registry" -- \
+  "$b" -dt --name term --size 80 26 -e "BACKMUX_AGENT_REGISTRY_FILE=$registry" -- \
     "$BACKMUX_TEST_REAL_BIN" shell --name source "$TEST_ROOT/test-logo" || return 1
   "$b" wait term --match READY --timeout 5000 || return 1
   "$b" wait term --match '⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿' --timeout 5000 || { "$b" screenshot term --text >&2; return 1; }

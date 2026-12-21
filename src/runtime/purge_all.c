@@ -157,14 +157,8 @@ int backmux_cmd_purge_all_action(const struct backmux_invocation *inv,
         }
         bool gone = false;
         int prc = backmux_prune_one_run_ex(store, w.ids[i], w.boot_id, true, true, "purge", &gone);
-        if (gone) removed++;
-        else if (prc == 0 && !w.saved[i]) {
-            struct backmux_run_record rec;
-            char rpath[BACKMUX_PATH_MAX];
-            if (backmux_load_record_by_id(store->record_dir, w.ids[i], &rec, rpath, sizeof(rpath)) == 0) {
-                if (backmux_acp_msg_has_pending(store, &rec)) w.kept_queued++;
-                backmux_free_run_record(&rec);
-            }
+        if (gone) {
+            removed++;
         }
         if (prc > rc) rc = prc;
     }

@@ -119,57 +119,50 @@ task.activity(task=selection["id"], handoff=selection["event"], wait_ms=5000)
             cli("end", target)
 
 
-def agent(host):
-    fixture = Path(__file__).with_name("fake_acp_agent.py").resolve()
-    broker = host.action("agent.start", cwd=str(project),
-                         command=[sys.executable, str(fixture)])["data"]["broker"]
-    def call(action, **args):
-        path = project / "answer"
-        path.unlink(missing_ok=True)
-        payload = dict(jsonrpc="2.0", id=1, method="tools/call",
-                       params=dict(name="backmux_call", arguments=dict(
-                           target="backmux", action=action, arguments=args)))
-        prompt = f"mcp-call {path} " + json.dumps(payload)
-        job = host.action("agent.prompt", broker=broker, text=prompt, expect="accepted")
-        result = host.follow(job["data"]["id"])
-        assert result["status"] == "ok", result
-        answer = json.loads(path.read_text())["result"]
-        body = json.loads(answer["content"][0]["text"])
-        assert body["status"] == "ok", body
-        return body["data"]
+def decline_recipient():
+    host = Client("--broker")
     try:
-        host.action("agent.attach", broker=broker)
-        assert not call("task.inbox")["events"]
-        receipt = host.action("agent.delegate", agent=broker, message="inspect build")
-        delivery_id = receipt["data"]["delivery"]["id"]
-        deadline = time.monotonic() + 5.0
-        while True:
-            msg_state = host.action("message.received", target=broker, id=delivery_id)["data"]["message"]["status"]
-            active = host.action("agent.status", broker=broker)["data"]["active_turns"]
-            if msg_state in ("acknowledged", "recorded") and active == 0:
-                break
-            assert time.monotonic() < deadline, (msg_state, active)
-            time.sleep(0.02)
-        host.action("agent.attach", broker=broker)
-        page = call("task.inbox")
+        pending = host.action("task.inbox", wait_ms=15000, background=True, expect="accepted")
+        print("waiting for decline", flush=True)
+        page = host.follow(pending["data"]["id"])["data"]
         row, = page["events"]
-        assert page["participant"]["process"] == broker, page
+        host.linked_action("task.inbox", {"data": page}, "task.select", "project")
+        update = host.action("task.respond", task=row["task"]["id"], handoff=row["seq"],
+                             revision=row["revision"], status="declined")["data"]
+        assert update["status"] == "declined"
+        Path("decline-receipt").write_text(json.dumps(dict(page=page, update=update)))
+    finally:
+        host.close()
+
+
+def agent(host):
+    target = cli("detach", "--name", "decliner", "--size", "80", "24", "--",
+                 sys.executable, str(Path(__file__).resolve()), binary, "decline")
+    try:
+        cli("wait", target, "--match", "waiting for decline", "--timeout", "8s")
+        receipt = host.action("agent.delegate", agent=target, message="inspect build")
+        page_watch = host.action("task.activity", task=receipt["task"]["id"],
+                                 handoff=receipt["task"]["event"], wait_ms=10000,
+                                 expect="accepted", background=True)
+        rc = cli("wait", target, "--exit", "--timeout", "8s")
+        assert rc == "0", cli("screenshot", target)
+        saved = json.loads(Path("decline-receipt").read_text())
+        page, update = saved["page"], saved["update"]
+        row, = page["events"]
+        assert page["participant"]["process"] == target, page
         assert row["seq"] == receipt["task"]["event"]
         assert row["detail"]["delivery"]["id"] == receipt["data"]["delivery"]["id"]
-        watch = host.action("task.activity", task=row["task"]["id"], handoff=row["seq"],
-                            wait_ms=10000, expect="accepted", background=True)
-        update = call("task.respond", task=row["task"]["id"], handoff=row["seq"],
-                      revision=row["revision"], status="declined")
-        assert update["status"] == "declined"
-        response, = host.follow(watch["data"]["id"])["data"]["events"]
+        response, = host.follow(page_watch["data"]["id"])["data"]["events"]
         assert response["seq"] == update["revision"] and response["action"] == "task.respond"
-        assert call("task.current")["task"] is None
     finally:
-        cli("end", broker)
+        if host.action("process.observe", target=target)["data"]["state"] == "running":
+            cli("end", target)
 
 
 if sys.argv[2:] == ["receive"]:
     recipient()
+elif sys.argv[2:] == ["decline"]:
+    decline_recipient()
 else:
     project = Path.home() / "handoff"
     project.mkdir()

@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 import sys
 
-from mcp_collaboration import collaboration, messages, stopped_history
-from mcp_credentials import attached_session, credentials
-from mcp_driver import Client, PREFERENCE, binary, cli
+from mcp_collaboration import collaboration
+from mcp_credentials import credentials
+from mcp_driver import Client, binary, cli
 from mcp_peer_reads import peer_reads
 from vault_agent import run as managed_tests
 from mcp_workspace import cancel_pending_move, open_panes, short_program
@@ -20,7 +20,6 @@ CAN_BROKER = not (FIFO_REQUESTED or SOCKETS_DENIED)
 def discovery():
     broker = Client("--broker")
     assert "step" in broker.tool("backmux_catalog", group="tui")
-    assert "policy.list" in broker.tool("backmux_catalog", group="access")
     assert "models" in broker.tool("backmux_catalog", group="cli")
     assert "provider" in broker.tool("backmux_catalog", group="cli")
     assert "api" in broker.tool("backmux_catalog", group="cli")
@@ -38,7 +37,6 @@ def discovery():
     modern.close()
     tools = client.request("tools/list")["result"]["tools"]
     assert len(tools) == 6 and any(tool["name"] == "screenshot" for tool in tools)
-    assert client.action("policy.list")["status"] == "ok"
     client.invalid(action="process.list", machine="local")
     client.invalid(args=["list"], action="process.list")
     client.invalid(action="step", arguments=dict(target="x", events=[]))
@@ -57,11 +55,6 @@ def discovery():
         spec = json.loads(client.tool("backmux_describe", target="backmux", action=name))
         assert spec["name"] == name
         assert spec["usage"].strip() == cli("help", "--full", name.removeprefix("cli.")), name
-    alias = json.loads(cli("api", "help", '{"method":"sessions.changes"}'))
-    assert alias["action"] == "agent.changes"
-    shared = json.loads(client.tool("backmux_describe", target="backmux", action=alias["action"]))
-    for field in ("inputSchema", "example", "returns", "resultLinks"):
-        assert alias[field] == shared[field], alias
     client.invalid(action="help")
 
 
@@ -366,108 +359,6 @@ def workspace():
             zones = expected
 
 
-def agents():
-    harness = Path(__file__).resolve().with_name("fake_acp_agent.py")
-    sessions = Path.home() / "unsupported.jsonl"
-    broker = cli("acp", "--serve", "--policy", "ask", "--name", "reviewer",
-                 "--system-prompt", "Review changes.", "--", "python3", str(harness),
-                 "--sessions", str(sessions))
-    assert action("agent.attach", broker=broker)["data"]["session"] == "fake-session-1"
-    assert broker in action("agent.list")["data"]["brokers"]
-    status = action("agent.status", broker="reviewer")
-    assert status["data"]["controller"] and status["data"]["broker"] == broker
-    assert action("agent.options", broker=broker)["data"]["configOptions"]
-    action("agent.configure", broker=broker, key="model", value="sonnet")
-    handle = action("agent.prompt", broker=broker, text="edit", expect="accepted")["data"]["id"]
-    assert client.follow(handle)["status"] == "ok"
-    assert len(action("agent.changes", broker=broker)["data"]["files"]) == 2
-    page = action("agent.events", broker=broker, limit=1)
-    assert len(page["data"]["events"]) == 1
-    assert page["data"]["has_more"]
-    assert action("agent.events", **page["next"]["arguments"])["cursor"] != page["cursor"]
-    assert action("agent.events", broker=broker, limit=1) == page
-    previous = page["data"]["reference"]
-    assert previous == dict(broker=broker, sessionId="fake-session-1", segment=1)
-    linked = client.linked_action("agent.status", status, "agent.events", "session", limit=1)
-    assert linked["data"]["reference"] == previous
-    attached_session(client, broker)
-    handle = action("agent.prompt", broker=broker, text="tools", expect="accepted")["data"]["id"]
-    declined = client.follow(handle)
-    assert declined["error"]["code"] == "permission_required", declined
-    action("agent.clear", broker=broker)
-    assert sessions.read_text().splitlines() == ["null", "null"]
-    action("agent.release", broker=broker)
-    messages(client, broker)
-    cli("end", broker)
-    stopped_history(client, broker)
-    current = action("agent.history", broker=broker, limit=1)
-    assert current["data"]["sessions"][0]["segment"] == 2
-    older = action("agent.history", **current["next"]["arguments"])
-    assert older["data"]["sessions"] == [previous]
-    assert len(action("agent.changes", broker=broker, reference=previous)["data"]["files"]) == 2
-    assert not action("agent.changes", broker=broker)["data"]["files"]
-    stale = action("agent.events", broker=broker, reference=previous, cursor="2:0", expect="error")
-    assert stale["error"]["code"] == "stale_reference"
-    params = json.dumps({"broker": broker, "reference": previous, "limit": 1})
-    assert json.loads(cli("api", "sessions.events", params)) == page
-
-
-def preview_sessions():
-    harness = Path(__file__).resolve().with_name("fake_acp_v2.py")
-    broker = cli("acp", "--serve", "--name", "preview", "--", "python3", str(harness))
-    try:
-        action("agent.attach", broker=broker)
-        status = action("agent.status", broker=broker)["data"]
-        assert status["protocol_version"] == 2 and status["session_methods"]["list"]
-        page = action("agent.discover", broker=broker)
-        assert page["data"]["sessions"][0]["sessionId"] == status["session"]
-        assert page["data"]["sessions"][0]["title"] == "Fixture"
-        action("agent.configure", broker=broker, key="model", value="Model Two")
-        action("agent.configure", broker=broker, key="checks", value=True)
-        opts = action("agent.options", broker=broker)["data"]["configOptions"]
-        assert [opt["currentValue"] for opt in opts] == ["two", True]
-        bad = action("agent.configure", broker=broker, key="checks", value="maybe", expect="error")
-        assert bad["error"]["code"] == "invalid_option"
-        for task in ["work", "late", "background"]:
-            handle = action("agent.prompt", broker=broker, text=task, expect="accepted")["data"]["id"]
-            reply = client.follow(handle)
-            assert reply["status"] == "ok", reply
-            if task != "background":
-                assert reply["data"]["text"] == "**Final** " + task + ".\n", reply
-        session = f"backmux:{broker}:1"
-        messages = action("history.read", session=session)["data"]["messages"]
-        assert [m["text"] for m in messages] == [
-            "work", "**Final** work.\n", "late", "**Final** late.\n", "background",
-        ], messages
-        hits = action("history.search", session=session, query="final")["data"]["matches"]
-        assert [m["message"] for m in hits] == [3, 1], hits
-        status = action("agent.status", broker=broker)["data"]
-        terminal = next(a for a in status["activities"] if a["kind"] == "terminal")
-        assert terminal["cancel"] and terminal["id"] == "tests"
-        target = {k: terminal[k] for k in ("sessionId", "id", "kind")}
-        action("agent.cancel", broker=broker, activity=target, expect="accepted")
-        action("agent.discover", broker=broker)
-        stale = action("agent.cancel", broker=broker, activity=target, expect="error")
-        assert stale["error"]["code"] == "not_cancellable"
-        handle = action("agent.prompt", broker=broker, text="changes", expect="accepted")["data"]["id"]
-        assert client.follow(handle)["status"] == "ok"
-        summary = action("agent.changes", broker=broker, diff=True)
-        files = summary["data"]["files"]
-        assert [f["operation"] for f in files] == ["modify", "move", "delete", "copy"], files
-        assert files[0]["source"] == "git_patch" and files[0]["diff"].startswith("@@ -11,2 +11,3 @@")
-        assert (files[0]["added"], files[0]["removed"]) == (2, 1)
-        assert files[1]["old_path"].endswith("/old.svg") and files[1]["path"].endswith("/new.svg")
-        assert files[2]["file_type"] == "binary"
-        assert all(f["added"] is f["removed"] is f["diff"] is None for f in files[1:])
-        action("agent.clear", broker=broker)
-        assert action("agent.changes", broker=broker)["data"]["files"] == []
-        params = dict(broker=broker, reference=summary["data"]["reference"], diff=True)
-        assert json.loads(cli("api", "sessions.changes", json.dumps(params))) == summary
-        action("agent.release", broker=broker)
-    finally:
-        cli("end", broker)
-
-
 def peer():
     home = Path.home() / "peer"
     bindir = home / ".local/bin"
@@ -507,56 +398,8 @@ def administration():
     else:
         assert console["transport"] == "fifo", console
         assert console["reason"] == ("fifo_requested" if FIFO_REQUESTED else "socket_denied"), console
-        result = admin.action("agent.start", policy="system", expect="error",
-                              name="bound", command=["/bin/true"])
-        assert "sockets are unavailable, so no ACP broker can start" in result["error"]["message"], result
-        assert "bound" not in cli("list"), "failed launch left a process record"
     assert identity["control"] and identity["mcp_euid"] == os.geteuid()
     assert "sandbox_admin" not in identity
-    assert admin.action("policy.show", name="system")["data"]["origin"] == "builtin"
-    admin.action("policy.save", name="demo", text="skip_permissions on\npermission default allow\n")
-    assert admin.action("policy.show", name="demo")["data"]["origin"] == "file"
-    admin.action("policy.rm", name="demo")
-    if CAN_BROKER and sys.argv[2:] == ["--managed"]:
-        cli("vault", "create", "worker-key", input="worker-test-value")
-        harness = Path(__file__).resolve().with_name("fake_acp_agent.py")
-        sessions = Path.home() / "supported.jsonl"
-        command = ["sh", "-c", 'test -n "$TOKEN" && exec python3 "$@"', "worker",
-                   str(harness), "--system-prompts", "--sessions", str(sessions)]
-        launch = dict(name="bound", system_prompt="Review changes.", credentials=dict(TOKEN="worker-key"), command=command)
-        job = admin.action("agent.start", policy="system", **launch,
-                           background=True, expect="accepted")["data"]["id"]
-        started = admin.follow(job)
-        assert started["status"] == "ok", started
-        receipt = started["data"]
-        broker = receipt["broker"]
-        try:
-            assert receipt["execution"]["process"] == broker and not receipt["records_exit"], receipt
-            observed = admin.linked_action("agent.start", started, "process.observe", "process")["data"]
-            assert receipt["execution"] == observed["execution"] and receipt["pid"] == observed["pid"]
-            duplicate = admin.action("agent.start", policy="system",
-                                     **launch, expect="error")
-            assert duplicate["error"]["code"] == "name_taken" and not duplicate["data"], duplicate
-            assert admin.action("process.observe", target="bound")["data"]["execution"] == receipt["execution"]
-            attached = admin.linked_action("agent.start", started, "agent.attach", "process")
-            assert attached["data"]["session"] != broker, attached
-            admin.action("agent.clear", broker=broker)
-            prompts = [json.loads(line) for line in sessions.read_text().splitlines()]
-            assert len(prompts) == 2 and prompts[0] == prompts[1], prompts
-            prefix = prompts[0]["content"][0]["text"]
-            assert prompts[0] == dict(mode="append", content=[dict(type="text", text=prefix)])
-            assert prefix.startswith(PREFERENCE + "\n\nUse history.list, history.search, history.read, and history.context")
-            assert "Record every issue you discover" in prefix and "backmux help vault" in prefix
-            assert prefix.endswith("\n\nReview changes.")
-            bound = Client("--session", broker)
-            assert bound.action("access.self")["data"]["control"]
-            admin.action("policy.apply", broker=broker, mode="allow_all")
-            assert bound.action("policy.list")["status"] == "ok"
-            bound.close()
-            admin.action("agent.release", broker=broker)
-        finally:
-            cli("end", broker)
-            cli("vault", "delete", "worker-key")
     admin.close()
 
 
@@ -574,10 +417,6 @@ try:
     try:
         denied = dict(credentials={"TOKEN": "unmanaged"})
         client.action("process.launch", mode="pty", argv=["true"], **denied, expect="error")
-        if CAN_BROKER:
-            admin = Client("--broker")
-            admin.action("agent.start", policy="system", command=["true"], **denied, expect="error")
-            admin.close()
     finally:
         cli("vault", "delete", "unmanaged")
     if CAN_BROKER:
@@ -586,9 +425,6 @@ try:
     screens()
     retained_logs()
     investigations()
-    if CAN_BROKER:
-        agents()
-        preview_sessions()
     workspace()
     cancel_pending_move(client)
 finally:

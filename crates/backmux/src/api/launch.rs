@@ -14,9 +14,6 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-mod broker;
-pub(crate) use broker::operator_broker;
-pub use broker::{BrokerLaunch, BrokerPlan, BrokerReceipt};
 mod record;
 pub use record::{RecordAction, RecordLaunchReceipt, RecordSelection};
 mod retained;
@@ -179,7 +176,6 @@ pub struct CreateReceipt {
 #[derive(Serialize, Deserialize)]
 pub enum Plan {
     Terminate(TerminationRequest),
-    Broker(Box<BrokerLaunch>),
     Record {
         selection: RecordSelection,
         action: RecordAction,
@@ -209,7 +205,6 @@ pub struct Request {
 impl Request {
     pub fn validate(&self) -> Result<(), Reply> {
         match &self.plan {
-            Plan::Broker(launch) => launch.validate()?,
             Plan::Terminate(TerminationRequest {
                 store,
                 system_store: system,

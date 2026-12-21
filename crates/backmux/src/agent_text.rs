@@ -49,11 +49,6 @@ pub struct AgentTextSanitizer {
 }
 
 impl AgentTextSanitizer {
-    /// Resets parser state between turns or sessions.
-    pub fn reset(&mut self) {
-        self.state = SanState::Normal;
-    }
-
     fn push_normal(&mut self, ch: char, out: &mut String) {
         match ch {
             '\x1b' => self.state = SanState::AfterEsc,

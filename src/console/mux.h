@@ -501,7 +501,6 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *
 bool mux_launch_pick_at(struct mux *m, const struct pick *p, int cat, struct pane *replace, int target_slot);
 void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */
-void mux_new_interface(struct mux *m, int at); /* backmux interface, placed as mux_new_terminal */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_open_pane_id(struct mux *m, const char *id, const char *fallback_name, int at);
 bool mux_launch_record(struct mux *m, const char *id, const char *cwd, bool launch,

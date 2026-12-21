@@ -1,14 +1,12 @@
 //! `backmux`: Rust library and C ABI for the Backmux secrets vault,
-//! streaming secret masker, OAuth loopback relay, ACP broker, and MCP server.
+//! streaming secret masker, OAuth loopback relay, native agent registry, and MCP server.
 
 #[cfg(not(target_has_atomic = "64"))]
 pub(crate) use portable_atomic::AtomicU64;
-#[cfg(target_has_atomic = "64")]
-pub(crate) use std::sync::atomic::AtomicU64;
 
 pub use th;
 
-pub mod acp;
+pub mod agent_registry;
 pub mod agents_panel;
 mod agent_text;
 mod executable;
@@ -17,13 +15,9 @@ pub mod api;
 pub mod bmux;
 pub mod changes_inbox;
 pub mod diff;
-pub mod ffi_acp;
-pub mod ffi_acp_msg;
 pub mod ffi_mask;
 pub mod ffi_mcp;
 pub mod ffi_oauth;
-pub mod ffi_policy;
-pub mod ffi_ui;
 pub mod ffi_util;
 pub mod ffi_vault;
 mod history;
@@ -34,8 +28,8 @@ pub mod todo_panel;
 pub mod mcp;
 pub mod oauth;
 mod settings;
-pub mod ui;
 mod utf8;
+pub mod util;
 pub mod vault;
 pub mod web;
 pub mod web_panel;
@@ -82,27 +76,6 @@ pub(crate) fn read_bounded_line_recovering<R: std::io::BufRead>(
     match String::from_utf8(buf) {
         Ok(s) => Ok(BoundedLine::Line(s)),
         Err(_) => Ok(BoundedLine::InvalidUtf8),
-    }
-}
-
-/// Reads a single newline-delimited UTF-8 line up to `max_bytes` bytes.
-/// Returns `Ok(None)` on clean EOF and `Err(InvalidData)` if the line exceeds
-/// `max_bytes` or is not valid UTF-8.
-pub(crate) fn read_bounded_line<R: std::io::BufRead>(
-    reader: &mut R,
-    max_bytes: usize,
-) -> std::io::Result<Option<String>> {
-    match read_bounded_line_recovering(reader, max_bytes)? {
-        BoundedLine::Line(s) => Ok(Some(s)),
-        BoundedLine::Eof => Ok(None),
-        BoundedLine::Oversized => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("JSON-RPC line exceeds maximum size of {max_bytes} bytes"),
-        )),
-        BoundedLine::InvalidUtf8 => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid UTF-8 line",
-        )),
     }
 }
 

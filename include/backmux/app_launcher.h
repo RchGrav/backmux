@@ -27,8 +27,7 @@ enum {
     BM_LAUNCHER_REDRAW = 1,
     BM_LAUNCHER_CLOSE = 2,
     BM_LAUNCHER_NOTICE = 3,
-    BM_LAUNCHER_OPEN_PANE = 4,
-    BM_LAUNCHER_INTERFACE = 5
+    BM_LAUNCHER_OPEN_PANE = 4
 };
 
 struct bm_launcher_outcome {

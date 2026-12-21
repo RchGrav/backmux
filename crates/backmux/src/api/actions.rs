@@ -61,6 +61,27 @@ impl Runner<'_> {
         if name == "agent.list" {
             return self.agent_list();
         }
+        if name == "agent.profiles" {
+            let profiles = crate::bmux::profiles::load_profiles(&self.config.store_dir);
+            let home = crate::util::sys::resolve_home_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let previews = self.vault_previews.unwrap_or(&[]);
+            let accounts = crate::agent_registry::discover_access_from_previews(&home, previews);
+            let mut data = json!({"profiles": profiles, "accounts": accounts});
+            if let Some(masker) = self.masker {
+                crate::vault::mask::mask_json_value(&mut data, masker);
+            }
+            return Ok(Reply::ok(data));
+        }
+        if name == "credentials.list" {
+            let entries = self.vault_previews.unwrap_or(&[]);
+            let names = entries.iter().map(|(n, _)| n).collect::<Vec<_>>();
+            let masked = entries
+                .iter()
+                .map(|(n, v)| (n, v))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            return Ok(Reply::ok(json!({"names": names, "masked": masked})));
+        }
         if name == "logs.read" && x["follow"] != true {
             if let Some(bound) = self.bind_log(&x["target"], name)? {
                 return bound.read(self, false).map(|data| Reply::ok(json!(data)));
@@ -100,15 +121,18 @@ impl Runner<'_> {
         if a["group"] == "web" {
             return self.web(name, x);
         }
-        if a["group"] == "a2a" {
-            return self.a2a(name, x);
+        if name == "chat.peers" {
+            return self.chat_peers(x);
+        }
+        if name == "chat.history" {
+            return self.chat_history(x);
         }
         let cfg = self.config;
         let field = |k: &str| x[k].as_str().unwrap_or_default().to_owned();
         let mut args = vec![];
         let mut input = None;
         if name.starts_with("policy.") {
-            return self.administrative(name, x);
+            return Err(Reply::fail("removed", "Launch policies were removed in BM-61.", name));
         }
         if a["group"] == "tui" {
             return self.screen(name, x);
@@ -140,7 +164,7 @@ impl Runner<'_> {
             }
         }
         if name == "message.withdraw" {
-            return self.withdraw_action(&field("target"), &field("id"));
+            return Err(Reply::fail("removed", "ACP message withdrawal was removed in BM-61.", name));
         }
         if super::valid_workspace_request(name, x) {
             return self.workspace(name, x);
@@ -158,12 +182,10 @@ impl Runner<'_> {
             }
             "access.self" => {
                 let participant = self.participant()?;
-                let mcp = participant["process"].as_str()
-                    .and_then(|id| crate::acp::server::mcp::status(&cfg.store_dir, id));
                 return Ok(Reply::ok(json!({
                     "broker":cfg.session_id,
                     "participant":participant,
-                    "mcp":mcp,
+                    "mcp":serde_json::Value::Null,
                     "project":self.history("project.current",&json!({})).ok().map(|r|r.body["data"].clone()),
                     "machine":"local",
                     "mcp_euid":unsafe { libc::geteuid() },
@@ -172,7 +194,7 @@ impl Runner<'_> {
                     "console":super::ConsoleProbe::inspect().report(),
                 })));
             }
-            "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
+            "shell.open" | "viewer.open" => return self.open_client(name, x),
             "record.launch" | "record.relaunch"
                 if self.local_processes(&field("target")).is_some() =>
             {
@@ -330,8 +352,6 @@ impl Runner<'_> {
                 args.push(field("target"));
                 args.extend(strings(&x["argv"]));
             }
-            "agent.start" => return self.broker_action(x),
-            "agent.install" => return self.install_remote(&field("machine"), &field("harness")),
             "agent.auth" => {
                 args.extend([
                     "remote".into(),
@@ -435,7 +455,7 @@ impl Runner<'_> {
             .execute(&args, input)
             .map_err(|e| Reply::fail("command_error", &e.to_string(), name))?;
         if name == "agent.auth" {
-            return self.login_result(&field("machine"), &field("harness"), out);
+            return runner.login_result(&field("machine"), &field("harness"), out);
         }
         if name == "process.exec" && out.metadata.is_some() {
             return Ok(Reply::new(

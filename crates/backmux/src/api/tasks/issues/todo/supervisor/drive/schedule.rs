@@ -264,10 +264,7 @@ impl Schedule {
             };
             let mut a = c.args.clone();
             a["agent_name"] = json!(entry.name);
-            a["runner"] = json!(match entry.effective_runner(flow.runner) {
-                pool::RunnerKind::Native => "native",
-                pool::RunnerKind::Acp => "acp",
-            });
+            a["runner"] = json!("native");
             if let Some(h) = &entry.harness {
                 a["harness"] = json!(h);
             } else {

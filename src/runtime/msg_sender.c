@@ -21,6 +21,7 @@
 
 struct pane_rec {
     char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1], execution[33];
+    char console_sock[BACKMUX_PATH_MAX];
     pid_t pid, broker;
 };
 
@@ -58,6 +59,17 @@ static int ino_add(struct ino_set *s, unsigned long long v) {
     return 0;
 }
 
+static bool recipe_has_registry_id(const struct backmux_run_record *r) {
+    for (int i = 0; i < r->recipe.envc; i++) {
+        if (r->recipe.env && r->recipe.env[i] &&
+            strncmp(r->recipe.env[i], "BACKMUX_REGISTRY_ID=", 20) == 0 &&
+            r->recipe.env[i][20] != '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Running records of this boot: a pane's program and its broker. r is NULL
  * for a record that does not parse. */
 static int add_pane(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
@@ -65,9 +77,13 @@ static int add_pane(const char *id, const char *path, struct backmux_run_record 
     (void)id; (void)path;
     /* running as checked now: alive, this boot, and started when the record
      * says - not a pid used again since */
-    if (s->agents_only &&
-        (!r || !r->has_acp_broker || !r->acp_broker || !r->proc_starttime_ticks ||
-         !backmux_argv_is_acp_broker(r->recipe.argc, r->recipe.argv))) return 0;
+    if (s->agents_only) {
+        bool native_agent = r && r->broker_pid > 1 && r->has_console && r->console_sock[0] &&
+                            r->proc_starttime_ticks && recipe_has_registry_id(r);
+        if (!native_agent) {
+            return 0;
+        }
+    }
     if (!r || backmux_eval_state(r, s->has_boot ? s->boot : NULL) != STATE_RUNNING) return 0;
     if (r->pid <= 1 && r->broker_pid <= 1) return 0;
     if (s->npanes == s->cap) {
@@ -79,6 +95,7 @@ static int add_pane(const char *id, const char *path, struct backmux_run_record 
     struct pane_rec *p = &s->panes[s->npanes++];
     snprintf(p->id, sizeof(p->id), "%s", r->id);
     memcpy(p->execution, r->execution_id, sizeof(p->execution));
+    snprintf(p->console_sock, sizeof(p->console_sock), "%s", r->has_console ? r->console_sock : "");
     char display[ID_DISPLAY_HEX_LEN + 1];
     snprintf(p->name, sizeof(p->name), "%s", r->has_name && r->name[0] ? r->name : backmux_run_id_display(r->id, display));
     p->pid = r->pid, p->broker = r->broker_pid;
@@ -138,15 +155,18 @@ bool backmux_managed_agent_id(char id[ID_STR_LEN]) {
         for (int depth = 0; depth < ANCESTRY_MAX && pid > 1 && !ok; depth++) {
             for (size_t i = 0; i < scan.npanes; i++) {
                 struct pane_rec *p = &scan.panes[i];
-                if (p->pid != pid) continue;
+                if (p->broker != pid) {
+                    continue;
+                }
                 uint64_t d, n;
-                char address[BACKMUX_PATH_MAX];
                 struct stat st;
                 ok = backmux_read_proc_exe(pid, &d, &n) == 0 && dev == d && ino == n &&
-                     !backmux_checked_snprintf(address, sizeof(address), "%s/%s.acp.sock", store.console_dir, p->id) &&
-                     !lstat(address, &st) && S_ISSOCK(st.st_mode);
+                     p->console_sock[0] &&
+                     !lstat(p->console_sock, &st) && S_ISSOCK(st.st_mode);
                 if (ok) {
-                    if (id) memcpy(id, p->id, ID_STR_LEN);
+                    if (id) {
+                        memcpy(id, p->id, ID_STR_LEN);
+                    }
                     break;
                 }
             }

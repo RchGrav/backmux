@@ -61,8 +61,10 @@ pub const VIEWER_ALLOWED_ACTIONS: &[&str] = &[
     "recording.search.edit",
     "recording.search.read",
     "recording.search.close",
-    "a2a.agents",
-    "a2a.history",
+    "chat.peers",
+    "chat.history",
+    "process.list",
+    "remote.list",
 ];
 
 pub fn action_allowed(role: Role, action: &str) -> bool {
@@ -102,9 +104,10 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
                 | "message.send"
                 | "message.received"
                 | "message.withdraw"
-                | "a2a.agents"
-                | "a2a.send"
-                | "a2a.history"
+                | "chat.peers"
+                | "chat.history"
+                | "process.list"
+                | "remote.list"
                 | "history.list"
                 | "history.search"
                 | "history.read"

@@ -35,7 +35,7 @@ if [ "${1:-}" != --managed ]; then
   grep -q 'Only Backmux agents' "$TMP/out"
   if "$BM" run -- "$BM" run --secret KEY=external -- true >"$TMP/out" 2>&1; then exit 1; fi
   grep -q 'Only Backmux agents' "$TMP/out"
-  if "$BM" acp --serve --secret KEY=external -- true >"$TMP/out" 2>&1; then exit 1; fi
+  if "$BM" detach --secret KEY=external -- true >"$TMP/out" 2>&1; then exit 1; fi
   grep -q 'Only Backmux agents' "$TMP/out"
   "$BM" run -- true
   "$BM" vault delete external
@@ -53,6 +53,10 @@ if [ "$(id -u)" -eq 0 ]; then RECORDS="$BACKMUX_TEST_SYSTEM_STATE_DIR"; else REC
 fail() {
   echo "test_secret: FAIL: $*" >&2
   exit 1
+}
+
+find_record() {
+  find "$RECORDS" -maxdepth 2 -type f -name '*.json' ! -path '*/public/*' -exec grep -l "$1" {} + 2>/dev/null | head -n 1
 }
 
 python3 "$ROOT/tests/test_secret_tty.py" "$BM"
@@ -116,7 +120,7 @@ launch_file="$TMP/launch-secret.out"
 launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$launch_file\"; printf '%s' \"\$MY_API_KEY\"")"
 [ "$(cat "$launch_file")" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $(cat "$launch_file")"
 [ "$launch_out" = "[secret:demo]" ] || fail "expected masked run output '[secret:demo]', got: $launch_out"
-rec_file="$(grep -rl 'secret-launch-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+rec_file="$(find_record 'secret-launch-test')"
 [ -f "$rec_file" ] || fail "missing process record json"
 grep -q 'MY_API_KEY=demo' "$rec_file" || fail "record missing secret reference MY_API_KEY=demo"
 if grep -q 'super-secret-launch-val-999' "$rec_file"; then
@@ -152,7 +156,7 @@ rm -f "$recall_file"
 "$BM" recall secret-recall-test >/dev/null || fail "recall secret-recall-test failed"
 "$BM" wait secret-recall-test --exit --timeout 5000 >/dev/null || true
 [ "$(cat "$recall_file")" = "super-secret-launch-val-999" ] || fail "recalled run did not receive secret"
-recall_rec="$(grep -rl 'secret-recall-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+recall_rec="$(find_record 'secret-recall-test')"
 [ -f "$recall_rec" ] || fail "missing recalled process record"
 grep -q 'MY_API_KEY=demo' "$recall_rec" || fail "recalled record lost MY_API_KEY=demo"
 if grep -q 'super-secret-launch-val-999' "$recall_rec"; then
@@ -175,7 +179,7 @@ esac
 # 14. backmux create --secret ... + backmux start retains secret reference and injects decrypted value.
 create_file="$TMP/created.out"
 "$BM" create --name secret-create-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$create_file\"" >/dev/null || fail "create --secret failed"
-create_rec="$(grep -rl 'secret-create-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+create_rec="$(find_record 'secret-create-test')"
 [ -f "$create_rec" ] || fail "missing created process record"
 grep -q 'MY_API_KEY=demo' "$create_rec" || fail "created record missing MY_API_KEY=demo"
 "$BM" start secret-create-test >/dev/null || fail "start secret-create-test failed"
@@ -249,7 +253,7 @@ rest, err = p.communicate(timeout=5)
 assert p.returncode == 0, f"f3-run-test exited {p.returncode}: {err.decode()}"
 PY
 
-f3_rec="$(grep -rl 'f3-run-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+f3_rec="$(find_record 'f3-run-test')"
 [ -f "$f3_rec" ] || fail "missing f3-run-test record"
 f3_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$f3_rec")"
 f3_output="${f3_log%.log}.output"
@@ -266,7 +270,7 @@ fi
 # Detached non-PTY (-d --secret) must also mask raw <id>.log on disk.
 "$BM" -d --quiet --name f3-det-test --secret F3=f3key -- sh -c 'printf "det=%s\n" "$F3"' >/dev/null
 "$BM" wait f3-det-test --exit --timeout 5000 >/dev/null || true
-f3_det_rec="$(grep -rl 'f3-det-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+f3_det_rec="$(find_record 'f3-det-test')"
 [ -f "$f3_det_rec" ] || fail "missing f3-det-test record"
 f3_det_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$f3_det_rec")"
 [ -f "$f3_det_log" ] || fail "missing raw detached log $f3_det_log"
@@ -293,7 +297,7 @@ sys.stdout.flush()
 "$BM" wait f3-pty-test --match 'ptysplit=' --timeout 5000 >/dev/null || fail "wait f3-pty-test failed"
 printf '1' > "$f3_pty_fifo"
 "$BM" wait f3-pty-test --exit --timeout 5000 >/dev/null || true
-f3_pty_rec="$(grep -rl 'f3-pty-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+f3_pty_rec="$(find_record 'f3-pty-test')"
 [ -f "$f3_pty_rec" ] || fail "missing f3-pty-test record"
 f3_pty_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$f3_pty_rec")"
 f3_pty_screen="${f3_pty_log%.log}.screen"

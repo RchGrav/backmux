@@ -4,7 +4,6 @@ use serde_json::json;
 use std::{path::Path, process::Command};
 mod dimcode;
 pub const RELAY: &str = "_bmux_relay";
-pub(crate) const MINION_VOCAB: &str = "fb374d419588a4632f3f557e76b4b70aebbca790";
 /// Whether Backmux has a verified local-proxy adapter for a harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxySupport {
@@ -84,11 +83,6 @@ pub fn supported(id: &str) -> bool {
 // Mirror the ACP server exactly, including broker identity and role.
 pub(crate) const CLINE_MCP: &str = "BMUX_CLINE_MCP_SETTINGS";
 
-pub(crate) fn cline_settings(server: &crate::acp::protocol::McpServerConfig) -> String {
-    let entry = crate::acp::cline::server_entry(server);
-    json!({"mcpServers":{&server.name:entry}}).to_string()
-}
-
 // Claude Code selects request features by model family. The gateway still
 // sends the original provider model ID upstream.
 pub(crate) fn claude_model(id: &str, model: &str) -> Option<String> {
@@ -109,7 +103,7 @@ fn setup(cmd: &mut Command, id: &str, base: &str, key: &str, home: &Path) -> Res
     let isolate_home = |cmd: &mut Command| {
         // Preserve real XDG state/config dirs so backmux mcp still reaches the
         // user's Backmux store even when a harness reads its own config from HOME.
-        if let Ok(real_home) = crate::acp::registry::resolve_home_dir() {
+        if let Ok(real_home) = crate::util::sys::resolve_home_dir() {
             if std::env::var_os("XDG_STATE_HOME").is_none() {
                 cmd.env("XDG_STATE_HOME", real_home.join(".local/state"));
             }
@@ -269,7 +263,7 @@ max_context_size = 128000
         "cline" => {
             isolate_home(cmd);
             cmd.env("CLINE_DATA_DIR", home.join(".cline/data"));
-            cmd.env_remove(CLINE_MCP).env_remove(crate::acp::cline::SETTINGS_PATH);
+            cmd.env_remove(CLINE_MCP);
             if let Ok(settings) = std::env::var(CLINE_MCP) {
                 config(".cline/data/settings/cline_mcp_settings.json", settings)?;
             }
@@ -354,7 +348,7 @@ max_context_size = 128000
 mod adapter_tests;
 
 pub(super) async fn connect_gateway(socket: String) -> std::io::Result<tokio::net::UnixStream> {
-    use crate::acp::sock::{connect_unix_socket_io, DIRECT_SUN_PATH_MAX};
+    use crate::util::sys::{connect_unix_socket_io, DIRECT_SUN_PATH_MAX};
     if socket.len() < DIRECT_SUN_PATH_MAX {
         return tokio::net::UnixStream::connect(socket).await;
     }
@@ -433,7 +427,7 @@ pub fn relay(args: &[String]) -> Result<i32> {
     cmd.args(rest);
     for (key, _) in std::env::vars_os() {
         let k = key.to_string_lossy();
-        if crate::acp::provider_setup::private_env(&k) {
+        if is_routed_llm_env_var(&k) {
             cmd.env_remove(key);
         }
     }
@@ -475,33 +469,10 @@ pub fn attach(
             "No provider configuration for this harness. Use native authentication.".into(),
         );
     }
-    use crate::acp::registry::{find_on_path, resolve_home_dir};
+    use crate::util::sys::resolve_home_dir;
     let home = resolve_home_dir()?;
     let cache = home.join(".cache/backmux/eval").join(id);
-    if id == "minion-code" {
-        if let Some(exe) = crate::acp::prepared::minion_launcher(&home, &cache, argv) {
-            *argv = vec![exe.to_str().ok_or("Use a UTF-8 adapter path.")?.into(), "acp".into()];
-        }
-        let data = cache.join(".cache/tiktoken");
-        let vocab = data.join(MINION_VOCAB);
-        if vocab.symlink_metadata().is_ok_and(|m| m.is_file())
-            && std::env::var_os("TIKTOKEN_CACHE_DIR").is_none()
-            && !env.iter().any(|(k, _)| k == "TIKTOKEN_CACHE_DIR")
-        {
-            env.push(("TIKTOKEN_CACHE_DIR".into(), data.to_str().ok_or("Use a UTF-8 cache path.")?.into()));
-        }
-    }
-    if argv.first().is_some_and(|a| a == "npx" || Path::new(a).starts_with(cache.join(".npm/_npx"))) {
-        let node = find_on_path(&std::env::var("PATH").unwrap_or_default(), "node")
-            .and_then(|p| p.canonicalize().ok())
-            .ok_or("Install Node.js for this adapter.")?;
-        let mut path = node.parent().unwrap().display().to_string();
-        if id == "pi-acp" {
-            path = format!("{}/pi/node_modules/.bin:{path}", cache.display())
-        }
-        env.push(("BMUX_NODE_PATH".into(), path));
-    }
-    resolve_package(id, &cache, &cache, argv)?;
+    let _ = cache;
     let socket = store.join("console").join(format!("{broker}.model"));
     let local = socket.to_string_lossy().into_owned();
     // The broker holds the session lock. A crash can leave its model socket behind.
@@ -510,13 +481,6 @@ pub fn attach(
         std::fs::remove_file(&socket).map_err(|e| format!("Cannot remove the stale gateway socket. {e}"))?;
     }
     let exe = backmux_bin.ok_or("Missing local Backmux executable.")?;
-    if id == "cline" {
-        let path = crate::acp::transport::resolve_local_backmux_bin(Some(exe))
-            .ok_or("Cannot resolve the local Backmux executable for Cline.")?;
-        let role = env.iter().rev().find(|(k, _)| k == "BACKMUX_ROLE").map(|(_, v)| v.as_str());
-        let server = crate::acp::protocol::backmux_mcp_server_config_with_role(&path, broker, role);
-        env.push((CLINE_MCP.into(), cline_settings(&server)));
-    }
     if let Some(model) = claude_model(id, &route.model) {
         env.push(("ANTHROPIC_MODEL".into(), model));
     }
@@ -534,4 +498,3 @@ pub fn attach(
     crate::bmux::saved::Connection::save(store, broker, id, route)?;
     Ok(gateway)
 }
-pub use crate::acp::prepared::resolve_package;

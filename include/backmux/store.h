@@ -132,7 +132,6 @@ const char *backmux_record_execution_type(const struct backmux_run_record *r);
 /* True when argv starts an ACP broker (`backmux acp _serve ...`). */
 bool backmux_argv_is_acp_broker(int argc, char *const *argv);
 /* True when record r is an ACP broker (explicit flag or `acp _serve` argv). */
-bool backmux_record_is_acp_broker(const struct backmux_run_record *r);
 
 /* Terminal state (src/store/term_state.c). */
 bool backmux_argv_is_hosting_shell(int argc, char **argv);

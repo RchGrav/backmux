@@ -1,8 +1,4 @@
 use super::*;
-use crate::acp::{
-    event_log::{EventDir, EventLog},
-    sock,
-};
 use serde_json::json;
 
 #[test]
@@ -17,77 +13,10 @@ fn descriptions_match_validation_and_never_expose_launcher_internals() {
         assert!(config.validate(name, &spec["example"]).is_ok(), "{name}");
     }
     assert!(count > 0);
-    assert!(config.describe_action("policy.apply").is_ok());
+    assert!(config.describe_action("policy.apply").is_err());
     assert!(config.describe_action("providers.list").is_err());
     let mut host = Host::open(config).unwrap();
     assert!(host.call("credentials.list", json!({}), None).is_err());
-}
-
-#[test]
-fn recorded_sessions_retain_distinct_identities_when_a_harness_reuses_an_id() {
-    let tmp = tempfile::tempdir().unwrap();
-    let id = "812345abcdef";
-    let path = sock::broker_event_log_path(tmp.path(), id).unwrap();
-    let mask = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
-    let mut log = EventLog::open_latest_segment(&path, Arc::new(mask)).unwrap();
-    log.append(
-        EventDir::Broker,
-        json!({"type":"session_started","sessionId":"reused"}),
-    )
-    .unwrap();
-    log.append(EventDir::A2c, json!({"text":"before"})).unwrap();
-    log.start_next_segment().unwrap();
-    log.append(
-        EventDir::Broker,
-        json!({"type":"session_replaced","old":"reused","new":"reused"}),
-    )
-    .unwrap();
-    log.append(EventDir::A2c, json!({"text":"after"})).unwrap();
-    drop(log);
-    let mut app = Application::new(tmp.path().to_owned());
-    // An exact record ID and the log suffice even when no executable exists.
-    app.actions().unwrap().config.backmux_bin = "/missing/backmux".into();
-    let result = app
-        .call("sessions.history", json!({"broker":id,"limit":1}))
-        .unwrap();
-    let new = &result["data"]["sessions"][0];
-    let older = app
-        .dispatch("agent.history", result["next"]["arguments"].clone(), None)
-        .unwrap()
-        .body;
-    let next = &result["next"];
-    assert_eq!(
-        app.call(next["action"].as_str().unwrap(), next["arguments"].clone())
-            .unwrap(),
-        older
-    );
-    assert!(app.call("agent.start", json!({})).is_err());
-    let old = &older["data"]["sessions"][0];
-    assert_eq!(new["segment"], 2);
-    assert_eq!(old["segment"], 1);
-    for (session, word) in [(new, "after"), (old, "before")] {
-        let restored: SessionRef = serde_json::from_value(session.clone()).unwrap();
-        let args = json!({"broker":id,"reference":restored});
-        let page = app
-            .dispatch("agent.events", args.clone(), None)
-            .unwrap()
-            .body;
-        assert_eq!(app.call("sessions.events", args).unwrap(), page);
-        assert_eq!(page["data"]["events"][1]["msg"]["text"], word);
-        assert_eq!(page["data"]["has_more"], false);
-    }
-    let err = app
-        .call(
-            "sessions.events",
-            json!({"broker":id,"reference":new,"cursor":"1:0"}),
-        )
-        .unwrap();
-    assert_eq!(err["error"]["code"], "stale_reference");
-    std::fs::remove_file(crate::acp::event_log::segment_path(&path, 1)).unwrap();
-    let err = app
-        .call("sessions.events", json!({"broker":id,"reference":old}))
-        .unwrap();
-    assert_eq!(err["error"]["code"], "stale_reference");
 }
 
 #[test]
@@ -111,14 +40,6 @@ fn trusted_methods_preserve_legacy_results_and_require_confirmation_before_netwo
         )
         .unwrap_err();
     assert!(err.contains("confirmed"), "{err}");
-    assert!(app
-        .dispatch(
-            "compatibility.test",
-            json!({"id":"codex-acp","route":{"provider":"p","model":"m"}}),
-            Some(true)
-        )
-        .unwrap_err()
-        .contains("confirmed"));
 }
 
 #[test]
@@ -190,64 +111,6 @@ fn validation_identifies_the_field_without_returning_submitted_values() {
     assert!(e.to_string().contains("control session"));
 }
 
-#[test]
-fn recorded_changes_match_the_pinned_picker_and_skip_unrelated_sessions() {
-    let tmp = tempfile::tempdir().unwrap();
-    let id = "912345abcdef";
-    let path = sock::broker_event_log_path(tmp.path(), id).unwrap();
-    let mask = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
-    let mut log = EventLog::open_latest_segment(&path, Arc::new(mask)).unwrap();
-    let marker = json!({"type":"session_started","sessionId":"root"});
-    log.append(EventDir::Broker, marker.clone()).unwrap();
-    let update = |sid: &str, patch: Value| json!({"method":"session/update","params":{"sessionId":sid,"update":patch}});
-    let change = |sid: &str, name: &str| {
-        update(
-            sid,
-            json!({"sessionUpdate":"tool_call_content_chunk","toolCallId":"shared",
-        "content":{"type":"diff","changes":[{"operation":"copy","path":name,"oldPath":"/orig"}]}}),
-        )
-    };
-    log.append(
-        EventDir::A2c,
-        update(
-            "root",
-            json!({"sessionUpdate":"subagent_update","sessionId":"child"}),
-        ),
-    )
-    .unwrap();
-    log.append(EventDir::A2c, change("child", "/reported"))
-        .unwrap();
-    log.append(EventDir::A2c, change("other", "/unrelated"))
-        .unwrap();
-    log.append(EventDir::C2a, change("root", "/spoof")).unwrap();
-    log.append(EventDir::A2c, change("root", "/main")).unwrap();
-    let picked = agent_history::selections(tmp.path(), id).unwrap().remove(0);
-    log.start_next_segment().unwrap();
-    log.append(EventDir::Broker, marker).unwrap();
-    log.append(EventDir::A2c, change("root", "/later")).unwrap();
-    drop(log);
-    let changes = picked.changes(tmp.path()).unwrap();
-    let mut app = Application::new(tmp.path().to_owned());
-    let result = app
-        .call(
-            "sessions.changes",
-            json!({"broker":id,"reference":picked.reference,"diff":true}),
-        )
-        .unwrap();
-    let files = result["data"]["files"].as_array().unwrap();
-    assert_eq!(files.len(), 2, "{result}");
-    assert_eq!(changes.files().len(), files.len());
-    assert_eq!(files[0]["path"], "/reported");
-    assert_eq!(files[1]["path"], "/main");
-    for (file, row) in changes.files().iter().zip(files) {
-        assert_eq!(file.path, row["path"]);
-        assert_eq!(row["source"], "metadata");
-        assert_eq!(row["operation"], "copy");
-        assert_eq!(row["old_path"], "/orig");
-        assert!(row["added"].is_null() && row["removed"].is_null() && row["diff"].is_null());
-    }
-}
-
 /// Exercise a caller's event loop using only a borrowed descriptor.
 pub(super) fn event_ready(events: &Subscription, timeout_ms: i32) -> bool {
     use std::os::fd::{AsFd, AsRawFd};
@@ -289,28 +152,10 @@ fn local_discovery_describes_the_method_and_rejects_silent_defaults() {
             json!({"provider":"venice","credential":"redacted-value"}),
             "provider",
         ),
-        (
-            "compatibility.test",
-            json!({"id":"demo","route":{"provider":"demo","model":"m","offline":"yes"}}),
-            "route.offline",
-        ),
     ] {
         let error = app.call(method, args).unwrap_err();
         assert!(error.contains(field), "{error}");
         assert!(!error.contains("redacted-value"));
-    }
-    let method = "sessions.changes";
-    let desc = app.call("help", json!({"method":method})).unwrap();
-    let action = app
-        .actions()
-        .unwrap()
-        .config()
-        .describe_action("agent.changes")
-        .unwrap();
-    assert_eq!(desc["name"], method);
-    assert_eq!(desc["action"], "agent.changes");
-    for key in ["inputSchema", "example", "returns", "resultLinks"] {
-        assert_eq!(desc[key], action[key]);
     }
 }
 
@@ -383,8 +228,6 @@ fn trusted_catalog_matches_its_examples_and_selected_commands_without_opening_a_
     for name in [
         "help",
         "usage.list",
-        "sessions.events",
-        "agent.events",
         "recording.search.open",
         "operation.read",
         "process.launch",
@@ -396,11 +239,11 @@ fn trusted_catalog_matches_its_examples_and_selected_commands_without_opening_a_
         "cli.run",
         "sessions.start",
         "sessions.install",
+        "policy.apply",
     ] {
         assert!(!seen.contains(name));
         assert!(app.describe(name).is_err(), "{name}");
     }
-    assert!(seen.contains("policy.apply"));
     assert!(!store.exists());
 }
 
@@ -414,35 +257,12 @@ fn saved_provider_and_route_fields_allow_absent_values_and_fractional_budgets() 
         .call("providers.configure", json!({"endpoint":provider}))
         .unwrap();
     assert_eq!(saved, provider);
-    for amount in [json!(0.50), json!(null)] {
-        let args = json!({"id":"codex-acp","route":{"provider":"local","model":"test","offline":true,
-                       "credential":null,"budget":amount}});
-        services::verify("compatibility.test", &args).unwrap();
-    }
     let args = json!({"provider":"local","tools":true,"sort":null,"search":null});
     services::verify("models.list", &args).unwrap();
     assert_eq!(
         app.call("usage.list", json!({"limit":0})).unwrap(),
         json!([])
     );
-}
-
-#[test]
-fn routed_launch_describes_continuations_and_checks_consent_before_acceptance() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = Application::new(dir.path().into());
-    let method = "connections.create";
-    let spec = app.describe(method).unwrap();
-    assert_eq!(spec["background"], true);
-    for (index, next) in ["sessions.attach", "connections.inspect"].iter().enumerate() {
-        let link = &spec["resultLinks"][index];
-        assert_eq!(link["action"], *next);
-        assert_eq!(link["arguments"]["broker"], "data.broker");
-        assert_eq!(link["lifetime"], "process");
-        assert_eq!(app.describe(next).unwrap()["inputSchema"]["required"], json!(["broker"]));
-    }
-    let live = json!({"id":"codex-acp","route":{"provider":"p","model":"m"}});
-    assert!(app.dispatch(method, live, Some(true)).unwrap_err().contains("confirmed"));
 }
 
 #[test]
@@ -522,7 +342,7 @@ fn monty_bindings_require_explicit_review() {
         .map(|a| a["name"].as_str().unwrap()).collect();
     reads.sort_unstable();
     assert_eq!(reads, [
-        "a2a.agents", "a2a.history", "access.self", "agent.harnesses", "agent.list", "history.context", "history.list", "history.read", "history.search",
+        "access.self", "agent.harnesses", "agent.list", "agent.profiles", "chat.history", "chat.peers", "credentials.list", "history.context", "history.list", "history.read", "history.search",
         "logs.read", "logs.search", "message.received", "process.list", "process.observe", "project.current",
         "recording.reconstruct", "request.read", "screenshot", "script.catalog", "task.activity",
         "task.current", "task.inbox", "task.list", "todo.asset", "todo.list", "todo.preview", "todo.replay", "todo.runs", "todo.show", "todo.skills", "todo.status", "wait", "web.status",

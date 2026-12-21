@@ -109,19 +109,6 @@ int cli_start_broker(const struct backmux_invocation *inv, const struct bm_broke
     return cli_start_program(inv, &store, opts, false);
 }
 
-int bm_launch_broker(const struct bm_broker_request *q, void *context) {
-    backmux_capture_self_exe_fd();
-    struct backmux_invocation inv;
-    if (backmux_detect_invocation(&inv, false)) return 1;
-    inv.quiet = true;
-    struct backmux_store store;
-    if (inv.euid_root && !inv.have_sudo_user) {
-        if (!q->allow_system || backmux_init_system_store(&store)) return 1;
-    } else if (inv.euid_root ? backmux_init_personal_store(&inv, &store) :
-                               backmux_ensure_user_store_for_current_user(&store)) return 1;
-    return backmux_prepare_broker(&inv, &store, q, cli_start_broker, context);
-}
-
 int bm_launch_start(const struct bm_launch_request *q, void *context) {
     backmux_capture_self_exe_fd();
     if (cli_enter_workdir(q->working)) return 125;

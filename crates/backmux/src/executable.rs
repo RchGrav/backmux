@@ -1,8 +1,4 @@
 //! Invoke a separate Backmux process for launches and legacy CLI operations.
-use std::{
-    path::Path,
-    process::{Command, Stdio},
-};
 
 // A direct child can execute this interface's image even after an install
 // unlinks it. Never pass /proc/self/exe to another program as a command path.
@@ -26,7 +22,7 @@ struct StartupSelfBin {
 static STARTUP_SELF_BIN: std::sync::OnceLock<Option<StartupSelfBin>> = std::sync::OnceLock::new();
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn stat_self_bin(path: &Path) -> Option<StartupSelfBin> {
+fn stat_self_bin(path: &std::path::Path) -> Option<StartupSelfBin> {
     use std::os::unix::fs::MetadataExt;
     let md = std::fs::metadata(path).ok()?;
     Some(StartupSelfBin {
@@ -75,35 +71,4 @@ fn check_self_binary_unchanged() -> Result<(), String> {
 pub(crate) fn resolve_unchanged_self_exe() -> Result<std::path::PathBuf, String> {
     check_self_binary_unchanged()?;
     std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))
-}
-
-/// Runs `backmux <args>` in `cwd` and returns its standard output, or the
-/// first line of its standard error (or exit signal/code) on failure.
-pub(crate) fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
-    let exe = resolve_unchanged_self_exe()?;
-    let out = Command::new(exe)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run backmux {}: {e}", args[0]))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-    }
-    let err = String::from_utf8_lossy(&out.stderr);
-    let first = err.lines().next().unwrap_or("").trim();
-    if !first.is_empty() {
-        return Err(first
-            .strip_prefix("backmux: error: ")
-            .unwrap_or(first)
-            .to_string());
-    }
-    #[cfg(unix)]
-    if let Some(sig) = std::os::unix::process::ExitStatusExt::signal(&out.status) {
-        return Err(format!("backmux {} was killed by signal {sig}", args[0]));
-    }
-    if let Some(code) = out.status.code() {
-        return Err(format!("backmux {} exited with code {code}", args[0]));
-    }
-    Err(format!("backmux {} failed", args[0]))
 }

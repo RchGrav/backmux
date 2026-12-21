@@ -192,10 +192,9 @@ static int pane_open_common(const struct backmux_invocation *inv, const struct b
         char boot[128];
         bool running = backmux_eval_state(&r, backmux_boot_id_or_null(boot)) == STATE_RUNNING;
         bool tty = r.recipe.mode_tty, multi = r.recipe.allow_multi;
-        bool acp = backmux_record_is_acp_broker(&r);
         snprintf(id, sizeof(id), "%s", r.id);
         backmux_free_run_record(&r);
-        if (!tty && !acp) {
+        if (!tty) {
             if (req->allow_non_tty_fallback) return -1;
             fprintf(stderr, "backmux: %s has no terminal to show\n", req->cmd_argv[0]);
             return 1;
@@ -208,7 +207,7 @@ static int pane_open_common(const struct backmux_invocation *inv, const struct b
             fprintf(stderr, "backmux: error: --cwd cannot be used when attaching a running process\n");
             return BACKMUX_EXIT_USAGE;
         }
-        if (!running || (multi && !acp)) {
+        if (!running || multi) {
             int rc = EILSEQ;
             char error[240] = "";
             if (!inv->euid_root && backmux_self_exe_unchanged())

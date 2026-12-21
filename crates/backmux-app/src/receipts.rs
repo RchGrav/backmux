@@ -1,6 +1,6 @@
 //! ACP stores adapter responses and explicit fetches separately. Older
 //! history has neither and keeps its original recorded status.
-use backmux::acp::msgs_log::msgs_history_path;
+use backmux::util::sys::msgs_history_path;
 use libc::c_char;
 use std::{
     collections::{HashMap, HashSet},

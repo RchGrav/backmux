@@ -253,8 +253,7 @@ int64_t linked_grace_ms(void);
 int linked_hold(const struct backmux_store *store, const char *id, const char *by, const char *addr, const char *gen,
                 bool resume, int in, int out);
 
-/* Remote ACP harness deployment and OAuth login (remote_agent.c). */
-int remote_agent_install(const char *home, const char *host, const char *harness);
+/* Remote agent OAuth login (remote_agent.c). */
 int remote_agent_auth(const struct backmux_store *store, const char *home, const char *host, const char *harness,
                       int extra_argc, char **extra_argv);
 
@@ -272,10 +271,3 @@ struct remote_auth_approval {
 enum shim_oauth_decision remote_auth_approve_start(void *vctx, const char *url, char *err, size_t err_n);
 enum shim_oauth_decision remote_auth_approve_poll(struct remote_auth_approval *ctx, char *err, size_t err_n);
 void remote_auth_approve_cancel(struct remote_auth_approval *ctx);
-
-/* Durable ACP broker serve and record launch (remote_acp_serve.c). */
-int remote_acp_run_broker(const struct backmux_store *store, const char *host, const char *cwd,
-                          const char *agent, const char *session_id, const char *role, bool use_vault, int argc, char **argv);
-#define ACP_MAX_SECRET_REFS 64
-#define ACP_MAX_ADD_DIRS 32
-int remote_acp_serve(const struct backmux_store *store, int argc, char **argv);

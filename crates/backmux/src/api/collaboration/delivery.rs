@@ -1,6 +1,6 @@
 //! Local senders are resolved by the native host, never supplied by a tool.
 use crate::{
-    acp::msg_client::{is_valid_msg_id, send_or_queue_msg, MsgSendOutcome, MsgSendRequest},
+    util::sys::is_valid_msg_id,
     api::{
         native::Runner, terminal::Limit, Host, ProcessObservation, ProcessRef, ProcessSource,
         ProcessState, Reply, StoreRef,
@@ -164,60 +164,12 @@ impl Runner<'_> {
         receipt.process = Some(observed.id.clone());
         receipt.store = Some(observed.store.clone());
         if record.acp {
-            self.send_to_broker(&store, &observed.id, route, text, receipt)
-        } else {
-            self.send_to_console(source, &store, &observed, route, text, receipt)
+            return Err(failure(
+                "unsupported",
+                "Legacy ACP brokers were removed in BM-61. Message the native terminal process directly.",
+            ));
         }
-    }
-
-    fn send_to_broker(
-        &self,
-        store: &Path,
-        broker: &ProcessRef,
-        route: MessageRoute,
-        text: &str,
-        mut receipt: MessageReceipt,
-    ) -> Result<MessageReceipt, Reply> {
-        let request = MsgSendRequest {
-            text: text.to_owned(),
-            from: route.label,
-            from_id: route.from_id,
-            operator: route.operator,
-            reply: route.reply,
-            payload: None,
-        };
-        self.admit_message()?;
-        let outcome = send_or_queue_msg(store, broker.id(), &request)
-            .map_err(|e| self.delivery_failure("broker_delivery", &e.to_string()))?;
-        let (id, position, reason) = match outcome {
-            MsgSendOutcome::Sent { id } => (id, None, None),
-            MsgSendOutcome::Unconfirmed => return Err(unknown(broker)),
-            MsgSendOutcome::Queued {
-                id,
-                position,
-                reason,
-            } => {
-                receipt.note =
-                    reason.map(|s| self.masker.map_or_else(|| s.clone(), |m| m.mask_str(&s)));
-                (id, Some(position), None)
-            }
-            MsgSendOutcome::QueuedBrokerDown { id, position } => {
-                (id, Some(position), Some("broker_unavailable"))
-            }
-            MsgSendOutcome::QueuedBrokerTimeout { id, position } => {
-                (id, Some(position), Some("broker_timeout"))
-            }
-            MsgSendOutcome::QueueFull(detail) => {
-                return Err(self.delivery_failure("queue_full", &detail))
-            }
-        };
-        if position.is_some() {
-            receipt.status = DeliveryStatus::Queued;
-        }
-        receipt.id = Some(id);
-        receipt.position = position;
-        receipt.reason = reason.map(str::to_owned);
-        Ok(receipt)
+        self.send_to_console(source, &store, &observed, route, text, receipt)
     }
 
     fn send_to_console(

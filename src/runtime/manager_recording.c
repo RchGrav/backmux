@@ -191,8 +191,7 @@ static void record_export_meta(const struct backmux_store *store, const char *id
         else if (rec.recipe.mode_tty) cols = BACKMUX_TERM_DEFAULT_COLS;
         *cols_out = cols <= UINT16_MAX ? (uint16_t)cols : UINT16_MAX;
 
-        *agent_out = backmux_record_is_acp_broker(&rec) ||
-                     backmux_agent_of_record(&rec, NULL, 0) ||
+        *agent_out = backmux_agent_of_record(&rec, NULL, 0) ||
                      (rec.has_term && backmux_agent_of_argv(rec.term.argv, rec.term.argc, NULL, 0)) ||
                      (rec.has_term && backmux_agent_of_argv(rec.term.workload_argv, rec.term.workload_argc, NULL, 0));
         backmux_free_run_record(&rec);

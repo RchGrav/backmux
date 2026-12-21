@@ -74,19 +74,15 @@ static const struct backmux_cli_command_spec command_specs[] = {
       "       backmux layout default <name> <1-9|off> | rm <name> | rename <name> <new-name>"},
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
     {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
-    {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | check <name> | link <name> | unlink <name> | color <name> [<color>] | rename <name> <new-name> | agent-install <name> <harness> | agent-auth <name> <harness> [-- <command>...]"},
+    {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | check <name> | link <name> | unlink <name> | color <name> [<color>] | rename <name> <new-name> | agent-auth <name> <harness> [-- <command>...]"},
     {"mcp", NULL, 0, -1, SPEC_OWN_HELP,
      "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control] | add <name> ... -- <cmd>... | ls | mode <name> <mode> | rm <name>"},
-    {"acp", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux acp --attach <id> | --serve [--name <name>] [options] [<command>...] | [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
     {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
     {"todo", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux todo [<action> [<args>...]]"},
     {"issue", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux issue [<action> [<args>...]]"},
     {"web", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux web [options]"},
     {"models", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux models [--provider <id>] [options]"},
     {"api", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux api [<operation> [<json>]]"},
-    {"interface", NULL, 0, -1, SPEC_OWN_HELP,
-     "usage: backmux interface [--profile <name>] [-c | -r [<target>]] [-n <name>] [--model <model>] [--permission-mode <mode>] [--add-dir <dir>]... [--dangerously-skip-permissions] [-p [--output-format text|json]] [<query>]"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,
      "usage: backmux ps [OPTIONS]"},
     {"end", NULL, 1, -1, SPEC_PRINT | SPEC_STRICT, usage_end},
@@ -331,9 +327,8 @@ static int show_page(const char *topic, bool full, size_t page) {
     if (!strcasecmp(topic, "keys") && !full)
         return backmux_help_print_view("menus/keyboard", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcmp(topic, "zones")) topic = "terminal";
-    if (!strcmp(topic, "interface-keys")) topic = "interface-keyboard";
     if (!strcasecmp(topic, "keys") || (full && !strcmp(topic, "keyboard"))) { /* the keys pages, one source with the Ctrl-Space ? panel */
-        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more", "keys/mouse", "keys/interface-keyboard"};
+        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more", "keys/mouse"};
         return bm_print_help(keys, sizeof(keys) / sizeof(keys[0]), &view) ? 0 : BACKMUX_EXIT_USAGE;
     }
     static const char *const sections[] = {"guides/", "reference/", "extra/", "tasks/", "menus/", "keys/"};

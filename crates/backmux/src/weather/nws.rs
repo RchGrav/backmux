@@ -76,19 +76,7 @@ pub(super) struct Grid {
 
 pub(super) fn timestamp(v: &Value) -> Option<i64> {
     let s = v.as_str()?;
-    let seconds = crate::acp::records::parse_rfc3339_ms(s)? as i64 / 1000;
-    if s.ends_with('Z') {
-        return Some(seconds);
-    }
-    let offset = s.get(s.len().checked_sub(6)?..)?;
-    let sign = match offset.as_bytes()[0] {
-        b'+' => 1,
-        b'-' => -1,
-        _ => return None,
-    };
-    let hours = offset[1..3].parse::<i64>().ok()?;
-    let minutes = offset[4..].parse::<i64>().ok()?;
-    Some(seconds - sign * (hours * 3600 + minutes * 60))
+    Some(crate::util::sys::parse_rfc3339_ms(s)? as i64 / 1000)
 }
 
 fn rain_intensity(p: &Value, forecast: bool, wet: bool) -> f32 {

@@ -1,12 +1,10 @@
 use super::{
     api::Host,
-    evaluation,
     gateway::{self, Route},
     providers::{self, Endpoint, Result},
 };
-use crate::acp::probe_io::CancelPipe;
+use crate::util::cancel::CancelPipe;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
 
 pub(super) struct Options<'a> {
     values: std::collections::HashMap<&'a str, &'a str>,
@@ -234,30 +232,8 @@ fn run_tests(args: &[String], store: &std::path::Path) -> Result<i32> {
     if !offline && (route.budget.is_none() || !options.has("--model")) {
         return Err("Live tests require --budget USD and --model ID.".into());
     }
-    let ids = options.ids;
-    let budget = route.budget.map(|v| Arc::new(Mutex::new(v)));
-    let cancel = CancelPipe::new().map_err(|e| e.to_string())?;
-    let entries = evaluation::entries()?;
-    if ids
-        .iter()
-        .any(|id| !entries.iter().any(|e| e.agent.id == *id))
-    {
-        return Err("Unknown registry ID.".into());
-    }
-    let mut count = 0;
-    for e in entries
-        .iter()
-        .filter(|e| all || ids.contains(&e.agent.id.as_str()))
-    {
-        eprintln!("Testing {}", e.agent.id);
-        let result = evaluation::test(store, e, route.clone(), budget.clone(), cancel.clone());
-        println!("{result}");
-        count += 1;
-    }
-    if count == 0 {
-        return Err("Choose a registry ID or --all.".into());
-    }
-    Ok(0)
+    let _ = (all, options, store, route, CancelPipe::new);
+    Err("ACP compatibility testing was removed in BM-61.".into())
 }
 
 #[cfg(test)]

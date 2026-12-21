@@ -15,8 +15,7 @@ static int pick_record(const char *id, const char *path, struct backmux_run_reco
     if (!chat_record_live(r) || !backmux_agent_of_record(r, agent, sizeof(agent))) return 0;
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
-    bm_agent_display_name(agent, backmux_record_is_acp_broker(r) ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
-                          e->agent, sizeof(e->agent));
+    bm_agent_display_name(agent, BM_HARNESS_NAME, e->agent, sizeof(e->agent));
     e->kind = TH_CALL;
     snprintf(e->key, sizeof(e->key), "%s", id);
     if (r->has_name && r->name[0]) snprintf(e->label, sizeof(e->label), "%s", r->name);
@@ -66,8 +65,9 @@ static bool thread_is_agent(struct chat *c, struct chat_thread *t) {
         if (backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0) return false;
         char id[AGENT_NAME_MAX];
         bool agent = backmux_agent_of_record(&r, id, sizeof(id));
-        if (agent) bm_agent_display_name(id, backmux_record_is_acp_broker(&r) ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
-                                         t->agent, sizeof(t->agent));
+        if (agent) {
+            bm_agent_display_name(id, BM_HARNESS_NAME, t->agent, sizeof(t->agent));
+        }
         backmux_free_run_record(&r);
         return agent;
     }

@@ -50,6 +50,17 @@ impl AgentsPanel {
                 self.switch_tab(PanelTab::Changes);
                 InboxAction::Redraw
             }
+            b"v" | b"V" => {
+                self.view = self.view.next();
+                self.selected = 0;
+                self.refresh_matrix();
+                InboxAction::Redraw
+            }
+            b"x" | b"X" => {
+                let cwd = std::env::current_dir().ok();
+                self.notice = Some(super::matrix::run_custom_recipe(&self.store, cwd.as_deref()));
+                InboxAction::Redraw
+            }
             b"\x1b[A" if self.list_len() > 0 => {
                 self.selected = self.selected.saturating_sub(1);
                 InboxAction::Redraw
@@ -63,8 +74,8 @@ impl AgentsPanel {
                 self.mode = AgentsMode::Form(Box::new(form));
                 InboxAction::Redraw
             }
-            b"e" | b"E" => self.edit_selected(false),
-            b"g" | b"G" => self.toggle_global(),
+            b"e" | b"E" if self.view == super::AgentsView::Profiles => self.edit_selected(false),
+            b"g" | b"G" if self.view == super::AgentsView::Profiles => self.toggle_global(),
             b"r" | b"R" => {
                 if let Some(p) = self.profiles.get(self.selected) {
                     self.mode = AgentsMode::Rename {

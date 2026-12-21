@@ -2,7 +2,7 @@
 name = "backmux"
 version = "0.1.0"
 edition = "2021"
-description = "Backmux Rust library: application API, ACP and MCP brokers, encrypted secrets vault, secret masker, and interface."
+description = "Backmux Rust library: application API, MCP server, native agent registry, encrypted secrets vault, and secret masker."
 publish = false
 
 [lib]
@@ -18,11 +18,9 @@ path = "../../experiments/terminal-history/main.rs"
 aho-corasick = "1"
 base64 = "0.23"
 chacha20poly1305 = "0.10"
-crossterm = "0.28"
 hkdf = "0.12"
 libc = "0.2"
 rand = "0.8"
-ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shlex = "2"

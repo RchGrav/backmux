@@ -2,7 +2,7 @@
 use serde_json::{json, Value};
 use std::time::Duration;
 
-use crate::acp::transport::resolve_backmux_bin;
+use crate::util::sys::resolve_local_backmux_bin;
 use crate::api::{native::Runner, CallerScope, Config, Reply, DEFAULT_CALL_TIMEOUT};
 use crate::mcp::registry::McpError;
 use crate::vault::mask::SecretMasker;
@@ -67,8 +67,7 @@ pub(super) fn invoke(
 ) -> Result<Value, McpError> {
     let config = Config {
         session_id: session_id.to_owned(),
-        backmux_bin: resolve_backmux_bin(Some(backmux_bin), None)
-            .unwrap_or_else(|| backmux_bin.to_owned()),
+        backmux_bin: resolve_local_backmux_bin(Some(std::path::Path::new(backmux_bin))),
         caller: caller.clone(),
         ..Default::default()
     };

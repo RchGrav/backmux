@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# End-to-end verification for BM-29 Native Agent Launcher (Ctrl-Space /)
-# at 80x24 and 120x40: opens the picker, launches a fake native `claude` CLI
-# into a new pane in the active pane's working directory, and verifies the
-# auto-injected 0600 Backmux MCP config and caller env vars.
+# End-to-end verification for BM-29 / BM-62 shell-hosted Native Agent Launcher
+# (`Ctrl-Space /`) at 80x24 and 120x40: opens the picker (no ACP fallback),
+# launches a fake native `claude` CLI inside a hosting system shell into a new
+# pane in the active pane's working directory, and verifies the auto-injected
+# 0600 Backmux MCP config, BACKMUX_REGISTRY_ID, deterministic naming, and env.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,6 +39,7 @@ with open(out, "w") as f:
         "mcp_data": cfg_data,
         "backmux_name": os.environ.get("BACKMUX_NAME"),
         "backmux_id": os.environ.get("BACKMUX_ID"),
+        "registry_id": os.environ.get("BACKMUX_REGISTRY_ID"),
         "concierge_hint": os.environ.get("BACKMUX_CONCIERGE_HINT"),
     }, f)
 print("FAKE_CLAUDE_READY", flush=True)
@@ -72,7 +74,9 @@ run_size() {
   "$BM" send "$name" -k C-Space -k '/' >/dev/null
   "$BM" wait "$name" --match 'Launch Agent' --timeout 5000 >/dev/null
   "$BM" wait "$name" --match 'Claude Code' --timeout 5000 >/dev/null
-  "$BM" wait "$name" --match 'Backmux Interface (ACP)' --timeout 5000 >/dev/null
+  # BM-61/BM-62: ACP fallback entry must be gone.
+  shot="$("$BM" screenshot "$name")"
+  ! printf '%s' "$shot" | grep -q 'Backmux Interface (ACP)'
 
   # Move down if Claude Code is not the top item? Installed items are sorted
   # alpha, and only `claude` is on PATH here so it is the first entry!
@@ -87,19 +91,20 @@ assert os.path.realpath(d["cwd"]) == work, d
 assert "--mcp-config" in d["argv"], d
 assert d["mcp_mode"] == "0o600", d
 assert d["mcp_data"]["mcpServers"]["backmux"]["args"][0] == "mcp", d
+assert d["registry_id"] and d["registry_id"].startswith("backmux-registry://native/claude@"), d
 if host_name == "host80":
     assert d["backmux_name"] == "claude", d
 else:
-    # Second launch retries without duplicate name so Backmux assigns a unique handle.
-    assert d["backmux_name"] and d["backmux_name"] != "claude", d
+    # Deterministic <name>-2 fallback when prior record exists (or reclaim `claude` when deleted).
+    assert d["backmux_name"] in ("claude", "claude-2"), d
 assert d["backmux_id"], d
 assert d["concierge_hint"], d
 PY
 
-  "$BM" end "$name" "myshell-$cols" claude >/dev/null 2>&1 || true
+  "$BM" end "$name" "myshell-$cols" claude claude-2 >/dev/null 2>&1 || true
 }
 
 run_size host80 80 24
 run_size host120 120 40
 
-echo "test_native_launcher: PASS (80x24 & 120x40, auto-MCP 0600, cwd inheritance, ACP fallback visible)"
+echo "test_native_launcher: PASS (80x24 & 120x40, shell-hosted, auto-MCP 0600, cwd, BACKMUX_REGISTRY_ID, no ACP fallback)"

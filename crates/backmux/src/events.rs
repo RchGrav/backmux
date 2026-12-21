@@ -57,10 +57,6 @@ impl WakeSender {
             }
         }
     }
-
-    pub(crate) fn clone_writer(&self) -> io::Result<OwnedFd> {
-        self.0.tx.try_clone()
-    }
 }
 
 /// One reader for a group of event producers. Register its borrowed

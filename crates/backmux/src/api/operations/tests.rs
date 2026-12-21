@@ -336,6 +336,16 @@ fn a_vault_change_hides_retained_output_without_blocking_cancellation() {
     // The mask source does not grant access to credential previews.
     let listing = host.call("credentials.list", json!({}), None).unwrap();
     assert_eq!(listing.body["data"]["names"], json!([]));
+    let profs = host.call("agent.profiles", json!({}), None).unwrap();
+    assert!(
+        profs.body["data"]["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] != "vault_key"),
+        "{:?}",
+        profs.body
+    );
     assert!(host.vault.is_none());
     assert_ne!(host.masker.mask_str(token), token);
 }

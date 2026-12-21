@@ -1,6 +1,6 @@
 mod screen;
 
-use super::{operations::Operation, Config, Error, DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
+use super::{operations::Operation, Config, Error, Reply, DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
 use crate::vault::mask::{mask_json_value, MaskStream, SecretMasker};
 use serde_json::{json, Value};
 use std::{
@@ -22,6 +22,7 @@ pub(crate) struct Runner<'a> {
     pub wait_result: bool,
     pub frame: bool,
     pub terminal_pid: Option<u32>,
+    pub vault_previews: Option<&'a [(String, String)]>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,6 +104,7 @@ impl<'a> Runner<'a> {
             wait_result: false,
             frame: false,
             terminal_pid: None,
+            vault_previews: None,
         }
     }
 
@@ -367,7 +369,7 @@ impl<'a> Runner<'a> {
             self.timeout.min(MAX_CALL_TIMEOUT)
         };
         let deadline = std::time::Instant::now() + timeout;
-        let status = crate::acp::pid_wait::wait_for_exit(id, timeout, |block| {
+        let status = crate::util::pid_wait::wait_for_exit(id, timeout, |block| {
             let mut c = child.lock().unwrap();
             if block {
                 c.wait().map(Some)
@@ -378,9 +380,6 @@ impl<'a> Runner<'a> {
         let code = match status {
             Ok(Some(st)) => st.code().unwrap_or(-1),
             other => {
-                if mode == ChildIo::Login {
-                    super::remote_agent::stop_login(&child);
-                }
                 let mut c = child.lock().unwrap();
                 super::operations::terminate(&mut c, mode.owns_group());
                 let _ = c.wait();
@@ -405,6 +404,88 @@ impl<'a> Runner<'a> {
             err.clear();
         }
         Ok((code, out, err))
+    }
+
+    pub(super) fn login_result(
+        &self,
+        machine: &str,
+        harness: &str,
+        out: Output,
+    ) -> Result<Reply, Reply> {
+        let mask = |s: &str| self.masker.map_or_else(|| s.to_owned(), |m| m.mask_str(s));
+        let exited = out.code >= 0 && out.metadata.as_deref() == Some("login_exit");
+        let data = json!({
+            "machine": mask(machine),
+            "harness": mask(harness),
+            "cli_status": out.code,
+            "exit_code": exited.then_some(out.code),
+            "stdout": out.stdout,
+            "stderr": out.stderr,
+        });
+        if out.code == 0 && exited && !out.truncated {
+            return Ok(Reply::ok(data));
+        }
+        let cancelled = self.operation.is_some_and(|op| op.cancelled());
+        let (code, message) = if cancelled {
+            let message = if exited {
+                format!(
+                    "Sign-in cancelled. The login command exited with status {}.",
+                    out.code
+                )
+            } else {
+                "Sign-in cancelled. The remote exit status is unknown.".into()
+            };
+            ("cancelled", message)
+        } else if out.truncated {
+            ("output_limit", "The sign-in output exceeded 8 MiB.".into())
+        } else if exited {
+            (
+                "login_failed",
+                format!("The login command exited with status {}.", out.code),
+            )
+        } else if out.code == 6 {
+            ("not_found", out.stderr)
+        } else if !out.stderr.is_empty() {
+            ("login_error", out.stderr)
+        } else {
+            (
+                "login_error",
+                "The remote login did not report its exit status.".into(),
+            )
+        };
+        let mut reply = Reply::fail(code, &message, "agent.auth");
+        reply.body["data"] = data;
+        reply.body["error"]["cli_status"] = json!(out.code);
+        Err(reply)
+    }
+}
+
+// Forward SIGTERM over the shim and wait without blocking operation.cancel.
+pub(super) fn cancel_login(child: Arc<Mutex<std::process::Child>>) {
+    let mut helper = child.lock().unwrap();
+    if !matches!(helper.try_wait(), Ok(None)) {
+        return;
+    }
+    let pid = helper.id();
+    // Keep the lock across kill() so this thread alone can reap the helper.
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+    }
+    drop(helper);
+    let helper = child.clone();
+    if std::thread::Builder::new()
+        .name("login-cancel".into())
+        .spawn(move || {
+            let ended = crate::util::pid_wait::wait_for_exit(pid, Duration::from_secs(5), |_| {
+                helper.lock().unwrap().try_wait()
+            });
+            if !matches!(ended, Ok(Some(_))) {
+                let _ = helper.lock().unwrap().kill();
+            }
+        })
+        .is_err()
+    {
+        let _ = child.lock().unwrap().kill();
     }
 }
 

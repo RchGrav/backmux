@@ -329,3 +329,96 @@ pub unsafe extern "C" fn bm_bytes_free(buf: *mut u8, len: usize) {
         }
     });
 }
+
+/// Uncovers one masked `.env` file entry (`bmv1:<vault_name>:<masked_5char_tail>`)
+/// only for a verified Backmux-launched child/descendant matching `registry_id`.
+///
+/// # Safety
+/// All non-null string pointers must be NUL-terminated. `out_key` and `out_value`
+/// are allocated and must be freed via `bm_secret_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_uncover_dotenv_line(
+    vault: *const bm_vault_t,
+    line: *const c_char,
+    registry_id: *const c_char,
+    program: *const c_char,
+    child_pid: u32,
+    launcher_pid: u32,
+    out_key: *mut *mut c_char,
+    out_name: *mut *mut c_char,
+    out_value: *mut *mut c_char,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if vault.is_null() || out_key.is_null() || out_name.is_null() || out_value.is_null() {
+            write_error(err, err_cap, "invalid argument: null pointer");
+            return BM_ERR_INVALID_ARG;
+        }
+        *out_key = ptr::null_mut();
+        *out_name = ptr::null_mut();
+        *out_value = ptr::null_mut();
+        let (line_s, rid_s, prog_s) = match (
+            cstr_to_str(line, "line"),
+            cstr_to_str(registry_id, "registry_id"),
+            cstr_to_str(program, "program"),
+        ) {
+            (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+            (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                write_error(err, err_cap, &e.to_string());
+                return BM_ERR_INVALID_ARG;
+            }
+        };
+        let entries = crate::vault::dotenv::parse_masked_dotenv(line_s);
+        if entries.is_empty() {
+            write_error(err, err_cap, "not a bmv1 masked dotenv entry");
+            return BM_ERR_INVALID_ARG;
+        }
+        let home = crate::util::sys::resolve_home_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let manifest = crate::agent_registry::load_manifest_cached_only(&home);
+        match crate::vault::dotenv::uncover_for_verified_launch(
+            &entries,
+            &(*vault).inner,
+            rid_s,
+            prog_s,
+            child_pid,
+            launcher_pid,
+            &manifest,
+        ) {
+            Ok((mut env_pairs, mut mask_pairs)) => {
+                use zeroize::Zeroize;
+                let kp = alloc_cstring(&env_pairs[0].0);
+                let np = alloc_cstring(&mask_pairs[0].0);
+                let vp = alloc_cstring(&env_pairs[0].1);
+                env_pairs[0].1.zeroize();
+                mask_pairs[0].1.zeroize();
+                match (kp, np, vp) {
+                    (Ok(kp), Ok(np), Ok(vp)) => {
+                        *out_key = kp;
+                        *out_name = np;
+                        *out_value = vp;
+                        BM_OK
+                    }
+                    (k_res, n_res, v_res) => {
+                        if let Ok(p) = k_res {
+                            bm_secret_free(p);
+                        }
+                        if let Ok(p) = n_res {
+                            bm_secret_free(p);
+                        }
+                        if let Ok(p) = v_res {
+                            bm_secret_free(p);
+                        }
+                        write_error(err, err_cap, "allocation failed");
+                        BM_ERR_INVALID_ARG
+                    }
+                }
+            }
+            Err(msg) => {
+                write_error(err, err_cap, &msg);
+                BM_ERR_INVALID_ARG
+            }
+        }
+    })
+}

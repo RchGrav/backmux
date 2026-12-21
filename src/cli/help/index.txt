@@ -29,13 +29,11 @@ PANES                                       save     Save a process for reuse
   manager  Manage sessions and recordings   config   Change your defaults
 AGENTS                                      remote   Configure remote machines
   mcp      Serve commands to an agent       connect  Sign in to a new machine
-  acp      Run or attach to an ACP agent    vault    Manage encrypted secrets
-  provider  Configure model providers       models   List provider models
-  todo     Review work and run ACP agents   issue    Track project issues
-  api      Run a local API operation        web      Serve Todo web UI (HTTPS)
-HELP
+  provider  Configure model providers       vault    Manage encrypted secrets
+  todo     Review work and run agents       models   List provider models
+  api      Run a local API operation        issue    Track project issues
+HELP                                        web      Serve Todo web UI (HTTPS)
   help       Show help on a topic
-  interface  Open the Backmux interface
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux

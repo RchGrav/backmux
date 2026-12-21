@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Targeted regression checks for Wave 3A CLI/status-bar polish:
 # - BM-13: `kill` on an exited record prints one stderr line pointing to `backmux help delete`
-# - BM-14: `purge all` reports exited ACP services retained for pending/malformed queued messages (and --quiet suppresses)
 # - BM-8: status bar labels saved disk bytes separately from live capture (Off / Cap Screen / Cap Full)
 set -euo pipefail
 
@@ -40,27 +39,6 @@ set -e
 line_count=$(printf '%s\n' "$kill_err" | wc -l | tr -d ' ')
 [ "$line_count" -eq 1 ] || fail "BM-13: expected 1 stderr line, got $line_count: $kill_err"
 printf '%s\n' "$kill_err" | grep -q 'backmux help delete' || fail "BM-13: missing help delete pointer: $kill_err"
-
-# BM-14: purge all retains exited ACP broker with malformed/pending queue and reports it.
-STORE="$XDG_STATE_HOME/backmux"
-FAKE_ID="$("$BM" run -di --name bm14-acp /bin/sh -c 'exit 0')"
-"$BM" wait "$FAKE_ID" >/dev/null
-python3 - "$STORE/$FAKE_ID.json" <<'PY'
-import json, sys
-p = sys.argv[1]
-d = json.load(open(p))
-d["acp_broker"] = True
-json.dump(d, open(p, "w"))
-PY
-printf '{not-valid-json\n' >"$STORE/$FAKE_ID.acp.queue"
-purge_out="$("$BM" purge all 2>&1)"
-printf '%s\n' "$purge_out" | grep -q 'with pending or malformed queued messages' || \
-  fail "BM-14: purge all did not report retained ACP queue: $purge_out"
-[ -f "$STORE/$FAKE_ID.json" ] && [ -f "$STORE/$FAKE_ID.acp.queue" ] || \
-  fail "BM-14: purge all deleted queued ACP record"
-purge_quiet="$("$BM" purge all --quiet 2>&1)"
-[ -z "$purge_quiet" ] || fail "BM-14: purge all --quiet emitted output: $purge_quiet"
-rm -f "$STORE/$FAKE_ID.json" "$STORE/$FAKE_ID.acp.queue"
 
 # BM-8: bar distinguishes Saved storage from active Cap Screen / Cap Full.
 "$BM" config set wizard skipped >/dev/null

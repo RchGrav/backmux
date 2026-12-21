@@ -91,7 +91,7 @@ fn cline_pins_the_local_provider_for_acp_and_chat() {
     );
     assert_eq!(provider["settings"]["model"].as_str(), env("CLINE_MODEL"));
     assert!(
-        crate::acp::records::parse_rfc3339_ms(provider["updatedAt"].as_str().unwrap()).is_some()
+        crate::util::sys::parse_rfc3339_ms(provider["updatedAt"].as_str().unwrap()).is_some()
     );
 }
 
@@ -184,27 +184,6 @@ fn kimi_code_uses_a_private_model_definition_and_a_local_token_from_the_environm
     assert!(text.contains("base_url = \"http://127.0.0.1:4321/v1\""));
     assert!(text.contains("api_key_env = \"BACKMUX_LOCAL_KEY\""));
     assert!(!text.contains("local-token"));
-}
-
-#[test]
-fn cline_uses_the_session_specific_mcp_command_and_no_provider_credentials() {
-    use crate::acp::protocol::backmux_mcp_server_config_with_role;
-    let acp =
-        backmux_mcp_server_config_with_role("/path with spaces/backmux", "abc123", Some("worker"));
-    let settings: serde_json::Value = serde_json::from_str(&cline_settings(&acp)).unwrap();
-    let local = &settings["mcpServers"]["backmux"];
-    assert_eq!(local["command"], acp.command);
-    assert_eq!(
-        local["args"],
-        json!(["mcp", "--session", "abc123", "--control"])
-    );
-    assert_eq!(local["env"], json!({"BACKMUX_ROLE":"worker"}));
-    let test = crate::bmux::test_sandbox::mcp_server();
-    let settings: serde_json::Value = serde_json::from_str(&cline_settings(&test)).unwrap();
-    let sandbox = &settings["mcpServers"]["backmux"];
-    assert_eq!(sandbox["command"], "/tools/backmux");
-    assert_eq!(sandbox["args"], json!(["mcp", "--control"]));
-    assert_eq!(sandbox["env"], json!({}));
 }
 
 #[test]

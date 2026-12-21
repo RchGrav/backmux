@@ -109,7 +109,6 @@ struct Live {
     tracker: workflow::Tracker,
     flow: std::sync::Arc<workflow::Flow>,
     blocked: bool,
-    read_ms: u64,
     claim: Claim,
     host: Host,
     execution: Value,
@@ -138,37 +137,7 @@ impl Live {
         self.setup(c, wake, created)
     }
     fn agent(&mut self, c: &Context, wake: &Notification) -> Result<()> {
-        if self.claim.plan["runner"] == "native" {
-            return native_runner::launch(self, c, wake);
-        }
-        self.check(c)?;
-        if let Some(remote) = &mut self.remote {
-            remote.serve(c, self.claim.run, self.host.config.clone())?;
-        } else {
-            workspace::validate(c.path, &self.claim.workspace)?;
-            skills::deploy(&self.claim.workspace, &c.skills)?;
-        }
-        let plan = serde_json::from_value(self.claim.plan.clone()).map_err(error)?;
-        let receipt = json!(self.host.launch_session(plan, true)?);
-        self.execution = receipt["execution"].clone();
-        let id = self.claim.run;
-        open(c.path, false)?.execution_started(id, c.actor, &self.execution)?;
-        let meta = call(
-            &mut self.host,
-            "agent.attach",
-            json!({"broker":receipt["broker"],"read_timeout_ms":self.read_ms}),
-        )?;
-        open(c.path, false)?.session_started(id, c.actor, meta["session"].as_str())?;
-        self.check(c)?;
-        let rendered = self
-            .flow
-            .render_issue(self.claim.issue.take(), self.claim.attempt)?;
-        let prompt = self
-            .host
-            .masker
-            .mask_str(rendered["prompt"].as_str().unwrap());
-        open(c.path, false)?.run_prompt(id, &prompt)?;
-        self.prompt(c, wake, &prompt)
+        native_runner::launch(self, c, wake)
     }
     fn check(&self, c: &Context) -> Result<()> {
         let j = open(c.path, false)?;

@@ -3,7 +3,7 @@
 //! reach background callers as the worker discovers older occurrences.
 use super::{closed, failure, ActionResult, Archive, OccurrenceRef, Runner, Settings};
 use crate::{
-    acp::probe::CancelPipe,
+    util::cancel::CancelPipe,
     api::{history::search_timeout, ProcessRef},
 };
 use serde_json::json;

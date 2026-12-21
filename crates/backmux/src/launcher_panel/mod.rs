@@ -1,22 +1,20 @@
-//! Native Agent Launcher picker panel opened by `Ctrl-Space /`.
+//! Deterministic Named System-Shell Native Agent Launcher (`Ctrl-Space /`).
 //!
-//! Lists registry-backed and locally installed agent CLIs (`claude`, `codex`,
-//! `agy`, `gemini`, `opencode`, etc.) alongside a bottom
-//! `"Backmux Interface (ACP)"` fallback entry and a target machine selector
-//! (`local` or linked remote `@<machine>`). Launching a native CLI injects
-//! Backmux MCP configuration automatically (`crate::mcp::inject`) so every
-//! launched agent acts as a Backmux concierge out of the box.
+//! Lists saved named profiles (e.g., `omega`, `diamond`, `carboncore`) and
+//! registry-backed native agent CLIs (`claude`, `codex`, `agy`, `gemini`,
+//! `opencode`, etc.) with a target machine selector (`local` or linked remote
+//! `@<machine>`). Launches inside a hosting system shell (`shell=on` frame) with
+//! deterministic name reclamation (`<name>` when idle, `<name>-2..N` when
+//! running), `BACKMUX_REGISTRY_ID`, and automatic Backmux MCP injection.
 mod render;
 
-use crate::acp::{
-    harnesses::all_harnesses,
-    registry::{
-        detect_registry_agents, find_on_path, load_registry_cached_only, resolve_home_dir,
-        AgentAvailability, Platform,
-    },
+use crate::agent_registry::{
+    all_harnesses, find_harness, find_on_path, load_manifest_cached_only,
 };
 use crate::api::{self, linked_machines, CallerScope};
+use crate::bmux::profiles::{load_profiles, resolve_deterministic_launch_name};
 use crate::mcp::inject::{prepare, prepare_remote, McpInjectOpts};
+use crate::util::sys::resolve_home_dir;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -49,21 +47,24 @@ pub enum LauncherAction {
         name: String,
         machine: Option<String>,
     },
-    OpenInterface,
 }
 
 const ENTRY_INSTALLED: u8 = 1 << 0;
-const ENTRY_INTERFACE_FALLBACK: u8 = 1 << 1;
+const ENTRY_PROFILE: u8 = 1 << 1;
 
 const PANEL_OPEN: u8 = 1 << 0;
 const PANEL_MSG_ERR: u8 = 1 << 1;
 
-/// One selectable harness entry in the launcher list.
+/// One selectable profile or native harness entry in the launcher list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LauncherEntry {
     pub id: String,
+    pub harness_id: String,
+    pub registry_id: String,
     pub display_name: String,
     pub bin: String,
+    pub profile_cwd: Option<PathBuf>,
+    pub profile_model: Option<String>,
     pub flags: u8,
 }
 
@@ -72,8 +73,8 @@ impl LauncherEntry {
         (self.flags & ENTRY_INSTALLED) != 0
     }
 
-    pub fn is_interface_fallback(&self) -> bool {
-        (self.flags & ENTRY_INTERFACE_FALLBACK) != 0
+    pub fn is_profile(&self) -> bool {
+        (self.flags & ENTRY_PROFILE) != 0
     }
 }
 
@@ -172,44 +173,95 @@ impl LauncherPanel {
             .unwrap_or_default();
         let home = resolve_home_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut seen = BTreeSet::new();
+        let mut profiles_list = Vec::new();
         let mut list = Vec::new();
+        let reg = load_manifest_cached_only(&home);
 
-        // 1. Built-in known agent harnesses (native CLIs first).
+        // 1. Saved named profiles (free user names like `omega`, `diamond`, `carboncore`).
+        for prof in load_profiles(&self.store_dir) {
+            let hid = find_harness(&prof.harness)
+                .map(|h| h.id.to_string())
+                .unwrap_or_else(|| prof.harness.clone());
+            let bin_name = find_harness(&hid)
+                .map(|h| h.bin.to_string())
+                .unwrap_or_else(|| hid.clone());
+            let found = find_on_path(&path_var, &bin_name);
+            let registry_id = reg
+                .agents
+                .iter()
+                .find(|a| a.id == hid)
+                .map(|a| a.registry_id.clone())
+                .unwrap_or_else(|| format!("backmux-registry://native/{hid}@latest"));
+            let profile_cwd = prof
+                .cwd
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let profile_model = prof
+                .connection
+                .to_route()
+                .map(|r| r.model)
+                .filter(|m| !m.is_empty());
+            profiles_list.push(LauncherEntry {
+                id: prof.name.clone(),
+                harness_id: hid,
+                registry_id,
+                display_name: prof.name,
+                bin: found
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or(bin_name),
+                profile_cwd,
+                profile_model,
+                flags: ENTRY_PROFILE | if found.is_some() { ENTRY_INSTALLED } else { 0 },
+            });
+        }
+
+        // 2. Built-in known agent harnesses (native CLIs first).
         for spec in all_harnesses() {
-            if !seen.insert(spec.name.to_string()) {
+            if !seen.insert(spec.id.to_string()) {
                 continue;
             }
-            let found = find_on_path(&path_var, spec.name);
+            let found = find_on_path(&path_var, spec.bin);
+            let registry_id = reg
+                .agents
+                .iter()
+                .find(|a| a.id == spec.id)
+                .map(|a| a.registry_id.clone())
+                .unwrap_or_else(|| format!("backmux-registry://native/{}@latest", spec.id));
             list.push(LauncherEntry {
-                id: spec.name.to_string(),
+                id: spec.id.to_string(),
+                harness_id: spec.id.to_string(),
+                registry_id,
                 display_name: spec.display_name.to_string(),
                 bin: found
                     .as_ref()
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| spec.name.to_string()),
+                    .unwrap_or_else(|| spec.bin.to_string()),
+                profile_cwd: None,
+                profile_model: None,
                 flags: if found.is_some() { ENTRY_INSTALLED } else { 0 },
             });
         }
 
-        // 2. Additional locally detected CLI candidates from cached ACP registry.
-        let reg = load_registry_cached_only(&home);
-        let platform = Platform::current();
-        for item in detect_registry_agents(&reg, &path_var, &home, &platform) {
-            let cli_name = item.agent.id.trim_end_matches("-acp").to_string();
-            if cli_name.is_empty() || !seen.insert(cli_name.clone()) {
+        // 3. Additional locally detected CLI candidates from cached native registry.
+        for agent in reg.agents {
+            if agent.id.is_empty() || !seen.insert(agent.id.clone()) {
                 continue;
             }
-            let found = find_on_path(&path_var, &cli_name);
-            let installed = found.is_some()
-                || matches!(item.availability, AgentAvailability::Available(_));
+            let found = find_on_path(&path_var, &agent.bin);
             list.push(LauncherEntry {
-                id: cli_name.clone(),
-                display_name: item.agent.display_name().to_string(),
+                id: agent.id.clone(),
+                harness_id: agent.id,
+                registry_id: agent.registry_id,
+                display_name: agent.name,
                 bin: found
                     .as_ref()
                     .map(|p| p.display().to_string())
-                    .unwrap_or(cli_name),
-                flags: if installed { ENTRY_INSTALLED } else { 0 },
+                    .unwrap_or(agent.bin),
+                profile_cwd: None,
+                profile_model: None,
+                flags: if found.is_some() { ENTRY_INSTALLED } else { 0 },
             });
         }
 
@@ -219,16 +271,8 @@ impl LauncherPanel {
                 .cmp(&a.is_installed())
                 .then_with(|| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()))
         });
-
-        // 3. Always include the ACP `backmux interface` fallback at the bottom.
-        list.push(LauncherEntry {
-            id: "interface".into(),
-            display_name: "Backmux Interface (ACP)".into(),
-            bin: "interface".into(),
-            flags: ENTRY_INSTALLED | ENTRY_INTERFACE_FALLBACK,
-        });
-
-        self.entries = list;
+        profiles_list.extend(list);
+        self.entries = profiles_list;
         let entry_count = self.entries.len().min(usize::from(u16::MAX)) as u16;
         if self.selected >= entry_count {
             self.selected = entry_count.saturating_sub(1);
@@ -256,14 +300,10 @@ impl LauncherPanel {
         let Some(entry) = self.entries.get(usize::from(self.selected)).cloned() else {
             return LauncherAction::None;
         };
-        if entry.is_interface_fallback() {
-            self.hide();
-            return LauncherAction::OpenInterface;
-        }
         let remote = self.selected_machine().map(str::to_owned);
         if remote.is_none() && !entry.is_installed() {
             self.set_msg(
-                format!("{} ('{}') is not installed on PATH.", entry.display_name, entry.id),
+                format!("{} ('{}') is not installed on PATH.", entry.display_name, entry.harness_id),
                 true,
             );
             return LauncherAction::Redraw;
@@ -289,38 +329,77 @@ impl LauncherPanel {
         entry: &LauncherEntry,
         remote: Option<&str>,
         backmux_bin: &str,
-    ) -> Result<Value, String> {
-        let base_argv = vec![if remote.is_some() {
+    ) -> Result<(Value, String), String> {
+        let launch_name = if remote.is_some() {
             entry.id.clone()
+        } else {
+            resolve_deterministic_launch_name(&self.store_dir, &entry.id)
+        };
+        let mut cli_argv = vec![if remote.is_some() {
+            entry.harness_id.clone()
         } else {
             entry.bin.clone()
         }];
-        let (extra_args, env) = if remote.is_some() {
+        if let Some(m) = entry.profile_model.as_deref().filter(|s| !s.is_empty()) {
+            if matches!(entry.harness_id.as_str(), "claude" | "codex" | "gemini" | "opencode" | "aider") {
+                cli_argv.push("--model".into());
+                cli_argv.push(m.to_string());
+            }
+        }
+        let (extra_args, mut env) = if remote.is_some() {
             // Never leak local config paths, local binary path, or local cwd to a remote host.
             prepare_remote(
-                &entry.id,
+                &entry.harness_id,
                 "backmux",
-                Some(&entry.id),
+                Some(&launch_name),
                 self.parent_id.as_deref(),
-                &base_argv,
+                &cli_argv,
             )
         } else {
             let inj = prepare(
                 &McpInjectOpts {
-                    harness: entry.id.clone(),
+                    harness: entry.harness_id.clone(),
                     store_dir: self.store_dir.clone(),
                     backmux_bin: backmux_bin.to_string(),
                     session_id: None,
-                    agent_name: Some(entry.id.clone()),
+                    agent_name: Some(launch_name.clone()),
                     parent_id: self.parent_id.clone(),
                     mcp_http_url: None,
                     mcp_bearer_token: None,
                 },
-                &base_argv,
+                &cli_argv,
             )?;
             (inj.extra_args, inj.env)
         };
-        let mut argv = base_argv;
+        env.insert("BACKMUX_REGISTRY_ID".into(), entry.registry_id.clone());
+        let effective_cwd = if remote.is_none() {
+            entry
+                .profile_cwd
+                .as_deref()
+                .filter(|p| p.is_dir())
+                .or_else(|| self.active_cwd.as_deref().filter(|p| p.is_dir()))
+        } else {
+            None
+        };
+        if let Some(cwd) = effective_cwd {
+            let dotenv = cwd.join(".env");
+            if std::fs::symlink_metadata(&dotenv).is_ok_and(|m| m.is_file()) {
+                if let Ok(text) = std::fs::read_to_string(&dotenv) {
+                    if !crate::vault::dotenv::parse_masked_dotenv(&text).is_empty() {
+                        env.insert("BACKMUX_DOTENV_PATH".into(), dotenv.display().to_string());
+                    }
+                }
+            }
+        }
+        // Host the native CLI inside the user's system shell (`shell=on` frame):
+        // passes binary + auto-MCP flags via "$@" and drops to an interactive shell on exit.
+        let mut argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            r#""$@"; exec "${SHELL:-/bin/sh}" -i"#.into(),
+            "--".into(),
+        ];
+        argv.extend(cli_argv);
         argv.extend(extra_args);
         let env_obj: serde_json::Map<String, Value> = env
             .into_iter()
@@ -329,20 +408,18 @@ impl LauncherPanel {
         let mut args = json!({
             "mode": "pty",
             "argv": argv,
-            "name": entry.id,
+            "name": launch_name,
             "cols": 120,
             "rows": 40,
             "env": Value::Object(env_obj),
         });
-        if remote.is_none() {
-            if let Some(cwd) = self.active_cwd.as_deref().filter(|p| p.is_dir()) {
-                args["cwd"] = json!(cwd.display().to_string());
-            }
+        if let Some(cwd) = effective_cwd {
+            args["cwd"] = json!(cwd.display().to_string());
         }
         if let Some(host) = remote {
             args["host"] = json!(host);
         }
-        Ok(args)
+        Ok((args, launch_name))
     }
 
     fn launch_native(
@@ -353,13 +430,13 @@ impl LauncherPanel {
         let backmux_bin = std::env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "backmux".into());
-        let mut args = self.build_launch_payload(entry, remote, &backmux_bin)?;
+        let (mut args, mut launch_name) = self.build_launch_payload(entry, remote, &backmux_bin)?;
         let cfg = api::Config {
             session_id: "launcher".into(),
             store_dir: self.store_dir.clone(),
             vault_path: Some(self.store_dir.join("vault")),
             control: true,
-            verbs: vec!["run".into(), "detach".into(), "manager".into(), "acp".into()],
+            verbs: vec!["run".into(), "detach".into(), "manager".into()],
             backmux_bin,
             caller: CallerScope {
                 operator: true,
@@ -373,17 +450,22 @@ impl LauncherPanel {
         let mut reply = host
             .call("process.launch", args.clone(), Some(false))
             .map_err(|e| e.to_string())?;
-        // Allow launching the same harness more than once (or after an ended record).
-        if reply.body["status"] != "ok"
+        // Deterministic <name>-2..N fallback if an ended store record holds <name>.
+        let mut suffix: u16 = 2;
+        while reply.body["status"] != "ok"
+            && suffix < 64
             && reply.body["error"]["message"]
                 .as_str()
                 .is_some_and(|m| m.contains("already exists"))
         {
-            if let Some(obj) = args.as_object_mut() {
-                obj.remove("name");
+            launch_name = format!("{}-{suffix}", entry.id);
+            suffix += 1;
+            args["name"] = json!(launch_name);
+            if let Some(env_obj) = args["env"].as_object_mut() {
+                env_obj.insert("BACKMUX_NAME".into(), json!(launch_name));
             }
             reply = host
-                .call("process.launch", args, Some(false))
+                .call("process.launch", args.clone(), Some(false))
                 .map_err(|e| e.to_string())?;
         }
         if reply.body["status"] != "ok" {
@@ -400,7 +482,7 @@ impl LauncherPanel {
         if id.is_empty() {
             return Err("Launcher did not receive a process ID.".into());
         }
-        Ok((id, entry.id.clone()))
+        Ok((id, launch_name))
     }
 
     pub fn handle_key(&mut self, key: &[u8]) -> LauncherAction {
@@ -428,10 +510,6 @@ impl LauncherPanel {
             b"\t" | b"m" | b"M" => {
                 self.cycle_machine();
                 LauncherAction::Redraw
-            }
-            b"i" | b"I" => {
-                self.hide();
-                LauncherAction::OpenInterface
             }
             b"\r" | b"\n" => self.launch_selected(),
             b"r" | b"R" => {
@@ -463,101 +541,4 @@ impl LauncherPanel {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn discovers_fake_cli_cycles_machine_and_injects_mcp() {
-        let tmp = tempfile::tempdir().unwrap();
-        let bin_dir = tmp.path().join("bin");
-        let store = tmp.path().join("store");
-        let links = store.join("links");
-        std::fs::create_dir_all(&bin_dir).unwrap();
-        std::fs::create_dir_all(&links).unwrap();
-
-        let fake_claude = bin_dir.join("claude");
-        std::fs::write(&fake_claude, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        std::fs::write(
-            links.join("linuxbox.list"),
-            format!("pid {}\nmachine xyz\n", std::process::id()),
-        )
-        .unwrap();
-
-        let mut panel = LauncherPanel::new(store.clone(), Some(tmp.path().to_path_buf()));
-        panel.path_override = Some(bin_dir.display().to_string());
-        panel.show(None);
-        assert!(panel.is_open());
-
-        let claude = panel.entries().iter().find(|e| e.id == "claude").unwrap().clone();
-        assert!(claude.is_installed());
-        assert!(panel.entries().last().unwrap().is_interface_fallback());
-
-        // Machine selector starts at local, cycles to linuxbox.
-        assert_eq!(panel.selected_machine(), None);
-        panel.handle_key(b"\t");
-        assert_eq!(panel.selected_machine(), Some("linuxbox"));
-
-        // Payload injects --mcp-config and BACKMUX_MCP_CONFIG.
-        let payload = panel.build_launch_payload(&claude, None, "/bin/backmux").unwrap();
-        assert_eq!(payload["mode"], "pty");
-        let argv = payload["argv"].as_array().unwrap();
-        assert!(argv.iter().any(|v| v == "--mcp-config"), "{argv:?}");
-        assert!(payload["env"]["BACKMUX_MCP_CONFIG"].as_str().is_some());
-
-        // Shortcut 'i' triggers ACP interface fallback.
-        assert_eq!(panel.handle_key(b"i"), LauncherAction::OpenInterface);
-        assert!(!panel.is_open());
-    }
-
-    #[test]
-    fn remote_launch_emits_zero_local_paths() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = tmp.path().join("store");
-        let store_str = store.display().to_string();
-        let panel = LauncherPanel::new(store.clone(), Some(PathBuf::from("/Users/local/proj")));
-
-        for id in ["claude", "codex", "opencode"] {
-            let entry = LauncherEntry {
-                id: id.into(),
-                display_name: id.into(),
-                bin: format!("/Users/local/bin/{id}"),
-                flags: ENTRY_INSTALLED,
-            };
-            let payload = panel
-                .build_launch_payload(&entry, Some("linuxbox"), "/Users/local/backmux")
-                .unwrap();
-            assert!(payload.get("cwd").is_none(), "{id}: {payload}");
-            assert_eq!(payload["host"], "linuxbox");
-
-            let argv = payload["argv"].as_array().unwrap();
-            assert!(!argv.iter().any(|v| v == "--mcp-config"), "{id}: {argv:?}");
-            for a in argv {
-                let s = a.as_str().unwrap();
-                assert!(!s.contains("/Users/"), "{id}: {s}");
-                assert!(!s.contains(&store_str), "{id}: {s}");
-            }
-            if id == "codex" {
-                assert!(
-                    argv.iter().any(|v| v == "mcp_servers.backmux.command=\"backmux\""),
-                    "{argv:?}"
-                );
-            }
-
-            let env = payload["env"].as_object().unwrap();
-            assert!(!env.contains_key("BACKMUX_MCP_CONFIG"), "{id}: {env:?}");
-            assert!(!env.contains_key("OPENCODE_CONFIG"), "{id}: {env:?}");
-            assert_eq!(env["BACKMUX_MCP_BIN"], "backmux");
-            assert_eq!(env["BACKMUX_NAME"], id);
-            assert!(env["BACKMUX_CONCIERGE_HINT"].as_str().is_some());
-            for (k, v) in env {
-                let s = v.as_str().unwrap();
-                assert!(!s.contains("/Users/"), "{id} env {k}={s}");
-                assert!(!s.contains(&store_str), "{id} env {k}={s}");
-            }
-        }
-        assert!(!store.join("mcp-launch").exists());
-    }
-}
+mod tests;

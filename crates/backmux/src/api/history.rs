@@ -1,14 +1,19 @@
 //! History queries are bound to the broker's working directory. Never accept
 //! a filesystem path, executable or registry override from an MCP request.
-use super::{native::Runner, reply::Reply, Config, OccurrenceRef};
-use crate::acp::probe::CancelPipe;
+use super::{native::Runner, reply::Reply, OccurrenceRef};
+#[cfg(test)]
+use super::Config;
+use crate::util::cancel::CancelPipe;
 use crate::{
     history::{short, snippet, Catalog, Session},
     vault::mask::mask_json_value,
 };
 use serde_json::{json, Value};
-use std::{path::Path, time::Instant};
+#[cfg(test)]
+use std::path::Path;
+use std::time::Instant;
 
+#[cfg(test)]
 impl Catalog<'_> {
     /// The history picker needs one preview from the same search as history.search.
     pub(crate) fn first_match(

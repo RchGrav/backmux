@@ -88,7 +88,6 @@ bool backmux_call_elsewhere(const struct backmux_run_record *r, const char *curr
  * waiter (-w, foreground, --rm, --restart) does; a plain -d process has none. */
 bool backmux_call_records_exit(const struct backmux_run_record *r);
 /* Credential mappings on a durable broker are part of its launch recipe. */
-bool backmux_broker_maps_credentials(int argc, char *const *argv);
 
 /* Wakes a wait on a process record when the record folder changes (an exit
  * stamp, a rewrite, a removal) or when the record's program exits. */
@@ -303,7 +302,8 @@ void backmux_child_identity_prepare(const char *id, const char *name, bool tty);
  * `backmux_child_secrets_free_masker`. */
 struct bm_masker;
 int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                  int secretc, char **secrets, struct bm_masker **out_masker);
+                                  int secretc, char **secrets, int envc, char *const *env,
+                                  int argc, char **launch_argv, struct bm_masker **out_masker);
 void backmux_child_secrets_free_masker(struct bm_masker *masker);
 void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
@@ -320,23 +320,10 @@ int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, co
 int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd);
 void backmux_secret_masker_close(struct backmux_secret_masker *m);
 
-/* Policy loading and terminal harness skip-permission flag injection
- * (runtime/policy_apply.c). */
-struct backmux_policy_plan {
-    int argc;
-    char **argv; /* non-NULL only when argv was augmented with skip-permission flags */
-};
-int backmux_policy_apply(const struct backmux_invocation *inv,
-                         const struct backmux_start_options *opts,
-                         struct backmux_policy_plan *plan);
-int backmux_policy_prepare_launch(const struct backmux_invocation *inv,
-                                  const struct backmux_start_options *opts,
-                                  int *argc_inout, char ***observed_out, char ***launch_out);
-void backmux_policy_plan_free(struct backmux_policy_plan *plan);
 void backmux_recipe_free_launch_lists(struct backmux_recipe *r);
 int backmux_report_start_failure(const char *name, int err_no, const char *detail);
 
-/* Message input, delivery and history (runtime/acp_msg.c). */
+/* Message input, delivery and history (runtime/msg_history.c). */
 /* Validate the exact API byte count or trim line endings for CLI input. */
 bool backmux_msg_stdin_size(const char *text, size_t *length);
 
@@ -345,17 +332,10 @@ int backmux_prepare_message(const struct backmux_store *store, const char *as, c
                             bool embedded, bool wait_reply, struct bm_message_route *route);
 bool backmux_managed_agent_id(char id[ID_STR_LEN]);
 int backmux_message_sender(const struct backmux_store *store, const char *as, bool embedded, char id[ID_STR_LEN]);
-int backmux_acp_msg_deliver(const struct backmux_store *target_store,
-                            const char *target_id, const char *target_label, bool submit,
-                            const struct bm_message_route *route,
-                            const char *text,
-                            size_t text_len);
 int backmux_msg_history(const struct backmux_store *target_store,
                         const struct backmux_store *user_store,
                         const struct backmux_run_record *r,
                         const char *target_label,
                         const char *want);
-bool backmux_acp_msg_has_pending(const struct backmux_store *store,
-                                 const struct backmux_run_record *r);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

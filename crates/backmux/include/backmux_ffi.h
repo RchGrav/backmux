@@ -172,145 +172,20 @@ int64_t bm_oauth_relay_remaining_ms(const bm_oauth_relay_t *relay);
  * frees the relay handle. */
 void bm_oauth_relay_stop(bm_oauth_relay_t *relay);
 
-/* --- ACP stdio broker --- */
-
-typedef struct {
-    const char *backmux_bin;        /* NULL resolves to current exe (local) or remote abs path (--host) */
-    const char *backmux_session_id; /* NULL disables automatic mcpServers injection */
-    const char *host;               /* Optional --host <name> SSH target */
-    const char *cwd;                /* Optional --cwd <dir> */
-    const char *harness;            /* Optional built-in harness name */
-    const char *role;               /* Optional role (e.g. "operator") */
-    const char *vault_path;         /* Optional vault path for secrets & masking */
-    const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
-    size_t command_argc;
-} bm_acp_broker_cfg_t;
-
-/* Returns 1 if `name` is a built-in ACP harness, 0 otherwise. */
-int bm_acp_has_harness(const char *name);
-
-/* Validates `--agent` synchronously before starting a durable broker. Returns BM_OK on success. */
-int bm_acp_validate_agent(const char *agent,
-                          const char *host,
-                          char *err,
-                          size_t err_cap);
-
-/* Runs the ACP stdio broker until EOF on stdin/stdout. When `exit_code_out`
- * is non-null, writes the target process exit status (or `128 + sig`). */
-int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
-                      int *exit_code_out,
-                      char *err,
-                      size_t err_cap);
-
-/* --- Durable headless ACP broker server --- */
-
-typedef struct {
-    const char *id;                 /* Backmux process/session ID (required) */
-    const char *store_dir;          /* Backmux store base directory (required) */
-    const char *backmux_bin;        /* Absolute path to backmux binary (NULL defaults to current exe) */
-    const char *host;               /* Optional --host <name> SSH target */
-    const char *cwd;                /* Optional --cwd <dir> */
-    const char *harness;            /* Optional built-in harness name */
-    const char *role;               /* Optional role (e.g. "operator") */
-    const char *vault_path;         /* Optional vault path for secrets & masking */
-    const char *policy;             /* Optional permission policy name (--policy) */
-    const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
-    size_t command_argc;
-    const char *const *refs;        /* ENV=NAME references borrowed until bm_acp_serve returns. */
-    size_t ref_count;
-    const char *system_prompt;      /* Optional text borrowed until bm_acp_serve returns. */
-} bm_acp_serve_cfg_t;
-
-/* Runs the durable headless ACP broker server on `<store_dir>/console/<id>.acp.sock`
- * with append-only masked event log segments `<store_dir>/logs/<id>.acp.<N>`,
- * one per harness session, holding the lock `<store_dir>/console/<id>.acp.lock`. */
-int bm_acp_serve(const bm_acp_serve_cfg_t *cfg,
-                 int *exit_code_out,
-                 char *err,
-                 size_t err_cap);
-
-/* Connects stdin/stdout to an existing ACP broker socket at
- * `<store_dir>/console/<id>.acp.sock`. */
-int bm_acp_connect(const char *store_dir,
-                   const char *id,
-                   char *err,
-                   size_t err_cap);
-
-typedef enum {
-    BM_ACP_MSG_SENT           = 0,
-    BM_ACP_MSG_QUEUED         = 1,
-    BM_ACP_MSG_QUEUED_DOWN    = 2,
-    BM_ACP_MSG_QUEUE_FULL     = 3,
-    BM_ACP_MSG_QUEUED_TIMEOUT = 4
-} bm_acp_msg_status_t;
-
-typedef struct {
-    const char *store_dir;    /* Backmux store base directory */
-    const char *id;           /* Target ACP broker record ID */
-    const char *text;         /* Message bytes (may contain embedded NULs) */
-    size_t text_len;          /* Byte length of `text` */
-    const char *from;         /* Optional sender display name */
-    const char *from_id;      /* Optional sender Backmux ID */
-    int is_operator;          /* Non-zero if sender is an outside inbox or remote */
-    int want_reply;           /* Non-zero to include reply instructions */
-    const char *payload_json; /* Optional JSON object string (NULL if none) */
-} bm_acp_msg_req_t;
-
-typedef struct {
-    int status;         /* bm_acp_msg_status_t */
-    char id[16];        /* 6-hex message ID */
-    uint32_t position;  /* 1-based queue position when queued */
-    char reason[128];   /* optional detail when queued (e.g. agent stdin closed) */
-} bm_acp_msg_res_t;
-
-/* Sends a message to an ACP broker via `_backmux/msg`, or enqueues it directly
- * into `<msg_dir>/<id>.acp.queue` when the broker is not running. */
-int bm_acp_msg_send(const bm_acp_msg_req_t *req,
-                    bm_acp_msg_res_t *out,
-                    char *err,
-                    size_t err_cap);
-
-typedef void (*bm_acp_queued_cb_t)(void *ctx,
-                                   const char *id,
-                                   int64_t ts_secs,
-                                   const char *from,
-                                   const char *status,
-                                   const char *error_msg,
-                                   const char *text,
-                                   size_t text_len);
-
-/* Visits the published queue for ACP broker `id`. Status is queued or sending. */
-int bm_acp_queue_for_each(const char *store_dir,
-                          const char *id,
-                          bm_acp_queued_cb_t cb,
-                          void *ctx,
-                          char *err,
-                          size_t err_cap);
-
-/* Returns 1 if ACP broker `id` has pending queued messages in its durable queue
- * (or an unreadable queue file is present), 0 otherwise. */
-int bm_acp_queue_has_pending(const char *store_dir, const char *id);
-
-typedef enum {
-    BM_DEPLOY_ALREADY_INSTALLED = 0,
-    BM_DEPLOY_INSTALLED         = 1
-} bm_deploy_status_t;
-
-typedef struct {
-    int status;         /* bm_deploy_status_t */
-    char os[32];
-    char arch[32];
-    char acp_path[512];
-} bm_acp_deploy_result_t;
-
-/* Probes and installs an ACP harness on a remote host using its configured
- * transport command (`transport[0..transport_argc]`). */
-int bm_acp_remote_install(const char *const *transport,
-                          size_t transport_argc,
-                          const char *harness,
-                          bm_acp_deploy_result_t *out_result,
-                          char *err,
-                          size_t err_cap);
+/* Uncovers one masked .env line (`ENV=bmv1:<vault_name>:<...tail5>`) only for a
+ * verified Backmux-launched child/descendant matching `registry_id`.
+ * Returned strings are freed via `bm_secret_free`. */
+int bm_vault_uncover_dotenv_line(const bm_vault_t *vault,
+                                 const char *line,
+                                 const char *registry_id,
+                                 const char *program,
+                                 uint32_t child_pid,
+                                 uint32_t launcher_pid,
+                                 char **out_key,
+                                 char **out_name,
+                                 char **out_value,
+                                 char *err,
+                                 size_t err_cap);
 
 /* --- MCP stdio server and registry --- */
 
@@ -354,60 +229,6 @@ int bm_mcp_registry_remove(const char *registry_path,
                            const char *name,
                            char *err,
                            size_t err_cap);
-
-/* --- Interactive interface --- */
-
-typedef struct {
-    const char *version;      /* Backmux build version string (optional) */
-    const char *cwd;          /* Working directory displayed on startup (optional) */
-    const char *store_dir;    /* The user's store, where ACP broker sockets are (optional) */
-    int skip_permissions;     /* Nonzero for --dangerously-skip-permissions */
-    const char *prefix_label; /* Configured pane prefix label, e.g. "Ctrl-Space" (optional) */
-    int continue_recent;      /* Nonzero for -c / --continue */
-    int resume_picker;        /* Nonzero for -r / --resume without target */
-    const char *resume_target;/* Target name or ID for -r / --resume <target> (optional) */
-    const char *session_name; /* Session name for -n / --name <name> (optional) */
-    const char *initial_query;/* Initial prompt query (optional) */
-    const char *model;        /* Initial model for --model <model> (optional) */
-    const char *permission_mode; /* Initial permission mode for --permission-mode (optional) */
-    const char *const *add_dirs; /* Additional accessible directories for --add-dir */
-    size_t add_dir_count;
-    int print_mode;           /* Nonzero for -p / --print */
-    const char *output_format;/* "text" or "json" for --output-format (optional) */
-    const char *profile;      /* Saved agent profile name for --profile <name> (optional) */
-} bm_interface_cfg_t;
-
-/* Runs the Backmux primary-screen interactive interface until exit. */
-int bm_interface_run(const bm_interface_cfg_t *cfg,
-                     char *err,
-                     size_t err_cap);
-
-/* --- Permission policies --- */
-
-typedef struct {
-    int skip_permissions; /* -1 unset, 0 off, 1 on */
-} bm_policy_t;
-
-/* Loads policy `name` from `<home>/.config/backmux/policies/<name>.txt`
- * (or compiled-in `default` when `default.txt` is absent). Free with `bm_policy_free`. */
-int bm_policy_load(const char *home,
-                   const char *name,
-                   bm_policy_t **out,
-                   char *err,
-                   size_t err_cap);
-
-/* Frees a policy returned by `bm_policy_load`. */
-void bm_policy_free(bm_policy_t *policy);
-
-/* Looks up static skip-permission CLI flags for exact CLI binary `program`.
- * Returns 1 if found (setting `*out_args` and `*out_count`), 0 otherwise. */
-int bm_acp_harness_skip_permissions_args(const char *program,
-                                         const char *const **out_args,
-                                         size_t *out_count);
-
-/* Returns 1 if `arg` is a permission/approval flag already handled by CLI
- * binary `program` (exact match or `--flag=...`), 0 otherwise. */
-int bm_acp_harness_has_permission_flag(const char *program, const char *arg);
 
 #ifdef __cplusplus
 }

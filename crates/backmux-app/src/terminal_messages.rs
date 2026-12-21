@@ -37,7 +37,7 @@ impl Ids {
         // Begin at a random ID for a new mailbox. On restart continue after
         // the last retained ID, skipping earlier entries even after wraparound.
         let mut id = self.next.unwrap_or_else(|| {
-            u32::from_str_radix(&backmux::acp::queue::generate_msg_id(&[]), 16).unwrap()
+            u32::from_str_radix(&backmux::util::sys::generate_msg_id(&[]), 16).unwrap()
         });
         loop {
             let word = self.words.get(&(id / 64)).copied().unwrap_or_default();

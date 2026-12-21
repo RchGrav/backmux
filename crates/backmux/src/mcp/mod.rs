@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::acp::protocol::{JsonRpcRequest, JsonRpcResponse};
+use crate::util::jsonrpc::{JsonRpcId, JsonRpcRequest, JsonRpcResponse};
 use crate::api::{self, native, CallerScope, PendingRead};
 use crate::mcp::discovery::{
     tools_for, exposed_tools, handle_describe, handle_exposed_call,
@@ -146,16 +146,10 @@ impl McpServer {
         mut reader: R,
         writer: W,
     ) -> Result<(), McpError> {
-        let cfg = &self.host.config;
         // An inherited name or --session alone cannot establish the caller's broker.
-        let bound = cfg.caller.explicit_session && self.expose.is_empty()
-            && native::Runner::new(cfg, None).participant()
-                .is_ok_and(|p| p["process"] == cfg.session_id);
         let writer = Arc::new(std::sync::Mutex::new(writer));
         std::thread::scope(|scope| {
             let mut readers:Option<readers::Readers> = None;
-            let mut reporter = crate::acp::server::mcp::Reporter::default();
-            let mut initialized = false;
             let result = (|| {
                 loop {
                     let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
@@ -164,7 +158,7 @@ impl McpServer {
                         BoundedLine::Eof => break,
                         BoundedLine::Oversized => {
                             let resp = JsonRpcResponse::err(
-                                crate::acp::protocol::JsonRpcId::Null,
+                                JsonRpcId::Null,
                                 -32700,
                                 format!(
                                     "parse error: JSON-RPC line exceeds {MAX_LINE_BYTES} bytes"
@@ -175,7 +169,7 @@ impl McpServer {
                         }
                         BoundedLine::InvalidUtf8 => {
                             let resp = JsonRpcResponse::err(
-                                crate::acp::protocol::JsonRpcId::Null,
+                                JsonRpcId::Null,
                                 -32700,
                                 "parse error: invalid UTF-8 line",
                             );
@@ -193,7 +187,7 @@ impl McpServer {
                         Ok(v) => v,
                         Err(e) => {
                             let resp = JsonRpcResponse::err(
-                                crate::acp::protocol::JsonRpcId::Null,
+                                JsonRpcId::Null,
                                 -32700,
                                 format!("parse error: {e}"),
                             );
@@ -203,10 +197,6 @@ impl McpServer {
                     };
 
                     if val.get("id").is_none() {
-                        if initialized && val["method"] == "notifications/initialized" {
-                            let cfg = &self.host.config;
-                            reporter.report(&cfg.store_dir, &cfg.session_id, false);
-                        }
                         if let Some(group) = &readers {
                             group.notification(&val);
                         }
@@ -217,7 +207,7 @@ impl McpServer {
                         Ok(r) => r,
                         Err(e) => {
                             let resp = JsonRpcResponse::err(
-                                crate::acp::protocol::JsonRpcId::Null,
+                                JsonRpcId::Null,
                                 -32600,
                                 format!("invalid request: {e}"),
                             );
@@ -238,23 +228,11 @@ impl McpServer {
                         }
                         continue;
                     }
-                    let initialize = bound && req.method == "initialize";
-                    let listing = initialized && req.method == "tools/list";
                     let resp = self.handle_request(req);
                     write_response(&mut *writer.lock().unwrap(), &resp)?;
-                    if initialize && resp.result.is_some() {
-                        initialized = true;
-                    }
-                    if listing && resp.result.as_ref().and_then(|r| r["tools"].as_array())
-                        .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "backmux_msg"))
-                    {
-                        let cfg = &self.host.config;
-                        reporter.report(&cfg.store_dir, &cfg.session_id, true);
-                    }
                 }
                 Ok(())
             })();
-            drop(reporter);
             let flushed = readers.map_or(Ok(()), readers::Readers::finish);
             self.host.close();
             result.and(flushed)
@@ -303,7 +281,7 @@ impl McpServer {
         let req: JsonRpcRequest = match serde_json::from_value(val) {
             Ok(r) => r,
             Err(e) => return serde_json::to_value(JsonRpcResponse::err(
-                crate::acp::protocol::JsonRpcId::Null, -32600, format!("invalid request: {e}"),
+                JsonRpcId::Null, -32600, format!("invalid request: {e}"),
             )).ok(),
         };
         serde_json::to_value(self.handle_request(req)).ok()
@@ -318,7 +296,7 @@ impl McpServer {
                     .as_ref()
                     .is_some_and(|p| p["protocolVersion"] == "2025-06-18");
                 let instructions = if self.expose.is_empty() {
-                    format!("{}\n\nUse backmux_catalog without arguments for the server index. Select a server with backmux_describe for its instructions and tools. Search actions with query. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::mcp_prefix(&crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX))
+                    format!("{}\n\nUse backmux_catalog without arguments for the server index. Select a server with backmux_describe for its instructions and tools. Search actions with query. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::util::system_prompt::mcp_prefix(&crate::util::system_prompt::BACKMUX_SYSTEM_PREFIX))
                 } else {
                     match self.direct_instructions() {
                         Ok(text) => text,

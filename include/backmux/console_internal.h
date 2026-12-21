@@ -248,6 +248,7 @@ void backmux_broker_pipe_flush(struct bm_pipe_lines *pl, struct backmux_recorder
                                struct backmux_screen *screen, unsigned channel);
 void backmux_broker_pipe_close(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
                                struct backmux_screen *screen);
+char *backmux_broker_pipe_pending_text(const struct bm_pipe_lines *pl, struct bm_masker *masker);
 int backmux_broker_replay_pending(int output, bool split_output,
                                   struct bm_mask_stream *const streams[2], bool pty);
 int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker,

@@ -1,7 +1,7 @@
 //! One sequential MCP conversation over child pipes. The caller owns the
 //! process and decides how to stop it on disconnect.
 use super::{registry::McpError, MCP_PROTOCOL_VERSION};
-use crate::acp::protocol::{JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
+use crate::util::jsonrpc::{JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
 use crate::{
     api::{DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT},
     events::Notification,

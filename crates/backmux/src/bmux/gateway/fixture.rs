@@ -1,7 +1,7 @@
 //! Observe the parts of a request needed by the offline tests. Never record
 //! the prompt, tool arguments, or output in a compatibility report.
 use super::*;
-use crate::acp::probe_io::CancelPipe;
+use crate::util::cancel::CancelPipe;
 use tokio::sync::oneshot;
 
 #[derive(Default)]
@@ -14,17 +14,6 @@ impl Gate {
             signal.cancel();
             let _ = release.await;
         }
-    }
-}
-
-impl Gateway {
-    /// The sender keeps the offline response pending while the adapter
-    /// handles cancellation. Dropping it also releases a timed-out request.
-    pub(crate) fn hold_cancel(&self) -> Result<(Arc<CancelPipe>, oneshot::Sender<()>)> {
-        let signal = CancelPipe::new().map_err(|_| "Cannot create a cancellation signal.")?;
-        let (tx, rx) = oneshot::channel();
-        *self.gate.0.lock().unwrap() = Some((signal.clone(), rx));
-        Ok((signal, tx))
     }
 }
 

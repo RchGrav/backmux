@@ -66,11 +66,6 @@ PROGRAM SETTINGS
                    set a fixed delay for an active restart policy; 0 means
                    no delay. Default: 1 s, doubling to 30 s; reset after
                    a run lasting at least 10 s.
-  --policy NAME    load ~/.config/backmux/policies/NAME.txt (default, ask, and
-                   system are built in when absent) and add harness
-                   skip-permission flags unless skip_permissions is off or a
-                   conflicting approval flag is already present (re-evaluated
-                   fresh on each relaunch)
 
 ATTACHMENT AND LOGS
   Ctrl-Space ]     detach the active pane; its process keeps running

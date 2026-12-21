@@ -120,7 +120,6 @@ pub unsafe extern "C" fn bm_mcp_run_server(
             expose,
             backmux_bin,
             caller: crate::api::CallerScope {
-                explicit_session: !cfg_ref.session_id.is_null(),
                 operator: std::env::var("BACKMUX_ROLE").as_deref() == Ok("operator"),
                 ..Default::default()
             },
@@ -388,7 +387,7 @@ pub extern "C" fn bm_mcp_preference() -> *const c_char {
     use std::ffi::CString;
     use std::sync::OnceLock;
     static TEXT: OnceLock<CString> = OnceLock::new();
-    use crate::acp::system_prompt::{mcp_prefix, PROJECT_RULES, TOOL_PREFERENCE};
+    use crate::util::system_prompt::{mcp_prefix, PROJECT_RULES, TOOL_PREFERENCE};
     TEXT.get_or_init(|| {
         CString::new(mcp_prefix(&format!("{TOOL_PREFERENCE}\n\n{PROJECT_RULES}"))).unwrap()
     }).as_ptr()
