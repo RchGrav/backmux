@@ -791,6 +791,22 @@
       "resolved": false,
       "updated_ms": 1797876670463,
       "workpad": false
+    },
+    {
+      "body": "Peer review of Wave 7A (crates/libth dabcfe6 / backmux 063ceed9) found 7 blockers to fix before merge: (1) ScrollbackStream omitted from PinotArchive::encode (breaks disk decode backward Unshift & PRIMARY_HISTORY); (2) commit_beat pops only last PendingScroll while shifting b_prev for all (multi-scroll data loss within one beat); (3) PinotPlayer::seek_beat scans from Block 0 and clones every BeatRecord instead of using PNIX + bitmap jumps; (4) next_id >= 128 forces perpetual 1s Full Keyframes whenever >= 33 non-ASCII glyphs are live; (5) PNSTRM01 DN_FRAME payload mismatch across live/CTRL_SEEK/CTRL_LIVE, missing mid-session attach bootstrap, History(Vec::new())/export/exit-flush gaps; (6) web_http.rs disconnected (needs live --web HTTP/WS in run_holder poll loop); (7) export_html, --mp4, PINBIN01 auto-launch, and pinotcord attach TTY forwarding are stubs. Dispatched rework to strict_scout@mac.",
+      "id": 425,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797877016267,
+      "workpad": false
+    },
+    {
+      "body": "Wave 7A peer-review fixes pushed (crates/libth feature/pinotcord @ 87d999f, backmux feature/wave7a-pinotcord). All 7 items fixed: (1) persisted PNSB compressed scrollback + 20B PNIX trailer; (2) multi-scroll coalescing + scrolls: Vec<ScrollSlice> + unshift_patch (fixed Screen::shift_rows abs_k>=span overflow); (3) O(1)/O(log blocks) PNIX+bitmap seek scanning only active Tier-0 KF block and target anchor block(s) with 0 BeatRecord clones (verified <=2 blocks across 20+ blocks); (4) gated <128 compaction on has_evictable_above_senior; (5) unified canonical BeatRecord DN_FRAME across live/bootstrap/seek + real CTRL_HISTORY/CTRL_EXPORT + 250ms exit flush + polled_unix_len/polled_web_len accept-race guard; (6) zero-Tokio --web <[addr:]port> HTTP/1.1 + RFC 6455 WS server in run_holder single poll loop; (7) real web/pinot_reader.js (check_pinot.js PASS), WebGL HTML (no console.log stub), ffmpeg MP4, PINBIN01 (--cat/--search), and pinotcord attach. Metrics (arm64 macOS): pinotcord full 920,816 B / slim 788,560 B; pinot_bench (40x120, incl. PNSB): idle_blink 385->221/172 B (2.24x), scroll_200_lines 6890->30480/4014 B (1.72x), fake_damage 11495->1128/435 B (26.43x), hybrid_composer 3345->6334/1003 B (3.33x). Verified: 0 libth files >500L, pinot_core 13/13, pinot_wire_pty 8/8, web/check_{live,lens,mouse,jog,stream,pinot}.js PASS, scripts/build_matrix.sh --variant all PASS (full+slim tests, clippy -D warnings, wasm32-unknown-unknown, staticlibs), Backmux make -j4 backmux backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 63/63 PASS, 0 protected files modified.",
+      "id": 426,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797877745927,
+      "workpad": false
     }
   ],
   "events": [
@@ -5435,6 +5451,50 @@
       "seq": 422,
       "state": "In Progress",
       "time_ms": 1797876670463
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 65,
+      "note": "[high] Add incremental cross-machine crash-survival & data-loss redundancy across linked hosts (WSL2, Mac, Pi LAN witness): (a) todo.sync append-only (origin_store_id, event_seq) replication for todo_issues/todo_events/todo_runs/workpads/quota on mutation & reconnect so no single SQLite DB is a SPOF; (b) pinotcord store-and-forward PNK1/PNTAIL01 disk spooling with confirmed_offset replica watermarks so linked peers (e.g. always-on Pi w/ 190 GiB free) mirror live/finished recordings and rebooting controllers lose zero frames; (c) persistent peer auto-relink + atomic Lost agent-name handoff & held-message replay (paired with BM-60), plus persistent worktree roots (avoid volatile /tmp tmpfs) and optional peer git-ref checkpoint mirrors (refs/backmux/checkpoints/<host>/<branch>).",
+      "related": null,
+      "revision": 0,
+      "seq": 423,
+      "state": "recorded",
+      "time_ms": 1797876735425
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 66,
+      "note": "[normal] Enable a single backmux todo board to drive workers and distinct reviewers across linked machines (e.g. workers on Pi aarch64, reviewer on Mac arm64 or WSL2 x86_64): add optional host targeting to PoolEntry, materialize worktrees under remote_root on the target host, switch native_runner.rs to prepare_remote + inline/staged prompt delivery (replacing local .backmux-prompt.md and local MCP config assumptions), and stream cross-host todo.replay directly over PNSTRM01.",
+      "related": null,
+      "revision": 0,
+      "seq": 424,
+      "state": "recorded",
+      "time_ms": 1797876735445
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "Peer review of Wave 7A (crates/libth dabcfe6 / backmux 063ceed9) found 7 blockers to fix before merge: (1) ScrollbackStream omitted from PinotArchive::encode (breaks disk decode backward Unshift & PRIMARY_HISTORY); (2) commit_beat pops only last PendingScroll while shifting b_prev for all (multi-scroll data loss within one beat); (3) PinotPlayer::seek_beat scans from Block 0 and clones every BeatRecord instead of using PNIX + bitmap jumps; (4) next_id >= 128 forces perpetual 1s Full Keyframes whenever >= 33 non-ASCII glyphs are live; (5) PNSTRM01 DN_FRAME payload mismatch across live/CTRL_SEEK/CTRL_LIVE, missing mid-session attach bootstrap, History(Vec::new())/export/exit-flush gaps; (6) web_http.rs disconnected (needs live --web HTTP/WS in run_holder poll loop); (7) export_html, --mp4, PINBIN01 auto-launch, and pinotcord attach TTY forwarding are stubs. Dispatched rework to strict_scout@mac.",
+      "related": null,
+      "revision": 0,
+      "seq": 425,
+      "state": "In Progress",
+      "time_ms": 1797877016267
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 63,
+      "note": "Wave 7A peer-review fixes pushed (crates/libth feature/pinotcord @ 87d999f, backmux feature/wave7a-pinotcord). All 7 items fixed: (1) persisted PNSB compressed scrollback + 20B PNIX trailer; (2) multi-scroll coalescing + scrolls: Vec<ScrollSlice> + unshift_patch (fixed Screen::shift_rows abs_k>=span overflow); (3) O(1)/O(log blocks) PNIX+bitmap seek scanning only active Tier-0 KF block and target anchor block(s) with 0 BeatRecord clones (verified <=2 blocks across 20+ blocks); (4) gated <128 compaction on has_evictable_above_senior; (5) unified canonical BeatRecord DN_FRAME across live/bootstrap/seek + real CTRL_HISTORY/CTRL_EXPORT + 250ms exit flush + polled_unix_len/polled_web_len accept-race guard; (6) zero-Tokio --web <[addr:]port> HTTP/1.1 + RFC 6455 WS server in run_holder single poll loop; (7) real web/pinot_reader.js (check_pinot.js PASS), WebGL HTML (no console.log stub), ffmpeg MP4, PINBIN01 (--cat/--search), and pinotcord attach. Metrics (arm64 macOS): pinotcord full 920,816 B / slim 788,560 B; pinot_bench (40x120, incl. PNSB): idle_blink 385->221/172 B (2.24x), scroll_200_lines 6890->30480/4014 B (1.72x), fake_damage 11495->1128/435 B (26.43x), hybrid_composer 3345->6334/1003 B (3.33x). Verified: 0 libth files >500L, pinot_core 13/13, pinot_wire_pty 8/8, web/check_{live,lens,mouse,jog,stream,pinot}.js PASS, scripts/build_matrix.sh --variant all PASS (full+slim tests, clippy -D warnings, wasm32-unknown-unknown, staticlibs), Backmux make -j4 backmux backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 63/63 PASS, 0 protected files modified.",
+      "related": null,
+      "revision": 0,
+      "seq": 426,
+      "state": "In Progress",
+      "time_ms": 1797877745927
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6545,7 +6605,7 @@
       "state": "In Progress",
       "ticket": true,
       "title": "Build pinotcord (16fps planar-XOR 2-tier radix-16 infinite-seek recorder, corridor-Bezier mouse, Unix socket & zero-Tokio WebGL cord) per docs/pinotcord-spec.md",
-      "updated_ms": 1797876670463
+      "updated_ms": 1797877745927
     },
     {
       "assignee": null,
@@ -6568,6 +6628,36 @@
       "ticket": true,
       "title": "Replicate and improve full-matrix build, release, and CI scripts across backmux and crates/libth (pinotcord) with modular feature switches",
       "updated_ms": 1797875722468
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": null,
+      "duplicate_of": null,
+      "id": 65,
+      "labels": [],
+      "priority": "high",
+      "revision": 0,
+      "state": "recorded",
+      "ticket": false,
+      "title": "Cross-machine redundancy: todo.sync event replication, pinotcord witness spooling, persistent peer auto-relink, and crash-proof checkpoints",
+      "updated_ms": 1797876735425
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": null,
+      "duplicate_of": null,
+      "id": 66,
+      "labels": [],
+      "priority": "normal",
+      "revision": 0,
+      "state": "recorded",
+      "ticket": false,
+      "title": "Cross-machine todo pool execution: PoolEntry.host, remote worktree materialization, prepare_remote prompts, and PNSTRM01 todo.replay",
+      "updated_ms": 1797876735445
     }
   ],
   "relations": [
