@@ -4217,6 +4217,39 @@
       "seq": 336,
       "state": "Done",
       "time_ms": 1797813277213
+    },
+    {
+      "action": "unblock",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 28,
+      "note": "",
+      "related": 27,
+      "revision": 0,
+      "seq": 337,
+      "state": "Backlog",
+      "time_ms": 1797821951890
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 28,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 338,
+      "state": "Todo",
+      "time_ms": 1797821951924
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 26,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 339,
+      "state": "Todo",
+      "time_ms": 1797821951949
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4608,10 +4641,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Backlog",
+      "state": "Todo",
       "ticket": true,
       "title": "Phase 1: Add TUI Web & ACME management menu for Backmux web interface",
-      "updated_ms": 1797782771608
+      "updated_ms": 1797821951949
     },
     {
       "assignee": null,
@@ -4633,19 +4666,17 @@
     {
       "assignee": null,
       "attachments": [],
-      "blocked_by": [
-        27
-      ],
+      "blocked_by": [],
       "description": "Maiden-voyage Phase 3 (depends on #27).\n\nGoal: Shrink the 39 MB static binary and eliminate duplicate TLS, HTTP, and dependency stacks while retaining every user-built feature.\n\nBaseline measured on dev:\n- `./backmux`: 39 MB (`./backmux-dynamic`: 38 MB, `./backmux-shim`: 6.2 MB / 3.1 MB `remote_embed.o`)\n- Duplicate crypto/TLS: `aws-lc-sys` (~3 MB+ `.o` via `reqwest`/`ureq` defaults) + `ring`\n- Three HTTP stacks: `ureq` + `reqwest` + `hyper`/`axum` (+ `tokio-tungstenite`)\n- Duplicate crate families: `base64` (0.22/0.23), `getrandom` (0.2/0.3/0.4), `hashbrown` (0.15/0.17), `itertools` (0.13/0.14), `linux-raw-sys`\n\nScope:\n- Disable default `aws-lc-rs` features on `reqwest`/`ureq` and standardize TLS purely on `ring`.\n- Consolidate outbound HTTP onto a single stack (`reqwest` on `ring` or `hyper-util` client) and remove `ureq`.\n- Align duplicate crate versions where compatible with workspace crates.\n- Shed unused/dead agent-era compatibility code confirmed against the Feature-Retention Checklist.\n\nVerification:\n- Record before/after binary sizes for `backmux`, `backmux-dynamic`, and `backmux-shim`, plus `cargo tree -i aws-lc-sys` returning empty.\n- Pass all Feature-Retention Checklist checks, `make lint`, `-Werror` build, `cargo test`, `todo_web_acme.py`, and `todo_ui_e2e.py`.",
       "duplicate_of": null,
       "id": 28,
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Backlog",
+      "state": "Todo",
       "ticket": true,
       "title": "Phase 3: Slim Backmux binary (ring-only TLS, drop ureq/aws-lc-rs, dedup crates)",
-      "updated_ms": 1797782466266
+      "updated_ms": 1797821951924
     },
     {
       "assignee": null,
