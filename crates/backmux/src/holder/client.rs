@@ -183,8 +183,9 @@ impl CordClient {
         }
     }
 
-    pub fn screenshot_text(&self) -> String {
-        dump_screen_text(&self.player.frame, &self.player.glyphs)
+    pub fn screenshot_text(&mut self) -> String {
+        let view = self.player.compose_native();
+        dump_screen_text(&view.screen, &self.player.glyphs)
     }
 
     pub fn wait_text(&mut self, needle: &str, timeout: Duration) -> io::Result<bool> {
@@ -209,28 +210,14 @@ impl CordClient {
         Ok(false)
     }
 
-    pub fn scrollback_slice(&mut self, before_row: u32, count: u16, timeout: Duration) -> io::Result<Vec<String>> {
-        self.send(&WireFrame::CtrlHistory { before_row, count })?;
+    pub fn scrollback_slice(&mut self, before_line: u64, count: u16, timeout: Duration) -> io::Result<Vec<String>> {
+        self.send(&WireFrame::CtrlHistory { before_line, count })?;
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             let left = deadline.saturating_duration_since(Instant::now());
             if let Some(WireFrame::History(bytes)) = self.recv_frame(left)? {
-                if let Ok((_start, _ep, rows)) = decode_history_slice(&bytes) {
-                    let mut out = Vec::with_capacity(rows.len());
-                    for (_ep, row) in rows {
-                        let cols = usize::from(row.cols);
-                        let mut line = String::with_capacity(cols);
-                        for c in 0..cols {
-                            let gid = row.layers[0].get(c).copied().unwrap_or(0);
-                            if gid == 0 {
-                                line.push(' ');
-                            } else {
-                                line.push_str(self.player.glyphs.resolve(gid));
-                            }
-                        }
-                        out.push(line.trim_end().to_string());
-                    }
-                    return Ok(out);
+                if let Ok((_start, _osc8, lines)) = decode_history_slice(&bytes) {
+                    return Ok(lines.into_iter().map(|l| l.text).collect());
                 }
             }
         }

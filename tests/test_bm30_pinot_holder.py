@@ -172,7 +172,7 @@ def main() -> int:
         )
         assert res.returncode == 0, res.stderr
         ins = subprocess.run([BIN, "holder", "inspect", pinot_out], env=env, capture_output=True, text=True)
-        assert ins.returncode == 0 and "PINOT001" in ins.stdout, ins.stdout + ins.stderr
+        assert ins.returncode == 0 and "PINOT002" in ins.stdout, ins.stdout + ins.stderr
         assert secret_val.encode() not in open(pinot_out, "rb").read(), "secret leaked into .pinot file!"
 
         print("test_bm30_pinot_holder: PASS")

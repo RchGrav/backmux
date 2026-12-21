@@ -32,7 +32,7 @@ pub struct WssHolderConfig {
 }
 
 /// Run the unified `th::pinot` holder connected outbound to a Backmux Hub
-/// over `ws://` or `wss://` with persistent local `PNK1`/`PNSB` spooling,
+/// over `ws://` or `wss://` with persistent local `PNK2`/`PNLG`/`PNUN` spooling,
 /// reconnect replay, monotonic `CTRL_SPOOL_ACK` pruning, and `CTRL_TOMBSTONE_REAP`.
 pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::Result<i32> {
     let child = PtyChild::spawn(&cfg.command, cfg.rows, cfg.cols)?;
@@ -45,7 +45,8 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
     let mut next_dial = Instant::now();
     let mut beat_deadline: Option<Instant> = None;
     let mut last_sealed = 0usize;
-    let mut last_sb_len = 0usize;
+    let mut last_lg_len = 0usize;
+    let mut last_un_len = 0u64;
     let mut buf = [0u8; 8192];
     let mut exit_code = 0i32;
     let mut tombstoned = false;
@@ -133,7 +134,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                                     pl.glyphs.snapshot().encode(&mut db);
                                     let _ = conn.send_binary(&WireFrame::Dict(db).encode());
                                     let kf = HolderCore::<BackmuxHolderHooks>::build_frame_keyframe_bytes(
-                                        &pl.frame, &pl.glyphs, pl.footer_rows, pl.mouse_mode,
+                                        &pl.spatial, &pl.glyphs, &pl.archive.logical, pl.logical_head, pl.logical_tail_bytes, pl.mouse_mode,
                                     );
                                     let _ = conn.send_binary(&WireFrame::Frame(kf).encode());
                                 }
@@ -235,7 +236,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                     }
                 }
             }
-            spool_sync(&core, &mut spool, &mut last_sealed, &mut last_sb_len, ws.is_none(), &mut ws);
+            spool_sync(&core, &mut spool, &mut last_sealed, &mut last_lg_len, &mut last_un_len, ws.is_none(), &mut ws);
             beat_deadline = None;
         }
     }
@@ -251,7 +252,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
     if tombstoned {
         let _ = std::fs::remove_dir_all(spool.dir());
     } else {
-        spool_sync(&core, &mut spool, &mut last_sealed, &mut last_sb_len, true, &mut ws);
+        spool_sync(&core, &mut spool, &mut last_sealed, &mut last_lg_len, &mut last_un_len, true, &mut ws);
     }
     core.hooks.on_child_exit(exit_code);
     if let Some(conn) = ws.as_mut() {
@@ -273,7 +274,8 @@ fn spool_sync(
     core: &HolderCore<BackmuxHolderHooks>,
     spool: &mut SpoolDir,
     last_sealed: &mut usize,
-    last_sb_len: &mut usize,
+    last_lg_len: &mut usize,
+    last_un_len: &mut u64,
     include_current: bool,
     ws: &mut Option<WsConn>,
 ) {
@@ -292,12 +294,19 @@ fn spool_sync(
             frames.push(spool_wire(ch));
         }
     }
-    let sb_len = core.rec.scrollback.batches.len();
-    if sb_len > *last_sb_len || (include_current && sb_len > 0) {
-        if let Ok(ch) = spool.append_scrollback(&core.rec.scrollback) {
+    let lg_len = core.rec.logical.len();
+    if lg_len > *last_lg_len || (include_current && lg_len > 0) {
+        if let Ok(ch) = spool.append_logical(&core.rec.logical) {
             frames.push(spool_wire(ch));
         }
-        *last_sb_len = sb_len;
+        *last_lg_len = lg_len;
+    }
+    let un_len = core.rec.undo.byte_len();
+    if un_len > *last_un_len || (include_current && un_len > 0) {
+        if let Ok(ch) = spool.append_undo(&core.rec.undo) {
+            frames.push(spool_wire(ch));
+        }
+        *last_un_len = un_len;
     }
     if let Some(conn) = ws.as_mut() {
         for f in frames {

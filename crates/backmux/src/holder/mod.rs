@@ -3,7 +3,7 @@
 //! One holder architecture covers local Unix domain sockets, direct SSH
 //! stdin/stdout cords (`--stdio`), and Bomgar-style outbound `ws://`/`wss://`
 //! backchannels with Vault `SecretMasker` redaction, idle-typing `pty_msg`
-//! queuing, durable `PNK1`/`PNSB` disk spooling, and anti-orphan tombstones.
+//! queuing, durable `PNK2`/`PNLG`/`PNUN` disk spooling, and anti-orphan tombstones.
 
 pub mod cli;
 pub mod client;
