@@ -6,6 +6,7 @@ use super::auth::AuthStore;
 use super::browser::launch_browser_with_code;
 use super::events::{spawn_watchers, EventHub};
 use super::proxy_proto::{read_proxy_protocol, ClientAddr};
+use super::state::{CertSlotStatus, StatusTracker, WebMode, WebStatusFile};
 use super::tls_resolver::{
     build_server_config, ensure_ring_provider, generate_self_signed_pem,
     load_certified_key_from_pem, DynamicCertResolver,
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio_rustls::TlsAcceptor;
 
 /// Runtime configuration parsed from `backmux web` / `backmux todo web`.
@@ -194,14 +195,57 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
 
     let events = EventHub::new();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let acme_renew = Arc::new(Notify::new());
     let mut bg_tasks = spawn_watchers(
         Arc::clone(&events),
         store_dir.clone(),
         project_root.clone(),
         shutdown_rx.clone(),
     );
+    // Process-wide SIGTERM/SIGINT graceful shutdown so `web.control stop` persists running=false cleanly.
+    if let Ok(mut signals) = signal_hook::iterator::Signals::new([libc::SIGTERM, libc::SIGINT]) {
+        let sig_tx = shutdown_tx.clone();
+        std::thread::spawn(move || {
+            if signals.forever().next().is_some() {
+                let _ = sig_tx.send(true);
+            }
+        });
+    }
 
     let tls_active = cfg.http_only.is_none();
+    let mode = if !tls_active {
+        WebMode::HttpOnly
+    } else if cfg.proxy_protocol || !cfg.trusted_proxies.is_empty() {
+        WebMode::ReverseProxy
+    } else {
+        WebMode::Edge
+    };
+    let tracker = StatusTracker::new(
+        &store_dir,
+        WebStatusFile {
+            pid: Some(std::process::id()),
+            running: false,
+            mode,
+            tls: tls_active,
+            domains: cfg.domains.clone(),
+            public_ip: cfg.public_ip.map(|ip| ip.to_string()),
+            acme_production: cfg.acme_directory == LetsEncrypt::Production.url(),
+            acme_directory: cfg.acme_directory.clone(),
+            operator_token_path: auth.operator_token_path.as_ref().map(|p| p.display().to_string()),
+            viewer_token_path: auth.viewer_token_path.as_ref().map(|p| p.display().to_string()),
+            ip_cert: CertSlotStatus {
+                enabled: tls_active && !cfg.no_ip_cert && cfg.public_ip.is_some(),
+                subjects: cfg.public_ip.map(|ip| vec![ip.to_string()]).unwrap_or_default(),
+                ..Default::default()
+            },
+            fqdn_cert: CertSlotStatus {
+                enabled: tls_active && !cfg.domains.is_empty(),
+                subjects: cfg.domains.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
     let state = WebState::new(
         store_dir.clone(),
         project_root,
@@ -210,6 +254,8 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         tls_active,
         cfg.trusted_proxies.clone(),
         tls_active,
+        Arc::clone(&tracker),
+        Arc::clone(&acme_renew),
     );
     let app = build_app_router(state);
 
@@ -218,12 +264,26 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             .await
             .map_err(|e| format!("Failed to bind --http-only {plain_addr}: {e}"))?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
+        let host = if bound.ip().is_unspecified() {
+            if bound.is_ipv6() { "[::1]".into() } else { "127.0.0.1".into() }
+        } else if bound.is_ipv6() {
+            format!("[{}]", bound.ip())
+        } else {
+            bound.ip().to_string()
+        };
+        tracker.update(|st| {
+            st.running = true;
+            st.http_addr = Some(bound.to_string());
+            st.local_url = Some(format!("http://{host}:{}", bound.port()));
+            st.public_url = cfg.domains.first().map(|d| format!("https://{d}"));
+        });
         write_status_file(cfg.status_file.as_deref(), None, Some(bound), false);
         eprintln!("backmux web: listening on http://{bound} (--http-only / TLS terminated upstream)");
         if cfg.open_browser {
             launch_browser_with_code(&auth, "http", bound, cfg.domains.first().map(String::as_str));
         }
         let res = serve_plain_loop(listener, app, cfg.proxy_protocol, shutdown_rx).await;
+        tracker.update(|st| st.running = false);
         let _ = shutdown_tx.send(true);
         for h in bg_tasks {
             let _ = h.await;
@@ -309,16 +369,52 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             challenge_poll_timeout: Duration::from_secs(cfg.acme_timeout_secs),
         };
         let (cached_ip, cached_fqdn) = preload_cached_certs(&acme_cfg, &resolver);
+        if let Some(c) = &cached_ip {
+            tracker.update_cert("ip", |s| {
+                s.enabled = true;
+                s.not_after_unix = Some(c.not_after_unix);
+                s.subjects = c.ip_addrs.iter().map(ToString::to_string).collect();
+                s.last_result = Some("cached".into());
+            });
+        }
+        if let Some(c) = &cached_fqdn {
+            tracker.update_cert("fqdn", |s| {
+                s.enabled = true;
+                s.not_after_unix = Some(c.not_after_unix);
+                s.subjects = if c.dns_names.is_empty() { cfg.domains.clone() } else { c.dns_names.clone() };
+                s.last_result = Some("cached".into());
+            });
+        }
         bg_tasks.extend(spawn_acme_loops(
             acme_cfg,
             tokens,
             Arc::clone(&resolver),
             cached_ip,
             cached_fqdn,
+            Arc::clone(&acme_renew),
+            Arc::clone(&tracker),
             shutdown_rx.clone(),
         ));
     }
 
+    let local_host = if https_bound.ip().is_unspecified() {
+        if https_bound.is_ipv6() { "[::1]".into() } else { "127.0.0.1".into() }
+    } else if https_bound.is_ipv6() {
+        format!("[{}]", https_bound.ip())
+    } else {
+        https_bound.ip().to_string()
+    };
+    tracker.update(|st| {
+        st.running = true;
+        st.http_addr = http_bound.map(|a| a.to_string());
+        st.https_addr = Some(https_bound.to_string());
+        st.local_url = Some(format!("https://{local_host}:{}", https_bound.port()));
+        st.public_url = cfg
+            .domains
+            .first()
+            .map(|d| format!("https://{d}"))
+            .or_else(|| cfg.public_ip.map(|ip| format!("https://{ip}")));
+    });
     write_status_file(cfg.status_file.as_deref(), http_bound, Some(https_bound), true);
     eprintln!("backmux web: listening on https://{https_bound}");
     if cfg.open_browser {
@@ -333,6 +429,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     let tls_cfg = build_server_config(resolver);
     let acceptor = TlsAcceptor::from(tls_cfg);
     let res = serve_tls_loop(https_listener, acceptor, app, cfg.proxy_protocol, shutdown_rx).await;
+    tracker.update(|st| st.running = false);
     let _ = shutdown_tx.send(true);
     for h in bg_tasks {
         let _ = h.await;

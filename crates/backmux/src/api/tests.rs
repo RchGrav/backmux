@@ -525,6 +525,6 @@ fn monty_bindings_require_explicit_review() {
         "access.self", "agent.harnesses", "agent.list", "history.context", "history.list", "history.read", "history.search",
         "logs.read", "logs.search", "message.received", "process.list", "process.observe", "project.current",
         "recording.reconstruct", "request.read", "screenshot", "script.catalog", "task.activity",
-        "task.current", "task.inbox", "task.list", "todo.asset", "todo.list", "todo.preview", "todo.replay", "todo.runs", "todo.show", "todo.skills", "todo.status", "wait",
+        "task.current", "task.inbox", "task.list", "todo.asset", "todo.list", "todo.preview", "todo.replay", "todo.runs", "todo.show", "todo.skills", "todo.status", "wait", "web.status",
     ]);
 }

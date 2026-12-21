@@ -43,6 +43,7 @@ mod retention;
 mod screen;
 mod services;
 pub(crate) mod settings;
+mod web;
 mod tasks;
 pub mod terminal;
 pub mod upstreams;

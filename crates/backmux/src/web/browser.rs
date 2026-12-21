@@ -43,7 +43,7 @@ pub(super) fn launch_browser_with_code(
     });
 }
 
-fn open_browser_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_browser_url(url: &str) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("unsupported URL scheme".into());
     }

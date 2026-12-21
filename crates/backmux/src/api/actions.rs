@@ -97,6 +97,9 @@ impl Runner<'_> {
         if a["group"] == "history" {
             return self.history(name, x);
         }
+        if a["group"] == "web" {
+            return self.web(name, x);
+        }
         let cfg = self.config;
         let field = |k: &str| x[k].as_str().unwrap_or_default().to_owned();
         let mut args = vec![];

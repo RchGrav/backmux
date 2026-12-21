@@ -1,5 +1,6 @@
 //! Independent ACME (RFC 8555 / RFC 8738 / RFC 9773) issuance and renewal loops.
 use super::acme_http01::{ChallengeTokenGuard, ChallengeTokens};
+use super::state::StatusTracker;
 use super::tls_resolver::{load_certified_key_from_pem, DynamicCertResolver, LoadedCert};
 use instant_acme::{
     Account, AccountCredentials, AuthorizationStatus, ChallengeType, Identifier, LetsEncrypt,
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use time::OffsetDateTime;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 const SHORTLIVED_PROFILE: &str = "shortlived";
 const IP_RENEW_BEFORE: Duration = Duration::from_secs(96 * 3600); // 4 days (~160h lifetime)
@@ -62,10 +63,13 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
     }
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = parent.join(format!(
-        ".{}.tmp.{}",
+        ".{}.tmp.{}.{}",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
-        std::process::id()
+        std::process::id(),
+        seq
     ));
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).write(true).truncate(true);
@@ -314,9 +318,11 @@ async fn issue_order(
 
 async fn next_sleep_for_cert(
     account: &Account,
+    slot: &'static str,
     cert: Option<&LoadedCert>,
     renew_before: Duration,
     max_check: Duration,
+    tracker: &StatusTracker,
 ) -> Duration {
     let Some(cert) = cert else {
         return Duration::ZERO;
@@ -328,6 +334,12 @@ async fn next_sleep_for_cert(
     let fallback_wait = remaining.saturating_sub(renew_before).min(max_check);
     if let Some(cert_id) = &cert.cert_id {
         if let Ok((info, _retry_after)) = account.renewal_info(cert_id).await {
+            let start = info.suggested_window.start.unix_timestamp();
+            let end = info.suggested_window.end.unix_timestamp();
+            tracker.update_cert(slot, |s| {
+                s.ari_window_start_unix = Some(start);
+                s.ari_window_end_unix = Some(end);
+            });
             let now = OffsetDateTime::now_utc();
             if now >= info.suggested_window.start {
                 return Duration::ZERO;
@@ -341,23 +353,33 @@ async fn next_sleep_for_cert(
     fallback_wait
 }
 
-async fn wait_or_shutdown(delay: Duration, shutdown: &mut watch::Receiver<bool>) -> bool {
+/// Wait until `delay` elapses, manual renewal is notified, or shutdown fires.
+/// Returns `(keep_running, manual_renew)`.
+async fn wait_or_shutdown(
+    delay: Duration,
+    renew_notify: &Notify,
+    shutdown: &mut watch::Receiver<bool>,
+) -> (bool, bool) {
     if delay.is_zero() {
-        return !*shutdown.borrow();
+        return (!*shutdown.borrow(), false);
     }
     tokio::select! {
-        _ = tokio::time::sleep(delay) => !*shutdown.borrow(),
-        res = shutdown.changed() => res.is_ok() && !*shutdown.borrow(),
+        _ = tokio::time::sleep(delay) => (!*shutdown.borrow(), false),
+        _ = renew_notify.notified() => (!*shutdown.borrow(), true),
+        res = shutdown.changed() => (res.is_ok() && !*shutdown.borrow(), false),
     }
 }
 
 /// Spawn the independent IP (`shortlived`, RFC 8738) and FQDN ACME renewal tasks.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_acme_loops(
     cfg: AcmeConfig,
     tokens: ChallengeTokens,
     resolver: Arc<DynamicCertResolver>,
     initial_ip: Option<LoadedCert>,
     initial_fqdn: Option<LoadedCert>,
+    renew_notify: Arc<Notify>,
+    tracker: Arc<StatusTracker>,
     shutdown: watch::Receiver<bool>,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let mut handles = Vec::new();
@@ -377,6 +399,8 @@ pub fn spawn_acme_loops(
                 tokens_ip,
                 resolver_ip,
                 initial_ip,
+                Arc::clone(&renew_notify),
+                Arc::clone(&tracker),
                 shutdown_ip,
             )));
         }
@@ -397,6 +421,8 @@ pub fn spawn_acme_loops(
             tokens,
             resolver,
             initial_fqdn,
+            renew_notify,
+            tracker,
             shutdown,
         )));
     }
@@ -414,9 +440,12 @@ async fn run_loop(
     tokens: ChallengeTokens,
     resolver: Arc<DynamicCertResolver>,
     mut current: Option<LoadedCert>,
+    renew_notify: Arc<Notify>,
+    tracker: Arc<StatusTracker>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut backoff = BACKOFF_INITIAL;
+    let mut force_renew = false;
     let mut account: Option<Account> = None;
     loop {
         if *shutdown.borrow() {
@@ -430,22 +459,35 @@ async fn run_loop(
                 }
                 Err(e) => {
                     eprintln!("backmux web: ACME {slot} account setup failed ({e}); retrying in {}s", backoff.as_secs());
-                    if !wait_or_shutdown(backoff, &mut shutdown).await {
+                    tracker.update_cert(slot, |s| {
+                        s.last_attempt_unix = Some(super::state::now_unix());
+                        s.last_result = Some(format!("account error: {e}"));
+                    });
+                    let (cont, woken) = wait_or_shutdown(backoff, &renew_notify, &mut shutdown).await;
+                    if !cont {
                         break;
                     }
+                    force_renew = woken;
                     backoff = (backoff * 2).min(BACKOFF_MAX);
                     continue;
                 }
             }
         }
         let acc = account.as_ref().unwrap();
-        let wait = next_sleep_for_cert(acc, current.as_ref(), renew_before, check_interval).await;
-        if !wait.is_zero() {
-            if !wait_or_shutdown(wait, &mut shutdown).await {
-                break;
+        if !force_renew {
+            let wait = next_sleep_for_cert(acc, slot, current.as_ref(), renew_before, check_interval, &tracker).await;
+            if !wait.is_zero() {
+                let (cont, woken) = wait_or_shutdown(wait, &renew_notify, &mut shutdown).await;
+                if !cont {
+                    break;
+                }
+                if woken {
+                    force_renew = true;
+                }
+                continue;
             }
-            continue;
         }
+        force_renew = false;
         let replaces = current.as_ref().and_then(|c| c.cert_id.as_ref());
         match issue_order(acc, &identifiers, profile, replaces, &tokens, cfg.challenge_poll_timeout).await {
             Ok((cert_pem, key_pem)) => {
@@ -457,9 +499,10 @@ async fn run_loop(
                 }
                 match load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes()) {
                     Ok(loaded) => {
-                        if slot == "ip" {
+                        let subjects = if slot == "ip" {
                             resolver.set_ip_fallback(Some(Arc::clone(&loaded.key)));
                             eprintln!("backmux web: installed shortlived IP certificate (expires in {}h)", loaded.remaining_validity(SystemTime::now()).as_secs() / 3600);
+                            loaded.ip_addrs.iter().map(ToString::to_string).collect()
                         } else {
                             let names = if loaded.dns_names.is_empty() {
                                 cfg.domains.clone()
@@ -468,15 +511,29 @@ async fn run_loop(
                             };
                             resolver.set_fqdn_certs(&names, Arc::clone(&loaded.key));
                             eprintln!("backmux web: installed FQDN certificate for {} (expires in {}d)", names.join(", "), loaded.remaining_validity(SystemTime::now()).as_secs() / 86_400);
-                        }
+                            names
+                        };
+                        tracker.update_cert(slot, |s| {
+                            s.enabled = true;
+                            s.subjects = subjects;
+                            s.not_after_unix = Some(loaded.not_after_unix);
+                            s.last_attempt_unix = Some(super::state::now_unix());
+                            s.last_result = Some("ok".into());
+                        });
                         current = Some(loaded);
                         backoff = BACKOFF_INITIAL;
                     }
                     Err(e) => {
                         eprintln!("backmux web: issued {slot} certificate failed to parse: {e}");
-                        if !wait_or_shutdown(backoff, &mut shutdown).await {
+                        tracker.update_cert(slot, |s| {
+                            s.last_attempt_unix = Some(super::state::now_unix());
+                            s.last_result = Some(format!("parse error: {e}"));
+                        });
+                        let (cont, woken) = wait_or_shutdown(backoff, &renew_notify, &mut shutdown).await;
+                        if !cont {
                             break;
                         }
+                        force_renew = woken;
                         backoff = (backoff * 2).min(BACKOFF_MAX);
                     }
                 }
@@ -487,9 +544,15 @@ async fn run_loop(
                 } else {
                     eprintln!("backmux web: warning: FQDN certificate issuance failed: {e}; keeping existing cert and retrying in {}s", backoff.as_secs());
                 }
-                if !wait_or_shutdown(backoff, &mut shutdown).await {
+                tracker.update_cert(slot, |s| {
+                    s.last_attempt_unix = Some(super::state::now_unix());
+                    s.last_result = Some(e.clone());
+                });
+                let (cont, woken) = wait_or_shutdown(backoff, &renew_notify, &mut shutdown).await;
+                if !cont {
                     break;
                 }
+                force_renew = woken;
                 backoff = (backoff * 2).min(BACKOFF_MAX);
             }
         }

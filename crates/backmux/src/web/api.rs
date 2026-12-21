@@ -33,11 +33,14 @@ pub struct WebState {
     pub secure_cookies: bool,
     pub trusted_proxies: Vec<std::net::IpAddr>,
     pub tls_active: bool,
+    pub status: Arc<super::state::StatusTracker>,
+    pub acme_renew: Arc<tokio::sync::Notify>,
 }
 
 pub type ActionCallResult = Result<(Value, Option<Vec<u8>>), (StatusCode, String)>;
 
 impl WebState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         store_dir: PathBuf,
         project_root: PathBuf,
@@ -46,6 +49,8 @@ impl WebState {
         secure_cookies: bool,
         trusted_proxies: Vec<std::net::IpAddr>,
         tls_active: bool,
+        status: Arc<super::state::StatusTracker>,
+        acme_renew: Arc<tokio::sync::Notify>,
     ) -> Self {
         let proj = Project::resolve(&project_root);
         let integration_branch = Project::integration_branch(&project_root)
@@ -71,6 +76,8 @@ impl WebState {
             secure_cookies,
             trusted_proxies,
             tls_active,
+            status,
+            acme_renew,
         }
     }
 
@@ -116,7 +123,10 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/api/auth/session", get(auth_session))
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/exchange", post(auth_exchange))
+        .route("/api/auth/mint-code", post(super::manage::mint_code_handler))
         .route("/api/auth/logout", post(auth_logout))
+        .route("/api/acme/renew", post(super::manage::acme_renew_handler))
+        .route("/api/web/status", get(super::manage::web_status_handler))
         .route("/api/action", post(handle_action))
         .route("/api/git/diff", get(handle_git_diff))
         .route("/api/recording/{target}/{run}/player", get(handle_recording_player))

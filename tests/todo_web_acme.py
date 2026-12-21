@@ -60,6 +60,20 @@ def make_ca():
         .not_valid_before(now - datetime.timedelta(minutes=5))
         .not_valid_after(now + datetime.timedelta(days=30))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(key, hashes.SHA256())
     )
@@ -84,7 +98,7 @@ def sign_leaf(ca_key, ca_cert, csr_der: bytes, hours: int):
     )
     for ext in csr.extensions:
         if isinstance(ext.value, x509.SubjectAlternativeName):
-            builder = builder.add_extension(ext.value, critical=False)
+            builder = builder.add_extension(ext.value, critical=not bool(csr.subject.rdns))
     leaf = builder.sign(ca_key, hashes.SHA256())
     return leaf
 
