@@ -49,7 +49,7 @@ Each `Frame` holds **two screens** (`0` = primary, `1` = alternate), and each sc
 | `4` | `L_UL_COLOR` | Underline color (`0` default, `1..=255` indexed, `>= 256` RGB) | `0 B` unless colored underline used |
 | `5` | `L_LINK` | OSC 8 hyperlink ID (`0` none) | `0 B` unless links used |
 
-Each layer is stored in RAM as **lazy little-endian 8-bit byte planes** (`Vec<Vec<u8>>`). An unused layer allocates **0 bytes**. Plane `p` (`p = 0, 1, 2, ...`) is allocated on the first write whose value requires more than `8 * p` bits.
+Each layer is stored in RAM as **lazy little-endian 8-bit byte planes** (`Vec<Vec<u8>>`). An unused layer allocates **0 bytes**. Plane `p` (`p = 0, 1, 2, ...`) is allocated on the first write whose value requires more than `8 * p` bits, and trailing all-zero upper planes (`p >= 1`) are deallocated on Full Keyframes whenever glyph compaction or scrolled-off TrueColor cells bring all live values back within `<= 255` (`1 B/cell`).
 
 ### 3.1 Color Encoding (`<= 255` 1-Byte Palette + Lazy 24-Bit TrueColor)
 
@@ -64,21 +64,28 @@ Eliminating the old 9-bit `1..=256` cliff keeps standard indexed terminals stric
   ```
   Extra byte planes allocate automatically and lazily only when a genuine off-palette 24-bit color appears on screen—**zero header mode switches**.
 
-### 3.2 Unified Glyph Layer with Pinned Hot Table + Evictable Working Table
+### 3.2 Unified Glyph Layer: Seniority, Aged-Frequency Eviction & `< 128` Downward Shifting
 
-There is **one** character/grapheme layer (`L_GLYPH`). Blank cells (erased, never written, unstyled `' '`, and trailing halves of double-width glyphs) normalize to `0`.
+There is **one** character/grapheme layer (`L_GLYPH`), allocated contiguously starting at `96`. Blank cells (erased, never written, unstyled `' '`, and trailing halves of double-width glyphs) normalize to `0`.
 
 | ID Range | Partition | Policy |
 | --- | --- | --- |
 | `0` | Blank / empty cell | Fixed across all recordings |
 | `1..=95` | Printable ASCII `0x20..=0x7e` | Fixed across all recordings (`ch - 0x1f`) |
-| `96..=191` | **Pinned Hot Table** (`96` slots) | Promoted via saturating hit counter (box-drawing borders, Braille, prompt symbols, TUI icons). **Never evicted** across Full Keyframes or alternate-screen `vim`/`htop` round-trips |
-| `192..=255` | **Evictable Working Table** (fast 1-byte tier) | Assigned first for new/rare UTF-8 grapheme clusters (`<= 4096 B` incl. combining marks); keeps common Unicode sessions in **1 byte plane** |
-| `>= 256` | **Evictable Overflow** | Allocated only when `> 64` simultaneous unpromoted non-ASCII glyphs are live; lazily allocates plane 1 of `L_GLYPH` |
+| `96..=127` | **Prime 7-Bit Senior Slots** (`32` slots, `< 128`, MSB `0`) | First landing zone for non-ASCII glyphs (`0x60..=0x7f`). Fits in 1 byte plane *and* 1-byte LEB128 varint (`0..=127`); any XOR between `< 128` cells (ASCII ↔ box-drawing/prompt icons) also stays `< 128` |
+| `128..=255` | **Upper-Byte Slots** (`128` slots, MSB `1`, `1 B/cell` Plane 0) | Crossing `128` (`next_id >= 128`) flags high-half byte pressure while keeping `L_GLYPH` in a single `u8` plane (`160` total non-ASCII glyphs before Plane 1 is needed) |
+| `>= 256` | **Evictable `Plane 1+` Overflow** | Allocated only when `> 160` distinct non-ASCII UTF-8 grapheme clusters (`<= 4096 B` incl. combining marks) are live within one keyframe epoch; reclaimed back to 1 byte plane as soon as Full-Keyframe eviction shifts `max_id <= 255` |
 
-**Compaction Rule (at Full Keyframes `K` only):**
-- Slots `96..=191` remain pinned with stable IDs (promoting highest-hit working glyphs into any free hot slot).
-- Working/overflow slots `>= 192` that are absent from `screens[0..2]` are evicted and live working glyphs compact downward starting at `192` in descending frequency order (ties broken by first appearance).
+**Per-Glyph Seniority & Aged-Frequency State (`id >= 96`):**
+- `freq: u16` — saturating hit counter incremented on cell writes and active screen presence (`screens[0..2]`), aged via `freq >>= 1` on each Full Keyframe `K` so recurring borders, Braille, and prompt symbols stay hot while early boot/splash glyphs decay to `0` instead of squatting permanently.
+- `seniority: u16` — consecutive Full Keyframe epochs survived (stabilizes low-ID ordering among equally hot glyphs).
+
+**Full-Keyframe Eviction & `< 128` Downward Shift (`K` epoch boundary):**
+- Within an epoch `[K_i, K_{i+1})`, assigned IDs stay immutable so stateless XOR diffs (`B_t ^ B_{t-1}`, `B_{K_i} ^ B_A`) and intra-epoch backward `Unshift` remain bit-exact; newly encountered glyphs append at `next_id++` starting at `96`.
+- On every **Full Keyframe `K`** (and aggressively whenever `next_id >= 128` enters the upper half of the byte):
+  1. **Age & Evict Unused Glyphs:** Apply `freq >>= 1`. Evict every glyph absent from `screens[0..2]` whose aged `freq == 0`; when `next_id >= 128`, evict all off-screen glyphs except hot senior glyphs (`aged_freq >= HOT_MIN`) that fit within spare `< 128` capacity (`96..=127`).
+  2. **Rank by Frequency & Shift Downward toward `96`:** Sort surviving glyphs contiguously from `96` upward by descending `(aged_freq + live_screen_count)`, breaking ties by `seniority` (existing lower ID wins), and remap `screens[0..2]` prior to encoding `Zero-RLE(B_K)`. Vacated `< 128` slots immediately pull hot `>= 128` glyphs down into `96..=127` (7-bit clean) and pull `>= 256` glyphs back into `<= 255` (reclaiming Plane 1).
+  3. **Epoch-Scoped Self-Contained Dictionary:** Each Full Keyframe `K` carries its compacted `[96 .. 96 + count)` UTF-8 table (intra-epoch additions append at `96 + count ..`), and `PRIMARY_HISTORY` scrollback slices tag their originating `keyframe_epoch` so historical scrollback decodes against the exact glyph map active at eviction while random seeks to any block remain `O(1)` self-contained.
 
 ---
 
