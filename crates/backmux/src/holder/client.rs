@@ -14,6 +14,7 @@ use th::pinot::block::BeatRecord;
 use th::pinot::player::PinotPlayer;
 use th::pinot::search_pinot::dump_screen_text;
 use th::pinot::wire::{decode_history_slice, encode_handshake, KeyKind, WireFrame};
+use th::pinot::wire_frag::WireReassembler;
 use th::pinot::Codec;
 
 enum Transport {
@@ -30,6 +31,8 @@ enum Transport {
 pub struct CordClient {
     t: Transport,
     rx: Vec<u8>,
+    reasm: WireReassembler,
+    next_frag_id: u32,
     pub player: PinotPlayer,
     pub last_exit: Option<i32>,
 }
@@ -39,6 +42,8 @@ impl CordClient {
         Self {
             t,
             rx: Vec::new(),
+            reasm: WireReassembler::new(),
+            next_frag_id: 1,
             player: PinotPlayer::from_archive(PinotArchive::new(24, 80, Codec::Stored)),
             last_exit: None,
         }
@@ -87,18 +92,20 @@ impl CordClient {
     }
 
     pub fn send(&mut self, frame: &WireFrame) -> io::Result<()> {
-        let bytes = frame.encode();
-        match &mut self.t {
-            Transport::Unix(s) => {
-                s.write_all(&bytes)?;
-                s.flush()
+        for pkt in frame.encode_packets(&mut self.next_frag_id) {
+            match &mut self.t {
+                Transport::Unix(s) => {
+                    s.write_all(&pkt)?;
+                    s.flush()?;
+                }
+                Transport::Stdio { stdin, .. } => {
+                    stdin.write_all(&pkt)?;
+                    stdin.flush()?;
+                }
+                Transport::Ws(conn) => conn.send_binary(&pkt)?,
             }
-            Transport::Stdio { stdin, .. } => {
-                stdin.write_all(&bytes)?;
-                stdin.flush()
-            }
-            Transport::Ws(conn) => conn.send_binary(&bytes),
         }
+        Ok(())
     }
 
     pub fn send_text(&mut self, text: &str) -> io::Result<()> {
@@ -134,10 +141,16 @@ impl CordClient {
     pub fn recv_frame(&mut self, timeout: Duration) -> io::Result<Option<WireFrame>> {
         let deadline = Instant::now() + timeout;
         loop {
-            if let Ok(Some((frame, used))) = WireFrame::decode(&self.rx) {
-                self.rx.drain(..used);
-                self.apply_downstream(&frame);
-                return Ok(Some(frame));
+            match self.reasm.decode_next(&mut self.rx) {
+                Ok(Some(frame)) => {
+                    self.apply_downstream(&frame);
+                    return Ok(Some(frame));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    self.reasm.reset();
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")));
+                }
             }
             if Instant::now() >= deadline {
                 return Ok(None);

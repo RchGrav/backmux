@@ -22,6 +22,7 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
 use th::pinot::spool::{SpoolDir, SpoolKind};
 use th::pinot::wire::WireFrame;
+use th::pinot::wire_frag::WireReassembler;
 use th::pinot::Codec;
 use tokio::sync::{broadcast, mpsc};
 
@@ -35,7 +36,10 @@ struct CordEntry {
     confirmed_offset: u64,
     holder_tx: Option<mpsc::UnboundedSender<Vec<u8>>>,
     ctrl_tx: broadcast::Sender<Vec<u8>>,
-    last_bootstrap: Vec<Vec<u8>>,
+    boot_welcome: Vec<Vec<u8>>,
+    boot_dict: Vec<Vec<u8>>,
+    boot_frame: Vec<Vec<u8>>,
+    boot_frag_id: u32,
 }
 
 /// Bounded registry of active and tombstoned remote/local `PNSTRM01` cords.
@@ -89,7 +93,10 @@ impl CordRegistry {
             confirmed_offset: 0,
             holder_tx: None,
             ctrl_tx: tx,
-            last_bootstrap: Vec::new(),
+            boot_welcome: Vec::new(),
+            boot_dict: Vec::new(),
+            boot_frame: Vec::new(),
+            boot_frag_id: 1,
         };
         map.insert(session_id.to_string(), entry);
         Ok((tok, spool_dir))
@@ -143,14 +150,15 @@ impl CordRegistry {
         out
     }
 
-    fn record_spool_chunk(&self, session_id: &str, offset: u64, kind: u8, data: &[u8]) -> Option<u64> {
+    pub(crate) fn record_spool_chunk(&self, session_id: &str, offset: u64, kind: u8, data: &[u8]) -> Option<u64> {
         let sk = SpoolKind::from_u8(kind)?;
+        SpoolDir::validate_chunk(sk, data).ok()?;
         let spool_dir = {
             let map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
             map.get(session_id)?.spool_dir.clone()
         };
         let mut sp = SpoolDir::open_or_create(&spool_dir, 24, 80, Codec::Zstd).ok()?;
-        let confirmed = sp.store_at(offset, sk, data).ok()?;
+        let confirmed = sp.store_contiguous(offset, sk, data).ok()?;
         let mut map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(e) = map.get_mut(session_id) {
             if confirmed > e.confirmed_offset {
@@ -237,6 +245,8 @@ async fn handle_holder_ws(mut socket: WebSocket, state: WebState, session_id: St
     };
 
     let (mut sink, mut stream) = socket.split();
+    let mut reasm = WireReassembler::new();
+    let mut rx_buf = Vec::<u8>::new();
     loop {
         tokio::select! {
             out = rx.recv() => match out {
@@ -249,18 +259,31 @@ async fn handle_holder_ws(mut socket: WebSocket, state: WebState, session_id: St
             },
             incoming = stream.next() => match incoming {
                 Some(Ok(Message::Binary(bin))) => {
-                    if let Ok(Some((frame, _))) = WireFrame::decode(&bin) {
-                        match &frame {
+                    rx_buf.extend_from_slice(&bin);
+                    loop {
+                        let decoded = match reasm.decode_next(&mut rx_buf) {
+                            Ok(Some(f)) => f,
+                            Ok(None) => break,
+                            Err(_) => {
+                                reasm.reset();
+                                rx_buf.clear();
+                                break;
+                            }
+                        };
+                        match &decoded {
                             WireFrame::Welcome(_) | WireFrame::Dict(_) | WireFrame::Frame(_) => {
                                 let mut map = state.cords.entries.lock().unwrap_or_else(|p| p.into_inner());
                                 if let Some(entry) = map.get_mut(&session_id) {
-                                    if matches!(frame, WireFrame::Welcome(_)) {
-                                        entry.last_bootstrap.clear();
-                                    }
-                                    if entry.last_bootstrap.len() < 3 {
-                                        entry.last_bootstrap.push(bin.to_vec());
-                                    } else if matches!(frame, WireFrame::Frame(_)) {
-                                        entry.last_bootstrap[2] = bin.to_vec();
+                                    let pkts = decoded.encode_packets(&mut entry.boot_frag_id);
+                                    match decoded {
+                                        WireFrame::Welcome(_) => {
+                                            entry.boot_welcome = pkts;
+                                            entry.boot_dict.clear();
+                                            entry.boot_frame.clear();
+                                        }
+                                        WireFrame::Dict(_) => entry.boot_dict = pkts,
+                                        WireFrame::Frame(_) => entry.boot_frame = pkts,
+                                        _ => {}
                                     }
                                 }
                             }
@@ -303,7 +326,13 @@ async fn handle_controller_ws(mut socket: WebSocket, state: WebState, session_id
         let Some(entry) = map.get(&session_id) else {
             return;
         };
-        (entry.ctrl_tx.subscribe(), entry.last_bootstrap.clone())
+        let mut boot = Vec::with_capacity(
+            entry.boot_welcome.len() + entry.boot_dict.len() + entry.boot_frame.len(),
+        );
+        boot.extend(entry.boot_welcome.iter().cloned());
+        boot.extend(entry.boot_dict.iter().cloned());
+        boot.extend(entry.boot_frame.iter().cloned());
+        (entry.ctrl_tx.subscribe(), boot)
     };
     for b in bootstrap {
         if socket.send(Message::Binary(b.into())).await.is_err() {

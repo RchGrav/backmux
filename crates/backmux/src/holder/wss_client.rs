@@ -12,10 +12,12 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use th::pinot::holder::HolderCore;
 use th::pinot::hooks::HolderHooks;
+use th::pinot::input_encode::MouseDragState;
 use th::pinot::player::PinotPlayer;
 use th::pinot::pty_unix::PtyChild;
 use th::pinot::spool::{SpoolChunk, SpoolDir};
 use th::pinot::wire::{caps, DnEvent, WireFrame};
+use th::pinot::wire_frag::WireReassembler;
 use th::pinot::{Codec, BEAT_NS};
 
 /// Configuration for the Bomgar-style outbound `ws://` / `wss://` holder.
@@ -52,6 +54,10 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
     let mut tombstoned = false;
     let mut detached = false;
     let mut scroll_up = 0usize;
+    let mut drag = MouseDragState::default();
+    let mut next_frag_id = 1u32;
+    let mut reasm = WireReassembler::new();
+    let mut ws_rx = Vec::<u8>::new();
     let ctrl_caps = caps::ROLE_CONTROL | caps::WANT_MOUSE_OVERLAY | caps::WANT_SUBBEAT;
 
     loop {
@@ -66,7 +72,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                     let _ = conn.set_nonblocking(true);
                     let mut ok = true;
                     for bf in core.bootstrap_frames() {
-                        if conn.send_binary(&bf.encode()).is_err() {
+                        if send_wire(&mut conn, &bf, &mut next_frag_id).is_err() {
                             ok = false;
                             break;
                         }
@@ -74,7 +80,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                     if ok {
                         if let Ok(pending) = spool.pending_since(spool.confirmed_offset()) {
                             for ch in pending {
-                                if conn.send_binary(&spool_wire(ch).encode()).is_err() {
+                                if send_wire(&mut conn, &spool_wire(ch), &mut next_frag_id).is_err() {
                                     ok = false;
                                     break;
                                 }
@@ -83,6 +89,8 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                     }
                     if ok {
                         ws = Some(conn);
+                        ws_rx.clear();
+                        reasm.reset();
                         backoff = Duration::from_millis(200);
                     } else {
                         next_dial = Instant::now() + backoff;
@@ -110,8 +118,9 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
             loop {
                 match conn.try_recv_binary() {
                     Ok(Some(raw)) => {
-                        if let Ok(Some((frame, _))) = WireFrame::decode(&raw) {
-                            let res = core.handle_client_frame(ctrl_caps, &mut scroll_up, frame);
+                        ws_rx.extend_from_slice(&raw);
+                        while let Ok(Some(frame)) = reasm.decode_next(&mut ws_rx) {
+                            let res = core.handle_client_frame_with_drag(ctrl_caps, &mut scroll_up, &mut drag, frame);
                             if let Some((r, c, x, y)) = res.resize {
                                 child.resize(r, c, x, y);
                             }
@@ -132,23 +141,26 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                                 if pl.seek_beat(tick >> 6).is_ok() {
                                     let mut db = Vec::new();
                                     pl.glyphs.snapshot().encode(&mut db);
-                                    let _ = conn.send_binary(&WireFrame::Dict(db).encode());
+                                    let _ = send_wire(conn, &WireFrame::Dict(db), &mut next_frag_id);
                                     let kf = HolderCore::<BackmuxHolderHooks>::build_frame_keyframe_bytes(
                                         &pl.spatial, &pl.glyphs, &pl.archive.logical, pl.logical_head, pl.logical_tail_bytes, pl.mouse_mode,
                                     );
-                                    let _ = conn.send_binary(&WireFrame::Frame(kf).encode());
+                                    let _ = send_wire(conn, &WireFrame::Frame(kf), &mut next_frag_id);
                                 }
                             }
                             if res.live {
                                 detached = false;
                                 let [_, d, kf] = core.bootstrap_frames();
-                                let _ = conn.send_binary(&d.encode());
-                                let _ = conn.send_binary(&kf.encode());
+                                let _ = send_wire(conn, &d, &mut next_frag_id);
+                                let _ = send_wire(conn, &kf, &mut next_frag_id);
                             }
                             if let Some((before, count)) = res.history {
-                                let _ = conn.send_binary(&core.history_frame(before, count).encode());
+                                let _ = send_wire(conn, &core.history_frame(before, count), &mut next_frag_id);
                             }
                             core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
+                        }
+                        if tombstoned {
+                            break;
                         }
                     }
                     Ok(None) => break,
@@ -160,6 +172,8 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
             }
             if dropped {
                 ws = None;
+                ws_rx.clear();
+                reasm.reset();
                 next_dial = Instant::now() + backoff;
                 backoff = (backoff * 2).min(Duration::from_secs(5));
             }
@@ -230,13 +244,16 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                 let mut enc = Vec::new();
                 rec.encode(&mut enc);
                 if let Some(conn) = ws.as_mut() {
-                    if !detached && conn.send_binary(&WireFrame::Frame(enc).encode()).is_err() {
+                    if !detached && send_wire(conn, &WireFrame::Frame(enc), &mut next_frag_id).is_err() {
                         ws = None;
+                        ws_rx.clear();
+                        reasm.reset();
                         next_dial = Instant::now() + backoff;
                     }
                 }
             }
-            spool_sync(&core, &mut spool, &mut last_sealed, &mut last_lg_len, &mut last_un_len, ws.is_none(), &mut ws);
+            let frames = spool_sync(&core, &mut spool, &mut last_sealed, &mut last_lg_len, &mut last_un_len, ws.is_none());
+            flush_spool_ws(&mut ws, frames, &mut next_frag_id);
             beat_deadline = None;
         }
     }
@@ -246,20 +263,28 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
         let mut enc = Vec::new();
         rec.encode(&mut enc);
         if let Some(conn) = ws.as_mut() {
-            let _ = conn.send_binary(&WireFrame::Frame(enc).encode());
+            let _ = send_wire(conn, &WireFrame::Frame(enc), &mut next_frag_id);
         }
     }
     if tombstoned {
         let _ = std::fs::remove_dir_all(spool.dir());
     } else {
-        spool_sync(&core, &mut spool, &mut last_sealed, &mut last_lg_len, &mut last_un_len, true, &mut ws);
+        let frames = spool_sync(&core, &mut spool, &mut last_sealed, &mut last_lg_len, &mut last_un_len, true);
+        flush_spool_ws(&mut ws, frames, &mut next_frag_id);
     }
     core.hooks.on_child_exit(exit_code);
     if let Some(conn) = ws.as_mut() {
-        let _ = conn.send_binary(&WireFrame::Event(DnEvent::ChildExit(exit_code)).encode());
+        let _ = send_wire(conn, &WireFrame::Event(DnEvent::ChildExit(exit_code)), &mut next_frag_id);
         conn.send_close();
     }
     Ok(exit_code)
+}
+
+fn send_wire(conn: &mut WsConn, frame: &WireFrame, next_frag_id: &mut u32) -> io::Result<()> {
+    for pkt in frame.encode_packets(next_frag_id) {
+        conn.send_binary(&pkt)?;
+    }
+    Ok(())
 }
 
 fn spool_wire(ch: SpoolChunk) -> WireFrame {
@@ -270,6 +295,17 @@ fn spool_wire(ch: SpoolChunk) -> WireFrame {
     }
 }
 
+fn flush_spool_ws(ws: &mut Option<WsConn>, frames: Vec<WireFrame>, next_frag_id: &mut u32) {
+    if let Some(conn) = ws.as_mut() {
+        for f in frames {
+            if send_wire(conn, &f, next_frag_id).is_err() {
+                *ws = None;
+                break;
+            }
+        }
+    }
+}
+
 fn spool_sync(
     core: &HolderCore<BackmuxHolderHooks>,
     spool: &mut SpoolDir,
@@ -277,43 +313,30 @@ fn spool_sync(
     last_lg_len: &mut usize,
     last_un_len: &mut u64,
     include_current: bool,
-    ws: &mut Option<WsConn>,
-) {
+) -> Vec<WireFrame> {
     let mut frames = Vec::new();
     let sealed = core.rec.sealed_block_count();
     while *last_sealed < sealed {
         if let Some(blk) = core.rec.sealed_block(*last_sealed) {
-            if let Ok(ch) = spool.append_block(blk) {
+            if let Ok(ch) = spool.append_seal(Some(blk), &core.rec.logical, &core.rec.undo) {
                 frames.push(spool_wire(ch));
+                *last_lg_len = core.rec.logical.len();
+                *last_un_len = core.rec.undo.byte_len();
             }
         }
         *last_sealed += 1;
     }
-    if include_current && !core.rec.current_block().records.is_empty() {
-        if let Ok(ch) = spool.append_block(core.rec.current_block()) {
-            frames.push(spool_wire(ch));
-        }
-    }
     let lg_len = core.rec.logical.len();
-    if lg_len > *last_lg_len || (include_current && lg_len > 0) {
-        if let Ok(ch) = spool.append_logical(&core.rec.logical) {
-            frames.push(spool_wire(ch));
-        }
-        *last_lg_len = lg_len;
-    }
     let un_len = core.rec.undo.byte_len();
-    if un_len > *last_un_len || (include_current && un_len > 0) {
-        if let Ok(ch) = spool.append_undo(&core.rec.undo) {
+    let has_cur = include_current && !core.rec.current_block().records.is_empty();
+    let arenas_grew = lg_len > *last_lg_len || un_len > *last_un_len;
+    if has_cur || arenas_grew || (include_current && (lg_len > 0 || un_len > 0)) {
+        let blk = has_cur.then_some(core.rec.current_block());
+        if let Ok(ch) = spool.append_seal(blk, &core.rec.logical, &core.rec.undo) {
             frames.push(spool_wire(ch));
-        }
-        *last_un_len = un_len;
-    }
-    if let Some(conn) = ws.as_mut() {
-        for f in frames {
-            if conn.send_binary(&f.encode()).is_err() {
-                *ws = None;
-                break;
-            }
+            *last_lg_len = lg_len;
+            *last_un_len = un_len;
         }
     }
+    frames
 }

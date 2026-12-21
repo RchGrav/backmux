@@ -1,5 +1,8 @@
 //! Unit & integration tests for the unified `th::pinot` Backmux holder (`BM-30`).
 
+#[path = "tests_package_d.rs"]
+mod tests_package_d;
+
 use super::client::CordClient;
 use super::hooks::{build_masker_from_pairs, make_wake_pipe, BackmuxHolderHooks, MetaStampConfig};
 use super::wss_client::{run_wss_holder, WssHolderConfig, WsUrl};
