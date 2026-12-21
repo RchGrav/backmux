@@ -43,7 +43,12 @@ fn default_argv(harness: &str, prompt_file: &Path) -> Vec<String> {
         "claude" | "claude-code" => vec!["claude".into(), "-p".into(), pf],
         "codex" | "codex-acp" => vec!["codex".into(), "exec".into(), pf],
         "gemini" => vec!["gemini".into(), "-p".into(), pf],
-        "agy" | "antigravity" => vec!["agy".into(), "--prompt-file".into(), pf],
+        "agy" | "antigravity" => vec![
+            "agy".into(),
+            "--dangerously-skip-permissions".into(),
+            "-p".into(),
+            format!("Read every instruction in {pf} and execute the task completely."),
+        ],
         other => vec![other.into(), pf],
     }
 }
@@ -396,5 +401,11 @@ mod tests {
                 pf.display().to_string(),
             ]
         );
+
+        let argv_agy = build_argv(&plan_default, "agy", 10, "implementation", ws, &pf);
+        assert_eq!(argv_agy[0], "agy");
+        assert!(argv_agy.contains(&"-p".to_string()));
+        assert!(!argv_agy.contains(&"--prompt-file".to_string()));
+        assert!(argv_agy.last().unwrap().contains(&pf.display().to_string()));
     }
 }
