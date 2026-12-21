@@ -33,7 +33,7 @@ function renderIssuesList(tb, body) {
   const saved = window.BM_EXTRA.loadSavedViews();
   tb.innerHTML = `
     <select id="flt-state" aria-label="Filter by state">
-      ${["open", "all", "Todo", "Backlog", "In Progress", "Agent Review", "Human Review", "Rework", "Merging", "Done", "proposed"].map((s) => `<option value="${esc(s)}" ${state.filters.state === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
+      ${["open", "all", "Todo", "Backlog", "In Progress", "Agent Review", "Supervisor Review", "Human Review", "Rework", "Merging", "Done", "proposed"].map((s) => `<option value="${esc(s)}" ${state.filters.state === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
     </select>
     <select id="flt-prio" aria-label="Filter by priority">
       ${[["", "Any priority"], ["critical", "critical"], ["high", "high"], ["normal", "normal"], ["low", "low"]].map(([v, l]) => `<option value="${esc(v)}" ${state.filters.priority === v ? "selected" : ""}>${esc(l)}</option>`).join("")}

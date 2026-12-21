@@ -43,13 +43,17 @@ pub fn json_from(get: impl Fn(&str) -> Option<String>) -> Value {
         next_actions.push(format!(
             "todo.comment {{\"id\":{short_id},\"text\":\"...\"}}"
         ));
-        if role.as_deref() == Some("review") {
+        if role.as_deref() == Some("supervisor_review") {
             next_actions.push(format!(
-                "todo.state {{\"id\":{short_id},\"state\":\"Merging\"}} (or \"Rework\")"
+                "todo.state {{\"id\":{short_id},\"state\":\"Merging\"}} (or \"Human Review\" / \"Rework\")"
+            ));
+        } else if role.as_deref() == Some("review") {
+            next_actions.push(format!(
+                "todo.state {{\"id\":{short_id},\"state\":\"Merging\"}} (or \"Supervisor Review\" / \"Rework\")"
             ));
         } else {
             next_actions.push(format!(
-                "todo.state {{\"id\":{short_id},\"state\":\"Agent Review\"}} (or \"Human Review\")"
+                "todo.state {{\"id\":{short_id},\"state\":\"Agent Review\"}} (or \"Supervisor Review\" / \"Human Review\")"
             ));
         }
     }
@@ -100,14 +104,19 @@ pub fn mcp_banner_from(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     if let Some(id_str) = todo_id.as_deref() {
         let short_id = sanitize_short(id_str, 24);
         let role_label = role.as_deref().unwrap_or("implementation");
-        if role_label == "review" {
+        if role_label == "supervisor_review" {
+            let tgt = review_target.as_deref().unwrap_or("previous");
+            lines.push(format!(
+                "Active task: BM-{short_id} (role: supervisor_review, target: {tgt}). Use todo.show, todo.comment, and todo.state (Merging/Human Review/Rework)."
+            ));
+        } else if role_label == "review" {
             let tgt = review_target.as_deref().unwrap_or("previous");
             lines.push(format!(
                 "Active task: BM-{short_id} (role: review, target: {tgt}). Use todo.show, todo.comment, and todo.state (Merging/Rework)."
             ));
         } else {
             lines.push(format!(
-                "Active task: BM-{short_id} (role: {role_label}). Use todo.show, todo.comment, and todo.state (Agent Review/Human Review)."
+                "Active task: BM-{short_id} (role: {role_label}). Use todo.show, todo.comment, and todo.state (Agent Review/Supervisor Review/Human Review)."
             ));
         }
     }
@@ -178,6 +187,23 @@ mod tests {
         assert!(banner.contains("BM-99"));
         assert!(banner.contains("target: codex"));
         assert!(banner.contains("Merging/Rework"));
+    }
+
+    #[test]
+    fn supervisor_review_worker_context() {
+        let env = lookup(&[
+            ("BACKMUX_TODO_ID", "77"),
+            ("BACKMUX_TODO_ROLE", "supervisor_review"),
+            ("BACKMUX_TODO_REVIEW_TARGET", "claude"),
+        ]);
+        let val = json_from(&env);
+        assert_eq!(val["todo_id"], 77);
+        assert_eq!(val["role"], "supervisor_review");
+        let actions = val["next_actions"].as_array().unwrap();
+        assert!(actions.iter().any(|v| v.as_str().unwrap().contains("Human Review")));
+        let banner = mcp_banner_from(&env).unwrap();
+        assert!(banner.contains("role: supervisor_review"));
+        assert!(banner.contains("Merging/Human Review/Rework"));
     }
 
     #[test]

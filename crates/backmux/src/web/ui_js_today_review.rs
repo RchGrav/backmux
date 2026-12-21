@@ -78,7 +78,7 @@ function renderTodayList(tb, body) {
 
 function renderIssueRow(i) {
   const sel = i.id === state.selectedId ? "selected" : "";
-  const kind = i.state === "proposed" ? "Proposal" : i.state === "Agent Review" ? "Agent review" : i.state === "Human Review" ? "Review fix" : i.next_action || i.state;
+  const kind = i.state === "proposed" ? "Proposal" : i.state === "Agent Review" ? "Agent review" : i.state === "Supervisor Review" ? "Supervisor review" : i.state === "Human Review" ? "Review fix" : i.next_action || i.state;
   return `<div class="row ${sel}" role="option" aria-selected="${i.id === state.selectedId}" data-select="${esc(i.id)}">
     <div class="row-top"><span class="row-id">BM-${esc(i.id)}</span>${fmtStateBadge(i.state)}</div>
     <div class="row-title">${esc(i.title)}</div>
@@ -90,8 +90,9 @@ function renderReviewList(tb, body) {
   const revs = reviewItems();
   const proposals = revs.filter((i) => i.state === "proposed");
   const fixes = revs.filter((i) => i.state === "Human Review");
+  const supRevs = ((state.status && state.status.issues) || []).filter((i) => i.state === "Supervisor Review");
   tb.innerHTML = `
-    <span class="mono muted">${proposals.length} proposals · ${fixes.length} fixes</span>
+    <span class="mono muted">${proposals.length} proposals · ${fixes.length} fixes${supRevs.length ? ` · ${supRevs.length} supervisor` : ""}</span>
     <label class="muted" style="font-size:12px"><input id="chk-auto-adv" type="checkbox" ${state.autoAdvance ? "checked" : ""}> Auto-advance</label>`;
   document.getElementById("chk-auto-adv").onchange = (e) => { state.autoAdvance = e.target.checked; };
   let html = "";
@@ -99,6 +100,8 @@ function renderReviewList(tb, body) {
   html += proposals.length ? proposals.map(renderIssueRow).join("") : `<div class="row muted">No manual proposals awaiting approval.</div>`;
   html += `<div class="section-hdr"><span>Review fix (Human Review)</span><span class="mono">${fixes.length}</span></div>`;
   html += fixes.length ? fixes.map(renderIssueRow).join("") : `<div class="row muted">No fixes waiting in Human Review.</div>`;
+  html += `<div class="section-hdr"><span>Supervisor review</span><span class="mono">${supRevs.length}</span></div>`;
+  html += supRevs.length ? supRevs.map(renderIssueRow).join("") : `<div class="row muted">No items waiting in Supervisor Review.</div>`;
   html += `<div class="section-hdr"><span>Agent requests</span><span class="mono">0</span></div>`;
   html += `<div class="row muted">No pending tool permission requests exposed by this project feed.</div>`;
   body.innerHTML = html;
@@ -166,15 +169,22 @@ function renderDetailOverview(show, runs) {
         <button type="button" class="btn btn-ghost" id="btn-skip-review">Skip</button>
       </div>
     </div>`;
-  } else if (iss.state === "Human Review" || iss.state === "Agent Review") {
+  } else if (iss.state === "Human Review" || iss.state === "Agent Review" || iss.state === "Supervisor Review") {
     const isAgentReview = iss.state === "Agent Review";
+    const isSupervisorReview = iss.state === "Supervisor Review";
+    const canEscalate = isAgentReview || isSupervisorReview;
+    const banner = isSupervisorReview
+      ? `<div class="inline-warn">Supervisor Review active. Override below to approve merge, escalate to Human Review, or request rework.</div>`
+      : isAgentReview
+      ? `<div class="inline-warn">Autonomous Agent Review active. Override below to approve merge, escalate to Human Review, or request rework.</div>`
+      : `<div class="muted" style="font-size:12.5px">Approving merge sets state to <b>Merging</b> so a worker handles landing. The state alone does not establish a merged PR.</div>`;
     html += `<div class="action-bar">
-      ${isAgentReview ? `<div class="inline-warn">Autonomous Agent Review active. Override below to approve merge, escalate to Human Review, or request rework.</div>` : `<div class="muted" style="font-size:12.5px">Approving merge sets state to <b>Merging</b> so a worker handles landing. The state alone does not establish a merged PR.</div>`}
+      ${banner}
       ${partial ? `<div class="inline-warn">Feedback was already recorded. Complete the state change to Rework below.</div>` : ""}
       <textarea id="decision-note" rows="3" placeholder="Feedback when requesting rework (preserved if the state change fails)">${esc(draft)}</textarea>
       <div class="row-actions">
         <button type="button" class="btn btn-approve" id="btn-approve-merge" ${!canWrite() ? "disabled" : ""}>✓ Approve merge</button>
-        ${isAgentReview ? `<button type="button" class="btn" id="btn-escalate-human" ${!canWrite() ? "disabled" : ""}>Escalate to Human Review</button>` : ""}
+        ${canEscalate ? `<button type="button" class="btn" id="btn-escalate-human" ${!canWrite() ? "disabled" : ""}>Escalate to Human Review</button>` : ""}
         <button type="button" class="btn btn-danger" id="btn-request-rework" ${!canWrite() ? "disabled" : ""}>${partial ? "Retry move to Rework" : "Request changes (Rework)"}</button>
         <button type="button" class="btn btn-ghost" id="btn-skip-review">Skip</button>
       </div>

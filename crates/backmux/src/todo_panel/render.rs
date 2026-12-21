@@ -338,6 +338,11 @@ impl TodoPanel {
                     out.push(("[a] Approve merge (Merging)".into(), ROLE_ADDED, Some(HitTarget::Action("approve_merge"))));
                     out.push(("[h] Escalate -> Human Review".into(), ROLE_KEY, Some(HitTarget::Action("human_review"))));
                     out.push(("[c] Request rework".into(), ROLE_REMOVED, Some(HitTarget::Action("rework"))));
+                } else if state == "Supervisor Review" {
+                    out.push(("Awaiting supervisor/orchestrator technical review.".into(), ROLE_ACCENT, None));
+                    out.push(("[a] Approve merge (Merging)".into(), ROLE_ADDED, Some(HitTarget::Action("approve_merge"))));
+                    out.push(("[h] Escalate -> Human Review".into(), ROLE_KEY, Some(HitTarget::Action("human_review"))));
+                    out.push(("[c] Request rework".into(), ROLE_REMOVED, Some(HitTarget::Action("rework"))));
                 } else if state == "Human Review" {
                     out.push(("[a] Approve merge (Merging)".into(), ROLE_ADDED, Some(HitTarget::Action("approve_merge"))));
                     out.push(("[c] Request rework".into(), ROLE_REMOVED, Some(HitTarget::Action("rework"))));

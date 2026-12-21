@@ -350,6 +350,8 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>
     if let Some(script) = &mut cfg.hooks.after_create {
         *script = script.replace("{{ integration_branch }}", branch.as_deref().unwrap_or(""));
     }
+    let esc = cfg.review.normalized_escalation_state()?;
+    cfg.review.escalation_state = esc.into();
     let mut tracker = cfg
         .tracker
         .ok_or_else(|| problem("missing_tracker_kind", "Set tracker.kind to backmux."))?;

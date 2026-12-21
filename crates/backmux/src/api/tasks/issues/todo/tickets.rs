@@ -8,6 +8,7 @@ pub(super) const STATES: &[&str] = &[
     "Todo",
     "In Progress",
     "Agent Review",
+    "Supervisor Review",
     "Human Review",
     "Rework",
     "Merging",
