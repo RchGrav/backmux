@@ -551,6 +551,14 @@
       "resolved": false,
       "updated_ms": 1797824117922,
       "workpad": false
+    },
+    {
+      "body": "Wave 4B ready for peer review & WSL2 verification on origin/feature/wave4b-native-todo-runner (35039333 pool/review_lane/telemetry/workpad/Agent Review UI+API; f6955000 native CLI PTY runner + todo_native_runner.py). Verified on macOS: make lint PASS, clippy -D warnings PASS, backmux-app 68/68, backmux lib (todo/bmux::todo/api::tests/todo_panel) 33/33, full builds PASS, todo_native_runner.py PASS, test_help.sh PASS, test_todo_window.sh PASS, full 11/11 test_project_history.sh PASS, todo_ui_e2e.py passed through expected line-231 agent-origin todo import guard. Protected files untouched; ACP default intact.",
+      "id": 349,
+      "issue": 27,
+      "resolved": false,
+      "updated_ms": 1797825167050,
+      "workpad": false
     }
   ],
   "events": [
@@ -4381,6 +4389,28 @@
       "seq": 348,
       "state": "Todo",
       "time_ms": 1797824117967
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 27,
+      "note": "Wave 4B ready for peer review & WSL2 verification on origin/feature/wave4b-native-todo-runner (35039333 pool/review_lane/telemetry/workpad/Agent Review UI+API; f6955000 native CLI PTY runner + todo_native_runner.py). Verified on macOS: make lint PASS, clippy -D warnings PASS, backmux-app 68/68, backmux lib (todo/bmux::todo/api::tests/todo_panel) 33/33, full builds PASS, todo_native_runner.py PASS, test_help.sh PASS, test_todo_window.sh PASS, full 11/11 test_project_history.sh PASS, todo_ui_e2e.py passed through expected line-231 agent-origin todo import guard. Protected files untouched; ACP default intact.",
+      "related": null,
+      "revision": 0,
+      "seq": 349,
+      "state": "Todo",
+      "time_ms": 1797825167050
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 27,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 350,
+      "state": "Human Review",
+      "time_ms": 1797825167064
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4789,10 +4819,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Phase 2: Decouple Todo from ACP with native CLI runner, harness pool & peer review",
-      "updated_ms": 1797824117967
+      "updated_ms": 1797825167064
     },
     {
       "assignee": null,
