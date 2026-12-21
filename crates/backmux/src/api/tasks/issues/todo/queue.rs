@@ -81,6 +81,12 @@ impl Journal {
         if let Some(host) = x["host"].as_str() {
             plan["host"] = json!(host);
         }
+        if let Some(rr) = x["remote_root"].as_str() {
+            plan["remote_root"] = json!(rr);
+        }
+        if let Some(repo) = x["remote_repo"].as_str() {
+            plan["remote_repo"] = json!(repo);
+        }
         if let Some(runner) = x["runner"].as_str() {
             plan["runner"] = json!(runner);
         }

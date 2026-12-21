@@ -50,6 +50,9 @@ pub(super) struct PoolEntry {
     pub max_concurrent: Option<usize>,
     pub quota_limit: Option<i64>,
     pub min_context_headroom: Option<i64>,
+    pub host: Option<String>,
+    pub remote_root: Option<String>,
+    pub remote_repo: Option<String>,
     pub env: BTreeMap<String, String>,
 }
 
@@ -150,11 +153,38 @@ pub(super) fn has_configured_reviewer(
 /// Select the best available harness from `pool` for `role`, avoiding exhausted
 /// harnesses, respecting per-harness concurrency caps, and enforcing distinct
 /// reviewer selection when `require_distinct` is true.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn select_entry<'a>(
     pool: &'a [PoolEntry],
     j: &Journal,
     role: HarnessRole,
     active_counts: &BTreeMap<String, usize>,
+    exclude_agent: Option<&str>,
+    remaining_subtasks: i64,
+    require_distinct: bool,
+) -> Option<&'a PoolEntry> {
+    select_entry_with_hosts(
+        pool,
+        j,
+        role,
+        active_counts,
+        &BTreeMap::new(),
+        None,
+        exclude_agent,
+        remaining_subtasks,
+        require_distinct,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn select_entry_with_hosts<'a>(
+    pool: &'a [PoolEntry],
+    j: &Journal,
+    role: HarnessRole,
+    active_counts: &BTreeMap<String, usize>,
+    host_counts: &BTreeMap<String, usize>,
+    max_per_host: Option<usize>,
     exclude_agent: Option<&str>,
     remaining_subtasks: i64,
     require_distinct: bool,
@@ -165,6 +195,11 @@ pub(super) fn select_entry<'a>(
     for (idx, entry) in pool.iter().enumerate() {
         if !entry.accepts_role(role) {
             continue;
+        }
+        if let (Some(h), Some(cap)) = (&entry.host, max_per_host) {
+            if host_counts.get(h).copied().unwrap_or(0) >= cap {
+                continue;
+            }
         }
         if require_distinct
             && role == HarnessRole::Reviewer

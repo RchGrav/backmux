@@ -61,6 +61,39 @@ fn substitute(tpl: &str, vars: &BTreeMap<&str, String>) -> String {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_argv_with_extra(
+    plan: &Value,
+    harness: &str,
+    issue_id: i64,
+    role: &str,
+    workspace: &Path,
+    prompt_file: &Path,
+    extra_args: &[String],
+    mcp_config: Option<&Path>,
+) -> Vec<String> {
+    let mut vars = BTreeMap::new();
+    vars.insert("prompt_file", prompt_file.display().to_string());
+    vars.insert("issue_id", issue_id.to_string());
+    vars.insert("role", role.to_string());
+    vars.insert("workspace", workspace.display().to_string());
+    vars.insert("harness", harness.to_string());
+    if let Some(cfg) = mcp_config {
+        vars.insert("mcp_config", cfg.display().to_string());
+    }
+    if let Some(arr) = plan["command"].as_array() {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(|s| substitute(s, &vars)))
+            .collect()
+    } else {
+        let mut argv = default_argv(harness, prompt_file);
+        if !extra_args.is_empty() && !argv.is_empty() {
+            argv.splice(1..1, extra_args.iter().cloned());
+        }
+        argv
+    }
+}
+
 pub(super) fn build_argv_with_mcp(
     plan: &Value,
     harness: &str,
@@ -70,27 +103,63 @@ pub(super) fn build_argv_with_mcp(
     prompt_file: &Path,
     inj: Option<&crate::mcp::inject::McpInjection>,
 ) -> Vec<String> {
-    let mut vars = BTreeMap::new();
-    vars.insert("prompt_file", prompt_file.display().to_string());
-    vars.insert("issue_id", issue_id.to_string());
-    vars.insert("role", role.to_string());
-    vars.insert("workspace", workspace.display().to_string());
-    vars.insert("harness", harness.to_string());
-    if let Some(i) = inj {
-        vars.insert("mcp_config", i.config_path.display().to_string());
+    let extra = inj.map_or(&[][..], |i| i.extra_args.as_slice());
+    let cfg = inj.map(|i| i.config_path.as_path());
+    build_argv_with_extra(plan, harness, issue_id, role, workspace, prompt_file, extra, cfg)
+}
+
+/// Build remote argv and env without touching the local filesystem or leaking local host paths.
+pub(super) fn prepare_remote_launch(
+    plan: &Value,
+    harness: &str,
+    agent_name: &str,
+    issue_id: i64,
+    role: &str,
+    remote_workspace: &Path,
+    remote_host: &str,
+) -> (Vec<String>, serde_json::Map<String, Value>) {
+    let prompt_file = remote_workspace.join(PROMPT_FILE);
+    let quota_file = remote_workspace.join(QUOTA_FILE);
+    let base_argv = build_argv(plan, harness, issue_id, role, remote_workspace, &prompt_file);
+    let (extra_args, mcp_env) = crate::mcp::inject::prepare_remote(
+        harness,
+        "backmux",
+        Some(agent_name),
+        None,
+        &base_argv,
+    );
+    let mut env_map = serde_json::Map::new();
+    env_map.insert("BACKMUX_PROJECT_ROOT".into(), json!(remote_workspace));
+    env_map.insert("BACKMUX_TODO_ID".into(), json!(issue_id.to_string()));
+    env_map.insert("BACKMUX_TODO_ROLE".into(), json!(role));
+    env_map.insert("BACKMUX_TODO_HARNESS".into(), json!(agent_name));
+    env_map.insert("BACKMUX_TODO_HOST".into(), json!(remote_host));
+    env_map.insert("BACKMUX_TODO_PROMPT_FILE".into(), json!(prompt_file));
+    env_map.insert("BACKMUX_TODO_QUOTA_FILE".into(), json!(quota_file));
+    if let Some(target) = plan["review_target"].as_str() {
+        env_map.insert("BACKMUX_TODO_REVIEW_TARGET".into(), json!(target));
     }
-    if let Some(arr) = plan["command"].as_array() {
-        arr.iter()
-            .filter_map(|v| v.as_str().map(|s| substitute(s, &vars)))
-            .collect()
-    } else {
-        let mut argv = default_argv(harness, prompt_file);
-        let extra_args = inj.map_or(&[][..], |i| i.extra_args.as_slice());
-        if !extra_args.is_empty() && !argv.is_empty() {
-            argv.splice(1..1, extra_args.iter().cloned());
+    if let Some(extra) = plan["env"].as_object() {
+        for (k, v) in extra {
+            if let Some(s) = v.as_str() {
+                env_map.insert(k.clone(), json!(s));
+            }
         }
-        argv
     }
+    for (k, v) in mcp_env {
+        env_map.entry(k).or_insert_with(|| Value::String(v));
+    }
+    let argv = build_argv_with_extra(
+        plan,
+        harness,
+        issue_id,
+        role,
+        remote_workspace,
+        &prompt_file,
+        &extra_args,
+        None,
+    );
+    (argv, env_map)
 }
 
 pub(super) fn build_argv(
@@ -108,9 +177,6 @@ pub(super) fn build_argv(
 /// recording identity onto `todo_runs.session`, and arm an event-driven exit wait.
 pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Result<()> {
     live.check(c)?;
-    workspace::validate(c.path, &live.claim.workspace)?;
-    skills::deploy(&live.claim.workspace, &c.skills)?;
-
     let rendered = live
         .flow
         .render_issue(live.claim.issue.clone(), live.claim.attempt)?;
@@ -130,10 +196,6 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         base_prompt
     };
 
-    let prompt_file = write_prompt_file(&live.claim.workspace, &prompt)?;
-    let quota_file = live.claim.workspace.join(QUOTA_FILE);
-    let _ = std::fs::remove_file(&quota_file);
-
     let agent_name = live.claim.plan["agent_name"]
         .as_str()
         .or_else(|| live.claim.plan["harness"].as_str())
@@ -143,63 +205,87 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         .as_str()
         .unwrap_or(agent_name.as_str())
         .to_string();
+    let proc_name = format!("todo-{}-{}", live.claim.id, live.claim.run);
 
-    let base_argv = build_argv(
-        &live.claim.plan,
-        &harness,
-        live.claim.id,
-        &live.claim.role,
-        &live.claim.workspace,
-        &prompt_file,
-    );
-
-    let mut env_map = serde_json::Map::new();
-    env_map.insert("BACKMUX_PROJECT_ROOT".into(), json!(c.project.root));
-    env_map.insert("BACKMUX_TODO_ID".into(), json!(live.claim.id.to_string()));
-    env_map.insert("BACKMUX_TODO_ROLE".into(), json!(live.claim.role));
-    env_map.insert("BACKMUX_TODO_HARNESS".into(), json!(agent_name));
-    env_map.insert("BACKMUX_TODO_PROMPT_FILE".into(), json!(prompt_file));
-    env_map.insert("BACKMUX_TODO_QUOTA_FILE".into(), json!(quota_file));
-    if let Some(target) = live.claim.plan["review_target"].as_str() {
-        env_map.insert("BACKMUX_TODO_REVIEW_TARGET".into(), json!(target));
-    }
-    if let Some(extra) = live.claim.plan["env"].as_object() {
-        for (k, v) in extra {
-            if let Some(s) = v.as_str() {
-                env_map.insert(k.clone(), json!(s));
+    let launch_args = if let Some(remote) = &live.remote {
+        let mut files = BTreeMap::new();
+        files.insert(PROMPT_FILE.to_string(), prompt.clone());
+        remote.stage_files(&files, &[QUOTA_FILE])?;
+        let (argv, env_map) = prepare_remote_launch(
+            &live.claim.plan,
+            &harness,
+            &agent_name,
+            live.claim.id,
+            &live.claim.role,
+            &live.claim.workspace,
+            &remote.host,
+        );
+        remote::native_launch_plan(
+            &remote.host,
+            &live.claim.workspace,
+            &env_map,
+            &argv,
+            &c.project.root,
+            &proc_name,
+        )?
+    } else {
+        workspace::validate(c.path, &live.claim.workspace)?;
+        skills::deploy(&live.claim.workspace, &c.skills)?;
+        let prompt_file = write_prompt_file(&live.claim.workspace, &prompt)?;
+        let quota_file = live.claim.workspace.join(QUOTA_FILE);
+        let _ = std::fs::remove_file(&quota_file);
+        let base_argv = build_argv(
+            &live.claim.plan,
+            &harness,
+            live.claim.id,
+            &live.claim.role,
+            &live.claim.workspace,
+            &prompt_file,
+        );
+        let mut env_map = serde_json::Map::new();
+        env_map.insert("BACKMUX_PROJECT_ROOT".into(), json!(c.project.root));
+        env_map.insert("BACKMUX_TODO_ID".into(), json!(live.claim.id.to_string()));
+        env_map.insert("BACKMUX_TODO_ROLE".into(), json!(live.claim.role));
+        env_map.insert("BACKMUX_TODO_HARNESS".into(), json!(agent_name));
+        env_map.insert("BACKMUX_TODO_PROMPT_FILE".into(), json!(prompt_file));
+        env_map.insert("BACKMUX_TODO_QUOTA_FILE".into(), json!(quota_file));
+        if let Some(target) = live.claim.plan["review_target"].as_str() {
+            env_map.insert("BACKMUX_TODO_REVIEW_TARGET".into(), json!(target));
+        }
+        if let Some(extra) = live.claim.plan["env"].as_object() {
+            for (k, v) in extra {
+                if let Some(s) = v.as_str() {
+                    env_map.insert(k.clone(), json!(s));
+                }
             }
         }
-    }
-    let inj = crate::mcp::inject::prepare_native_launch(
-        &mut env_map,
-        &harness,
-        &live.host.config.store_dir,
-        &live.host.config.backmux_bin,
-        &agent_name,
-        &base_argv,
-    );
-    let argv = build_argv_with_mcp(
-        &live.claim.plan,
-        &harness,
-        live.claim.id,
-        &live.claim.role,
-        &live.claim.workspace,
-        &prompt_file,
-        inj.as_ref(),
-    );
-
-    let mut launch_args = json!({
-        "mode": "pty",
-        "argv": argv,
-        "name": format!("todo-{}-{}", live.claim.id, live.claim.run),
-        "cwd": live.claim.workspace,
-        "cols": 120,
-        "rows": 40,
-        "env": Value::Object(env_map),
-    });
-    if let Some(host) = live.claim.plan["host"].as_str() {
-        launch_args["host"] = json!(host);
-    }
+        let inj = crate::mcp::inject::prepare_native_launch(
+            &mut env_map,
+            &harness,
+            &live.host.config.store_dir,
+            &live.host.config.backmux_bin,
+            &agent_name,
+            &base_argv,
+        );
+        let argv = build_argv_with_mcp(
+            &live.claim.plan,
+            &harness,
+            live.claim.id,
+            &live.claim.role,
+            &live.claim.workspace,
+            &prompt_file,
+            inj.as_ref(),
+        );
+        json!({
+            "mode": "pty",
+            "argv": argv,
+            "name": proc_name,
+            "cwd": live.claim.workspace,
+            "cols": 120,
+            "rows": 40,
+            "env": Value::Object(env_map),
+        })
+    };
 
     let receipt = call(&mut live.host, "process.launch", launch_args)?;
     live.execution = receipt["execution"].clone();
@@ -237,9 +323,17 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
 /// Read optional `<workspace>/.backmux-quota.json` emitted by a native CLI run
 /// and update `todo_quota` / `todo_usage`. Returns `true` if quota was exhausted.
 fn ingest_quota_file(c: &Context, live: &Live) -> bool {
-    let path = live.claim.workspace.join(QUOTA_FILE);
-    let Ok(raw) = std::fs::read(&path) else {
-        return false;
+    let raw = if let Some(remote) = &live.remote {
+        match remote.read_file(QUOTA_FILE) {
+            Ok(Some(text)) => text.into_bytes(),
+            _ => return false,
+        }
+    } else {
+        let path = live.claim.workspace.join(QUOTA_FILE);
+        let Ok(bytes) = std::fs::read(&path) else {
+            return false;
+        };
+        bytes
     };
     let Ok(val) = serde_json::from_slice::<Value>(&raw) else {
         return false;
@@ -407,5 +501,28 @@ mod tests {
         assert!(argv_agy.contains(&"-p".to_string()));
         assert!(!argv_agy.contains(&"--prompt-file".to_string()));
         assert!(argv_agy.last().unwrap().contains(&pf.display().to_string()));
+    }
+
+    #[test]
+    fn remote_launch_leaks_zero_local_paths() {
+        let remote_ws = Path::new("/srv/pi-work/BM-42");
+        let plan = json!({"review_target": "pi-worker"});
+        let (argv, env) = prepare_remote_launch(
+            &plan,
+            "codex",
+            "mac-rev",
+            42,
+            "review",
+            remote_ws,
+            "pi-host",
+        );
+        assert_eq!(env["BACKMUX_PROJECT_ROOT"], json!("/srv/pi-work/BM-42"));
+        assert_eq!(env["BACKMUX_TODO_HOST"], json!("pi-host"));
+        assert_eq!(env["BACKMUX_TODO_PROMPT_FILE"], json!("/srv/pi-work/BM-42/.backmux-prompt.md"));
+        assert_eq!(env["BACKMUX_MCP_BIN"], json!("backmux"));
+        assert!(!env.contains_key("BACKMUX_MCP_CONFIG"));
+        assert!(!env.contains_key("OPENCODE_CONFIG"));
+        assert!(argv.iter().any(|a| a.contains("mcp_servers.backmux.command=\"backmux\"")));
+        assert!(!argv.iter().any(|a| a.contains("--mcp-config")));
     }
 }

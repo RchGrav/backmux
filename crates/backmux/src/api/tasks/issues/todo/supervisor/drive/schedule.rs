@@ -223,11 +223,15 @@ impl Schedule {
             self.waiting.remove(&id);
             return Ok(None);
         }
-        let mut args = if !flow.pool.is_empty() {
+        let (mut args, effective_host) = if !flow.pool.is_empty() {
             let mut active_counts: BTreeMap<String, usize> = BTreeMap::new();
+            let mut host_counts: BTreeMap<String, usize> = BTreeMap::new();
             for w in active {
                 if !w.agent.is_empty() {
                     *active_counts.entry(w.agent.clone()).or_default() += 1;
+                }
+                if let Some(h) = &w.host {
+                    *host_counts.entry(h.clone()).or_default() += 1;
                 }
             }
             let remaining_subtasks: i64 = j
@@ -244,11 +248,13 @@ impl Schedule {
             } else {
                 pool::HarnessRole::Worker
             };
-            let Some(entry) = pool::select_entry(
+            let Some(entry) = pool::select_entry_with_hosts(
                 &flow.pool,
                 &j,
                 wanted_role,
                 &active_counts,
+                &host_counts,
+                flow.worker.max_concurrent_agents_per_host,
                 exclude.as_deref(),
                 remaining_subtasks,
                 flow.review.require_distinct_reviewer,
@@ -262,6 +268,7 @@ impl Schedule {
                 }
                 return Ok(None);
             };
+            let chosen_host = entry.host.clone().or_else(|| host.clone());
             let mut a = c.args.clone();
             a["agent_name"] = json!(entry.name);
             a["runner"] = json!("native");
@@ -275,6 +282,14 @@ impl Schedule {
             } else {
                 a.as_object_mut().map(|m| m.remove("command"));
             }
+            if let Some(rr) = &entry.remote_root {
+                a["remote_root"] = json!(rr);
+            } else if chosen_host.is_some() {
+                a["remote_root"] = json!(flow.remote_root);
+            }
+            if let Some(repo) = &entry.remote_repo {
+                a["remote_repo"] = json!(repo);
+            }
             if !entry.env.is_empty() {
                 a["env"] = json!(entry.env);
             }
@@ -284,7 +299,7 @@ impl Schedule {
                     a["review_target"] = json!(ex);
                 }
             }
-            a
+            (a, chosen_host)
         } else {
             let mut a = flow.bindings(c.args)?;
             if flow.runner == pool::RunnerKind::Native {
@@ -293,9 +308,9 @@ impl Schedule {
             if is_review {
                 a["role"] = json!("review");
             }
-            a
+            (a, host)
         };
-        args["host"] = json!(host);
+        args["host"] = json!(effective_host);
         let wake = Notification::new().map_err(error)?;
         let claim = j.transaction(|| {
             let n = if let Some(r) = retry {
@@ -308,7 +323,7 @@ impl Schedule {
             j.claim(id, n, c, flow, &args)
         })?;
         self.waiting.remove(&id);
-        Ok(Some((claim, state, host, wake)))
+        Ok(Some((claim, state, effective_host, wake)))
     }
 }
 

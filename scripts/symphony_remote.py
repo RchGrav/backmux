@@ -6,6 +6,7 @@ import select
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
 
@@ -64,6 +65,47 @@ def serve(path):
                     continue
 
 
+def stage_files(path, files, remove):
+    staged = []
+    for relative in remove or []:
+        rel = Path(relative)
+        ensure(not rel.is_absolute() and ".." not in rel.parts)
+        target = path / rel
+        if target.exists() or target.is_symlink():
+            ensure(not target.is_dir())
+            target.unlink(missing_ok=True)
+    for relative, text in (files or {}).items():
+        rel = Path(relative)
+        ensure(not rel.is_absolute() and ".." not in rel.parts and len(rel.parts) > 0)
+        directory = path
+        for component in rel.parts[:-1]:
+            directory /= component
+            directory.mkdir(mode=0o700, exist_ok=True)
+            ensure(directory.resolve() == directory)
+        target = path / rel
+        ensure(not target.is_symlink())
+        tmp = target.parent / f".{target.name}.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+        staged.append(relative)
+    return staged
+
+
+def read_rel_file(path, relative):
+    rel = Path(relative)
+    ensure(not rel.is_absolute() and ".." not in rel.parts and len(rel.parts) > 0)
+    target = path / rel
+    if target.is_symlink() or not target.is_file():
+        return {"exists": False, "content": None}
+    ensure(target.resolve().is_relative_to(path))
+    with target.open("r", encoding="utf-8", errors="replace") as f:
+        return {"exists": True, "content": f.read(65536)}
+
+
 def main(request):
     os.umask(0o077)
     op = request["op"]
@@ -103,8 +145,22 @@ def main(request):
     path = root / key
     ensure(path.resolve() == path)
     created = op == "prepare" and not path.exists()
+    remote_repo = request.get("remote_repo")
     if created:
-        path.mkdir(mode=0o700)
+        if remote_repo:
+            ensure(isinstance(remote_repo, str) and not any(ord(c) < 32 for c in remote_repo))
+            repo = Path(os.path.abspath(os.path.expanduser(remote_repo)))
+            ensure(repo.is_dir())
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "add", "--force", "-B", f"bm-{int(request['id'])}", str(path)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            os.chmod(path, 0o700)
+        else:
+            path.mkdir(mode=0o700)
     ensure(path.is_dir() and path.stat().st_uid == os.getuid())
     meta = path.stat()
     identity = f"{meta.st_dev}:{meta.st_ino}"
@@ -119,8 +175,24 @@ def main(request):
         with binding.open("x") as f:
             f.write(expected)
     if op == "remove":
-        shutil.rmtree(path)
+        if remote_repo and (path / ".git").is_file():
+            repo = Path(os.path.abspath(os.path.expanduser(remote_repo)))
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "remove", "--force", str(path)],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        if path.exists():
+            shutil.rmtree(path)
         binding.unlink()
+    elif op == "stage":
+        staged = stage_files(path, request.get("files"), request.get("remove"))
+        print(json.dumps({"staged": sorted(staged), "path": str(path)}), flush=True)
+        return
+    elif op == "read_file":
+        print(json.dumps(read_rel_file(path, request["file"])), flush=True)
+        return
     elif op == "serve":
         deploy(path, request["files"])
         serve(path)

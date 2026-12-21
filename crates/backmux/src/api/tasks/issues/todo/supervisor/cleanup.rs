@@ -89,19 +89,21 @@ pub(super) fn discover(c: &Context, flow: &workflow::Flow) -> Result<()> {
             .filter(|(_, _, s)| flow.tracker.terminal(s))
             .collect::<Vec<_>>()
     };
+    let remote_hosts = flow.all_remote_hosts();
     if flow.worker.ssh_hosts.is_empty() {
-        for (id, rev, _) in terminal {
-            let path = workspace::location(c.path, c.project, id, flow);
+        for (id, rev, _) in &terminal {
+            let path = workspace::location(c.path, c.project, *id, flow);
             if let Err(e) =
-                workspace::discover(c.project, c.path, &path, id, rev, flow.root.is_some())
+                workspace::discover(c.project, c.path, &path, *id, *rev, flow.root.is_some())
             {
-                log_issue(c, id, 0, None, "startup cleanup", &e)
+                log_issue(c, *id, 0, None, "startup cleanup", &e)
             }
         }
-    } else if !terminal.is_empty() {
+    }
+    if !remote_hosts.is_empty() && !terminal.is_empty() {
         let ids = terminal.iter().map(|v| v.0).collect::<Vec<_>>();
-        for host in &flow.worker.ssh_hosts {
-            if let Err(e) = remote::discover(c, host, &flow.remote_root, &ids) {
+        for (host, root) in &remote_hosts {
+            if let Err(e) = remote::discover(c, host, root, &ids) {
                 for &id in &ids {
                     log_issue(c, id, 0, Some(host), "startup cleanup", &e)
                 }
