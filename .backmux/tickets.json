@@ -575,6 +575,14 @@
       "resolved": false,
       "updated_ms": 1797826315188,
       "workpad": false
+    },
+    {
+      "body": "Wave 5A (BM-29) ready for peer review & WSL2 verification on origin/feature/wave5a-launcher-mcp-a2a (eb30732d auto-MCP injection + Streamable HTTP /mcp; c009b8e3 structured A2A bus + Web Chat & Agents UI; 9d464288 floating Rust Native Agent Launcher on Ctrl-Space / + help + tests).\n\nExplicit test updates:\n- test_agents_panel.sh: pin Agents via ◇ before shell click (BM-35 auto-shelve) + C-Space / -> Launch Agent -> i\n- test_interface.sh: C-Space / -> Launch Agent -> i, updated 80x24 help match, stripped heavy focused border ┃ alongside │ in cwd check\n- test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: C-Space / -> Launch Agent -> i\n\nui/ audit & binary size:\n- crates/backmux/src/ui/: 35,650 lines (109 .rs files). All 9 undeclared files are #[path] test modules; zero undeclared production files or dead_code warnings, so kept intact without breaking backmux interface or build.rs.\n- Binary size: ./backmux 31,188,056 B, ./backmux-dynamic 31,188,064 B (vs installed 31,054,680 B, +133 KB).\n\nmacOS verification (all PASS; protected files untouched; include/backmux/app.h untouched):\n- make lint PASS (all files <= 600L), clippy -D warnings PASS, backmux-app 68/68, backmux lib 71/71\n- make -j4 backmux backmux-dynamic backmux-test PASS\n- test_native_launcher.sh PASS (80x24 & 120x40, auto-MCP 0600, dup-name retry, cwd inheritance, ACP fallback)\n- test_mcp_http_a2a.py PASS (Streamable HTTP /mcp, key mint, A2A cards/send/history, Web Chat & Agents UI)\n- test_help.sh, test_web_panel.sh, test_todo_window.sh, test_agents_panel.sh, test_interface.sh, test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: PASS\n- test_project_history.sh: FULL 11/11 PASS (170 broker, 87 local, 19 services, 31 Monty reads)",
+      "id": 355,
+      "issue": 29,
+      "resolved": false,
+      "updated_ms": 1797827798677,
+      "workpad": false
     }
   ],
   "events": [
@@ -4471,6 +4479,28 @@
       "seq": 354,
       "state": "Todo",
       "time_ms": 1797826315238
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 29,
+      "note": "Wave 5A (BM-29) ready for peer review & WSL2 verification on origin/feature/wave5a-launcher-mcp-a2a (eb30732d auto-MCP injection + Streamable HTTP /mcp; c009b8e3 structured A2A bus + Web Chat & Agents UI; 9d464288 floating Rust Native Agent Launcher on Ctrl-Space / + help + tests).\n\nExplicit test updates:\n- test_agents_panel.sh: pin Agents via ◇ before shell click (BM-35 auto-shelve) + C-Space / -> Launch Agent -> i\n- test_interface.sh: C-Space / -> Launch Agent -> i, updated 80x24 help match, stripped heavy focused border ┃ alongside │ in cwd check\n- test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: C-Space / -> Launch Agent -> i\n\nui/ audit & binary size:\n- crates/backmux/src/ui/: 35,650 lines (109 .rs files). All 9 undeclared files are #[path] test modules; zero undeclared production files or dead_code warnings, so kept intact without breaking backmux interface or build.rs.\n- Binary size: ./backmux 31,188,056 B, ./backmux-dynamic 31,188,064 B (vs installed 31,054,680 B, +133 KB).\n\nmacOS verification (all PASS; protected files untouched; include/backmux/app.h untouched):\n- make lint PASS (all files <= 600L), clippy -D warnings PASS, backmux-app 68/68, backmux lib 71/71\n- make -j4 backmux backmux-dynamic backmux-test PASS\n- test_native_launcher.sh PASS (80x24 & 120x40, auto-MCP 0600, dup-name retry, cwd inheritance, ACP fallback)\n- test_mcp_http_a2a.py PASS (Streamable HTTP /mcp, key mint, A2A cards/send/history, Web Chat & Agents UI)\n- test_help.sh, test_web_panel.sh, test_todo_window.sh, test_agents_panel.sh, test_interface.sh, test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: PASS\n- test_project_history.sh: FULL 11/11 PASS (170 broker, 87 local, 19 services, 31 Monty reads)",
+      "related": null,
+      "revision": 0,
+      "seq": 355,
+      "state": "Todo",
+      "time_ms": 1797827798677
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 29,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 356,
+      "state": "Human Review",
+      "time_ms": 1797827798689
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4911,10 +4941,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Phase 4: Native Ctrl-Space / agent launcher, trim interface UI, auto-MCP & A2A bus",
-      "updated_ms": 1797826315238
+      "updated_ms": 1797827798689
     },
     {
       "assignee": null,
