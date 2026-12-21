@@ -15,4 +15,4 @@ serde_json = "1"
 unicode-width = "0.2"
 monty = "=1.7.0"
 monty-types = "=1.7.0"
-resvg = { version = "0.45.1", default-features = false, features = ["system-fonts", "text"] }
+resvg = { version = "0.45.1", default-features = false }
