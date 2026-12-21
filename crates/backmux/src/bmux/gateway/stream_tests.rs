@@ -15,7 +15,10 @@ fn session(root: &Path) -> Arc<Session> {
         token: "fixture".into(),
         store: root.into(),
         id: "example".into(),
-        client: reqwest::Client::new(),
+        client: {
+            crate::http_client::ensure_ring_provider();
+            reqwest::Client::new()
+        },
         stats: Default::default(),
         budget: None,
         prices: Some((1., 2.)),

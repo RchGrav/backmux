@@ -41,21 +41,12 @@ fn lookup(registry: &AcpRegistry, home: &Path, id: &str) -> Option<String> {
     if let Some(text) = read_svg(&path) {
         return Some(text);
     }
-    let http: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .into();
-    let text = http
-        .get(url)
-        .header("Accept", "image/svg+xml")
-        .call()
-        .ok()?
-        .body_mut()
-        .with_config()
-        .limit(LIMIT)
-        .read_to_string()
-        .ok()?;
+    let opts = crate::http_client::RequestOpts {
+        timeout: Duration::from_secs(6),
+        max_bytes: LIMIT as usize,
+        ..Default::default()
+    };
+    let text = crate::http_client::get_text(url, &[("Accept", "image/svg+xml")], &[], &opts).ok()?;
     if !text.contains("<svg") {
         return None;
     }

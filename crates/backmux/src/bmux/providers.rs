@@ -2,7 +2,6 @@
 use super::{models_dev::Catalog, Model, Provider};
 use crate::vault::Vault;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     fs,
     os::unix::fs::DirBuilderExt,
@@ -226,23 +225,25 @@ impl Endpoint {
         Ok(Some(zeroize::Zeroizing::new(value.to_owned())))
     }
     fn download(&self, store: &Path) -> Result<Vec<Model>> {
-        let mut req =
-            super::models::http().get(format!("{}/models", self.base.trim_end_matches('/')));
-        if !matches!(self.id.as_str(), "venice" | "openrouter") {
-            if let Some(key) = self.key(store)? {
-                req = req.header("Authorization", format!("Bearer {}", key.as_str()))
-            }
-        }
-        let mut response = req.call().map_err(super::models::failure)?;
-        if !response.status().is_success() {
-            return Err("Unexpected catalog response.".into());
-        }
-        let value: Value = response
-            .body_mut()
-            .with_config()
-            .limit(8 * 1024 * 1024)
-            .read_json()
-            .map_err(|_| "Invalid model catalog.")?;
+        let url = format!("{}/models", self.base.trim_end_matches('/'));
+        let auth = if !matches!(self.id.as_str(), "venice" | "openrouter") {
+            self.key(store)?.map(|k| format!("Bearer {}", k.as_str()))
+        } else {
+            None
+        };
+        let hdrs: Vec<(&str, &str)> = auth
+            .as_deref()
+            .map(|v| vec![("Authorization", v)])
+            .unwrap_or_default();
+        let opts = crate::http_client::RequestOpts {
+            timeout: std::time::Duration::from_secs(20),
+            max_bytes: 8 * 1024 * 1024,
+            ..Default::default()
+        };
+        let value = crate::http_client::get_json(&url, &hdrs, &[], &opts).map_err(|e| match e {
+            crate::http_client::HttpError::Decode(_) => "Invalid model catalog.".into(),
+            other => super::models::failure(other),
+        })?;
         let mut rows = match self.id.as_str() {
             "venice" => Provider::Venice.parse(&value)?,
             "openrouter" => Provider::OpenRouter.parse(&value)?,

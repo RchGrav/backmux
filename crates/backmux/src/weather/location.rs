@@ -24,24 +24,21 @@ fn decode(v: &Value) -> Option<Point> {
 }
 
 pub(super) fn discover() -> Option<Point> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(5)))
-        .build()
-        .into();
+    let opts = crate::http_client::RequestOpts {
+        timeout: Duration::from_secs(5),
+        max_bytes: 65536,
+        ..Default::default()
+    };
     ["https://ipwho.is/", "https://ipinfo.io/json"]
         .into_iter()
         .find_map(|url| {
-            let v: Value = agent
-                .get(url)
-                .header("User-Agent", "Backmux (https://github.com/RchGrav/backmux)")
-                .call()
-                .ok()?
-                .body_mut()
-                .with_config()
-                .limit(65536)
-                .read_json()
-                .ok()?;
+            let v = crate::http_client::get_json(
+                url,
+                &[("User-Agent", "Backmux (https://github.com/RchGrav/backmux)")],
+                &[],
+                &opts,
+            )
+            .ok()?;
             decode(&v)
         })
 }
@@ -130,23 +127,18 @@ fn result(v: &Value, query: &str) -> Option<(Point, String)> {
 
 pub(super) fn geocode(query: &str) -> Option<(Point, String)> {
     let query = normalize(query)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .into();
-    let v: Value = agent
-        .get("https://geocoding-api.open-meteo.com/v1/search")
-        .query("name", &query)
-        .query("countryCode", "US")
-        .query("count", "10")
-        .call()
-        .ok()?
-        .body_mut()
-        .with_config()
-        .limit(65536)
-        .read_json()
-        .ok()?;
+    let opts = crate::http_client::RequestOpts {
+        timeout: Duration::from_secs(6),
+        max_bytes: 65536,
+        ..Default::default()
+    };
+    let v = crate::http_client::get_json(
+        "https://geocoding-api.open-meteo.com/v1/search",
+        &[],
+        &[("name", &query), ("countryCode", "US"), ("count", "10")],
+        &opts,
+    )
+    .ok()?;
     result(&v, &query)
 }
 

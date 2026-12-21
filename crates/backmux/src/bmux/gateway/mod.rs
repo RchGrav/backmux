@@ -179,6 +179,7 @@ impl Gateway {
             .build()
             .map_err(|e| e.to_string())?;
         let scope = runtime.enter();
+        crate::http_client::ensure_ring_provider();
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(12))

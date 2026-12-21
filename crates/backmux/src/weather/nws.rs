@@ -258,29 +258,24 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
 }
 
 pub(super) fn get(url: &str) -> Option<Value> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .into();
-
     if !url.starts_with("https://api.weather.gov/") {
         return None;
     }
-    agent
-        .get(url)
-        .header(
-            "User-Agent",
-            "Backmux/0.6.3 (https://github.com/RchGrav/backmux)",
-        )
-        .header("Accept", "application/geo+json")
-        .call()
-        .ok()?
-        .body_mut()
-        .with_config()
-        .limit(4_000_000)
-        .read_json()
-        .ok()
+    let opts = crate::http_client::RequestOpts {
+        timeout: Duration::from_secs(8),
+        max_bytes: 4_000_000,
+        ..Default::default()
+    };
+    crate::http_client::get_json(
+        url,
+        &[
+            ("User-Agent", "Backmux/0.6.3 (https://github.com/RchGrav/backmux)"),
+            ("Accept", "application/geo+json"),
+        ],
+        &[],
+        &opts,
+    )
+    .ok()
 }
 
 pub(super) fn fetch(point: &str, grid: &mut Grid, now: i64) -> Option<Report> {

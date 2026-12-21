@@ -31,7 +31,6 @@ signal-hook = "0.3"
 zeroize = { version = "1.8", features = ["derive"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 rustix = { version = "1", features = ["fs"] }
-ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "ws", "tokio", "json", "query"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -43,7 +42,7 @@ instant-acme = { version = "0.8.6", default-features = false, features = ["ring"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 x509-parser = "0.18"
 time = { version = "0.3", features = ["formatting", "parsing"] }
-reqwest = {version="0.13",default-features=false,features=["rustls","stream","json"]}
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream", "json"] }
 futures-util = "0.3"
 async-stream = "0.3"
 tempfile = "3"

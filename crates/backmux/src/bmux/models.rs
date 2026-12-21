@@ -33,16 +33,9 @@ pub(super) fn valid_model_id(id: &str) -> bool {
         && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"/-_.:@+".contains(&c))
 }
 
-pub(super) fn http() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .into()
-}
-pub(super) fn failure(e: ureq::Error) -> String {
+pub(super) fn failure(e: crate::http_client::HttpError) -> String {
     match e {
-        ureq::Error::StatusCode(code) => format!("Provider returned HTTP {code}."),
+        crate::http_client::HttpError::Status(code) => format!("Provider returned HTTP {code}."),
         _ => "Provider request failed. Check the connection.".into(),
     }
 }
@@ -69,16 +62,16 @@ impl Provider {
         }
     }
     pub fn catalog(self) -> Result<Vec<Model>, String> {
-        let mut response = http()
-            .get(format!("{}/models", self.base()))
-            .call()
-            .map_err(failure)?;
-        let value: Value = response
-            .body_mut()
-            .with_config()
-            .limit(8 * 1024 * 1024)
-            .read_json()
-            .map_err(|_| "Invalid model catalog.")?;
+        let opts = crate::http_client::RequestOpts {
+            timeout: Duration::from_secs(20),
+            max_bytes: 8 * 1024 * 1024,
+            ..Default::default()
+        };
+        let value = crate::http_client::get_json(&format!("{}/models", self.base()), &[], &[], &opts)
+            .map_err(|e| match e {
+                crate::http_client::HttpError::Decode(_) => "Invalid model catalog.".into(),
+                other => failure(other),
+            })?;
         self.parse(&value)
     }
     pub(super) fn parse(self, value: &Value) -> Result<Vec<Model>, String> {
@@ -235,33 +228,43 @@ impl Model {
         if let Some(k)=crate::acp::provider_keys::by_name(name){
             crate::acp::provider_keys::check_prefix(k,key)?;
         }
-        self.send_check(http(), self.provider.base(), key)
+        let opts = crate::http_client::RequestOpts {
+            timeout: Duration::from_secs(20),
+            max_bytes: 128 * 1024,
+            ..Default::default()
+        };
+        self.send_check(&opts, self.provider.base(), key)
     }
 
     pub(crate) fn check_endpoint(&self,store:&Path,ep:&super::providers::Endpoint)->Result<(),String>{
         if self.provider_id!=ep.id {return Err("Select a model from this provider.".into())}
         if self.provider!=Provider::Compatible {return self.check(store)}
         let key=ep.key(store)?.ok_or("No provider key configured.")?;
-        self.send_check(http(),&ep.base,&key)
+        let opts = crate::http_client::RequestOpts {
+            timeout: Duration::from_secs(20),
+            max_bytes: 128 * 1024,
+            ..Default::default()
+        };
+        self.send_check(&opts, &ep.base, &key)
     }
-    fn send_check(&self, client: ureq::Agent, base: &str, key: &str) -> Result<(), String> {
+    fn send_check(&self, opts: &crate::http_client::RequestOpts, base: &str, key: &str) -> Result<(), String> {
         let request = json!({
             "model":self.id,
             "messages":[{"role":"user","content":"Reply with only OK."}],
             "max_tokens":16,
             "stream":false
         });
-        let mut response = client
-            .post(format!("{base}/chat/completions"))
-            .header("Authorization", format!("Bearer {key}"))
-            .send_json(request)
-            .map_err(failure)?;
-        let body: Value = response
-            .body_mut()
-            .with_config()
-            .limit(128 * 1024)
-            .read_json()
-            .map_err(|_| "Invalid provider response.")?;
+        let auth = format!("Bearer {key}");
+        let body = crate::http_client::post_json(
+            &format!("{base}/chat/completions"),
+            &[("Authorization", &auth)],
+            &request,
+            opts,
+        )
+        .map_err(|e| match e {
+            crate::http_client::HttpError::Decode(_) => "Invalid provider response.".into(),
+            other => failure(other),
+        })?;
         if body["choices"][0]["message"]["content"]
             .as_str()
             .is_some_and(|s| s.trim() == "OK")
@@ -364,12 +367,13 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
-        let client = ureq::Agent::config_builder()
-            .proxy(None)
-            .timeout_global(Some(Duration::from_secs(4)))
-            .build()
-            .into();
-        model.send_check(client, &base, "dummy").unwrap();
+        let opts = crate::http_client::RequestOpts {
+            timeout: Duration::from_secs(4),
+            max_bytes: 128 * 1024,
+            no_proxy: true,
+            ..Default::default()
+        };
+        model.send_check(&opts, &base, "dummy").unwrap();
         server.join().unwrap();
     }
 

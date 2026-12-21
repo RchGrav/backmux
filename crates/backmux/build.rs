@@ -4,6 +4,7 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     let page = "../../src/cli/help/keys/interface-keyboard.txt";
     println!("cargo:rerun-if-changed={page}");
+    println!("cargo:rerun-if-changed=../../scripts/recipes");
     let text = fs::read_to_string(page).expect("read interface shortcuts");
     let mut rows = String::from("&[\n");
     for line in text.lines().skip(1) {
