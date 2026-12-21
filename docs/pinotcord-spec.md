@@ -111,6 +111,19 @@ Verified against live **`agy` (Go `charmbracelet/bubbletea/v2`)** session traces
    - `1` = Spatial cursor `(spatial_row: varint, spatial_col: varint, flags: u8)` inside `R_spatial`.
 4. **Idle & Hosting-Shell Launch Boundary:** Silent beats emit bit `0` in `ActiveBeatBitmap` (`0 B`). `inherited_rows: u16` records pre-existing shell rows on `Ctrl-Space /` launches so scoped history skips them cleanly.
 
+### 3.5 Fake Clear-Screen Hold, Blank Normalization & Boundary Invariants
+
+Derived from auditing `src/console/record_feed.c`, `src/console/record_moves.c`, and `crates/libth/tests/rec6_*.rs` against real TUI output:
+
+1. **Fake Clear-Screen Suppression (`Clear Hold`):** Full-screen erases (`CSI 2 J`, `CSI 0 J` at `(0, 0)`, `CSI 1 J` at `(rows-1, cols-1)`, `ESC c` RIS, and `?1049h`/`?47h`/`?1047h`) emitted outside `?2026h` stage a Clear Hold (up to `16 ms` of PTY silence live, capped at `1 beat = 62.5 ms` across a beat boundary). Back-to-back clears with zero visible cells drawn (`clear_drawn == false`) stay in the same hold so no blank frame is ever emitted; a second clear *after* drawing (`clear_drawn == true`) commits the completed first picture first. Diffing the final redrawn frame against `spatial_prev` from *before* the clear yields `A ^ A = 0x00` (zero flicker, zero false Full-Keyframe promotion). `CSI 3 J` (`ED 3`) truncates `LOGICAL_ARENA` history.
+2. **Canonical Blank-Cell & Space Normalization:** Any cell displaying only background (unwritten, `EL`/`ED`/`ECH`-erased, plain `' '` without `UNDERLINE | REVERSE | STRIKE` or `OSC 8` link, or wide-char trail) normalizes to `L_GLYPH = 0, L_FG = 0, width_bits = 0` (preserving `L_BG`). Erasing with `\x1b[K` and overwriting with spaces produce `0` XOR bytes, and 1-column cells never flip `L_ATTR` width bits.
+3. **Bounded `?2026h` Sync-Hold Watchdog:** Unclosed `?2026h` synchronized updates auto-release after `16 beats` (`1.0 s`) so a wedged or truncated producer cannot suppress recording indefinitely.
+4. **Read-Boundary Split Invariance:** Splitting identical VT bytes into `1-byte` reads versus bulk reads within a beat (or across a held clear / `?2026h` update) produces identical `PinotArchive` state and zero false scroll shifts.
+5. **Interior Redraw Isolation:** Redrawing interior rows without scrolling row `0` off the top edge never appends or duplicates `LOGICAL_ARENA` history.
+6. **Oversized Resize Guard:** Dimensions `== 0`, `> 1024` per axis, or `rows * cols > 262_144` are rejected/ignored before allocating any byte plane.
+7. **Periodic Overwrite / Spinner Compaction:** Repeated periodic in-place overwrite cycles remain compact and losslessly steppable forward and backward.
+8. **Active-Screen Glyph Compaction Safety:** Half-block (`▀`/`▄`) and Braille (`⠀..⣿`) glyphs used across live viewports and keyframes must never alias or drop during `< 128` downward table compaction.
+
 ---
 
 ## 4. Beat Frame Opcodes, Keyframes & 15-Second Blocks (`PINOT002` / `PNK2`)
