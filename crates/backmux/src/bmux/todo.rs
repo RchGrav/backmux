@@ -34,6 +34,26 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 params,
             });
         }
+        "sync" => {
+            while let Some(k) = words.next() {
+                match k {
+                    "--pull" => params["direction"] = json!("pull"),
+                    "--push" => params["direction"] = json!("push"),
+                    "--status" => params["mode"] = json!("status"),
+                    "--remote-cwd" => {
+                        let v = words.next().ok_or("Provide a value for --remote-cwd.")?;
+                        params["remote_cwd"] = json!(v);
+                    }
+                    other if other.starts_with('-') => return Err(format!("Unknown option {other}.")),
+                    peer => {
+                        if params.get("peer").is_some() {
+                            return Err("Specify peer only once.".into());
+                        }
+                        params["peer"] = json!(peer);
+                    }
+                }
+            }
+        }
         "export" | "import" => {
             while let Some(k) = words.next() {
                 if op == "import" && k == "--replace" {
@@ -109,17 +129,57 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     if let Some(mode) = d["mode"].as_str() {
-        let (verb, prep) = if mode == "exported" {
-            ("Exported", "to")
-        } else {
-            ("Imported", "from")
-        };
-        out.push(format!(
-            "{verb} {} issues ({} events) {prep} {}",
-            d["issues"],
-            d["events"],
-            text(&d["file"])
-        ));
+        match mode {
+            "exported" | "imported" => {
+                let (verb, prep) = if mode == "exported" {
+                    ("Exported", "to")
+                } else {
+                    ("Imported", "from")
+                };
+                out.push(format!(
+                    "{verb} {} issues ({} events) {prep} {}",
+                    d["issues"],
+                    d["events"],
+                    text(&d["file"])
+                ));
+            }
+            "status" => {
+                out.push(format!(
+                    "Sync store {} · latest seq {}",
+                    text(&d["store_id"]),
+                    d["latest_seq"]
+                ));
+                for c in d["cursors"].as_array().into_iter().flatten() {
+                    out.push(format!(
+                        "  {}  pulled={}  pushed={}",
+                        text(&c["peer"]),
+                        c["last_pulled_seq"],
+                        c["last_pushed_seq"]
+                    ));
+                }
+            }
+            "sync" => {
+                for p in d["peers"].as_array().into_iter().flatten() {
+                    out.push(format!(
+                        "Synced {} · pulled +{} ({} skipped) · pushed +{} ({} skipped)",
+                        text(&p["peer"]),
+                        p["pulled_applied"],
+                        p["pulled_skipped"],
+                        p["pushed_applied"],
+                        p["pushed_skipped"],
+                    ));
+                }
+            }
+            "apply" => {
+                out.push(format!(
+                    "Applied {} events ({} skipped) from {}",
+                    d["applied"],
+                    d["skipped"],
+                    text(&d["peer"])
+                ));
+            }
+            _ => out.push(format!("todo.sync {mode}: {} events", d["events"].as_array().map_or(0, Vec::len))),
+        }
     } else if let Some(created) = d["created"].as_str() {
         out.push(format!("Created {created}"));
     } else if let Some(skills) = d["skills"].as_array() {

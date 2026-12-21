@@ -168,7 +168,7 @@ pub(super) fn export(r: &Runner<'_>, j: &Journal, p: &Project, x: &Value) -> Res
     let mut q_ev = j
         .db
         .prepare(
-            "SELECT seq,issue,time_ms,actor,action,state,revision,note,related
+            "SELECT seq,issue,time_ms,actor,action,state,revision,note,related,origin_store_id,origin_seq
              FROM issue_events ORDER BY seq ASC",
         )
         .map_err(failure)?;
@@ -185,6 +185,8 @@ pub(super) fn export(r: &Runner<'_>, j: &Journal, p: &Project, x: &Value) -> Res
                 "revision": row.get::<_, i64>(6)?,
                 "note": row.get::<_, Option<String>>(7)?,
                 "related": row.get::<_, Option<i64>>(8)?,
+                "origin_store_id": row.get::<_, Option<String>>(9)?,
+                "origin_seq": row.get::<_, Option<i64>>(10)?,
             }))
         })
         .map_err(failure)?
@@ -453,14 +455,18 @@ pub(super) fn import(j: &Journal, p: &Project, x: &Value) -> Result<Value> {
             let revision = req_i64(ev, "revision", 0)?;
             let note = ev["note"].as_str();
             let related = ev["related"].as_i64();
+            let orig_sid = ev["origin_store_id"].as_str();
+            let orig_seq = ev["origin_seq"].as_i64();
             j.db.execute(
-                "INSERT INTO issue_events(seq,issue,time_ms,actor,task,action,state,revision,note,related)
-                 VALUES(?1,?2,?3,?4,NULL,?5,?6,?7,?8,?9)
+                "INSERT INTO issue_events(seq,issue,time_ms,actor,task,action,state,revision,note,related,origin_store_id,origin_seq)
+                 VALUES(?1,?2,?3,?4,NULL,?5,?6,?7,?8,?9,?10,?11)
                  ON CONFLICT(seq) DO UPDATE SET
                    issue=excluded.issue,time_ms=excluded.time_ms,actor=excluded.actor,
                    action=excluded.action,state=excluded.state,revision=excluded.revision,
-                   note=excluded.note,related=excluded.related",
-                params![seq, issue, time_ms, actor, action, state, revision, note, related],
+                   note=excluded.note,related=excluded.related,
+                   origin_store_id=COALESCE(excluded.origin_store_id,issue_events.origin_store_id),
+                   origin_seq=COALESCE(excluded.origin_seq,issue_events.origin_seq)",
+                params![seq, issue, time_ms, actor, action, state, revision, note, related, orig_sid, orig_seq],
             )
             .map_err(failure)?;
         }

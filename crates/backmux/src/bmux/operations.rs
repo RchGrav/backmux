@@ -98,26 +98,46 @@ pub fn cli(args: &[String]) -> Result<i32> {
         return Err("ACP compatibility testing was removed in BM-61.".into());
     }
     let request = if command == "api"
-        && args.get(1).is_some_and(|s| s == "script.run")
+        && args.get(1).is_some_and(|s| s == "script.run" || s == "todo.sync")
         && args.get(2).is_some_and(|s| s == "-")
     {
         use std::io::Read;
+        let is_sync = args[1] == "todo.sync";
         let mut options = args.to_vec();
         options.remove(2);
         let mut request = parse(&options)?;
         let params = request
             .params
             .as_object_mut()
-            .ok_or("Provide a JSON object with script options.")?;
-        if params.contains_key("source") {
-            return Err("Use either standard input or the source argument.".into());
+            .ok_or("Provide a JSON object with options.")?;
+        if is_sync {
+            let mut raw = Vec::new();
+            std::io::stdin()
+                .take(8 * 1024 * 1024 + 1)
+                .read_to_end(&mut raw)
+                .map_err(|e| e.to_string())?;
+            if raw.len() > 8 * 1024 * 1024 {
+                return Err("todo.sync payload exceeds 8 MiB limit.".into());
+            }
+            let body: Value = serde_json::from_slice(&raw)
+                .map_err(|_| "Expected a JSON object on standard input.")?;
+            let obj = body
+                .as_object()
+                .ok_or("Expected a JSON object on standard input.")?;
+            for (k, v) in obj {
+                params.insert(k.clone(), v.clone());
+            }
+        } else {
+            if params.contains_key("source") {
+                return Err("Use either standard input or the source argument.".into());
+            }
+            let mut source = String::new();
+            std::io::stdin()
+                .take(65536 * 4 + 1)
+                .read_to_string(&mut source)
+                .map_err(|e| e.to_string())?;
+            params.insert("source".into(), Value::String(source));
         }
-        let mut source = String::new();
-        std::io::stdin()
-            .take(65536 * 4 + 1)
-            .read_to_string(&mut source)
-            .map_err(|e| e.to_string())?;
-        params.insert("source".into(), Value::String(source));
         request
     } else {
         parse(args)?

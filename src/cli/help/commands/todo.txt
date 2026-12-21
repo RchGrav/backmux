@@ -15,6 +15,7 @@ Review work and run agents
   web [options]                     Serve the Todo HTTPS/WebSocket web UI.
   export [<file>]                   Write .backmux/tickets.json snapshot.
   import [<file>] [--replace]       Load .backmux/tickets.json snapshot.
+  sync [<peer>] [--pull|--push]     Replicate events & quota over SSH cursor.
 
 Run options
   --skills-dir .example/skills      Add a skill directory for deploy or run.

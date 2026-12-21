@@ -4,6 +4,10 @@ mod assets;
 mod pool;
 mod queue;
 mod replay;
+mod replicate;
+mod replicate_apply;
+#[cfg(test)]
+mod replicate_tests;
 mod review_lane;
 mod skills;
 mod snapshot;
@@ -61,6 +65,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     j.db.execute_batch(TABLES).map_err(failure)?;
     j.db.execute_batch(pool::SCHEMA).map_err(failure)?;
     j.db.execute_batch(telemetry::SCHEMA).map_err(failure)?;
+    replicate::ensure_schema(&j)?;
     Ok(j)
 }
 fn project(r: &Runner<'_>) -> Result<Project> {
@@ -229,6 +234,10 @@ impl Runner<'_> {
                 let p = project(self)?;
                 let j = open(&path, true)?;
                 sync::import(&j, &p, x)?
+            }
+            "sync" => {
+                let p = project(self)?;
+                replicate::dispatch(self, &path, &p, x)?
             }
             "preview" => {
                 let p = project(self)?;
