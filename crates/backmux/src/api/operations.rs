@@ -79,6 +79,7 @@ impl Operation {
 
     // The owner connection now has sole responsibility for reaping its child.
     // Cancellation and handoff must be ordered under the same lock.
+    #[cfg(feature = "ai")]
     pub(super) fn admit_transport(&self, event: Value) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.cancelled || state.closing || !matches!(state.child, Some((_, ChildIo::Transport)))

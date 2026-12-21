@@ -1,5 +1,6 @@
 //! Unified `' ☰ '` Menu and Button Manager dialog models backed by `BmBar`.
-use crate::bar::{btn_label_cstr, BmBar, BTN_COUNT, F_BTNS_OPEN, F_MENU_OPEN};
+use crate::bar::{btn_enabled, btn_label_cstr, BmBar, BTN_COUNT, BTN_NONE, F_BTNS_OPEN, F_MENU_OPEN};
+use crate::features::{compiled_features, BM_FEAT_AI, BM_FEAT_FX, BM_FEAT_WEB};
 use libc::c_char;
 use std::ffi::CStr;
 use std::slice;
@@ -39,6 +40,40 @@ const MENU_ITEMS: [(&CStr, MenuAction, u8); 11] = [
     (c"Help", MenuAction::Help, b'?'),
 ];
 
+fn item_enabled(act: MenuAction) -> bool {
+    let f = compiled_features();
+    match act {
+        MenuAction::Todo | MenuAction::Agents | MenuAction::Launcher => (f & BM_FEAT_AI) != 0,
+        MenuAction::Effects => (f & BM_FEAT_FX) != 0,
+        MenuAction::Server => (f & BM_FEAT_WEB) != 0,
+        _ => true,
+    }
+}
+
+fn enabled_menu_indices() -> ([usize; MENU_ITEMS.len()], usize) {
+    let mut out = [0usize; MENU_ITEMS.len()];
+    let mut n = 0usize;
+    for (i, it) in MENU_ITEMS.iter().enumerate() {
+        if item_enabled(it.1) {
+            out[n] = i;
+            n += 1;
+        }
+    }
+    (out, n)
+}
+
+fn enabled_btn_ids() -> ([u8; BTN_COUNT], usize) {
+    let mut out = [BTN_NONE; BTN_COUNT];
+    let mut n = 0usize;
+    for id in 0..BTN_COUNT as u8 {
+        if btn_enabled(id) {
+            out[n] = id;
+            n += 1;
+        }
+    }
+    (out, n)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn bm_menu_open(bar: *mut BmBar, anchor_x: i16) {
     if let Some(b) = bar.as_mut() {
@@ -62,7 +97,11 @@ pub unsafe extern "C" fn bm_menu_is_open(bar: *const BmBar) -> bool {
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_menu_count(bar: *const BmBar) -> u8 {
-    if bar.is_null() { 0 } else { MENU_ITEMS.len() as u8 }
+    if bar.is_null() {
+        0
+    } else {
+        enabled_menu_indices().1 as u8
+    }
 }
 
 #[no_mangle]
@@ -70,7 +109,11 @@ pub unsafe extern "C" fn bm_menu_label(bar: *const BmBar, index: u8) -> *const c
     if bar.is_null() {
         return c"".as_ptr();
     }
-    MENU_ITEMS.get(index as usize).map_or(c"".as_ptr(), |it| it.0.as_ptr())
+    let (idx, n) = enabled_menu_indices();
+    if (index as usize) >= n {
+        return c"".as_ptr();
+    }
+    MENU_ITEMS[idx[index as usize]].0.as_ptr()
 }
 
 #[no_mangle]
@@ -78,7 +121,11 @@ pub unsafe extern "C" fn bm_menu_action(bar: *const BmBar, index: u8) -> u8 {
     if bar.is_null() {
         return MenuAction::None as u8;
     }
-    MENU_ITEMS.get(index as usize).map_or(MenuAction::None as u8, |it| it.1 as u8)
+    let (idx, n) = enabled_menu_indices();
+    if (index as usize) >= n {
+        return MenuAction::None as u8;
+    }
+    MENU_ITEMS[idx[index as usize]].1 as u8
 }
 
 #[no_mangle]
@@ -89,7 +136,8 @@ pub unsafe extern "C" fn bm_menu_selected(bar: *const BmBar) -> u8 {
 #[no_mangle]
 pub unsafe extern "C" fn bm_menu_set_selected(bar: *mut BmBar, sel: u8) {
     if let Some(b) = bar.as_mut() {
-        if (sel as usize) < MENU_ITEMS.len() {
+        let (_, n) = enabled_menu_indices();
+        if (sel as usize) < n {
             b.menu_sel = sel;
         }
     }
@@ -108,8 +156,9 @@ pub unsafe extern "C" fn bm_menu_place(
     let Some(b) = bar.as_ref() else {
         return;
     };
+    let (_, n) = enabled_menu_indices();
     let mw = 18u16.min(tcols.max(1));
-    let mh = (MENU_ITEMS.len() as u16 + 2).min(arows.max(1));
+    let mh = (n as u16 + 2).min(arows.max(1));
     let my = arows.saturating_sub(mh);
     let max_x = tcols.saturating_sub(mw) as i16;
     let mx = b.menu_anchor_x.min(max_x).max(0) as u16;
@@ -145,7 +194,15 @@ pub unsafe extern "C" fn bm_menu_key(
     } else {
         slice::from_raw_parts(key, len)
     };
-    let count = MENU_ITEMS.len() as u8;
+    let (idx, n) = enabled_menu_indices();
+    if n == 0 {
+        b.set_flag(F_MENU_OPEN, false);
+        if !out_close.is_null() {
+            *out_close = true;
+        }
+        return MenuAction::None as u8;
+    }
+    let count = n as u8;
     if bytes == b"\x1b[A" || bytes == b"\x1bOA" {
         b.menu_sel = (b.menu_sel + count - 1) % count;
         return MenuAction::None as u8;
@@ -159,16 +216,17 @@ pub unsafe extern "C" fn bm_menu_key(
         if !out_close.is_null() {
             *out_close = true;
         }
-        return MENU_ITEMS[b.menu_sel.min(count - 1) as usize].1 as u8;
+        let sel = b.menu_sel.min(count - 1) as usize;
+        return MENU_ITEMS[idx[sel]].1 as u8;
     }
     if bytes.len() == 1 {
         let lower = bytes[0].to_ascii_lowercase();
-        if let Some(it) = MENU_ITEMS.iter().find(|it| it.2 == lower) {
+        if let Some(&item_i) = idx[..n].iter().find(|&&i| MENU_ITEMS[i].2 == lower) {
             b.set_flag(F_MENU_OPEN, false);
             if !out_close.is_null() {
                 *out_close = true;
             }
-            return it.1 as u8;
+            return MENU_ITEMS[item_i].1 as u8;
         }
     }
     b.set_flag(F_MENU_OPEN, false);
@@ -199,6 +257,21 @@ pub unsafe extern "C" fn bm_btns_is_open(bar: *const BmBar) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn bm_btns_count() -> u8 {
+    enabled_btn_ids().1 as u8
+}
+
+#[no_mangle]
+pub extern "C" fn bm_btns_id_at(index: u8) -> u8 {
+    let (ids, n) = enabled_btn_ids();
+    if (index as usize) >= n {
+        BTN_NONE
+    } else {
+        ids[index as usize]
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn bm_btns_selected(bar: *const BmBar) -> u8 {
     bar.as_ref().map_or(0, |b| b.btns_sel)
 }
@@ -206,7 +279,8 @@ pub unsafe extern "C" fn bm_btns_selected(bar: *const BmBar) -> u8 {
 #[no_mangle]
 pub unsafe extern "C" fn bm_btns_set_selected(bar: *mut BmBar, sel: u8) {
     if let Some(b) = bar.as_mut() {
-        if (sel as usize) < BTN_COUNT {
+        let (_, n) = enabled_btn_ids();
+        if (sel as usize) < n {
             b.btns_sel = sel;
         }
     }
@@ -235,7 +309,16 @@ pub unsafe extern "C" fn bm_btns_key(
     } else {
         slice::from_raw_parts(key, len)
     };
-    let count = BTN_COUNT as u8;
+    let (ids, n) = enabled_btn_ids();
+    if n == 0 {
+        b.set_flag(F_BTNS_OPEN, false);
+        if !out_close.is_null() {
+            *out_close = true;
+        }
+        return false;
+    }
+    let count = n as u8;
+    let cur_id = ids[(b.btns_sel.min(count - 1)) as usize];
     if bytes == b"\x1b[A" || bytes == b"\x1bOA" {
         b.btns_sel = (b.btns_sel + count - 1) % count;
         return false;
@@ -245,7 +328,7 @@ pub unsafe extern "C" fn bm_btns_key(
         return false;
     }
     if bytes == b" " || bytes == b"\r" || bytes == b"\n" {
-        b.toggle(b.btns_sel);
+        b.toggle(cur_id);
         return true;
     }
     if bytes == b"\x1b[C"
@@ -255,7 +338,7 @@ pub unsafe extern "C" fn bm_btns_key(
         || bytes == b"s"
         || bytes == b"S"
     {
-        b.switch_side(b.btns_sel);
+        b.switch_side(cur_id);
         return true;
     }
     if bytes == b"r" || bytes == b"R" {
@@ -275,7 +358,7 @@ mod tests {
     use crate::bar::{bm_bar_close, bm_bar_open};
 
     #[test]
-    fn menu_contains_core_and_hidden_items() {
+    fn menu_contains_core_and_enabled_items() {
         let bar = bm_bar_open();
         unsafe {
             assert!(!bar.is_null());
@@ -283,10 +366,24 @@ mod tests {
             let mut close = false;
             assert_eq!(bm_menu_key(bar, b"b".as_ptr(), 1, &mut close), MenuAction::Buttons as u8);
             assert!(close);
+
+            let expect_fx = if cfg!(feature = "fx") { MenuAction::Effects as u8 } else { MenuAction::None as u8 };
             bm_menu_open(bar, 1);
-            assert_eq!(bm_menu_key(bar, b"e".as_ptr(), 1, &mut close), MenuAction::Effects as u8);
+            assert_eq!(bm_menu_key(bar, b"e".as_ptr(), 1, &mut close), expect_fx);
+
+            let expect_todo = if cfg!(feature = "ai") { MenuAction::Todo as u8 } else { MenuAction::None as u8 };
             bm_menu_open(bar, 1);
-            assert_eq!(bm_menu_key(bar, b"o".as_ptr(), 1, &mut close), MenuAction::Todo as u8);
+            assert_eq!(bm_menu_key(bar, b"o".as_ptr(), 1, &mut close), expect_todo);
+
+            let expect_srv = if cfg!(feature = "web") { MenuAction::Server as u8 } else { MenuAction::None as u8 };
+            bm_menu_open(bar, 1);
+            assert_eq!(bm_menu_key(bar, b"s".as_ptr(), 1, &mut close), expect_srv);
+
+            // Button manager omits disabled feature buttons too.
+            for idx in 0..bm_btns_count() {
+                let id = bm_btns_id_at(idx);
+                assert!(btn_enabled(id));
+            }
             bm_bar_close(bar);
         }
     }

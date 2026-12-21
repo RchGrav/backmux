@@ -228,6 +228,7 @@ fn platform_boot_id() -> Option<String> {
 }
 
 static SOURCE: OnceLock<&'static dyn ProcessSource> = OnceLock::new();
+#[cfg(feature = "ai")]
 pub(crate) fn managed_agent_caller() -> bool {
     SOURCE.get().is_some_and(|source| source.managed_agent())
 }

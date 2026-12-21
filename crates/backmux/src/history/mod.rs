@@ -1,6 +1,7 @@
 //! History identifiers are resolved against the caller's project on every read.
 //! No client-supplied identifier is used as a pathname or launch command.
 mod bindings;
+#[cfg(feature = "ai")]
 mod databases;
 mod files;
 mod pages;
@@ -10,7 +11,9 @@ mod snapshot;
 use crate::agent_registry::{self, find_harness, same_harness_or_id};
 use crate::agent_text::sanitize_agent_text;
 use crate::util::cancel::CancelPipe;
-use crate::util::sys::{parse_rfc3339_ms, resolve_home_dir};
+#[cfg(feature = "ai")]
+use crate::util::sys::parse_rfc3339_ms;
+use crate::util::sys::resolve_home_dir;
 use crate::vault::{mask::SecretMasker, Vault};
 use serde::Serialize;
 use serde_json::Value;
@@ -48,7 +51,9 @@ impl Turns {
 enum Source {
     Recording(PathBuf, Option<String>),
     Json(PathBuf),
+    #[cfg(feature = "ai")]
     OpenCode(PathBuf),
+    #[cfg(feature = "ai")]
     Agy(PathBuf),
 }
 
@@ -242,7 +247,9 @@ impl<'a> Catalog<'a> {
                 if wanted(name) {
                     match name {
                         "codex" | "claude" | "gemini" => self.files(name, id),
+                        #[cfg(feature = "ai")]
                         "opencode" => self.opencode(id),
+                        #[cfg(feature = "ai")]
                         "agy" => self.agy(id),
                         _ => {}
                     }
@@ -264,7 +271,9 @@ impl<'a> Catalog<'a> {
         match &s.origin {
             Source::Recording(..) => return Err("Use a page to read terminal history.".into()),
             Source::Json(path) => self.read_file(s, path, &mut turns)?,
+            #[cfg(feature = "ai")]
             Source::OpenCode(path) => databases::read_opencode(path, s, &mut turns)?,
+            #[cfg(feature = "ai")]
             Source::Agy(path) => databases::read_agy(path, s, &mut turns)?,
         }
         for t in &mut turns.0 {
@@ -288,6 +297,7 @@ fn modified(path: &Path) -> u64 {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as u64)
 }
+#[cfg(feature = "ai")]
 fn time(s: &str) -> u64 {
     parse_rfc3339_ms(s).unwrap_or(0)
 }

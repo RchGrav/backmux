@@ -93,6 +93,7 @@ pub fn resolve_local_backmux_bin(explicit: Option<&Path>) -> String {
     resolve_backmux_bin()
 }
 
+#[cfg(feature = "http")]
 pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
     let dt = time::OffsetDateTime::parse(
         s.trim(),
@@ -101,6 +102,53 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
     .ok()?;
     let ms = dt.unix_timestamp_nanos() / 1_000_000;
     u64::try_from(ms).ok()
+}
+
+#[cfg(not(feature = "http"))]
+pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
+    // Compact zero-dep RFC 3339 parser (YYYY-MM-DD[T ]HH:MM:SS[.fff...](Z|±HH:MM)).
+    let b = s.trim().as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ')
+        || b[13] != b':' || b[16] != b':'
+    {
+        return None;
+    }
+    let num = |a: usize, z: usize| std::str::from_utf8(&b[a..z]).ok()?.parse::<i64>().ok();
+    let (y, m, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (hh, mm, ss) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let mut i = 19;
+    let mut frac_ms: i64 = 0;
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let mut scale = 100i64;
+        while i < b.len() && b[i].is_ascii_digit() {
+            if scale > 0 {
+                frac_ms += (b[i] - b'0') as i64 * scale;
+                scale /= 10;
+            }
+            i += 1;
+        }
+    }
+    let off_s: i64 = match b.get(i)? {
+        b'Z' | b'z' if i + 1 == b.len() => 0,
+        sign @ (b'+' | b'-') if i + 6 == b.len() && b[i + 3] == b':' => {
+            let secs = num(i + 1, i + 3)? * 3600 + num(i + 4, i + 6)? * 60;
+            if *sign == b'+' { secs } else { -secs }
+        }
+        _ => return None,
+    };
+    let y0 = if m <= 2 { y - 1 } else { y };
+    let era = y0.div_euclid(400);
+    let yoe = y0 - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let total_s = days * 86_400 + hh * 3_600 + mm * 60 + ss - off_s;
+    u64::try_from(total_s.checked_mul(1000)?.checked_add(frac_ms)?).ok()
 }
 
 pub fn generate_msg_id(used: &[&str]) -> String {

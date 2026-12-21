@@ -1,9 +1,14 @@
 //! Parse the explicit recipient-list form before single-target remote routing.
+#[cfg(feature = "api-core")]
 use backmux::api::Config;
-use libc::{c_char, c_int};
+#[cfg(feature = "api-core")]
 use serde_json::json;
-use std::{ffi::CStr, io::Read};
+#[cfg(feature = "api-core")]
+use std::io::Read;
+use libc::{c_char, c_int};
+use std::ffi::CStr;
 
+#[cfg(feature = "api-core")]
 fn send(args: &[&str]) -> Result<bool, String> {
     let mut args = args.iter().copied();
     let mut fields = json!({});
@@ -67,6 +72,11 @@ fn send(args: &[&str]) -> Result<bool, String> {
     let reply = config.send_addressed(&fields).map_err(|e| e.to_string())?;
     println!("{}", reply.body["data"]);
     Ok(reply.body["status"] == "ok")
+}
+
+#[cfg(not(feature = "api-core"))]
+fn send(_args: &[&str]) -> Result<bool, String> {
+    Err("Multi-recipient addressing (--to) is not enabled in this slim build.".into())
 }
 
 #[no_mangle]

@@ -7,6 +7,7 @@ mod agy;
 mod bar;
 mod bar_menu;
 mod cell;
+#[cfg(feature = "ai")]
 mod changes;
 mod chat;
 mod chat_history;
@@ -14,42 +15,50 @@ mod chat_history;
 mod comp_capture;
 mod compositor;
 mod execution;
+mod features;
 mod feedback;
 mod fill;
 mod fixed_id;
 mod float_mgr;
 mod float_shelf;
+#[cfg(all(not(test), feature = "api-core"))]
 mod help;
 mod identity;
+#[cfg(feature = "ai")]
 mod launcher;
 mod links;
 mod message;
 mod receipts;
+#[cfg(any(not(feature = "ai"), not(feature = "web"), not(feature = "fx")))]
+mod stubs;
 mod terminal_messages;
+#[cfg(feature = "ai")]
 mod todo;
+#[cfg(feature = "web")]
 mod web_server;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod launch;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod layout;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod log_reader;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod pane_launch;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod process;
 mod pty_msg;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod recordings;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "monty"))]
 mod script;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod machines;
 mod pipe_lines;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod settings;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "api-core"))]
 mod workspace;
+#[cfg(feature = "fx")]
 mod watermark;
 mod zones;
 mod zoom_peek;
@@ -72,6 +81,7 @@ mod entry {
 
     extern "C" {
         fn backmux_cli_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+        #[cfg(feature = "api-core")]
         fn backmux_show_help(topic: *const c_char) -> c_int;
     }
 
@@ -100,10 +110,19 @@ mod entry {
         {
             return RC_SHOW_HELP;
         }
-        backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
-            eprintln!("backmux: {e}");
+        #[cfg(feature = "api-core")]
+        {
+            backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
+                eprintln!("backmux: {e}");
+                1
+            })
+        }
+        #[cfg(not(feature = "api-core"))]
+        {
+            let name = args.first().map_or("operation", String::as_str);
+            eprintln!("backmux: '{name}' is not enabled in this build.");
             1
-        })
+        }
     }
 
     unsafe fn askpass(path: *const c_char, question: *const c_char) -> c_int {
@@ -147,45 +166,59 @@ mod entry {
                 }
             }
         }
-        if argc == 1
-            && CStr::from_ptr(*argv).to_bytes() == backmux::api::launch::WORKER.as_bytes()
+        #[cfg(feature = "api-core")]
         {
-            return super::launch::worker();
+            if argc == 1
+                && CStr::from_ptr(*argv).to_bytes() == backmux::api::launch::WORKER.as_bytes()
+            {
+                return super::launch::worker();
+            }
+            #[cfg(feature = "monty")]
+            if argc == 1 && CStr::from_ptr(*argv).to_bytes() == backmux::api::script::WORKER.as_bytes() {
+                return super::script::worker();
+            }
+            #[cfg(feature = "monty")]
+            let _ = backmux::api::script::install_worker(super::script::start);
+            let _ = backmux::api::launch::install_worker(super::launch::start);
+            let _ = backmux::api::install_command_help(super::help::command);
+            let _ = backmux::api::install_process_source(&super::process::Processes);
+            let _ = backmux::api::install_peer_resolver(super::machines::peer);
+            let _ = backmux::api::install_machine_service(super::machines::apply);
+            let _ = backmux::api::install_settings_service(super::settings::apply);
+            let _ = backmux::api::install_layout_editor(super::layout::edit);
+            let _ = backmux::api::install_layout_list(super::workspace::list_layouts);
+            let _ = backmux::api::install_layout_reader(super::workspace::read_layout);
+            let _ = backmux::api::install_linked_holder(super::workspace::linked_holder);
+            let _ = backmux::api::install_workspace_exchange(super::workspace::exchange);
+            let _ = backmux::api::install_log_reader(super::log_reader::open);
+            let _ = backmux::api::install_renderer(super::recordings::render);
         }
-        if argc == 1 && CStr::from_ptr(*argv).to_bytes() == backmux::api::script::WORKER.as_bytes() {
-            return super::script::worker();
-        }
-        let _ = backmux::api::script::install_worker(super::script::start);
-        let _ = backmux::api::launch::install_worker(super::launch::start);
-        let _ = backmux::api::install_command_help(super::help::command);
-        let _ = backmux::api::install_process_source(&super::process::Processes);
-        let _ = backmux::api::install_peer_resolver(super::machines::peer);
-        let _ = backmux::api::install_machine_service(super::machines::apply);
-        let _ = backmux::api::install_settings_service(super::settings::apply);
-        let _ = backmux::api::install_layout_editor(super::layout::edit);
-        let _ = backmux::api::install_layout_list(super::workspace::list_layouts);
-        let _ = backmux::api::install_layout_reader(super::workspace::read_layout);
-        let _ = backmux::api::install_linked_holder(super::workspace::linked_holder);
-        let _ = backmux::api::install_workspace_exchange(super::workspace::exchange);
-        let _ = backmux::api::install_log_reader(super::log_reader::open);
-        let _ = backmux::api::install_renderer(super::recordings::render);
         if argc >= 2 {
             let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();
             if matches!(arg(1), b"todo" | b"issue" | b"provider" | b"models" | b"api" | b"web" | b"_bmux_relay")
                 || (arg(1) == b"acp" && argc >= 3 && arg(2) == b"test")
             {
-                if arg(1) != b"_bmux_relay"
-                    && (2..argc as usize).any(|i| matches!(arg(i), b"-h" | b"--help"))
+                #[cfg(not(feature = "api-core"))]
                 {
-                    return backmux_show_help(*argv.add(1));
+                    let name = String::from_utf8_lossy(arg(1));
+                    eprintln!("backmux: '{name}' is not enabled in this build.");
+                    return 1;
                 }
-                let args: Vec<_> = (1..argc as usize)
-                    .map(|i| String::from_utf8_lossy(arg(i)).into_owned())
-                    .collect();
-                return backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
-                    eprintln!("backmux: {e}");
-                    1
-                });
+                #[cfg(feature = "api-core")]
+                {
+                    if arg(1) != b"_bmux_relay"
+                        && (2..argc as usize).any(|i| matches!(arg(i), b"-h" | b"--help"))
+                    {
+                        return backmux_show_help(*argv.add(1));
+                    }
+                    let args: Vec<_> = (1..argc as usize)
+                        .map(|i| String::from_utf8_lossy(arg(i)).into_owned())
+                        .collect();
+                    return backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
+                        eprintln!("backmux: {e}");
+                        1
+                    });
+                }
             }
         }
         backmux_cli_main(argc, argv)

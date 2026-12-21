@@ -93,6 +93,7 @@ impl Host {
         self.refresh_mask().map_err(output_error)
     }
 
+    #[cfg(feature = "ai")]
     pub(crate) fn check_output(&self) -> Result<(), Error> {
         self.output_guard().check().map_err(output_error)
     }

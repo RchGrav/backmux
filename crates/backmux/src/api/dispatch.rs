@@ -1,7 +1,9 @@
 //! One dispatch path for validated calls and independently waiting readers.
+#[cfg(feature = "ai")]
+use super::native::Output;
 use super::{
     catalog::invalid,
-    native::{Output, Runner},
+    native::Runner,
     operations, recording, Error, Host, Reply,
 };
 use crate::events::{Notification, WakeSender};
@@ -376,6 +378,7 @@ impl Host {
     }
 
     /// Run the restricted command forms for callers using the legacy argument list.
+    #[cfg(feature = "ai")]
     pub(crate) fn command(
         &mut self,
         argv: Vec<String>,
@@ -402,6 +405,7 @@ impl Host {
     }
 }
 
+#[cfg(feature = "ai")]
 pub(crate) enum CommandResult {
     Operation(Reply),
     Output(Output),

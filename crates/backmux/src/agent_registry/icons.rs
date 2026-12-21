@@ -2,7 +2,9 @@
 use super::{load_manifest_cached_only, same_harness_or_id, NativeAgentManifest};
 use crate::util::sys::{parse_https_host, resolve_home_dir};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Read, path::Path, time::Duration};
+#[cfg(feature = "http")]
+use std::time::Duration;
+use std::{fs, io::Read, path::Path};
 
 const LIMIT: u64 = 512 * 1024;
 
@@ -41,17 +43,25 @@ fn lookup(manifest: &NativeAgentManifest, home: &Path, id: &str) -> Option<Strin
     if let Some(text) = read_svg(&path) {
         return Some(text);
     }
-    let opts = crate::http_client::RequestOpts {
-        timeout: Duration::from_secs(6),
-        max_bytes: LIMIT as usize,
-        ..Default::default()
-    };
-    let text = crate::http_client::get_text(url, &[("Accept", "image/svg+xml")], &[], &opts).ok()?;
-    if !text.contains("<svg") {
-        return None;
+    #[cfg(feature = "http")]
+    {
+        let opts = crate::http_client::RequestOpts {
+            timeout: Duration::from_secs(6),
+            max_bytes: LIMIT as usize,
+            ..Default::default()
+        };
+        let text = crate::http_client::get_text(url, &[("Accept", "image/svg+xml")], &[], &opts).ok()?;
+        if !text.contains("<svg") {
+            return None;
+        }
+        let _ = super::write_cache_atomic(&path, &text);
+        Some(text)
     }
-    let _ = super::write_cache_atomic(&path, &text);
-    Some(text)
+    #[cfg(not(feature = "http"))]
+    {
+        let _ = (url, path);
+        None
+    }
 }
 
 pub fn harness_icon(id: &str) -> Option<String> {

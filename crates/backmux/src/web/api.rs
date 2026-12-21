@@ -35,6 +35,7 @@ pub struct WebState {
     pub tls_active: bool,
     pub status: Arc<super::state::StatusTracker>,
     pub acme_renew: Arc<tokio::sync::Notify>,
+    #[cfg(feature = "ai")]
     pub mcp_hub: Arc<super::mcp_http::McpHttpHub>,
 }
 
@@ -79,6 +80,7 @@ impl WebState {
             tls_active,
             status,
             acme_renew,
+            #[cfg(feature = "ai")]
             mcp_hub: super::mcp_http::McpHttpHub::new(),
         }
     }
@@ -117,10 +119,11 @@ impl WebState {
 }
 
 pub fn build_app_router(state: WebState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/", get(serve_index))
         .route("/app.css", get(serve_css))
         .route("/app.js", get(serve_js))
+        .route("/assets/mono.ttf", get(serve_mono_font))
         .route("/healthz", get(serve_healthz))
         .route("/api/auth/session", get(auth_session))
         .route("/api/auth/login", post(auth_login))
@@ -129,18 +132,20 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/acme/renew", post(super::manage::acme_renew_handler))
         .route("/api/web/status", get(super::manage::web_status_handler))
+        .route("/api/action", post(handle_action))
+        .route("/api/git/diff", get(handle_git_diff))
+        .route("/api/recording/{target}/{run}/player", get(handle_recording_player))
+        .route("/ws", get(super::ws::ws_handler));
+    #[cfg(feature = "ai")]
+    let router = router
         .route("/api/mcp/key", post(super::mcp_http::mint_mcp_key_handler))
         .route(
             "/mcp",
             post(super::mcp_http::mcp_post_handler)
                 .get(super::mcp_http::mcp_get_handler)
                 .delete(super::mcp_http::mcp_delete_handler),
-        )
-        .route("/api/action", post(handle_action))
-        .route("/api/git/diff", get(handle_git_diff))
-        .route("/api/recording/{target}/{run}/player", get(handle_recording_player))
-        .route("/ws", get(super::ws::ws_handler))
-        .with_state(state)
+        );
+    router.with_state(state)
 }
 
 async fn serve_index() -> impl IntoResponse {
@@ -162,6 +167,17 @@ async fn serve_css() -> impl IntoResponse {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         super::ui_css::APP_CSS,
+    )
+}
+
+async fn serve_mono_font() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "font/ttf"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        crate::font::mono_ttf(),
     )
 }
 

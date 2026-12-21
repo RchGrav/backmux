@@ -3,6 +3,7 @@
  * obstruction-dodge syncing (crates/backmux-app/src/{bar,bar_menu,float_mgr}.rs). */
 #include "mux.h"
 #include "mux_fx.h"
+#include "backmux/app_features.h"
 
 void mux_ui_managers_open(struct mux *m) {
     m->floats = bm_float_mgr_open();
@@ -155,12 +156,42 @@ static void dispatch_menu_action(struct mux *m, int act) {
         bm_btns_open(m->bar);
         m->fl = FL_BUTTONS;
         break;
-    case BM_MENU_TODO:    mux_todo_toggle(m); break;
-    case BM_MENU_AGENTS:  mux_agents_toggle(m); break;
-    case BM_MENU_LAUNCHER: mux_launcher_toggle(m); break;
-    case BM_MENU_EFFECTS: mux_fx_menu_open(m, false); break;
+    case BM_MENU_TODO:
+        if (bm_has_feature(BM_FEAT_AI)) {
+            mux_todo_toggle(m);
+        } else {
+            mux_notice(m, "Todo is not enabled in this build.");
+        }
+        break;
+    case BM_MENU_AGENTS:
+        if (bm_has_feature(BM_FEAT_AI)) {
+            mux_agents_toggle(m);
+        } else {
+            mux_notice(m, "Agents are not enabled in this build.");
+        }
+        break;
+    case BM_MENU_LAUNCHER:
+        if (bm_has_feature(BM_FEAT_AI)) {
+            mux_launcher_toggle(m);
+        } else {
+            mux_notice(m, "Agent Launcher is not enabled in this build.");
+        }
+        break;
+    case BM_MENU_EFFECTS:
+        if (bm_has_feature(BM_FEAT_FX)) {
+            mux_fx_menu_open(m, false);
+        } else {
+            mux_notice(m, "Effects are not enabled in this build.");
+        }
+        break;
     case BM_MENU_VAULT:   mux_notice(m, "Vault: run 'backmux vault' or use the CLI"); break;
-    case BM_MENU_SERVER:  mux_web_toggle(m); break;
+    case BM_MENU_SERVER:
+        if (bm_has_feature(BM_FEAT_WEB)) {
+            mux_web_toggle(m);
+        } else {
+            mux_notice(m, "Web server is not enabled in this build.");
+        }
+        break;
     case BM_MENU_HELP:    m->help = true; break;
     default: break;
     }
@@ -234,8 +265,9 @@ void mux_menu_mouse(struct mux *m, int b, int row, int col, bool release) {
 }
 
 static void buttons_rect(const struct mux *m, int *y, int *x, int *h, int *w) {
+    int count = (int)bm_btns_count();
     *w = m->tcols < 52 ? m->tcols : 52;
-    *h = BM_BTN_COUNT + 4;
+    *h = count + 4;
     if (*h > m->arows) {
         *h = m->arows;
     }
@@ -248,13 +280,18 @@ void mux_buttons_draw(struct mux *m) {
     buttons_rect(m, &y, &x, &h, &w);
     mux_draw_frame(m, y, x, h, w, "Button Manager", "Space Show  s Side  r Reset  Esc");
     uint8_t sel = bm_btns_selected(m->bar);
+    int count = (int)bm_btns_count();
     int rows = h - 3;
     int first = (int)sel >= rows ? (int)sel - rows + 1 : 0;
-    for (int i = 0; i < rows && first + i < BM_BTN_COUNT; i++) {
-        uint8_t id = (uint8_t)(first + i);
+    for (int i = 0; i < rows && first + i < count; i++) {
+        uint8_t row_idx = (uint8_t)(first + i);
+        uint8_t id = bm_btns_id_at(row_idx);
+        if (id == BM_BTN_NONE) {
+            continue;
+        }
         bool vis = bm_bar_btn_visible(m->bar, id);
         uint8_t side = bm_bar_btn_side(m->bar, id);
-        const struct comp_style *st = id == sel ? &ST_SEL : &ST_BOX;
+        const struct comp_style *st = row_idx == sel ? &ST_SEL : &ST_BOX;
         char line[96];
         snprintf(line, sizeof(line), " [%c] %-5s  %s", vis ? 'x' : ' ', side == 0 ? "Left" : "Right",
                  bm_btns_label(id));
@@ -283,18 +320,21 @@ void mux_buttons_mouse(struct mux *m, int b, int row, int col, bool release) {
     buttons_rect(m, &y, &x, &h, &w);
     if (row > y && row < y + h - 2 && col > x && col < x + w - 1) {
         uint8_t sel = bm_btns_selected(m->bar);
+        int count = (int)bm_btns_count();
         int rows = h - 3;
         int first = (int)sel >= rows ? (int)sel - rows + 1 : 0;
-        int id = first + (row - y - 1);
-        if (id >= 0 && id < BM_BTN_COUNT) {
-            uint8_t bid = (uint8_t)id;
-            bm_btns_set_selected(m->bar, bid);
-            if (col >= x + 6 && col < x + 12) {
-                bm_bar_btn_switch_side(m->bar, bid);
-            } else {
-                bm_bar_btn_toggle(m->bar, bid);
+        int row_idx = first + (row - y - 1);
+        if (row_idx >= 0 && row_idx < count) {
+            uint8_t bid = bm_btns_id_at((uint8_t)row_idx);
+            if (bid != BM_BTN_NONE) {
+                bm_btns_set_selected(m->bar, (uint8_t)row_idx);
+                if (col >= x + 6 && col < x + 12) {
+                    bm_bar_btn_switch_side(m->bar, bid);
+                } else {
+                    bm_bar_btn_toggle(m->bar, bid);
+                }
+                mux_bar_save_layout(m);
             }
-            mux_bar_save_layout(m);
         }
     } else {
         bm_btns_close(m->bar);

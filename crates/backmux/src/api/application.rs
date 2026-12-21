@@ -1,17 +1,27 @@
 //! Local application services share a caller's action host. Only a trusted
 //! local application can manage installations, routes and billable tests.
+#[cfg(feature = "ai")]
 use crate::bmux::{
     gateway::Route,
     journal,
     providers::{Endpoint, Result},
     saved::Connection,
 };
+#[cfg(not(feature = "ai"))]
+type Result<T> = std::result::Result<T, String>;
+use crate::{
+    api::{self, Reply},
+    util::sys::resolve_home_dir,
+};
+#[cfg(feature = "ai")]
 use crate::{
     agent_registry::{self, DetectedAgent},
-    api::{self, Reply},
-    util::{cancel::CancelPipe, sys::resolve_home_dir},
+    util::cancel::CancelPipe,
 };
+#[cfg(feature = "ai")]
 use serde_json::{json, Value};
+#[cfg(not(feature = "ai"))]
+use serde_json::Value;
 use std::path::PathBuf;
 
 use super::{services, BMUX_CATALOG};
@@ -74,10 +84,12 @@ impl Application {
     }
 
     /// Open a stable newest-first view for local history navigation.
+    #[cfg(feature = "ai")]
     pub fn usage_history(&self) -> Result<api::InferenceHistory> {
         api::InferenceHistory::open(&self.config.store_dir, journal::USAGE)
     }
 
+    #[cfg(feature = "ai")]
     pub fn compatibility_history(&self) -> Result<api::InferenceHistory> {
         api::InferenceHistory::open(&self.config.store_dir, journal::COMPATIBILITY)
     }
@@ -158,10 +170,23 @@ impl Application {
     }
 
     fn service(&self, method: &str, args: Value) -> Result<Value> {
-        let store = &self.config.store_dir;
         if !args.is_object() {
             return Err("Expected a JSON object.".into());
         }
+        if method == "help" {
+            return match args["method"].as_str() {
+                Some(name) => services::describe(&self.config, name).map_err(|e| e.to_string()),
+                None => Ok(services::list(&self.config, &args)),
+            };
+        }
+        #[cfg(not(feature = "ai"))]
+        {
+            let _ = (self, method, resolve_home_dir);
+            Err(format!("{method} is not enabled in this build (FEAT_AI=0)."))
+        }
+        #[cfg(feature = "ai")]
+        {
+        let store = &self.config.store_dir;
         let field = |k: &str| args[k].as_str().ok_or_else(|| format!("Provide {k}."));
         let confirmed = || {
             if args["confirmed"] == true {
@@ -279,9 +304,11 @@ impl Application {
             "usage.summary" => journal::summary(store)?,
             _ => return Err("Unknown operation. Run backmux api for the catalog.".into()),
         })
+        }
     }
 }
 
+#[cfg(feature = "ai")]
 #[allow(dead_code)]
 fn route_input(args: &Value) -> Result<(DetectedAgent, Route)> {
     let route: Route =
@@ -293,6 +320,7 @@ fn route_input(args: &Value) -> Result<(DetectedAgent, Route)> {
     Ok((registry_entry(args)?, route))
 }
 
+#[cfg(feature = "ai")]
 fn registry_entry(args: &Value) -> Result<DetectedAgent> {
     let id = args["id"].as_str().ok_or("Provide id.")?;
     let home = resolve_home_dir()?;

@@ -1,6 +1,8 @@
 //! Search only the names, descriptions and input fields visible to the client.
 //! Examples can include a caller's process ID or a request grant.
-use super::{invalid, Config, Error};
+use super::Config;
+#[cfg(any(feature = "ai", test))]
+use super::{invalid, Error};
 use serde_json::Value;
 
 pub(in crate::api) struct Query(Vec<String>);
@@ -36,6 +38,7 @@ impl Query {
 }
 
 impl Config {
+    #[cfg(any(feature = "ai", test))]
     pub(crate) fn search_actions(&self, args: &Value) -> Result<String, Error> {
         if !args["query"]
             .as_str()

@@ -62,16 +62,23 @@ impl Runner<'_> {
             return self.agent_list();
         }
         if name == "agent.profiles" {
-            let profiles = crate::bmux::profiles::load_profiles(&self.config.store_dir);
-            let home = crate::util::sys::resolve_home_dir()
-                .unwrap_or_else(|_| std::path::PathBuf::from("."));
-            let previews = self.vault_previews.unwrap_or(&[]);
-            let accounts = crate::agent_registry::discover_access_from_previews(&home, previews);
-            let mut data = json!({"profiles": profiles, "accounts": accounts});
-            if let Some(masker) = self.masker {
-                crate::vault::mask::mask_json_value(&mut data, masker);
+            #[cfg(feature = "ai")]
+            {
+                let profiles = crate::bmux::profiles::load_profiles(&self.config.store_dir);
+                let home = crate::util::sys::resolve_home_dir()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("."));
+                let previews = self.vault_previews.unwrap_or(&[]);
+                let accounts = crate::agent_registry::discover_access_from_previews(&home, previews);
+                let mut data = json!({"profiles": profiles, "accounts": accounts});
+                if let Some(masker) = self.masker {
+                    crate::vault::mask::mask_json_value(&mut data, masker);
+                }
+                return Ok(Reply::ok(data));
             }
-            return Ok(Reply::ok(data));
+            #[cfg(not(feature = "ai"))]
+            {
+                return Err(Reply::fail("disabled", "Agent profiles are not enabled in this build (FEAT_AI=0).", name));
+            }
         }
         if name == "credentials.list" {
             let entries = self.vault_previews.unwrap_or(&[]);

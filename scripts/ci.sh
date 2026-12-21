@@ -95,12 +95,41 @@ mark_ok "line-lint"
 
 # The Rust workspace (Cargo.toml): libth, the terminal history library. Its
 # tests are its conformance suite (crates/libth/SPEC.md).
-step "libth (cargo test, clippy)"
+step "libth (cargo test, clippy, slim)"
 if command -v cargo >/dev/null 2>&1; then
   must cargo test --quiet -p libth
+  must cargo test --quiet --locked -p libth --lib --no-default-features
   # clippy is a separate component: run it where it is installed
-  if cargo clippy --version >/dev/null 2>&1; then must cargo clippy --quiet -p libth --all-targets -- -D warnings; fi
+  if cargo clippy --version >/dev/null 2>&1; then
+    must cargo clippy --quiet -p libth --all-targets -- -D warnings
+    must cargo clippy --quiet --locked -p libth --all-targets --no-default-features -- -D warnings
+  fi
   mark_ok "libth"
+
+  step "modular feature & SBOM check"
+  check_sbom() {
+    local label="$1" flags="$2"; shift 2
+    local tree bad
+    # shellcheck disable=SC2086
+    tree=$(cargo tree --locked -p backmux-app --edges normal $flags --prefix none) || { fails=$((fails + 1)); return; }
+    for bad in "$@"; do
+      if printf '%s\n' "$tree" | grep -Eq "^${bad} v"; then
+        printf '  FAILED: SBOM (%s) contains forbidden crate %s\n' "$label" "$bad" >&2
+        fails=$((fails + 1))
+        return
+      fi
+    done
+    printf '  SBOM ok (%s)\n' "$label"
+  }
+  check_sbom mux "--no-default-features --features web,monty,fx,player" \
+    rusqlite liquid serde_yaml_ng shlex
+  check_sbom slim "--no-default-features --features api-core" \
+    rusqlite liquid serde_yaml_ng shlex axum tokio reqwest rustls instant-acme monty resvg
+  if cargo clippy --version >/dev/null 2>&1; then
+    must cargo clippy --quiet --locked -p backmux-app --no-default-features --features web,monty,fx,player -- -D warnings
+    must cargo clippy --quiet --locked -p backmux-app --no-default-features --features api-core -- -D warnings
+  fi
+  mark_ok "modular-sbom"
 else
   mark_no "libth" "cargo not installed"
 fi

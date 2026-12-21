@@ -8,11 +8,20 @@ publish = false
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+default = ["ai", "web", "monty", "fx", "player"]
+ai = ["backmux/ai", "api-core"]
+web = ["backmux/web", "api-core"]
+monty = ["backmux/monty", "dep:monty", "dep:monty-types", "api-core"]
+fx = ["backmux/fx", "dep:resvg"]
+player = ["backmux/player"]
+api-core = ["backmux/api-core"]
+
 [dependencies]
-backmux = { path = "../backmux" }
+backmux = { path = "../backmux", default-features = false }
 libc = "0.2"
 serde_json = "1"
 unicode-width = "0.2"
-monty = "=1.7.0"
-monty-types = "=1.7.0"
-resvg = { version = "0.45.1", default-features = false }
+monty = { version = "=1.7.0", optional = true }
+monty-types = { version = "=1.7.0", optional = true }
+resvg = { version = "0.45.1", default-features = false, optional = true }

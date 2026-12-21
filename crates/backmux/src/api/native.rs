@@ -29,6 +29,7 @@ pub(crate) struct Runner<'a> {
 pub(super) enum ChildIo {
     Capture,
     Delivery,
+    #[cfg(feature = "ai")]
     Transport,
     Login,
     Follow,
@@ -36,7 +37,14 @@ pub(super) enum ChildIo {
 
 impl ChildIo {
     pub(super) fn owns_group(self) -> bool {
-        matches!(self, Self::Delivery | Self::Transport)
+        #[cfg(feature = "ai")]
+        {
+            matches!(self, Self::Delivery | Self::Transport)
+        }
+        #[cfg(not(feature = "ai"))]
+        {
+            matches!(self, Self::Delivery)
+        }
     }
 }
 
@@ -193,6 +201,7 @@ impl<'a> Runner<'a> {
         self.execute_prepared(cmd, ChildIo::Capture, None, &[])
     }
 
+    #[cfg(feature = "ai")]
     pub(super) fn transport(&self, mut cmd: Command, input: Option<&str>) -> Result<Output, Error> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0)

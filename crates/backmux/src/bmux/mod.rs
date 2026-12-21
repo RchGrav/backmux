@@ -1,20 +1,34 @@
 //! Typed operations shared by local workflow hosts and the Agents Menu.
 //! Only the host supplies the registry, vault path and authority to spend.
 use crate::agent_registry::DetectedAgent;
+#[cfg(feature = "ai")]
 use serde::{Deserialize, Serialize};
+#[cfg(not(feature = "ai"))]
+use serde::Serialize;
 
 pub mod api;
+#[cfg(feature = "ai")]
 pub mod gateway;
+#[cfg(feature = "ai")]
 pub(crate) mod journal;
+#[cfg(feature = "ai")]
 mod models;
+#[cfg(feature = "ai")]
 pub(crate) mod models_dev;
+#[cfg(feature = "ai")]
 pub(crate) mod provider_info;
+#[cfg(feature = "ai")]
 pub(crate) mod issues;
+#[cfg(feature = "ai")]
 pub(crate) mod todo;
 pub mod operations;
+#[cfg(feature = "ai")]
 pub mod profiles;
+#[cfg(feature = "ai")]
 pub mod providers;
+#[cfg(feature = "ai")]
 pub(crate) mod saved;
+#[cfg(feature = "ai")]
 pub use models::{Model, Provider};
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -62,6 +76,7 @@ pub(crate) fn matches_agent(e: &DetectedAgent, lower_query: &str) -> bool {
             .any(|v| v.to_lowercase().contains(lower_query))
 }
 
+#[cfg(feature = "ai")]
 #[derive(Debug, Deserialize)]
 #[serde(tag = "method", deny_unknown_fields)]
 pub enum Query {
@@ -80,10 +95,12 @@ pub enum Query {
     },
 }
 
+#[cfg(feature = "ai")]
 pub struct Snapshot<'a> {
     pub agents: &'a [DetectedAgent],
     pub models: &'a [Model],
 }
+#[cfg(feature = "ai")]
 impl Snapshot<'_> {
     pub fn query(&self, request: Query) -> serde_json::Result<serde_json::Value> {
         match request {

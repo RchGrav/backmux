@@ -1,5 +1,12 @@
 //! Embedded stylesheet for Backmux Todo (graphite theme, hairline separators, reduced motion).
-pub(super) const APP_CSS: &str = r##":root {
+pub(super) const APP_CSS: &str = r##"@font-face {
+  font-family: "BackmuxMono";
+  src: url("/assets/mono.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
   --bg: #121417;
   --surface: #191c21;
   --surface-2: #20242b;
@@ -15,7 +22,7 @@ pub(super) const APP_CSS: &str = r##":root {
   --green: #4bbf73;
   --green-bg: rgba(75, 191, 115, 0.14);
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --mono: "BackmuxMono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }

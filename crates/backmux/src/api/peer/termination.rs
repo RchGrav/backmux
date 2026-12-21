@@ -1,5 +1,32 @@
 //! Pin a remote shutdown to one execution before submitting it to the owner.
+#[cfg(not(feature = "ai"))]
+use crate::api::{launch::Termination, native::Runner, ExecutionRef, Reply};
+#[cfg(not(feature = "ai"))]
+use serde_json::Value;
+#[cfg(not(feature = "ai"))]
+use std::process::Command;
+
+#[cfg(not(feature = "ai"))]
+impl Runner<'_> {
+    pub(super) fn terminate_owner(
+        &self,
+        _command: Command,
+        _machine: &str,
+        _action: Termination,
+        _args: Value,
+        _expected: Option<&ExecutionRef>,
+    ) -> Result<Reply, Reply> {
+        Err(Reply::fail(
+            "disabled",
+            "Remote MCP peer forwarding is not enabled in this build (FEAT_AI=0).",
+            "peer",
+        ))
+    }
+}
+
+#[cfg(feature = "ai")]
 use super::stream::invalid;
+#[cfg(feature = "ai")]
 use crate::{
     api::{
         launch::{Termination, TerminationReceipt},
@@ -8,10 +35,14 @@ use crate::{
     },
     vault::mask::mask_json_value,
 };
+#[cfg(feature = "ai")]
 use serde::Deserialize;
+#[cfg(feature = "ai")]
 use serde_json::{json, Value};
+#[cfg(feature = "ai")]
 use std::process::Command;
 
+#[cfg(feature = "ai")]
 impl Runner<'_> {
     pub(super) fn terminate_owner(
         &self,
