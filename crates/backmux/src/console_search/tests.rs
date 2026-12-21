@@ -17,6 +17,7 @@ fn write_pinot_fixture(path: &Path, lines: &[&str], spatial: Option<&str>) {
     if let Some(alt) = spatial {
         vt.feed(&mut rec, format!("\x1b[?1049h\x1b[2J\x1b[1;1H{alt}").as_bytes());
     }
+    vt.release_clear_hold(&mut rec);
     rec.commit_beat(0);
     let bytes = rec.finish().encode().expect("encode pinot fixture");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
