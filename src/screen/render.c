@@ -1,7 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/screen.h"
 
-#include "font_data.h"
+#include "backmux_font.h"
 #include "render_png.h"
 #include "render_ruler.h"
 
@@ -60,95 +60,79 @@ static void fill_alpha(struct fb *fb, int x, int y, int w, int h, rgb c, double 
 
 /* ---- glyphs ---------------------------------------------------------------- */
 
-static int font_find(uint32_t cp) {
-    int lo = 0, hi = BACKMUX_FONT_GLYPHS - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        if (font_cp[mid] == cp) return mid;
-        if (font_cp[mid] < cp) lo = mid + 1;
-        else hi = mid - 1;
+static bool draw_vector_glyph(struct fb *fb, int x, int y, int s, int cells, uint32_t cp, rgb fg, bool bold) {
+    if (s < 2 || s > 4 || (cells != 1 && cells != 2)) {
+        return false;
     }
-    return -1;
-}
-
-/* First and last rows with ink in glyph g (16 rows); false if blank. */
-static bool glyph_ink_rows(int g, int *top, int *bottom) {
-    uint32_t off = font_off[g] & 0x7fffffffu;
-    int bpr = (font_off[g] & 0x80000000u) ? 2 : 1;
-    *top = -1;
-    for (int row = 0; row < 16; row++) {
-        bool ink = false;
-        for (int k = 0; k < bpr; k++) ink |= font_bits[off + (size_t)row * bpr + k] != 0;
-        if (!ink) continue;
-        if (*top < 0) *top = row;
-        *bottom = row;
+    uint16_t w = (uint16_t)(8 * s * cells);
+    uint16_t h = (uint16_t)(16 * s);
+    uint8_t alpha[64 * 64];
+    if ((size_t)w * h > sizeof(alpha)) {
+        return false;
     }
-    return *top >= 0;
-}
-
-/* Unifont draws marks above at the top of the cell (placed for capitals);
- * lower one to sit two rows above its base letter's ink, as precomposed
- * letters do. Marks below, and marks over tall letters, stay put. */
-static int combining_shift(uint32_t base, uint32_t mark) {
-    int gb = font_find(base), gm = font_find(mark);
-    int btop, bbot, mtop, mbot;
-    if (gb < 0 || gm < 0 || !glyph_ink_rows(gb, &btop, &bbot) || !glyph_ink_rows(gm, &mtop, &mbot)) return 0;
-    if (mbot >= 8) return 0; /* a mark below or through the letter */
-    int shift = (btop - 2) - mbot;
-    return shift > 0 ? shift : 0;
-}
-
-/* Draw a font glyph into `cells` terminal cells (1 or 2) with its top-left
- * at (x, y); returns false if absent. The terminal decides a character's
- * width, not the font: a 16-pixel glyph in a single cell (Unifont draws
- * Ethiopic, Indic, and some math letters wide) is squeezed into it by
- * merging pixel pairs, and an 8-pixel glyph in a double cell is centered,
- * so nothing spills into (and gets painted over by) the next cell. */
-static bool draw_font_glyph(struct fb *fb, int x, int y, int s, int cells, uint32_t cp, rgb fg, bool bold) {
-    int g = font_find(cp);
-    if (g < 0) return false;
-    uint32_t off = font_off[g] & 0x7fffffffu;
-    bool wide = font_off[g] & 0x80000000u;
-    int bpr = wide ? 2 : 1;
-    bool squeeze = wide && cells == 1;
-    int ox = !wide && cells == 2 ? x + 4 * s : x;
-    int out_w = wide && !squeeze ? 16 : 8;
-    for (int row = 0; row < 16; row++) {
-        const unsigned char *bits = &font_bits[off + (size_t)row * bpr];
-        for (int col = 0; col < out_w; col++) {
-            int sc = squeeze ? col * 2 : col;
-            bool ink = bits[sc / 8] & (0x80 >> (sc % 8));
-            if (squeeze) ink |= (bits[(sc + 1) / 8] & (0x80 >> ((sc + 1) % 8))) != 0;
-            if (!ink) continue;
-            fill(fb, ox + col * s, y + row * s, s, s, fg);
-            if (bold) fill(fb, ox + col * s + s, y + row * s, s, s, fg);
+    if (!bm_font_rasterize_vector(cp, (uint8_t)s, (uint8_t)cells, bold ? 1 : 0, alpha, w, h)) {
+        return false;
+    }
+    for (int py = 0; py < (int)h; py++) {
+        for (int px = 0; px < (int)w; px++) {
+            uint8_t a = alpha[(size_t)py * w + px];
+            if (a > 0) {
+                blend(fb, x + px, y + py, fg, a / 255.0);
+            }
         }
     }
     return true;
 }
 
-/* Noto Emoji mask index for cp, or -1. */
-static int emoji_find(uint32_t cp) {
-    int lo = 0, hi = BACKMUX_EMOJI_GLYPHS - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        if (emoji_cp[mid] == cp) return mid;
-        if (emoji_cp[mid] < cp) lo = mid + 1;
-        else hi = mid - 1;
+/* Draw a font glyph into `cells` terminal cells (1 or 2) with its top-left
+ * at (x, y); returns false if absent. At scale >= 2, prefer the anti-aliased
+ * vector monospace outlines before falling back to pixel-snapped Unifont. */
+static bool draw_font_glyph(struct fb *fb, int x, int y, int s, int cells, uint32_t cp, rgb fg, bool bold) {
+    if (s >= 2 && draw_vector_glyph(fb, x, y, s, cells, cp, fg, bold)) {
+        return true;
     }
-    return -1;
+    uint8_t bits_buf[32];
+    uint8_t wide_flag = 0;
+    if (!bm_font_unifont_glyph(cp, bits_buf, &wide_flag)) {
+        return false;
+    }
+    bool wide = wide_flag != 0;
+    int bpr = wide ? 2 : 1;
+    bool squeeze = wide && cells == 1;
+    int ox = !wide && cells == 2 ? x + 4 * s : x;
+    int out_w = wide && !squeeze ? 16 : 8;
+    for (int row = 0; row < 16; row++) {
+        const unsigned char *bits = &bits_buf[(size_t)row * bpr];
+        for (int col = 0; col < out_w; col++) {
+            int sc = squeeze ? col * 2 : col;
+            bool ink = (bits[sc / 8] & (0x80 >> (sc % 8))) != 0;
+            if (squeeze) {
+                ink |= (bits[(sc + 1) / 8] & (0x80 >> ((sc + 1) % 8))) != 0;
+            }
+            if (!ink) {
+                continue;
+            }
+            fill(fb, ox + col * s, y + row * s, s, s, fg);
+            if (bold) {
+                fill(fb, ox + col * s + s, y + row * s, s, s, fg);
+            }
+        }
+    }
+    return true;
 }
 
-static double emoji_alpha(int e, int x, int y) {
-    if (x < 0 || y < 0 || x >= BACKMUX_EMOJI_PX || y >= BACKMUX_EMOJI_PX) return 0;
-    size_t i = (size_t)e * BACKMUX_EMOJI_PX * BACKMUX_EMOJI_PX + (size_t)y * BACKMUX_EMOJI_PX + (size_t)x;
-    unsigned char b = emoji_mask[i / 2];
+static double emoji_alpha(const uint8_t *mask, int x, int y) {
+    if (x < 0 || y < 0 || x >= BACKMUX_EMOJI_PX || y >= BACKMUX_EMOJI_PX) {
+        return 0;
+    }
+    size_t i = (size_t)y * BACKMUX_EMOJI_PX + (size_t)x;
+    unsigned char b = mask[i / 2];
     return ((i & 1) ? (b & 15) : (b >> 4)) / 15.0;
 }
 
-/* Draw emoji e anti-aliased into the w x h box at (x, y): the 32x32 mask
- * resampled bilinearly (at scale 1 that is the average of each 2x2 block). */
-static void draw_emoji(struct fb *fb, int x, int y, int w, int h, int e, rgb fg) {
+/* Draw emoji mask anti-aliased into the w x h box at (x, y): bilinearly
+ * resampled from the 32x32 4bpp Noto Emoji mask. */
+static void draw_emoji(struct fb *fb, int x, int y, int w, int h, const uint8_t *mask, rgb fg) {
     for (int ty = 0; ty < h; ty++) {
         double fy = (ty + 0.5) * BACKMUX_EMOJI_PX / h - 0.5;
         int y0 = (int)(fy < 0 ? fy - 1 : fy);
@@ -157,8 +141,8 @@ static void draw_emoji(struct fb *fb, int x, int y, int w, int h, int e, rgb fg)
             double fx = (tx + 0.5) * BACKMUX_EMOJI_PX / w - 0.5;
             int x0 = (int)(fx < 0 ? fx - 1 : fx);
             double wx = fx - x0;
-            double a = (1 - wy) * ((1 - wx) * emoji_alpha(e, x0, y0) + wx * emoji_alpha(e, x0 + 1, y0)) +
-                       wy * ((1 - wx) * emoji_alpha(e, x0, y0 + 1) + wx * emoji_alpha(e, x0 + 1, y0 + 1));
+            double a = (1 - wy) * ((1 - wx) * emoji_alpha(mask, x0, y0) + wx * emoji_alpha(mask, x0 + 1, y0)) +
+                       wy * ((1 - wx) * emoji_alpha(mask, x0, y0 + 1) + wx * emoji_alpha(mask, x0 + 1, y0 + 1));
             blend(fb, x + tx, y + ty, fg, a);
         }
     }
@@ -351,16 +335,22 @@ static void draw_cell(struct fb *fb, const struct backmux_snapshot *snap, int r,
     int x = ox + c * cw, y = oy + r * ch;
     fill(fb, x, y, cw * span, ch, bg);
     uint32_t cp = cell->ch;
-    int emoji = span == 2 ? emoji_find(cp) : -1;
-    if (emoji >= 0) {
+    const uint8_t *emoji = span == 2 ? bm_font_emoji_ptr(cp) : NULL;
+    if (emoji) {
         draw_emoji(fb, x, y, cw * 2, ch, emoji, fg); /* its variation selector / modifiers add nothing drawable */
     } else if (cp && cp != ' ' && !default_ignorable(cp)) {
-        bool bold = cell->attrs & BACKMUX_ATTR_BOLD;
+        bool bold = (cell->attrs & BACKMUX_ATTR_BOLD) != 0;
         if (!draw_procedural(fb, x, y, cw * span, ch, s, cp, fg)) {
             if (draw_font_glyph(fb, x, y, s, span, cp, fg, bold)) {
-                for (const uint32_t *mark = backmux_marks(cell->marks); *mark; mark++)
-                    if (!default_ignorable(*mark))
-                        (void)draw_font_glyph(fb, x, y + combining_shift(cp, *mark) * s, s, span, *mark, fg, bold);
+                for (const uint32_t *mark = backmux_marks(cell->marks); *mark; mark++) {
+                    if (!default_ignorable(*mark)) {
+                        int mshift = s >= 2 ? 0 : (int)bm_font_combining_shift(cp, *mark) * s;
+                        if (s >= 2 && draw_vector_glyph(fb, x, y, s, span, *mark, fg, bold)) {
+                            continue;
+                        }
+                        (void)draw_font_glyph(fb, x, y + mshift, s, span, *mark, fg, bold);
+                    }
+                }
             } else {
                 draw_missing(fb, x, y, cw * span, ch, s, fg);
             }
