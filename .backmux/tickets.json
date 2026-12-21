@@ -743,6 +743,22 @@
       "resolved": false,
       "updated_ms": 1797855378866,
       "workpad": false
+    },
+    {
+      "body": "Wave 6B ready for peer review on origin/feature/wave6b-fonts-modular (cf32bd96, libth 84e5a08):\n- Deleted 2.88 MB src/screen/font_data.h (-88,835 lines); added 898,686 B (877.6 KiB) crates/backmux/assets/font_pack.zst unpacked via libth::decompress_zstd: O(1) 6-range + 1-bit width + u16 64-glyph popcount index (9,660 B), Unifont 61,821 glyphs (624,382 B zstd), Noto Emoji 1,073 32x32 4bpp (172,688 B zstd), subsetted DejaVuSansMono.ttf 1,915 glyphs (177,016 B raw / 99,065 B zstd).\n- Added crates/backmux/src/font/{mod,ttf,ffi,tests}.rs, crates/backmux/include/backmux_font.h, third_party/dejavu/{LICENSE,README.md}, scripts/ttf_subset.py, GET /assets/mono.ttf + @font-face BackmuxMono.\n- render.c (571L): procedural box/arc/block/Braille always; pixel-snapped Unifont + Noto Emoji at scale==1; anti-aliased zero-dep Rust glyf vector + Noto Emoji + Unifont fallback at scale>=2.\n- Visually inspected side-by-side PNGs (font_scale1.png & font_scale2.png): crisp glyphs, math/Greek/Cyrillic/combining/CJK/emoji, zero missing-glyph boxes.\n- Measured default full binary: 27,505,816 B -> 25,527,512 B (-1,978,304 B / -1.89 MiB); backmux-dynamic: 25,527,520 B; backmux-shim: 1,128,336 B.\n- Verified: font::tests 3/3, make lint, clippy -D warnings, fx-test 17/17, screen-test, 11/11 targeted E2E suites, .github/scripts/test_macos_ci.sh PASS.",
+      "id": 412,
+      "issue": 58,
+      "resolved": false,
+      "updated_ms": 1797859007818,
+      "workpad": false
+    },
+    {
+      "body": "Wave 6B ready for peer review on origin/feature/wave6b-fonts-modular (19915317, libth 84e5a08):\n- Added orthogonal Cargo feature switches (ai/FEAT_AI, web/FEAT_WEB, monty/FEAT_MONTY, fx/FEAT_FX, player/FEAT_PLAYER) across backmux, backmux-app, and crates/libth (optional player feature returning Error::Unsupported while preserving C ABI).\n- Kept api-core in backmux-app/Cargo.toml forwarding backmux/api-core (zero optional deps; zero-dep parse_rfc3339_ms in util/sys.rs when !http) so slim retains all 13 C-referenced bm_* symbols (help, layouts, panes, playback, attach, top).\n- Stubbed api/disabled.rs + api/peer/{stream,termination}.rs under !ai (zero mcp code in mux/slim); dynamic feature filtering in bar.rs, bar_menu.rs (bm_btns_count/bm_btns_id_at), Web UI, and C guards in mux_bar_menus.c, mux_keys.c, mux_fx_menu.c, mcp_cmd.c.\n- Added scripts/build_matrix.sh (245L, builds variants without touching Makefile or ./backmux) and --variant/--with-*/--without-* in scripts/release_build.sh. Also added crates/libth/scripts/build_matrix.sh.\n- Verified all 5 Cargo feature sets compile (full, mux, slim, monty=0, web=0/fx=0).\n- Matrix sizes (BUILD_SHIM=0 release): full 25,115,272 B | mux 21,265,720 B (-3.85 MB, AI-free) | slim 6,393,176 B (-18.72 MB / -74.5%).\n- SBOM PASS (--edges normal): mux zero rusqlite/liquid/serde_yaml_ng/shlex; slim zero AI/web/monty/fx crates.\n- Disabled subcommand PASS: mux mcp ls, slim mcp ls, slim web status all exit non-zero with 'not enabled'.\n- Cross-variant attach PASS: slim->full and full->slim (detach, ps, send, wait, screenshot, kill, purge all).\n- Verified: make lint, clippy -D warnings (0 warnings), backmux-app 63/63, backmux --lib 324/324 (3 ignored), fx-test 17/17, screen-test, 11/11 targeted E2E suites, test_macos_ci.sh PASS.",
+      "id": 413,
+      "issue": 64,
+      "resolved": false,
+      "updated_ms": 1797859007833,
+      "workpad": false
     }
   ],
   "events": [
@@ -5244,6 +5260,72 @@
       "seq": 409,
       "state": "Done",
       "time_ms": 1797856632275
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 58,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 410,
+      "state": "In Progress",
+      "time_ms": 1797856864138
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 64,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 411,
+      "state": "In Progress",
+      "time_ms": 1797856864150
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 58,
+      "note": "Wave 6B ready for peer review on origin/feature/wave6b-fonts-modular (cf32bd96, libth 84e5a08):\n- Deleted 2.88 MB src/screen/font_data.h (-88,835 lines); added 898,686 B (877.6 KiB) crates/backmux/assets/font_pack.zst unpacked via libth::decompress_zstd: O(1) 6-range + 1-bit width + u16 64-glyph popcount index (9,660 B), Unifont 61,821 glyphs (624,382 B zstd), Noto Emoji 1,073 32x32 4bpp (172,688 B zstd), subsetted DejaVuSansMono.ttf 1,915 glyphs (177,016 B raw / 99,065 B zstd).\n- Added crates/backmux/src/font/{mod,ttf,ffi,tests}.rs, crates/backmux/include/backmux_font.h, third_party/dejavu/{LICENSE,README.md}, scripts/ttf_subset.py, GET /assets/mono.ttf + @font-face BackmuxMono.\n- render.c (571L): procedural box/arc/block/Braille always; pixel-snapped Unifont + Noto Emoji at scale==1; anti-aliased zero-dep Rust glyf vector + Noto Emoji + Unifont fallback at scale>=2.\n- Visually inspected side-by-side PNGs (font_scale1.png & font_scale2.png): crisp glyphs, math/Greek/Cyrillic/combining/CJK/emoji, zero missing-glyph boxes.\n- Measured default full binary: 27,505,816 B -> 25,527,512 B (-1,978,304 B / -1.89 MiB); backmux-dynamic: 25,527,520 B; backmux-shim: 1,128,336 B.\n- Verified: font::tests 3/3, make lint, clippy -D warnings, fx-test 17/17, screen-test, 11/11 targeted E2E suites, .github/scripts/test_macos_ci.sh PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 412,
+      "state": "In Progress",
+      "time_ms": 1797859007818
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 64,
+      "note": "Wave 6B ready for peer review on origin/feature/wave6b-fonts-modular (19915317, libth 84e5a08):\n- Added orthogonal Cargo feature switches (ai/FEAT_AI, web/FEAT_WEB, monty/FEAT_MONTY, fx/FEAT_FX, player/FEAT_PLAYER) across backmux, backmux-app, and crates/libth (optional player feature returning Error::Unsupported while preserving C ABI).\n- Kept api-core in backmux-app/Cargo.toml forwarding backmux/api-core (zero optional deps; zero-dep parse_rfc3339_ms in util/sys.rs when !http) so slim retains all 13 C-referenced bm_* symbols (help, layouts, panes, playback, attach, top).\n- Stubbed api/disabled.rs + api/peer/{stream,termination}.rs under !ai (zero mcp code in mux/slim); dynamic feature filtering in bar.rs, bar_menu.rs (bm_btns_count/bm_btns_id_at), Web UI, and C guards in mux_bar_menus.c, mux_keys.c, mux_fx_menu.c, mcp_cmd.c.\n- Added scripts/build_matrix.sh (245L, builds variants without touching Makefile or ./backmux) and --variant/--with-*/--without-* in scripts/release_build.sh. Also added crates/libth/scripts/build_matrix.sh.\n- Verified all 5 Cargo feature sets compile (full, mux, slim, monty=0, web=0/fx=0).\n- Matrix sizes (BUILD_SHIM=0 release): full 25,115,272 B | mux 21,265,720 B (-3.85 MB, AI-free) | slim 6,393,176 B (-18.72 MB / -74.5%).\n- SBOM PASS (--edges normal): mux zero rusqlite/liquid/serde_yaml_ng/shlex; slim zero AI/web/monty/fx crates.\n- Disabled subcommand PASS: mux mcp ls, slim mcp ls, slim web status all exit non-zero with 'not enabled'.\n- Cross-variant attach PASS: slim->full and full->slim (detach, ps, send, wait, screenshot, kill, purge all).\n- Verified: make lint, clippy -D warnings (0 warnings), backmux-app 63/63, backmux --lib 324/324 (3 ignored), fx-test 17/17, screen-test, 11/11 targeted E2E suites, test_macos_ci.sh PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 413,
+      "state": "In Progress",
+      "time_ms": 1797859007833
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 58,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 414,
+      "state": "Human Review",
+      "time_ms": 1797859007865
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 64,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 415,
+      "state": "Human Review",
+      "time_ms": 1797859007890
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6244,10 +6326,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Consolidate single Zstd-packed font asset, drop duplicate resvg font engine & 983 KB static BSS, and deduplicate overlapping crates",
-      "updated_ms": 1797830584827
+      "updated_ms": 1797859007865
     },
     {
       "assignee": null,
@@ -6373,10 +6455,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Replicate and improve full-matrix build, release, and CI scripts across backmux and crates/libth (pinotcord) with modular feature switches",
-      "updated_ms": 1797849653824
+      "updated_ms": 1797859007890
     }
   ],
   "relations": [
