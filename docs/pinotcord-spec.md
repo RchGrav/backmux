@@ -1,0 +1,239 @@
+# Pinot / `pinotcord` Technical Specification
+
+**Status:** Authoritative design specification (pre-implementation cutover)  
+**Format family:** `PINOT001` / `PNK1` (block) / `PNSTRM01` (live wire)  
+**Scope:** Standalone `pinotcord` recorder/player/web-cord binary and embedded Backmux console recording engine (superseding `THREC006` forward-only move-bytecode VM, `src/console/broker.c`, `src/shim/*`, and `third_party/libvterm`).
+
+---
+
+## 1. System Overview & Core Invariants
+
+**Pinot** (**P**ty **In** **O**u**t**) is a binary terminal recording format, deterministic bidirectional playback engine, and live transport protocol. **`pinotcord`** is the pure-Rust PTY holder and standalone tool built on Pinot—it plugs onto or cuts off the PTY cord, records silently, streams live over Unix sockets / SSH stdio / optional WebSockets, and exports self-contained HTML, MP4, or searchable standalone executables.
+
+### Core Design Invariants
+
+1. **Power-of-2 Temporal Clocking:** All base timing units, sub-beat subdivisions, and speed multipliers align to binary powers of two (`2^n`), eliminating cumulative floating-point drift across extended forward or backward scrubbing.
+2. **Stateless Symmetric Planar Spatial XOR:** Beat transitions are bitwise XORs over flat byte planes:
+   - Forward: `B_t = Shift(B_{t-1}, K) ^ Delta_t`
+   - Backward: `B_{t-1} = Unshift(B_t ^ Delta_t, -K, evicted_rows)`
+   Because XOR is its own inverse, the exact same beat delta steps **both forward and backward directly on raw stream bytes** with **zero `Vec<Note>` heap undo stack** and no forward pre-pass.
+3. **Zero-Cost Idle & Blink Suppression:** When a PTY is silent, `pinotcord` blocks in `poll`/`epoll`/`kqueue` with `timeout = -1` (zero timers, zero polling, zero heartbeat bytes). Beats with no net cell mutations, scroll shifts, or pointer events emit **zero payload bytes**.
+4. **Decoupled Viewport & Scrollback Stream:** Scrolling shifts the reference grid `B_prev` *before* spatial XOR and appends evicted rows to a separate indexed Scrollback / Evicted-Row Stream, preventing full-screen delta amplification and enabling `O(1)` scrollback synchronization on seek.
+5. **Single Universal Wire Format:** `PNSTRM01` carries live screen state, sub-beat interactive typing, mouse/key/paste/resize backchannel, and out-of-band control over Unix domain sockets, SSH stdio, and WebSockets—with no transcoding and no duplicate shim protocols.
+
+---
+
+## 2. Temporal Model & Fixed-Point Clock
+
+- **Base Beat Rate:** `16 Hz` (`2^4` beats/sec), fixed duration **`62.5 ms`** (`2^-4 s` = `62,500,000 ns`).
+- **Sub-Beat Resolution:** Each beat subdivides into **`64` ticks** (`2^6` ticks/beat). Each sub-beat tick equals **`2^-10 s`** (`0.9765625 ms`, `1,024 Hz`).
+- **Fixed-Point Position:** Playback tracks position as a 64-bit unsigned integer tick counter:
+  ```text
+  pos = (beat_index << 6) | sub_beat_tick   // sub_beat_tick in 0..=63
+  ```
+- **Exact Binary Speed Range (`2^-7` to `2^10`):** Multipliers from **`1/128×`** (`8 ticks/s` = `125 ms/tick`) to **`1024×`** (`16,384 beats/s`) execute as exact integer bit-shifts without rounding drift.
+- **Event-Driven Beat Commit:** Idle `pinotcord` waits indefinitely (`timeout = -1`). Only upon receiving PTY output does it arm a single one-shot `62.5 ms` beat-commit timer (while forwarding sub-beat mutations immediately to any attached live cord).
+
+---
+
+## 3. Lazy Bit-Sliced Cell Layers, Color Escalation & Glyph Table
+
+Each `Frame` holds **two screens** (`0` = primary, `1` = alternate), and each screen holds **6 independent cell layers**:
+
+| Index | Layer | Contents | Typical Footprint |
+| --- | --- | --- | --- |
+| `0` | `L_GLYPH` | Unified glyph ID (`0` blank, `1..=95` ASCII, `96..` table) | `1 B/cell` (`2 B` only if `> 255` active glyphs) |
+| `1` | `L_FG` | Foreground color (`0` default, `1..=255` indexed, `>= 256` RGB) | `1 B/cell` (`0 B` if all default) |
+| `2` | `L_BG` | Background color (`0` default, `1..=255` indexed, `>= 256` RGB) | `0–1 B/cell` |
+| `3` | `L_ATTR` | Attribute flags + underline style + wide-cell width bit | `0–1 B/cell` (`2 B` only for wide/special flags) |
+| `4` | `L_UL_COLOR` | Underline color (`0` default, `1..=255` indexed, `>= 256` RGB) | `0 B` unless colored underline used |
+| `5` | `L_LINK` | OSC 8 hyperlink ID (`0` none) | `0 B` unless links used |
+
+Each layer is stored in RAM as **lazy little-endian 8-bit byte planes** (`Vec<Vec<u8>>`). An unused layer allocates **0 bytes**. Plane `p` (`p = 0, 1, 2, ...`) is allocated on the first write whose value requires more than `8 * p` bits.
+
+### 3.1 Color Encoding (`<= 255` 1-Byte Palette + Lazy 24-Bit TrueColor)
+
+Eliminating the old 9-bit `1..=256` cliff keeps standard indexed terminals strictly inside **1 byte plane (`1 B/cell`)**:
+
+- **`0`**: Terminal default foreground / background / underline color.
+- **`1..=255`**: Indexed xterm palette (`0..=254` map to `1..=255`). Palette index **`255` (`#eeeeee`)** folds to **`254` (`#e4e4e4`)** (Δ10 luminance vs Δ17 to `#ffffff`).
+- **Exact-RGB Folding:** Incoming 24-bit RGB escapes matching an indexed palette entry (within the `1..=255` table) fold to that 1-byte index so themes using standard ANSI colors stay `1 B/cell`.
+- **Lazy 24-Bit TrueColor (`>= 256`):** Any off-palette RGB color encodes as:
+  ```text
+  value = 256 + ((r << 16) | (g << 8) | b)
+  ```
+  Extra byte planes allocate automatically and lazily only when a genuine off-palette 24-bit color appears on screen—**zero header mode switches**.
+
+### 3.2 Unified Glyph Layer with Pinned Hot Table + Evictable Working Table
+
+There is **one** character/grapheme layer (`L_GLYPH`). Blank cells (erased, never written, unstyled `' '`, and trailing halves of double-width glyphs) normalize to `0`.
+
+| ID Range | Partition | Policy |
+| --- | --- | --- |
+| `0` | Blank / empty cell | Fixed across all recordings |
+| `1..=95` | Printable ASCII `0x20..=0x7e` | Fixed across all recordings (`ch - 0x1f`) |
+| `96..=191` | **Pinned Hot Table** (`96` slots) | Promoted via saturating hit counter (box-drawing borders, Braille, prompt symbols, TUI icons). **Never evicted** across Full Keyframes or alternate-screen `vim`/`htop` round-trips |
+| `192..=255` | **Evictable Working Table** (fast 1-byte tier) | Assigned first for new/rare UTF-8 grapheme clusters (`<= 4096 B` incl. combining marks); keeps common Unicode sessions in **1 byte plane** |
+| `>= 256` | **Evictable Overflow** | Allocated only when `> 64` simultaneous unpromoted non-ASCII glyphs are live; lazily allocates plane 1 of `L_GLYPH` |
+
+**Compaction Rule (at Full Keyframes `K` only):**
+- Slots `96..=191` remain pinned with stable IDs (promoting highest-hit working glyphs into any free hot slot).
+- Working/overflow slots `>= 192` that are absent from `screens[0..2]` are evicted and live working glyphs compact downward starting at `192` in descending frequency order (ties broken by first appearance).
+
+---
+
+## 4. Dual-Buffer Capture, Scroll-Shift Decoupling & Planar Zero-RLE
+
+### 4.1 Dual-Buffer Fake-Damage & Blink Suppression
+
+During each `62.5 ms` beat window, the recorder keeps:
+1. **`B_prev` (Committed Buffer):** Exact terminal grid state at the end of Beat `T - 1`.
+2. **`B_curr` (Candidate Buffer):** Live terminal grid state mutated by PTY output during Beat `T`.
+
+At the beat boundary:
+- **Transient Redraw Cancellation:** Cells overwritten `A → B → A` within the `62.5 ms` window resolve to `B_prev`, producing `0x00` under XOR and emitting zero beat-delta bytes.
+- **Cursor Blink Filtering:** `DECTCEM` (`CSI ? 25 h/l`) visibility toggles and reverse-video inversions occurring solely at the cursor coordinate without character/color changes are suppressed. Cursor `(row, col)` records as lightweight beat metadata only on movement.
+- **Idle Beat Elision:** If `B_curr == B_prev`, no rows scrolled, and no pointer events arrived, the beat is **Idle** (bit `0` in `ActiveBeatBitmap`, **0 bytes** emitted).
+
+### 4.2 Recording Modes & Scroll-Shift Decoupling
+
+| Mode | Condition | Spatial XOR Grid | Evicted-Row Stream |
+| --- | --- | --- | --- |
+| **Fixed-Frame** | Alternate screen active (`DECSET 1049/47/1047`) | Full `rows × cols` viewport XORed vs `B_prev` | Disabled for primary scrollback; interior/reverse evictions still recorded if needed for exact backward `Unshift` |
+| **Scrollback-Split** | Primary screen active | Active viewport shifted by `K` before XOR | Rows evicted upward from `top == 0` append to indexed primary scrollback stream |
+
+When `K` rows scroll within region `[top..=bot]` (`K > 0` up, `K < 0` down):
+1. Evicted rows append to the **Scrollback / Evicted-Row Stream**, tagged with `PRIMARY_HISTORY` (`top == 0 && K > 0`) vs `REGION_EVICT` (interior `DECSTBM` or `K < 0` downward scroll so backward `Unshift` is 100% bit-exact inside split-pane TUIs).
+2. `B_prev` shifts `[top..=bot]` by `K` rows *before* computing `B_prev ^ B_curr`.
+3. Only the newly revealed `|K|` rows and non-scroll mutations enter the beat's XOR payload.
+4. **Mode / Geometry Barriers:** Entering/exiting alternate screen (`1049`/`47`/`1047`) or resizing (`SIGWINCH`) forces an immediate **Full Keyframe `K`** and acts as a reverse-traversal barrier for earlier beats.
+
+### 4.3 Planar Zero-Suppression RLE
+
+Every spatial buffer (Full Keyframe `B_K`, Anchor Diff `B_K ^ B_A`, or Beat Delta `B_{t-1} ^ B_t`) encodes per screen and per byte plane:
+
+1. **`changed_planes_mask`** (`varint` / `u16` covering `(screen, layer, plane_index)` bits — untouched layers emit **0 bytes**).
+2. For each set plane, encode bytes `[0..cells)` using **Zero-Suppression RLE**:
+   - `0x00` followed by `varint(run_len)`: skip `run_len` consecutive `0x00` bytes.
+   - Non-zero literal run: `count (1..=127)` byte followed by `count` literal non-zero bytes (or PackBits framing where high bit flags zero/repeat run).
+   - **Trailing-Zero Elision:** Any trailing run of `0x00` through the end of the plane is omitted implicitly.
+3. **Full Keyframe Encoding:** XORed against an all-zero buffer, so empty default cells compress identically to unchanged XOR cells.
+4. **Sparse Typing Size:** Typing one ASCII character over blank emits `changed_planes_mask (1B) + 0x00 + varint(cell_idx) (2B) + literal_len (1B) + char_xor (1B)` ≈ **`5 bytes raw`**.
+
+### 4.4 Sub-Beat Temporal Mutation Table
+
+When PTY reads arrive at distinct sub-beat ticks within an active beat `T`, a separate **Sub-Beat Table** accompanies the beat record:
+- Each entry: `(subtick: u8 0..=63, delta_count, cell_idx: varint, xor_delta)` — invertible cell-level XOR so `1/128×`–`1/2×` slow-motion and `1×`–`4×` high-refresh (`120Hz–240Hz+`) displays step individual sub-beat mutations forward and backward smoothly.
+- Beats with only one burst omit the table (`0 bytes`).
+- Seeking and playback at `>= 8×` **skip the Sub-Beat Table completely**.
+
+---
+
+## 5. 2-Tier Radix-16 Infinite Seek Hierarchy & 15-Second Block Layout
+
+### 5.1 2-Tier Direct-Diff Seek Hierarchy ("2 Ops to Any 1-Second Anchor")
+
+Random seeking across an arbitrarily long (multi-day / "infinite") recording never walks a long linear delta chain:
+
+1. **Tier 0 — Full Keyframe `K`:** `Zero-RLE(B_K)`. Emitted at Beat 0 of the recording, on `SIGWINCH` / alt-screen switch, or when Tier-1 promotion triggers.
+2. **Tier 1 — 16-Beat (1-Second) Direct Diff Anchor `A`:** Every 16th beat (`beat % 16 == 0`), encode `Zero-RLE(B_K ^ B_A)` diffed **directly against the active Full Keyframe `B_K`**—**never chained** through intermediate anchors.
+   - **90% Apples-to-Apples Promotion Rule:** Compare compressed sizes of the diff vs a standalone full frame:
+     ```text
+     if sizeof(Zero-RLE(B_K ^ B_A)) >= 0.90 * sizeof(Zero-RLE(B_A)):
+         emit Full Keyframe K' = A   (set bit in KeyframeBitmap)
+     else:
+         emit Direct Diff Anchor A   (reconstructed in 2 ops: B_K ^ Delta_A)
+     ```
+   - Reconstructing *any* 1-second boundary requires expanding **at most 2 RLE buffers (`K` and `A`) and SIMD-XORing them**.
+3. **Tier 2 — Intra-Second Beats (`1..=15`):** Stateless beat-to-beat `Zero-RLE(B_{t-1} ^ B_t)`.
+   - Seeking to target beat `T` picks the closer bracketing 1-second anchor (`A_prev` or `A_next`, respecting resize/mode barriers) and applies **`<= 8` tiny beat XORs** forward or backward.
+   - **Worst-case seek anywhere in an infinite recording:** `1 Full K + 1 Anchor A + <= 8 beat XORs` (typically `< 20 µs` uncompressed).
+
+### 5.2 15-Second (`240`-Beat) Block Container (`PINOT001` / `PNK1`)
+
+```text
++-------------------------------------------------------------------+
+| Block Header (16 bytes)                                           |
+|  - block_index: u32 LE                                            |
+|  - scrollback_stream_offset: u64 LE                               |
+|  - initial_rows: u16 LE, initial_cols: u16 LE                     |
++-------------------------------------------------------------------+
+| Active Beat / Anchor Records [M = popcount(ActiveBeatBitmap)]     |
+|  - Flags: u8 [IsKeyframe | IsAnchor | Mode | HasScroll |          |
+|               HasCursor | HasMouse | HasSubBeat | HasExtra]       |
+|  - Optional Cursor (row: u16, col: u16, flags: u8)                |
+|  - Optional Scroll Slice (top, bot, k: i16, evict_offset/len)     |
+|  - Planar Zero-RLE Spatial Payload (Full K, Direct A, or Beat Δ)  |
+|  - Optional Sub-Beat Mutation Table (skipped at >= 8x & seeks)    |
+|  - Optional End-of-Beat Mouse Event Record                        |
++-------------------------------------------------------------------+
+| Sparse Beat Offset Directory (M × u16 if block < 64 KiB, else u32)|
+|  - Offset of active beat slot relative to Block Start             |
+|  - Slot lookup for Beat T = popcount(ActiveBeatBitmap & mask(<T)) |
++-------------------------------------------------------------------+
+| Fixed 60-Byte Bitmap Footer                                       |
+|  - ActiveBeatBitmap: 30 bytes (240 bits, 1 = active beat present) |
+|  - KeyframeBitmap:   30 bytes (240 bits, 1 = Tier-0 Full K)       |
++-------------------------------------------------------------------+
+```
+
+- Sparse `ActiveBeatBitmap` ensures idle 15-second blocks pay **0 directory bytes** and skip in **`O(1)`** during hyper-scrubbing.
+- File footer index (`PNIX`) maps `block_index -> (file_offset, active_keyframe_block_offset)` for `O(1)` jump to any block in the archive.
+- Optional **Zstandard** compression (`codec = 0` stored, `codec = 1` Zstd, `codec = 2` seeded dict) applies only to sealed disk archives; live `PNSTRM01` transport stays uncompressed by default because raw Pinot is already smaller than raw ANSI PTY bytes.
+
+---
+
+## 6. Trajectory-Inversion Corridor Cubic Bézier Pointer
+
+Terminal mouse coordinates are coarse integer cells (`~10×20px` sensors), **not** stop-and-go waypoints the user's hand aimed at.
+
+### 6.1 End-of-Beat Anchoring & Corridor Model
+- Pointer movement, press, release, and wheel events occurring during Beat `T` coalesce and anchor at the beat boundary (`t = 62.5 ms`) against the exact rendered visual state of Beat `T`.
+- Each visited cell `(col_i, row_i)` represents a **`1 × 1` unit box** `[col_i, col_i + 1] × [row_i, row_i + 1]` that the continuous pointer path passed *through*—it does **not** need to pass through `(col_i + 0.5, row_i + 0.5)`.
+
+### 6.2 Strict Trajectory-Inversion Knot Placement
+Drop a cubic Bézier anchor knot **only** when one of these three events occurs:
+1. **Discrete action** (mouse press, release, or wheel) — breaks tangent continuity so clicking a button and darting away draws a crisp, honest **`V` corner**.
+2. **Idle pause** (pointer came to rest across silent beats).
+3. **Strict axis sign inversion** — `dx` flips strictly `+ ↔ −`, or `dy` flips strictly `+ ↔ −`.
+   - **Critical rule:** `dx == 0` or `dy == 0` is **never** an inversion! A shallow diagonal staircase `(13,5) → (16,5) → (19,6) → (22,6)` drops **zero** interior knots and renders as one smooth glide instead of stepped mini S-curves.
+
+Between consecutive knots, optimize cubic handle bars `(P_1, P_2)` to minimize curvature (straightest natural arc) while intersecting every intermediate cell's `[col, col+1] × [row, row+1]` corridor (splitting once only if a wide S-inflection exits a corridor box).
+
+---
+
+## 7. Multi-Speed Execution Regimes (`1/128×` to `1024×`)
+
+| Speed Range | Power-of-2 Span | Beat Duration | Execution Strategy |
+| --- | --- | --- | --- |
+| **`1/128×` – `1/2×`** (Slow Motion) | `2^-7` to `2^-1` | `8.0 s` → `125 ms` | **Sub-Beat Event Replay:** Reconstruct Beat `T`, then step forward/backward through the Sub-Beat Mutation Table at `2^-10 s` tick resolution (`125 ms` per tick at `1/128×`). |
+| **`1×` – `4×`** (Normal / Brisk) | `2^0` to `2^2` | `62.5 ms` → `15.625 ms` | **Sequential Beat XOR + High-Refresh Interpolation:** Step beat-by-beat (`B ^ Δ`); on `120Hz–240Hz+` displays, interpolate sub-beat ticks between `62.5 ms` boundaries. |
+| **`8×` – `64×`** (Fast-Forward / Rewind) | `2^3` to `2^6` | `7.81 ms` → `~0.977 ms` | **Offscreen Delta Coalescing:** Apply sequential XOR deltas into an offscreen buffer without rendering intermediate frames; flush once per vsync (`~16.67 ms` at `60Hz`). |
+| **`128×` – `1024×`** (Hyper-Scrub) | `2^7` to `2^10` | `~488 µs` → `~61.0 µs` | **2-Tier Bitmap Jumping:** Skip intermediate beat deltas entirely; use `PNIX` + `ActiveBeatBitmap`/`KeyframeBitmap` (`clz`/`ctz`) to jump straight to nearest anchor `K/A` for each vsync and apply `<= 8` beat XORs. |
+
+- **Idle Block Skipping:** Blocks where `ActiveBeatBitmap` has zero bits set after Beat 0 advance the clock across all `240` beats (`15 s`) in `O(1)`.
+- **Pointer & Audio Throttling:** Click animations and bells play at `1/128×`–`4×` and coalesce or mute at `>= 8×`.
+
+---
+
+## 8. `pinotcord` Standalone & Embedded Architecture
+
+**`pinotcord`** is a single compact, pure-Rust PTY holder, recorder, and browser-terminal cord (target **~1 MB** standalone binary):
+
+- **Zero Heavy Runtime Dependencies:** Depends only on `libc`, one authoritative Rust VT parser/screen model (replacing `third_party/libvterm` and `src/screen/screen.c`), and `zstd-safe`. **Zero** Tokio, `axum`, `hyper`, `rustls`, SQLite, or AI crates.
+- **Unified Transports (`PNSTRM01`):**
+  - **Unix domain socket:** Primary local attach path for standalone CLI (`pinotcord attach`) and Backmux compositor panes.
+  - **Raw `stdin`/`stdout` FDs:** Direct SSH stdio transport with zero extra wrapper processes.
+  - **Out-of-band control channel:** `status`, `resize`, `signal`/`kill`, `rewind`, `dump-log`, and `export` work even if the child PTY/agent is hung.
+  - **Zero-Tokio HTTP/1.1 + RFC 6455 WebSocket (`pinotcord --web`):** ~200 lines of `std` Rust inside the existing `poll`/`kqueue` loop serving the embedded WebGL CRT/LCD/modern live-rewindable player (smaller than `xterm.js`) authenticated by per-process capability keys (`control_key` interactive / `watch_key` read-only).
+- **Live Browser Terminal Additions (on top of `web/live.js`):**
+  - Hidden `<textarea>` input bridge for mobile soft keyboards and IME composition.
+  - **`● LIVE` Playhead Split:** Scrubbing backward detaches the camera into TiVo history while live PTY deltas keep recording in the background; clicking **`● LIVE`** (or typing) snaps back to the live cursor.
+- **Built-in Standalone UX & Exports:**
+  - Zero-arg `pinotcord` records the current shell immediately; `pinotcord attach <target>` attaches to a running cord.
+  - **HTML Player (`.html`):** Self-contained WebGL CRT/LCD/modern page with chapters, corridor-Bézier pointer, pan/zoom lens, and search worker.
+  - **MP4 Video (`.mp4`):** Shared Rust frame/CRT rasterizer piped into `ffmpeg -c:v libx264 -movflags +faststart`.
+  - **Standalone Searchable Binary (`--binary`):** Appends the Pinot recording + `PINBIN01` trailer onto the compact player executable with embedded full-text + FNV-1a word-profile search.
+- **Backmux Integration via Zero-Cost `HolderHooks` Trait:**
+  - Standalone `pinotcord` compiles with `HolderHooks = ()` (zero overhead).
+  - Backmux links the same crate and plugs in **Vault secret masking** and **idle-typing `pty_msg` delivery**—retiring `src/console/broker.c`, `src/shim/*`, `remote_embed.o`, and `third_party/libvterm` in one clean cutover.
