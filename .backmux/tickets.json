@@ -807,6 +807,14 @@
       "resolved": false,
       "updated_ms": 1797877745927,
       "workpad": false
+    },
+    {
+      "body": "Wave 7A (BM-63 Phase 1) verified on all 3 architectures (arm64 Mac, x86_64 WSL2, aarch64 Pi) and merged to libth origin/main (8dcfbca, incl. 2-line layers.rs zip-iterator clippy fix) + Backmux origin/dev (7d2d6320). Verified: pinot_core 13/13, pinot_wire_pty 8/8, 6/6 web/check_*.js, full+slim clippy -D warnings, wasm32, backmux-app 63/63, standalone pinotcord 920,816 B arm64 / 1,883,712 B aarch64 unstripped, pinot_bench (scroll_200_lines stored 30,480 B vs 6,890 B PTY is prime Pi tournament target). Keeping #63 In Progress pending Wave 7B BM-30 Backmux cutover.",
+      "id": 427,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797878428432,
+      "workpad": false
     }
   ],
   "events": [
@@ -5495,6 +5503,50 @@
       "seq": 426,
       "state": "In Progress",
       "time_ms": 1797877745927
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "Wave 7A (BM-63 Phase 1) verified on all 3 architectures (arm64 Mac, x86_64 WSL2, aarch64 Pi) and merged to libth origin/main (8dcfbca, incl. 2-line layers.rs zip-iterator clippy fix) + Backmux origin/dev (7d2d6320). Verified: pinot_core 13/13, pinot_wire_pty 8/8, 6/6 web/check_*.js, full+slim clippy -D warnings, wasm32, backmux-app 63/63, standalone pinotcord 920,816 B arm64 / 1,883,712 B aarch64 unstripped, pinot_bench (scroll_200_lines stored 30,480 B vs 6,890 B PTY is prime Pi tournament target). Keeping #63 In Progress pending Wave 7B BM-30 Backmux cutover.",
+      "related": null,
+      "revision": 0,
+      "seq": 427,
+      "state": "In Progress",
+      "time_ms": 1797878428432
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 65,
+      "note": "Architecture refined by Rich: Primary-Authorized Split-Key Encrypted Remote Vault Cache (BMVC1). Remote disk stores only ciphertext sealed under K_cache = HKDF(K_remote_machine_id || K_primary_lease_grant). K_primary_lease_grant is NEVER persisted on remote disk — Primary delivers it into mlocked Zeroizing RAM inside the remote bmux::gateway daemon scoped to (allowed_providers, ttl, budget_usd). If Primary crashes/reboots, the remote keeps running leased todo tasks & local bmux::gateway inference uninterrupted (spooling todo_outbox events + .pinot blocks w/ confirmed_offset ack for reconnect drain); if the remote disk/VPS is imaged or cold-booted without Primary, vault_cache.bmvc is cryptographically dead ciphertext.",
+      "related": null,
+      "revision": 0,
+      "seq": 428,
+      "state": "recorded",
+      "time_ms": 1797878428445
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 66,
+      "note": "Paired with #65 BMVC1 split-key authorized cache & offline-autonomous todo leases: workers on remote hosts (e.g. Pi aarch64) get only ephemeral loopback bmr_* route tokens (never raw API keys) against the local bmux::gateway unlocked by Primary's in-RAM lease grant, running cheap frontier-chaser models from openrouter/venice across claude/codex/gemini while spooling (lease_id, seq) todo transitions + .pinot recordings for idempotent reconnect sync.",
+      "related": null,
+      "revision": 0,
+      "seq": 429,
+      "state": "recorded",
+      "time_ms": 1797878428463
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 30,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 430,
+      "state": "In Progress",
+      "time_ms": 1797878428480
     }
   ],
   "format": "backmux.tickets.v1",
@@ -5952,10 +6004,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Backlog",
+      "state": "In Progress",
       "ticket": true,
       "title": "Phase 5: Unify local broker & remote shim into Rust holder w/ Format 6 WSS transport",
-      "updated_ms": 1797834599285
+      "updated_ms": 1797878428480
     },
     {
       "assignee": null,
@@ -6605,7 +6657,7 @@
       "state": "In Progress",
       "ticket": true,
       "title": "Build pinotcord (16fps planar-XOR 2-tier radix-16 infinite-seek recorder, corridor-Bezier mouse, Unix socket & zero-Tokio WebGL cord) per docs/pinotcord-spec.md",
-      "updated_ms": 1797877745927
+      "updated_ms": 1797878428432
     },
     {
       "assignee": null,
@@ -6642,7 +6694,7 @@
       "state": "recorded",
       "ticket": false,
       "title": "Cross-machine redundancy: todo.sync event replication, pinotcord witness spooling, persistent peer auto-relink, and crash-proof checkpoints",
-      "updated_ms": 1797876735425
+      "updated_ms": 1797878428445
     },
     {
       "assignee": null,
@@ -6657,7 +6709,7 @@
       "state": "recorded",
       "ticket": false,
       "title": "Cross-machine todo pool execution: PoolEntry.host, remote worktree materialization, prepare_remote prompts, and PNSTRM01 todo.replay",
-      "updated_ms": 1797876735445
+      "updated_ms": 1797878428463
     }
   ],
   "relations": [
