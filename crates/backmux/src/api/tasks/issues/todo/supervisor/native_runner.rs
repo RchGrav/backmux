@@ -56,6 +56,38 @@ fn substitute(tpl: &str, vars: &BTreeMap<&str, String>) -> String {
     out
 }
 
+pub(super) fn build_argv_with_mcp(
+    plan: &Value,
+    harness: &str,
+    issue_id: i64,
+    role: &str,
+    workspace: &Path,
+    prompt_file: &Path,
+    inj: Option<&crate::mcp::inject::McpInjection>,
+) -> Vec<String> {
+    let mut vars = BTreeMap::new();
+    vars.insert("prompt_file", prompt_file.display().to_string());
+    vars.insert("issue_id", issue_id.to_string());
+    vars.insert("role", role.to_string());
+    vars.insert("workspace", workspace.display().to_string());
+    vars.insert("harness", harness.to_string());
+    if let Some(i) = inj {
+        vars.insert("mcp_config", i.config_path.display().to_string());
+    }
+    if let Some(arr) = plan["command"].as_array() {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(|s| substitute(s, &vars)))
+            .collect()
+    } else {
+        let mut argv = default_argv(harness, prompt_file);
+        let extra_args = inj.map_or(&[][..], |i| i.extra_args.as_slice());
+        if !extra_args.is_empty() && !argv.is_empty() {
+            argv.splice(1..1, extra_args.iter().cloned());
+        }
+        argv
+    }
+}
+
 pub(super) fn build_argv(
     plan: &Value,
     harness: &str,
@@ -64,19 +96,7 @@ pub(super) fn build_argv(
     workspace: &Path,
     prompt_file: &Path,
 ) -> Vec<String> {
-    let mut vars = BTreeMap::new();
-    vars.insert("prompt_file", prompt_file.display().to_string());
-    vars.insert("issue_id", issue_id.to_string());
-    vars.insert("role", role.to_string());
-    vars.insert("workspace", workspace.display().to_string());
-    vars.insert("harness", harness.to_string());
-    if let Some(arr) = plan["command"].as_array() {
-        arr.iter()
-            .filter_map(|v| v.as_str().map(|s| substitute(s, &vars)))
-            .collect()
-    } else {
-        default_argv(harness, prompt_file)
-    }
+    build_argv_with_mcp(plan, harness, issue_id, role, workspace, prompt_file, None)
 }
 
 /// Launch a native CLI process in a managed Backmux PTY, link its `.th6`
@@ -119,7 +139,7 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         .unwrap_or(agent_name.as_str())
         .to_string();
 
-    let argv = build_argv(
+    let base_argv = build_argv(
         &live.claim.plan,
         &harness,
         live.claim.id,
@@ -145,12 +165,22 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
             }
         }
     }
-    crate::mcp::inject::prepare_native_env(
+    let inj = crate::mcp::inject::prepare_native_launch(
         &mut env_map,
         &harness,
         &live.host.config.store_dir,
         &live.host.config.backmux_bin,
         &agent_name,
+        &base_argv,
+    );
+    let argv = build_argv_with_mcp(
+        &live.claim.plan,
+        &harness,
+        live.claim.id,
+        &live.claim.role,
+        &live.claim.workspace,
+        &prompt_file,
+        inj.as_ref(),
     );
 
     let mut launch_args = json!({
@@ -282,4 +312,89 @@ pub(super) fn handle_exit(
         .map(String::from)
         .unwrap_or_else(|| format!("Native CLI exited with code {}.", code.unwrap_or(-1)));
     Err(error(reason))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splices_mcp_extra_args_and_substitutes_mcp_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let pf = ws.join(PROMPT_FILE);
+        let plan_default = json!({});
+
+        let mut env = serde_json::Map::new();
+        let base_claude = build_argv(&plan_default, "claude", 7, "implementation", ws, &pf);
+        let inj_claude = crate::mcp::inject::prepare_native_launch(
+            &mut env,
+            "claude",
+            ws,
+            "/bin/backmux",
+            "claude-worker",
+            &base_claude,
+        )
+        .unwrap();
+        let argv_claude = build_argv_with_mcp(
+            &plan_default,
+            "claude",
+            7,
+            "implementation",
+            ws,
+            &pf,
+            Some(&inj_claude),
+        );
+        assert_eq!(argv_claude[0], "claude");
+        assert_eq!(argv_claude[1], "--mcp-config");
+        assert_eq!(argv_claude[2], inj_claude.config_path.display().to_string());
+        assert_eq!(argv_claude[3], "-p");
+
+        let mut env_codex = serde_json::Map::new();
+        let base_codex = build_argv(&plan_default, "codex", 8, "implementation", ws, &pf);
+        let inj_codex = crate::mcp::inject::prepare_native_launch(
+            &mut env_codex,
+            "codex",
+            ws,
+            "/bin/backmux",
+            "codex-worker",
+            &base_codex,
+        )
+        .unwrap();
+        let argv_codex = build_argv_with_mcp(
+            &plan_default,
+            "codex",
+            8,
+            "implementation",
+            ws,
+            &pf,
+            Some(&inj_codex),
+        );
+        assert_eq!(argv_codex[0], "codex");
+        assert_eq!(argv_codex[1], "-c");
+        assert!(argv_codex[2].contains("mcp_servers.backmux.command="));
+
+        let plan_cmd = json!({
+            "command": ["claude", "--mcp-config", "{mcp_config}", "-p", "{prompt_file}"]
+        });
+        let argv_cmd = build_argv_with_mcp(
+            &plan_cmd,
+            "claude",
+            9,
+            "implementation",
+            ws,
+            &pf,
+            Some(&inj_claude),
+        );
+        assert_eq!(
+            argv_cmd,
+            vec![
+                "claude".to_string(),
+                "--mcp-config".to_string(),
+                inj_claude.config_path.display().to_string(),
+                "-p".to_string(),
+                pf.display().to_string(),
+            ]
+        );
+    }
 }

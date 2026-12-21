@@ -18,7 +18,8 @@ specs = Path("src/cli/specs.c").read_text()
 
 import os
 ENV = os.environ.copy()
-for key in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_PARENT", "BACKMUX_ROLE"):
+for key in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_PARENT", "BACKMUX_ROLE",
+            "BACKMUX_TODO_ID", "BACKMUX_TODO_ROLE", "BACKMUX_TODO_REVIEW_TARGET"):
     ENV.pop(key, None)
 ENV["BACKMUX_TEST_HELP_READER"] = "person"
 
@@ -270,6 +271,14 @@ test_help_for_its_reader() {
   chmod +x "$TEST_ROOT/claude" || return 1
   out=$(env -u BACKMUX_TEST_HELP_READER -u BACKMUX_ID -u BACKMUX_NAME "$TEST_ROOT/claude" "$BACKMUX_TEST_REAL_BIN") || return 1
   [[ $out == *"outside Backmux"*"Orchestrating Agents"*"backmux monitor"* ]] || { echo "a claude parent did not make an agent reader: $out" >&2; return 1; }
+
+  out=$(BACKMUX_TEST_HELP_READER=agent BACKMUX_ID="$id" BACKMUX_NAME=sleek_carbon BACKMUX_TODO_ID=42 BACKMUX_TODO_ROLE=implementation "$BACKMUX_TEST_BIN" help) || return 1
+  [[ $out == *"Active Todo Ticket: BM-42 (role: implementation)"* && $out == *"backmux todo show 42"* && $out == *"Next: backmux help todo"* ]] || { echo "todo impl help card missing: $out" >&2; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l)" -le 24 ] || { echo "todo impl help card exceeds 24 lines" >&2; return 1; }
+  python3 -c 'import sys; lines=sys.stdin.read().splitlines(); assert all(len(l)<=80 for l in lines), lines' <<<"$out" || return 1
+
+  out=$(BACKMUX_TEST_HELP_READER=agent BACKMUX_ID="$id" BACKMUX_NAME=sleek_carbon BACKMUX_TODO_ID=42 BACKMUX_TODO_ROLE=review BACKMUX_TODO_REVIEW_TARGET=claude "$BACKMUX_TEST_BIN" help) || return 1
+  [[ $out == *"Active Todo Review: BM-42 (target: claude)"* && $out == *"Merging"* ]] || { echo "todo review help card missing: $out" >&2; return 1; }
 }
 
 # The polite form help shows ("Sleek Carbon") resolves to the name, in any
