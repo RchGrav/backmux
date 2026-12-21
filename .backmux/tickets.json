@@ -519,6 +519,22 @@
       "resolved": false,
       "updated_ms": 1797813277182,
       "workpad": false
+    },
+    {
+      "body": "Implemented in 5b1d4902. Removed ureq (dropped 17 crates incl. aws-lc-rs, aws-lc-sys, quinn, cookie_store), switched reqwest 0.13 to rustls-no-provider reusing ring CryptoProvider, added shared sync crates/backmux/src/http_client.rs (nested-Tokio safe, bounded streaming read, Policy::none), migrated icons.rs/models.rs/providers.rs/location.rs/nws.rs + gateway init, and added rerun-if-changed=../../scripts/recipes in build.rs. cargo tree -i aws-lc-sys and ureq both return empty. macOS binary sizes: ./backmux 32,162,888 -> 30,857,160 bytes (-1,305,728 / -1.25 MiB) after BM-28, 30,987,688 bytes after BM-26 (-1,175,200 / -1.12 MiB net); ./backmux-dynamic 30,857,168 / 30,987,696 bytes; ./backmux-shim 1,128,144 -> 1,128,176 bytes. Verified: clippy -D warnings and 98/98 targeted tests PASS.",
+      "id": 340,
+      "issue": 28,
+      "resolved": false,
+      "updated_ms": 1797823316810,
+      "workpad": false
+    },
+    {
+      "body": "Implemented in 0afd32ab (web state/endpoints/API) and 7fbe3560 (floating Rust TUI Server window). Added 0600 <store_dir>/web/{config,status}.json, POST /api/auth/mint-code, POST /api/acme/renew (Notify wake), GET /api/web/status, process-wide signal_hook SIGTERM shutdown, process_group(0), TMP_SEQ fix for concurrent ACME account writes, web.status (monty:true), web.control, sanitized web.open, floating BM_FLOAT_WEB Server window via '≡' Menu -> Server and Todo 'W' shortcut (app.h untouched; all files <=600 lines). Verified on macOS: make lint, clippy -D warnings, backmux-app 68/68, targeted backmux lib 24/24, tests/test_web_panel.sh (80x24 & 120x40, zero secret leaks), todo_web_acme.py (full PASS on py3.14 w/ RFC 5280 mock CA fix), test_help.sh, test_todo_window.sh, test_wave2b_ergonomics.sh, full 11/11 test_project_history.sh (167 broker/84 local/29 Monty reads), and todo_ui_e2e.py (up to expected agent-origin line-231 import guard).",
+      "id": 342,
+      "issue": 26,
+      "resolved": false,
+      "updated_ms": 1797823316846,
+      "workpad": false
     }
   ],
   "events": [
@@ -4250,6 +4266,50 @@
       "seq": 339,
       "state": "Todo",
       "time_ms": 1797821951949
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 28,
+      "note": "Implemented in 5b1d4902. Removed ureq (dropped 17 crates incl. aws-lc-rs, aws-lc-sys, quinn, cookie_store), switched reqwest 0.13 to rustls-no-provider reusing ring CryptoProvider, added shared sync crates/backmux/src/http_client.rs (nested-Tokio safe, bounded streaming read, Policy::none), migrated icons.rs/models.rs/providers.rs/location.rs/nws.rs + gateway init, and added rerun-if-changed=../../scripts/recipes in build.rs. cargo tree -i aws-lc-sys and ureq both return empty. macOS binary sizes: ./backmux 32,162,888 -> 30,857,160 bytes (-1,305,728 / -1.25 MiB) after BM-28, 30,987,688 bytes after BM-26 (-1,175,200 / -1.12 MiB net); ./backmux-dynamic 30,857,168 / 30,987,696 bytes; ./backmux-shim 1,128,144 -> 1,128,176 bytes. Verified: clippy -D warnings and 98/98 targeted tests PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 340,
+      "state": "Todo",
+      "time_ms": 1797823316810
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 28,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 341,
+      "state": "Human Review",
+      "time_ms": 1797823316821
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 26,
+      "note": "Implemented in 0afd32ab (web state/endpoints/API) and 7fbe3560 (floating Rust TUI Server window). Added 0600 <store_dir>/web/{config,status}.json, POST /api/auth/mint-code, POST /api/acme/renew (Notify wake), GET /api/web/status, process-wide signal_hook SIGTERM shutdown, process_group(0), TMP_SEQ fix for concurrent ACME account writes, web.status (monty:true), web.control, sanitized web.open, floating BM_FLOAT_WEB Server window via '≡' Menu -> Server and Todo 'W' shortcut (app.h untouched; all files <=600 lines). Verified on macOS: make lint, clippy -D warnings, backmux-app 68/68, targeted backmux lib 24/24, tests/test_web_panel.sh (80x24 & 120x40, zero secret leaks), todo_web_acme.py (full PASS on py3.14 w/ RFC 5280 mock CA fix), test_help.sh, test_todo_window.sh, test_wave2b_ergonomics.sh, full 11/11 test_project_history.sh (167 broker/84 local/29 Monty reads), and todo_ui_e2e.py (up to expected agent-origin line-231 import guard).",
+      "related": null,
+      "revision": 0,
+      "seq": 342,
+      "state": "Todo",
+      "time_ms": 1797823316846
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 26,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 343,
+      "state": "Human Review",
+      "time_ms": 1797823316868
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4641,10 +4701,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Phase 1: Add TUI Web & ACME management menu for Backmux web interface",
-      "updated_ms": 1797821951949
+      "updated_ms": 1797823316868
     },
     {
       "assignee": null,
@@ -4673,10 +4733,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Phase 3: Slim Backmux binary (ring-only TLS, drop ureq/aws-lc-rs, dedup crates)",
-      "updated_ms": 1797821951924
+      "updated_ms": 1797823316821
     },
     {
       "assignee": null,
