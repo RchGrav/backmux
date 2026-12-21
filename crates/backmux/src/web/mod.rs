@@ -4,6 +4,7 @@ pub mod acme_http01;
 pub mod api;
 pub mod auth;
 mod browser;
+pub mod cord_ws;
 pub mod events;
 pub mod manage;
 #[cfg(feature = "ai")]

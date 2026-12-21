@@ -438,7 +438,7 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_cmd_signal_action(&inv, &user_store, &system_store, "stop", cmd_argc, cmd_argv, BACKMUX_SIG_END, true, false, oo.print_cmd);
     } else if (!strcmp(canon, "kill") || !strcmp(canon, "stop") || !strcmp(canon, "start") || !strcmp(canon, "restart")) {
         rc = backmux_cmd_docker_lifecycle(&inv, &user_store, &system_store, canon, cmd_argc, cmd_argv, oo.print_cmd);
-    } else if (!strcmp(canon, "todo") || !strcmp(canon, "issue") || !strcmp(canon, "provider") || !strcmp(canon, "models") || !strcmp(canon, "api") || !strcmp(canon, "web")) {
+    } else if (!strcmp(canon, "todo") || !strcmp(canon, "issue") || !strcmp(canon, "provider") || !strcmp(canon, "models") || !strcmp(canon, "api") || !strcmp(canon, "web") || !strcmp(canon, "holder")) {
         rc = bm_cli_operation(canon, cmd_argc, cmd_argv);
     } else {
         backmux_usage();

@@ -110,6 +110,13 @@ mod entry {
         {
             return RC_SHOW_HELP;
         }
+        #[cfg(unix)]
+        if verb_bytes == b"holder" {
+            return backmux::holder::cli::run_cli(&args[1..]).unwrap_or_else(|e| {
+                eprintln!("backmux: {e}");
+                1
+            });
+        }
         #[cfg(feature = "api-core")]
         {
             backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {

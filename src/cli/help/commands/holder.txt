@@ -1,0 +1,28 @@
+usage: backmux holder <run|attach|inspect> [options]
+
+Run Pinot PTY holder
+
+Runs a headless Rust PTY holder speaking PNSTRM01 over a local Unix socket,
+direct stdin/stdout (--stdio), or an outbound WebSocket (--wss / --ws) with
+durable local disk spooling, Vault output masking, and tombstone reaping.
+
+SUBCOMMANDS
+  run [options] [-- CMD...]   Start a held PTY session
+  attach <socket> [flags]     Attach interactively (--readonly, --headless)
+  inspect <file | spool_dir>  Print archive or spool metadata
+
+RUN OPTIONS
+  -s, --socket <path>         Bind a 0600 Unix domain socket listener
+  --stdio                     Use stdin/stdout as a ROLE_CONTROL PNSTRM01 cord
+  --wss, --ws <url>           Dial outbound to a hub /ws/cord/<id>?role=holder
+  --token <tok>               Bearer token for --wss / --ws authentication
+  --token-env <VAR>           Read bearer token from environment variable VAR
+  --ca-cert <pem>             Trust a custom CA certificate for wss:// TLS
+  --spool-dir <dir>           Persist PNK1/PNSB blocks until confirmed ACK
+  -o, --out <file.pinot>      Save sealed PINOT001 archive on exit
+  --web <addr:port>           Serve embedded live WebGL player over HTTP/WS
+  --orphan-ttl <ms>           Reap child after <ms> with zero attached clients
+  --secret-env <VAR>          Mask VAR value before VT parsing and recording
+  --meta-out <file.json>      Atomically write 0600 exit metadata JSON on exit
+  --session-id <id>           Session identifier stored in --meta-out JSON
+  --codec <stored|zstd>       Archive block codec (default zstd)

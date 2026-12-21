@@ -35,6 +35,7 @@ pub struct WebState {
     pub tls_active: bool,
     pub status: Arc<super::state::StatusTracker>,
     pub acme_renew: Arc<tokio::sync::Notify>,
+    pub cords: Arc<super::cord_ws::CordRegistry>,
     #[cfg(feature = "ai")]
     pub mcp_hub: Arc<super::mcp_http::McpHttpHub>,
 }
@@ -65,6 +66,7 @@ impl WebState {
             .and_then(|n| n.to_str())
             .unwrap_or("project")
             .to_string();
+        let cords = super::cord_ws::CordRegistry::new(&store_dir);
         Self {
             store_dir,
             project_root,
@@ -80,6 +82,7 @@ impl WebState {
             tls_active,
             status,
             acme_renew,
+            cords,
             #[cfg(feature = "ai")]
             mcp_hub: super::mcp_http::McpHttpHub::new(),
         }
@@ -135,6 +138,10 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/api/action", post(handle_action))
         .route("/api/git/diff", get(handle_git_diff))
         .route("/api/recording/{target}/{run}/player", get(handle_recording_player))
+        .route("/api/cord/register", post(super::cord_ws::register_cord_handler))
+        .route("/api/cord/list", get(super::cord_ws::list_cords_handler))
+        .route("/api/cord/{session_id}/tombstone", post(super::cord_ws::tombstone_cord_handler))
+        .route("/ws/cord/{session_id}", get(super::cord_ws::cord_ws_handler))
         .route("/ws", get(super::ws::ws_handler));
     #[cfg(feature = "ai")]
     let router = router
@@ -529,6 +536,9 @@ async fn handle_recording_player(
 }
 
 fn export_run_player(store: &FsPath, target: &str, run: u64, at_ms: Option<u64>) -> Result<String, String> {
+    if let Some(res) = super::cord_ws::try_export_cord_html(store, target, run) {
+        return res;
+    }
     let candidates = [
         store.join("runs").join(target).join(format!("run-{run}.th6")),
         store.join(format!("{target}.th6")),

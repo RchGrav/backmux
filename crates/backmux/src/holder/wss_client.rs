@@ -1,0 +1,310 @@
+//! Bomgar-style outbound `ws://` / `wss://` holder backchannel (`run_wss_holder`).
+//!
+//! Reconnects automatically on drops, spools every offline beat/block/scrollback
+//! into `SpoolDir`, replays pending `DN_SPOOL_CHUNK` frames on reconnect, prunes
+//! only `<= confirmed_offset` on `CTRL_SPOOL_ACK`, and honors `CTRL_TOMBSTONE_REAP`.
+
+pub use super::ws_proto::{WsConn, WsConnectError, WsStream, WsUrl};
+
+use super::hooks::BackmuxHolderHooks;
+use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use th::pinot::holder::HolderCore;
+use th::pinot::hooks::HolderHooks;
+use th::pinot::player::PinotPlayer;
+use th::pinot::pty_unix::PtyChild;
+use th::pinot::spool::{SpoolChunk, SpoolDir};
+use th::pinot::wire::{caps, DnEvent, WireFrame};
+use th::pinot::{Codec, BEAT_NS};
+
+/// Configuration for the Bomgar-style outbound `ws://` / `wss://` holder.
+#[derive(Clone, Debug)]
+pub struct WssHolderConfig {
+    pub url: String,
+    pub token: String,
+    pub ca_cert: Option<PathBuf>,
+    pub spool_dir: PathBuf,
+    pub command: Vec<String>,
+    pub rows: u16,
+    pub cols: u16,
+    pub codec: Codec,
+}
+
+/// Run the unified `th::pinot` holder connected outbound to a Backmux Hub
+/// over `ws://` or `wss://` with persistent local `PNK1`/`PNSB` spooling,
+/// reconnect replay, monotonic `CTRL_SPOOL_ACK` pruning, and `CTRL_TOMBSTONE_REAP`.
+pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::Result<i32> {
+    let child = PtyChild::spawn(&cfg.command, cfg.rows, cfg.cols)?;
+    let mut spool = SpoolDir::open_or_create(&cfg.spool_dir, cfg.rows, cfg.cols, cfg.codec)?;
+    let tombstone_flag = hooks.tombstone_flag();
+    let mut core = HolderCore::new(cfg.rows, cfg.cols, cfg.codec, hooks);
+
+    let mut ws: Option<WsConn> = None;
+    let mut backoff = Duration::from_millis(200);
+    let mut next_dial = Instant::now();
+    let mut beat_deadline: Option<Instant> = None;
+    let mut last_sealed = 0usize;
+    let mut last_sb_len = 0usize;
+    let mut buf = [0u8; 8192];
+    let mut exit_code = 0i32;
+    let mut tombstoned = false;
+    let mut detached = false;
+    let mut scroll_up = 0usize;
+    let ctrl_caps = caps::ROLE_CONTROL | caps::WANT_MOUSE_OVERLAY | caps::WANT_SUBBEAT;
+
+    loop {
+        if let Some(code) = child.try_wait() {
+            exit_code = code;
+            break;
+        }
+        // Dial outbound hub when disconnected and backoff expired.
+        if ws.is_none() && Instant::now() >= next_dial {
+            match WsConn::connect(&cfg.url, &cfg.token, cfg.ca_cert.as_deref()) {
+                Ok(mut conn) => {
+                    let _ = conn.set_nonblocking(true);
+                    let mut ok = true;
+                    for bf in core.bootstrap_frames() {
+                        if conn.send_binary(&bf.encode()).is_err() {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        if let Ok(pending) = spool.pending_since(spool.confirmed_offset()) {
+                            for ch in pending {
+                                if conn.send_binary(&spool_wire(ch).encode()).is_err() {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if ok {
+                        ws = Some(conn);
+                        backoff = Duration::from_millis(200);
+                    } else {
+                        next_dial = Instant::now() + backoff;
+                        backoff = (backoff * 2).min(Duration::from_secs(5));
+                    }
+                }
+                Err(WsConnectError::AuthRejected(code)) => {
+                    child.signal(libc::SIGTERM);
+                    let _ = child.try_wait();
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("hub rejected holder token (HTTP {code})"),
+                    ));
+                }
+                Err(_) => {
+                    next_dial = Instant::now() + backoff;
+                    backoff = (backoff * 2).min(Duration::from_secs(5));
+                }
+            }
+        }
+
+        // Service incoming hub/controller frames.
+        if let Some(conn) = ws.as_mut() {
+            let mut dropped = false;
+            loop {
+                match conn.try_recv_binary() {
+                    Ok(Some(raw)) => {
+                        if let Ok(Some((frame, _))) = WireFrame::decode(&raw) {
+                            let res = core.handle_client_frame(ctrl_caps, &mut scroll_up, frame);
+                            if let Some((r, c, x, y)) = res.resize {
+                                child.resize(r, c, x, y);
+                            }
+                            if let Some(sig) = res.signal {
+                                child.signal(i32::from(sig));
+                            }
+                            if let Some(off) = res.spool_ack {
+                                let _ = spool.ack_durable(off);
+                            }
+                            if res.tombstone_reap.is_some() {
+                                tombstoned = true;
+                                tombstone_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                                break;
+                            }
+                            if let Some(tick) = res.seek {
+                                detached = true;
+                                let mut pl = PinotPlayer::from_archive(core.rec.finish());
+                                if pl.seek_beat(tick >> 6).is_ok() {
+                                    let mut db = Vec::new();
+                                    pl.glyphs.snapshot().encode(&mut db);
+                                    let _ = conn.send_binary(&WireFrame::Dict(db).encode());
+                                    let kf = HolderCore::<BackmuxHolderHooks>::build_frame_keyframe_bytes(
+                                        &pl.frame, &pl.glyphs, pl.footer_rows, pl.mouse_mode,
+                                    );
+                                    let _ = conn.send_binary(&WireFrame::Frame(kf).encode());
+                                }
+                            }
+                            if res.live {
+                                detached = false;
+                                let [_, d, kf] = core.bootstrap_frames();
+                                let _ = conn.send_binary(&d.encode());
+                                let _ = conn.send_binary(&kf.encode());
+                            }
+                            if let Some((before, count)) = res.history {
+                                let _ = conn.send_binary(&core.history_frame(before, count).encode());
+                            }
+                            core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        dropped = true;
+                        break;
+                    }
+                }
+            }
+            if dropped {
+                ws = None;
+                next_dial = Instant::now() + backoff;
+                backoff = (backoff * 2).min(Duration::from_secs(5));
+            }
+        }
+        if tombstoned {
+            child.signal(libc::SIGTERM);
+            std::thread::sleep(Duration::from_millis(80));
+            if child.try_wait().is_none() {
+                child.signal(libc::SIGKILL);
+                let _ = child.try_wait();
+            }
+            exit_code = 143;
+            break;
+        }
+
+        // Block on PTY fd + connected WS fd (+ beat/reconnect deadline only when armed).
+        let now = Instant::now();
+        let next_dl = match (beat_deadline, if ws.is_none() { Some(next_dial) } else { None }) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let timeout_ms: i32 = match next_dl {
+            Some(dl) => dl.saturating_duration_since(now).as_millis().clamp(1, i32::MAX as u128) as i32,
+            None => -1,
+        };
+        let mut fds = [
+            libc::pollfd {
+                fd: child.master,
+                events: libc::POLLIN | if core.input_ring.needs_pollout() { libc::POLLOUT } else { 0 },
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: ws.as_ref().map_or(-1, WsConn::raw_fd),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let nfds = if ws.is_some() { 2 } else { 1 };
+        let _ = unsafe { libc::poll(fds.as_mut_ptr(), nfds, timeout_ms) };
+        if (fds[0].revents & libc::POLLOUT) != 0 {
+            core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
+        }
+        if (fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+            match child.read_nonblocking(&mut buf) {
+                Ok(None) => {
+                    exit_code = child.wait_exit();
+                    break;
+                }
+                Ok(Some(0)) => {}
+                Ok(Some(n)) => {
+                    core.on_pty_output(&buf[..n]);
+                    if beat_deadline.is_none() {
+                        beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
+                    }
+                    core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
+                }
+                Err(_) => break,
+            }
+        }
+        while let Some(queued) = core.hooks.poll_queued_input() {
+            let _ = core.input_ring.push(&queued);
+        }
+        core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
+
+        // Commit beat & spool sealed blocks/scrollback (even while disconnected!).
+        if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
+            if let Some(rec) = core.try_commit_beat() {
+                let mut enc = Vec::new();
+                rec.encode(&mut enc);
+                if let Some(conn) = ws.as_mut() {
+                    if !detached && conn.send_binary(&WireFrame::Frame(enc).encode()).is_err() {
+                        ws = None;
+                        next_dial = Instant::now() + backoff;
+                    }
+                }
+            }
+            spool_sync(&core, &mut spool, &mut last_sealed, &mut last_sb_len, ws.is_none(), &mut ws);
+            beat_deadline = None;
+        }
+    }
+
+    // Final beat + final spool flush.
+    if let Some(rec) = core.try_commit_beat() {
+        let mut enc = Vec::new();
+        rec.encode(&mut enc);
+        if let Some(conn) = ws.as_mut() {
+            let _ = conn.send_binary(&WireFrame::Frame(enc).encode());
+        }
+    }
+    if tombstoned {
+        let _ = std::fs::remove_dir_all(spool.dir());
+    } else {
+        spool_sync(&core, &mut spool, &mut last_sealed, &mut last_sb_len, true, &mut ws);
+    }
+    core.hooks.on_child_exit(exit_code);
+    if let Some(conn) = ws.as_mut() {
+        let _ = conn.send_binary(&WireFrame::Event(DnEvent::ChildExit(exit_code)).encode());
+        conn.send_close();
+    }
+    Ok(exit_code)
+}
+
+fn spool_wire(ch: SpoolChunk) -> WireFrame {
+    WireFrame::SpoolChunk {
+        offset: ch.offset,
+        kind: ch.kind as u8,
+        data: ch.data,
+    }
+}
+
+fn spool_sync(
+    core: &HolderCore<BackmuxHolderHooks>,
+    spool: &mut SpoolDir,
+    last_sealed: &mut usize,
+    last_sb_len: &mut usize,
+    include_current: bool,
+    ws: &mut Option<WsConn>,
+) {
+    let mut frames = Vec::new();
+    let sealed = core.rec.sealed_block_count();
+    while *last_sealed < sealed {
+        if let Some(blk) = core.rec.sealed_block(*last_sealed) {
+            if let Ok(ch) = spool.append_block(blk) {
+                frames.push(spool_wire(ch));
+            }
+        }
+        *last_sealed += 1;
+    }
+    if include_current && !core.rec.current_block().records.is_empty() {
+        if let Ok(ch) = spool.append_block(core.rec.current_block()) {
+            frames.push(spool_wire(ch));
+        }
+    }
+    let sb_len = core.rec.scrollback.batches.len();
+    if sb_len > *last_sb_len || (include_current && sb_len > 0) {
+        if let Ok(ch) = spool.append_scrollback(&core.rec.scrollback) {
+            frames.push(spool_wire(ch));
+        }
+        *last_sb_len = sb_len;
+    }
+    if let Some(conn) = ws.as_mut() {
+        for f in frames {
+            if conn.send_binary(&f.encode()).is_err() {
+                *ws = None;
+                break;
+            }
+        }
+    }
+}

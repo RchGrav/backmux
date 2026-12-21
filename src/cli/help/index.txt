@@ -33,7 +33,7 @@ AGENTS                                      remote   Configure remote machines
   todo     Review work and run agents       models   List provider models
   api      Run a local API operation        issue    Track project issues
 HELP                                        web      Serve Todo web UI (HTTPS)
-  help       Show help on a topic
+  help       Show help on a topic           holder   Run Pinot PTY holder
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux

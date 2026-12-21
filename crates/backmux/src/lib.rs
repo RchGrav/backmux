@@ -32,6 +32,8 @@ pub mod ffi_stubs;
 pub mod ffi_util;
 pub mod ffi_vault;
 pub mod font;
+#[cfg(unix)]
+pub mod holder;
 #[cfg(feature = "api-core")]
 mod history;
 #[cfg(feature = "http")]

@@ -14,6 +14,10 @@ crate-type = ["rlib", "staticlib"]
 name = "terminal-history"
 path = "../../experiments/terminal-history/main.rs"
 
+[[bin]]
+name = "backmux-holder"
+path = "src/bin/backmux_holder.rs"
+
 [features]
 default = ["ai", "web", "monty", "fx", "player"]
 ai = [
@@ -44,7 +48,8 @@ web = [
 monty = ["api-core"]
 fx = ["http"]
 player = ["th/player"]
-http = ["dep:reqwest", "dep:tokio", "dep:rustls", "dep:rustls-pki-types", "dep:time"]
+holder-tls = ["dep:rustls", "dep:rustls-pki-types"]
+http = ["holder-tls", "dep:reqwest", "dep:tokio", "dep:time"]
 api-core = []
 
 [dependencies]
