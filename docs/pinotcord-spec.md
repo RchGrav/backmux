@@ -99,14 +99,35 @@ At the beat boundary:
 
 | Mode | Condition | Spatial XOR Grid | Evicted-Row Stream |
 | --- | --- | --- | --- |
-| **Fixed-Frame** | Alternate screen active (`DECSET 1049/47/1047`) | Full `rows × cols` viewport XORed vs `B_prev` | Disabled for primary scrollback; interior/reverse evictions still recorded if needed for exact backward `Unshift` |
-| **Scrollback-Split** | Primary screen active | Active viewport shifted by `K` before XOR | Rows evicted upward from `top == 0` append to indexed primary scrollback stream |
+| **Fixed-Frame** | Alternate screen active (`DECSET 1049/47/1047`), or primary-screen full-grid mouse TUI with `footer_rows == 0` and zero top-scroll history | Full `rows × cols` viewport XORed vs `B_prev` | Primary scrollback disabled; interior/reverse `DECSTBM` evictions tagged `REGION_EVICT` for bit-exact backward `Unshift` |
+| **Scrollback-Split** | Primary screen active, `footer_rows == 0` (shell, build logs, `tail -f`) | Full viewport (`H = rows`) shifted by `K` before XOR | Upward evictions from `top == 0` append to `PRIMARY_HISTORY` with soft-wrap continuation bitmasks (`wrap_mask`) |
+| **Hybrid-Composer** | Primary screen active, `footer_rows = N >= 1` (Antigravity `agy`, Gemini CLI, Claude Code, Codex, OpenCode, Ink / Crossterm / BubbleTea inline TUIs) | Partitioned at `H = rows - N`: upper transcript `[0 .. H - 1]` shifts before XOR; pinned bottom composer/HUD `[H .. rows - 1]` stays stationary in `B_prev` | Displaced transcript rows (`< H`) append to `PRIMARY_HISTORY`; bottom `N` composer rows never enter scrollback |
 
-When `K` rows scroll within region `[top..=bot]` (`K > 0` up, `K < 0` down):
-1. Evicted rows append to the **Scrollback / Evicted-Row Stream**, tagged with `PRIMARY_HISTORY` (`top == 0 && K > 0`) vs `REGION_EVICT` (interior `DECSTBM` or `K < 0` downward scroll so backward `Unshift` is 100% bit-exact inside split-pane TUIs).
-2. `B_prev` shifts `[top..=bot]` by `K` rows *before* computing `B_prev ^ B_curr`.
-3. Only the newly revealed `|K|` rows and non-scroll mutations enter the beat's XOR payload.
-4. **Mode / Geometry Barriers:** Entering/exiting alternate screen (`1049`/`47`/`1047`) or resizing (`SIGWINCH`) forces an immediate **Full Keyframe `K`** and acts as a reverse-traversal barrier for earlier beats.
+#### Split-Zone Shifting, Exact `Unshift`, and Bounded Dirty-Row Scan
+
+- **Forward Beat Transition (`H = rows - N`, with `N = 0` in `Scrollback-Split`):** When `K > 0` transcript rows displace upward above the bottom `N` lines:
+  1. Append all `K` displaced transcript rows (plus `wrap_mask`) to `PRIMARY_HISTORY`—never pushing footer rows `>= H` so fossilized prompt boxes never enter scrollback.
+  2. Shift **only `B_prev[0 .. H - 1]`** upward by `k_clamped = min(K, H)` (zeroing `[H - k_clamped .. H - 1]`) while keeping **`B_prev[H .. rows - 1]` stationary in place**.
+  3. Compute `Delta_t = B_prev_shifted ^ B_curr`: shifted transcript `[0 .. H - k_clamped - 1]` XORs to `0x00`, and unchanged composer/HUD cells in `[H .. rows - 1]` also XOR to `0x00`—avoiding full-composer XOR churn when inline CLIs scroll via `\n` and redraw their bottom `N` lines.
+  4. Track `dirty_row_min..=dirty_row_max` per beat so spinner/typing ticks confined to the bottom `N` rows scan `O(N × cols)` cells while upper rows collapse to a single leading `0x00 + varint` run (or trailing-zero elision).
+- **Exact Symmetric Backward Reversal (`Unshift`):** Compute `B_work = B_t ^ Delta_t`, shift `B_work[0 .. H - 1]` downward by `k_clamped = min(K, H)`, copy **`evicted[0 .. k_clamped]`** (always the *first* `min(K, H)` rows of Beat `t`'s `PRIMARY_HISTORY` slice, valid for both `K < H` and burst `K >= H`) into `B_{t-1}[0 .. k_clamped]`, and leave `B_work[H .. rows - 1]` untouched—recovering `B_{t-1}` bit-for-bit.
+- **Interior Sub-Windows (`DECSTBM` `top > 0` or `K < 0`):** Shift strictly within `[top..=bot]`, keep rows outside `[top..=bot]` pinned in `B_prev`, and tag evicted rows `REGION_EVICT` (used for backward `Unshift`, excluded from `PRIMARY_HISTORY`).
+- **Mode / Geometry Barriers:** Entering/exiting alternate screen (`1049`/`47`/`1047`) or resizing (`SIGWINCH`) forces an immediate **Full Keyframe `K`** and acts as a reverse-traversal barrier for earlier beats.
+
+#### Zero-Wrapper Automatic `footer_rows = N` Detection
+
+No process-name hardcoding is used; `pinotcord` detects and dynamically updates `N` from stream behavior:
+
+- **(a) Explicit Top-Anchored `DECSTBM`:** `CSI 1 ; <H> r` (`top == 0, bot = H - 1 < rows - 1`) sets `N = rows - H` and tags `top == 0, K > 0` evictions as `PRIMARY_HISTORY`.
+- **(b) VT Inline-Erase + Redraw Signature:** `CUU`/`CUP` to `y_cut = rows - N_prev` followed by `ED 0` clear-to-bottom, `\n` scroll, and footer redraw captures transcript ceiling `y_cut` prior to `\n` scrolling so even `K >= H` bursts evict pure transcript rows and keep `B_prev[rows - N_curr .. rows - 1]` pinned.
+- **(c) Dual-Buffer 64-Bit Row-Fingerprint Correlation (`B_prev` vs `B_curr` at Beat / `?2026l` Commit):** When `K_vt == 0` (pure `CUP` redraws without `DECSTBM` or `\n`), detects `hash_curr[0 .. H - K] == hash_prev[K .. H]` (`>= 2` non-blank matching rows) above an unshifted bottom `N = rows - H` band (`1 <= N <= rows / 2`) and synthesizes `ScrollSlice { top: 0, bot: H - 1, k: +K }`, adapting dynamically as multi-line input grows or shrinks `N`.
+- **(d) Optional Explicit Metadata Hint:** Apps/harnesses may also override `footer_rows` explicitly via OSC/metadata.
+
+#### Mouse Coexistence, Scroll-Back Presentation & Launch Boundary
+
+- **Mouse Reporting (`?1000h` / `?1006h`):** Primary scrollback stays **enabled** in `Hybrid-Composer` even when mouse reporting is active. In live view, wheel events over `row < H`, whenever `scroll_up > 0`, or with `Shift+Wheel` scroll local `PRIMARY_HISTORY`; wheel over `[H .. rows - 1]` at `scroll_up == 0` forwards to the app when mouse reporting is enabled.
+- **Scroll-Back Slide-Out (`scroll_up = u`):** At `u == 0`, renders `[B_live[0 .. H - 1]]` + `[B_live[H .. rows - 1]]`. When scrolling back by `u > 0` lines across `[evicted PRIMARY_HISTORY] ++ B_live[0 .. H - 1]`, the live `N`-line footer slides downward off the bottom edge (`visible_footer = max(0, N - u)` rows; completely out of sight once `u >= N`) and returns cleanly at `u == 0`.
+- **Hosting-Shell Launch Boundary (`inherited_rows`):** When a foreground agent starts inside an existing hosting shell (`Ctrl-Space /`) with `R_init` pre-existing rows on screen, `HasExtra` records `AppBoundary { inherited_rows: R_init }` so scoped agent scrollback skips those `R_init` pre-launch rows as they scroll off `top == 0`.
 
 ### 4.3 Planar Zero-Suppression RLE
 
@@ -162,7 +183,12 @@ Random seeking across an arbitrarily long (multi-day / "infinite") recording nev
 |  - Flags: u8 [IsKeyframe | IsAnchor | Mode | HasScroll |          |
 |               HasCursor | HasMouse | HasSubBeat | HasExtra]       |
 |  - Optional Cursor (row: u16, col: u16, flags: u8)                |
-|  - Optional Scroll Slice (top, bot, k: i16, evict_offset/len)     |
+|  - Optional Scroll Slice (top: u16, bot: u16, k: i16,               |
+|      kind: PRIMARY_HISTORY | REGION_EVICT, evict_offset,          |
+|      wrap_mask)                                                   |
+|  - Optional Extra (HasExtra): compact mode transitions            |
+|      (mouse_mode: u8, footer_rows: u16 on change,                 |
+|      inherited_rows: u16 on AppBoundary)                          |
 |  - Planar Zero-RLE Spatial Payload (Full K, Direct A, or Beat Δ)  |
 |  - Optional Sub-Beat Mutation Table (skipped at >= 8x & seeks)    |
 |  - Optional End-of-Beat Mouse Event Record                        |
