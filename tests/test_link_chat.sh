@@ -103,54 +103,7 @@ test_link_three_one_person() {
   return $rc
 }
 
-link_acp_steps() {
-  local harness="$TEST_ROOT/there/review.py"
-  cp "$(dirname "${BASH_SOURCE[0]}")/fake_acp_agent.py" "$harness" || return 1
-  actor_chown "$harness"
-  link_there acp --serve --name reviewer -- python3 "$harness" >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" detach --size 120 32 --name desk -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait desk --match 'Keyboard shortcuts' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send desk -k C-Space c || return 1
-  "$BACKMUX_TEST_BIN" wait desk --regex 'reviewer@there +Agent' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send desk reviewer --enter || return 1
-  "$BACKMUX_TEST_BIN" wait desk --match 'chat -> reviewer@there' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send desk "from-chat" --enter || return 1
-  "$BACKMUX_TEST_BIN" send desk -k Escape -k C-Space r || return 1
-  "$BACKMUX_TEST_BIN" wait desk --match 'Running' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send desk '/reviewer' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait desk --match 'On there:' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send desk -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait desk --match 'from-chat' --timeout 8000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait desk --match 'idle · controller' --timeout 8000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send desk 'from-interface' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait desk --match 'Fake reply to from-interface' --timeout 8000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send desk /exit --enter || return 1
-  link_there msg reviewer still-running >/dev/null || return 1
-  # The reverse arrangement uses the saved transport for a local broker.
-  "$BACKMUX_TEST_BIN" acp --serve --host there --name byhost -- python3 "$harness" >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" detach --size 110 26 --name client -- "$BACKMUX_TEST_REAL_BIN" interface -r byhost >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait client --match 'idle · controller' --timeout 8000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send client 'remote-harness' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait client --match 'Fake reply to remote-harness' --timeout 8000 >/dev/null
-}
-
-test_link_acp() {
-  socket_console_only || return $?
-  link_setup || return 1
-  local rc=0
-  link_acp_steps || rc=$?
-  if [ "$rc" != 0 ]; then
-    "$BACKMUX_TEST_BIN" screenshot client >&2 || true
-    "$BACKMUX_TEST_BIN" screenshot desk >&2 || true
-    "$BACKMUX_TEST_BIN" logs byhost >&2 || true
-  fi
-  link_cleanup
-  return "$rc"
-}
-
 register_link_chat_tests() {
-  run_test "Chat and the Record Manager reach a linked ACP broker and a local broker uses a saved remote transport" test_link_acp
   run_test "linked machines are one person: the machine that links takes the other's chat name; a message to the person there is new here; chat opened on one machine leaves the other, with its unsent text" test_link_one_person
   run_test "three linked machines are one person: the machine that links a third takes its name, and the machine it linked first follows" test_link_three_one_person
 }

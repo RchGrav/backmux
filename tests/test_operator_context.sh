@@ -8,9 +8,6 @@
 # 3. Role-aware `backmux help` with BACKMUX_ROLE=operator returns the operator
 #    overview (with agent identity header) and real pane/command help while
 #    keeping worker help unchanged.
-# 4. ACP `--role` validates only `operator`, `backmux interface` delivers the
-#    turn-1 `[Backmux operator context]` primer hidden from the UI transcript,
-#    and a first prompt arriving via `backmux msg` also receives the primer once.
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
 
@@ -27,14 +24,13 @@ if [ ! -x "$BM" ]; then
   exit 1
 fi
 BM="$(CDPATH= cd -- "$(dirname -- "$BM")" && pwd)/$(basename -- "$BM")"
-FAKE="$ROOT/tests/fake_acp_agent.py"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-operator-ctx.XXXXXX")"
 export HOME="$TMP"
 export XDG_STATE_HOME="$TMP/.local/state"
 export XDG_CONFIG_HOME="$TMP/.config"
 printf '{"version":"test","agents":[]}\n' >"$TMP/registry.json"
-export BACKMUX_ACP_REGISTRY_FILE="$TMP/registry.json"
+export BACKMUX_AGENT_REGISTRY_FILE="$TMP/registry.json"
 unset BACKMUX_ID BACKMUX_NAME BACKMUX_PANE BACKMUX_ROLE
 
 cleanup() {
@@ -177,78 +173,5 @@ grep -q "don't need this command" <<<"$worker_swap" || fail "worker help swap lo
 worker_bare="$(env -u BACKMUX_ROLE BACKMUX_TEST_HELP_READER=agent "$BM" help)" ||
   fail "worker bare help failed"
 grep -q 'backmux agent help' <<<"$worker_bare" || fail "worker bare help changed unexpectedly"
-
-# 4. ACP `--role` rejects unknown roles.
-if "$BM" acp --serve --role bogus -- true 2>"$TMP/bad_role.err"; then
-  fail "acp --serve accepted unknown role"
-fi
-grep -q "unknown role 'bogus'" "$TMP/bad_role.err" ||
-  fail "missing unknown role error: $(cat "$TMP/bad_role.err")"
-
-# 5. `backmux interface` operator broker: env + turn-1 primer + hidden from UI.
-PROMPT_LOG="$TMP/prompts.jsonl"
-"$BM" detach --name ui-a --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-a failed"
-expect ui-a 'idle · no agent'
-"$BM" send ui-a "/agent fake -- python3 $FAKE --log $PROMPT_LOG" --enter || fail "send /agent failed"
-expect ui-a 'idle · controller'
-
-"$BM" send ui-a 'Hello operator' --enter || fail "send turn 1 failed"
-expect ui-a 'Fake reply to Hello operator.'
-
-"$BM" send ui-a 'Second turn' --enter || fail "send turn 2 failed"
-expect ui-a 'Fake reply to Second turn.'
-
-screen="$("$BM" screenshot ui-a)"
-grep -q '> Hello operator' <<<"$screen" || fail "turn 1 user prompt missing from UI: $screen"
-grep -q '> Second turn' <<<"$screen" || fail "turn 2 user prompt missing from UI: $screen"
-if grep -Eq 'Backmux operator context|Record every issue you discover' <<<"$screen"; then
-  fail "operator context leaked into UI transcript: $screen"
-fi
-
-python3 - "$PROMPT_LOG" <<'PY' || fail "UI prompt log assertions failed"
-import json, sys
-rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-assert len(rows) == 2, f"expected 2 prompts, got {len(rows)}: {rows}"
-assert rows[0]["env_role"] == "operator", f"turn 1 env_role={rows[0]['env_role']!r}"
-assert rows[1]["env_role"] == "operator", f"turn 2 env_role={rows[1]['env_role']!r}"
-p1 = rows[0]["prompt"]
-assert len(p1) == 2, f"expected 2 blocks on turn 1, got {p1}"
-primer = p1[0]["text"]
-assert primer.startswith("[Backmux operator context]\n"), f"missing primer header: {primer}"
-for needle in ("Record every issue you discover.", "todo.create", "backmux help vault", "backmux_catalog", "backmux_describe", "backmux_call", "backmux_msg", "backmux_delegate",
-               "backmux open [--name N]", "open | panes | swap | layout"):
-    assert needle in primer, f"missing {needle!r} in primer: {primer}"
-assert p1[1]["text"] == "Hello operator", f"unexpected turn 1 user block: {p1[1]}"
-p2 = rows[1]["prompt"]
-assert len(p2) == 1, f"expected 1 block on turn 2 (no repeated primer), got {p2}"
-assert p2[0]["text"] == "Second turn", f"unexpected turn 2 block: {p2[0]}"
-PY
-
-# 6. First prompt arriving via `backmux msg` also receives the operator primer once.
-MSG_LOG="$TMP/msg_prompts.jsonl"
-MSG_BROKER_ID="$("$BM" acp --serve --role operator --name msgop -- python3 "$FAKE" --log "$MSG_LOG")" ||
-  fail "failed to start msgop operator broker"
-"$BM" msg msgop "First via msg" >/dev/null || fail "first backmux msg failed"
-wait_file_lines "$MSG_LOG" 1 8
-"$BM" msg msgop "Second via msg" >/dev/null || fail "second backmux msg failed"
-wait_file_lines "$MSG_LOG" 2 8
-
-python3 - "$MSG_LOG" <<'PY' || fail "msg prompt log assertions failed"
-import json, sys
-rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-assert len(rows) == 2, f"expected 2 msg prompts, got {len(rows)}: {rows}"
-assert rows[0]["env_role"] == "operator"
-p1 = rows[0]["prompt"]
-assert len(p1) == 2, f"expected primer + msg on first msg prompt, got {p1}"
-assert p1[0]["text"].startswith("[Backmux operator context]\n")
-assert "(self: msgop," in p1[0]["text"], f"expected current record name msgop in primer: {p1[0]['text']}"
-assert "First via msg" in p1[1]["text"]
-p2 = rows[1]["prompt"]
-assert len(p2) == 1, f"expected no repeated primer on second msg prompt, got {p2}"
-assert "Second via msg" in p2[0]["text"]
-PY
-
-"$BM" end "$MSG_BROKER_ID" ui-a >/dev/null 2>&1 || true
-"$BM" wait "$MSG_BROKER_ID" --exit --timeout 5000 >/dev/null 2>&1 || true
 
 echo "test_operator_context: PASS"

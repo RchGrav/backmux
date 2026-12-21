@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Drive the Agents panel through a terminal with a local simulated harness.
+# Drive the native Ctrl-Space A Agents panel (Profiles, By Harness / By Model pivot,
+# [Custom] Monty recipe hook, pin/focus, profile CRUD, and shell-hosted native launch).
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
-    echo "test_agents_panel: SKIP (agent brokers require Unix sockets)"
+    echo "test_agents_panel: SKIP (requires Unix sockets)"
     exit 0
 fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,7 +12,7 @@ bm="${BACKMUX_TEST_BIN:-$root/backmux-test}"
 bm="$(cd "$(dirname "$bm")" && pwd)/$(basename "$bm")"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/bm-panel.XXXXXXXX")"
 export HOME="$tmp" XDG_STATE_HOME="$tmp/.local/state" XDG_CONFIG_HOME="$tmp/.config"
-export BACKMUX_ACP_REGISTRY_FILE="$tmp/registry.json"
+export BACKMUX_AGENT_REGISTRY_FILE="$tmp/registry.json"
 unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT
 cleanup() {
     local id
@@ -23,16 +24,16 @@ cleanup() {
     python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$tmp"
 }
 trap cleanup EXIT
-mkdir "$tmp/bin" "$tmp/project"
+mkdir -p "$tmp/bin" "$tmp/project" "$tmp/.codex"
+printf '{}' > "$tmp/.codex/auth.json"
 cd "$tmp/project"
-printf '{"version":"test","agents":[]}\n' > "$BACKMUX_ACP_REGISTRY_FILE"
-cat > "$tmp/bin/agy" <<'PY'
-#!/usr/bin/env python3
-import sys
-assert sys.argv[1] == "acp"
-sys.argv = [sys.argv[0]] + sys.argv[2:]
-PY
-cat "$root/tests/fake_acp_agent.py" >> "$tmp/bin/agy"
+git init -q
+printf '{"version":"test","agents":[]}\n' > "$BACKMUX_AGENT_REGISTRY_FILE"
+cat > "$tmp/bin/agy" <<'SH'
+#!/bin/sh
+echo "FAKE_AGY_NATIVE_READY"
+sleep 20
+SH
 chmod +x "$tmp/bin/agy"
 export PATH="$tmp/bin:$PATH"
 expect() {
@@ -60,8 +61,17 @@ check_labels() {
 }
 check_labels
 global_is antigravity-acp
-# Pin Agents before clicking the exposed shell (BM-35 auto-shelves unpinned
-# floaters that obstruct a single pane), then move the pointer back over the panel.
+# Verify multi-angle pivot (By Harness -> By Model -> Profiles) and [Custom] hook.
+send v
+expect 'By Harness'
+expect 'OAuth account'
+send v
+expect 'By Model'
+send v
+expect 'Global agent Google Antigravity'
+send x
+expect 'Custom recipe'
+# Pin Agents before clicking the exposed shell, then keep draft while shell runs.
 send --mouse press,20,4 --mouse drag,28,7 --mouse release,28,7
 pin_xy="$("$bm" screenshot host --text --ruler | python3 -c '
 import sys
@@ -77,41 +87,28 @@ send --mouse click,4,2 --mouse move,30,12
 send 'echo focus-$((40+2))' -k Enter
 expect 'focus-42'
 expect 'Global agent Google Antigravity'
-send --mouse click,28,7 -k Escape
-send -k C-Space /
-expect 'Launch Agent'
-send -k i
-expect 'idle · controller'
-expect 'Agent via Google Antigravity · Connected'
-check_labels
-send -k C-Space c
-expect 'Select recipient'
-"$bm" wait host --regex '[a-z_]+ +Agent via Antigra' --timeout 6000 >/dev/null
-check_labels
-send -k Escape -k C-Space w
-expect 'Window Panel'
-# The seven-column program strip shows the harness of the attached broker.
-expect 'Antigr…'
-send -k Escape
-send -k C-Space A
-expect 'Global agent Google Antigravity'
-send e
+send --mouse click,28,7 e
 expect 'Save profile from'
-expect 'Launch policy   default'
 check_labels
-# Keep a partially edited profile while the shell has the keyboard.
 send -k Enter -k C-u review
 send --mouse click,4,2 'echo draft-$((40+3))' -k Enter
 expect 'draft-43' starter
 send --mouse click,28,7 er -k Enter s
-expect "Saved profile 'reviewer'"
-global_is antigravity-acp
-send g
 expect 'reviewer is now the global agent (previously Google Antigravity)'
 global_is profile:reviewer
-send -k Down g
+send -k Escape
+"$bm" config set default-agent antigravity-acp
+send -k C-Space A
+expect 'Global agent Google Antigravity'
+send -k Down e
 expect '[x] Start automatically'
 send -k Enter -k C-u second -k Enter s
+expect 'second is now the global agent (previously Google Antigravity)'
+global_is profile:second
+send -k Up g
+expect 'reviewer is now the global agent (previously second)'
+global_is profile:reviewer
+send -k Down g
 expect 'second is now the global agent (previously reviewer)'
 global_is profile:second
 send r
@@ -125,23 +122,16 @@ profiles = json.load(open(sys.argv[1]))["profiles"]
 assert [p["name"] for p in profiles] == ["reviewer", "final"], profiles
 for p in profiles:
     assert p["harness"] == "antigravity-acp" and p["connection"]["mode"] == "direct"
-    assert p["cwd"] == os.getcwd() and p["policy"] == "default"
+    assert "cwd" not in p or p["cwd"] == os.getcwd(), p
 PY
-# Saving and selecting profiles must leave the original broker alone.
-"$bm" list --json | python3 -c 'import json, sys; assert sum(p["type"]=="Service" for p in json.load(sys.stdin)) == 1'
-"$bm" detach --name next-ui --size 100 28 -- "$bm" interface
-expect 'Starting final' next-ui
-expect 'idle · controller' next-ui
-"$bm" interface -p 'profile check' </dev/null | grep -F 'Fake reply to profile check.'
+# Launch saved profile `final` natively inside a shell-hosted pane (no ACP interface).
+send -k Enter
+expect 'FAKE_AGY_NATIVE_READY'
+send -k C-Space A
+expect 'Global agent final'
 send g
 expect 'Cleared global agent final'
 if "$bm" config get default-agent 2>/dev/null; then exit 1; fi
-"$bm" detach --name empty-ui --size 80 24 -- "$bm" interface
-expect 'idle · no agent' empty-ui
-send g
-expect 'final is now the global agent'
 send d
-expect 'Cleared global agent final'
-if "$bm" config get default-agent 2>/dev/null; then exit 1; fi
-expect 'idle · controller' next-ui
+expect "Deleted saved agent 'final'"
 echo "test_agents_panel: PASS"

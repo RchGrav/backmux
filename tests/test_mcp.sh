@@ -114,51 +114,6 @@ PY
   }
 }
 
-# backmux acp (section 13, rule 6): the harness runs on the remote machine
-# in its home folder. initialize offers none of the editor's files or
-# terminals, --cwd names the folder there in session/new, a message too
-# long to look at passes as it came, and the harness's standard error and
-# exit status come back. The machine is this one with a HOME of its own
-# (link_setup in test_link.sh).
-acp_steps() {
-  local there="$TEST_ROOT/there" big rc
-  cat >"$there/bin/fakeacp" <<'EOF' || return 1
-#!/bin/sh
-echo "harness-stderr $*" >&2
-pwd >"$HOME/acp.pwd"
-while IFS= read -r line; do printf 'got:%s\n' "$line"; done
-exit 3
-EOF
-  chmod 755 "$there/bin/fakeacp" || return 1
-  printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true}}}' \
-    '{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/editor/dir","mcpServers":[]}}' \
-    '{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"s","prompt":[{"type":"text","text":"/editor/dir"}]}}' >"$TEST_ROOT/in" || return 1
-  big=$(head -c 1500000 /dev/zero | tr '\0' x)
-  printf '{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/editor/dir","pad":"%s"}}\n' "$big" >>"$TEST_ROOT/in" || return 1
-  rc=0
-  "$BACKMUX_TEST_BIN" acp --host there --cwd /there/proj -- fakeacp --experimental-acp <"$TEST_ROOT/in" >"$TEST_ROOT/out" 2>"$TEST_ROOT/err" || rc=$?
-  [ "$rc" -eq 3 ] || { echo "the harness's exit status did not come back: $rc" >&2; cat "$TEST_ROOT/err" >&2; return 1; }
-  grep -q 'harness-stderr --experimental-acp' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
-  [ "$(cat "$there/acp.pwd")" = "$there" ] || { echo "the harness did not start in the home folder there" >&2; return 1; }
-  sed -n 1p "$TEST_ROOT/out" | grep -qF '"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}' ||
-    { echo "initialize still offers the editor's files" >&2; head -c 300 "$TEST_ROOT/out" >&2; return 1; }
-  sed -n 2p "$TEST_ROOT/out" | grep -qF '"params":{"cwd":"/there/proj","mcpServers":[]}' || { echo "--cwd did not name the folder there" >&2; return 1; }
-  sed -n 3p "$TEST_ROOT/out" | grep -qF '"text":"/editor/dir"' || { echo "another message changed" >&2; return 1; }
-  [ "$(sed -n 4p "$TEST_ROOT/out")" = "got:$(sed -n 4p "$TEST_ROOT/in")" ] || { echo "a long message did not pass as it came" >&2; return 1; }
-  # without --cwd, the editor's folder; a machine with no entry here
-  head -2 "$TEST_ROOT/in" | "$BACKMUX_TEST_BIN" acp --host there -- fakeacp >"$TEST_ROOT/out" 2>/dev/null || true
-  grep -qF '"cwd":"/editor/dir"' "$TEST_ROOT/out" || { echo "without --cwd, the editor's folder changed" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" acp --host nosuch -- fakeacp </dev/null 2>"$TEST_ROOT/err"; then echo "acp ran on no machine" >&2; return 1; fi
-  grep -q 'no remote machine is named nosuch' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" acp --host there --cwd rel -- fakeacp </dev/null 2>"$TEST_ROOT/err"; then echo "a relative --cwd was taken" >&2; return 1; fi
-  grep -q 'absolute path' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
-}
-
-test_acp() {
-  link_setup || return 1
-  acp_steps
-}
-
 # Count voluntary switches in the MCP server during one request. Including
 # process startup, the child command and sanitizer teardown obscures idle wakes.
 test_mcp_call_waits_on_events() {
@@ -315,8 +270,7 @@ register_mcp_tests() {
   run_test "MCP launch receipts identify the published execution through removal and recall" test_mcp_launch
   run_test "MCP terminal steps preserve input, screen counters, cancellation and final frames" test_mcp_terminal
   run_test "MCP exit waits keep the selected execution through rename, recall and automatic removal" test_mcp_execution
-  run_test "MCP actions enforce session access and operate processes, terminals and ACP brokers" test_mcp_actions 2
-  run_test "backmux acp: the harness runs on the remote machine; initialize offers none of the editor's files or terminals, --cwd names the folder there, the rest passes as it came, and the exit status comes back" test_acp
+  run_test "MCP actions enforce session access and operate processes and terminals" test_mcp_actions 2
   run_test "backmux mcp directs messages to the CLI and runs other tools with input, output and timeouts" test_mcp_tools
   run_test "backmux mcp: help walks past backmux mcp to detect a harness ancestor and still stops at a broker" test_mcp_help_reader
   run_test "backmux mcp: a tool call waits on its command's output and exit, not a timer" test_mcp_call_waits_on_events

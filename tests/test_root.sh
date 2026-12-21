@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Root's own use of Backmux (the root CI lane): a launch into the system store
 # gets HOME from the account, the chat name can be set before root has a
-# personal store, and root's interface attaches to root's ACP broker.
+# personal store, and a native PTY process runs in the system store.
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -34,11 +34,10 @@ want="$(getent passwd 0 | cut -d: -f6)"
 [ "$("$BM" config get chat-name)" = "roottest" ] || fail "chat-name was not saved"
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
 
-# 3. Root's interface finds root's broker in the system store and controls it.
-"$BM" acp --serve --name rootagent -- python3 "$ROOT/tests/fake_acp_agent.py" >/dev/null || fail "acp --serve failed"
-"$BM" detach --name ui --size 90 24 -e "HOME=$HOME" -- "$BM" interface >/dev/null || fail "detach interface failed"
-"$BM" wait ui --match 'no agent' --timeout 8000 >/dev/null || fail "interface did not start: $("$BM" screenshot ui)"
-"$BM" send ui '/agent rootagent' --enter >/dev/null
-"$BM" wait ui --match 'idle · controller' --timeout 8000 >/dev/null || fail "interface did not attach: $("$BM" screenshot ui)"
+# 3. Root's native PTY process runs in the system store and supports wait/send/screenshot.
+"$BM" detach --name rootagent -- /bin/sh -c 'echo ROOT-READY; read -r line; echo "GOT:$line"; exec sleep 30' >/dev/null || fail "detach rootagent failed"
+"$BM" wait rootagent --match 'ROOT-READY' --timeout 8000 >/dev/null || fail "rootagent did not start: $("$BM" screenshot rootagent)"
+"$BM" send rootagent 'ok' --enter >/dev/null
+"$BM" wait rootagent --match 'GOT:ok' --timeout 8000 >/dev/null || fail "rootagent did not receive input: $("$BM" screenshot rootagent)"
 
-echo "test_root: PASS (clean launch HOME, chat-name without a store, interface attaches to a root broker)"
+echo "test_root: PASS (clean launch HOME, chat-name without a store, native PTY in system store)"

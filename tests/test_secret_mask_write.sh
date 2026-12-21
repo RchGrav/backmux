@@ -39,7 +39,7 @@ fail() {
 
 log_path_of() {
   local rec
-  rec="$(grep -rl "$1" "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+  rec="$(find "$RECORDS" -maxdepth 2 -type f -name '*.json' ! -path '*/public/*' -exec grep -l "$1" {} + 2>/dev/null | head -n 1)"
   [ -f "$rec" ] || fail "missing record for $1"
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$rec"
 }

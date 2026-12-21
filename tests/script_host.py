@@ -86,7 +86,6 @@ def discovery(client):
     assert not client.action("script.run", source='script.catalog(query="wait_ms")',
                              allow=["script.catalog"])["data"]["value"]["actions"]
     client.invalid(action="script.catalog", arguments={"method":"screenshot", "query":"screenshot"})
-    assert "sessions.inspect" in dict(json.loads(cli("api", "help", '{"query":"agent.status"}')))
     assert "process.launch" in client.tool("backmux_catalog", query="process.launch")
     assert "process.observe" in client.tool("backmux_catalog", query="process.observe machine")
     selected = ["script.catalog", "history.search"]

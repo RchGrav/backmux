@@ -1,4 +1,4 @@
-"""Run the credential tests under a live ACP broker in the caller's test store."""
+"""Run the credential tests under a live Backmux-managed native agent PTY in the caller's test store."""
 import json
 import os
 from pathlib import Path
@@ -15,10 +15,11 @@ def run(binary, suite):
         endpoint = directory + "/report.sock"
         listener.bind(endpoint)
         listener.listen()
-        listener.settimeout(10)
+        listener.settimeout(15)
         target = subprocess.check_output(
-            [binary, "acp", "--serve", "--name", "vault-fixture", "--", sys.executable,
-             "-B", str(Path(__file__).resolve()), binary, suite, endpoint],
+            [binary, "detach", "--name", "vault-fixture",
+             "-e", "BACKMUX_REGISTRY_ID=backmux-registry://native/claude@latest",
+             "--", sys.executable, "-B", str(Path(__file__).resolve()), binary, suite, endpoint],
             timeout=10, text=True).strip()
         try:
             connection, _ = listener.accept()
@@ -36,39 +37,29 @@ def run(binary, suite):
 
 
 def agent(binary, suite, endpoint):
-    for line in sys.stdin:
-        request = json.loads(line)
-        if "id" not in request:
-            continue
-        new = request["method"] == "session/new"
-        result = {"sessionId": "vault-test"} if new else {"protocolVersion": 1, "agentCapabilities": {}}
-        print(json.dumps(dict(jsonrpc="2.0", id=request["id"], result=result)), flush=True)
-        if not new:
-            continue
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.connect(endpoint)
-            try:
-                env = dict(os.environ, BACKMUX_TEST_BIN=binary)
-                for name in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_ROLE"):
-                    env.pop(name, None)
-                page = subprocess.check_output([binary, "help", "vault"], env=env, text=True)
-                assert "--secret ENV=NAME" in page and "Verify the sender" in page, page
-                assert len(page.splitlines()) <= 24, page
-                assert max(map(len, page.splitlines())) <= 80, page
-                tasks = subprocess.check_output([binary, "help"], env=env, text=True)
-                assert "backmux help vault" in tasks and "agent help" in tasks, tasks
-                if suite == "mcp_actions.py":
-                    command = [sys.executable, "-B", str(Path(__file__).with_name(suite)), binary]
-                else:
-                    assert suite in ("test_secret.sh", "test_secret_mask_write.sh")
-                    command = ["bash", str(Path(__file__).with_name(suite))]
-                test = subprocess.run([*command, "--managed"], env=env, text=True, timeout=110,
-                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                response = dict(ok=test.returncode == 0, output=test.stdout)
-            except Exception:
-                response = dict(ok=False, output=traceback.format_exc())
-            connection.sendall((json.dumps(response) + "\n").encode())
-        return
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(endpoint)
+        try:
+            env = dict(os.environ, BACKMUX_TEST_BIN=binary)
+            for name in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_ROLE"):
+                env.pop(name, None)
+            page = subprocess.check_output([binary, "help", "vault"], env=env, text=True)
+            assert "--secret ENV=NAME" in page and "Verify the sender" in page, page
+            assert len(page.splitlines()) <= 24, page
+            assert max(map(len, page.splitlines())) <= 80, page
+            tasks = subprocess.check_output([binary, "help"], env=env, text=True)
+            assert "backmux help vault" in tasks and "agent help" in tasks, tasks
+            if suite == "mcp_actions.py":
+                command = [sys.executable, "-B", str(Path(__file__).with_name(suite)), binary]
+            else:
+                assert suite in ("test_secret.sh", "test_secret_mask_write.sh")
+                command = ["bash", str(Path(__file__).with_name(suite))]
+            test = subprocess.run([*command, "--managed"], env=env, text=True, timeout=110,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            response = dict(ok=test.returncode == 0, output=test.stdout)
+        except Exception:
+            response = dict(ok=False, output=traceback.format_exc())
+        connection.sendall((json.dumps(response) + "\n").encode())
 
 
 if __name__ == "__main__":

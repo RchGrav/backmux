@@ -70,25 +70,6 @@ def conversation(client):
     assert page["data"]["messages"][0]["text"] == "Saved text", page
 
 
-def adapter(client):
-    program = Path.home() / ".cache/backmux/agents/codex-acp/acp-run"
-    program.parent.mkdir(parents=True)
-    fixture = Path(__file__).resolve().with_name("fake_acp_v2.py")
-    command = shlex.join([sys.executable, str(fixture), "--history"])
-    program.write_text("#!/bin/sh\necho started >> calls\nexec " + command + "\n")
-    program.chmod(0o700)
-    assert not local("history.search", query="Replayed", harness="codex")["matches"]
-    assert not Path("calls").exists()
-    args = dict(source="acp", harness="codex", query="replayed")
-    reply = client.action("history.search", **args)
-    assert not reply["data"]["warnings"], reply
-    assert reply["data"] == local("history.search", **args)
-    match, = reply["data"]["matches"]
-    assert match["source"] == "acp" and match["session"] == "acp:codex-acp:test-v2", match
-    assert local("history.context", session=match["session"])["messages"][0]["text"] == "Replayed output"
-    assert Path("calls").is_file()
-
-
 project = Path.home() / "project"
 project.mkdir()
 os.chdir(project)
@@ -98,7 +79,6 @@ try:
     recording(client)
     os.chdir(project)
     conversation(client)
-    adapter(client)
     script_host.waiting(client)
 finally:
     client.close()

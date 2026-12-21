@@ -576,7 +576,7 @@ test_registry_watermark() {
   printf '{"agents":[{"id":"test-logo","icon":"file://%s"}]}\n' "$icon" >"$registry"
   printf '%s\n' '#!/bin/sh' 'stty raw -echo' 'printf "\033[2J\033[HREADY\n"' 'exec cat' >"$TEST_ROOT/test-logo"
   chmod +x "$TEST_ROOT/test-logo"
-  "$b" -dt --name term --size 80 26 -e "BACKMUX_ACP_REGISTRY_FILE=$registry" -- \
+  "$b" -dt --name term --size 80 26 -e "BACKMUX_AGENT_REGISTRY_FILE=$registry" -- \
     "$BACKMUX_TEST_REAL_BIN" shell --name source "$TEST_ROOT/test-logo" || return 1
   "$b" wait term --match READY --timeout 5000 || return 1
   "$b" wait term --match '⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿' --timeout 5000 || { "$b" screenshot term --text >&2; return 1; }

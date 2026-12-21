@@ -1,10 +1,30 @@
 """Check the branch in the rendered prompt, real Git checkout and deployed skills."""
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
-from todo import api, cli, project_setup, ticket
+from todo_service import project_setup
+
+root = Path(__file__).resolve().parents[1]
+binary = Path(os.environ.get("BACKMUX_TEST_BIN", root / "backmux-test")).resolve()
+
+
+def cli(*args, ok=True):
+    r = subprocess.run([binary, *args], text=True, capture_output=True, timeout=40)
+    assert (r.returncode == 0) == ok, (args, r.returncode, r.stdout[:600], r.stderr[:600])
+    return r.stdout
+
+
+def api(name, **args):
+    result = json.loads(cli("api", name, json.dumps(args)))
+    assert result["status"] == "ok", result
+    return result["data"]
+
+
+def ticket(title):
+    return api("todo.create", title=title, note="Preserve the complete request")["issue"]["id"]
 
 
 def git(*args):
