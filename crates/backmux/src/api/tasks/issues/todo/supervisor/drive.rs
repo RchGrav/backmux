@@ -7,10 +7,12 @@ use std::sync::{mpsc, Arc, Mutex};
 
 fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
     let flow = workflow::load(&c.project.root, &c.cwd, c.args)?;
-    if flow.hooks.configured() && !cfg.allows("run") {
+    if (flow.hooks.configured() || flow.uses_native_only()) && !cfg.allows("run") {
         return Err(invalid("This host does not allow workflow jobs."));
     }
-    flow.bindings(c.args)?;
+    if flow.pool.is_empty() {
+        flow.bindings(c.args)?;
+    }
     Ok(flow)
 }
 
@@ -56,6 +58,7 @@ struct Worker {
     state: String,
     attempt: i64,
     host: Option<String>,
+    agent: String,
     send: mpsc::Sender<Control>,
     wake: crate::events::WakeSender,
 }
@@ -132,7 +135,10 @@ fn work(
             }
         }
         activity.publish(
-            (live.remote.is_none() && !live.jobs.active()).then_some(live.progress),
+            (live.remote.is_none()
+                && !live.jobs.active()
+                && live.claim.plan["runner"] != "native")
+                .then_some(live.progress),
             supervisor,
         );
         wake.wait_until(live.deadline()).map_err(error)?;
@@ -304,6 +310,11 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                         };
                     let (send, rx) = mpsc::channel();
                     let run = claim.run;
+                    let agent = claim.plan["agent_name"]
+                        .as_str()
+                        .or_else(|| claim.plan["harness"].as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let activity = Activity::default();
                     active.push(Worker {
                         activity: activity.clone(),
@@ -312,6 +323,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                         state,
                         attempt: claim.attempt,
                         host,
+                        agent,
                         send,
                         wake: worker_wake.sender(),
                     });

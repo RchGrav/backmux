@@ -204,7 +204,94 @@ impl Schedule {
             }
             return Ok(None);
         }
-        let mut args = flow.bindings(c.args)?;
+        if state == "agent review"
+            && review_lane::escalate_if_flagged(&j, id, &flow.review, c.actor)?
+        {
+            self.waiting.remove(&id);
+            return Ok(None);
+        }
+        let is_review = state == "agent review";
+        let mut args = if !flow.pool.is_empty() {
+            let mut active_counts: BTreeMap<String, usize> = BTreeMap::new();
+            for w in active {
+                if !w.agent.is_empty() {
+                    *active_counts.entry(w.agent.clone()).or_default() += 1;
+                }
+            }
+            let rev = j.summary(id)?["revision"].as_i64().unwrap_or(0);
+            let exclude = if is_review {
+                review_lane::last_implementer(&j, id, rev)?
+            } else {
+                None
+            };
+            let remaining_subtasks: i64 = j
+                .db
+                .query_row(
+                    "SELECT count(*) FROM issues i JOIN todo_tickets t ON i.id=t.issue
+                     WHERE lower(i.state) NOT IN ('done','closed','duplicate','cancelled','canceled')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            let wanted_role = if is_review {
+                pool::HarnessRole::Reviewer
+            } else {
+                pool::HarnessRole::Worker
+            };
+            let Some(entry) = pool::select_entry(
+                &flow.pool,
+                &j,
+                wanted_role,
+                &active_counts,
+                exclude.as_deref(),
+                remaining_subtasks,
+                flow.review.require_distinct_reviewer,
+            ) else {
+                if let Some(r) = retry {
+                    r.defer(&flow.limits);
+                    if let Err(e) = r.record(&j, "no available harness capacity") {
+                        drop(j);
+                        log_issue(c, id, r.run, r.host.as_deref(), "record retry", &e);
+                    }
+                }
+                return Ok(None);
+            };
+            let mut a = c.args.clone();
+            a["agent_name"] = json!(entry.name);
+            a["runner"] = json!(match entry.effective_runner(flow.runner) {
+                pool::RunnerKind::Native => "native",
+                pool::RunnerKind::Acp => "acp",
+            });
+            if let Some(h) = &entry.harness {
+                a["harness"] = json!(h);
+            } else {
+                a.as_object_mut().map(|m| m.remove("harness"));
+            }
+            if let Some(cmd) = &entry.command {
+                a["command"] = json!(cmd);
+            } else {
+                a.as_object_mut().map(|m| m.remove("command"));
+            }
+            if !entry.env.is_empty() {
+                a["env"] = json!(entry.env);
+            }
+            if is_review {
+                a["role"] = json!("review");
+                if let Some(ex) = exclude {
+                    a["review_target"] = json!(ex);
+                }
+            }
+            a
+        } else {
+            let mut a = flow.bindings(c.args)?;
+            if flow.runner == pool::RunnerKind::Native {
+                a["runner"] = json!("native");
+            }
+            if is_review {
+                a["role"] = json!("review");
+            }
+            a
+        };
         args["host"] = json!(host);
         let wake = Notification::new().map_err(error)?;
         let claim = j.transaction(|| {

@@ -3,6 +3,7 @@
 mod cleanup;
 pub(super) use cleanup::lifecycle;
 mod drive;
+mod native_runner;
 mod remote;
 pub(super) use remote::forward;
 mod hooks;
@@ -137,6 +138,9 @@ impl Live {
         self.setup(c, wake, created)
     }
     fn agent(&mut self, c: &Context, wake: &Notification) -> Result<()> {
+        if self.claim.plan["runner"] == "native" {
+            return native_runner::launch(self, c, wake);
+        }
         self.check(c)?;
         if let Some(remote) = &mut self.remote {
             remote.serve(c, self.claim.run, self.host.config.clone())?;
@@ -232,6 +236,9 @@ impl Live {
                 let result = &r.body["data"]["result"];
                 if self.jobs.active() {
                     return self.job_result(c, wake, result);
+                }
+                if self.claim.plan["runner"] == "native" {
+                    return native_runner::handle_exit(self, c, result);
                 }
                 if matches!(
                     result["error"]["code"].as_str(),
@@ -355,8 +362,8 @@ pub(super) fn run(
     if args.get("harness").is_some() && args.get("command").is_some() {
         return Err(invalid("Select one ACP harness or command."));
     }
-    if !r.config.allows("acp") || !r.config.control {
-        return Err(error("ACP control is required."));
+    if !r.config.control {
+        return Err(error("Control access is required for supervision."));
     }
     let cfg = r.config;
     if !cfg.allows("stop") {
@@ -364,9 +371,20 @@ pub(super) fn run(
             "This host requires local process control for supervision.",
         ));
     }
+    let cwd = workflow::cwd(r, project);
+    let native_only = workflow::load(&project.root, &cwd, args)
+        .map(|f| f.uses_native_only())
+        .unwrap_or(false);
+    if native_only {
+        if !cfg.allows("run") {
+            return Err(error("Native CLI runner requires process launch permission."));
+        }
+    } else if !r.config.allows("acp") {
+        return Err(error("ACP control is required."));
+    }
     let c = Context {
         path,
-        cwd: workflow::cwd(r, project),
+        cwd,
         project,
         actor,
         owner: format!("{:032x}", rand::random::<u128>()),

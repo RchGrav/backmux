@@ -75,15 +75,40 @@ impl Journal {
         let rev = issue["revision"].as_i64().unwrap();
         let last = self.last(id, rev)?;
         let workspace = workspace::location(ctx.path, ctx.project, id, flow);
-        let role = String::from("implementation");
+        let role = x["role"].as_str().unwrap_or("implementation").to_string();
 
         let mut plan = json!({"cwd":workspace});
         if let Some(host) = x["host"].as_str() {
             plan["host"] = json!(host);
         }
-        let agent = if let Some(s) = x["harness"].as_str() {
+        if let Some(runner) = x["runner"].as_str() {
+            plan["runner"] = json!(runner);
+        }
+        if let Some(agent_name) = x["agent_name"].as_str() {
+            plan["agent_name"] = json!(agent_name);
+        }
+        if let Some(env) = x.get("env").filter(|v| v.is_object()) {
+            plan["env"] = env.clone();
+        }
+        if let Some(target) = x["review_target"].as_str() {
+            plan["review_target"] = json!(target);
+        }
+        let agent = if let Some(name) = x["agent_name"].as_str() {
+            if let Some(s) = x["harness"].as_str() {
+                plan["harness"] = json!(s);
+                if matches!(s, "codex" | "codex-acp") && plan["runner"] != "native" {
+                    if let Some(config) = &flow.acp.codex_config {
+                        plan["command"] = json!(["@backmux-symphony-codex", json!(config).to_string()]);
+                    }
+                }
+            }
+            if let Some(cmd) = x.get("command").filter(|v| v.is_array()) {
+                plan["command"] = cmd.clone();
+            }
+            name
+        } else if let Some(s) = x["harness"].as_str() {
             plan["harness"] = json!(s);
-            if matches!(s, "codex" | "codex-acp") {
+            if matches!(s, "codex" | "codex-acp") && plan["runner"] != "native" {
                 if let Some(config) = &flow.acp.codex_config {
                     plan["command"] = json!(["@backmux-symphony-codex", json!(config).to_string()]);
                 }
