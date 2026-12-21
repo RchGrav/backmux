@@ -839,6 +839,22 @@
       "resolved": false,
       "updated_ms": 1797883488365,
       "workpad": false
+    },
+    {
+      "body": "Wave 8A implemented on feature/wave8a-bm60-crash-recovery: Rust-owned recovery model + atomic 0600 crash_map.json rotation (include/backmux/app_recovery.h, crates/backmux-app/src/{recovery,recovery_map,recovery_tests}.rs), Menu -> Recover Lost... (app_bar.h, bar_menu.rs), thin C adapter (src/console/mux_recovery.{h,c} + resident startup trigger in mux.c), and tests/test_bm60_crash_recovery.sh. Verified macOS arm64: make -j4 backmux backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 68/68, test_bm60_crash_recovery.sh (120x40 & 80x24 PNGs visually inspected), and test_wave2b_ergonomics.sh all PASS. Caught & fixed user-store record dir (<store_base>/<id>.json vs <sys>/runs/<id>.json) and resident cmd startup gate.",
+      "id": 435,
+      "issue": 60,
+      "resolved": false,
+      "updated_ms": 1797887559426,
+      "workpad": false
+    },
+    {
+      "body": "Wave 8B ready for peer review on origin/feature/wave8b-bm31-fts5-search (c104a7ff, crates/libth origin/fix/pinot-glyph-remap @ ce93b03).\n\n1) Pinot glyph-epoch fix (crates/libth ce93b03): PinotVt::{primary, alt, prev_primary_snap} kept stale L_GLYPH IDs after compact_on_keyframe, causing half-block aliasing (▄ -> ·) in real.html beat 96970. Synced glyph epochs across compaction + ?1049h/?1049l + on_resize + added tests/pinot_glyph_remap.rs (108L). real.html pinot_replay_real now hits 37/37 exact snapshots (zstd L12 decode OK); libth default tests, clippy -D warnings, and wasm32 build PASS.\n\n2) BM-31 .backmux/ SQLite FTS5 console search & console.search (c104a7ff): Added crates/backmux/src/console_search/{extract.rs (559L), mod.rs (488L), tests.rs (208L)} + api/console_search.rs (88L) indexing .pinot LOGICAL_ARENA, unique SPATIAL_ARENA lines, spool dirs, and fallback process logs into 0600 .backmux/console_search.sqlite with sibling flock lock, incremental mtime/size cache, pruning, safe FTS5 query quoting, and SecretMasker redaction. Wired console.search (bmux+monty) across CLI (backmux console search), API, MCP, Monty script.run, and help docs. Added tests/test_bm31_console_search_vault.py covering FTS5 search, CLI/API/MCP/Monty, cache hit, redaction, peer msg, and launch-provenance Vault anti-spoof (claude/gemini/agy).\n\nVerified macOS arm64: make -j4 backmux backmux-test (-Werror) PASS, make lint PASS, clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, slim cargo check --no-default-features PASS, backmux-app 64/64 PASS, targeted backmux 49/49 PASS (1 ignored), test_bm31_console_search_vault.py PASS, test_wave6a_agents_vault.py PASS, test_help PASS.",
+      "id": 437,
+      "issue": 31,
+      "resolved": false,
+      "updated_ms": 1797888588203,
+      "workpad": false
     }
   ],
   "events": [
@@ -5604,6 +5620,50 @@
       "seq": 433,
       "state": "In Progress",
       "time_ms": 1797883488365
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 60,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 434,
+      "state": "In Progress",
+      "time_ms": 1797886877218
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 60,
+      "note": "Wave 8A implemented on feature/wave8a-bm60-crash-recovery: Rust-owned recovery model + atomic 0600 crash_map.json rotation (include/backmux/app_recovery.h, crates/backmux-app/src/{recovery,recovery_map,recovery_tests}.rs), Menu -> Recover Lost... (app_bar.h, bar_menu.rs), thin C adapter (src/console/mux_recovery.{h,c} + resident startup trigger in mux.c), and tests/test_bm60_crash_recovery.sh. Verified macOS arm64: make -j4 backmux backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 68/68, test_bm60_crash_recovery.sh (120x40 & 80x24 PNGs visually inspected), and test_wave2b_ergonomics.sh all PASS. Caught & fixed user-store record dir (<store_base>/<id>.json vs <sys>/runs/<id>.json) and resident cmd startup gate.",
+      "related": null,
+      "revision": 0,
+      "seq": 435,
+      "state": "In Progress",
+      "time_ms": 1797887559426
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 31,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 436,
+      "state": "In Progress",
+      "time_ms": 1797887949962
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 31,
+      "note": "Wave 8B ready for peer review on origin/feature/wave8b-bm31-fts5-search (c104a7ff, crates/libth origin/fix/pinot-glyph-remap @ ce93b03).\n\n1) Pinot glyph-epoch fix (crates/libth ce93b03): PinotVt::{primary, alt, prev_primary_snap} kept stale L_GLYPH IDs after compact_on_keyframe, causing half-block aliasing (▄ -> ·) in real.html beat 96970. Synced glyph epochs across compaction + ?1049h/?1049l + on_resize + added tests/pinot_glyph_remap.rs (108L). real.html pinot_replay_real now hits 37/37 exact snapshots (zstd L12 decode OK); libth default tests, clippy -D warnings, and wasm32 build PASS.\n\n2) BM-31 .backmux/ SQLite FTS5 console search & console.search (c104a7ff): Added crates/backmux/src/console_search/{extract.rs (559L), mod.rs (488L), tests.rs (208L)} + api/console_search.rs (88L) indexing .pinot LOGICAL_ARENA, unique SPATIAL_ARENA lines, spool dirs, and fallback process logs into 0600 .backmux/console_search.sqlite with sibling flock lock, incremental mtime/size cache, pruning, safe FTS5 query quoting, and SecretMasker redaction. Wired console.search (bmux+monty) across CLI (backmux console search), API, MCP, Monty script.run, and help docs. Added tests/test_bm31_console_search_vault.py covering FTS5 search, CLI/API/MCP/Monty, cache hit, redaction, peer msg, and launch-provenance Vault anti-spoof (claude/gemini/agy).\n\nVerified macOS arm64: make -j4 backmux backmux-test (-Werror) PASS, make lint PASS, clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, slim cargo check --no-default-features PASS, backmux-app 64/64 PASS, targeted backmux 49/49 PASS (1 ignored), test_bm31_console_search_vault.py PASS, test_wave6a_agents_vault.py PASS, test_help PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 437,
+      "state": "In Progress",
+      "time_ms": 1797888588203
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6078,10 +6138,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Backlog",
+      "state": "In Progress",
       "ticket": true,
       "title": "Phase 6: .backmux/ console search, fixed-size panes & launch-provenance Vault",
-      "updated_ms": 1797782494747
+      "updated_ms": 1797888588203
     },
     {
       "assignee": null,
@@ -6644,10 +6704,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Backlog",
+      "state": "In Progress",
       "ticket": true,
       "title": "Surface post-crash Lost sessions on startup with batch recall, map layout placement, and sudo re-elevation",
-      "updated_ms": 1797840072724
+      "updated_ms": 1797887559426
     },
     {
       "assignee": null,
