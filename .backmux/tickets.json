@@ -535,6 +535,22 @@
       "resolved": false,
       "updated_ms": 1797823316846,
       "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (32,162,888 -> 30,857,160 B / -1.25 MiB net after BM-28) and WSL2 Linux (cppcheck 308/308, all 3 lints, cargo tree aws-lc-sys & ureq absent, clippy -D warnings, backmux unit tests 26/26, full 11/11 test_project_history.sh) and merged to dev.",
+      "id": 344,
+      "issue": 28,
+      "resolved": false,
+      "updated_ms": 1797824117880,
+      "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (e3ca2283) and WSL2 Linux (test_web_panel.sh 80x24/120x40 zero secret leaks, test_todo_window.sh, todo_web_acme.py, full todo_ui_e2e.py incl. export/import, help checks, 11/11 test_project_history.sh) and merged to dev.",
+      "id": 346,
+      "issue": 26,
+      "resolved": false,
+      "updated_ms": 1797824117922,
+      "workpad": false
     }
   ],
   "events": [
@@ -4310,6 +4326,61 @@
       "seq": 343,
       "state": "Human Review",
       "time_ms": 1797823316868
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 28,
+      "note": "Verified on Mac Studio (32,162,888 -> 30,857,160 B / -1.25 MiB net after BM-28) and WSL2 Linux (cppcheck 308/308, all 3 lints, cargo tree aws-lc-sys & ureq absent, clippy -D warnings, backmux unit tests 26/26, full 11/11 test_project_history.sh) and merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 344,
+      "state": "Human Review",
+      "time_ms": 1797824117880
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 28,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 345,
+      "state": "Done",
+      "time_ms": 1797824117891
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 26,
+      "note": "Verified on Mac Studio (e3ca2283) and WSL2 Linux (test_web_panel.sh 80x24/120x40 zero secret leaks, test_todo_window.sh, todo_web_acme.py, full todo_ui_e2e.py incl. export/import, help checks, 11/11 test_project_history.sh) and merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 346,
+      "state": "Human Review",
+      "time_ms": 1797824117922
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 26,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 347,
+      "state": "Done",
+      "time_ms": 1797824117950
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 27,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 348,
+      "state": "Todo",
+      "time_ms": 1797824117967
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4701,10 +4772,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Phase 1: Add TUI Web & ACME management menu for Backmux web interface",
-      "updated_ms": 1797823316868
+      "updated_ms": 1797824117950
     },
     {
       "assignee": null,
@@ -4718,10 +4789,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Backlog",
+      "state": "Todo",
       "ticket": true,
       "title": "Phase 2: Decouple Todo from ACP with native CLI runner, harness pool & peer review",
-      "updated_ms": 1797782456785
+      "updated_ms": 1797824117967
     },
     {
       "assignee": null,
@@ -4733,10 +4804,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Phase 3: Slim Backmux binary (ring-only TLS, drop ureq/aws-lc-rs, dedup crates)",
-      "updated_ms": 1797823316821
+      "updated_ms": 1797824117891
     },
     {
       "assignee": null,
