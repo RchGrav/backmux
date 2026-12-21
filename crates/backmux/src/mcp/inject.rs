@@ -251,6 +251,30 @@ pub fn prepare_remote(
     (extra_args, env)
 }
 
+/// Prepare auto-MCP config file, env vars (without overwriting caller-supplied
+/// keys), and harness-specific CLI flags for a `todo` native CLI PTY launch.
+pub fn prepare_native_launch(
+    env_map: &mut serde_json::Map<String, Value>,
+    harness: &str,
+    store_dir: &Path,
+    backmux_bin: &str,
+    agent_name: &str,
+    base_argv: &[String],
+) -> Option<McpInjection> {
+    let opts = McpInjectOpts {
+        harness: harness.to_string(),
+        store_dir: store_dir.to_path_buf(),
+        backmux_bin: backmux_bin.to_string(),
+        agent_name: Some(agent_name.to_string()),
+        ..Default::default()
+    };
+    let inj = prepare(&opts, base_argv).ok()?;
+    for (k, v) in &inj.env {
+        env_map.entry(k.clone()).or_insert_with(|| Value::String(v.clone()));
+    }
+    Some(inj)
+}
+
 /// Inject auto-MCP config env vars into a `serde_json::Map` without overwriting
 /// caller-supplied keys. Used by `todo`'s native CLI PTY runner.
 pub fn prepare_native_env(
@@ -260,18 +284,7 @@ pub fn prepare_native_env(
     backmux_bin: &str,
     agent_name: &str,
 ) {
-    let opts = McpInjectOpts {
-        harness: harness.to_string(),
-        store_dir: store_dir.to_path_buf(),
-        backmux_bin: backmux_bin.to_string(),
-        agent_name: Some(agent_name.to_string()),
-        ..Default::default()
-    };
-    if let Ok(inj) = prepare(&opts, &[]) {
-        for (k, v) in inj.env {
-            env_map.entry(k).or_insert_with(|| Value::String(v));
-        }
-    }
+    let _ = prepare_native_launch(env_map, harness, store_dir, backmux_bin, agent_name, &[]);
 }
 
 #[cfg(test)]

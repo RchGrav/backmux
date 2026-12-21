@@ -116,6 +116,40 @@ impl Reader {
     }
 }
 
+fn sanitize_help_token(raw: &str, max_len: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_len)
+        .collect()
+}
+
+pub(super) fn todo_task_card(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let raw_id = get("BACKMUX_TODO_ID")?;
+    let id = sanitize_help_token(&raw_id, 24);
+    if id.is_empty() {
+        return None;
+    }
+    let role = get("BACKMUX_TODO_ROLE")
+        .map(|s| sanitize_help_token(&s, 24))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "implementation".into());
+    let card = if role == "review" {
+        let target = get("BACKMUX_TODO_REVIEW_TARGET")
+            .map(|s| sanitize_help_token(&s, 24))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "previous".into());
+        format!(
+            "Active Todo Review: BM-{id} (target: {target})\n  Inspect:  backmux todo show {id}\n  Findings: backmux todo comment {id} \"<review notes>\"\n  Verdict:  backmux todo state {id} Merging   (or Rework)\n"
+        )
+    } else {
+        format!(
+            "Active Todo Ticket: BM-{id} (role: {role})\n  Inspect:  backmux todo show {id}\n  Workpad:  backmux todo comment {id} \"<progress>\"\n  Hand off: backmux todo state {id} \"Human Review\"\n"
+        )
+    };
+    Some(card)
+}
+
 #[cfg(not(test))]
 mod platform {
     use super::{search::Index, Reader};
@@ -262,6 +296,21 @@ mod platform {
             }
             text.push_str(&render(lines, &reader, cols));
         }
+        if !reader.full
+            && (reader.agent || view.as_ref().is_some_and(|v| v._operator_role))
+            && matches!(topic, "" | "agents" | "operator" | "todo")
+        {
+            if let Some(card) = super::todo_task_card(|k| std::env::var(k).ok()) {
+                if topic == "todo" {
+                    text = format!("{card}\n{text}");
+                } else {
+                    if !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text.push_str(&card);
+                }
+            }
+        }
         let page = view.as_ref().map_or(1, |v| v.page.max(1));
         match super::pages::screen(&text, topic, reader.full, page) {
             Ok(text) => {
@@ -326,5 +375,31 @@ mod tests {
             .all(|l| l.width() <= 24 && l.starts_with("    ")));
         assert!(wrapped.split_whitespace().eq(text.split_whitespace()));
         assert_eq!(r.render([cmd], 24), cmd);
+    }
+
+    #[test]
+    fn todo_task_card_formats_implementation_and_review() {
+        assert_eq!(todo_task_card(|_| None), None);
+        assert_eq!(todo_task_card(|_| Some("  \n ".into())), None);
+        let impl_card = todo_task_card(|k| match k {
+            "BACKMUX_TODO_ID" => Some("42".into()),
+            "BACKMUX_TODO_ROLE" => Some("implementation".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert!(impl_card.contains("Active Todo Ticket: BM-42 (role: implementation)"));
+        assert!(impl_card.contains("backmux todo show 42"));
+        assert!(impl_card.lines().all(|l| l.width() <= 80));
+
+        let rev_card = todo_task_card(|k| match k {
+            "BACKMUX_TODO_ID" => Some("42".into()),
+            "BACKMUX_TODO_ROLE" => Some("review".into()),
+            "BACKMUX_TODO_REVIEW_TARGET" => Some("claude".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert!(rev_card.contains("Active Todo Review: BM-42 (target: claude)"));
+        assert!(rev_card.contains("Merging"));
+        assert!(rev_card.lines().all(|l| l.width() <= 80));
     }
 }

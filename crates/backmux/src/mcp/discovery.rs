@@ -99,10 +99,29 @@ pub fn exposed_tools(
     Ok(out)
 }
 
+/// Returns the compact discovery instructions for MCP `initialize`,
+/// appending a task-scoped banner when `BACKMUX_TODO_ID` or `BACKMUX_PARENT` is set.
+pub fn initialize_instructions() -> String {
+    let mut text = format!(
+        "{}\n\nUse backmux_catalog without arguments for the server index. Select a server with backmux_describe for its instructions and tools. Search actions with query. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.",
+        crate::util::system_prompt::mcp_prefix(&crate::util::system_prompt::BACKMUX_SYSTEM_PREFIX)
+    );
+    if let Some(banner) = crate::mcp::task_context::mcp_banner_from_env() {
+        text.push_str("\n\n");
+        text.push_str(&banner);
+    }
+    text
+}
+
 /// Renders the compact `backmux_catalog` text.
 pub fn render_catalog(session_id: &str, pool: &UpstreamPool, tag_filter: Option<&str>) -> String {
     let mut out = String::new();
-    out.push_str(&format!("Session ID: {session_id}\n\n"));
+    out.push_str(&format!("Session ID: {session_id}\n"));
+    if let Some(banner) = crate::mcp::task_context::mcp_banner_from_env() {
+        out.push_str(&banner);
+        out.push('\n');
+    }
+    out.push('\n');
     out.push_str(BACKMUX_TASKS_CATALOG);
     out.push_str("\n\nRegistered MCP Servers\n");
 

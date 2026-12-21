@@ -201,7 +201,8 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     vars[k++] = (struct backmux_help_var){"last_at", at};
     vars[k++] = (struct backmux_help_var){"inbox", inbox_d};
     vars[k++] = (struct backmux_help_var){"inbox_raw", inbox};
-    vars[k++] = (struct backmux_help_var){"next", from_person ? "assist" : ""}; /* only a real next step: a person asked */
+    const char *todo_id = getenv("BACKMUX_TODO_ID");
+    vars[k++] = (struct backmux_help_var){"next", from_person ? "assist" : ((todo_id && *todo_id) ? "todo" : "")}; /* only a real next step */
     /* A person inside backmux: the chat name agents reach them by. */
     bool is_person = !view->agent && !view->operator_role;
     if (is_person && view->inside && have_store && backmux_operator_name_peek(&s, true, chat, sizeof(chat)) != 0) chat[0] = '\0';

@@ -199,6 +199,7 @@ impl Runner<'_> {
                     "control":cfg.control,
                     "operator":cfg.caller.operator,
                     "console":super::ConsoleProbe::inspect().report(),
+                    "task":crate::mcp::task_context::json_from_env(),
                 })));
             }
             "shell.open" | "viewer.open" => return self.open_client(name, x),
