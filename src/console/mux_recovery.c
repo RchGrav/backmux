@@ -36,7 +36,7 @@ void mux_recovery_persist_map(struct mux *m) {
         struct bm_crash_slot *dst = &slots[count++];
         memset(dst, 0, sizeof(*dst));
         snprintf(dst->id, sizeof(dst->id), "%s", p->id);
-        snprintf(dst->name, sizeof(dst->name), "%s", p->name);
+        snprintf(dst->name, sizeof(dst->name), "%.*s", (int)(sizeof(dst->name) - 1), p->name);
         dst->zone = (uint8_t)(r / 36);
         dst->window = (uint8_t)((r % 36) / 4);
         dst->subquad = (uint8_t)(r % 4);
@@ -69,7 +69,7 @@ void mux_recovery_open_menu(struct mux *m) {
     m->dirty = true;
 }
 
-static bool id_in_list(const char *id, const char ids[][ID_STR_LEN], uint16_t n) {
+static bool id_in_list(const char *id, char ids[][ID_STR_LEN], uint16_t n) {
     for (uint16_t i = 0; i < n; i++) {
         if (!strcmp(id, ids[i])) {
             return true;
@@ -104,7 +104,7 @@ static void execute_recovery(struct mux *m, bool all_user, const char *sudo_id) 
             continue;
         }
         if (n_rec < MUX_MAX_PANES) {
-            snprintf(recovered_ids[n_rec++], ID_STR_LEN, "%s", it.id);
+            snprintf(recovered_ids[n_rec++], ID_STR_LEN, "%.*s", ID_STR_LEN - 1, it.id);
         }
         if ((it.flags & BM_REC_TERMINAL) != 0) {
             int target_slot = -1;
@@ -194,10 +194,10 @@ void mux_recovery_draw(struct mux *m) {
         bool is_sudo = (it.flags & BM_REC_SUDO) != 0;
         bool is_sel = (it.flags & BM_REC_SELECTED) != 0;
         const struct comp_style *st = idx == sel ? &ST_SEL : &ST_BOX;
-        char line[384];
+        char line[512];
         const char *mark = is_sudo ? "[!]" : (is_sel ? "[x]" : "[ ]");
         const char *badge = is_sudo ? "[sudo] " : "";
-        snprintf(line, sizeof(line), "%s %-4s %-15.15s %s%s %s",
+        snprintf(line, sizeof(line), "%s %-4s %-15.15s %s%.200s %.120s",
                  mark, it.slot_label, it.name, badge,
                  it.cwd[0] ? it.cwd : "-",
                  it.workload[0] ? it.workload : "");
