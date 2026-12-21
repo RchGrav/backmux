@@ -847,6 +847,30 @@
       "resolved": false,
       "updated_ms": 1797887559426,
       "workpad": false
+    },
+    {
+      "body": "Wave 8B ready for peer review on origin/feature/wave8b-bm31-fts5-search (c104a7ff, crates/libth origin/fix/pinot-glyph-remap @ ce93b03).\n\n1) Pinot glyph-epoch fix (crates/libth ce93b03): PinotVt::{primary, alt, prev_primary_snap} kept stale L_GLYPH IDs after compact_on_keyframe, causing half-block aliasing (▄ -> ·) in real.html beat 96970. Synced glyph epochs across compaction + ?1049h/?1049l + on_resize + added tests/pinot_glyph_remap.rs (108L). real.html pinot_replay_real now hits 37/37 exact snapshots (zstd L12 decode OK); libth default tests, clippy -D warnings, and wasm32 build PASS.\n\n2) BM-31 .backmux/ SQLite FTS5 console search & console.search (c104a7ff): Added crates/backmux/src/console_search/{extract.rs (559L), mod.rs (488L), tests.rs (208L)} + api/console_search.rs (88L) indexing .pinot LOGICAL_ARENA, unique SPATIAL_ARENA lines, spool dirs, and fallback process logs into 0600 .backmux/console_search.sqlite with sibling flock lock, incremental mtime/size cache, pruning, safe FTS5 query quoting, and SecretMasker redaction. Wired console.search (bmux+monty) across CLI (backmux console search), API, MCP, Monty script.run, and help docs. Added tests/test_bm31_console_search_vault.py covering FTS5 search, CLI/API/MCP/Monty, cache hit, redaction, peer msg, and launch-provenance Vault anti-spoof (claude/gemini/agy).\n\nVerified macOS arm64: make -j4 backmux backmux-test (-Werror) PASS, make lint PASS, clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, slim cargo check --no-default-features PASS, backmux-app 64/64 PASS, targeted backmux 49/49 PASS (1 ignored), test_bm31_console_search_vault.py PASS, test_wave6a_agents_vault.py PASS, test_help PASS.",
+      "id": 437,
+      "issue": 31,
+      "resolved": false,
+      "updated_ms": 1797888588203,
+      "workpad": false
+    },
+    {
+      "body": "Wave 8C BM-65 ready for peer review on origin/feature/wave8c-cross-machine-todo-sync (93ebd27b). Added backward-compatible origin_store_id + origin_seq columns, partial unique index, backfill + AFTER INSERT trigger on issue_events, todo_sync_meta/todo_sync_cursors/todo_sync_issue_map tables (handles offline concurrent create ID collisions cleanly), cursor-based todo.sync API (pull/apply/status/sync over ssh ... backmux api todo.sync - with 8 MiB stdin streaming), todo.export/import optional provenance fields, and backmux todo sync [<peer>] [--pull|--push] CLI + todo.txt help. Verified macOS arm64: replicate_tests 2/2, backmux-app 68/68, targeted backmux 38/38, clippy -D warnings, make lint, make -j4 backmux backmux-test (-Werror), and test_bm65_66_cross_machine_todo.py PASS.",
+      "id": 439,
+      "issue": 65,
+      "resolved": false,
+      "updated_ms": 1797889495050,
+      "workpad": false
+    },
+    {
+      "body": "Wave 8C BM-66 ready for peer review on origin/feature/wave8c-cross-machine-todo-sync (97905db0). Added PoolEntry.{host, remote_root, remote_repo} with host-capacity-aware select_entry_with_hosts, workflow validation + all_remote_hosts() discovery, queue/schedule/cleanup propagation, symphony_remote.py git worktree materialization/removal + atomic 0600 stage + bounded read_file, remote.rs native_launch_plan/stage_files/read_file, and native_runner.rs prepare_remote_launch (zero local host paths leaked; remote .backmux-quota.json ingested). Added tests/test_bm65_66_cross_machine_todo.py verifying pi-host worker + mac-host reviewer via one WORKFLOW.md. Verified macOS arm64: remote_launch_leaks_zero_local_paths, clippy -D warnings, make lint, make -j4 backmux backmux-test (-Werror), test_bm65_66_cross_machine_todo.py, todo_native_runner.py, and test_help PASS.",
+      "id": 440,
+      "issue": 66,
+      "resolved": false,
+      "updated_ms": 1797889495064,
+      "workpad": false
     }
   ],
   "events": [
@@ -5634,6 +5658,61 @@
       "seq": 435,
       "state": "In Progress",
       "time_ms": 1797887559426
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 31,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 436,
+      "state": "In Progress",
+      "time_ms": 1797887949962
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 31,
+      "note": "Wave 8B ready for peer review on origin/feature/wave8b-bm31-fts5-search (c104a7ff, crates/libth origin/fix/pinot-glyph-remap @ ce93b03).\n\n1) Pinot glyph-epoch fix (crates/libth ce93b03): PinotVt::{primary, alt, prev_primary_snap} kept stale L_GLYPH IDs after compact_on_keyframe, causing half-block aliasing (▄ -> ·) in real.html beat 96970. Synced glyph epochs across compaction + ?1049h/?1049l + on_resize + added tests/pinot_glyph_remap.rs (108L). real.html pinot_replay_real now hits 37/37 exact snapshots (zstd L12 decode OK); libth default tests, clippy -D warnings, and wasm32 build PASS.\n\n2) BM-31 .backmux/ SQLite FTS5 console search & console.search (c104a7ff): Added crates/backmux/src/console_search/{extract.rs (559L), mod.rs (488L), tests.rs (208L)} + api/console_search.rs (88L) indexing .pinot LOGICAL_ARENA, unique SPATIAL_ARENA lines, spool dirs, and fallback process logs into 0600 .backmux/console_search.sqlite with sibling flock lock, incremental mtime/size cache, pruning, safe FTS5 query quoting, and SecretMasker redaction. Wired console.search (bmux+monty) across CLI (backmux console search), API, MCP, Monty script.run, and help docs. Added tests/test_bm31_console_search_vault.py covering FTS5 search, CLI/API/MCP/Monty, cache hit, redaction, peer msg, and launch-provenance Vault anti-spoof (claude/gemini/agy).\n\nVerified macOS arm64: make -j4 backmux backmux-test (-Werror) PASS, make lint PASS, clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, slim cargo check --no-default-features PASS, backmux-app 64/64 PASS, targeted backmux 49/49 PASS (1 ignored), test_bm31_console_search_vault.py PASS, test_wave6a_agents_vault.py PASS, test_help PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 437,
+      "state": "In Progress",
+      "time_ms": 1797888588203
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 60,
+      "note": "--note Verified on WSL2 (fixed 4 GCC -Werror pedantic/format-truncation warnings in mux_recovery.c, inspected 120x40 & 80x24 PNGs) and merged to origin/dev @ 5730c904.",
+      "related": null,
+      "revision": 0,
+      "seq": 438,
+      "state": "Done",
+      "time_ms": 1797888820658
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 65,
+      "note": "Wave 8C BM-65 ready for peer review on origin/feature/wave8c-cross-machine-todo-sync (93ebd27b). Added backward-compatible origin_store_id + origin_seq columns, partial unique index, backfill + AFTER INSERT trigger on issue_events, todo_sync_meta/todo_sync_cursors/todo_sync_issue_map tables (handles offline concurrent create ID collisions cleanly), cursor-based todo.sync API (pull/apply/status/sync over ssh ... backmux api todo.sync - with 8 MiB stdin streaming), todo.export/import optional provenance fields, and backmux todo sync [<peer>] [--pull|--push] CLI + todo.txt help. Verified macOS arm64: replicate_tests 2/2, backmux-app 68/68, targeted backmux 38/38, clippy -D warnings, make lint, make -j4 backmux backmux-test (-Werror), and test_bm65_66_cross_machine_todo.py PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 439,
+      "state": "recorded",
+      "time_ms": 1797889495050
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 66,
+      "note": "Wave 8C BM-66 ready for peer review on origin/feature/wave8c-cross-machine-todo-sync (97905db0). Added PoolEntry.{host, remote_root, remote_repo} with host-capacity-aware select_entry_with_hosts, workflow validation + all_remote_hosts() discovery, queue/schedule/cleanup propagation, symphony_remote.py git worktree materialization/removal + atomic 0600 stage + bounded read_file, remote.rs native_launch_plan/stage_files/read_file, and native_runner.rs prepare_remote_launch (zero local host paths leaked; remote .backmux-quota.json ingested). Added tests/test_bm65_66_cross_machine_todo.py verifying pi-host worker + mac-host reviewer via one WORKFLOW.md. Verified macOS arm64: remote_launch_leaks_zero_local_paths, clippy -D warnings, make lint, make -j4 backmux backmux-test (-Werror), test_bm65_66_cross_machine_todo.py, todo_native_runner.py, and test_help PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 440,
+      "state": "recorded",
+      "time_ms": 1797889495064
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6108,10 +6187,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Backlog",
+      "state": "In Progress",
       "ticket": true,
       "title": "Phase 6: .backmux/ console search, fixed-size panes & launch-provenance Vault",
-      "updated_ms": 1797782494747
+      "updated_ms": 1797888588203
     },
     {
       "assignee": null,
@@ -6674,10 +6753,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "In Progress",
+      "state": "Done",
       "ticket": true,
       "title": "Surface post-crash Lost sessions on startup with batch recall, map layout placement, and sudo re-elevation",
-      "updated_ms": 1797887559426
+      "updated_ms": 1797888820658
     },
     {
       "assignee": null,
@@ -6781,7 +6860,7 @@
       "state": "recorded",
       "ticket": false,
       "title": "Cross-machine redundancy: todo.sync event replication, pinotcord witness spooling, persistent peer auto-relink, and crash-proof checkpoints",
-      "updated_ms": 1797878428445
+      "updated_ms": 1797889495050
     },
     {
       "assignee": null,
@@ -6796,7 +6875,7 @@
       "state": "recorded",
       "ticket": false,
       "title": "Cross-machine todo pool execution: PoolEntry.host, remote worktree materialization, prepare_remote prompts, and PNSTRM01 todo.replay",
-      "updated_ms": 1797879373034
+      "updated_ms": 1797889495064
     }
   ],
   "relations": [
