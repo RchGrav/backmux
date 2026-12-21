@@ -815,6 +815,22 @@
       "resolved": false,
       "updated_ms": 1797878428432,
       "workpad": false
+    },
+    {
+      "body": "Per-agent ephemeral subkey hierarchy (Rich design note): Remote shims expose only their 12-hex short_id (backmux_id); the primary host holds full_long_id + K_master. Each remote agent gets a unique in-RAM temporary key (Zeroizing/mlock, zero disk footprint, auto-revoked on exit) derived via K_agent = HKDF-SHA256(K_master, salt=full_long_id, info=\"bmvc-agent-v1:\" || backmux_id || \":\" || agent_id). Compromising or ending one agent never exposes K_master, full_long_id, or sibling agents; primary K_master statelessly validates or re-derives grants across primary reboots.",
+      "id": 431,
+      "issue": 66,
+      "resolved": false,
+      "updated_ms": 1797879373034,
+      "workpad": false
+    },
+    {
+      "body": "Wave 7B-1 ready for peer review & 3-arch verification (crates/libth origin/feature/pinot-holder-spool @ 59e9317, backmux origin/feature/wave7b-pinot-holder).\n\nDeliverables landed:\n1) Persistent PNK1/PNSB SpoolDir + PNSTRM01 wire extensions (libth 59e9317):\n   - src/pinot/spool.rs (284L): atomic 0600 meta.bin + ack.offset + c_<offset:016x>_<kind>.bin with crash/reboot recovery, pending_since, idempotent controller store_at, monotonic ack_durable pruning only <= confirmed_offset, and assemble_archive.\n   - wire.rs: 0x06 DN_SPOOL_CHUNK, 0x47 CTRL_SPOOL_ACK, 0x48 CTRL_TOMBSTONE_REAP.\n   - stdio_cord.rs + holder_loop.rs (489L) + pinotcord: --stdio pre-handshaked ROLE_CONTROL cord, --spool-dir, --orphan-ttl, wake_fd, 0600 Unix socket before HolderReady, exit-flush before unlink (zero aarch64 socket-unlink race across 10x iterations), and blocking PtyChild::wait_exit() so SIGTERM/SIGKILL report real 128+sig codes instead of 0.\n2) Unified Backmux holder + HolderHooks + Bomgar wss:// backchannel:\n   - crates/backmux/src/holder/{mod,pty_typing,hooks,ws_proto,wss_client,client,cli,tests}.rs + src/bin/backmux_holder.rs (all <= 485L; zero new Cargo crates).\n   - Shared PtyTyping wrapped by crates/backmux-app/src/pty_msg.rs (-188L duplicate).\n   - BackmuxHolderHooks: Vault SecretMasker (MaskStream) before VT/record/spool/stream, idle-typing pty_msg queue w/ wake pipe fd, 0600 atomic exit metadata JSON stamp.\n   - Pure-Rust RFC 6455 WS/TLS client (holder-tls feature using rustls+ring, event-driven poll on PTY+WS fd, offline-beat spooling, reconnect replay, CTRL_SPOOL_ACK pruning, CTRL_TOMBSTONE_REAP anti-orphan).\n   - Unified CordClient (Unix, SSH --stdio, ws/wss controller) and CLI 'backmux holder run|attach|inspect' enabled in all variants (full, mux, slim).\n3) Hub relay on backmux web:\n   - crates/backmux/src/web/cord_ws.rs (443L, tokio::select! zero detached writer leak): MAX_CORDS=256, constant-time SHA-256 bearer-token auth (403 pre-upgrade), GET /ws/cord/{session_id}, POST /api/cord/register, POST /api/cord/{id}/tombstone, GET /api/cord/list, durable SpoolDir store_at + CTRL_SPOOL_ACK, and Pinot HTML export in export_run_player.\n\nBinary sizes (arm64 macOS):\n- target/release/backmux-holder (--no-default-features --features holder-tls): 1,519,056 B (1.45 MiB, incl. full TLS 1.2/1.3 + ring + WSS + Pinot + SpoolDir + vte + Vault SecretMasker) vs old ~6.2 MB Linux static C backmux-shim (macOS dynamic obj/bin/backmux-shim: 1,138,640 B w/o TLS/WSS/Pinot/masking).\n- ./backmux: 25,890,408 B.\n\nVerification (Mac Studio):\n- 0 libth files >500L, 0 Backmux files >600L (web/api.rs 586L, holder/* <=485L), 0 protected files touched.\n- libth: pinot_core 13/13, pinot_wire_pty 8/8, pinot_spool_stdio 4/4, scripts/build_matrix.sh --variant all PASS (full+slim tests, clippy -D warnings, wasm32-unknown-unknown, staticlibs).\n- backmux-app 63/63 PASS; backmux holder+web 16/16 PASS (incl. TLS wss:// 403 reject, Vault masking, disconnect offline spooling -> Hub restart -> reconnect replay -> CTRL_SPOOL_ACK prune, and tombstone reap).\n- clippy --locked -p backmux -p backmux-app --all-targets -- -D warnings PASS.\n- make -j4 backmux backmux-test (-Werror), make lint (cppcheck, lint_layers, lint_lines, check_version_sync), test_help.sh, and tests/test_bm30_pinot_holder.py ALL PASS.\n\nWave 7B-2 Cutover & Makefile Removal Inventory (for rustic_hatch):\n- SHIM_SRCS / SHIM_OBJS / HOST_SHIM_GZ / REMOTE_BUILDS / REMOTE_GEN / remote_embed.o -> replace with backmux-holder binary (Zstd per-arch packaging).\n- src/shim/{holder,main,spool,th6,tunnel}.c (1,216L).\n- src/runtime/{shim_apply,shim_oauth,shim_relay}.c + remote_builds.{c,h} (1,382L).\n- src/console/broker.c (1,893L) + src/console/record*.c (1,355L).\n- VTERM_SRCS / VTERM_OBJS / third_party/libvterm + src/screen/screen.c (574L) & src/viewer/archive_moves.c cutover from libvterm/THREC006 onto th::pinot.",
+      "id": 432,
+      "issue": 30,
+      "resolved": false,
+      "updated_ms": 1797879726513,
+      "workpad": false
     }
   ],
   "events": [
@@ -5547,6 +5563,28 @@
       "seq": 430,
       "state": "In Progress",
       "time_ms": 1797878428480
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 66,
+      "note": "Per-agent ephemeral subkey hierarchy (Rich design note): Remote shims expose only their 12-hex short_id (backmux_id); the primary host holds full_long_id + K_master. Each remote agent gets a unique in-RAM temporary key (Zeroizing/mlock, zero disk footprint, auto-revoked on exit) derived via K_agent = HKDF-SHA256(K_master, salt=full_long_id, info=\"bmvc-agent-v1:\" || backmux_id || \":\" || agent_id). Compromising or ending one agent never exposes K_master, full_long_id, or sibling agents; primary K_master statelessly validates or re-derives grants across primary reboots.",
+      "related": null,
+      "revision": 0,
+      "seq": 431,
+      "state": "recorded",
+      "time_ms": 1797879373034
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 30,
+      "note": "Wave 7B-1 ready for peer review & 3-arch verification (crates/libth origin/feature/pinot-holder-spool @ 59e9317, backmux origin/feature/wave7b-pinot-holder).\n\nDeliverables landed:\n1) Persistent PNK1/PNSB SpoolDir + PNSTRM01 wire extensions (libth 59e9317):\n   - src/pinot/spool.rs (284L): atomic 0600 meta.bin + ack.offset + c_<offset:016x>_<kind>.bin with crash/reboot recovery, pending_since, idempotent controller store_at, monotonic ack_durable pruning only <= confirmed_offset, and assemble_archive.\n   - wire.rs: 0x06 DN_SPOOL_CHUNK, 0x47 CTRL_SPOOL_ACK, 0x48 CTRL_TOMBSTONE_REAP.\n   - stdio_cord.rs + holder_loop.rs (489L) + pinotcord: --stdio pre-handshaked ROLE_CONTROL cord, --spool-dir, --orphan-ttl, wake_fd, 0600 Unix socket before HolderReady, exit-flush before unlink (zero aarch64 socket-unlink race across 10x iterations), and blocking PtyChild::wait_exit() so SIGTERM/SIGKILL report real 128+sig codes instead of 0.\n2) Unified Backmux holder + HolderHooks + Bomgar wss:// backchannel:\n   - crates/backmux/src/holder/{mod,pty_typing,hooks,ws_proto,wss_client,client,cli,tests}.rs + src/bin/backmux_holder.rs (all <= 485L; zero new Cargo crates).\n   - Shared PtyTyping wrapped by crates/backmux-app/src/pty_msg.rs (-188L duplicate).\n   - BackmuxHolderHooks: Vault SecretMasker (MaskStream) before VT/record/spool/stream, idle-typing pty_msg queue w/ wake pipe fd, 0600 atomic exit metadata JSON stamp.\n   - Pure-Rust RFC 6455 WS/TLS client (holder-tls feature using rustls+ring, event-driven poll on PTY+WS fd, offline-beat spooling, reconnect replay, CTRL_SPOOL_ACK pruning, CTRL_TOMBSTONE_REAP anti-orphan).\n   - Unified CordClient (Unix, SSH --stdio, ws/wss controller) and CLI 'backmux holder run|attach|inspect' enabled in all variants (full, mux, slim).\n3) Hub relay on backmux web:\n   - crates/backmux/src/web/cord_ws.rs (443L, tokio::select! zero detached writer leak): MAX_CORDS=256, constant-time SHA-256 bearer-token auth (403 pre-upgrade), GET /ws/cord/{session_id}, POST /api/cord/register, POST /api/cord/{id}/tombstone, GET /api/cord/list, durable SpoolDir store_at + CTRL_SPOOL_ACK, and Pinot HTML export in export_run_player.\n\nBinary sizes (arm64 macOS):\n- target/release/backmux-holder (--no-default-features --features holder-tls): 1,519,056 B (1.45 MiB, incl. full TLS 1.2/1.3 + ring + WSS + Pinot + SpoolDir + vte + Vault SecretMasker) vs old ~6.2 MB Linux static C backmux-shim (macOS dynamic obj/bin/backmux-shim: 1,138,640 B w/o TLS/WSS/Pinot/masking).\n- ./backmux: 25,890,408 B.\n\nVerification (Mac Studio):\n- 0 libth files >500L, 0 Backmux files >600L (web/api.rs 586L, holder/* <=485L), 0 protected files touched.\n- libth: pinot_core 13/13, pinot_wire_pty 8/8, pinot_spool_stdio 4/4, scripts/build_matrix.sh --variant all PASS (full+slim tests, clippy -D warnings, wasm32-unknown-unknown, staticlibs).\n- backmux-app 63/63 PASS; backmux holder+web 16/16 PASS (incl. TLS wss:// 403 reject, Vault masking, disconnect offline spooling -> Hub restart -> reconnect replay -> CTRL_SPOOL_ACK prune, and tombstone reap).\n- clippy --locked -p backmux -p backmux-app --all-targets -- -D warnings PASS.\n- make -j4 backmux backmux-test (-Werror), make lint (cppcheck, lint_layers, lint_lines, check_version_sync), test_help.sh, and tests/test_bm30_pinot_holder.py ALL PASS.\n\nWave 7B-2 Cutover & Makefile Removal Inventory (for rustic_hatch):\n- SHIM_SRCS / SHIM_OBJS / HOST_SHIM_GZ / REMOTE_BUILDS / REMOTE_GEN / remote_embed.o -> replace with backmux-holder binary (Zstd per-arch packaging).\n- src/shim/{holder,main,spool,th6,tunnel}.c (1,216L).\n- src/runtime/{shim_apply,shim_oauth,shim_relay}.c + remote_builds.{c,h} (1,382L).\n- src/console/broker.c (1,893L) + src/console/record*.c (1,355L).\n- VTERM_SRCS / VTERM_OBJS / third_party/libvterm + src/screen/screen.c (574L) & src/viewer/archive_moves.c cutover from libvterm/THREC006 onto th::pinot.",
+      "related": null,
+      "revision": 0,
+      "seq": 432,
+      "state": "In Progress",
+      "time_ms": 1797879726513
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6007,7 +6045,7 @@
       "state": "In Progress",
       "ticket": true,
       "title": "Phase 5: Unify local broker & remote shim into Rust holder w/ Format 6 WSS transport",
-      "updated_ms": 1797878428480
+      "updated_ms": 1797879726513
     },
     {
       "assignee": null,
@@ -6709,7 +6747,7 @@
       "state": "recorded",
       "ticket": false,
       "title": "Cross-machine todo pool execution: PoolEntry.host, remote worktree materialization, prepare_remote prompts, and PNSTRM01 todo.replay",
-      "updated_ms": 1797878428463
+      "updated_ms": 1797879373034
     }
   ],
   "relations": [
