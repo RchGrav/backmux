@@ -23,8 +23,13 @@ for f in "$@"; do
     awk -v idx="$n" '
     BEGIN { printf "static const char *const page_%d[] = {\n", idx }
     {
-        line = $0
-        gsub(/\\/, "\\\\", line)
+        raw = $0
+        line = ""
+        while ((p = index(raw, "\\")) > 0) {
+            line = line substr(raw, 1, p - 1) "\\\\"
+            raw = substr(raw, p + 1)
+        }
+        line = line raw
         gsub(/"/, "\\\"", line)
         gsub(/\t/, "\\t", line)
         gsub(/\?\?/, "?\\?", line) # no trigraphs in strict C
