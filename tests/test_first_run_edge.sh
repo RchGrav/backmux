@@ -430,6 +430,8 @@ mkdir -p "$h10"
 expect "$h10" edge-split80 'SPLIT80>'
 expect "$h10" edge-split80 'Ctrl-Space /: agents and setup'
 send_case "$h10" edge-split80 -k C-Space -k '/'
+expect "$h10" edge-split80 'Launch Agent'
+send_case "$h10" edge-split80 -k i
 expect "$h10" edge-split80 'No agent harnesses'
 expect "$h10" edge-split80 'terminal multiplexer.'
 expect "$h10" edge-split80 'No agents (terminal multiplexer only)'

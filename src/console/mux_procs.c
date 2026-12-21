@@ -299,6 +299,10 @@ static bool open_pane_id(struct mux *m, const char *id, const char *fallback_nam
     return true;
 }
 
+bool mux_open_pane_id(struct mux *m, const char *id, const char *fallback_name, int at) {
+    return open_pane_id(m, id, fallback_name, at);
+}
+
 static bool take_id(struct mux *m, const char *id, const char *fallback_name, struct pane *replace) {
     struct pane *np = mux_open_id(m, id, fallback_name);
     if (!np) return false;

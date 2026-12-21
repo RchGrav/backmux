@@ -454,6 +454,8 @@ if peek_case "$hb" fr-bare | grep -q 'chat ->'; then
   fail "bare backmux opened floating chat over the shell: $(peek_case "$hb" fr-bare)"
 fi
 send_case "$hb" fr-bare -k C-Space -k '/'
+expect "$hb" fr-bare 'Launch Agent'
+send_case "$hb" fr-bare -k i
 expect "$hb" fr-bare 'Start with Google Antigravity?'
 expect "$hb" fr-bare 'Google Antigravity (installed, sign-in unverified)'
 end_case "$hb" fr-bare

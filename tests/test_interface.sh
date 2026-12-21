@@ -293,14 +293,17 @@ grep -q 'Backmux ' <<<"$screen" || fail "bare backmux interface missing welcome 
   || fail "detach ui-attach failed"
 "$BM" wait ui-attach --match 'SRC_READY' --timeout 5000 >/dev/null || fail "ui-attach did not attach"
 "$BM" send ui-attach -k C-Space -k '/' || fail "send Ctrl-Space / to plain attach failed"
+"$BM" wait ui-attach --match 'Launch Agent' --timeout 5000 >/dev/null \
+  || fail "Ctrl-Space / from plain attach did not open launcher: $("$BM" screenshot ui-attach)"
+"$BM" send ui-attach -k i || fail "send i fallback from launcher failed"
 "$BM" wait ui-attach --match 'idle ·' --timeout 5000 >/dev/null \
-  || fail "Ctrl-Space / from plain attach did not open interface: $("$BM" screenshot ui-attach)"
+  || fail "launcher i fallback did not open interface: $("$BM" screenshot ui-attach)"
 screen="$("$BM" screenshot ui-attach)"
 grep -q '1D' <<<"$screen" || fail "Ctrl-Space / pane did not land in quad 1D: $screen"
 grep -q 'Backmux ' <<<"$screen" || fail "Ctrl-Space / interface missing welcome line: $screen"
 # The interface prints the resolved folder (/private/var on macOS) and may wrap it.
 work_real="$(cd "$WORK" && pwd -P)"
-flat="${screen//$'\n'/}"; flat="${flat//│/}"; flat="${flat// /}"
+flat="${screen//$'\n'/}"; flat="${flat//│/}"; flat="${flat//┃/}"; flat="${flat// /}"
 [[ "$flat" == *"$work_real"* ]] || fail "Ctrl-Space / interface did not inherit cwd $work_real: $screen"
 # The new interface pane has focus: /help renders and /exit closes it.
 "$BM" send ui-attach '/help' --enter || fail "send /help to new interface pane failed"
@@ -321,16 +324,20 @@ fi
 "$BM" send ui-mux -k C-Space -k '?' || fail "send Ctrl-Space ? failed"
 "$BM" wait ui-mux --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || fail "help overlay did not open"
 help_screen="$("$BM" screenshot ui-mux)"
-grep -Eq '/ +Open the interface' <<<"$help_screen" || fail "80x24 help overlay missing interface key: $help_screen"
+grep -Eq '/ +Open the Native Agent Launcher' <<<"$help_screen" || fail "80x24 help overlay missing launcher key: $help_screen"
 grep -q 'Apply tmux layout' <<<"$help_screen" || fail "80x24 help overlay clipped bottom line: $help_screen"
 "$BM" send ui-mux -k Escape || fail "dismiss help failed"
 # Hide chat so the right panes are unobstructed.
 "$BM" send ui-mux -k C-Space -k c || fail "focus chat failed"
 "$BM" send ui-mux -k Escape || fail "hide chat failed"
 "$BM" send ui-mux -k C-Space -k '/' || fail "send first Ctrl-Space / in mux failed"
+"$BM" wait ui-mux --match 'Launch Agent' --timeout 5000 >/dev/null || fail "first Ctrl-Space / did not open launcher"
+"$BM" send ui-mux -k i || fail "send first i fallback failed"
 "$BM" wait ui-mux --match '1D' --timeout 5000 >/dev/null || fail "first Ctrl-Space / did not open 1D: $("$BM" screenshot ui-mux)"
 "$BM" wait ui-mux --match 'idle ·' --timeout 5000 >/dev/null || fail "first Ctrl-Space / missing interface status: $("$BM" screenshot ui-mux)"
 "$BM" send ui-mux -k C-Space -k '/' || fail "send second Ctrl-Space / in mux failed"
+"$BM" wait ui-mux --match 'Launch Agent' --timeout 5000 >/dev/null || fail "second Ctrl-Space / did not open launcher"
+"$BM" send ui-mux -k i || fail "send second i fallback failed"
 "$BM" wait ui-mux --match '1B' --timeout 5000 >/dev/null || fail "second Ctrl-Space / did not open 1B: $("$BM" screenshot ui-mux)"
 "$BM" end ui-mux >/dev/null 2>&1 || true
 

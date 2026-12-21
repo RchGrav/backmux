@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const SESSION_COOKIE: &str = "backmux_todo_session";
-const SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
+pub(crate) const SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
 const EXCHANGE_TTL: Duration = Duration::from_secs(60);
+const MAX_MCP_KEYS: usize = 256;
 
 /// Access role granted to a browser or WebSocket client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -60,6 +61,8 @@ pub const VIEWER_ALLOWED_ACTIONS: &[&str] = &[
     "recording.search.edit",
     "recording.search.read",
     "recording.search.close",
+    "a2a.agents",
+    "a2a.history",
 ];
 
 pub fn action_allowed(role: Role, action: &str) -> bool {
@@ -99,6 +102,9 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
                 | "message.send"
                 | "message.received"
                 | "message.withdraw"
+                | "a2a.agents"
+                | "a2a.send"
+                | "a2a.history"
                 | "history.list"
                 | "history.search"
                 | "history.read"
@@ -121,12 +127,19 @@ struct SessionEntry {
     expires_at: Instant,
 }
 
-/// Manages operator/viewer tokens and in-memory HTTP session cookies.
+struct McpKeyEntry {
+    session_id: String,
+    role: Role,
+    expires_at: Instant,
+}
+
+/// Manages operator/viewer tokens, hashed MCP session keys, and HTTP session cookies.
 pub struct AuthStore {
     operator_hash: [u8; 32],
     viewer_hash: Option<[u8; 32]>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
     codes: Mutex<HashMap<String, SessionEntry>>,
+    mcp_keys: Mutex<HashMap<[u8; 32], McpKeyEntry>>,
     pub operator_token_path: Option<PathBuf>,
     pub viewer_token_path: Option<PathBuf>,
 }
@@ -167,6 +180,7 @@ impl AuthStore {
             viewer_hash: viewer_token.as_deref().map(|t| sha256_bytes(t.as_bytes())),
             sessions: Mutex::new(HashMap::new()),
             codes: Mutex::new(HashMap::new()),
+            mcp_keys: Mutex::new(HashMap::new()),
             operator_token_path: op_path,
             viewer_token_path: viewer_path,
         });
@@ -232,6 +246,57 @@ impl AuthStore {
         map.retain(|_, v| v.expires_at > now);
         let entry = map.remove(key)?;
         (entry.expires_at > now).then_some(entry.role)
+    }
+
+    pub fn mint_mcp_key(&self, session_id: &str, role: Role) -> String {
+        let mut bytes = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let digest = sha256_bytes(key.as_bytes());
+        let mut map = self.mcp_keys.lock().unwrap_or_else(|p| p.into_inner());
+        let now = Instant::now();
+        map.retain(|_, v| v.expires_at > now);
+        while map.len() >= MAX_MCP_KEYS {
+            if let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, v)| v.expires_at)
+                .map(|(k, _)| *k)
+            {
+                map.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        map.insert(
+            digest,
+            McpKeyEntry {
+                session_id: session_id.to_string(),
+                role,
+                expires_at: now + SESSION_TTL,
+            },
+        );
+        key
+    }
+
+    pub fn verify_mcp_auth(&self, headers: &HeaderMap) -> Option<(Role, String)> {
+        if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+            if let Some(token) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
+                let tok = token.trim();
+                let digest = sha256_bytes(tok.as_bytes());
+                let mut map = self.mcp_keys.lock().unwrap_or_else(|p| p.into_inner());
+                let now = Instant::now();
+                map.retain(|_, v| v.expires_at > now);
+                if let Some(entry) = map.get(&digest) {
+                    return Some((entry.role, entry.session_id.clone()));
+                }
+                drop(map);
+                if let Some(role) = self.verify_token(tok) {
+                    return Some((role, format!("web-{}", role.as_str())));
+                }
+            }
+        }
+        let role = self.session_role(headers)?;
+        Some((role, format!("web-{}", role.as_str())))
     }
 
     pub fn session_role(&self, headers: &HeaderMap) -> Option<Role> {
@@ -374,6 +439,7 @@ mod tests {
             viewer_hash: None,
             sessions: Mutex::new(HashMap::new()),
             codes: Mutex::new(HashMap::new()),
+            mcp_keys: Mutex::new(HashMap::new()),
             operator_token_path: None,
             viewer_token_path: None,
         };

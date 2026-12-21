@@ -1,6 +1,6 @@
 Processes
   Enter       Open a shell
-  /           Open the interface
+  /           Open the Native Agent Launcher
   r           Open Record Manager
   [           Attach a process
   ]           Detach, keeps running

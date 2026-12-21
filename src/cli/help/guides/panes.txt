@@ -54,11 +54,11 @@ divider positions for each window position, size and combination of
 [|] and [-] settings. A layout saves these positions.
 
 OPEN A SHELL OR PROCESS
-Ctrl-Space Enter opens a shell. Ctrl-Space / opens the Backmux interface.
-Both use the active process's working directory. Backmux checks for a
-free subquad in the current pane in the order A, D, B, C. When the pane
-is full, Backmux tries the next pane. When the zone is full, it tries
-the next zone that no other terminal shows.
+Ctrl-Space Enter opens a shell. Ctrl-Space / opens the Native Agent Launcher
+(press i for Backmux Interface). Both use the active process's working
+directory. Backmux checks for a free subquad in the current pane in the order
+A, D, B, C. When the pane is full, Backmux tries the next pane. When the zone
+is full, it tries the next zone that no other terminal shows.
 
 Use backmux open to start a process or attach an existing one.
 See backmux help open. Ctrl-Space r opens the Record Manager.

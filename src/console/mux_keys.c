@@ -299,6 +299,7 @@ static void open_floater(struct mux *m, enum floater f, const struct pane *here)
     mux_changes_hide(m);
     mux_todo_hide(m);
     mux_web_hide(m);
+    mux_launcher_hide(m);
     /* The Record Manager takes the whole screen, and attaching from it adds
      * a pane: inline, the terminal goes to the alternate screen before the
      * manager draws, so the person's own screen - their lines above the
@@ -456,8 +457,8 @@ int mux_command(struct mux *m, unsigned char key) {
     case '\n':
         mux_new_terminal(m, -1);
         return 0;
-    case '/': /* a new pane: backmux interface, placed as prefix Enter places a shell */
-        mux_new_interface(m, -1);
+    case '/': /* a new pane: Native Agent Launcher picker (with backmux interface fallback) */
+        mux_launcher_toggle(m);
         return 0;
     case 't':
         mux_panel_toggle(m, PANEL_ZONES);

@@ -58,6 +58,7 @@ pub use crate::bmux::journal::{HistoryCursor, HistoryPage, InferenceHistory};
 pub use application::Application;
 pub use caller::CallerScope;
 pub use catalog::{install_command_help, CommandHelp};
+pub use collaboration::a2a::linked_machines;
 pub use collaboration::audience::{addressed_text, message_channel};
 pub use collaboration::delivery::{DeliveryStatus, MessageReceipt, MessageRoute};
 pub use collaboration::inbox::{InboxFailure, InboxMessage, InboxReceipt, InboxSink};

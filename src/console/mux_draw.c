@@ -414,6 +414,7 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
             mux_changes_draw(m, want);
         }
         mux_web_draw(m, want);
+        mux_launcher_draw(m, want);
     }
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     if (m->fl == FL_NONE) mux_pane_menu_draw(m); /* the Window Panel's menu, over all of them */

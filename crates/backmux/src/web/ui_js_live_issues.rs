@@ -166,6 +166,7 @@ function renderList() {
   if (state.view === "today") window.BM_TODAY_REVIEW.renderTodayList(tb, body);
   else if (state.view === "review") window.BM_TODAY_REVIEW.renderReviewList(tb, body);
   else if (state.view === "live") renderLiveList(tb, body);
+  else if (state.view === "chat" && window.BM_CHAT) { window.BM_CHAT.renderChatList(tb, body); return; }
   else if (state.view === "issues") renderIssuesList(tb, body);
   else if (state.view === "history") renderHistoryList(tb, body);
   else { tb.innerHTML = `<span class="muted">Project operations</span>`; body.innerHTML = `<div class="row selected">Supervisor &amp; workflow settings</div>`; }
@@ -180,6 +181,10 @@ function renderDetail() {
   if (state.view === "ops") {
     root.innerHTML = renderOpsDetail();
     bindOpsHandlers();
+    return;
+  }
+  if (state.view === "chat" && window.BM_CHAT) {
+    window.BM_CHAT.renderChatDetail(root);
     return;
   }
   const id = state.selectedId;
@@ -431,6 +436,7 @@ async function boot() {
       b.classList.add("active");
       state.view = b.getAttribute("data-view");
       document.getElementById("app").classList.remove("mobile-detail");
+      if (state.view === "chat" && window.BM_CHAT) window.BM_CHAT.refreshChat(true);
       renderAll();
     };
   });

@@ -19,6 +19,7 @@ void mux_ui_managers_open(struct mux *m) {
     float_bind(&m->todo_win, m->floats, BM_FLOAT_TODO);
     float_bind(&m->changes_win, m->floats, BM_FLOAT_AGENTS);
     float_bind(&m->web_win, m->floats, BM_FLOAT_WEB);
+    float_bind(&m->launcher_win, m->floats, BM_FLOAT_LAUNCHER);
     if (m->chat) chat_set_float_mgr(m->chat, m->floats);
 }
 
@@ -43,6 +44,7 @@ void mux_floats_sync(struct mux *m) {
     float_sync(&m->todo_win);
     float_sync(&m->changes_win);
     float_sync(&m->web_win);
+    float_sync(&m->launcher_win);
     if (m->chat) {
         if (bm_float_is_shelved(m->floats, BM_FLOAT_CHAT)) {
             if (chat_has_keyboard(m->chat)) chat_toggle(m->chat);
@@ -74,6 +76,7 @@ void mux_floats_on_pane_focus(struct mux *m, const struct pane *p) {
         if (m->pn.keys == PANEL_TODO && !m->todo_win.open) m->pn.keys = PANEL_NONE;
         if (m->pn.keys == PANEL_AGENTS && !m->changes_win.open) m->pn.keys = PANEL_NONE;
         if (m->pn.keys == PANEL_WEB && !m->web_win.open) m->pn.keys = PANEL_NONE;
+        if (m->pn.keys == PANEL_LAUNCHER && !m->launcher_win.open) m->pn.keys = PANEL_NONE;
         m->dirty = true;
     }
 }
@@ -89,6 +92,10 @@ void mux_floats_unshelve(struct mux *m, int id, bool pin) {
     else if (id == BM_FLOAT_TODO) m->pn.keys = PANEL_TODO, m->todo_top = true, m->pn.chat_top = false;
     else if (id == BM_FLOAT_AGENTS) m->pn.keys = PANEL_AGENTS, m->todo_top = false, m->pn.chat_top = false;
     else if (id == BM_FLOAT_WEB) m->pn.keys = PANEL_WEB, m->pn.chat_top = false;
+    else if (id == BM_FLOAT_LAUNCHER) {
+        m->pn.keys = PANEL_LAUNCHER;
+        m->pn.chat_top = false;
+    }
     else if (id == BM_FLOAT_CHAT && m->chat) {
         chat_come_back(m->chat, m->now);
         m->pn.chat_top = true;
@@ -109,6 +116,7 @@ static void dispatch_menu_action(struct mux *m, int act) {
         break;
     case BM_MENU_TODO:    mux_todo_toggle(m); break;
     case BM_MENU_AGENTS:  mux_agents_toggle(m); break;
+    case BM_MENU_LAUNCHER: mux_launcher_toggle(m); break;
     case BM_MENU_EFFECTS: mux_fx_menu_open(m, false); break;
     case BM_MENU_VAULT:   mux_notice(m, "Vault: run 'backmux vault' or use the CLI"); break;
     case BM_MENU_SERVER:  mux_web_toggle(m); break;

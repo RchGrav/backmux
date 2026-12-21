@@ -144,6 +144,8 @@ struct mux {
     struct float_win todo_win;
     struct bm_web *web;
     struct float_win web_win;
+    struct bm_launcher *launcher;
+    struct float_win launcher_win;
     bool todo_top, todo_saved_valid;
     int todo_saved_x, todo_saved_y, todo_saved_w, todo_saved_h;
     int64_t workspace_started;
@@ -501,6 +503,7 @@ void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */
 void mux_new_interface(struct mux *m, int at); /* backmux interface, placed as mux_new_terminal */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
+bool mux_open_pane_id(struct mux *m, const char *id, const char *fallback_name, int at);
 bool mux_launch_record(struct mux *m, const char *id, const char *cwd, bool launch,
                        char started[ID_STR_LEN], char *error, size_t size);
 bool mux_start_again(struct mux *m, const char *id, const char *name);
@@ -580,6 +583,7 @@ void mux_todo_open_review(struct mux *m);
 void mux_todo_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_todo_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_todo_draw(struct mux *m, struct comp_want *want);
+#include "mux_launcher.h"
 /* mux.c */
 
 #endif

@@ -145,6 +145,13 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
             }
         }
     }
+    crate::mcp::inject::prepare_native_env(
+        &mut env_map,
+        &harness,
+        &live.host.config.store_dir,
+        &live.host.config.backmux_bin,
+        &agent_name,
+    );
 
     let mut launch_args = json!({
         "mode": "pty",

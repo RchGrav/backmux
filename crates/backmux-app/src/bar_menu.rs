@@ -18,15 +18,17 @@ pub enum MenuAction {
     Vault = 8,
     Server = 9,
     Help = 10,
+    Launcher = 11,
 }
 
-const MENU_ITEMS: [(&CStr, MenuAction, u8); 10] = [
+const MENU_ITEMS: [(&CStr, MenuAction, u8); 11] = [
     (c"Chat", MenuAction::Chat, b'c'),
     (c"Records", MenuAction::Records, b'r'),
     (c"View / Zoom", MenuAction::ZoomBar, b'z'),
     (c"Buttons...", MenuAction::Buttons, b'b'),
     (c"Todo", MenuAction::Todo, b'o'),
     (c"Agents", MenuAction::Agents, b'a'),
+    (c"Launch Agent", MenuAction::Launcher, b'/'),
     (c"Effects", MenuAction::Effects, b'e'),
     (c"Vault", MenuAction::Vault, b'v'),
     (c"Server", MenuAction::Server, b's'),

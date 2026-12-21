@@ -575,6 +575,22 @@
       "resolved": false,
       "updated_ms": 1797826315188,
       "workpad": false
+    },
+    {
+      "body": "Wave 5A (BM-29) ready for peer review & WSL2 verification on origin/feature/wave5a-launcher-mcp-a2a (eb30732d auto-MCP injection + Streamable HTTP /mcp; c009b8e3 structured A2A bus + Web Chat & Agents UI; 9d464288 floating Rust Native Agent Launcher on Ctrl-Space / + help + tests).\n\nExplicit test updates:\n- test_agents_panel.sh: pin Agents via ◇ before shell click (BM-35 auto-shelve) + C-Space / -> Launch Agent -> i\n- test_interface.sh: C-Space / -> Launch Agent -> i, updated 80x24 help match, stripped heavy focused border ┃ alongside │ in cwd check\n- test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: C-Space / -> Launch Agent -> i\n\nui/ audit & binary size:\n- crates/backmux/src/ui/: 35,650 lines (109 .rs files). All 9 undeclared files are #[path] test modules; zero undeclared production files or dead_code warnings, so kept intact without breaking backmux interface or build.rs.\n- Binary size: ./backmux 31,188,056 B, ./backmux-dynamic 31,188,064 B (vs installed 31,054,680 B, +133 KB).\n\nmacOS verification (all PASS; protected files untouched; include/backmux/app.h untouched):\n- make lint PASS (all files <= 600L), clippy -D warnings PASS, backmux-app 68/68, backmux lib 71/71\n- make -j4 backmux backmux-dynamic backmux-test PASS\n- test_native_launcher.sh PASS (80x24 & 120x40, auto-MCP 0600, dup-name retry, cwd inheritance, ACP fallback)\n- test_mcp_http_a2a.py PASS (Streamable HTTP /mcp, key mint, A2A cards/send/history, Web Chat & Agents UI)\n- test_help.sh, test_web_panel.sh, test_todo_window.sh, test_agents_panel.sh, test_interface.sh, test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: PASS\n- test_project_history.sh: FULL 11/11 PASS (170 broker, 87 local, 19 services, 31 Monty reads)",
+      "id": 355,
+      "issue": 29,
+      "resolved": false,
+      "updated_ms": 1797827798677,
+      "workpad": false
+    },
+    {
+      "body": "Addressed Wave 5A peer-review fixes (5672bdb3): (1) mcp::inject::prepare_remote prevents local config/bin/cwd leaks on remote launches (+ unit test remote_launch_emits_zero_local_paths); (2) HTTP /mcp binds sessions to Role (403 on cross-role POST/DELETE), enforces MAX_HTTP_MCP_SESSIONS=64 + SESSION_TTL + 1 MiB body limit (413), and hashes AuthStore::mcp_keys with SHA-256 capped at MAX_MCP_KEYS=256 (+ hijack/body-cap unit test); (3) braced BM_FLOAT_LAUNCHER in mux_bar_menus.c, exact-width u8/u16/i16 FFI + compile-time size/align asserts, and u8 bitflags/u16 indices in LauncherPanel. Re-verified cleanly under CFLAGS=\"-std=c11 -Wall -Wextra -Wpedantic -Werror -O2\", make lint, clippy -D warnings, unit tests, test_native_launcher.sh, and test_mcp_http_a2a.py.",
+      "id": 359,
+      "issue": 29,
+      "resolved": false,
+      "updated_ms": 1797828274620,
+      "workpad": false
     }
   ],
   "events": [
@@ -4471,6 +4487,61 @@
       "seq": 354,
       "state": "Todo",
       "time_ms": 1797826315238
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 29,
+      "note": "Wave 5A (BM-29) ready for peer review & WSL2 verification on origin/feature/wave5a-launcher-mcp-a2a (eb30732d auto-MCP injection + Streamable HTTP /mcp; c009b8e3 structured A2A bus + Web Chat & Agents UI; 9d464288 floating Rust Native Agent Launcher on Ctrl-Space / + help + tests).\n\nExplicit test updates:\n- test_agents_panel.sh: pin Agents via ◇ before shell click (BM-35 auto-shelve) + C-Space / -> Launch Agent -> i\n- test_interface.sh: C-Space / -> Launch Agent -> i, updated 80x24 help match, stripped heavy focused border ┃ alongside │ in cwd check\n- test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: C-Space / -> Launch Agent -> i\n\nui/ audit & binary size:\n- crates/backmux/src/ui/: 35,650 lines (109 .rs files). All 9 undeclared files are #[path] test modules; zero undeclared production files or dead_code warnings, so kept intact without breaking backmux interface or build.rs.\n- Binary size: ./backmux 31,188,056 B, ./backmux-dynamic 31,188,064 B (vs installed 31,054,680 B, +133 KB).\n\nmacOS verification (all PASS; protected files untouched; include/backmux/app.h untouched):\n- make lint PASS (all files <= 600L), clippy -D warnings PASS, backmux-app 68/68, backmux lib 71/71\n- make -j4 backmux backmux-dynamic backmux-test PASS\n- test_native_launcher.sh PASS (80x24 & 120x40, auto-MCP 0600, dup-name retry, cwd inheritance, ACP fallback)\n- test_mcp_http_a2a.py PASS (Streamable HTTP /mcp, key mint, A2A cards/send/history, Web Chat & Agents UI)\n- test_help.sh, test_web_panel.sh, test_todo_window.sh, test_agents_panel.sh, test_interface.sh, test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh: PASS\n- test_project_history.sh: FULL 11/11 PASS (170 broker, 87 local, 19 services, 31 Monty reads)",
+      "related": null,
+      "revision": 0,
+      "seq": 355,
+      "state": "Todo",
+      "time_ms": 1797827798677
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 29,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 356,
+      "state": "Human Review",
+      "time_ms": 1797827798689
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 56,
+      "note": "Verified root causes from GitHub Actions CI run 50722195951 on dev (none caused by Makefile; make lint and cppcheck both passed):\n\n1. GCC -Werror=misleading-indentation (src/console/broker.c:151; broke gcc, root-runner, fifo-console, privilege-delegation lanes):\n   - Split the two statements on line 151 into properly braced/separate lines:\n     if (b->typing && b->store && b->run_id) {\n         bm_pty_queued_sync(b->store->console_dir, b->run_id, 0);\n     }\n     bm_pty_typing_close(b->typing);\n   - Audit touched C files for single-line multi-statement if/else.\n   - Enforce CFLAGS=\"-std=c11 -Wall -Wextra -Wpedantic -Werror -O2\" on every local make verification build.\n\n2. 5 Clang/ASan TUI regressions:\n   - src/cli/help/overview.txt (tests/test_screen.sh:392): condense by 2-3 lines while keeping 'stop / kill / delete' and 'help commands' so overview fits on Page 1 inside a 120x28 Backmux pane (26 pane rows) without paginating FIND HELP onto --page 2.\n   - src/console/mux_layout.c:287-299 (tests/test_terminal.sh:392): inside mux_focus_in_view(), when mux_is_zoomed(m) && base[c]->id[0], call bm_zoom_follow(m->zoom_peek, base[c]->id) before mux_relayout(m) so Ctrl-Space 2 window switches keep zoom active on the newly selected window's pane (zm3).\n   - crates/backmux-app/src/float_mgr.rs & src/console/mux_bar_menus.c:61 (tests/test_pane_menu.sh:66): do not auto-shelve the floating panel that currently owns keyboard/menu interaction (m->pn.keys, e.g., BM_FLOAT_WINDOWS when clicking Zoom in Window Panel's right-click context menu) until focus actually returns to the terminal pane (m->pn.keys == PANEL_NONE).\n   - tests/test_view_size.sh:284 (test_view_four_equal): replace the stale default-bar --match \" ${n}x${n} \" wait (superseded by BM-41 ' ≡ ' bar, missed when lines 148/155 were updated) with deterministic viewport/pane dimension readiness; surface the assertion update explicitly.\n   - tests/test_manager_grid.sh:155 (test_manager_delete_own_shell_exits_quietly): align Record Manager self-delete behavior with BM-36 resident empty-workspace semantics (either exit non-bare 'backmux shell --name <n> <cmd>' when its sole explicit target is killed+erased in Record Manager while keeping bare resident 'backmux shell' open, or explicitly update the test assertion if resident 'backmux shell' always stays open until Ctrl-Space x). Keep test_wave2a_ergonomics.sh, test_screen.sh:115, test_chat_name.sh:56, test_backmux.sh:6695, and test_manager_grid.sh:155 all green.\n\n3. ASan RLIMIT_AS conflict (crates/backmux-app/src/script/mod.rs:25-43):\n   - AddressSanitizer reserves ~20 TiB of virtual shadow address space on x86_64 Linux. Check current process virtual size (/proc/self/statm field 1 * page_size > 512 MiB) before applying RLIMIT_AS = 512 MiB so ASan builds skip RLIMIT_AS while keeping RLIMIT_CORE = 0, RLIMIT_CPU = 5, and Monty's heap ResourceLimits strictly enforced.\n\n4. macOS tests/test_source_installer.sh:54-80 30-minute PTY hang:\n   - Close slave in the parent immediately after subprocess.Popen.\n   - Poll master with a bounded deadline until b\"[y/N]\" is observed before writing reply + b\"\\n\".\n   - On timeout, terminate the child's setsid() process group via os.killpg(proc.pid, signal.SIGKILL) followed by bounded proc.communicate(timeout=5).\n\nAcceptance criteria:\n- Zero warnings under GCC & Clang -std=c11 -Wall -Wextra -Wpedantic -Werror -O2, clippy --all-targets -- -D warnings, and cppcheck.\n- All 5 TUI regression tests, ASan Monty script.run, and bash .github/scripts/test_macos_ci.sh pass locally.\n- GitHub Actions CI run on dev returns 100% green across all lanes.",
+      "related": null,
+      "revision": 0,
+      "seq": 357,
+      "state": "Todo",
+      "time_ms": 1797827809598
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 57,
+      "note": "Directive from Rich: aerospace-grade correctness/reliability and strict bit/byte frugality (never allocate 32 bits when compile-time bounds fit in 8 bits, and avoid heap String allocations for fixed-length IDs).\n\nTargets:\n1. crates/backmux-app/src/float_mgr.rs + include/backmux/app_float.h:\n   - Convert FloatPart (0..=6), FloatEvent (0..=4), Grab (0..=5), and float IDs (0..FLOAT_COUNT) from 32-bit c_int / #[repr(C)] to #[repr(u8)] / uint8_t.\n   - Pack the 7 FloatWin booleans (open, pinned, shelved, auto_shelved, dodged, placed, moving) into a single u8 flags bitmask.\n   - Store terminal cell coordinates/dimensions in i16/u16 instead of twenty 32-bit c_int fields.\n   - Replace heap obstructed_pane: String with stack-inline [u8; 16].\n\n2. crates/backmux-app/src/bar.rs, bar_menu.rs + include/backmux/app_bar.h:\n   - Convert button IDs (0..12), segment kinds (0..5), group (0..2), rank (0..8), and active/alert booleans from 32-bit ints + multi-byte bools to uint8_t / u8 bitflags.\n   - Use uint16_t / u16 for col and width.\n\n3. crates/backmux-app/src/zoom_peek.rs + include/backmux/app_zoom.h (plus links.rs, pty_msg.rs, web_server.rs, and Wave 5A's launcher.rs / app_launcher.h):\n   - Use u8 (uint8_t) for menu actions (0..7), item counts, color indices, and flags.\n   - Use i16/u16 for slot indices (0..324) and terminal rows/cols.\n   - Use fixed inline [u8; 16] buffers instead of heap Strings for 12-hex process/pane IDs.\n\n4. Ongoing discipline across remaining v2 waves (BM-29..BM-34, BM-48):\n   - Apply exact-width integer/bitflag/inline-buffer discipline by default, especially in BM-30 Format 6 wire frames and headless holder state.\n\nVerification:\n- Keep all files <= 600 lines (make lint), zero warnings under -Werror / clippy -D warnings / cppcheck.\n- Assert type sizes/layout with compile-time static_assert / const _: () = assert!(...) checks where FFI structs cross C/Rust boundaries.\n- All unit and affected TUI integration tests pass.",
+      "related": null,
+      "revision": 0,
+      "seq": 358,
+      "state": "Todo",
+      "time_ms": 1797827809609
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 29,
+      "note": "Addressed Wave 5A peer-review fixes (5672bdb3): (1) mcp::inject::prepare_remote prevents local config/bin/cwd leaks on remote launches (+ unit test remote_launch_emits_zero_local_paths); (2) HTTP /mcp binds sessions to Role (403 on cross-role POST/DELETE), enforces MAX_HTTP_MCP_SESSIONS=64 + SESSION_TTL + 1 MiB body limit (413), and hashes AuthStore::mcp_keys with SHA-256 capped at MAX_MCP_KEYS=256 (+ hijack/body-cap unit test); (3) braced BM_FLOAT_LAUNCHER in mux_bar_menus.c, exact-width u8/u16/i16 FFI + compile-time size/align asserts, and u8 bitflags/u16 indices in LauncherPanel. Re-verified cleanly under CFLAGS=\"-std=c11 -Wall -Wextra -Wpedantic -Werror -O2\", make lint, clippy -D warnings, unit tests, test_native_launcher.sh, and test_mcp_http_a2a.py.",
+      "related": null,
+      "revision": 0,
+      "seq": 359,
+      "state": "Human Review",
+      "time_ms": 1797828274620
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4911,10 +4982,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Phase 4: Native Ctrl-Space / agent launcher, trim interface UI, auto-MCP & A2A bus",
-      "updated_ms": 1797826315238
+      "updated_ms": 1797828274620
     },
     {
       "assignee": null,
@@ -5411,6 +5482,49 @@
       "ticket": true,
       "title": "Browser recording player: 2D drag-pan/recenter and crisp vector-font zoom",
       "updated_ms": 1797813277055
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified root causes from GitHub Actions CI run 50722195951 on dev (none caused by Makefile; make lint and cppcheck both passed):\n\n1. GCC -Werror=misleading-indentation (src/console/broker.c:151; broke gcc, root-runner, fifo-console, privilege-delegation lanes):\n   - Split the two statements on line 151 into properly braced/separate lines:\n     if (b->typing && b->store && b->run_id) {\n         bm_pty_queued_sync(b->store->console_dir, b->run_id, 0);\n     }\n     bm_pty_typing_close(b->typing);\n   - Audit touched C files for single-line multi-statement if/else.\n   - Enforce CFLAGS=\"-std=c11 -Wall -Wextra -Wpedantic -Werror -O2\" on every local make verification build.\n\n2. 5 Clang/ASan TUI regressions:\n   - src/cli/help/overview.txt (tests/test_screen.sh:392): condense by 2-3 lines while keeping 'stop / kill / delete' and 'help commands' so overview fits on Page 1 inside a 120x28 Backmux pane (26 pane rows) without paginating FIND HELP onto --page 2.\n   - src/console/mux_layout.c:287-299 (tests/test_terminal.sh:392): inside mux_focus_in_view(), when mux_is_zoomed(m) && base[c]->id[0], call bm_zoom_follow(m->zoom_peek, base[c]->id) before mux_relayout(m) so Ctrl-Space 2 window switches keep zoom active on the newly selected window's pane (zm3).\n   - crates/backmux-app/src/float_mgr.rs & src/console/mux_bar_menus.c:61 (tests/test_pane_menu.sh:66): do not auto-shelve the floating panel that currently owns keyboard/menu interaction (m->pn.keys, e.g., BM_FLOAT_WINDOWS when clicking Zoom in Window Panel's right-click context menu) until focus actually returns to the terminal pane (m->pn.keys == PANEL_NONE).\n   - tests/test_view_size.sh:284 (test_view_four_equal): replace the stale default-bar --match \" ${n}x${n} \" wait (superseded by BM-41 ' ≡ ' bar, missed when lines 148/155 were updated) with deterministic viewport/pane dimension readiness; surface the assertion update explicitly.\n   - tests/test_manager_grid.sh:155 (test_manager_delete_own_shell_exits_quietly): align Record Manager self-delete behavior with BM-36 resident empty-workspace semantics (either exit non-bare 'backmux shell --name <n> <cmd>' when its sole explicit target is killed+erased in Record Manager while keeping bare resident 'backmux shell' open, or explicitly update the test assertion if resident 'backmux shell' always stays open until Ctrl-Space x). Keep test_wave2a_ergonomics.sh, test_screen.sh:115, test_chat_name.sh:56, test_backmux.sh:6695, and test_manager_grid.sh:155 all green.\n\n3. ASan RLIMIT_AS conflict (crates/backmux-app/src/script/mod.rs:25-43):\n   - AddressSanitizer reserves ~20 TiB of virtual shadow address space on x86_64 Linux. Check current process virtual size (/proc/self/statm field 1 * page_size > 512 MiB) before applying RLIMIT_AS = 512 MiB so ASan builds skip RLIMIT_AS while keeping RLIMIT_CORE = 0, RLIMIT_CPU = 5, and Monty's heap ResourceLimits strictly enforced.\n\n4. macOS tests/test_source_installer.sh:54-80 30-minute PTY hang:\n   - Close slave in the parent immediately after subprocess.Popen.\n   - Poll master with a bounded deadline until b\"[y/N]\" is observed before writing reply + b\"\\n\".\n   - On timeout, terminate the child's setsid() process group via os.killpg(proc.pid, signal.SIGKILL) followed by bounded proc.communicate(timeout=5).\n\nAcceptance criteria:\n- Zero warnings under GCC & Clang -std=c11 -Wall -Wextra -Wpedantic -Werror -O2, clippy --all-targets -- -D warnings, and cppcheck.\n- All 5 TUI regression tests, ASan Monty script.run, and bash .github/scripts/test_macos_ci.sh pass locally.\n- GitHub Actions CI run on dev returns 100% green across all lanes.",
+      "duplicate_of": null,
+      "id": 56,
+      "labels": [
+        "asan",
+        "ci",
+        "correctness",
+        "macos",
+        "regression",
+        "werror"
+      ],
+      "priority": "critical",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Restore 100% green GitHub Actions CI under strict -Werror, ASan/UBSan, Clang, and macOS installer lanes",
+      "updated_ms": 1797827809598
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Directive from Rich: aerospace-grade correctness/reliability and strict bit/byte frugality (never allocate 32 bits when compile-time bounds fit in 8 bits, and avoid heap String allocations for fixed-length IDs).\n\nTargets:\n1. crates/backmux-app/src/float_mgr.rs + include/backmux/app_float.h:\n   - Convert FloatPart (0..=6), FloatEvent (0..=4), Grab (0..=5), and float IDs (0..FLOAT_COUNT) from 32-bit c_int / #[repr(C)] to #[repr(u8)] / uint8_t.\n   - Pack the 7 FloatWin booleans (open, pinned, shelved, auto_shelved, dodged, placed, moving) into a single u8 flags bitmask.\n   - Store terminal cell coordinates/dimensions in i16/u16 instead of twenty 32-bit c_int fields.\n   - Replace heap obstructed_pane: String with stack-inline [u8; 16].\n\n2. crates/backmux-app/src/bar.rs, bar_menu.rs + include/backmux/app_bar.h:\n   - Convert button IDs (0..12), segment kinds (0..5), group (0..2), rank (0..8), and active/alert booleans from 32-bit ints + multi-byte bools to uint8_t / u8 bitflags.\n   - Use uint16_t / u16 for col and width.\n\n3. crates/backmux-app/src/zoom_peek.rs + include/backmux/app_zoom.h (plus links.rs, pty_msg.rs, web_server.rs, and Wave 5A's launcher.rs / app_launcher.h):\n   - Use u8 (uint8_t) for menu actions (0..7), item counts, color indices, and flags.\n   - Use i16/u16 for slot indices (0..324) and terminal rows/cols.\n   - Use fixed inline [u8; 16] buffers instead of heap Strings for 12-hex process/pane IDs.\n\n4. Ongoing discipline across remaining v2 waves (BM-29..BM-34, BM-48):\n   - Apply exact-width integer/bitflag/inline-buffer discipline by default, especially in BM-30 Format 6 wire frames and headless holder state.\n\nVerification:\n- Keep all files <= 600 lines (make lint), zero warnings under -Werror / clippy -D warnings / cppcheck.\n- Assert type sizes/layout with compile-time static_assert / const _: () = assert!(...) checks where FFI structs cross C/Rust boundaries.\n- All unit and affected TUI integration tests pass.",
+      "duplicate_of": null,
+      "id": 57,
+      "labels": [
+        "correctness",
+        "ffi",
+        "frugality",
+        "memory",
+        "rust"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Tighten Rust/C FFI and application state to exact-width types (u8/u16/bitflags, inline fixed IDs)",
+      "updated_ms": 1797827809609
     }
   ],
   "relations": [

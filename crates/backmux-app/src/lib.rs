@@ -20,6 +20,7 @@ mod float_mgr;
 mod float_shelf;
 mod help;
 mod identity;
+mod launcher;
 mod links;
 mod message;
 mod receipts;
