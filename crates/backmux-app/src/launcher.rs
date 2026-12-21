@@ -1,16 +1,16 @@
 //! Application boundary for the floating Native Agent Launcher window.
 //! Rust owns `LauncherPanel`, auto-MCP config generation, and FFI scratch buffers.
 use backmux::launcher_panel::{LauncherAction, LauncherPanel};
-use libc::{c_char, c_int};
+use libc::c_char;
 use std::ffi::{CStr, CString};
 use std::path::PathBuf;
 
-const BM_LAUNCHER_NONE: c_int = 0;
-const BM_LAUNCHER_REDRAW: c_int = 1;
-const BM_LAUNCHER_CLOSE: c_int = 2;
-const BM_LAUNCHER_NOTICE: c_int = 3;
-const BM_LAUNCHER_OPEN_PANE: c_int = 4;
-const BM_LAUNCHER_INTERFACE: c_int = 5;
+const BM_LAUNCHER_NONE: u8 = 0;
+const BM_LAUNCHER_REDRAW: u8 = 1;
+const BM_LAUNCHER_CLOSE: u8 = 2;
+const BM_LAUNCHER_NOTICE: u8 = 3;
+const BM_LAUNCHER_OPEN_PANE: u8 = 4;
+const BM_LAUNCHER_INTERFACE: u8 = 5;
 
 #[repr(C)]
 pub struct BmLauncherSpan {
@@ -30,12 +30,21 @@ pub struct BmLauncherFrame {
 
 #[repr(C)]
 pub struct BmLauncherOutcome {
-    pub kind: c_int,
+    pub kind: u8,
     pub notice: *const c_char,
     pub proc_id: *const c_char,
     pub name: *const c_char,
     pub machine: *const c_char,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<BmLauncherSpan>() == 24);
+    assert!(core::mem::align_of::<BmLauncherSpan>() == 8);
+    assert!(core::mem::size_of::<BmLauncherFrame>() == 32);
+    assert!(core::mem::align_of::<BmLauncherFrame>() == 8);
+    assert!(core::mem::size_of::<BmLauncherOutcome>() == 40);
+    assert!(core::mem::align_of::<BmLauncherOutcome>() == 8);
+};
 
 impl Default for BmLauncherOutcome {
     fn default() -> Self {
@@ -196,9 +205,9 @@ pub unsafe extern "C" fn bm_launcher_key(
 #[no_mangle]
 pub unsafe extern "C" fn bm_launcher_mouse(
     l: *mut BmLauncher,
-    button: c_int,
-    body_row: c_int,
-    body_col: c_int,
+    button: u8,
+    body_row: i16,
+    body_col: i16,
     release: bool,
 ) -> BmLauncherOutcome {
     let Some(x) = l.as_mut() else {
@@ -211,8 +220,8 @@ pub unsafe extern "C" fn bm_launcher_mouse(
 #[no_mangle]
 pub unsafe extern "C" fn bm_launcher_render(
     l: *mut BmLauncher,
-    body_rows: c_int,
-    body_cols: c_int,
+    body_rows: u16,
+    body_cols: u16,
 ) -> BmLauncherFrame {
     let Some(x) = l.as_mut() else {
         return BmLauncherFrame {
@@ -222,9 +231,7 @@ pub unsafe extern "C" fn bm_launcher_render(
             span_count: 0,
         };
     };
-    let frame = x
-        .panel
-        .render(body_rows.max(1) as usize, body_cols.max(1) as usize);
+    let frame = x.panel.render(body_rows.max(1), body_cols.max(1));
     x.title_buf = cstring_lossy(&frame.title);
     x.title_right_buf = cstring_lossy(&frame.title_right);
     x.span_texts.clear();

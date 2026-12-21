@@ -32,7 +32,7 @@ enum {
 };
 
 struct bm_launcher_outcome {
-    int kind;
+    uint8_t kind;
     const char *notice;
     const char *proc_id;
     const char *name;
@@ -46,6 +46,6 @@ void bm_launcher_toggle(struct bm_launcher *l, const char *active_cwd);
 void bm_launcher_show(struct bm_launcher *l, const char *active_cwd);
 void bm_launcher_hide(struct bm_launcher *l);
 struct bm_launcher_outcome bm_launcher_key(struct bm_launcher *l, const unsigned char *key, size_t len);
-struct bm_launcher_outcome bm_launcher_mouse(struct bm_launcher *l, int button, int body_row,
-                                             int body_col, bool release);
-struct bm_launcher_frame bm_launcher_render(struct bm_launcher *l, int body_rows, int body_cols);
+struct bm_launcher_outcome bm_launcher_mouse(struct bm_launcher *l, uint8_t button, int16_t body_row,
+                                             int16_t body_col, bool release);
+struct bm_launcher_frame bm_launcher_render(struct bm_launcher *l, uint16_t body_rows, uint16_t body_cols);

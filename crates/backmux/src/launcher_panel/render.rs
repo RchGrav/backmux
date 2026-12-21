@@ -22,8 +22,8 @@ fn clip_cols(s: &str, max: usize) -> String {
 }
 
 impl LauncherPanel {
-    pub fn render(&mut self, body_rows: usize, body_cols: usize) -> LauncherFrame {
-        let cols = body_cols.max(20);
+    pub fn render(&mut self, body_rows: u16, body_cols: u16) -> LauncherFrame {
+        let cols = usize::from(body_cols.max(20));
         let rows = body_rows.max(4);
         let target_label = self
             .selected_machine()
@@ -56,24 +56,24 @@ impl LauncherPanel {
         });
 
         // Reserve bottom row for status/message if present.
-        let footer_rows = usize::from(self.message.is_some());
+        let footer_rows = u16::from(self.message.is_some());
         let list_cap = rows.saturating_sub(2 + footer_rows).max(1);
         if self.selected < self.scroll {
             self.scroll = self.selected;
-        } else if self.selected >= self.scroll + list_cap {
+        } else if self.selected >= self.scroll.saturating_add(list_cap) {
             self.scroll = self.selected + 1 - list_cap;
         }
 
         for i in 0..list_cap {
-            let idx = self.scroll + i;
-            let Some(entry) = self.entries.get(idx) else {
+            let idx = self.scroll.saturating_add(i);
+            let Some(entry) = self.entries.get(usize::from(idx)) else {
                 break;
             };
             let selected = idx == self.selected;
             let marker = if selected { "▸ " } else { "  " };
-            let status = if entry.is_interface_fallback {
+            let status = if entry.is_interface_fallback() {
                 "[i] ACP fallback"
-            } else if entry.installed {
+            } else if entry.is_installed() {
                 "installed · MCP"
             } else {
                 "not on PATH"
@@ -81,24 +81,24 @@ impl LauncherPanel {
             let line = format!("{marker}{:<24} {}", entry.display_name, status);
             let role = if selected {
                 ROLE_SEL
-            } else if entry.is_interface_fallback {
+            } else if entry.is_interface_fallback() {
                 ROLE_KEY
-            } else if entry.installed {
+            } else if entry.is_installed() {
                 ROLE_OK
             } else {
                 ROLE_DIM
             };
             spans.push(LauncherSpan {
-                row: (2 + i) as u16,
+                row: 2 + i,
                 role,
                 text: clip_cols(&line, cols),
             });
         }
 
-        if let Some((msg, is_err)) = &self.message {
+        if let Some(msg) = &self.message {
             spans.push(LauncherSpan {
-                row: (rows - 1) as u16,
-                role: if *is_err { ROLE_ERR } else { ROLE_NORMAL },
+                row: rows - 1,
+                role: if self.msg_is_err() { ROLE_ERR } else { ROLE_NORMAL },
                 text: clip_cols(&format!(" {msg}"), cols),
             });
         }

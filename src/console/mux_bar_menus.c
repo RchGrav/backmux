@@ -92,7 +92,10 @@ void mux_floats_unshelve(struct mux *m, int id, bool pin) {
     else if (id == BM_FLOAT_TODO) m->pn.keys = PANEL_TODO, m->todo_top = true, m->pn.chat_top = false;
     else if (id == BM_FLOAT_AGENTS) m->pn.keys = PANEL_AGENTS, m->todo_top = false, m->pn.chat_top = false;
     else if (id == BM_FLOAT_WEB) m->pn.keys = PANEL_WEB, m->pn.chat_top = false;
-    else if (id == BM_FLOAT_LAUNCHER) m->pn.keys = PANEL_LAUNCHER, m->pn.chat_top = false;
+    else if (id == BM_FLOAT_LAUNCHER) {
+        m->pn.keys = PANEL_LAUNCHER;
+        m->pn.chat_top = false;
+    }
     else if (id == BM_FLOAT_CHAT && m->chat) {
         chat_come_back(m->chat, m->now);
         m->pn.chat_top = true;

@@ -219,6 +219,38 @@ pub fn prepare(opts: &McpInjectOpts, base_argv: &[String]) -> Result<McpInjectio
     })
 }
 
+/// Compute harness-specific CLI flags and env vars for a **remote** launch
+/// without touching the local filesystem or leaking local host paths.
+pub fn prepare_remote(
+    harness: &str,
+    backmux_bin: &str,
+    agent_name: Option<&str>,
+    parent_id: Option<&str>,
+    base_argv: &[String],
+) -> (Vec<String>, BTreeMap<String, String>) {
+    let canonical = canonical_harness(harness);
+    let mut extra_args = Vec::new();
+    if canonical == "codex" && !base_argv.iter().any(|a| a.contains("mcp_servers.backmux")) {
+        extra_args.push("-c".into());
+        extra_args.push(format!(
+            "mcp_servers.backmux.command={}",
+            toml_quote(backmux_bin)
+        ));
+        extra_args.push("-c".into());
+        extra_args.push("mcp_servers.backmux.args=[\"mcp\"]".to_string());
+    }
+    let mut env = BTreeMap::new();
+    env.insert("BACKMUX_MCP_BIN".into(), backmux_bin.into());
+    env.insert("BACKMUX_CONCIERGE_HINT".into(), CONCIERGE_HINT.into());
+    if let Some(name) = agent_name.filter(|s| !s.is_empty()) {
+        env.insert("BACKMUX_NAME".into(), name.into());
+    }
+    if let Some(parent) = parent_id.filter(|s| !s.is_empty()) {
+        env.insert("BACKMUX_PARENT".into(), parent.into());
+    }
+    (extra_args, env)
+}
+
 /// Inject auto-MCP config env vars into a `serde_json::Map` without overwriting
 /// caller-supplied keys. Used by `todo`'s native CLI PTY runner.
 pub fn prepare_native_env(

@@ -11,13 +11,20 @@ static const struct comp_style ST_LN_ERR = {0, 203, 236};
 
 static const struct comp_style *launcher_style(uint8_t role) {
     switch (role) {
-    case 1:  return &ST_BOX_DIM;
-    case 2:  return &ST_HEAD;
-    case 3:  return &ST_SEL;
-    case 10: return &ST_KEY;
-    case 13: return &ST_LN_OK;
-    case 14: return &ST_LN_ERR;
-    default: return &ST_BOX;
+    case 1:
+        return &ST_BOX_DIM;
+    case 2:
+        return &ST_HEAD;
+    case 3:
+        return &ST_SEL;
+    case 10:
+        return &ST_KEY;
+    case 13:
+        return &ST_LN_OK;
+    case 14:
+        return &ST_LN_ERR;
+    default:
+        return &ST_BOX;
     }
 }
 
@@ -26,8 +33,12 @@ static void desired_launcher_size(const struct mux *m, int *w_out, int *h_out) {
     int max_h = m->arows > 2 ? m->arows - 2 : m->arows;
     int w = m->tcols < 68 ? max_w : 68;
     int h = m->arows < 16 ? max_h : 16;
-    if (w < 36) w = m->tcols;
-    if (h < 10) h = m->arows > 1 ? m->arows - 1 : 1;
+    if (w < 36) {
+        w = m->tcols;
+    }
+    if (h < 10) {
+        h = m->arows > 1 ? m->arows - 1 : 1;
+    }
     *w_out = w;
     *h_out = h;
 }
@@ -40,7 +51,9 @@ static void focus_launcher(struct mux *m, bool focus) {
     if (focus) {
         m->pn.keys = PANEL_LAUNCHER;
         m->pn.chat_top = false;
-        if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+        if (m->chat && chat_has_keyboard(m->chat)) {
+            chat_toggle(m->chat);
+        }
     } else if (m->pn.keys == PANEL_LAUNCHER) {
         m->pn.keys = PANEL_NONE;
     } else {
@@ -50,20 +63,29 @@ static void focus_launcher(struct mux *m, bool focus) {
 }
 
 void mux_launcher_hide(struct mux *m) {
-    if (!m) return;
+    if (!m) {
+        return;
+    }
     focus_launcher(m, false);
     float_close(&m->launcher_win);
-    if (m->launcher) bm_launcher_hide(m->launcher);
+    if (m->launcher) {
+        bm_launcher_hide(m->launcher);
+    }
     m->dirty = true;
 }
 
 static void open_launcher_win(struct mux *m) {
-    int w = 68, h = 16;
+    int w = 68;
+    int h = 16;
     desired_launcher_size(m, &w, &h);
     int x = (m->tcols - w) / 2;
     int y = (m->arows - h) / 2;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
+    if (x < 0) {
+        x = 0;
+    }
+    if (y < 0) {
+        y = 0;
+    }
     m->launcher_win.min_w = 36;
     m->launcher_win.min_h = 8;
     float_open(&m->launcher_win, x, y, w, h);
@@ -72,7 +94,9 @@ static void open_launcher_win(struct mux *m) {
 }
 
 void mux_launcher_toggle(struct mux *m) {
-    if (!m || !m->launcher) return;
+    if (!m || !m->launcher) {
+        return;
+    }
     char cwd[BACKMUX_PATH_MAX] = "";
     mux_active_cwd(m, cwd, sizeof(cwd));
     m->fl = FL_NONE;
@@ -92,16 +116,25 @@ static void handle_launcher_outcome(struct mux *m, const struct bm_launcher_outc
         mux_launcher_hide(m);
         mux_new_interface(m, -1);
     } else if (out->kind == BM_LAUNCHER_OPEN_PANE) {
-        char id[ID_STR_LEN + 8] = "", name[ALIAS_MAX_LEN + 1] = "", machine[ALIAS_MAX_LEN + 1] = "";
-        if (out->proc_id) snprintf(id, sizeof(id), "%s", out->proc_id);
-        if (out->name) snprintf(name, sizeof(name), "%s", out->name);
-        if (out->machine) snprintf(machine, sizeof(machine), "%s", out->machine);
+        char id[ID_STR_LEN + 8] = "";
+        char name[ALIAS_MAX_LEN + 1] = "";
+        char machine[ALIAS_MAX_LEN + 1] = "";
+        if (out->proc_id) {
+            snprintf(id, sizeof(id), "%s", out->proc_id);
+        }
+        if (out->name) {
+            snprintf(name, sizeof(name), "%s", out->name);
+        }
+        if (out->machine) {
+            snprintf(machine, sizeof(machine), "%s", out->machine);
+        }
         mux_launcher_hide(m);
         if (machine[0]) {
             (void)mux_links_attach_at(m, machine, id, name[0] ? name : "agent", false, NULL, -1);
         } else if (id[0]) {
-            if (mux_open_pane_id(m, id, name[0] ? name : "agent", -1))
+            if (mux_open_pane_id(m, id, name[0] ? name : "agent", -1)) {
                 mux_chat_avoid(m, m->active, false);
+            }
         }
     } else if (out->kind == BM_LAUNCHER_NOTICE && out->notice && out->notice[0]) {
         mux_notice(m, "%s", out->notice);
@@ -112,22 +145,51 @@ static void handle_launcher_outcome(struct mux *m, const struct bm_launcher_outc
 }
 
 void mux_launcher_key(struct mux *m, const unsigned char *k, size_t n) {
-    if (!mux_launcher_open(m)) return;
+    if (!mux_launcher_open(m)) {
+        return;
+    }
     struct bm_launcher_outcome out = bm_launcher_key(m->launcher, k, n);
     handle_launcher_outcome(m, &out);
     m->dirty = true;
 }
 
+static int16_t clamp_i16(int v) {
+    if (v > INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (v < INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (int16_t)v;
+}
+
+static uint16_t clamp_u16(int v) {
+    if (v < 0) {
+        return 0;
+    }
+    if (v > UINT16_MAX) {
+        return UINT16_MAX;
+    }
+    return (uint16_t)v;
+}
+
 bool mux_launcher_mouse(struct mux *m, int b, int row, int col, bool release) {
-    if (m->fl != FL_NONE || !mux_launcher_open(m)) return false;
+    if (m->fl != FL_NONE || !mux_launcher_open(m)) {
+        return false;
+    }
     if (m->launcher_win.grab == FW_NONE &&
         (m->pn.held != PANEL_NONE || m->todo_win.grab != FW_NONE || m->changes_win.grab != FW_NONE ||
          m->web_win.grab != FW_NONE || (m->chat && chat_dragging(m->chat)) ||
-         (mux_selecting(m) && (release || (b & 32))))) return false;
-    if (m->launcher_win.grab == FW_NONE && mux_bar_on(m) && row == m->trows - 1) return false;
+         (mux_selecting(m) && (release || (b & 32))))) {
+        return false;
+    }
+    if (m->launcher_win.grab == FW_NONE && mux_bar_on(m) && row == m->trows - 1) {
+        return false;
+    }
 
-    if (!release && (b & 99) == 0)
+    if (!release && (b & 99) == 0) {
         focus_launcher(m, float_part_at(&m->launcher_win, row, col) != FP_NONE);
+    }
 
     enum float_event fe = float_pointer(&m->launcher_win, b, row, col, release, m->arows, m->tcols);
     if (fe == FE_CLOSED) {
@@ -148,25 +210,35 @@ bool mux_launcher_mouse(struct mux *m, int b, int row, int col, bool release) {
         m->dirty = true;
         return true;
     }
-    if (float_part_at(&m->launcher_win, row, col) != FP_BODY) return false;
-    int brow = row - (m->launcher_win.y + 1);
-    int bcol = col - m->launcher_win.x;
-    struct bm_launcher_outcome out = bm_launcher_mouse(m->launcher, b, brow, bcol, release);
+    if (float_part_at(&m->launcher_win, row, col) != FP_BODY) {
+        return false;
+    }
+    int16_t brow = clamp_i16(row - (m->launcher_win.y + 1));
+    int16_t bcol = clamp_i16(col - m->launcher_win.x);
+    uint8_t btn = (uint8_t)(b & 0xff);
+    struct bm_launcher_outcome out = bm_launcher_mouse(m->launcher, btn, brow, bcol, release);
     handle_launcher_outcome(m, &out);
     m->dirty = true;
     return true;
 }
 
 void mux_launcher_draw(struct mux *m, struct comp_want *want) {
-    if (!mux_launcher_open(m)) return;
-    if (m->assumed) mux_go_alt(m);
+    if (!mux_launcher_open(m)) {
+        return;
+    }
+    if (m->assumed) {
+        mux_go_alt(m);
+    }
     struct float_win *f = &m->launcher_win;
-    int w = 68, h = 16;
+    int w = 68;
+    int h = 16;
     desired_launcher_size(m, &w, &h);
     float_fit(f, w, h, m->arows, m->tcols);
-    if (f->w < 12 || f->h < 4) return;
+    if (f->w < 12 || f->h < 4) {
+        return;
+    }
     int body_rows = f->h > 1 ? f->h - 1 : 1;
-    struct bm_launcher_frame fr = bm_launcher_render(m->launcher, body_rows, f->w);
+    struct bm_launcher_frame fr = bm_launcher_render(m->launcher, clamp_u16(body_rows), clamp_u16(f->w));
     bool focused = m->pn.keys == PANEL_LAUNCHER;
     float_draw_title(f, m->comp, fr.title ? fr.title : "Launch Agent", focused);
     if (fr.title_right && fr.title_right[0] && f->w > 34) {
@@ -175,22 +247,27 @@ void mux_launcher_draw(struct mux *m, struct comp_want *want) {
         if ((int)rlen <= max_r) {
             int pad = f->mgr && f->w >= 12 ? 10 : 4;
             int rx = f->x + f->w - pad - (int)rlen;
-            if (rx > f->x + 18)
+            if (rx > f->x + 18) {
                 comp_text(m->comp, f->y, rx, (int)rlen, fr.title_right, rlen, float_title_style(focused));
+            }
         }
     }
-    for (int r = 0; r < body_rows; r++)
+    for (int r = 0; r < body_rows; r++) {
         comp_fill(m->comp, f->y + 1 + r, f->x, f->w, &ST_BOX);
+    }
     for (size_t i = 0; i < fr.span_count; i++) {
         const struct bm_launcher_span *sp = &fr.spans[i];
         int r = (int)sp->row;
-        if (!sp->text || !sp->len || r < 0 || r >= body_rows) continue;
+        if (!sp->text || !sp->len || r < 0 || r >= body_rows) {
+            continue;
+        }
         const struct comp_style *st = launcher_style(sp->role);
         comp_fill(m->comp, f->y + 1 + r, f->x, f->w, st);
         comp_text(m->comp, f->y + 1 + r, f->x, f->w, sp->text, sp->len, st);
     }
-    if (f->h > 1 && f->w > 1)
+    if (f->h > 1 && f->w > 1) {
         comp_put(m->comp, f->y + f->h - 1, f->x + f->w - 1, 0x25e2, &ST_BOX_DIM);
+    }
     if (focused) {
         want->cursor_visible = false;
     } else if (float_part_at(f, want->cursor_row, want->cursor_col) != FP_NONE) {
