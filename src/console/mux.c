@@ -2,6 +2,7 @@
 #include "mux.h"
 #include "backmux/app.h"
 #include "backmux/app_web.h"
+#include "backmux/app_launcher.h"
 #include "mux_export.h"
 #include "bus.h"
 #include "mux_share.h"
@@ -211,6 +212,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
     m->todo = bm_todo_open(store->base, init_cwd[0] ? init_cwd : NULL);
     m->web = bm_web_open(store->base, init_cwd[0] ? init_cwd : NULL);
+    m->launcher = bm_launcher_open(store->base, init_cwd[0] ? init_cwd : NULL);
     if (m->todo) {
         char note[192];
         if (bm_todo_take_notice(m->todo, note, sizeof(note)) > 0) mux_notice(m, "%s", note);
@@ -280,7 +282,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&
-        !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+        !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && !mux_launcher_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
          * be in the first */
         struct pane *p = NULL;
@@ -522,6 +524,7 @@ void bm_console_close(struct bm_console *console, int result) {
     if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
     if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }
     if (m->web) { bm_web_close(m->web); m->web = NULL; }
+    if (m->launcher) { bm_launcher_close(m->launcher); m->launcher = NULL; }
     if (m->comp_cap) { bm_comp_capture_close(m->comp_cap); m->comp_cap = NULL; }
     mux_export_forget(m);
     mux_slide_stop(m);

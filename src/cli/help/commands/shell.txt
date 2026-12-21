@@ -25,6 +25,6 @@ The first interactive shell opens with chat hidden. Backmux prints a
 shortcut guide above the prompt. The guide is terminal output and can
 appear in logs and recordings. Set NO_COLOR to use a plain heading.
 
-Ctrl-Space c opens chat. Ctrl-Space / opens the agent interface.
+Ctrl-Space c opens chat. Ctrl-Space / opens the Native Agent Launcher.
 Ctrl-Space r opens the Record Manager. Select a process and press Enter.
 See backmux help panes for controls.

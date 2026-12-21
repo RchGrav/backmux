@@ -60,15 +60,27 @@ check_labels() {
 }
 check_labels
 global_is antigravity-acp
-# Move Agents, click the exposed shell, then move the pointer back over
-# the panel. Only a click should return the keyboard to Agents.
+# Pin Agents before clicking the exposed shell (BM-35 auto-shelves unpinned
+# floaters that obstruct a single pane), then move the pointer back over the panel.
 send --mouse press,20,4 --mouse drag,28,7 --mouse release,28,7
+pin_xy="$("$bm" screenshot host --text --ruler | python3 -c '
+import sys
+for i, line in enumerate(sys.stdin):
+    if i >= 2 and "Agents" in line and "◇" in line:
+        body = line.split("|", 1)[1] if "|" in line else line
+        col = body.index("◇")
+        print(f"{col},{i-2}")
+        break
+')"
+[ -n "$pin_xy" ] && send --mouse "click,$pin_xy"
 send --mouse click,4,2 --mouse move,30,12
 send 'echo focus-$((40+2))' -k Enter
 expect 'focus-42'
 expect 'Global agent Google Antigravity'
 send --mouse click,28,7 -k Escape
 send -k C-Space /
+expect 'Launch Agent'
+send -k i
 expect 'idle · controller'
 expect 'Agent via Google Antigravity · Connected'
 check_labels

@@ -270,6 +270,8 @@ PYH
 "$BM" detach --name host --size 120 32 -- "$BM" shell --name myshell /bin/sh
 expect host 'myshell'
 "$BM" send host -k C-Space /
+expect host 'Launch Agent'
+"$BM" send host -k i
 expect host 'idle · controller'
 "$BM" send host '/agent' -k Enter
 expect host 'Esc Close'

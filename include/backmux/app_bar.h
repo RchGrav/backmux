@@ -43,7 +43,8 @@ enum bm_menu_act {
     BM_MENU_EFFECTS = 7,
     BM_MENU_VAULT = 8,
     BM_MENU_SERVER = 9,
-    BM_MENU_HELP = 10
+    BM_MENU_HELP = 10,
+    BM_MENU_LAUNCHER = 11
 };
 
 /* Candidate bar item passed from C runtime into bm_bar_layout(). */

@@ -12,8 +12,8 @@ usage: backmux interface [--profile <name>] [-c | -r [<target>]] [-n <name>]
 
 Open the Backmux interface
 
-Ctrl-Space / opens the interface in a new pane in the active pane's working
-directory. If chat covers the pane, Backmux moves it to a free corner or
+Ctrl-Space / opens the Native Agent Launcher; press i for Backmux Interface
+(ACP) in a new pane in the active pane's working directory. If chat covers the pane, Backmux moves it to a free corner or
 hides it if there is no space. Ctrl-Space c reopens chat.
 Press PgUp to read earlier output. In this pane, the mouse wheel,
 Shift-PgUp and Ctrl-Space PgUp also scroll the interface transcript.

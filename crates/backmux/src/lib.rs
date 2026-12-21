@@ -28,6 +28,7 @@ pub mod ffi_util;
 pub mod ffi_vault;
 mod history;
 pub mod http_client;
+pub mod launcher_panel;
 pub mod project;
 pub mod todo_panel;
 pub mod mcp;
