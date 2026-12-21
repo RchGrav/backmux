@@ -463,6 +463,30 @@
       "resolved": false,
       "updated_ms": 1797812204772,
       "workpad": false
+    },
+    {
+      "body": "Peer review fixes applied in libth 0ef160e (origin/main), bumped in fa076974: onSettle calls drawCursor(0, draw(true)) for paused CRT/LCD, monitor/lcd mark drags with e._thClaimed, lens checks e._thClaimed and root data-housing/data-lcd-on. Verified check_lens/mouse/jog, cargo test, clippy -D warnings, and wasm32-unknown-unknown PASS.",
+      "id": 326,
+      "issue": 55,
+      "resolved": false,
+      "updated_ms": 1797812599429,
+      "workpad": false
+    },
+    {
+      "body": "Peer review fix applied in fa076974: self.enroll(id) runs only on action=state, and rejected/deferred are guarded by review_required for agents. Added regression tests for proposed non-state comment + approve and rejected agent state reopen denial (35/35 backmux lib tests PASS).",
+      "id": 327,
+      "issue": 54,
+      "resolved": false,
+      "updated_ms": 1797812599439,
+      "workpad": false
+    },
+    {
+      "body": "Peer review fix applied in fa076974: removed duplicate macOS sync_files block accidentally pasted into #[cfg(target_os = \"linux\")] in crates/backmux/src/events/directory.rs; Linux keeps no-op sync_files and macOS keeps kqueue sync_files.",
+      "id": 328,
+      "issue": 53,
+      "resolved": false,
+      "updated_ms": 1797812599467,
+      "workpad": false
     }
   ],
   "events": [
@@ -4040,6 +4064,39 @@
       "seq": 325,
       "state": "Human Review",
       "time_ms": 1797812204794
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 55,
+      "note": "Peer review fixes applied in libth 0ef160e (origin/main), bumped in fa076974: onSettle calls drawCursor(0, draw(true)) for paused CRT/LCD, monitor/lcd mark drags with e._thClaimed, lens checks e._thClaimed and root data-housing/data-lcd-on. Verified check_lens/mouse/jog, cargo test, clippy -D warnings, and wasm32-unknown-unknown PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 326,
+      "state": "Human Review",
+      "time_ms": 1797812599429
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 54,
+      "note": "Peer review fix applied in fa076974: self.enroll(id) runs only on action=state, and rejected/deferred are guarded by review_required for agents. Added regression tests for proposed non-state comment + approve and rejected agent state reopen denial (35/35 backmux lib tests PASS).",
+      "related": null,
+      "revision": 0,
+      "seq": 327,
+      "state": "Human Review",
+      "time_ms": 1797812599439
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 53,
+      "note": "Peer review fix applied in fa076974: removed duplicate macOS sync_files block accidentally pasted into #[cfg(target_os = \"linux\")] in crates/backmux/src/events/directory.rs; Linux keeps no-op sync_files and macOS keeps kqueue sync_files.",
+      "related": null,
+      "revision": 0,
+      "seq": 328,
+      "state": "Human Review",
+      "time_ms": 1797812599467
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4940,7 +4997,7 @@
       "state": "Human Review",
       "ticket": true,
       "title": "macOS test_project_history.sh remaining portability gaps (process.ports ENOTSUP, todo_reconnect 1023B PATH, reload/handoff timing)",
-      "updated_ms": 1797812204794
+      "updated_ms": 1797812599467
     },
     {
       "assignee": null,
@@ -4960,7 +5017,7 @@
       "state": "Human Review",
       "ticket": true,
       "title": "Todo/Issue CLI unity, --limit docs, closed/Done normalization, and todo.replay Monty flag",
-      "updated_ms": 1797812204715
+      "updated_ms": 1797812599439
     },
     {
       "assignee": null,
@@ -4981,7 +5038,7 @@
       "state": "Human Review",
       "ticket": true,
       "title": "Browser recording player: 2D drag-pan/recenter and crisp vector-font zoom",
-      "updated_ms": 1797812204663
+      "updated_ms": 1797812599429
     }
   ],
   "relations": [
