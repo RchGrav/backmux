@@ -30,10 +30,6 @@ fn mcp_disabled() -> Reply {
 
 #[cfg(not(feature = "ai"))]
 impl Runner<'_> {
-    pub(crate) fn connection_error(&self, _e: impl ToString) -> Reply {
-        mcp_disabled()
-    }
-
     pub(in crate::api) fn owner_log_reply(
         &self,
         _command: Command,
@@ -51,10 +47,6 @@ impl Runner<'_> {
         _args: Value,
     ) -> Result<(OwnerOperation, Value), Reply> {
         Err(mcp_disabled())
-    }
-
-    pub(super) fn owner_failure(&self, _body: Value) -> Reply {
-        mcp_disabled()
     }
 
     pub(in crate::api) fn wait_owner(

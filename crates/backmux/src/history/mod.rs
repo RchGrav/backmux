@@ -11,7 +11,9 @@ mod snapshot;
 use crate::agent_registry::{self, find_harness, same_harness_or_id};
 use crate::agent_text::sanitize_agent_text;
 use crate::util::cancel::CancelPipe;
-use crate::util::sys::{parse_rfc3339_ms, resolve_home_dir};
+#[cfg(feature = "ai")]
+use crate::util::sys::parse_rfc3339_ms;
+use crate::util::sys::resolve_home_dir;
 use crate::vault::{mask::SecretMasker, Vault};
 use serde::Serialize;
 use serde_json::Value;
@@ -49,7 +51,9 @@ impl Turns {
 enum Source {
     Recording(PathBuf, Option<String>),
     Json(PathBuf),
+    #[cfg(feature = "ai")]
     OpenCode(PathBuf),
+    #[cfg(feature = "ai")]
     Agy(PathBuf),
 }
 
@@ -271,10 +275,6 @@ impl<'a> Catalog<'a> {
             Source::OpenCode(path) => databases::read_opencode(path, s, &mut turns)?,
             #[cfg(feature = "ai")]
             Source::Agy(path) => databases::read_agy(path, s, &mut turns)?,
-            #[cfg(not(feature = "ai"))]
-            Source::OpenCode(_) | Source::Agy(_) => {
-                return Err("Conversation database reading is disabled in this build (FEAT_AI=0).".into())
-            }
         }
         for t in &mut turns.0 {
             t.text = self.clean(&t.text)
@@ -297,6 +297,7 @@ fn modified(path: &Path) -> u64 {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as u64)
 }
+#[cfg(feature = "ai")]
 fn time(s: &str) -> u64 {
     parse_rfc3339_ms(s).unwrap_or(0)
 }

@@ -3,7 +3,9 @@
 pub mod cancel;
 pub mod jsonrpc;
 pub mod pid_wait;
+#[cfg(feature = "ai")]
 pub mod provider_keys;
 pub mod sys;
+#[cfg(feature = "ai")]
 pub mod system_prompt;
 pub mod text;

@@ -96,7 +96,7 @@ pub mod script {
     use serde_json::Value;
     pub const WORKER: &str = "backmux-script-worker";
     pub type WorkerFn = fn(&str, &Value) -> Result<Value, String>;
-    pub fn install_worker(_f: WorkerFn) -> Result<(), ()> {
+    pub fn install_worker(_f: WorkerFn) -> Result<(), WorkerFn> {
         Ok(())
     }
     impl Runner<'_> {

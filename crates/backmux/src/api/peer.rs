@@ -2,8 +2,10 @@
 //! request data on stdin and retain ownership of the transport process group.
 pub(super) mod stream;
 mod termination;
+#[cfg(feature = "ai")]
+use super::native::Output;
 use super::{
-    native::{Output, Runner},
+    native::Runner,
     Reply,
 };
 use serde_json::{json, Value};
@@ -63,6 +65,7 @@ impl Runner<'_> {
         Ok(Some(command))
     }
 
+    #[cfg(feature = "ai")]
     pub(crate) fn peer_exchange(&self, command: Command, input: &str) -> Result<Output, Reply> {
         let runner = Runner {
             masker: None,

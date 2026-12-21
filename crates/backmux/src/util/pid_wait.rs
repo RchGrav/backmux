@@ -1,6 +1,7 @@
 //! Event-driven child process exit wait helpers (`pidfd_open`+`poll` on Linux,
 //! `kqueue` `EVFILT_PROC` on macOS).
 use std::io;
+#[cfg(feature = "ai")]
 use std::process::Child;
 use std::time::{Duration, Instant};
 
@@ -108,6 +109,7 @@ fn wait_pid_event(_pid: i32, _deadline: Instant) -> PidWaitOutcome {
     PidWaitOutcome::Unsupported
 }
 
+#[cfg(feature = "ai")]
 pub(crate) fn wait_child_exit(
     child: &mut Child,
     timeout: Duration,

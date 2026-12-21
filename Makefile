@@ -26,9 +26,34 @@ GEN := gen$(PROFILE_DIR)
 VERSION_STAMP := $(OBJ)/version.stamp
 $(shell mkdir -p $(OBJ); [ "$$(cat $(VERSION_STAMP) 2>/dev/null)" = '$(VERSION)' ] || printf '%s\n' '$(VERSION)' > $(VERSION_STAMP))
 
-TH_TARGET_DIR := target
+VARIANT ?= full
+ifeq ($(VARIANT),mux)
+FEAT_AI ?= 0
+else ifeq ($(VARIANT),slim)
+FEAT_AI ?= 0
+FEAT_WEB ?= 0
+FEAT_MONTY ?= 0
+FEAT_FX ?= 0
+FEAT_PLAYER ?= 0
+endif
+FEAT_AI ?= 1
+FEAT_WEB ?= 1
+FEAT_MONTY ?= 1
+FEAT_FX ?= 1
+FEAT_PLAYER ?= 1
+BM_FEAT_TAG := $(FEAT_AI)$(FEAT_WEB)$(FEAT_MONTY)$(FEAT_FX)$(FEAT_PLAYER)
+BM_FEAT_SUFFIX := $(if $(filter 11111,$(BM_FEAT_TAG)),,-f$(BM_FEAT_TAG))
+BM_COMMA := ,
+BM_EMPTY :=
+BM_SPACE := $(BM_EMPTY) $(BM_EMPTY)
+BM_APP_FEATS := $(strip $(if $(filter 1,$(FEAT_AI)),ai) $(if $(filter 1,$(FEAT_WEB)),web) $(if $(filter 1,$(FEAT_MONTY)),monty) $(if $(filter 1,$(FEAT_FX)),fx) $(if $(filter 1,$(FEAT_PLAYER)),player))
+TH_FEAT_CARGOFLAGS := --no-default-features --features log-filter$(if $(filter 1,$(FEAT_PLAYER)),$(BM_COMMA)player)
+APP_FEAT_CARGOFLAGS := --no-default-features --features $(if $(BM_APP_FEATS),$(subst $(BM_SPACE),$(BM_COMMA),$(BM_APP_FEATS)),api-core)
+CORE_FEAT_CARGOFLAGS := $(APP_FEAT_CARGOFLAGS)
+
+TH_TARGET_DIR := target$(BM_FEAT_SUFFIX)
 ifeq ($(RELEASE_SIZE),1)
-TH_TARGET_DIR := target/release-size
+TH_TARGET_DIR := target/release-size$(BM_FEAT_SUFFIX)
 override CFLAGS += -Oz -ffunction-sections -fdata-sections
 ifneq ($(UNAME_S),Darwin)
 override LDFLAGS += -s
@@ -116,7 +141,7 @@ TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
 rust_sources = $(wildcard $(1)/*.rs) $(foreach dir,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(dir))))
 TH_SRCS := crates/libth/build.rs $(call rust_sources,crates/libth/src) $(wildcard crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux.a
-CORE_SRCS := WORKFLOW.md scripts/symphony_continuation.txt scripts/symphony_skills.py scripts/symphony_pr_body.py scripts/symphony_media.py scripts/symphony_remote.py third_party/symphony/pull_request_template.md $(wildcard third_party/symphony/.codex/skills/*/*) third_party/symphony/LICENSE third_party/symphony/NOTICE crates/backmux/build.rs $(wildcard scripts/recipes/*.py) crates/backmux/src/api/actions.json $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
+CORE_SRCS := WORKFLOW.md scripts/symphony_continuation.txt scripts/symphony_skills.py scripts/symphony_pr_body.py scripts/symphony_media.py scripts/symphony_remote.py third_party/symphony/pull_request_template.md $(wildcard third_party/symphony/.codex/skills/*/*) third_party/symphony/LICENSE third_party/symphony/NOTICE crates/backmux/build.rs crates/backmux/assets/font_pack.zst $(wildcard scripts/recipes/*.py) crates/backmux/src/api/actions.json $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
 APP_SRCS := $(call rust_sources,crates/backmux-app/src) crates/backmux-app/Cargo.toml $(CORE_SRCS)
 # Discard unreferenced sections from the Rust static libraries.
@@ -132,7 +157,7 @@ INCLUDES := -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include -Icr
 ALL_CPPFLAGS := $(CPPFLAGS) $(EXTRA_CPPFLAGS) $(INCLUDES) $(VERSION_CPPFLAG)
 TEST_CPPFLAGS := -DBACKMUX_TESTING -DBACKMUX_BOOT_ID_PATH='"/tmp/backmux_test_boot_id"'
 # Each object records the headers it read ($(OBJ)/x.d), so editing a header
-# (font_data.h, console.h, ...) rebuilds what uses it; objects also depend on
+# (backmux_font.h, console.h, ...) rebuilds what uses it; objects also depend on
 # this Makefile, so changed build rules (or objects from before .d files)
 # rebuild once.
 DEPFLAGS := -MMD -MP
@@ -175,7 +200,7 @@ ifneq ($$(strip $$($(1)_SRCS)),)
 $$($(1)_LIB).started: $$($(1)_SRCS) $$(if $$(wildcard $$($(1)_LIB)),,FORCE)
 	@mkdir -p $$(dir $$@)
 	@touch $$@.tmp
-	$$(CARGO_ENV) $$(CARGO) build --locked --release --target-dir $$(TH_TARGET_DIR) -p $(2) $$(TH_TARGET_FLAG) $$(TH_CARGOFLAGS)
+	$$(CARGO_ENV) $$(CARGO) build --locked --release --target-dir $$(TH_TARGET_DIR) -p $(2) $$(TH_TARGET_FLAG) $$($(1)_FEAT_CARGOFLAGS) $$(TH_CARGOFLAGS)
 	@test -f $$($(1)_LIB) && mv -f $$@.tmp $$@
 
 # Cargo can replace the archive while Make updates its prerequisite.
@@ -268,6 +293,7 @@ install: backmux
 	install -m 0755 backmux "$(DESTDIR)$(BINDIR)/backmux"
 	install -d "$(DESTDIR)$(PREFIX)/share/licenses/backmux"
 	install -m 0644 crates/backmux/src/weather/scene/stars.LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/backmux/"
+	install -m 0644 third_party/dejavu/LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/backmux/dejavu.LICENSE"
 
 $(TEST_OBJ)/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)

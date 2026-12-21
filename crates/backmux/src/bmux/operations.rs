@@ -10,11 +10,13 @@ type Result<T> = std::result::Result<T, String>;
 use crate::util::cancel::CancelPipe;
 use serde_json::{json, Value};
 
+#[cfg(feature = "ai")]
 pub(super) struct Options<'a> {
     values: std::collections::HashMap<&'a str, &'a str>,
     ids: Vec<&'a str>,
 }
 
+#[cfg(feature = "ai")]
 impl<'a> Options<'a> {
     pub(super) fn parse(
         args: &'a [String],

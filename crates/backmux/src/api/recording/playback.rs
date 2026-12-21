@@ -125,6 +125,7 @@ impl Player {
     }
 }
 
+#[cfg(feature = "ai")]
 pub struct ReplayFrame {
     pub target: String,
     pub run: u64,
@@ -140,6 +141,7 @@ pub struct ReplayFrame {
 
 /// Resolve an absolute event timestamp to the matching recorded run and render
 /// the frame at or immediately preceding `event_ns`.
+#[cfg(feature = "ai")]
 pub(crate) fn render_target_at(
     runner: &Runner<'_>,
     target: &str,

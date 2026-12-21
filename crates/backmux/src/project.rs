@@ -87,6 +87,7 @@ fn manifest(root: &Path) -> Option<PathBuf> {
 impl Project {
     // Branch names appear in both shell examples and the checkout hook.
     // Accept simple branch paths only and never interpret them as shell input.
+    #[cfg(any(feature = "ai", feature = "web"))]
     pub(crate) fn integration_branch(root: &Path) -> Result<Option<String>, &'static str> {
         let Some(path) = manifest(root) else {
             return Ok(None);

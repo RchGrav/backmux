@@ -24,10 +24,16 @@ use crate::util::sys::parse_https_host;
 use crate::util::sys::resolve_home_dir;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs::{self, DirBuilder};
+#[cfg(feature = "http")]
+use std::fs::DirBuilder;
+use std::fs;
+#[cfg(feature = "http")]
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+#[cfg(feature = "http")]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "http")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -36,6 +42,7 @@ pub const DEFAULT_REGISTRY_URL: &str =
 pub const REGISTRY_CACHE_TTL: Duration = Duration::from_secs(86_400);
 pub const ENV_REGISTRY_URL: &str = "BACKMUX_AGENT_REGISTRY_URL";
 pub const ENV_REGISTRY_FILE: &str = "BACKMUX_AGENT_REGISTRY_FILE";
+#[cfg(feature = "http")]
 static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn all_harnesses() -> &'static [BuiltinHarness] {
@@ -270,6 +277,7 @@ pub fn import_registry_json(text: &str) -> Result<NativeAgentManifest, String> {
     Ok(NativeAgentManifest { version, agents, source_is_local_file: false })
 }
 
+#[cfg(feature = "http")]
 pub(crate) fn write_cache_atomic(path: &Path, content: &str) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("refusing non-absolute cache path: {}", path.display()));

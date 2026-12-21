@@ -51,11 +51,15 @@ while [ $# -gt 0 ]; do
 done
 
 VARIANT="full"
-APP_CARGOFLAGS=""
-LIBTH_CARGOFLAGS=""
+FEAT_AI=1
+FEAT_WEB=1
+FEAT_MONTY=1
+FEAT_FX=1
+FEAT_PLAYER=1
 if [ "${#variant_args[@]}" -gt 0 ]; then
   eval "$(bash scripts/build_matrix.sh "${variant_args[@]}" --print-flags)"
 fi
+export VARIANT FEAT_AI FEAT_WEB FEAT_MONTY FEAT_FX FEAT_PLAYER
 
 out="${1:-dist}"
 mkdir -p "$out"
@@ -99,26 +103,23 @@ verify_emit() { # target binary should_run
   emit "$1" "$2"
 }
 
+rename_variant_tarball() { # target
+  local src_name="backmux-${ver}-${1}.tar.xz"
+  local dst_name="backmux-${VARIANT}-${ver}-${1}.tar.xz"
+  if [ "$VARIANT" != "full" ] && [ -f "$out/$src_name" ]; then
+    mv -f "$out/$src_name" "$out/$dst_name"
+    printf '    packaged: %s\n' "$dst_name"
+  fi
+}
+
 case "$os" in
 Darwin)
   section "macOS native ($hostm, variant=$VARIANT)"
   make clean >/dev/null
-  if [ "$VARIANT" = "full" ]; then
-    if make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' \
-         CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' >"$log" 2>&1; then
-      show backmux; verify_emit "macos-$hostm" backmux 1
-    else bfail; fi
-  else
-    # shellcheck disable=SC2086
-    if env -u CFLAGS CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-         cargo build --locked --release --target-dir target/release-size -p libth $LIBTH_CARGOFLAGS >"$log" 2>&1 && \
-       env -u CFLAGS CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-         cargo build --locked --release --target-dir target/release-size -p backmux-app $APP_CARGOFLAGS >>"$log" 2>&1 && \
-       make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' APP_SRCS= CORE_SRCS= TH_SRCS= \
-         CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' >>"$log" 2>&1; then
-      show backmux; verify_emit "macos-$hostm" backmux 1
-    else bfail; fi
-  fi
+  if make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' \
+       CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' >"$log" 2>&1; then
+    show backmux; verify_emit "macos-$hostm" backmux 1
+  else bfail; fi
   ;;
 Linux)
   case "$hostm" in
@@ -146,6 +147,7 @@ Linux)
       section "$target"
       if bash scripts/build_linux_target.sh "$target" "$ver" "$out" >"$log" 2>&1; then
         tail -3 "$log"
+        rename_variant_tarball "$target"
         ok=$((ok + 1))
       else bfail; fi
     done
@@ -169,6 +171,7 @@ Linux)
       section "$target"
       if bash scripts/build_linux_target.sh "$target" "$ver" "$out" >"$log" 2>&1; then
         tail -3 "$log"
+        rename_variant_tarball "$target"
         ok=$((ok + 1))
       else bfail; fi
     done
