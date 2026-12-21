@@ -831,6 +831,14 @@
       "resolved": false,
       "updated_ms": 1797879726513,
       "workpad": false
+    },
+    {
+      "body": "Wave 7C (BM-63 Phase 2: Quad-Stream 16fps Split-Plane v2.0 cutover) ready for peer review on feature/wave7c-split-plane-v2 (code c6698374, libth feature/pinot-split-plane-v2 @ 39c0c6f). Clean cutover deleting v1 scrollback.rs (PNSB RowData); added LOGICAL_ARENA (PNLG, 1B line header, StyleSpan, OSC8_TABLE, sparse 64-line dir, sparse meta_overrides), UNDO_ARENA (PNUN, O(1) CoW reverse + LogicalSplice prefix/suffix diff), compact PNK2 LogicalAdvance/LogicalTailAdvance archive refs (zero 2x duplication), SPATIAL_ARENA (0B pure console, 0x10 SPATIAL_RESIZE, 90% anchor promotion), empirical agy BubbleTea v2 CUU/?2026h..l FNV graduation, PINOT002 web/pinot_reader.js (W_play reflow, East Asian wide-grapheme wrap, top-down Y_spatial, resize anchor preservation), and web/live.js (subcellQ4 raycasting, 10B UP_MOUSE 0x30, terminal-owned default when !?1000h..1006h). Updated 1 test assertion: tests/test_bm30_pinot_holder.py:175 PINOT001->PINOT002. Verified macOS arm64: 0 libth .rs/.h >500L, pinot_core 13/13, pinot_wire_pty 8/8, pinot_spool_stdio 4/4, build_matrix.sh --variant all PASS (full+slim tests, clippy -D warnings, wasm32, staticlibs), pinotcord release 948K (record/inspect/export --html/--binary/--search/check_pinot.js PASS), JS 5/5 PASS, make -j4 backmux backmux-test (-Werror) PASS, make lint PASS, clippy backmux+backmux-app -D warnings PASS, backmux-app 63/63, backmux holder+web 16/16, test_bm30_pinot_holder.py PASS. Zero protected files modified. 6-scene release pinot_bench (v2_stored vs raw PTY / v2_zstd): idle_blink_64beats 385B -> 281B (1.37x) / 210B (1.83x); scroll_200_lines 6890B -> 8253B (0.83x) / 1031B (6.68x) [vs 30480B v1]; live_scroll_flood 29696B -> 29642B (1.00x) / 985B (30.15x) [vs 70594B v1]; fake_damage_100beats 11495B -> 2263B (5.08x) / 806B (14.26x); hybrid_composer_60b 3345B -> 1729B (1.93x) / 561B (5.96x); agy_bubbletea_inline 2458B -> 924B (2.66x) / 469B (5.24x); TOTAL 54269B -> 43092B (1.26x) / 4062B (13.36x) [vs 95534B v1].",
+      "id": 433,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797883488365,
+      "workpad": false
     }
   ],
   "events": [
@@ -5585,6 +5593,17 @@
       "seq": 432,
       "state": "In Progress",
       "time_ms": 1797879726513
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 63,
+      "note": "Wave 7C (BM-63 Phase 2: Quad-Stream 16fps Split-Plane v2.0 cutover) ready for peer review on feature/wave7c-split-plane-v2 (code c6698374, libth feature/pinot-split-plane-v2 @ 39c0c6f). Clean cutover deleting v1 scrollback.rs (PNSB RowData); added LOGICAL_ARENA (PNLG, 1B line header, StyleSpan, OSC8_TABLE, sparse 64-line dir, sparse meta_overrides), UNDO_ARENA (PNUN, O(1) CoW reverse + LogicalSplice prefix/suffix diff), compact PNK2 LogicalAdvance/LogicalTailAdvance archive refs (zero 2x duplication), SPATIAL_ARENA (0B pure console, 0x10 SPATIAL_RESIZE, 90% anchor promotion), empirical agy BubbleTea v2 CUU/?2026h..l FNV graduation, PINOT002 web/pinot_reader.js (W_play reflow, East Asian wide-grapheme wrap, top-down Y_spatial, resize anchor preservation), and web/live.js (subcellQ4 raycasting, 10B UP_MOUSE 0x30, terminal-owned default when !?1000h..1006h). Updated 1 test assertion: tests/test_bm30_pinot_holder.py:175 PINOT001->PINOT002. Verified macOS arm64: 0 libth .rs/.h >500L, pinot_core 13/13, pinot_wire_pty 8/8, pinot_spool_stdio 4/4, build_matrix.sh --variant all PASS (full+slim tests, clippy -D warnings, wasm32, staticlibs), pinotcord release 948K (record/inspect/export --html/--binary/--search/check_pinot.js PASS), JS 5/5 PASS, make -j4 backmux backmux-test (-Werror) PASS, make lint PASS, clippy backmux+backmux-app -D warnings PASS, backmux-app 63/63, backmux holder+web 16/16, test_bm30_pinot_holder.py PASS. Zero protected files modified. 6-scene release pinot_bench (v2_stored vs raw PTY / v2_zstd): idle_blink_64beats 385B -> 281B (1.37x) / 210B (1.83x); scroll_200_lines 6890B -> 8253B (0.83x) / 1031B (6.68x) [vs 30480B v1]; live_scroll_flood 29696B -> 29642B (1.00x) / 985B (30.15x) [vs 70594B v1]; fake_damage_100beats 11495B -> 2263B (5.08x) / 806B (14.26x); hybrid_composer_60b 3345B -> 1729B (1.93x) / 561B (5.96x); agy_bubbletea_inline 2458B -> 924B (2.66x) / 469B (5.24x); TOTAL 54269B -> 43092B (1.26x) / 4062B (13.36x) [vs 95534B v1].",
+      "related": null,
+      "revision": 0,
+      "seq": 433,
+      "state": "In Progress",
+      "time_ms": 1797883488365
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6695,7 +6714,7 @@
       "state": "In Progress",
       "ticket": true,
       "title": "Build pinotcord (16fps planar-XOR 2-tier radix-16 infinite-seek recorder, corridor-Bezier mouse, Unix socket & zero-Tokio WebGL cord) per docs/pinotcord-spec.md",
-      "updated_ms": 1797878428432
+      "updated_ms": 1797883488365
     },
     {
       "assignee": null,
