@@ -559,6 +559,14 @@
       "resolved": false,
       "updated_ms": 1797825167050,
       "workpad": false
+    },
+    {
+      "body": "Addressed Wave 4B peer-review fixes (5eca05d6): accurate Agent Review TUI controls/shortcuts ([a] Approve merge, [h] Escalate -> Human Review, [c] Request rework) and Web UI override bar; added pool::has_configured_reviewer + escalate_if_no_reviewer so single-harness / worker-only pools escalate to Human Review instead of self-reviewing or stalling. Re-verified: make lint PASS, clippy -D warnings PASS, backmux-app 68/68, backmux lib 35/35, full builds PASS, todo_native_runner.py PASS, test_todo_window.sh PASS.",
+      "id": 351,
+      "issue": 27,
+      "resolved": false,
+      "updated_ms": 1797825614411,
+      "workpad": false
     }
   ],
   "events": [
@@ -4411,6 +4419,17 @@
       "seq": 350,
       "state": "Human Review",
       "time_ms": 1797825167064
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 27,
+      "note": "Addressed Wave 4B peer-review fixes (5eca05d6): accurate Agent Review TUI controls/shortcuts ([a] Approve merge, [h] Escalate -> Human Review, [c] Request rework) and Web UI override bar; added pool::has_configured_reviewer + escalate_if_no_reviewer so single-harness / worker-only pools escalate to Human Review instead of self-reviewing or stalling. Re-verified: make lint PASS, clippy -D warnings PASS, backmux-app 68/68, backmux lib 35/35, full builds PASS, todo_native_runner.py PASS, test_todo_window.sh PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 351,
+      "state": "Human Review",
+      "time_ms": 1797825614411
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4822,7 +4841,7 @@
       "state": "Human Review",
       "ticket": true,
       "title": "Phase 2: Decouple Todo from ACP with native CLI runner, harness pool & peer review",
-      "updated_ms": 1797825167064
+      "updated_ms": 1797825614411
     },
     {
       "assignee": null,
