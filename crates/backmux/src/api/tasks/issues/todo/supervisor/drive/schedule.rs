@@ -204,21 +204,34 @@ impl Schedule {
             }
             return Ok(None);
         }
-        if state == "agent review"
+        let is_agent_review = state == "agent review";
+        let is_supervisor_review = state == "supervisor review";
+        let is_review = is_agent_review || is_supervisor_review;
+        if is_agent_review
             && review_lane::escalate_if_flagged(&j, id, &flow.review, c.actor)?
         {
             self.waiting.remove(&id);
             return Ok(None);
         }
-        let is_review = state == "agent review";
         let exclude = if is_review {
             let rev = j.summary(id)?["revision"].as_i64().unwrap_or(0);
             review_lane::last_implementer(&j, id, rev)?
         } else {
             None
         };
-        if is_review
+        if is_agent_review
             && escalate_if_no_reviewer(&j, id, flow, exclude.as_deref(), c.actor)?
+        {
+            self.waiting.remove(&id);
+            return Ok(None);
+        }
+        if is_supervisor_review
+            && !pool::has_configured_role(
+                &flow.pool,
+                pool::HarnessRole::Orchestrator,
+                exclude.as_deref(),
+                flow.review.require_distinct_reviewer,
+            )
         {
             self.waiting.remove(&id);
             return Ok(None);
@@ -243,7 +256,9 @@ impl Schedule {
                     |r| r.get(0),
                 )
                 .unwrap_or(1);
-            let wanted_role = if is_review {
+            let wanted_role = if is_supervisor_review {
+                pool::HarnessRole::Orchestrator
+            } else if is_agent_review {
                 pool::HarnessRole::Reviewer
             } else {
                 pool::HarnessRole::Worker
@@ -294,7 +309,11 @@ impl Schedule {
                 a["env"] = json!(entry.env);
             }
             if is_review {
-                a["role"] = json!("review");
+                a["role"] = json!(if is_supervisor_review {
+                    "supervisor_review"
+                } else {
+                    "review"
+                });
                 if let Some(ex) = exclude {
                     a["review_target"] = json!(ex);
                 }
@@ -306,7 +325,11 @@ impl Schedule {
                 a["runner"] = json!("native");
             }
             if is_review {
-                a["role"] = json!("review");
+                a["role"] = json!(if is_supervisor_review {
+                    "supervisor_review"
+                } else {
+                    "review"
+                });
             }
             (a, host)
         };
@@ -337,10 +360,12 @@ fn escalate_if_no_reviewer(
     if pool::has_configured_reviewer(&flow.pool, exclude, flow.review.require_distinct_reviewer) {
         return Ok(false);
     }
-    review_lane::escalate_to_human(
+    let target = flow.review.normalized_escalation_state()?;
+    review_lane::escalate_to_state(
         j,
         id,
-        "Escalated to Human Review (no distinct reviewer harness configured).",
+        target,
+        &format!("Escalated to {target} (no distinct reviewer harness configured)."),
         actor,
     )?;
     Ok(true)
@@ -449,5 +474,88 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(j.summary(worker_id).unwrap()["state"], "Human Review");
+    }
+
+    #[test]
+    fn supervisor_review_escalation_orchestrator_routing_and_pause_when_inactive() {
+        let root = Path::new("/missing-backmux-test");
+        let wf_dir = std::env::temp_dir().join(format!("bm_sup_rev_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&wf_dir);
+        let tasks_dir = wf_dir.join("tasks");
+        std::fs::create_dir_all(&tasks_dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tasks_dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let path = tasks_dir.join("journal.sqlite");
+        let j = open(&path, true).unwrap();
+        let actor = json!({"id": "tester"});
+
+        // Default workflow omits 'supervisor review' from active_states -> pauses cleanly.
+        let mut flow = workflow::load(root, root, &json!({"workflow": "builtin"})).unwrap();
+        flow.review.escalation_state = "Supervisor Review".into();
+        let id = j
+            .write_ticket(
+                true,
+                &json!({"title": "Check framing", "state": "Agent Review"}),
+                &actor,
+                true,
+            )
+            .unwrap()["issue"]["id"]
+            .as_i64()
+            .unwrap();
+        assert!(escalate_if_no_reviewer(&j, id, &flow, Some("impl-a"), &actor).unwrap());
+        assert_eq!(j.summary(id).unwrap()["state"], "Supervisor Review");
+        assert_eq!(j.route(id, &flow.tracker).unwrap(), None);
+
+        // Opting 'supervisor review' into active_states routes to Orchestrator excluding last_implementer.
+        j.db.execute("INSERT INTO todo_control VALUES(1,'owner',0)", [])
+            .unwrap();
+        j.db.execute(
+            "INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms)
+             VALUES(?1,0,'owner','implementation','orch-a',0,'handoff',1)",
+            [id],
+        )
+        .unwrap();
+        let active_wf = "---\ntracker:\n  kind: backmux\n  active_states:\n    - todo\n    - supervisor review\nreview:\n  escalation_state: Supervisor Review\n  require_distinct_reviewer: true\npool:\n  - name: orch-a\n    harness: codex\n    roles: [worker, orchestrator]\n  - name: orch-b\n    harness: claude\n    roles: [orchestrator]\n---\nReview prompt.\n";
+        std::fs::write(wf_dir.join("WORKFLOW.md"), active_wf).unwrap();
+        let active_flow = workflow::load(&wf_dir, &wf_dir, &json!({})).unwrap();
+        assert_eq!(
+            j.route(id, &active_flow.tracker).unwrap().as_deref(),
+            Some("supervisor review")
+        );
+        // Release the test journal's sidecar flock before Schedule::claim opens it.
+        drop(j);
+        let proj = Project::resolve(&wf_dir).unwrap();
+        let empty = json!({});
+        let ctx = Context {
+            path: &path,
+            cwd: wf_dir.clone(),
+            project: &proj,
+            owner: "owner".into(),
+            actor: &actor,
+            args: &empty,
+            skills: json!({}),
+        };
+        let mut sched = Schedule::default();
+        let claim = sched.claim(&ctx, &active_flow, &[], id).unwrap();
+        let (claimed, claimed_state, _, _) = claim.expect("expected orchestrator claim");
+        assert_eq!(claimed_state, "supervisor review");
+        assert_eq!(claimed.role, "supervisor_review");
+        assert_eq!(claimed.plan["agent_name"], "orch-b");
+        assert_eq!(claimed.plan["review_target"], "orch-a");
+
+        // When only last_implementer is an Orchestrator, pause cleanly without self-review.
+        let mut self_only = active_flow;
+        self_only.pool.retain(|e| e.name == "orch-a");
+        {
+            let j2 = open(&path, false).unwrap();
+            j2.db
+                .execute("UPDATE todo_runs SET status='handoff' WHERE issue=?1", [id])
+                .unwrap();
+        }
+        assert!(sched.claim(&ctx, &self_only, &[], id).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&wf_dir);
     }
 }

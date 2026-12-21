@@ -48,8 +48,8 @@ fn diff_loc(workspace: Option<&str>) -> (i64, i64) {
     (added, removed)
 }
 
-/// Record a review decision when an issue transitions out of `Agent Review` or
-/// `Human Review` into `Merging`, `Done`, or `Rework`.
+/// Record a review decision when an issue transitions out of `Agent Review`,
+/// `Supervisor Review`, or `Human Review` into `Merging`, `Done`, or `Rework`.
 pub(super) fn record_transition(
     j: &Journal,
     issue_id: i64,
@@ -58,7 +58,7 @@ pub(super) fn record_transition(
     actor: &Value,
     note: &str,
 ) {
-    if !matches!(from_state, "Agent Review" | "Human Review") {
+    if !matches!(from_state, "Agent Review" | "Supervisor Review" | "Human Review") {
         return;
     }
     if !matches!(to_state, "Merging" | "Done" | "Rework") {
@@ -214,5 +214,43 @@ mod tests {
         assert_eq!(row["first_pass_approvals"], 1);
         assert_eq!(row["rework_count"], 1);
         assert_eq!(row["findings_caught"], 2);
+    }
+
+    #[test]
+    fn records_supervisor_review_transitions() {
+        let j = open(Path::new("/missing-backmux-test/telemetry_sup"), false).unwrap();
+        let actor = json!({"id": "orchestrator-a"});
+        let id = j
+            .write_ticket(
+                true,
+                &json!({"title": "Check arch", "state": "Supervisor Review"}),
+                &actor,
+                true,
+            )
+            .unwrap()["issue"]["id"]
+            .as_i64()
+            .unwrap();
+        j.db.execute(
+            "INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms)
+             VALUES(?1,0,'o','implementation','codex-worker',0,'handoff',1)",
+            [id],
+        )
+        .unwrap();
+        record_transition(&j, id, "Supervisor Review", "Merging", &actor, "approved");
+        record_transition(
+            &j,
+            id,
+            "Supervisor Review",
+            "Rework",
+            &actor,
+            "- update doc",
+        );
+        let stats = summarize(&j).unwrap();
+        let row = &stats[0];
+        assert_eq!(row["harness"], "codex-worker");
+        assert_eq!(row["reviews"], 2);
+        assert_eq!(row["first_pass_approvals"], 1);
+        assert_eq!(row["rework_count"], 1);
+        assert_eq!(row["findings_caught"], 1);
     }
 }

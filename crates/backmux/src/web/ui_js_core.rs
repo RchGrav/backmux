@@ -83,7 +83,7 @@ function fmtStateBadge(s) {
   if (["done", "closed", "verified", "valid"].includes(lower)) return `<span class="status-pill pill-live">✓ ${esc(v)}</span>`;
   if (["human review", "proposed", "needs-info", "rework", "merging"].includes(lower)) return `<span class="status-pill pill-warn">▲ ${esc(v)}</span>`;
   if (["failed", "rejected", "blocked", "disconnected"].includes(lower)) return `<span class="status-pill pill-err">✕ ${esc(v)}</span>`;
-  if (["in progress", "running", "todo"].includes(lower)) return `<span class="status-pill pill-info">● ${esc(v)}</span>`;
+  if (["in progress", "running", "todo", "supervisor review"].includes(lower)) return `<span class="status-pill pill-info">● ${esc(v)}</span>`;
   return `<span class="status-pill">○ ${esc(v)}</span>`;
 }
 

@@ -84,6 +84,16 @@ impl TodoPanel {
             .collect()
     }
 
+    pub(super) fn supervisor_review_items(&self) -> Vec<Value> {
+        self.status["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|i| i["state"].as_str() == Some("Supervisor Review"))
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn current_list(&self) -> Vec<Value> {
         match self.tab {
             ViewTab::Today => {
@@ -110,7 +120,11 @@ impl TodoPanel {
                 }
                 out
             }
-            ViewTab::Review => self.review_items(),
+            ViewTab::Review => {
+                let mut out = self.review_items();
+                out.extend(self.supervisor_review_items());
+                out
+            }
             ViewTab::Live => self.status["running"]
                 .as_array()
                 .into_iter()

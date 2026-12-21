@@ -80,6 +80,8 @@ simulates the GitHub side of the workflow.
 | Backlog | A human decides when to move the ticket to Todo. |
 | Todo | The agent moves the ticket to In Progress before creating the workpad and planning. Open prerequisites prevent dispatch. |
 | In Progress | The agent updates the same workpad, validates, pushes, links the PR and addresses feedback. |
+| Agent Review | Autonomous peer review by a distinct `reviewer` harness. Flagged epic/arch tickets escalate to `review.escalation_state` (`Human Review` by default, or `Supervisor Review`). |
+| Supervisor Review | Technical review lane for orchestrated/multi-machine runs. Opt `"supervisor review"` into `tracker.active_states` to dispatch an `orchestrator` pool harness (excluding `last_implementer`); otherwise pauses cleanly for an external supervisor without inflating Human Review counts. |
 | Human Review | Work pauses for review. Use `backmux todo state 1 Rework` for changes or `backmux todo state 1 Merging` to approve landing. |
 | Rework | The prompt calls for closing the previous PR, removing the workpad, and starting a fresh branch and plan. |
 | Merging | The agent follows the land skill until the PR merges, then moves the ticket to Done. |

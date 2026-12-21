@@ -38,7 +38,8 @@ Track project issues
   create <title> [--state Backlog] [--note <text>] [--priority <level>]
          [--related <id>] [--blockedBy <id>]
                             Defaults to Todo. Open prerequisites block dispatch.
-  state <id> <state>        Use quotes for "In Progress" or "Human Review".
+  state <id> <state>        Quote multi-word states like "In Progress",
+                            "Supervisor Review", or "Human Review".
                             A human moves reviewed work to Merging.
   list [--state <state>] [--priority <level>] [--assignee <name>]
        [--query <words>] [--after <id>] [--limit <1..50>]

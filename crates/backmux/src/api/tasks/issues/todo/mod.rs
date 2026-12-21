@@ -427,6 +427,7 @@ impl Journal {
                 _ if eligible => "ready",
                 "Backlog" => "backlog",
                 "Agent Review" => "agent_review",
+                "Supervisor Review" => "supervisor_review",
                 "Human Review" => "review",
                 "Todo" if blocked => "blocked",
                 _ if ticket => "inactive",

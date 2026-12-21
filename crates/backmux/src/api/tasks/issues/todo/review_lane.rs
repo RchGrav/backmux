@@ -8,6 +8,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_escalation_state() -> String {
+    "Human Review".into()
+}
+
 fn default_human_labels() -> Vec<String> {
     ["architecture", "epic", "breaking", "human-review", "security"]
         .into_iter()
@@ -24,6 +28,8 @@ pub(super) struct ReviewConfig {
     pub require_distinct_reviewer: bool,
     #[serde(default = "default_human_labels")]
     pub human_review_labels: Vec<String>,
+    #[serde(default = "default_escalation_state")]
+    pub escalation_state: String,
 }
 
 impl Default for ReviewConfig {
@@ -32,6 +38,24 @@ impl Default for ReviewConfig {
             enabled: true,
             require_distinct_reviewer: true,
             human_review_labels: default_human_labels(),
+            escalation_state: default_escalation_state(),
+        }
+    }
+}
+
+impl ReviewConfig {
+    pub(super) fn normalized_escalation_state(&self) -> Result<&'static str> {
+        let s = self.escalation_state.trim();
+        if s.eq_ignore_ascii_case("human review") {
+            Ok("Human Review")
+        } else if s.eq_ignore_ascii_case("supervisor review") {
+            Ok("Supervisor Review")
+        } else {
+            Err(Reply::fail(
+                "workflow_parse_error",
+                "review.escalation_state must be 'Human Review' or 'Supervisor Review'.",
+                "workflow",
+            ))
         }
     }
 }
@@ -71,15 +95,21 @@ pub(super) fn last_implementer(j: &Journal, id: i64, rev: i64) -> Result<Option<
     .map_err(failure)
 }
 
-/// Transition a ticket in `Agent Review` to `Human Review` with an audit note.
-pub(super) fn escalate_to_human(j: &Journal, id: i64, note: &str, actor: &Value) -> Result<()> {
+/// Transition a ticket to an escalation review state with an audit note.
+pub(super) fn escalate_to_state(
+    j: &Journal,
+    id: i64,
+    state: &str,
+    note: &str,
+    actor: &Value,
+) -> Result<()> {
     j.transaction(|| {
         j.write_ticket(
             false,
             &json!({
                 "id": id,
                 "action": "state",
-                "state": "Human Review",
+                "state": state,
                 "note": note,
             }),
             actor,
@@ -89,8 +119,9 @@ pub(super) fn escalate_to_human(j: &Journal, id: i64, note: &str, actor: &Value)
     Ok(())
 }
 
-/// If a ticket in `Agent Review` requires human sign-off, escalate it to `Human Review`
-/// and return `true` so the scheduler pauses without dispatching an autonomous reviewer.
+/// If a ticket in `Agent Review` requires escalation, move it to
+/// `cfg.escalation_state` (`Human Review` by default, or `Supervisor Review`)
+/// and return `true` so the scheduler pauses or reroutes it cleanly.
 pub(super) fn escalate_if_flagged(
     j: &Journal,
     id: i64,
@@ -100,10 +131,12 @@ pub(super) fn escalate_if_flagged(
     if !requires_human_review(j, id, cfg)? {
         return Ok(false);
     }
-    escalate_to_human(
+    let target = cfg.normalized_escalation_state()?;
+    escalate_to_state(
         j,
         id,
-        "Escalated to Human Review (flagged architectural/epic ticket).",
+        target,
+        &format!("Escalated to {target} (flagged architectural/epic ticket)."),
         actor,
     )?;
     Ok(true)
@@ -154,5 +187,46 @@ mod tests {
         assert_eq!(j.summary(arch).unwrap()["state"], "Human Review");
         assert!(escalate_if_flagged(&j, epic, &cfg, &actor).unwrap());
         assert_eq!(j.summary(epic).unwrap()["state"], "Human Review");
+    }
+
+    #[test]
+    fn escalation_state_supports_supervisor_review_and_rejects_invalid() {
+        let j = open(Path::new("/missing-backmux-test/review_lane_sup"), false).unwrap();
+        let actor = json!({"id": "tester"});
+        let epic = j
+            .write_ticket(
+                true,
+                &json!({"title": "[EPIC] Split scheduler", "state": "Agent Review"}),
+                &actor,
+                true,
+            )
+            .unwrap()["issue"]["id"]
+            .as_i64()
+            .unwrap();
+        let arch = j
+            .write_ticket(
+                true,
+                &json!({"title": "New wire envelope", "labels": ["architecture"], "state": "Agent Review"}),
+                &actor,
+                true,
+            )
+            .unwrap()["issue"]["id"]
+            .as_i64()
+            .unwrap();
+        let cfg = ReviewConfig {
+            escalation_state: "supervisor review".into(),
+            ..ReviewConfig::default()
+        };
+        assert_eq!(cfg.normalized_escalation_state().unwrap(), "Supervisor Review");
+        assert!(escalate_if_flagged(&j, epic, &cfg, &actor).unwrap());
+        assert_eq!(j.summary(epic).unwrap()["state"], "Supervisor Review");
+        assert!(escalate_if_flagged(&j, arch, &cfg, &actor).unwrap());
+        assert_eq!(j.summary(arch).unwrap()["state"], "Supervisor Review");
+
+        let bad = ReviewConfig {
+            escalation_state: "Merging".into(),
+            ..ReviewConfig::default()
+        };
+        assert!(bad.normalized_escalation_state().is_err());
     }
 }

@@ -184,7 +184,15 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         .host
         .masker
         .mask_str(rendered["prompt"].as_str().unwrap_or(""));
-    let prompt = if live.claim.role == "review" {
+    let prompt = if live.claim.role == "supervisor_review" {
+        let target = live.claim.plan["review_target"]
+            .as_str()
+            .unwrap_or("previous implementation");
+        format!(
+            "[Supervisor Review]\nReview the diff, verification evidence, and architectural alignment for BM-{} (implemented by {target}).\nAdvance passing work to Merging, send findings to Rework, or escalate to Human Review.\n\n{base_prompt}",
+            live.claim.id
+        )
+    } else if live.claim.role == "review" {
         let target = live.claim.plan["review_target"]
             .as_str()
             .unwrap_or("previous implementation");

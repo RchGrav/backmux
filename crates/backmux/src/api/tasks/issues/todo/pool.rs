@@ -132,11 +132,12 @@ fn is_exhausted(q: Option<&QuotaRow>, now_ms: i64) -> bool {
     q.exhausted || q.remaining == Some(0)
 }
 
-/// Return true when `pool` defines at least one reviewer-capable entry allowed
-/// to review work implemented by `exclude` (ignoring temporary quota/concurrency).
+/// Return true when `pool` defines at least one entry for `role` allowed to
+/// review work implemented by `exclude` (ignoring temporary quota/concurrency).
 /// An empty pool (single-harness mode) only allows review when `!require_distinct`.
-pub(super) fn has_configured_reviewer(
+pub(super) fn has_configured_role(
     pool: &[PoolEntry],
+    role: HarnessRole,
     exclude: Option<&str>,
     require_distinct: bool,
 ) -> bool {
@@ -144,10 +145,18 @@ pub(super) fn has_configured_reviewer(
         return !require_distinct;
     }
     pool.iter().any(|entry| {
-        entry.accepts_role(HarnessRole::Reviewer)
+        entry.accepts_role(role)
             && !(require_distinct
                 && exclude.is_some_and(|ex| !ex.is_empty() && entry.name == ex))
     })
+}
+
+pub(super) fn has_configured_reviewer(
+    pool: &[PoolEntry],
+    exclude: Option<&str>,
+    require_distinct: bool,
+) -> bool {
+    has_configured_role(pool, HarnessRole::Reviewer, exclude, require_distinct)
 }
 
 /// Select the best available harness from `pool` for `role`, avoiding exhausted
@@ -202,7 +211,7 @@ pub(super) fn select_entry_with_hosts<'a>(
             }
         }
         if require_distinct
-            && role == HarnessRole::Reviewer
+            && matches!(role, HarnessRole::Reviewer | HarnessRole::Orchestrator)
             && exclude_agent.is_some_and(|ex| !ex.is_empty() && entry.name == ex)
         {
             continue;
