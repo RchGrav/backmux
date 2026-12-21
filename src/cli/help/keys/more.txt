@@ -4,8 +4,9 @@ WITHOUT THE PREFIX
                    into the next zone at a zone's edge
   Ctrl-Alt-arrows  Move one subquad, swapping with any occupant
   Shift-PgUp       Scroll back one page
-  Paste            In a local Codex pane, an empty bracketed paste
-                   sends Ctrl-V so Codex can read a clipboard image.
+  Paste            An empty bracketed paste sends Ctrl-V to local Codex
+                   or pastes an image path in Antigravity or Gemini CLI
+                   running locally. Text pastes keep their contents.
   With pane lock on (Ctrl-Space \), the pane's program receives these keys.
 
 SELECT AND MOVE WITH THE PREFIX
@@ -27,6 +28,8 @@ SHELLS AND ZONES
                     If the pane is full, try the next pane. If the zone
                     is full, try the next available zone.
   Ctrl-Space /      Open the Native Agent Launcher (i: interface fallback).
+  Ctrl-Space I      Paste a clipboard image path in a local pane.
+                    Gemini CLI gets @path. Does not press Enter.
   Ctrl-Space v      Send Ctrl-V to the active program. Programs with
                     image paste support read their own clipboard.
   Ctrl-Space t      Open or close Terminal zones: arrows and 1-9 go

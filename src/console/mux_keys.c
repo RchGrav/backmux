@@ -358,6 +358,9 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     }
     switch (key) {
+    case 'I':
+        mux_image_start(m, NULL);
+        return 0;
     case 'v': /* A terminal emulator can consume Ctrl-V before it reaches the program. */
         if (f && !mux_play_on(m, f) && !mux_scroll_on(m, f)) {
             const unsigned char paste = 0x16;

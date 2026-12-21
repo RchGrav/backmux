@@ -153,14 +153,26 @@ struct fg_child_hunt {
     pid_t fg_pgrp;
     char *out;
     size_t n;
-    bool found;
+    pid_t found;
 };
 
 static int fg_child_cb(pid_t child, void *ctx) {
     struct fg_child_hunt *h = ctx;
     if (getpgid(child) != h->fg_pgrp) return 0;
-    h->found = pid_runs_agent(child, h->out, h->n, h->mode);
+    if (pid_runs_agent(child, h->out, h->n, h->mode)) h->found = child;
     return h->found;
+}
+
+static pid_t agent_pid(pid_t fg, char *out, size_t n, int mode) {
+    if (fg <= 0) return 0;
+    if (pid_runs_agent(fg, out, n, mode)) return fg;
+    struct fg_child_hunt h = {mode, fg, out, n, 0};
+    (void)backmux_proc_for_each_child(fg, fg_child_cb, &h);
+    return h.found;
+}
+
+pid_t backmux_foreground_agent_pid(pid_t group, char *out, size_t n) {
+    return agent_pid(group, out, n, BM_AGENT_LABEL);
 }
 
 /* Uncached check of whether a known agent harness currently holds the PTY's
@@ -174,11 +186,7 @@ static bool foreground(int pty_fd, pid_t root_pid, char *out, size_t n, int mode
         if (backmux_proc_foreground_group(root_pid, &fg) != 0) fg = -1;
     }
     if (fg <= 0) fg = root_pid;
-    if (fg <= 0) return false;
-    if (pid_runs_agent(fg, out, n, mode)) return true;
-    struct fg_child_hunt h = {mode, fg, out, n, false};
-    (void)backmux_proc_for_each_child(fg, fg_child_cb, &h);
-    return h.found;
+    return agent_pid(fg, out, n, mode) > 0;
 }
 
 

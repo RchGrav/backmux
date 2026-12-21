@@ -11,6 +11,7 @@ mod cell;
 mod changes;
 mod chat;
 mod chat_history;
+mod clipboard;
 #[cfg(not(test))]
 mod comp_capture;
 mod compositor;

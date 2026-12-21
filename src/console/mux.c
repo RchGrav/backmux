@@ -85,7 +85,7 @@ struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
     int input, requests, changes_fd, web_fd, todo_start, todo_count, chat_start, chat_count, bus_start, bus_count;
-    int activity, activity_guard, icons;
+    int activity, activity_guard, icons, image;
 };
 
 int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t *fd_cap, size_t *pane_cap,
@@ -190,7 +190,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     m->watermarks = bm_watermarks_new();
-    *fd_cap = 16 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 17 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     char init_cwd[BACKMUX_PATH_MAX] = "";
@@ -324,6 +324,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     mux_export_fds(m, pfds + nf);
     nf += 2;
     pfds[nf++] = (struct pollfd){.fd = m->fx && m->fx->monitoring ? bm_weather_fd() : -1, .events = POLLIN};
+    console->image = (int)nf;
+    pfds[nf++] = (struct pollfd){.fd = bm_image_fd(m->image), .events = POLLIN};
     console->icons = (int)nf;
     pfds[nf++] = (struct pollfd){.fd = bm_watermarks_fd(m->watermarks), .events = POLLIN};
     console->input = -1;
@@ -471,6 +473,8 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
             return BM_DETACH;
         }
     }
+    if (pfds[console->image].revents && pfds[console->image].fd == bm_image_fd(m->image))
+        mux_image_done(m, false);
     return BM_WAIT;
 }
 
@@ -489,6 +493,7 @@ void bm_console_close(struct bm_console *console, int result) {
     mux_motion_cancel(m);
     backmux_term_signals_restore(&console->signals);
     mux_play_leave(m);
+    mux_image_done(m, true);
     mux_manager_close(m);
     if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
     if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }

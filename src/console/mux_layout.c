@@ -195,6 +195,7 @@ void mux_set_focus(struct mux *m, struct pane *p) {
     if (mux_is_zoomed(m) && p->id[0] && strcmp(bm_zoom_pane_id(m->zoom_peek), p->id) != 0)
         bm_zoom_follow(m->zoom_peek, p->id);
     bool moved = m->active != p;
+    if (moved) mux_image_done(m, true);
     if (moved) focus_told(m, p);
     m->active = p;
     mux_base_refresh(m);

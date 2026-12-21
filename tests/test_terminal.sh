@@ -567,3 +567,7 @@ PY
   "$b" wait inner --regex '^NORMAL *$' --timeout 5000 || { "$b" screenshot inner --ruler >&2; return 1; }
   "$b" end outer inner >/dev/null 2>&1 || true
 }
+
+# Keep the terminal input scenarios together without growing this file further.
+# shellcheck source=tests/test_image_paste.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_image_paste.sh"

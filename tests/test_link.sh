@@ -487,7 +487,33 @@ test_link_updates() { link_exchange updates; }
 test_link_duplex() { link_exchange duplex; }
 test_link_backlog() { link_exchange backlog; }
 
+link_image_steps() {
+  local b="$BACKMUX_TEST_BIN"
+  link_there -dt --name farimg -- sh -c 'echo IMAGE-REMOTE; exec cat' >/dev/null || return 1
+  "$b" remote link there >/dev/null || return 1
+  link_wait_file "$(link_store_here)/there.list" "tty 0 farimg " || return 1
+  "$b" -dt --size 120 30 --name imgws -- "$BACKMUX_TEST_REAL_BIN" shell --name imgsh /bin/sh >/dev/null || return 1
+  wait_screen imgws 'imgsh' || return 1
+  "$b" send imgws -k C-Space -k r || return 1
+  wait_screen imgws 'Record Manager' || return 1
+  "$b" send imgws --text /farimg -k Enter || return 1
+  wait_screen imgws 'farimg@there' || return 1
+  "$b" send imgws -k Enter || return 1
+  wait_screen imgws 'IMAGE-REMOTE' || return 1
+  "$b" send imgws -k C-Space -k I || return 1
+  wait_screen imgws 'Image paste needs a local foreground program'
+}
+
+test_link_image_paste() {
+  link_setup || return 1
+  local rc=0
+  link_image_steps || rc=$?
+  link_cleanup
+  return $rc
+}
+
 register_link_tests() {
+  run_test "Image path paste refuses a linked pane" test_link_image_paste
   run_test "A link reads and writes large process lists concurrently" test_link_duplex
   run_test "Concurrent links reserve separate names and preserve held messages on reconnect" test_link_reservations
   run_test "A link follows chat renames, inbox messages and new layouts" test_link_updates

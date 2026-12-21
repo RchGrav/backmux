@@ -30,6 +30,7 @@ sending either byte to the program.
 | Task | Keys | Result |
 | --- | --- | --- |
 | Detach pane | Ctrl-Space ] | Detach the active pane and leave its process running. Detaching the last pane returns to the invoking terminal. |
+| Paste image path | Ctrl-Space I | Save a clipboard image as a private PNG and insert its path into the local program without pressing Enter. |
 | Send Ctrl-V | Ctrl-Space v | Send Ctrl-V to the active program when the terminal emulator intercepts that key. The program handles clipboard access. |
 | End process | Ctrl-Space k | Close the active pane and end its process. Click `[x]` for a specific pane. An idle shell exits immediately. For running programs, Enter confirms and Esc cancels. The process record stays. |
 | Leave the panes | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running. |
@@ -275,13 +276,23 @@ Paste with your terminal's paste shortcut. In Windows Terminal, use Ctrl-V
 if it is bound to Paste. For an image without text, Windows Terminal can
 [send an empty bracketed paste](https://github.com/microsoft/terminal/blob/main/src/cascadia/TerminalApp/TerminalPage.cpp).
 
-In a local `backmux shell` pane, Backmux converts an empty bracketed paste
-to Ctrl-V when Codex has the foreground and has enabled bracketed paste.
-Codex then reads the clipboard. An empty clipboard produces the same event.
-Text pastes keep their contents. Claude handles its own paste events.
+In a local `backmux shell` pane with bracketed paste enabled, an empty
+paste sends Ctrl-V to foreground Codex. Claude handles its own paste events.
+For Antigravity and Gemini CLI, Backmux reads the clipboard image and
+inserts a PNG path (`@path` for Gemini CLI). An empty clipboard can produce
+the same event. Text pastes keep their contents.
 
-If your terminal sends no paste event, press Ctrl-Space v to send Ctrl-V
-to the active program.
+If the terminal sends no event, Ctrl-Space v sends Ctrl-V to the program.
+**Ctrl-Space I** (uppercase I) pastes a clipboard image path in a local pane,
+including a shell. Backmux does not press Enter. The program decides whether
+to attach the file and must have permission to read it. Changing focus or
+the foreground program can cancel a pending paste. Backmux does not send
+image paths to linked machines.
+
+On WSL, Backmux tries Windows PowerShell first. Linux clipboard readers
+require `wl-paste` or `xclip` with PNG data and `timeout`. Backmux stores
+images in a private directory under `/tmp` and removes images at least
+24 hours old on the next image read. Paths may appear in recordings.
 
 ## Open links
 

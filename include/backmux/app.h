@@ -8,6 +8,13 @@
 #include <stdint.h>
 #include "backmux/app_todo.h"
 
+/* Start copies target. Poll the borrowed fd for HUP. Finish consumes the
+ * job, copying a matching path to caller-owned out or cancelling on NULL target. */
+struct bm_image;
+struct bm_image *bm_image_start(const char *target);
+int bm_image_fd(const struct bm_image *job);
+bool bm_image_finish(struct bm_image *job, const char *target, char *out, size_t cap);
+
 struct backmux_store;
 struct backmux_help_view;
 struct backmux_help_page;

@@ -20,6 +20,7 @@ api-core = ["backmux/api-core"]
 [dependencies]
 backmux = { path = "../backmux", default-features = false }
 libc = "0.2"
+png = "0.17.16"
 serde_json = "1"
 unicode-width = "0.2"
 monty = { version = "=1.7.0", optional = true }

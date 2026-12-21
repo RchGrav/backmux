@@ -7107,7 +7107,7 @@ run_test "Bash output reflows when a divider moves and returns when the pane wid
 run_test "A colored Bash prompt reflows once in the live pane and recording" test_colored_prompt_reflow
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
 run_test "clipboard helpers, wrapped URLs, pane OSC 52, and Alt-drag copy" test_clipboard_helpers_and_program_osc52
-run_test "Translate empty bracketed pastes for Codex and preserve text and Claude input" test_codex_empty_paste
+register_paste_tests
 run_test "the prefix then LF (Enter before raw mode) opens a new pane, as Enter does" test_prefix_lf_opens_pane
 run_test "zoom stays on across pane and window selection, including PuTTY keys" test_zoom_navigation_and_putty_keys
 run_test "the log viewer searches the full archive and restores the previous filter" test_archive_viewer_searches_both_ends
