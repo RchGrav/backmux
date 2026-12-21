@@ -13,6 +13,8 @@ Commands
   backmux remote ls           List linked/configured remote machines
   backmux api process.list '{"machine":"<name>"}'
                               List processes on a linked machine
+  backmux api script.run '{"recipe":"todo_rollup"}'
+                              Run sandboxed Monty scripts or recipes
 Help topics (read with backmux help <topic>)
   backmux help issue          Record work and review proposals
   {vault_help}          Use stored credentials safely

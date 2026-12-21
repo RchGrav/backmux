@@ -117,16 +117,24 @@ impl Catalog {
         self.0.keys().cloned().collect()
     }
 
-    pub fn describe(&self, args: &Value) -> Result<Reply, Reply> {
-        let actions = if let Some(name) = args["method"].as_str() {
-            vec![self.0.get(name).ok_or_else(denied)?]
+    pub fn describe(&self, config: &Config, args: &Value) -> Result<Reply, Reply> {
+        let (actions, recipes) = if let Some(name) = args["method"].as_str() {
+            (vec![self.0.get(name).ok_or_else(denied)?], None)
         } else {
             let query = super::super::catalog::Query::new(args);
-            self.0.values().filter(|spec| query.matches(spec)).collect()
+            let acts = self.0.values().filter(|spec| query.matches(spec)).collect();
+            let list = if args["method"].is_null() {
+                Some(super::recipes::list(config))
+            } else {
+                None
+            };
+            (acts, list)
         };
-        Ok(Reply::ok(
-            json!({"actions":actions,"max_calls":super::MAX_CALLS}),
-        ))
+        let mut body = json!({"actions":actions,"max_calls":super::MAX_CALLS});
+        if let Some(list) = recipes {
+            body["recipes"] = json!(list);
+        }
+        Ok(Reply::ok(body))
     }
 
     pub fn validate(

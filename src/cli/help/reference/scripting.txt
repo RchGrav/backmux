@@ -53,3 +53,10 @@ TIMEOUTS
 Screen waits and send durations accept milliseconds or ms, s, m suffixes.
 Inbox, monitor, and msg reply timeouts accept whole milliseconds only.
 --timeout 0 disables the timeout. Defaults differ by command; see its help.
+
+MONTY RECIPES
+Backmux ships a sandboxed Monty Python worker for multi-call read summaries:
+  backmux api script.catalog                      List actions and recipes
+  backmux api script.run '{"recipe":"todo_rollup"}'  Run a built-in recipe
+  backmux api script.run '{"source":"..."}'       Run inline Monty Python
+Project overrides in .backmux/scripts/<name>.py take precedence over built-ins.

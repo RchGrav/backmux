@@ -101,6 +101,7 @@ impl Frame {
 
 mod catalog;
 mod checkpoint;
+mod recipes;
 use self::catalog::Catalog;
 use super::{native::Runner, Reply};
 use crate::vault::mask::mask_json_value;
@@ -213,9 +214,10 @@ impl Runner<'_> {
         let after = args["pause_after_requests"].as_str();
         let mut pause = args["pause_before"].as_str();
         let mut original_store = None;
+        let mut recipe_meta: Option<(String, &'static str)> = None;
         let (mut catalog, mut calls, mut next) = match name {
             "script.catalog" => {
-                return Catalog::new(self.config, &Value::Null, &[])?.describe(args)
+                return Catalog::new(self.config, &Value::Null, &[])?.describe(self.config, args)
             }
             "script.discard" => {
                 Store::open(self.config)?.discard(args["checkpoint"].as_str().unwrap())?;
@@ -258,8 +260,15 @@ impl Runner<'_> {
                         }
                     }
                 }
+                let source = if let Some(recipe_name) = args["recipe"].as_str() {
+                    let (src, tier) = recipes::resolve(self.config, recipe_name)?;
+                    recipe_meta = Some((recipe_name.to_owned(), tier));
+                    src
+                } else {
+                    args["source"].as_str().unwrap().into()
+                };
                 let start = Frame::Start {
-                    source: args["source"].as_str().unwrap().into(),
+                    source,
                     inputs: args.get("inputs").cloned().unwrap_or_else(|| json!({})),
                     methods: catalog.methods(),
                     pause_before: pause.map(str::to_owned),
@@ -280,9 +289,12 @@ impl Runner<'_> {
             revision.check(self.config)?;
             match reply {
                 Frame::Done { value, stdout } => {
-                    break Ok(Reply::ok(
-                        json!({"value":value,"stdout":stdout,"calls":calls}),
-                    ))
+                    let mut body = json!({"value":value,"stdout":stdout,"calls":calls});
+                    if let Some((rname, tier)) = &recipe_meta {
+                        body["recipe"] = json!(rname);
+                        body["recipe_tier"] = json!(tier);
+                    }
+                    break Ok(Reply::ok(body));
                 }
                 Frame::Failed(message) => {
                     break Err(Reply::fail("script_error", &message, "script"))
@@ -355,7 +367,7 @@ impl Runner<'_> {
                     let mut runner = Runner { ..*self };
                     runner.allow_condition_time(&args);
                     let mut reply = if method == "script.catalog" {
-                        catalog.describe(&args)
+                        catalog.describe(self.config, &args)
                     } else if method == "message.received" {
                         let actor = runner.participant()?;
                         if actor["process"] != args["target"] {
