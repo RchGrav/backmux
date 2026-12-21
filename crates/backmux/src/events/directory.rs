@@ -28,6 +28,8 @@ mod imp {
             self.register(wanted, libc::IN_CLOSE_WRITE)
         }
 
+        pub fn sync_files(&mut self, _wanted: &[&std::path::Path]) {}
+
         // SQLite readers can open a writable descriptor. Closing that
         // descriptor must not wake another reader of the same database.
         pub(super) fn register(&mut self, wanted: &BTreeSet<PathBuf>, extra: u32) -> Vec<PathBuf> {
@@ -69,6 +71,78 @@ mod imp {
                 }
             }
             added
+        }
+
+        /// Watch individual files on macOS so in-place writes trigger kqueue
+        /// (directory EVFILT_VNODE alone misses writes to existing child files).
+        pub fn sync_files(&mut self, wanted: &[&std::path::Path]) {
+            if self.kq < 0 {
+                return;
+            }
+            let keep: BTreeSet<PathBuf> = wanted.iter().map(|p| p.to_path_buf()).collect();
+            let stale: Vec<PathBuf> = self
+                .files
+                .keys()
+                .filter(|p| !keep.contains(*p))
+                .cloned()
+                .collect();
+            for p in stale {
+                if let Some(vfd) = self.files.remove(&p) {
+                    unsafe {
+                        let _ = libc::close(vfd);
+                    }
+                }
+            }
+            for path in keep {
+                let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
+                    continue;
+                };
+                if let Some(&vfd) = self.files.get(&path) {
+                    // Re-arm if the file was atomically replaced (different inode).
+                    let mut st_path: libc::stat = unsafe { std::mem::zeroed() };
+                    let mut st_fd: libc::stat = unsafe { std::mem::zeroed() };
+                    let same = unsafe {
+                        libc::stat(cpath.as_ptr(), &mut st_path) == 0
+                            && libc::fstat(vfd, &mut st_fd) == 0
+                            && st_path.st_dev == st_fd.st_dev
+                            && st_path.st_ino == st_fd.st_ino
+                    };
+                    if same {
+                        continue;
+                    }
+                    unsafe {
+                        let _ = libc::close(vfd);
+                    }
+                    self.files.remove(&path);
+                }
+                let vfd = unsafe { libc::open(cpath.as_ptr(), O_EVTONLY | libc::O_CLOEXEC) };
+                if vfd < 0 {
+                    continue;
+                }
+                let kev = libc::kevent {
+                    ident: vfd as usize,
+                    filter: libc::EVFILT_VNODE,
+                    flags: libc::EV_ADD | libc::EV_CLEAR,
+                    fflags: libc::NOTE_WRITE
+                        | libc::NOTE_EXTEND
+                        | libc::NOTE_DELETE
+                        | libc::NOTE_RENAME
+                        | libc::NOTE_ATTRIB,
+                    data: 0,
+                    udata: std::ptr::null_mut(),
+                };
+                let zero = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: 0,
+                };
+                if unsafe { libc::kevent(self.kq, &kev, 1, std::ptr::null_mut(), 0, &zero) } == 0 {
+                    self.files.insert(path, vfd);
+                } else {
+                    unsafe {
+                        let _ = libc::close(vfd);
+                    }
+                }
+            }
         }
 
         pub fn drain(&mut self) -> bool {
@@ -118,6 +192,7 @@ mod imp {
     pub struct DirWatcher {
         kq: i32,
         vnodes: BTreeMap<PathBuf, i32>,
+        files: BTreeMap<PathBuf, i32>,
     }
 
     impl DirWatcher {
@@ -131,6 +206,7 @@ mod imp {
             Self {
                 kq,
                 vnodes: BTreeMap::new(),
+                files: BTreeMap::new(),
             }
         }
 
@@ -196,6 +272,78 @@ mod imp {
             added
         }
 
+        /// Watch individual files on macOS so in-place writes trigger kqueue
+        /// (directory EVFILT_VNODE alone misses writes to existing child files).
+        pub fn sync_files(&mut self, wanted: &[&std::path::Path]) {
+            if self.kq < 0 {
+                return;
+            }
+            let keep: BTreeSet<PathBuf> = wanted.iter().map(|p| p.to_path_buf()).collect();
+            let stale: Vec<PathBuf> = self
+                .files
+                .keys()
+                .filter(|p| !keep.contains(*p))
+                .cloned()
+                .collect();
+            for p in stale {
+                if let Some(vfd) = self.files.remove(&p) {
+                    unsafe {
+                        let _ = libc::close(vfd);
+                    }
+                }
+            }
+            for path in keep {
+                let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
+                    continue;
+                };
+                if let Some(&vfd) = self.files.get(&path) {
+                    // Re-arm if the file was atomically replaced (different inode).
+                    let mut st_path: libc::stat = unsafe { std::mem::zeroed() };
+                    let mut st_fd: libc::stat = unsafe { std::mem::zeroed() };
+                    let same = unsafe {
+                        libc::stat(cpath.as_ptr(), &mut st_path) == 0
+                            && libc::fstat(vfd, &mut st_fd) == 0
+                            && st_path.st_dev == st_fd.st_dev
+                            && st_path.st_ino == st_fd.st_ino
+                    };
+                    if same {
+                        continue;
+                    }
+                    unsafe {
+                        let _ = libc::close(vfd);
+                    }
+                    self.files.remove(&path);
+                }
+                let vfd = unsafe { libc::open(cpath.as_ptr(), O_EVTONLY | libc::O_CLOEXEC) };
+                if vfd < 0 {
+                    continue;
+                }
+                let kev = libc::kevent {
+                    ident: vfd as usize,
+                    filter: libc::EVFILT_VNODE,
+                    flags: libc::EV_ADD | libc::EV_CLEAR,
+                    fflags: libc::NOTE_WRITE
+                        | libc::NOTE_EXTEND
+                        | libc::NOTE_DELETE
+                        | libc::NOTE_RENAME
+                        | libc::NOTE_ATTRIB,
+                    data: 0,
+                    udata: std::ptr::null_mut(),
+                };
+                let zero = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: 0,
+                };
+                if unsafe { libc::kevent(self.kq, &kev, 1, std::ptr::null_mut(), 0, &zero) } == 0 {
+                    self.files.insert(path, vfd);
+                } else {
+                    unsafe {
+                        let _ = libc::close(vfd);
+                    }
+                }
+            }
+        }
+
         pub fn drain(&mut self) -> bool {
             if self.kq < 0 {
                 return false;
@@ -240,6 +388,11 @@ mod imp {
                     let _ = libc::close(vfd);
                 }
             }
+            for (_, vfd) in std::mem::take(&mut self.files) {
+                unsafe {
+                    let _ = libc::close(vfd);
+                }
+            }
             if self.kq >= 0 {
                 unsafe {
                     let _ = libc::close(self.kq);
@@ -265,6 +418,7 @@ mod imp {
         pub fn sync_dirs(&mut self, _: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
             Vec::new()
         }
+        pub fn sync_files(&mut self, _: &[&std::path::Path]) {}
         pub fn drain(&mut self) -> bool {
             false
         }

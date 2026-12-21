@@ -540,9 +540,9 @@ def remote_workers():
         remote = Path.cwd() / host
         remote.mkdir()
         (remote / "backmux").symlink_to(binary)
-        cli("remote", "add", host, "--", "env", f"HOME={remote}",
-            f"PATH={remote}:{os.environ['PATH']}", f"BACKMUX_ACTOR_HOME={remote}",
-            f"XDG_STATE_HOME={remote}/state", f"XDG_CONFIG_HOME={remote}/config", "sh", "-c")
+        (wrap := remote / "run").write_text(f"#!/bin/sh\nexport PATH={str(remote)!r}:\"$PATH\"\nexec \"$@\"\n")
+        wrap.chmod(0o700)
+        cli("remote", "add", host, "--", str(wrap), "env", f"HOME={remote}", f"BACKMUX_ACTOR_HOME={remote}", f"XDG_STATE_HOME={remote}/state", f"XDG_CONFIG_HOME={remote}/config", "sh", "-c")
     Path("WORKFLOW.md").write_text("""---
 tracker: {kind: backmux}
 worker:
@@ -587,9 +587,9 @@ def parity():
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
-        os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
-                          XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
+    with tempfile.TemporaryDirectory(prefix="bm-todo-", dir="/tmp") as raw_home:
+        home = str(Path(raw_home).resolve())
+        os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state", XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
         for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
                      terminal_reconcile, continuation_retry, failed_creation, agent_reports, workflow_routing, parity, retry_slot, remote_workers]:
             project = Path(home) / case.__name__

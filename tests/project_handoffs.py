@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from mcp_driver import Client, binary, cli
 from script_host import local
@@ -140,6 +141,16 @@ def agent(host):
         host.action("agent.attach", broker=broker)
         assert not call("task.inbox")["events"]
         receipt = host.action("agent.delegate", agent=broker, message="inspect build")
+        delivery_id = receipt["data"]["delivery"]["id"]
+        deadline = time.monotonic() + 5.0
+        while True:
+            msg_state = host.action("message.received", target=broker, id=delivery_id)["data"]["message"]["status"]
+            active = host.action("agent.status", broker=broker)["data"]["active_turns"]
+            if msg_state in ("acknowledged", "recorded") and active == 0:
+                break
+            assert time.monotonic() < deadline, (msg_state, active)
+            time.sleep(0.02)
+        host.action("agent.attach", broker=broker)
         page = call("task.inbox")
         row, = page["events"]
         assert page["participant"]["process"] == broker, page

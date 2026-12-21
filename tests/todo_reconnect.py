@@ -52,6 +52,7 @@ def exercise(root):
 import os, shlex, sys
 from pathlib import Path
 root = Path({str(root)!r})
+os.environ['PATH'] = str({str(node)!r}) + ':' + os.environ.get('PATH', '')
 if 'backmux-shim' in sys.argv[-1] and 'for h in ' in sys.argv[-1]:
     with (root / 'clients').open('a') as f:
         print(os.getpid(), file=f)
@@ -67,7 +68,7 @@ os.execvp(args[0], args)
 """)
     transport.chmod(0o700)
     cli("remote", "add", "node", "--", str(transport), "env", f"HOME={node}",
-        f"PATH={node}:{os.environ['PATH']}", f"BACKMUX_ACTOR_HOME={node}",
+        f"BACKMUX_ACTOR_HOME={node}",
         f"XDG_STATE_HOME={node}/state", f"XDG_CONFIG_HOME={node}/config",
         "PYTHONDONTWRITEBYTECODE=1", "sh", "-c")
     Path("WORKFLOW.md").write_text("""---
@@ -141,7 +142,8 @@ disconnect-test""")
 
 if __name__ == "__main__":
     from todo import api, binary, cli, fake, project_setup, ticket
-    with tempfile.TemporaryDirectory(prefix="todo-link-") as home:
+    with tempfile.TemporaryDirectory(prefix="todo-link-", dir="/tmp") as raw_home:
+        home = str(Path(raw_home).resolve())
         os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
                           XDG_CONFIG_HOME=home + "/.config", TMPDIR=home, BACKMUX_TEST_HELP_READER="person")
         os.chdir(home)

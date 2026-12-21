@@ -177,6 +177,9 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
     let mut flow = Arc::new(current(c, cfg)?);
     let mut watcher =
         DirWatcher::database_dirs(&[c.path.parent().unwrap(), &flow.watch_dir]).map_err(error)?;
+    if let Some(wf) = flow.watch_file.as_deref() {
+        watcher.sync_files(&[wf]);
+    }
     save_config(c, &flow, None)?;
     if let Err(e) = cleanup::discover(c, &flow) {
         log(&e);
@@ -210,6 +213,9 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                 }
             }
             if changed {
+                if let Some(wf) = flow.watch_file.as_deref() {
+                    watcher.sync_files(&[wf]);
+                }
                 match current(c, cfg) {
                     Ok(new) => {
                         let changed = invalid || json!(flow.tracker) != json!(new.tracker);

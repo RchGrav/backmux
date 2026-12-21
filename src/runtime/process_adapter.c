@@ -24,11 +24,14 @@ int bm_process_ports(struct bm_process_snapshot *s, const char *const **items, s
     enum run_state state = backmux_eval_state(&s->record, backmux_boot_id_or_null(boot));
     if (state == STATE_UNKNOWN) return EIO;
     if (state == STATE_RUNNING) {
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
         return ENOTSUP;
 #else
+        if (s->record.recipe.has_host) return ENOTSUP;
+#if defined(__linux__)
         uint64_t here = backmux_current_pid_ns();
-        if (s->record.recipe.has_host || (s->record.pid_ns && here && s->record.pid_ns != here)) return ENOTSUP;
+        if (s->record.pid_ns && here && s->record.pid_ns != here) return ENOTSUP;
+#endif
         if (s->record.pgid <= 1 || s->record.sid <= 0) return ENOTSUP;
         if (backmux_observe_run_ports(&s->record, &s->ports, partial)) return EIO;
         if (*partial && !s->ports.count) return EACCES;

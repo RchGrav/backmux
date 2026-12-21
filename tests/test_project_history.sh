@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/bm-history.XXXXXXXX")"
+tmp="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/bm-history.XXXXXXXX")" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp" TEST_ROOT="$tmp" BACKMUX_ACTOR_HOME="$tmp"
 export XDG_STATE_HOME="$tmp/.local/state" XDG_CONFIG_HOME="$tmp/.config"

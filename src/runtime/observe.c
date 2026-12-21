@@ -3,6 +3,11 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/observe.h"
+#if defined(__APPLE__)
+#include <arpa/inet.h>
+#include <libproc.h>
+#include <sys/proc_info.h>
+#endif
 
 void backmux_port_list_free(struct backmux_port_list *list) {
     if (!list) {
@@ -55,8 +60,6 @@ int backmux_observe_run_pids(const struct backmux_run_record *r,
     return 0;
 }
 
-#if defined(__linux__)
-
 static int port_list_add(struct backmux_port_list *list, const char *entry) {
     if (!entry || !*entry) {
         return 0;
@@ -78,6 +81,8 @@ static int port_list_add(struct backmux_port_list *list, const char *entry) {
     list->count++;
     return 0;
 }
+
+#if defined(__linux__)
 
 /* A deduplicated set of the group's socket inodes. */
 struct inode_accum {
@@ -146,7 +151,79 @@ int backmux_observe_run_ports(const struct backmux_run_record *r,
     return 0;
 }
 
-#else /* !__linux__ */
+#elif defined(__APPLE__)
+
+static int scan_darwin_pid_ports(pid_t pid, struct backmux_port_list *out) {
+    int fd_bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (fd_bytes <= 0) return 0;
+    struct proc_fdinfo *fds = malloc((size_t)fd_bytes);
+    if (!fds) return -1;
+    int got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, fd_bytes);
+    if (got <= 0) {
+        free(fds);
+        return 0;
+    }
+    size_t count = (size_t)got / sizeof(*fds);
+    for (size_t i = 0; i < count; i++) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+        struct socket_fdinfo si;
+        int sz = proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, (int)sizeof(si));
+        if (sz != (int)sizeof(si)) continue;
+        if (si.psi.soi_kind != SOCKINFO_TCP) continue;
+        if (si.psi.soi_proto.pri_tcp.tcpsi_state != TSI_S_LISTEN) continue;
+        const struct in_sockinfo *ini = &si.psi.soi_proto.pri_tcp.tcpsi_ini;
+        unsigned port = ntohs((uint16_t)ini->insi_lport);
+        if (port == 0) continue;
+        char addr[INET6_ADDRSTRLEN] = "";
+        char entry[INET6_ADDRSTRLEN + 32];
+        if (ini->insi_vflag == INI_IPV4) {
+            if (!inet_ntop(AF_INET, &ini->insi_laddr.ina_46.i46a_addr4, addr, sizeof(addr))) continue;
+            snprintf(entry, sizeof(entry), "tcp:%s:%u", addr, port);
+        } else if (ini->insi_vflag == INI_IPV6) {
+            if (!inet_ntop(AF_INET6, &ini->insi_laddr.ina_6, addr, sizeof(addr))) continue;
+            snprintf(entry, sizeof(entry), "tcp:[%s]:%u", addr, port);
+        } else {
+            continue;
+        }
+        if (port_list_add(out, entry) != 0) {
+            free(fds);
+            return -1;
+        }
+    }
+    free(fds);
+    return 0;
+}
+
+int backmux_observe_run_ports(const struct backmux_run_record *r,
+                              struct backmux_port_list *out,
+                              bool *denied) {
+    out->incomplete_tables = false;
+    out->items = NULL;
+    out->count = 0;
+    if (denied) *denied = false;
+    if (!r || r->pgid <= 1 || r->sid <= 0) return 0;
+    int pid_bytes = proc_listpids(PROC_PGRP_ONLY, (uint32_t)r->pgid, NULL, 0);
+    if (pid_bytes <= 0) return 0;
+    pid_t *pids = malloc((size_t)pid_bytes);
+    if (!pids) return -1;
+    int got = proc_listpids(PROC_PGRP_ONLY, (uint32_t)r->pgid, pids, pid_bytes);
+    if (got > 0) {
+        size_t n = (size_t)got / sizeof(*pids);
+        for (size_t i = 0; i < n; i++) {
+            if (pids[i] <= 0) continue;
+            if (scan_darwin_pid_ports(pids[i], out) != 0) {
+                free(pids);
+                backmux_port_list_free(out);
+                errno = ENOMEM;
+                return -1;
+            }
+        }
+    }
+    free(pids);
+    return 0;
+}
+
+#else /* !__linux__ && !__APPLE__ */
 
 int backmux_observe_run_ports(const struct backmux_run_record *r, struct backmux_port_list *out, bool *denied) {
     (void)r;
