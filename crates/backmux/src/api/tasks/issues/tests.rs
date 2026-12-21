@@ -360,6 +360,57 @@ fn todo_update_enrolls_manual_issues_safely_by_actor_and_state() {
         .unwrap_err();
     assert_eq!(denied.body["error"]["code"], "review_required", "{denied:?}");
 
+    // Non-state todo.update comment on a proposed manual issue must not enroll it,
+    // so manual issue approval continues to work.
+    human
+        .todo(
+            "todo.update",
+            &json!({"id": proposed, "action": "comment", "note": "context note"}),
+        )
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": proposed, "action": "approve", "revision": 1}),
+        )
+        .unwrap();
+
+    // Agent must not reopen a human-rejected manual proposal via todo.update state.
+    let rejected = human
+        .issue("issue.create", &json!({"title": "Manual rejected"}))
+        .unwrap()
+        .body["data"]["issue"]["id"]
+        .as_i64()
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": rejected, "action": "investigate", "note": "checked"}),
+        )
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": rejected, "action": "propose", "note": "bad idea"}),
+        )
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": rejected, "action": "reject", "revision": 1, "note": "no"}),
+        )
+        .unwrap();
+    let reopen_denied = agent
+        .todo(
+            "todo.update",
+            &json!({"id": rejected, "action": "state", "state": "Todo"}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        reopen_denied.body["error"]["code"], "review_required",
+        "{reopen_denied:?}"
+    );
+
     // Local user can transition and auto-enroll the manual issue via todo.update.
     let enrolled = human
         .todo(

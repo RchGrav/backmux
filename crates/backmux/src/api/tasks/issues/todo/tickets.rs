@@ -148,7 +148,7 @@ impl Journal {
         } else {
             let id = x["id"].as_i64().unwrap();
             let cur = self.summary(id)?;
-            if !self.ticket(id)? {
+            if !self.ticket(id)? && action == "state" {
                 let cur_state = cur["state"].as_str().unwrap_or("");
                 if !human
                     && matches!(
@@ -158,6 +158,8 @@ impl Journal {
                             | "proposed"
                             | "needs-info"
                             | "revision-requested"
+                            | "rejected"
+                            | "deferred"
                     )
                 {
                     return Err(Reply::fail(
@@ -166,24 +168,7 @@ impl Journal {
                         "todo",
                     ));
                 }
-                if matches!(
-                    action,
-                    "state"
-                        | "comment"
-                        | "labels"
-                        | "priority"
-                        | "assign"
-                        | "attach"
-                        | "related"
-                        | "block"
-                        | "unblock"
-                ) {
-                    self.enroll(id)?;
-                } else {
-                    return Err(invalid(
-                        "Use backmux issue for manual issues. Move to a Todo state locally to enroll.",
-                    ));
-                }
+                self.enroll(id)?;
             }
             id
         };
