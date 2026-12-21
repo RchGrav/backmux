@@ -315,4 +315,90 @@ fn todo_list_matches_legacy_and_title_case_state_aliases() {
         .clone();
     assert_eq!(closed_lower.as_array().unwrap().len(), 1);
     assert_eq!(closed_lower[0]["id"], id2);
+    // Done and closed match each other symmetrically.
+    let done_query = r
+        .todo("todo.list", &json!({"state": "Done"}))
+        .unwrap()
+        .body["data"]["issues"]
+        .clone();
+    assert_eq!(done_query.as_array().unwrap().len(), 1);
+    assert_eq!(done_query[0]["id"], id2);
+}
+
+#[test]
+fn todo_update_enrolls_manual_issues_safely_by_actor_and_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_human = config(dir.path(), dir.path(), true);
+    let human = Runner::new(&cfg_human, None);
+    let proposed = human
+        .issue("issue.create", &json!({"title": "Manual proposal"}))
+        .unwrap()
+        .body["data"]["issue"]["id"]
+        .as_i64()
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": proposed, "action": "investigate", "note": "found bug"}),
+        )
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": proposed, "action": "propose", "note": "fix it"}),
+        )
+        .unwrap();
+
+    // Agent must not bypass human approval on an unapproved manual proposal.
+    let cfg_agent = config(dir.path(), dir.path(), false);
+    let agent = Runner::new(&cfg_agent, None);
+    let denied = agent
+        .todo(
+            "todo.update",
+            &json!({"id": proposed, "action": "state", "state": "In Progress"}),
+        )
+        .unwrap_err();
+    assert_eq!(denied.body["error"]["code"], "review_required", "{denied:?}");
+
+    // Local user can transition and auto-enroll the manual issue via todo.update.
+    let enrolled = human
+        .todo(
+            "todo.update",
+            &json!({"id": proposed, "action": "state", "state": "Todo"}),
+        )
+        .unwrap();
+    assert_eq!(enrolled.body["data"]["issue"]["state"], "Todo");
+
+    // Agent can enroll and move an already-approved manual issue.
+    let approved = human
+        .issue("issue.create", &json!({"title": "Manual approved"}))
+        .unwrap()
+        .body["data"]["issue"]["id"]
+        .as_i64()
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": approved, "action": "investigate", "note": "ok"}),
+        )
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": approved, "action": "propose", "note": "plan"}),
+        )
+        .unwrap();
+    human
+        .issue(
+            "issue.update",
+            &json!({"id": approved, "action": "approve", "revision": 1}),
+        )
+        .unwrap();
+    let ok = agent
+        .todo(
+            "todo.update",
+            &json!({"id": approved, "action": "state", "state": "In Progress"}),
+        )
+        .unwrap();
+    assert_eq!(ok.body["data"]["issue"]["state"], "In Progress");
 }

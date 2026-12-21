@@ -147,12 +147,43 @@ impl Journal {
             id
         } else {
             let id = x["id"].as_i64().unwrap();
-            self.summary(id)?;
+            let cur = self.summary(id)?;
             if !self.ticket(id)? {
-                if action != "state" || !human {
-                    return Err(invalid("Use backmux issue for manual issues. Move to a Todo state locally to enroll."));
+                let cur_state = cur["state"].as_str().unwrap_or("");
+                if !human
+                    && matches!(
+                        cur_state,
+                        "recorded"
+                            | "investigated"
+                            | "proposed"
+                            | "needs-info"
+                            | "revision-requested"
+                    )
+                {
+                    return Err(Reply::fail(
+                        "review_required",
+                        "Only a local user can approve or enroll an unapproved proposal.",
+                        "todo",
+                    ));
                 }
-                self.enroll(id)?;
+                if matches!(
+                    action,
+                    "state"
+                        | "comment"
+                        | "labels"
+                        | "priority"
+                        | "assign"
+                        | "attach"
+                        | "related"
+                        | "block"
+                        | "unblock"
+                ) {
+                    self.enroll(id)?;
+                } else {
+                    return Err(invalid(
+                        "Use backmux issue for manual issues. Move to a Todo state locally to enroll.",
+                    ));
+                }
             }
             id
         };

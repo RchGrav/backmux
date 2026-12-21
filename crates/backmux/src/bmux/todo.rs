@@ -133,9 +133,13 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
             }
         }
     } else if let Some(counts) = d["counts"].as_object() {
+        let mut merged = std::collections::BTreeMap::<&str, i64>::new();
+        for (s, n) in counts {
+            *merged.entry(display_state(s)).or_insert(0) += n.as_i64().unwrap_or(0);
+        }
         out.push(format!(
             "Project work   ·   {}",
-            counts
+            merged
                 .iter()
                 .map(|(s, n)| format!("{n} {s}"))
                 .collect::<Vec<_>>()
@@ -163,7 +167,7 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                 "#{}  {:8}  {:16}  {:15}  {}",
                 row["id"],
                 text(&row["priority"]),
-                text(&row["state"]),
+                display_state(&text(&row["state"])),
                 text(&row["next_action"]),
                 text(&row["title"])
             );
@@ -269,9 +273,39 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
     out.iter().map(|v| sanitize_agent_text(v)).collect()
 }
 
+fn display_state(s: &str) -> &str {
+    match s {
+        "closed" | "Closed" => "Done",
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalizes_closed_to_done_in_human_status_output() {
+        assert_eq!(display_state("closed"), "Done");
+        assert_eq!(display_state("Closed"), "Done");
+        assert_eq!(display_state("Done"), "Done");
+        assert_eq!(display_state("Todo"), "Todo");
+        let v = json!({
+            "status": "ok",
+            "data": {
+                "counts": {"closed": 5, "Closed": 2, "Done": 3, "Todo": 1},
+                "supervisor": {"active": false},
+                "issues": [{"id": 1, "priority": "normal", "state": "closed", "next_action": "review", "title": "Legacy"}],
+                "change_count": 0,
+                "changes": [],
+                "after": 0
+            }
+        });
+        let text = lines(&v).join("\n");
+        assert!(text.contains("10 Done"), "{text}");
+        assert!(text.contains("1 Todo"), "{text}");
+        assert!(!text.contains("closed"), "{text}");
+    }
 
     #[test]
     fn todo_status_omits_recent_activity_on_later_pages() {

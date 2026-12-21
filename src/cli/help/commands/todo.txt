@@ -3,8 +3,10 @@ usage: backmux todo [<action> [<args>...]]
 Review work and run ACP agents
 
   init                              Create WORKFLOW.md in this directory.
-  status [--since-ms <unix-ms>]     Show proposals, work and supervisor status.
-  runs [<id>]                       Read attempts and agent reports.
+  status [--since-ms <unix-ms>] [--after <id>] [--limit <1..50>]
+                                    Show proposals, work and supervisor status.
+  runs [<id>] [--after <id>] [--limit <1..50>]
+                                    Read attempts and agent reports.
   preview <id> [--attempt <n>]      Inspect the workflow prompt.
   skills                            Preview bundled ACP skill paths.
   deploy <id>                       Prepare the checkout and skills only.
@@ -38,11 +40,14 @@ Track project issues
   state <id> <state>        Use quotes for "In Progress" or "Human Review".
                             A human moves reviewed work to Merging.
   list [--state <state>] [--priority <level>] [--assignee <name>]
-       [--query <words>]    List open issues by default. Use --state all
+       [--query <words>] [--after <id>] [--limit <1..50>]
+                            List open issues by default. Use --state all
                             to include terminal issues.
-  search <words>            Search titles and history.
-  show <id>                 Read the ticket, workpad, links and history.
-  Page list, search, show, status or runs with --after and --limit.
+  search <words> [--after <id>] [--limit <1..50>]
+                            Search titles and history.
+  show <id> [--after <id>] [--limit <1..50>]
+                            Read the ticket, workpad, links and history.
+  Page list, search, show, status or runs with --after and --limit (1..50).
 
   labels <id> [<label> ...] Replace issue labels. Omit all labels to clear.
   priority <id> <level>     Choose critical, high, normal (default) or low.
