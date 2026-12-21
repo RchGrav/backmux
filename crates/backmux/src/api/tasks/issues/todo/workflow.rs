@@ -400,6 +400,17 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>
             .ssh_hosts
             .iter()
             .any(|s| s.trim().is_empty() || s.starts_with('-') || s.chars().any(char::is_control))
+        || cfg.pool.iter().any(|e| {
+            e.host
+                .as_deref()
+                .is_some_and(|s| s.trim().is_empty() || s.starts_with('-') || s.chars().any(char::is_control))
+                || e.remote_root
+                    .as_deref()
+                    .is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control))
+                || e.remote_repo
+                    .as_deref()
+                    .is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control))
+        })
     {
         return Err(bad());
     }
@@ -454,6 +465,29 @@ impl Flow {
                 .all(|e| e.effective_runner(self.runner) == pool::RunnerKind::Native);
         }
         self.runner == pool::RunnerKind::Native
+    }
+
+    pub fn all_remote_hosts(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for host in &self.worker.ssh_hosts {
+            let pair = (host.clone(), self.remote_root.clone());
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        for entry in &self.pool {
+            if let Some(host) = &entry.host {
+                let root = entry
+                    .remote_root
+                    .clone()
+                    .unwrap_or_else(|| self.remote_root.clone());
+                let pair = (host.clone(), root);
+                if !out.contains(&pair) {
+                    out.push(pair);
+                }
+            }
+        }
+        out
     }
 
     pub fn bindings(&self, x: &Value) -> Result<Value> {

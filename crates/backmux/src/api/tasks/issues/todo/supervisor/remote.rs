@@ -109,11 +109,22 @@ impl Remote {
         flow: &workflow::Flow,
         host: &str,
     ) -> Result<(Self, bool)> {
-        let raw = &flow.remote_root;
+        let raw = claim.plan["remote_root"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&flow.remote_root)
+            .to_owned();
+        let remote_repo = claim.plan["remote_repo"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let old:Option<(String,String,String)>=open(c.path,false)?.db.query_row(
             "SELECT path,identity,status FROM todo_remote WHERE issue=? AND host=? AND root=? AND status!='removed'",
-            params![claim.id,host,raw],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(failure)?;
-        let mut key = json!({"root":raw,"id":claim.id,"op":"prepare","scope":c.project.scope});
+            params![claim.id,host,&raw],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(failure)?;
+        let mut key = json!({"root":&raw,"id":claim.id,"op":"prepare","scope":c.project.scope});
+        if let Some(repo) = &remote_repo {
+            key["remote_repo"] = json!(repo);
+        }
         if let Some((path, identity, status)) = old {
             key["identity"] = json!(identity);
             key["path"] = json!(path);
@@ -163,6 +174,29 @@ impl Remote {
             )
             .map_err(failure)?;
         Ok(())
+    }
+    pub fn stage_files(
+        &self,
+        files: &std::collections::BTreeMap<String, String>,
+        remove: &[&str],
+    ) -> Result<()> {
+        let mut req = self.key.clone();
+        req["op"] = json!("stage");
+        req["files"] = json!(files);
+        req["remove"] = json!(remove);
+        execute(&self.host, req)?;
+        Ok(())
+    }
+    pub fn read_file(&self, rel_path: &str) -> Result<Option<String>> {
+        let mut req = self.key.clone();
+        req["op"] = json!("read_file");
+        req["file"] = json!(rel_path);
+        let data = execute(&self.host, req)?;
+        if data["exists"] == true {
+            Ok(data["content"].as_str().map(str::to_owned))
+        } else {
+            Ok(None)
+        }
     }
     pub fn remove(&self, c: &Context) -> Result<()> {
         let mut req = self.key.clone();
@@ -216,6 +250,37 @@ pub(super) fn hook(host: &str, path: &Path, id: i64, script: &str, root: &Path) 
         .map(|x| x.to_string_lossy())
         .collect::<Vec<_>>();
     Ok(json!({"mode":"job","argv":argv,"cwd":root}))
+}
+
+pub(super) fn native_launch_plan(
+    host: &str,
+    remote_cwd: &Path,
+    env_map: &serde_json::Map<String, Value>,
+    remote_argv: &[String],
+    local_root: &Path,
+    name: &str,
+) -> Result<Value> {
+    let mut full_argv: Vec<String> = Vec::with_capacity(1 + env_map.len() + remote_argv.len());
+    full_argv.push("env".into());
+    for (k, v) in env_map {
+        if let Some(s) = v.as_str() {
+            full_argv.push(format!("{k}={s}"));
+        }
+    }
+    full_argv.extend(remote_argv.iter().cloned());
+    let ssh = build_ssh_command(host, &full_argv, remote_cwd.to_str()).map_err(error)?;
+    let ssh_argv = std::iter::once(ssh.get_program())
+        .chain(ssh.get_args())
+        .map(|x| x.to_string_lossy())
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "mode": "pty",
+        "argv": ssh_argv,
+        "name": name,
+        "cwd": local_root,
+        "cols": 120,
+        "rows": 40,
+    }))
 }
 
 pub(super) fn discover(c: &Context, host: &str, root: &str, ids: &[i64]) -> Result<()> {
