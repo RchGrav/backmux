@@ -1,353 +1,199 @@
-# Pinot / `pinotcord` Technical Specification
+# Pinot / `pinotcord` Technical Specification (v2.0 — Quad-Stream Split-Plane)
 
-**Status:** Authoritative design specification (pre-implementation cutover)  
-**Format family:** `PINOT001` / `PNK1` (block) / `PNSTRM01` (live wire)  
-**Scope:** Standalone `pinotcord` recorder/player/web-cord binary and embedded Backmux console recording engine (superseding `THREC006` forward-only move-bytecode VM, `src/console/broker.c`, `src/shim/*`, and `third_party/libvterm`).
+**Status:** Authoritative design specification (supersedes v1 `RowData` `PNSB` scrollback; zero legacy fallback)  
+**Format family:** `PINOT002` / `PNK2` (block) / `PNIX` (index) / `PNSTRM01` (live wire)  
+**Scope:** Standalone `pinotcord` PTY protocol/recorder/player/web-cord binary and embedded Backmux console recording engine (retiring `THREC006`, `src/console/broker.c`, `src/shim/*`, `remote_embed.o`, and `third_party/libvterm`).
 
 ---
 
-## 1. System Overview & Core Invariants
+## 1. Quad-Stream Architecture & Core Invariants
 
-**Pinot** (**P**ty **In** **O**u**t**) is a binary terminal recording format, deterministic bidirectional playback engine, and live transport protocol. **`pinotcord`** is the pure-Rust PTY holder and standalone tool built on Pinot—it plugs onto or cuts off the PTY cord, records silently, streams live over Unix sockets / SSH stdio / optional WebSockets, and exports self-contained HTML, MP4, or searchable standalone executables.
+**Pinot** (**P**ty **In** **O**u**t**) is a **quad-stream** binary terminal protocol, bidirectional recorder, and compact live WebGL/SVG terminal player (smaller than `xterm.js`). All four streams lock-step onto a single power-of-2 **`16 Hz` (`62.5 ms`)** clock (`Tick = (beat << 6) | sub`, `sub` in `0..=63`, `1/128×..1024×` exact integer bit-shifts):
+
+| # | Stream | Arena / Wire | Purpose |
+| --- | --- | --- | --- |
+| 1 | **Logical Output Stream** (`R_logical`) | `LOGICAL_ARENA` + `UNDO_ARENA` | Non-XOR unwrapped UTF-8 + compact inline style spans for native top-down console output & scrollback. **Zero** 2D cell grids, **zero** trailing blank columns, **zero** soft-wrap bitmasks. Soft-wrapped dynamically at playback to `W_play`. |
+| 2 | **Spatial Grid Stream** (`R_spatial`) | `SPATIAL_ARENA` | 6-layer lazy bit-sliced planar-XOR 2D grid of recorded dimensions `(W_rec, H_spatial)` (`0 <= H_spatial <= H_rec`) tracking terminal size `(W_rec, H_rec)` and attachment row `Y_spatial`. Emits **0 bytes** on pure console beats (`H_spatial == 0`). |
+| 3 | **Keyboard Return Stream** | `UP_TEXT` `0x20`, `UP_KEY` `0x21`, `UP_PASTE` `0x22` | Client/browser `<textarea>` IME text, logical keys, and bracketed paste encoded against the child PTY's **live** modes into a bounded `64 KiB` non-blocking `POLLOUT` ring. |
+| 4 | **Mouse Return & Corridor-Bézier Stream** | `UP_MOUSE` `0x30` + Beat Pointer Overlay | Fixed 8-byte packets with raycasted `(col, row, subcell_q4)` coordinates, axis-inversion Corridor Cubic Bézier recording, split-plane wheel gating, and live SGR `?1006h` forwarding when requested by the app. |
+
+### Viewport Partition & Top-Down Attachment Modes
+
+Given playback viewport `(W_play, H_play)` and active recorded `(W_rec, H_rec, H_spatial)`:
+
+```text
+H_logical = max(0, H_play - H_spatial)
+```
+
+| Mode | Trigger | `H_spatial` & `Y_spatial` | Mouse & Scrollback Ownership |
+| --- | --- | --- | --- |
+| **Pure Console** | Primary screen, no active inline widget (`H_spatial == 0`) | `H_spatial = 0`; `SPATIAL_ARENA` emits `0 B` | Terminal/player owns scrollback, selection, OSC 8 links, wheel |
+| **Top-Down Hybrid** (`pinned_bottom = 0`) | Primary screen, inline CLI (`agy` BubbleTea v2, `gemini`, `claude`, Ink) | `Y_spatial = min(R_wrapped, H_logical)` — attaches immediately below wrapped logical output as the screen fills top-down, clamping at `H_play - H_spatial` once full | If child never requests `?1000h..1006h` (e.g., `gemini`, `agy`), terminal/player keeps full mouse, selection, link clicks, and wheel ownership |
+| **Bottom-Pinned Hybrid** (`pinned_bottom = 1`) | Explicit `DECSTBM` (`CSI 1 ; H r`, `H < H_rec`) | `Y_spatial = max(0, H_play - H_spatial)` | Wheel above `Y_spatial` scrolls `LOGICAL_ARENA` (sliding `R_spatial` off bottom: `visible_spatial = max(0, H_spatial - S_scroll)`); wheel on `R_spatial` forwards if `?1000h..1006h` |
+| **Pure Spatial** (`alt_screen = 1`) | `?1049h` / `?47h` / `?1047h` (vim, htop, full-screen TUI) | `H_spatial = H_rec, Y_spatial = 0, H_logical = 0`; `LOGICAL_ARENA` freezes underneath untouched until `?1049l` | Mouse routes to PTY when `?1000h..1006h` is active; pointer overlay still records unconditionally |
 
 ### Core Design Invariants
 
-1. **Power-of-2 Temporal Clocking:** All base timing units, sub-beat subdivisions, and speed multipliers align to binary powers of two (`2^n`), eliminating cumulative floating-point drift across extended forward or backward scrubbing.
-2. **Stateless Symmetric Planar Spatial XOR:** Beat transitions are bitwise XORs over flat byte planes:
-   - Forward: `B_t = Shift(B_{t-1}, K) ^ Delta_t`
-   - Backward: `B_{t-1} = Unshift(B_t ^ Delta_t, -K, evicted_rows)`
-   Because XOR is its own inverse, the exact same beat delta steps **both forward and backward directly on raw stream bytes** with **zero `Vec<Note>` heap undo stack** and no forward pre-pass.
-3. **Zero-Cost Idle & Blink Suppression:** When a PTY is silent, `pinotcord` blocks in `poll`/`epoll`/`kqueue` with `timeout = -1` (zero timers, zero polling, zero heartbeat bytes). Beats with no net cell mutations, scroll shifts, or pointer events emit **zero payload bytes**.
-4. **Decoupled Viewport & Scrollback Stream:** Scrolling shifts the reference grid `B_prev` *before* spatial XOR and appends evicted rows to a separate indexed Scrollback / Evicted-Row Stream, preventing full-screen delta amplification and enabling `O(1)` scrollback synchronization on seek.
-5. **Single Universal Wire Format:** `PNSTRM01` carries live screen state, sub-beat interactive typing, mouse/key/paste/resize backchannel, and out-of-band control over Unix domain sockets, SSH stdio, and WebSockets—with no transcoding and no duplicate shim protocols.
+1. **Zero Legacy `PNSB` `RowData` Duplication:** Primary console scrollback is **never** expanded to fixed-width `W_rec` cell planes, never spatial-XORed, and never double-written into `unshift_patch`es.
+2. **Stateless $O(1)$ Bidirectional Stepping (Zero `Vec<Note>` Undo Stack):** Spatial deltas are self-inverse bitwise XOR (`B_{t-1} = B_t ^ Delta_t`); logical patches/truncates and spatial resizes link to `UNDO_ARENA` back-pointers.
+3. **Zero-Cost Idle & Blink Suppression:** Silent PTYs block in `poll`/`epoll`/`kqueue` with `timeout = -1` (zero timers, zero heartbeats). `DECTCEM` (`?25 h/l`) blink toggles and `A -> 0 -> A` rewrites emit **0 bytes**.
+4. **Single Universal Wire Format:** `PNSTRM01` runs unchanged over Unix domain sockets, SSH `--stdio`, and RFC 6455 WebSockets (`ws://` / `wss://`).
 
 ---
 
-## 2. Temporal Model & Fixed-Point Clock
+## 2. Frugal Exact-Width Storage Arenas
 
-- **Base Beat Rate:** `16 Hz` (`2^4` beats/sec), fixed duration **`62.5 ms`** (`2^-4 s` = `62,500,000 ns`).
-- **Sub-Beat Resolution:** Each beat subdivides into **`64` ticks** (`2^6` ticks/beat). Each sub-beat tick equals **`2^-10 s`** (`0.9765625 ms`, `1,024 Hz`).
-- **Fixed-Point Position:** Playback tracks position as a 64-bit unsigned integer tick counter:
-  ```text
-  pos = (beat_index << 6) | sub_beat_tick   // sub_beat_tick in 0..=63
-  ```
-- **Exact Binary Speed Range (`2^-7` to `2^10`):** Multipliers from **`1/128×`** (`8 ticks/s` = `125 ms/tick`) to **`1024×`** (`16,384 beats/s`) execute as exact integer bit-shifts without rounding drift.
-- **Event-Driven Beat Commit:** Idle `pinotcord` waits indefinitely (`timeout = -1`). Only upon receiving PTY output does it arm a single one-shot `62.5 ms` beat-commit timer (while forwarding sub-beat mutations immediately to any attached live cord).
+### 2.1 `LOGICAL_ARENA` — Unwrapped Lines & Compact Style Spans
 
----
+An append-only store of unwrapped logical lines (`LineRecord`), terminated only at an explicit hard newline (`\n`) or end-of-stream, with a sparse external index table storing one `u32` byte offset every `64` lines (`0.0625 B/line`) for `O(1)` `line_id` lookup.
 
-## 3. Lazy Bit-Sliced Cell Layers, Color Escalation & Glyph Table
-
-Each `Frame` holds **two screens** (`0` = primary, `1` = alternate), and each screen holds **6 independent cell layers**:
-
-| Index | Layer | Contents | Typical Footprint |
-| --- | --- | --- | --- |
-| `0` | `L_GLYPH` | Unified glyph ID (`0` blank, `1..=95` ASCII, `96..` table) | `1 B/cell` (`2 B` only if `> 255` active glyphs) |
-| `1` | `L_FG` | Foreground color (`0` default, `1..=255` indexed, `>= 256` RGB) | `1 B/cell` (`0 B` if all default) |
-| `2` | `L_BG` | Background color (`0` default, `1..=255` indexed, `>= 256` RGB) | `0–1 B/cell` |
-| `3` | `L_ATTR` | Attribute flags + underline style + wide-cell width bit | `0–1 B/cell` (`2 B` only for wide/special flags) |
-| `4` | `L_UL_COLOR` | Underline color (`0` default, `1..=255` indexed, `>= 256` RGB) | `0 B` unless colored underline used |
-| `5` | `L_LINK` | OSC 8 hyperlink ID (`0` none) | `0 B` unless links used |
-
-Each layer is stored in RAM as **lazy little-endian 8-bit byte planes** (`Vec<Vec<u8>>`). An unused layer allocates **0 bytes**. Plane `p` (`p = 0, 1, 2, ...`) is allocated on the first write whose value requires more than `8 * p` bits, and trailing all-zero upper planes (`p >= 1`) are deallocated on Full Keyframes whenever glyph compaction or scrolled-off TrueColor cells bring all live values back within `<= 255` (`1 B/cell`).
-
-### 3.1 Color Encoding (`<= 255` 1-Byte Palette + Lazy 24-Bit TrueColor)
-
-Eliminating the old 9-bit `1..=256` cliff keeps standard indexed terminals strictly inside **1 byte plane (`1 B/cell`)**:
-
-- **`0`**: Terminal default foreground / background / underline color.
-- **`1..=255`**: Indexed xterm palette (`0..=254` map to `1..=255`). Palette index **`255` (`#eeeeee`)** folds to **`254` (`#e4e4e4`)** (Δ10 luminance vs Δ17 to `#ffffff`).
-- **Exact-RGB Folding:** Incoming 24-bit RGB escapes matching an indexed palette entry (within the `1..=255` table) fold to that 1-byte index so themes using standard ANSI colors stay `1 B/cell`.
-- **Lazy 24-Bit TrueColor (`>= 256`):** Any off-palette RGB color encodes as:
-  ```text
-  value = 256 + ((r << 16) | (g << 8) | b)
-  ```
-  Extra byte planes allocate automatically and lazily only when a genuine off-palette 24-bit color appears on screen—**zero header mode switches**.
-
-### 3.2 Unified Glyph Layer: Seniority, Aged-Frequency Eviction & `< 128` Downward Shifting
-
-There is **one** character/grapheme layer (`L_GLYPH`), allocated contiguously starting at `96`. Blank cells (erased, never written, unstyled `' '`, and trailing halves of double-width glyphs) normalize to `0`.
-
-| ID Range | Partition | Policy |
-| --- | --- | --- |
-| `0` | Blank / empty cell | Fixed across all recordings |
-| `1..=95` | Printable ASCII `0x20..=0x7e` | Fixed across all recordings (`ch - 0x1f`) |
-| `96..=127` | **Prime 7-Bit Senior Slots** (`32` slots, `< 128`, MSB `0`) | First landing zone for non-ASCII glyphs (`0x60..=0x7f`). Fits in 1 byte plane *and* 1-byte LEB128 varint (`0..=127`); any XOR between `< 128` cells (ASCII ↔ box-drawing/prompt icons) also stays `< 128` |
-| `128..=255` | **Upper-Byte Slots** (`128` slots, MSB `1`, `1 B/cell` Plane 0) | Crossing `128` (`next_id >= 128`) flags high-half byte pressure while keeping `L_GLYPH` in a single `u8` plane (`160` total non-ASCII glyphs before Plane 1 is needed) |
-| `>= 256` | **Evictable `Plane 1+` Overflow** | Allocated only when `> 160` distinct non-ASCII UTF-8 grapheme clusters (`<= 4096 B` incl. combining marks) are live within one keyframe epoch; reclaimed back to 1 byte plane as soon as Full-Keyframe eviction shifts `max_id <= 255` |
-
-**Per-Glyph Seniority & Aged-Frequency State (`id >= 96`):**
-- `freq: u16` — saturating hit counter incremented on cell writes and active screen presence (`screens[0..2]`), aged via `freq >>= 1` on each Full Keyframe `K` so recurring borders, Braille, and prompt symbols stay hot while early boot/splash glyphs decay to `0` instead of squatting permanently.
-- `seniority: u16` — consecutive Full Keyframe epochs survived (stabilizes low-ID ordering among equally hot glyphs).
-
-**Full-Keyframe Eviction & `< 128` Downward Shift (`K` epoch boundary):**
-- Within an epoch `[K_i, K_{i+1})`, assigned IDs stay immutable so stateless XOR diffs (`B_t ^ B_{t-1}`, `B_{K_i} ^ B_A`) and intra-epoch backward `Unshift` remain bit-exact; newly encountered glyphs append at `next_id++` starting at `96`.
-- On every **Full Keyframe `K`** (and aggressively whenever `next_id >= 128` enters the upper half of the byte):
-  1. **Age & Evict Unused Glyphs:** Apply `freq >>= 1`. Evict every glyph absent from `screens[0..2]` whose aged `freq == 0`; when `next_id >= 128`, evict all off-screen glyphs except hot senior glyphs (`aged_freq >= HOT_MIN`) that fit within spare `< 128` capacity (`96..=127`).
-  2. **Rank by Frequency & Shift Downward toward `96`:** Sort surviving glyphs contiguously from `96` upward by descending `(aged_freq + live_screen_count)`, breaking ties by `seniority` (existing lower ID wins), and remap `screens[0..2]` prior to encoding `Zero-RLE(B_K)`. Vacated `< 128` slots immediately pull hot `>= 128` glyphs down into `96..=127` (7-bit clean) and pull `>= 256` glyphs back into `<= 255` (reclaiming Plane 1).
-  3. **Epoch-Scoped Self-Contained Dictionary:** Each Full Keyframe `K` carries its compacted `[96 .. 96 + count)` UTF-8 table (intra-epoch additions append at `96 + count ..`), and `PRIMARY_HISTORY` scrollback slices tag their originating `keyframe_epoch` so historical scrollback decodes against the exact glyph map active at eviction while random seeks to any block remain `O(1)` self-contained.
-
----
-
-## 4. Dual-Buffer Capture, Scroll-Shift Decoupling & Planar Zero-RLE
-
-### 4.1 Dual-Buffer Fake-Destruction & Blink Suppression
-
-During each `62.5 ms` beat window, the recorder keeps:
-1. **`B_prev` (Committed Buffer):** Exact terminal grid state at the end of Beat `T - 1`.
-2. **`B_curr` (Candidate Buffer):** Live terminal grid state mutated by PTY output during Beat `T`.
-
-- **No Per-Escape Damage Hooks:** `pinotcord` **never** records intermediate `EL`/`ED` erase callbacks before subsequent `write` bytes in the same burst (eliminating the old `SPEC.md` *"Keep the intermediate B in A → B → A"* rule that turned `\r\x1b[K` + a 200-column rewrite into 400 recorded operations).
-- **Drain-Before-Diff (Beat & Sub-Beat / Live):** The VT parser drains all ready PTY `read()` bytes into `B_curr` first (holding across `CSI ? 2026 h ... l`, and coalescing any bare `EL`/`ED` erase landing on a `read()` boundary when rewrite bytes arrive within the sub-tick window) before comparing against `B_prev` (or `B_sub_prev` for sub-beat and live `PNSTRM01` ticks). Every fake-destroyed/rewritten cell (`A → 0 → A` or `A → A`) XORs to `0x00` and is skipped by a single forward cursor jump without touching memory.
-- **Cursor Blink Filtering:** `DECTCEM` (`CSI ? 25 h/l`) visibility toggles and reverse-video inversions occurring solely at the cursor coordinate without character/color changes are suppressed. Cursor `(row, col)` records as lightweight beat metadata only on movement.
-- **Idle Beat Elision:** If `B_curr == B_prev`, no rows scrolled, and no pointer events arrived, the beat is **Idle** (bit `0` in `ActiveBeatBitmap`, **0 bytes** emitted).
-
-### 4.2 Recording Modes & Scroll-Shift Decoupling
-
-| Mode | Condition | Spatial XOR Grid | Evicted-Row Stream |
-| --- | --- | --- | --- |
-| **Fixed-Frame** | Alternate screen active (`DECSET 1049/47/1047`), or primary-screen full-grid mouse TUI with `footer_rows == 0` and zero top-scroll history | Full `rows × cols` viewport XORed vs `B_prev` | Primary scrollback disabled; interior/reverse `DECSTBM` evictions tagged `REGION_EVICT` for bit-exact backward `Unshift` |
-| **Scrollback-Split** | Primary screen active, `footer_rows == 0` (shell, build logs, `tail -f`) | Full viewport (`H = rows`) shifted by `K` before XOR | Upward evictions from `top == 0` append to `PRIMARY_HISTORY` with soft-wrap continuation bitmasks (`wrap_mask`) |
-| **Hybrid-Composer** | Primary screen active, `footer_rows = N >= 1` (Antigravity `agy`, Gemini CLI, Claude Code, Codex, OpenCode, Ink / Crossterm / BubbleTea inline TUIs) | Partitioned at `H = rows - N`: upper transcript `[0 .. H - 1]` shifts before XOR; pinned bottom composer/HUD `[H .. rows - 1]` stays stationary in `B_prev` | Displaced transcript rows (`< H`) append to `PRIMARY_HISTORY`; bottom `N` composer rows never enter scrollback |
-
-#### Split-Zone Shifting, Exact `Unshift`, and Bounded Dirty-Row Scan
-
-- **Forward Beat Transition (`H = rows - N`, with `N = 0` in `Scrollback-Split`):** When `K > 0` transcript rows displace upward above the bottom `N` lines:
-  1. Append all `K` displaced transcript rows (plus `wrap_mask`) to `PRIMARY_HISTORY`—never pushing footer rows `>= H` so fossilized prompt boxes never enter scrollback.
-  2. Shift **only `B_prev[0 .. H - 1]`** upward by `k_clamped = min(K, H)` (zeroing `[H - k_clamped .. H - 1]`) while keeping **`B_prev[H .. rows - 1]` stationary in place**.
-  3. Compute `Delta_t = B_prev_shifted ^ B_curr`: shifted transcript `[0 .. H - k_clamped - 1]` XORs to `0x00`, and unchanged composer/HUD cells in `[H .. rows - 1]` also XOR to `0x00`—avoiding full-composer XOR churn when inline CLIs scroll via `\n` and redraw their bottom `N` lines.
-  4. Track `dirty_row_min..=dirty_row_max` per beat so spinner/typing ticks confined to the bottom `N` rows scan `O(N × cols)` cells while upper rows collapse to a single leading `JUMP_LONG` forward cursor jump (or trailing-zero elision).
-- **Exact Symmetric Backward Reversal (`Unshift`):** Compute `B_work = B_t ^ Delta_t`, shift `B_work[0 .. H - 1]` downward by `k_clamped = min(K, H)`, copy **`evicted[0 .. k_clamped]`** (always the *first* `min(K, H)` rows of Beat `t`'s `PRIMARY_HISTORY` slice, valid for both `K < H` and burst `K >= H`) into `B_{t-1}[0 .. k_clamped]`, and leave `B_work[H .. rows - 1]` untouched—recovering `B_{t-1}` bit-for-bit.
-- **Interior Sub-Windows (`DECSTBM` `top > 0` or `K < 0`):** Shift strictly within `[top..=bot]`, keep rows outside `[top..=bot]` pinned in `B_prev`, and tag evicted rows `REGION_EVICT` (used for backward `Unshift`, excluded from `PRIMARY_HISTORY`).
-- **Mode / Geometry Barriers:** Entering/exiting alternate screen (`1049`/`47`/`1047`) or resizing (`SIGWINCH`) forces an immediate **Full Keyframe `K`** and acts as a reverse-traversal barrier for earlier beats.
-
-#### Zero-Wrapper Automatic `footer_rows = N` Detection
-
-No process-name hardcoding is used; `pinotcord` detects and dynamically updates `N` from stream behavior:
-
-- **(a) Explicit Top-Anchored `DECSTBM`:** `CSI 1 ; <H> r` (`top == 0, bot = H - 1 < rows - 1`) sets `N = rows - H` and tags `top == 0, K > 0` evictions as `PRIMARY_HISTORY`.
-- **(b) VT Inline-Erase + Redraw Signature:** `CUU`/`CUP` to `y_cut = rows - N_prev` followed by `ED 0` clear-to-bottom, `\n` scroll, and footer redraw captures transcript ceiling `y_cut` prior to `\n` scrolling so even `K >= H` bursts evict pure transcript rows and keep `B_prev[rows - N_curr .. rows - 1]` pinned.
-- **(c) Dual-Buffer 64-Bit Row-Fingerprint Correlation (`B_prev` vs `B_curr` at Beat / `?2026l` Commit):** When `K_vt == 0` (pure `CUP` redraws without `DECSTBM` or `\n`), detects `hash_curr[0 .. H - K] == hash_prev[K .. H]` (`>= 2` non-blank matching rows) above an unshifted bottom `N = rows - H` band (`1 <= N <= rows / 2`) and synthesizes `ScrollSlice { top: 0, bot: H - 1, k: +K }`, adapting dynamically as multi-line input grows or shrinks `N`.
-- **(d) Optional Explicit Metadata Hint:** Apps/harnesses may also override `footer_rows` explicitly via OSC/metadata.
-
-#### Mouse Coexistence, Scroll-Back Presentation & Launch Boundary
-
-- **Mouse Reporting (`?1000h` / `?1006h`):** Primary scrollback stays **enabled** in `Hybrid-Composer` even when mouse reporting is active. In live view, wheel events over `row < H`, whenever `scroll_up > 0`, or with `Shift+Wheel` scroll local `PRIMARY_HISTORY`; wheel over `[H .. rows - 1]` at `scroll_up == 0` forwards to the app when mouse reporting is enabled.
-- **Scroll-Back Slide-Out (`scroll_up = u`):** At `u == 0`, renders `[B_live[0 .. H - 1]]` + `[B_live[H .. rows - 1]]`. When scrolling back by `u > 0` lines across `[evicted PRIMARY_HISTORY] ++ B_live[0 .. H - 1]`, the live `N`-line footer slides downward off the bottom edge (`visible_footer = max(0, N - u)` rows; completely out of sight once `u >= N`) and returns cleanly at `u == 0`.
-- **Hosting-Shell Launch Boundary (`inherited_rows`):** When a foreground agent starts inside an existing hosting shell (`Ctrl-Space /`) with `R_init` pre-existing rows on screen, `HasExtra` records `AppBoundary { inherited_rows: R_init }` so scoped agent scrollback skips those `R_init` pre-launch rows as they scroll off `top == 0`.
-
-### 4.3 Planar Forward-Jump / Literal / Repeat Bytecode
-
-Every spatial buffer (Full Keyframe `B_K`, Anchor Diff `B_K ^ B_A`, Beat Delta `B_{t-1} ^ B_t`, or Sub-Beat / Live `PNSTRM01` slice) encodes per screen and per byte plane with a 100%-dense 8-bit forward-cursor command map (`cursor` starts at `0` per changed plane and advances automatically on every jump, literal, or repeat):
-
-1. **`changed_planes_mask`** (`varint` / `u16` covering `(screen, layer, plane_index)` bits — untouched layers emit **0 bytes**).
-2. For each set plane, encode bytes `[0..cells)` using four opcodes:
-   - **`0x00..=0x7E` (`JUMP_SHORT`, `jump = op + 1`, `1..=127`):** Advance `cursor += jump` past unchanged / fake-damaged (`0x00`) cells in **1 byte** (zero RAM writes on playback).
-   - **`0x7F + varint(jump - 128)` (`JUMP_LONG`, `jump >= 128`):** Advance `cursor += jump` in **2+ bytes**—**200 fake damages in a row become a single 2-byte jump right (`0x7F, 0x48`)**.
-   - **`0x80..=0xDF` (`LIT_RUN`, `len = (op - 0x80) + 1`, `1..=96`):** XOR-apply `len` literal non-zero bytes at `plane[cursor .. cursor + len]` and advance `cursor += len` (**0 cursor-move bytes** across contiguous characters on a row).
-   - **`0xE0..=0xFE` (`REP_SHORT`, `rep = (op - 0xE0) + 3`, `3..=33` + 1 non-zero XOR byte) & `0xFF + varint(rep - 34) + 1 byte` (`REP_LONG`, `rep >= 34`):** Splat-XOR one non-zero byte `rep` times and advance `cursor += rep` (2–4 bytes for a 200-column `─` rule or highlight bar).
-   - **Implicit End-of-Plane Skip:** Once the final non-zero byte of a plane is emitted, trailing unchanged cells through `rows * cols` emit **0 bytes**.
-3. **Full Keyframe Encoding:** XORed against an all-zero buffer, so empty default cells compress identically to unchanged XOR cells.
-4. **Sparse Typing & Fake-Damage Sizes:** Typing 1 ASCII character at col 50 of row 0 is **`4 bytes` raw** (`mask + 0x31 + 0x80 + char_xor`); `\r\x1b[K` + rewriting 200 identical chars + 1 changed char at col 200 is **`5 bytes` raw** (`mask + 0x7F, 0x48 + 0x80 + char_xor`).
-
-### 4.4 Sub-Beat Temporal Mutation Table
-
-When PTY reads arrive at distinct sub-beat ticks within an active beat `T`, a separate **Sub-Beat Table** accompanies the beat record:
-- Each entry: `(subtick: u8 0..=63, planar forward-jump payload)` — reuses the **exact same Section 4.3 decoder** against `B_sub_prev` so sub-beat slow-motion, `120Hz–240Hz+` interpolation, and live `PNSTRM01` packets also collapse 200 fake damages into one 2-byte forward jump and remain their own exact XOR inverse forward and backward.
-- Beats with only one burst omit the table (`0 bytes`).
-- Seeking and playback at `>= 8×` **skip the Sub-Beat Table completely**.
-
----
-
-## 5. 2-Tier Radix-16 Infinite Seek Hierarchy & 15-Second Block Layout
-
-### 5.1 2-Tier Direct-Diff Seek Hierarchy ("2 Ops to Any 1-Second Anchor")
-
-Random seeking across an arbitrarily long (multi-day / "infinite") recording never walks a long linear delta chain:
-
-1. **Tier 0 — Full Keyframe `K`:** `Zero-RLE(B_K)`. Emitted at Beat 0 of the recording, on `SIGWINCH` / alt-screen switch, or when Tier-1 promotion triggers.
-2. **Tier 1 — 16-Beat (1-Second) Direct Diff Anchor `A`:** Every 16th beat (`beat % 16 == 0`), encode `Zero-RLE(B_K ^ B_A)` diffed **directly against the active Full Keyframe `B_K`**—**never chained** through intermediate anchors.
-   - **90% Apples-to-Apples Promotion Rule:** Compare compressed sizes of the diff vs a standalone full frame:
-     ```text
-     if sizeof(Zero-RLE(B_K ^ B_A)) >= 0.90 * sizeof(Zero-RLE(B_A)):
-         emit Full Keyframe K' = A   (set bit in KeyframeBitmap)
-     else:
-         emit Direct Diff Anchor A   (reconstructed in 2 ops: B_K ^ Delta_A)
-     ```
-   - Reconstructing *any* 1-second boundary requires expanding **at most 2 RLE buffers (`K` and `A`) and SIMD-XORing them**.
-3. **Tier 2 — Intra-Second Beats (`1..=15`):** Stateless beat-to-beat `Zero-RLE(B_{t-1} ^ B_t)`.
-   - Seeking to target beat `T` picks the closer bracketing 1-second anchor (`A_prev` or `A_next`, respecting resize/mode barriers) and applies **`<= 8` tiny beat XORs** forward or backward.
-   - **Worst-case seek anywhere in an infinite recording:** `1 Full K + 1 Anchor A + <= 8 beat XORs` (typically `< 20 µs` uncompressed).
-
-### 5.2 15-Second (`240`-Beat) Block Container (`PINOT001` / `PNK1`)
+Inside `0x01 LOGICAL_APPEND` at beat `t`, `line_id` (`logical_line_head++`), `beat_created` (`t`), `version = 0`, and `prev_version_offset = 0` are **implicit** — plain lines pay only a **1-byte header**:
 
 ```text
-+-------------------------------------------------------------------+
-| Block Header (16 bytes)                                           |
-|  - block_index: u32 LE                                            |
-|  - scrollback_stream_offset: u64 LE                               |
-|  - initial_rows: u16 LE, initial_cols: u16 LE                     |
-+-------------------------------------------------------------------+
-| Active Beat / Anchor Records [M = popcount(ActiveBeatBitmap)]     |
-|  - Flags: u8 [IsKeyframe | IsAnchor | Mode | HasScroll |          |
-|               HasCursor | HasMouse | HasSubBeat | HasExtra]       |
-|  - Optional Cursor (row: u16, col: u16, flags: u8)                |
-|  - Optional Scroll Slice (top: u16, bot: u16, k: i16,               |
-|      kind: PRIMARY_HISTORY | REGION_EVICT, evict_offset,          |
-|      wrap_mask)                                                   |
-|  - Optional Extra (HasExtra): compact mode transitions            |
-|      (mouse_mode: u8, footer_rows: u16 on change,                 |
-|      inherited_rows: u16 on AppBoundary)                          |
-|  - Planar Zero-RLE Spatial Payload (Full K, Direct A, or Beat Δ)  |
-|  - Optional Sub-Beat Mutation Table (skipped at >= 8x & seeks)    |
-|  - Optional End-of-Beat Mouse Event Record                        |
-+-------------------------------------------------------------------+
-| Sparse Beat Offset Directory (M × u16 if block < 64 KiB, else u32)|
-|  - Offset of active beat slot relative to Block Start             |
-|  - Slot lookup for Beat T = popcount(ActiveBeatBitmap & mask(<T)) |
-+-------------------------------------------------------------------+
-| Fixed 60-Byte Bitmap Footer                                       |
-|  - ActiveBeatBitmap: 30 bytes (240 bits, 1 = active beat present) |
-|  - KeyframeBitmap:   30 bytes (240 bits, 1 = Tier-0 Full K)       |
-+-------------------------------------------------------------------+
+head: u8
+  bit 0     : HARD_NEWLINE (1 = terminated by '\n', 0 = open streaming tail)
+  bit 1     : HAS_SPANS    (0 = default style, omits span_count completely)
+  bits 2..7 : len_hi       (0..=62 inline byte_len; 63 => followed by varint(byte_len - 63))
+utf8_payload: [u8; byte_len]
+[if HAS_SPANS] span_count: varint, style_spans: [StyleSpan; span_count]
 ```
 
-- Sparse `ActiveBeatBitmap` ensures idle 15-second blocks pay **0 directory bytes** and skip in **`O(1)`** during hyper-scrubbing.
-- File footer index (`PNIX`) maps `block_index -> (file_offset, active_keyframe_block_offset)` for `O(1)` jump to any block in the archive.
-- Optional **Zstandard** compression (`codec = 0` stored, `codec = 1` Zstd, `codec = 2` seeded dict) applies only to sealed disk archives; live `PNSTRM01` transport stays uncompressed by default because raw Pinot is already smaller than raw ANSI PTY bytes.
-
----
-
-## 6. Trajectory-Inversion Corridor Cubic Bézier Pointer
-
-Terminal mouse coordinates are coarse integer cells (`~10×20px` sensors), **not** stop-and-go waypoints the user's hand aimed at.
-
-### 6.1 End-of-Beat Anchoring & Corridor Model
-- Pointer movement, press, release, and wheel events occurring during Beat `T` coalesce and anchor at the beat boundary (`t = 62.5 ms`) against the exact rendered visual state of Beat `T`.
-- Each visited cell `(col_i, row_i)` represents a **`1 × 1` unit box** `[col_i, col_i + 1] × [row_i, row_i + 1]` that the continuous pointer path passed *through*—it does **not** need to pass through `(col_i + 0.5, row_i + 0.5)`.
-
-### 6.2 Strict Trajectory-Inversion Knot Placement
-Drop a cubic Bézier anchor knot **only** when one of these three events occurs:
-1. **Discrete action** (mouse press, release, or wheel) — breaks tangent continuity so clicking a button and darting away draws a crisp, honest **`V` corner**.
-2. **Idle pause** (pointer came to rest across silent beats).
-3. **Strict axis sign inversion** — `dx` flips strictly `+ ↔ −`, or `dy` flips strictly `+ ↔ −`.
-   - **Critical rule:** `dx == 0` or `dy == 0` is **never** an inversion! A shallow diagonal staircase `(13,5) → (16,5) → (19,6) → (22,6)` drops **zero** interior knots and renders as one smooth glide instead of stepped mini S-curves.
-
-Between consecutive knots, optimize cubic handle bars `(P_1, P_2)` to minimize curvature (straightest natural arc) while intersecting every intermediate cell's `[col, col+1] × [row, row+1]` corridor (splitting once only if a wide S-inflection exits a corridor box).
-
----
-
-## 7. Multi-Speed Execution Regimes (`1/128×` to `1024×`)
-
-| Speed Range | Power-of-2 Span | Beat Duration | Execution Strategy |
-| --- | --- | --- | --- |
-| **`1/128×` – `1/2×`** (Slow Motion) | `2^-7` to `2^-1` | `8.0 s` → `125 ms` | **Sub-Beat Event Replay:** Reconstruct Beat `T`, then step forward/backward through the Sub-Beat Mutation Table at `2^-10 s` tick resolution (`125 ms` per tick at `1/128×`). |
-| **`1×` – `4×`** (Normal / Brisk) | `2^0` to `2^2` | `62.5 ms` → `15.625 ms` | **Sequential Beat XOR + High-Refresh Interpolation:** Step beat-by-beat (`B ^ Δ`); on `120Hz–240Hz+` displays, interpolate sub-beat ticks between `62.5 ms` boundaries. |
-| **`8×` – `64×`** (Fast-Forward / Rewind) | `2^3` to `2^6` | `7.81 ms` → `~0.977 ms` | **Offscreen Delta Coalescing:** Apply sequential XOR deltas into an offscreen buffer without rendering intermediate frames; flush once per vsync (`~16.67 ms` at `60Hz`). |
-| **`128×` – `1024×`** (Hyper-Scrub) | `2^7` to `2^10` | `~488 µs` → `~61.0 µs` | **2-Tier Bitmap Jumping:** Skip intermediate beat deltas entirely; use `PNIX` + `ActiveBeatBitmap`/`KeyframeBitmap` (`clz`/`ctz`) to jump straight to nearest anchor `K/A` for each vsync and apply `<= 8` beat XORs. |
-
-- **Idle Block Skipping:** Blocks where `ActiveBeatBitmap` has zero bits set after Beat 0 advance the clock across all `240` beats (`15 s`) in `O(1)`.
-- **Pointer & Audio Throttling:** Click animations and bells play at `1/128×`–`4×` and coalesce or mute at `>= 8×`.
-
----
-
-## 8. `PNSTRM01` Bidirectional PTY Wire Protocol & Return Channels
-
-`PNSTRM01` is the single full-duplex binary wire protocol used across **Unix domain sockets**, **raw SSH `stdin`/`stdout`**, and **RFC 6455 WebSocket binary messages**—with zero transcoding and identical semantics whether attached locally or over a WAN.
-
-### 8.1 Handshake & Compact Frame Envelope
-
-1. **Client Handshake (9 bytes):** Literal magic `"PNSTRM01"` (8 B) followed by a `caps: u8` bitmask:
-   - `bit 0` (`ROLE_CONTROL`): Interactive session permitted to send upstream text, key, paste, mouse, resize, focus, and signal packets. Omitted for read-only `ROLE_WATCH` viewers.
-   - `bit 1` (`WANT_MOUSE_OVERLAY`): Subscribe to recorded end-of-beat pointer overlay packets.
-   - `bit 2` (`WANT_SUBBEAT`): Subscribe to live sub-beat (`2^-10 s`) delta updates in addition to beat commits.
-2. **Envelope:** Every subsequent frame in either direction is:
-   ```text
-   tag: u8 | len: varint (LEB128) | payload[len]
-   ```
-   Packets exceeding a negotiated transport bound (default `1 MiB`) are rejected without crashing the holder or wedging other clients.
-
-### 8.2 Downstream Channels (`pinotcord` → Client, `0x01..=0x05`)
-
-| Tag | Name | Payload Layout |
-| --- | --- | --- |
-| `0x01` | `DN_WELCOME` | `rows: u16`, `cols: u16`, `term_modes: u16` (`DECCKM ?1`, `DECKPAM`, `BRACKETED_PASTE ?2004`, `MOUSE_1000/1002/1003`, `MOUSE_SGR_1006`, `FOCUS_1004`, `ALT_SCREEN`, `KITTY_KBD`), `footer_rows: u16`, `scrollback_rows: u32`, `keyframe_epoch: u32` |
-| `0x02` | `DN_FRAME` | Live Beat or Sub-Beat spatial XOR frame (Section 5.2 beat flags/cursor/scroll/extra + Section 4.3 planar forward-jump payload + optional mouse overlay) |
-| `0x03` | `DN_DICT` | Epoch dictionary `[96 .. 96 + count)` or intra-epoch glyph additions `(start_id: u16, utf8_entries)` |
-| `0x04` | `DN_HISTORY` | `PRIMARY_HISTORY` scrollback slice response (`start_row: u32`, `keyframe_epoch: u32`, rows + `wrap_mask`) |
-| `0x05` | `DN_EVENT` | Out-of-grid terminal notifications: `bell`, `title`, `osc52_clipboard`, `child_exit(code: i32)`, `input_backpressure(queued: u16)` |
-
-### 8.3 Upstream Return Text, Key & Paste Channel (Client → `pinotcord` → PTY Master, `0x20..=0x22`)
-
-Requires **`ROLE_CONTROL`**; ignored/rejected for `ROLE_WATCH` clients.
-
-| Tag | Name | Payload & Holder Behavior |
-| --- | --- | --- |
-| `0x20` | `UP_TEXT` | Raw UTF-8 / committed IME text bytes (`1 B tag + 1 B len + UTF-8`; a single ASCII keystroke is **3 bytes** on wire). Written directly to the non-blocking PTY master input ring. |
-| `0x21` | `UP_KEY` | Structured logical key `(key_code: u16 LE, mods: u8 [Shift\|Alt\|Ctrl\|Super], kind: u8 [Press\|Repeat\|Release])` (**4 B** payload). `pinotcord` encodes against the child PTY's **live** `DECCKM`, `DECKPAM`, `modifyOtherKeys`, or Kitty keyboard flags at write time, eliminating client/child mode-desync races. |
-| `0x22` | `UP_PASTE` | Framed paste payload. `pinotcord` wraps bytes in `\x1b[200~ ... \x1b[201~` iff the child currently has `?2004h` active (stripping embedded `\x1b[201~` escape breaks while bracketed) and streams through the PTY master input ring. |
-
-### 8.4 Upstream Return Mouse Channel (Client → `pinotcord`, `0x30`)
-
-Requires **`ROLE_CONTROL`**. Fixed **8-byte** packed payload:
+**Compact `StyleSpan` (`3–4 B` common case, vs `12+ B` raw structs):**
 
 ```text
-kind: u8 | button: u8 | mods: u8 | subcell_q4: u8 | col: u16 LE | row: u16 LE
+delta_offset: varint   (relative to previous span end)
+byte_len:     varint
+style_mask:   u8
+  bit 0: fg_idx: u8          (1..=255 folded xterm palette)
+  bit 1: fg_rgb: [u8; 3]     (off-palette 24-bit TrueColor)
+  bit 2: bg_idx: u8
+  bit 3: bg_rgb: [u8; 3]
+  bit 4: attrs_lo: u8        (bold, italic, underline, blink, inverse, strike, dim, concealed)
+  bit 5: ext                 (attrs_hi: u8, optional SGR 58 ul_color, optional OSC 8 link_id: varint)
 ```
 
-- `kind`: `Move=0, Press=1, Release=2, WheelUp=3, WheelDown=4, WheelLeft=5, WheelRight=6`
-- `button`: `Left=0, Middle=1, Right=2, None=3`
-- `mods`: `Shift=1, Alt=2, Ctrl=4, BypassLocalScroll=8`
-- `subcell_q4`: sub-cell position (`x`: high nibble `0..15`, `y`: low nibble `0..15`) — zero extra wire bytes for smooth pointer recording
-- `col`, `row`: 0-based cell coordinates (`u16 LE`)
+`OSC8_TABLE` interns unique hyperlink URIs (`u32` ID -> UTF-8 string, `0` = none) once per archive so repeated links pay only a 1-byte `link_id` varint.
 
-**Three-Way Holder Routing:**
-1. **Recording Capture:** Always anchors into Beat `T`'s pointer coalescer so Section 6 Corridor-Bézier paths and clicks record faithfully even when the child shell has mouse reporting disabled.
-2. **Hybrid-Composer Wheel Gate (Section 4.2):** When `footer_rows = N >= 1` on primary screen, wheel events over `row < H` (unless `BypassLocalScroll` is set or alt-screen is active) scroll local `PRIMARY_HISTORY` rather than leaking wheel escapes into the PTY; wheel over `row >= H` at `scroll_up == 0` routes to the child app.
-3. **Mode-Accurate PTY Encoding:** Checks the child's live `?1000` / `?1002` / `?1003` reporting filter and formats 1-based `(col + 1, row + 1)` in the child's active encoding (`?1006` SGR `CSI < Cb ; Cx ; Cy M/m`, or classic/UTF-8 fallback) directly into the PTY master input ring.
+### 2.2 `UNDO_ARENA` — $O(1)$ Copy-on-Write Version & Geometry History
 
-### 8.5 Out-of-Band PTY & TiVo Control Channel (`0x40..=0x46`)
+An append-only sidecar arena enabling constant-time reverse stepping without replaying from a keyframe:
+- **Superseded `LineRecord`:** Written by `0x03 LOGICAL_PATCH` (stores `version: varint`, `prev_version_offset: varint`, old `LineRecord`).
+- **Truncated Range Marker:** Written by `0x04 LOGICAL_TRUNCATE` (stores `(old_head: u64, new_head: u64)` so reverse clears `TRUNCATED` flags in `O(1)`).
+- **Superseded Spatial Snapshot:** Written by `0x10 SPATIAL_RESIZE` (stores `(old_w: u16, old_h_spatial: u16, old_flags: u8, old_planes)` so crossing `?1049h`/`?1049l`, resize, or `H_spatial` changes reverses in one step).
 
-- **`ROLE_CONTROL` only:**
-  - `0x40 CTRL_RESIZE`: `(rows: u16, cols: u16, xpx: u16, ypx: u16)` — executes `ioctl(TIOCSWINSZ)`, delivers `SIGWINCH`, and forces an immediate Full Keyframe `K`.
-  - `0x41 CTRL_FOCUS`: `(focused: u8)` — emits `\x1b[I` / `\x1b[O` to the PTY iff `?1004h` is active.
-  - `0x42 CTRL_SIGNAL`: `(sig: u8)` — delivers `killpg` / `EOF` out-of-band even when child `stdin` is completely wedged.
-- **`ROLE_CONTROL` & `ROLE_WATCH`:**
-  - `0x43 CTRL_SEEK`: `(tick: u64)` — jumps the viewer camera to any fixed-point tick without disturbing live PTY recording.
-  - `0x44 CTRL_HISTORY`: `(before_row: u32, count: u16)` — requests a `DN_HISTORY` slice from `PRIMARY_HISTORY`.
-  - `0x45 CTRL_LIVE`: snaps the viewer camera back to the live cursor.
-  - `0x46 CTRL_EXPORT`: triggers an on-demand export (`html` / `raw` / `log`) of the held recording.
+### 2.3 `SPATIAL_ARENA` — 6-Layer Lazy Planar-XOR Grid
 
-### 8.6 Non-Blocking `64 KiB` PTY Master `POLLOUT` Ring & Zero-RTT Local VT Query Responder
+Sized strictly to **`(W_rec, H_spatial)`** (`0 B` when `H_spatial == 0`), holding primary/alt state in 6 independent lazy little-endian 8-bit byte planes (`L_GLYPH`, `L_FG`, `L_BG`, `L_ATTR`, `L_UL_COLOR`, `L_LINK`). Unused layers allocate `0 B`; trailing all-zero upper planes (`p >= 1`) reclaim automatically on Full Keyframes.
 
-- **Bounded `64 KiB` PTY Master Input Ring:** Return channels (`UP_TEXT`, `UP_KEY`, `UP_PASTE`, `UP_MOUSE`, `CTRL_FOCUS`) never block on `write(pty_master)`. Any bytes not accepted immediately queue in a bounded `64 KiB` ring buffer, arm `POLLOUT` / `EVFILT_WRITE` on the PTY master fd, and emit `DN_EVENT(input_backpressure(queued: u16))` if nearing capacity—guaranteeing `CTRL_SIGNAL`, `CTRL_SEEK`, and downstream recording stay live even if the child stops reading `stdin`.
-- **Zero-RTT Local VT Query Responder:** `pinotcord` answers terminal capability/state queries locally from `B_curr` directly into the PTY master input ring:
-  - `DSR` (`CSI 5 n` status OK, `CSI 6 n` CPR cursor row/col)
-  - `DA1` / `DA2` (device attributes)
-  - `DECRQM` (current DEC private mode status)
-  - `OSC 10` / `OSC 11` (configured foreground/background color)
-  This gives **`0 ms` RTT** even when headless/detached and prevents `N` attached viewers from injecting `N` duplicate `CPR` replies into the child's `stdin`.
+- **8-Bit Palette + Lazy 24-Bit Escalation:** `0` = default, `1..=255` = indexed xterm palette (xterm `255` `#eeeeee` folds to `254` `#e4e4e4`; exact-RGB palette matches fold to `1..=255`). Off-palette TrueColor encodes as `256 + ((r << 16) | (g << 8) | b)` and allocates upper byte planes lazily with zero header mode switches.
+- **Aged-Frequency Seniority Glyph Table (`L_GLYPH`):** `0` = blank/unformatted space/wide-trail, `1..=95` = ASCII `0x20..=0x7e`, `96..=127` = prime 7-bit senior slots (`< 128`, 1-byte varint), `128..=255` = upper-byte Plane 0, `>= 256` = evictable Plane 1+ overflow. On Full Keyframes, apply `freq >>= 1`, evict absent zero-freq glyphs, shift hot survivors downward into `96..=127` (tie-break by `seniority`), and reclaim Plane 1 whenever `max_id <= 255`.
+- **100%-Dense 8-Bit Forward-Jump Planar Bytecode:**
+  - `changed_planes_mask: varint` (plane-0 of `L_GLYPH, L_FG, L_BG, L_ATTR` sit in bits `0..=3`, **1 byte** in the common 8-bit case, scaling cleanly to 24 bits).
+  - `0x00..=0x7E` `JUMP_SHORT`: skip `op + 1` (`1..=127`) zero bytes in **1 byte**.
+  - `0x7F + varint(jump - 128)` `JUMP_LONG`: skip `>= 128` zeros (`200` fake damages = exact `[0x7F, 0x48]`, **2 bytes**).
+  - `0x80..=0xDF` `LIT_RUN`: XOR-apply `(op - 0x80) + 1` (`1..=96`) non-zero bytes.
+  - `0xE0..=0xFE` `REP_SHORT` (`3..=33` + 1 byte) & `0xFF + varint(rep - 34) + 1 byte` `REP_LONG`.
+  - Implicit trailing skip: remaining zeros emit **0 bytes**.
 
 ---
 
-## 9. `pinotcord` Standalone & Embedded Architecture
+## 3. Empirical VT Capture & Boundary Rules
 
-**`pinotcord`** is a single compact, pure-Rust PTY holder, recorder, and browser-terminal cord (target **~1 MB** standalone binary):
+Verified against live **`agy` (Go `charmbracelet/bubbletea/v2`)** session traces (`5,658` captured `?2026h..l` frames): `agy` runs on the primary screen, **never** sends `?1049h`, `DECSTBM`, or `?1000h..1006h`, and repaints inline via `\x1b[?2026h ... \x1b[<N>A` (`CUU`) + differential `\r`/`\x1b[<M>C`/`\x1b[<M>D`/`\n` `... \x1b[?2026l`.
 
-- **Zero Heavy Runtime Dependencies:** Depends only on `libc`, one authoritative Rust VT parser/screen model (replacing `third_party/libvterm` and `src/screen/screen.c`), and `zstd-safe`. **Zero** Tokio, `axum`, `hyper`, `rustls`, SQLite, or AI crates.
-- **Unified Transports (`PNSTRM01`):**
-  - **Unix domain socket:** Primary local attach path for standalone CLI (`pinotcord attach`) and Backmux compositor panes.
-  - **Raw `stdin`/`stdout` FDs:** Direct SSH stdio transport with zero extra wrapper processes.
-  - **Out-of-band control channel:** `status`, `resize`, `signal`/`kill`, `rewind`, `dump-log`, and `export` work even if the child PTY/agent is hung.
-  - **Zero-Tokio HTTP/1.1 + RFC 6455 WebSocket (`pinotcord --web`):** ~200 lines of `std` Rust inside the existing `poll`/`kqueue` loop serving the embedded WebGL CRT/LCD/modern live-rewindable player (smaller than `xterm.js`) authenticated by per-process capability keys (`control_key` interactive / `watch_key` read-only).
-- **Live Browser Terminal Additions (on top of `web/live.js`):**
-  - Hidden `<textarea>` input bridge for mobile soft keyboards and IME composition.
-  - **`● LIVE` Playhead Split:** Scrubbing backward detaches the camera into TiVo history while live PTY deltas keep recording in the background; clicking **`● LIVE`** (or typing) snaps back to the live cursor.
-- **Built-in Standalone UX & Exports:**
-  - Zero-arg `pinotcord` records the current shell immediately; `pinotcord attach <target>` attaches to a running cord.
-  - **HTML Player (`.html`):** Self-contained WebGL CRT/LCD/modern page with chapters, corridor-Bézier pointer, pan/zoom lens, and search worker.
-  - **MP4 Video (`.mp4`):** Shared Rust frame/CRT rasterizer piped into `ffmpeg -c:v libx264 -movflags +faststart`.
-  - **Standalone Searchable Binary (`--binary`):** Appends the Pinot recording + `PINBIN01` trailer onto the compact player executable with embedded full-text + FNV-1a word-profile search.
-- **Backmux Integration via Zero-Cost `HolderHooks` Trait:**
-  - Standalone `pinotcord` compiles with `HolderHooks = ()` (zero overhead).
-  - Backmux links the same crate and plugs in **Vault secret masking** and **idle-typing `pty_msg` delivery**—retiring `src/console/broker.c`, `src/shim/*`, `remote_embed.o`, and `third_party/libvterm` in one clean cutover.
+1. **Drain-Before-Diff & `?2026h..l` Hold:** Drain all ready PTY bytes before diffing (holding commits across `CSI ? 2026 h ... l`). Zero per-escape `EL`/`ED` damage hooks. Multiple `\r` progress overwrites within one `62.5 ms` beat coalesce into **one** end-of-beat `LOGICAL_EXTEND` or `LOGICAL_PATCH`.
+2. **Primary-Screen Boundary Detection (Zero Process-Name Hardcoding):**
+   - **Pure Spatial (`?1049h`/`?47h`/`?1047h`):** Freeze `LOGICAL_ARENA` pointers, emit `0x10 SPATIAL_RESIZE(W_rec, H_rec, flags = ALT_SCREEN)`. On `?1049l`, emit `0x10` restoring primary `(W_rec, saved_H_spatial, flags)`.
+   - **Explicit `DECSTBM` (`CSI 1 ; H r`, `H < H_rec`):** Emit `0x10` with `H_spatial = H_rec - H`, `pinned_bottom = 1`.
+   - **Relative Upward Cursor Jump (`CUU` `CSI <N> A`, `CPL`, `RI`, `CUP` to `r < max_touched_row`):** Track inline widget ceiling `spatial_top_row` across the `?2026h..l` frame. When lines print/wrap above `spatial_top_row` or roll off row `0` (confirmed via zero-heap 64-bit FNV-1a row-hash shift check), **graduate** those rows (joining autowrapped rows into unwrapped `LineRecord`s) into `LOGICAL_APPEND` (`0x01`) / `LOGICAL_EXTEND` (`0x02`) and diff only `[spatial_top_row ..= max_touched_row]` inside `SPATIAL_ARENA` with `pinned_bottom = 0`.
+3. **Reflow-Safe Cursor Domain:** Each beat cursor record carries a 1-bit domain tag:
+   - `0` = Logical tail cursor `(byte_offset: varint, flags: u8)` — reflows automatically with `W_play`.
+   - `1` = Spatial cursor `(spatial_row: varint, spatial_col: varint, flags: u8)` inside `R_spatial`.
+4. **Idle & Hosting-Shell Launch Boundary:** Silent beats emit bit `0` in `ActiveBeatBitmap` (`0 B`). `inherited_rows: u16` records pre-existing shell rows on `Ctrl-Space /` launches so scoped history skips them cleanly.
+
+---
+
+## 4. Beat Frame Opcodes, Keyframes & 15-Second Blocks (`PINOT002` / `PNK2`)
+
+Each active beat `t` carries only active domain mutations:
+
+| Opcode | Name | Payload | Semantics |
+| --- | --- | --- | --- |
+| `0x01` | `LOGICAL_APPEND` | `count: varint, [LineRecord]` | Append `count` new unwrapped lines (`head: u8` implicit metadata). |
+| `0x02` | `LOGICAL_EXTEND` | `delta_len: varint, utf8, [StyleSpan]` | Stream bytes/spans onto open tail line (`HARD_NEWLINE == 0`) without a new `line_id`. |
+| `0x03` | `LOGICAL_PATCH` | `target_line_id: varint, prev_undo_off: varint, version: varint, LineRecord` | Save prior version to `UNDO_ARENA`, replace `target_line_id` in place (`\r` progress bars). |
+| `0x04` | `LOGICAL_TRUNCATE` | `old_count: varint, new_count: varint, undo_off: varint` | Mark `[new_count .. old_count)` `TRUNCATED = 1`; reversible in `O(1)`. |
+| `0x10` | `SPATIAL_RESIZE` | `new_w: u16, new_h_spatial: u16, flags: u8 [alt\|pinned_bottom], prev_spatial_undo_off: varint, kf_planes` | Resize or mode-switch `R_spatial` with `O(1)` backward restore via `UNDO_ARENA`. |
+| `0x11` | `SPATIAL_XOR` | `changed_planes_mask: varint, zero_rle_planes` | Planar XOR strictly over `(W_rec, H_spatial)`. Promotes to Full Spatial Keyframe when `sizeof(diff_ka) >= 0.90 * sizeof(full_a)`. |
+| `0x12` | `CURSOR` | `domain_and_flags: u8, ...` | Logical `(byte_offset)` or spatial `(row, col)` update (omitted if unmoved / blink-only). |
+| `0x13` | `SUBBEAT` | `count: varint, [(subtick: u8 0..=63, delta)]` | Optional `2^-10 s` intra-beat deltas (skipped at `>= 8×` and seeks). |
+| `0x14` | `MOUSE` | `count: varint, [MouseEvent; 8 B]` | End-of-beat coalesced pointer overlay events. |
+
+### 2-Tier Radix-16 Seek Index & `PNK2` Container
+
+- **Keyframe Checkpoint:** `beat_index: u32`, `logical_line_head: u64`, `logical_tail_bytes: u32`, `undo_arena_offset: u64`, `spatial_w: u16`, `spatial_h: u16`, `spatial_flags: u8`, `spatial_snapshot` (Zstd-optional in sealed archives), plus epoch-scoped glyph snapshot `[96 .. 96 + count)`.
+- **Tier-1 Direct Diff Anchors (every 16 beats / 1 s):** `SPATIAL_XOR(B_K ^ B_A)` directly against active Tier-0 `B_K` (never chained), promoting to Full Keyframe `K'` when `>= 90%` of full encoded size. Worst-case seek anywhere in an infinite recording: `1 K + 1 A + <= 8 beat ops`.
+- **15-Second (`240`-Beat) Block (`PNK2`):** `16 B` header (`block_index`, `logical_head`, `initial_w`, `initial_h_spatial`) + `M` active beat records + sparse `u16`/`u32` offset directory + fixed `60 B` (`ActiveBeatBitmap` + `KeyframeBitmap`) footer. `PNIX` archive trailer maps `block_index -> (file_offset, active_kf_offset)` alongside `LOGICAL_ARENA`, `UNDO_ARENA`, and `OSC8_TABLE` offsets.
+- **Codec:** `0` = Stored (live wire default), `1` = Zstd, `2` = seeded Zstd dictionary (sealed archives).
+
+---
+
+## 5. Deterministic Playback, Reflow, Multi-Speed & Mouse Raycasting
+
+### 5.1 Width Reconciliation, Soft-Wrap & Top-Down Composition
+
+1. **Spatial Width (`W_play != W_rec`):** Exact match copies `W_rec`; narrower clips `[W_play .. W_rec)` (optional `X_pan` offset) keeping exact `H_spatial`; wider left-aligns and pads default spaces.
+2. **Logical Soft-Wrap:** Active (`TRUNCATED == 0`) `LineRecord`s wrap by Unicode grapheme display width `D` into `max(1, ceil(D / W_play))` rows; width-2 CJK/emoji that cannot fit in 1 remaining column wrap cleanly leaving 1 padding cell; `StyleSpan`s split seamlessly by UTF-8 byte offset.
+3. **Top-Down Placement (`S_scroll >= 0`):**
+   - `H_logical = max(0, H_play - H_spatial)`.
+   - Skip the bottom-most `S_scroll` wrapped rows walking backward from `logical_line_head - 1` (clamped to `logical_tail_bytes`), filling rows `[0 .. H_logical - 1]`.
+   - If `pinned_bottom == 0` and total wrapped rows `R_wrapped < H_logical`, place `R_spatial` at **`Y_spatial = R_wrapped`** (top-down natural fill, zero blank gap); otherwise `Y_spatial = H_logical`. When `S_scroll > 0`, slide `R_spatial` downward (`visible_spatial = max(0, H_spatial - S_scroll)`).
+4. **Resize Anchor Preservation:** When `W_play` changes with `S_scroll > 0`, capture `(anchor_line_id, anchor_grapheme_offset)` at `(row = 0, col = 0)`, re-wrap to new `W_play`, and recompute `S_scroll` so the anchor stays pinned at row `0`.
+
+### 5.2 Multi-Speed Execution Regimes (`1/128×` to `1024×`)
+
+| Speed | Span | Strategy |
+| --- | --- | --- |
+| `1/128×` – `1/2×` | `2^-7..2^-1` | Reconstruct beat `T`, step `SUBBEAT` (`0x13`) at `2^-10 s` tick resolution. |
+| `1×` – `4×` | `2^0..2^2` | Sequential beat forward/backward stepping + `120–240Hz` sub-beat interpolation. |
+| `8×` – `64×` | `2^3..2^6` | Offscreen coalesced delta stepping; flush once per vsync (`~16.67 ms`). |
+| `128×` – `1024×` | `2^7..2^10` | `PNIX` + `ActiveBeatBitmap`/`KeyframeBitmap` jumping (`<= 8` beat ops); idle blocks skip in `O(1)`. |
+
+### 5.3 Live WebGL/SVG Player Raycasting (`< xterm.js`) & Corridor-Bézier Pointer
+
+- **3D Monitor / Lens / CRT Raycasting:** Pointer events `(clientX, clientY)` inverse-project through the active 3D monitor bezel, pan/zoom lens (`root._thCellAt`), and CRT barrel-distortion shader (`crt.screenUv`) into exact `(col, row)` **plus 4-bit sub-cell coordinates `subcell_q4`** (`(fx << 4) | fy`), packed into the 8-byte `UP_MOUSE` (`0x30`) frame at zero extra wire cost.
+- **Corridor-Bézier Recording:** Each visited cell `(col, row)` is a `1 × 1` unit corridor box; cubic Bézier knots drop **only** on discrete click/release/wheel (crisp `V` corners), idle pauses, or strict axis sign inversions (`+ <-> -`; `dx == 0` or `dy == 0` never drops a knot, preventing stepped mini S-curves on shallow diagonals).
+
+---
+
+## 6. `PNSTRM01` Bidirectional Wire Protocol & Durable Spool
+
+Full-duplex framing across Unix sockets (`0600`), raw SSH `--stdio`, and RFC 6455 WebSockets (`ws://`/`wss://`):
+- **Handshake (9 B):** `"PNSTRM01"` + `caps: u8` (`ROLE_CONTROL=1`, `WANT_MOUSE_OVERLAY=2`, `WANT_SUBBEAT=4`).
+- **Envelope:** `tag: u8 | len: varint | payload[len]` (`1 MiB` bound).
+
+| Direction | Tag | Name | Summary |
+| --- | --- | --- | --- |
+| Down | `0x01` | `DN_WELCOME` | `rows, cols, term_modes: u16, h_spatial: u16, logical_lines: u64, epoch: u32` |
+| Down | `0x02` | `DN_FRAME` | Live Beat / Sub-Beat Split-Plane delta packet (`0x01..0x14`) |
+| Down | `0x03` | `DN_DICT` | Epoch glyph dictionary snapshot or intra-epoch additions |
+| Down | `0x04` | `DN_HISTORY` | `LOGICAL_ARENA` unwrapped line slice response |
+| Down | `0x05` | `DN_EVENT` | `bell`, `title`, `osc52`, `child_exit(code)`, `input_backpressure(queued)` |
+| Down | `0x06` | `DN_SPOOL_CHUNK` | `(offset: u64, kind: u8, data)` durable block/arena chunk from `SpoolDir` |
+| Up (`CONTROL`) | `0x20` | `UP_TEXT` | Raw UTF-8 / hidden `<textarea>` IME text (**3 B** for 1 ASCII char) |
+| Up (`CONTROL`) | `0x21` | `UP_KEY` | `(key_code: u16, mods: u8, kind: u8)` live `DECCKM`/`DECKPAM`/`modifyOtherKeys`/Kitty encode |
+| Up (`CONTROL`) | `0x22` | `UP_PASTE` | Bracketed `?2004h` wrap + `\x1b[201~` sanitization |
+| Up (`CONTROL`) | `0x30` | `UP_MOUSE` | Fixed 8 B raycasted `(kind, button, mods, subcell_q4, col:u16, row:u16)`. **Terminal-owned default:** when child has no `?1000h..1006h` (`gemini`, `agy`), mouse never leaks to `stdin` (selection, OSC 8 links, scrollback stay local); wheel above `Y_spatial` scrolls `LOGICAL_ARENA` unless `BypassLocalScroll` is set |
+| Ctrl | `0x40..0x46` | `RESIZE/FOCUS/SIGNAL/SEEK/HISTORY/LIVE/EXPORT` | Out-of-band `TIOCSWINSZ`, `?1004h`, `killpg`, TiVo seek, history, live snap, `.html`/`.mp4`/`PINBIN01` export |
+| Ctrl | `0x47..0x48` | `CTRL_SPOOL_ACK` / `CTRL_TOMBSTONE_REAP` | Monotonic `confirmed_offset` pruning (`<= confirmed_offset` only) and anti-orphan reap |
+
+- **Non-Blocking `64 KiB` PTY `POLLOUT` Ring:** Input writes never block the event loop; `CTRL_SIGNAL`, recording, and seeking stay live even if child `stdin` wedges.
+- **Zero-RTT Local VT Responder:** Answers `DSR`/`CPR`/`DA1`/`DA2`/`DECRQM`/`OSC 10/11` directly from the holder (zero duplicate `CPR`s across `N` attached viewers).
+
+---
+
+## 7. Standalone `pinotcord` & Embedded Backmux Holder Architecture
+
+- **Zero Heavy Dependencies in Standalone `pinotcord` (~1 MB target):** `libc`, `vte`, `unicode-width`, `zstd-safe` — zero Tokio, `axum`, `rustls`, SQLite, or AI crates. Includes embedded zero-Tokio HTTP/1.1 + RFC 6455 WS server (`--web`), `control_key`/`watch_key` auth, `.html` WebGL player export, `ffmpeg` `.mp4` export, and `PINBIN01` standalone searchable executables.
+- **Backmux `backmux-holder` (~1.45 MiB with `holder-tls`):** Plugs `BackmuxHolderHooks` into the exact same `th::pinot` crate: Vault `SecretMasker` (`MaskStream`) before VT/record/spool/stream, idle-typing `pty_msg` queue via wake pipe fd, atomic `0600` exit metadata stamp, durable `SpoolDir` (`meta.bin` + `ack.offset` + `c_<off>_<kind>.bin`), and Bomgar-style outbound `wss://` cord with reconnect replay and `CTRL_TOMBSTONE_REAP`.
+- **Clean Cutover:** Retires `THREC006`, `src/console/broker.c`, `src/shim/*`, `remote_embed.o`, `third_party/libvterm`, and v1 `PNSB` `RowData` scrollback with zero legacy format fallback.
