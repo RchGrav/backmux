@@ -4,19 +4,16 @@ Agents can message you as {chat}.
 LAUNCH PROGRAMS
   backmux shell                    Open a shell in Backmux
   backmux call <program>           Run a program in a terminal
-
 DRIVE A TERMINAL FROM THE SHELL
   backmux detach --name demo sh    Start a shell in the background
   backmux send demo 'date' --enter Run a command in that shell
   backmux screenshot demo          Read the screen
   backmux send demo 'exit' --enter Close the shell
-
 MANAGE PROCESSES
   backmux list [all]               List running processes or include ended ones
   backmux attach <name>            Return to a running process
   backmux logs <name>              Read a program's output
   backmux stop / kill / delete     Graceful stop, SIGKILL, remove ended record
-
 FIND HELP
   backmux help commands            Browse the full command index
   backmux help <words>             Try backmux help copy text

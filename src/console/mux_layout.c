@@ -288,13 +288,17 @@ void mux_focus_in_view(struct mux *m) {
     struct pane *base[MUX_VIEW_CELLS];
     mux_base_cells(m, base);
     if (mux_cells_have(m, base, m->active)) return;
-    for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++)
+    for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++) {
         if (base[c]) {
             focus_told(m, base[c]);
             m->active = base[c];
+            if (mux_is_zoomed(m) && base[c]->id[0]) {
+                bm_zoom_follow(m->zoom_peek, base[c]->id);
+            }
             mux_relayout(m);
             return;
         }
+    }
 }
 
 /* A pane at the free place slot, made the active pane. */

@@ -346,11 +346,12 @@ impl BmFloatMgr {
         arows: c_int,
         tcols: c_int,
         now_ms: i64,
+        active_float: u8,
     ) -> bool {
         let (pane_col, pane_row, pane_cols, pane_rows) = pane;
         let mut changed = false;
-        for w in &mut self.wins {
-            if !w.open || w.pinned {
+        for (idx, w) in self.wins.iter_mut().enumerate() {
+            if !w.open || w.pinned || idx == active_float as usize {
                 continue;
             }
             // Restore windows auto-dodged/auto-shelved for a different pane.

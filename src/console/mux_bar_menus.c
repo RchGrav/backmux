@@ -60,23 +60,53 @@ void mux_floats_sync(struct mux *m) {
     }
 }
 
+static uint8_t active_float_id(const struct mux *m) {
+    switch (m->pn.keys) {
+    case PANEL_WINDOWS:  return BM_FLOAT_WINDOWS;
+    case PANEL_ZONES:    return BM_FLOAT_ZONES;
+    case PANEL_ZOOM:     return BM_FLOAT_ZOOM;
+    case PANEL_TODO:     return BM_FLOAT_TODO;
+    case PANEL_AGENTS:   return BM_FLOAT_AGENTS;
+    case PANEL_WEB:      return BM_FLOAT_WEB;
+    case PANEL_LAUNCHER: return BM_FLOAT_LAUNCHER;
+    default: break;
+    }
+    if (m->chat && chat_has_keyboard(m->chat)) {
+        return BM_FLOAT_CHAT;
+    }
+    return BM_FLOAT_NONE;
+}
+
 void mux_floats_on_pane_focus(struct mux *m, const struct pane *p) {
-    if (!m->floats || !p || !p->visible) return;
+    if (!m->floats || !p || !p->visible) {
+        return;
+    }
     if (m->chat && chat_visible(m->chat) && !bm_float_is_shelved(m->floats, BM_FLOAT_CHAT)) {
         int cx = 0, cy = 0, cw = 0, ch = 0;
         chat_rect(m->chat, &cx, &cy, &cw, &ch);
-        if (!bm_float_is_open(m->floats, BM_FLOAT_CHAT))
+        if (!bm_float_is_open(m->floats, BM_FLOAT_CHAT)) {
             bm_float_open(m->floats, BM_FLOAT_CHAT, cx, cy, cw, ch, 28, 6);
+        }
     }
     int top = mux_info_on(m) ? p->brow : p->row;
     if (bm_float_on_pane_focus(m->floats, p->id, top, p->col, p->row + p->rows - top, p->cols,
-                               m->arows, m->tcols, m->now)) {
+                               m->arows, m->tcols, m->now, active_float_id(m))) {
         mux_floats_sync(m);
-        if (m->pn.keys >= PANEL_WINDOWS && !m->pn.f[m->pn.keys].open) m->pn.keys = PANEL_NONE;
-        if (m->pn.keys == PANEL_TODO && !m->todo_win.open) m->pn.keys = PANEL_NONE;
-        if (m->pn.keys == PANEL_AGENTS && !m->changes_win.open) m->pn.keys = PANEL_NONE;
-        if (m->pn.keys == PANEL_WEB && !m->web_win.open) m->pn.keys = PANEL_NONE;
-        if (m->pn.keys == PANEL_LAUNCHER && !m->launcher_win.open) m->pn.keys = PANEL_NONE;
+        if (m->pn.keys >= PANEL_WINDOWS && !m->pn.f[m->pn.keys].open) {
+            m->pn.keys = PANEL_NONE;
+        }
+        if (m->pn.keys == PANEL_TODO && !m->todo_win.open) {
+            m->pn.keys = PANEL_NONE;
+        }
+        if (m->pn.keys == PANEL_AGENTS && !m->changes_win.open) {
+            m->pn.keys = PANEL_NONE;
+        }
+        if (m->pn.keys == PANEL_WEB && !m->web_win.open) {
+            m->pn.keys = PANEL_NONE;
+        }
+        if (m->pn.keys == PANEL_LAUNCHER && !m->launcher_win.open) {
+            m->pn.keys = PANEL_NONE;
+        }
         m->dirty = true;
     }
 }

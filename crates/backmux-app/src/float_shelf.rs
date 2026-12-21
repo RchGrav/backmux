@@ -131,6 +131,7 @@ pub unsafe extern "C" fn bm_float_on_pane_focus(
     arows: c_int,
     tcols: c_int,
     now_ms: i64,
+    active_float: u8,
 ) -> bool {
     let Some(m) = mgr.as_mut() else {
         return false;
@@ -140,7 +141,14 @@ pub unsafe extern "C" fn bm_float_on_pane_focus(
     } else {
         CStr::from_ptr(pane_id).to_str().unwrap_or("")
     };
-    m.on_pane_focus(pid, (pane_col, pane_row, pane_cols, pane_rows), arows, tcols, now_ms)
+    m.on_pane_focus(
+        pid,
+        (pane_col, pane_row, pane_cols, pane_rows),
+        arows,
+        tcols,
+        now_ms,
+        active_float,
+    )
 }
 
 #[no_mangle]
@@ -252,12 +260,12 @@ mod tests {
         let mut mgr = BmFloatMgr::new();
         mgr.wins[1].open_at(0, 0, 30, 12, 0, 0);
         // Focus left pane (0..40 of 100x30): clear spot exists at right edge.
-        assert!(mgr.on_pane_focus("p1", (0, 0, 40, 30), 30, 100, 1000));
+        assert!(mgr.on_pane_focus("p1", (0, 0, 40, 30), 30, 100, 1000, 0xFF));
         assert!(mgr.wins[1].dodged);
         assert!(!mgr.wins[1].shelved);
         assert!(mgr.wins[1].ax >= 40);
         // Leaving p1 for p2 (clear of saved (0,0,30,12)) restores automatically.
-        assert!(mgr.on_pane_focus("p2", (50, 0, 50, 30), 30, 100, 2000));
+        assert!(mgr.on_pane_focus("p2", (50, 0, 50, 30), 30, 100, 2000, 0xFF));
         assert!(!mgr.wins[1].dodged);
     }
 
@@ -269,7 +277,7 @@ mod tests {
         mgr.wins[1].pinned = true;
 
         // Full-screen active pane leaves zero clear space.
-        assert!(mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 1000));
+        assert!(mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 1000, 0xFF));
         assert!(mgr.wins[4].shelved && mgr.wins[4].auto_shelved);
         assert_eq!(mgr.shelf_ids(), vec![4]);
         // Pinned Window Panel stayed locked in place.
@@ -278,8 +286,20 @@ mod tests {
         // Saved rectangle of shelved Todo is preserved.
         assert_eq!((mgr.wins[4].ux, mgr.wins[4].uy, mgr.wins[4].uw, mgr.wins[4].uh), (10, 4, 50, 16));
         // Switching to a non-overlapping pane restores auto-shelved Todo.
-        assert!(mgr.on_pane_focus("p2", (60, 20, 20, 4), 24, 80, 2000));
+        assert!(mgr.on_pane_focus("p2", (60, 20, 20, 4), 24, 80, 2000, 0xFF));
         assert!(!mgr.wins[4].shelved);
+    }
+
+    #[test]
+    fn active_unpinned_floater_is_not_dodged_or_shelved() {
+        let mut mgr = BmFloatMgr::new();
+        mgr.wins[1].open_at(1, 1, 49, 14, 0, 0); // Window Panel, unpinned
+        // While Window Panel holds keyboard/menu focus, full-screen zoom does not shelve it.
+        assert!(!mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 1000, 1));
+        assert!(mgr.wins[1].open && !mgr.wins[1].shelved && !mgr.wins[1].dodged);
+        // Once focus returns to the terminal pane (active_float == BM_FLOAT_NONE), it auto-shelves.
+        assert!(mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 2000, 0xFF));
+        assert!(mgr.wins[1].shelved && mgr.wins[1].auto_shelved);
     }
 
     #[test]
@@ -288,7 +308,7 @@ mod tests {
         mgr.wins[0].open_at(20, 2, 40, 14, 28, 6);
         mgr.wins[0].shelved = true;
         mgr.wins[0].auto_shelved = false;
-        assert!(!mgr.on_pane_focus("p1", (0, 0, 10, 10), 30, 100, 1000));
+        assert!(!mgr.on_pane_focus("p1", (0, 0, 10, 10), 30, 100, 1000, 0xFF));
         assert!(mgr.wins[0].shelved);
     }
 }

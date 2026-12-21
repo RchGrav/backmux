@@ -152,6 +152,8 @@ test_manager_delete_own_shell_exits_quietly() {
   "$BACKMUX_TEST_BIN" send delhost / delself -k Enter -k Delete -k Delete || return 1
   "$BACKMUX_TEST_BIN" wait delhost --match 'Deleted 1. Skipped 0. Failed 0.' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot delhost >&2; return 1; }
   "$BACKMUX_TEST_BIN" send delhost -k q || return 1
+  "$BACKMUX_TEST_BIN" wait delhost --match 'No terminals are attached here' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot delhost >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send delhost -k C-Space x || return 1
   "$BACKMUX_TEST_BIN" wait delhost --match 'EXIT=0' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot delhost >&2; return 1; }
   if "$BACKMUX_TEST_BIN" screenshot delhost 2>/dev/null | grep -Eq 'cannot reach|process state is unknown|backmux: detached'; then
     echo "erasing own shell in Record Manager printed a post-exit CLI notice" >&2

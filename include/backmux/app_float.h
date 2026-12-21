@@ -17,7 +17,8 @@ enum bm_float_id {
     BM_FLOAT_AGENTS = 5,
     BM_FLOAT_WEB = 6,
     BM_FLOAT_LAUNCHER = 7,
-    BM_FLOAT_COUNT = 8
+    BM_FLOAT_COUNT = 8,
+    BM_FLOAT_NONE = 0xFF
 };
 
 enum bm_float_part {
@@ -66,11 +67,11 @@ int bm_float_part_at(const struct bm_float_mgr *mgr, int id, int row, int col);
 int bm_float_pointer(struct bm_float_mgr *mgr, int id, int b, int row, int col,
                      bool release, int rows, int cols);
 /* Re-evaluate obstruction dodging and auto-shelving when focus enters a pane.
- * Pinned windows never dodge or auto-shelve. Returns true if any window moved
- * or changed shelf state. */
+ * Pinned windows and active_float (BM_FLOAT_NONE for none) never dodge or
+ * auto-shelve. Returns true if any window moved or changed shelf state. */
 bool bm_float_on_pane_focus(struct bm_float_mgr *mgr, const char *pane_id,
                             int pane_row, int pane_col, int pane_rows, int pane_cols,
-                            int arows, int tcols, int64_t now_ms);
+                            int arows, int tcols, int64_t now_ms, uint8_t active_float);
 
 /* Shelf (N) popup list model. */
 void bm_shelf_open(struct bm_float_mgr *mgr, int anchor_x);

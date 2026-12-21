@@ -44,7 +44,7 @@ install: backmux
 EOF
 # No controlling terminal must never consent to an installation.
 python3 - "$script" <<'PY'
-import os, pty, subprocess, sys
+import os, pty, select, signal, subprocess, sys, time
 cmd = ["sh", sys.argv[1], "--local"]
 p = subprocess.run(cmd, start_new_session=True, capture_output=True, timeout=15)
 assert p.returncode and b"No interactive terminal" in p.stderr
@@ -55,6 +55,7 @@ def answer(reply):
     # Only /dev/tty needs a terminal. Capture the prompt and build output
     # through pipes so a closed terminal cannot leave the reader spinning.
     master, slave = pty.openpty()
+    slave_open = True
     child = """
 import fcntl, os, sys, termios
 os.setsid()
@@ -62,21 +63,56 @@ fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 os.execvp("sh", sys.argv[1:])
 """
     try:
-        with subprocess.Popen([sys.executable, "-c", child, *cmd], stdin=slave,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            os.write(master, reply + b"\n")
-            try:
-                _, output = proc.communicate(timeout=25)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
-                raise
-            assert b"[y/N]" in output, output
-            if reply:
-                assert proc.returncode == 0, output
-            return proc.returncode
-    finally:
+        proc = subprocess.Popen([sys.executable, "-c", child, *cmd], stdin=slave,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         os.close(slave)
+        slave_open = False
+        prompt = b""
+        deadline = time.monotonic() + 60.0
+        while b"[y/N]" not in prompt:
+            if proc.poll() is not None:
+                break
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                raise AssertionError(f"timed out waiting for [y/N] prompt; got: {prompt!r}")
+            r, _, _ = select.select([master], [], [], min(rem, 0.25))
+            if r:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                prompt += chunk
+        if b"[y/N]" in prompt:
+            os.write(master, reply + b"\n")
+        try:
+            _, output = proc.communicate(timeout=25)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
+        assert b"[y/N]" in output or b"[y/N]" in prompt, (prompt, output)
+        if reply:
+            assert proc.returncode == 0, (prompt, output)
+        return proc.returncode
+    finally:
+        if slave_open:
+            os.close(slave)
         os.close(master)
 
 assert answer(b"") != 0

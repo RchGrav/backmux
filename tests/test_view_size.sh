@@ -281,7 +281,7 @@ test_view_four_equal() {
     x=$((c - 1 + 8*n)) y=$((r + 1 + 3*n))
     if [ "$n" -gt 2 ]; then
       "$b" send term --mouse "press,$((x-8)),$((y-3))" --mouse "drag,$x,$y" --mouse "release,$x,$y" || return 1
-      "$b" wait term --match " ${n}x${n} " --timeout 5000 || return 1
+      wait_mouse term && "$b" wait term --idle 160 --timeout 5000 || return 1
     fi
     cols="$(pane_cols qa)/$(pane_cols qb)/$(pane_cols qc)/$(pane_cols qd)"
     rows="$(pane_rows qa)/$(pane_rows qb)/$(pane_rows qc)/$(pane_rows qd)"

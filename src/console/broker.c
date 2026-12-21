@@ -148,7 +148,10 @@ static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     if (b->ep.err_fd >= 0) close(b->ep.err_fd);
     bm_agy_update(&b->agy_delivery, NULL);
     bm_terminal_history_free(b->msg_history);
-    if (b->typing && b->store && b->run_id) bm_pty_queued_sync(b->store->console_dir, b->run_id, 0); bm_pty_typing_close(b->typing);
+    if (b->typing && b->store && b->run_id) {
+        bm_pty_queued_sync(b->store->console_dir, b->run_id, 0);
+    }
+    bm_pty_typing_close(b->typing);
     free(b->inq);
     if (b->logfd >= 0) close(b->logfd);
     if (b->output_index >= 0) close(b->output_index);

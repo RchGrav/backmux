@@ -19,18 +19,43 @@ pub fn start() -> io::Result<Command> {
     Ok(cmd)
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
+const RLIMIT_AS_BYTES: u64 = 512 * 1024 * 1024;
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_statm_vsize(statm: &str, page_size: u64) -> Option<u64> {
+    let pages = statm.split_whitespace().next()?.parse::<u64>().ok()?;
+    pages.checked_mul(page_size)
+}
+
+#[cfg(target_os = "linux")]
+fn process_vsize_bytes() -> Option<u64> {
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page_size <= 0 {
+        return None;
+    }
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    parse_statm_vsize(&statm, page_size as u64)
+}
+
 fn limits() -> io::Result<()> {
     // The interpreter's allocator must never impose a memory ceiling on
     // the whole compositor. Keep even compiler failures inside this process.
-    let specs = &[
-        (libc::RLIMIT_CORE, 0),
-        (libc::RLIMIT_CPU, 5),
-        // Darwin arm64 XNU maps the dyld shared cache above 512 MiB of virtual
-        // address space and rejects RLIMIT_AS with EINVAL.
-        #[cfg(not(target_os = "macos"))]
-        (libc::RLIMIT_AS, 512 * 1024 * 1024),
-    ];
-    for &(resource, limit) in specs {
+    let mut specs = vec![(libc::RLIMIT_CORE, 0), (libc::RLIMIT_CPU, 5)];
+    // Darwin arm64 XNU maps the dyld shared cache above 512 MiB of virtual
+    // address space and rejects RLIMIT_AS with EINVAL. Under Linux ASan,
+    // shadow memory already reserves ~20 TiB of virtual space.
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        let skip_as = process_vsize_bytes().is_some_and(|v| v > RLIMIT_AS_BYTES);
+        #[cfg(not(target_os = "linux"))]
+        let skip_as = false;
+        if !skip_as {
+            specs.push((libc::RLIMIT_AS, RLIMIT_AS_BYTES));
+        }
+    }
+    for (resource, limit) in specs {
         let mut r = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
@@ -194,5 +219,17 @@ mod tests {
     #[test]
     fn worker_limits_apply_without_error() {
         limits().expect("worker resource limits should succeed on this OS");
+    }
+
+    #[test]
+    fn parse_statm_vsize_detects_asan_shadow_space() {
+        // Typical small process: 10,000 pages * 4 KiB = 40 MiB <= 512 MiB
+        assert_eq!(parse_statm_vsize("10000 2000 1000 500 0 1000 0", 4096), Some(40_960_000));
+        // ASan Linux x86_64 shadow space (~20 TiB)
+        let asan = parse_statm_vsize("5368709120 4000 1000 500 0 1000 0", 4096).unwrap();
+        assert!(asan > RLIMIT_AS_BYTES);
+        assert_eq!(parse_statm_vsize("", 4096), None);
+        assert_eq!(parse_statm_vsize("not-a-number 1 2", 4096), None);
+        assert_eq!(parse_statm_vsize(&u64::MAX.to_string(), 4096), None);
     }
 }
