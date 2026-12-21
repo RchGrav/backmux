@@ -431,6 +431,38 @@
       "resolved": false,
       "updated_ms": 1797810898713,
       "workpad": false
+    },
+    {
+      "body": "Implemented on crates/libth main (89a50aa, pushed to origin/main) and bumped in Backmux 67c86828. Extracted thLens (web/lens.js) with 2D drag-pan, clamping, recenter, dblclick/0 reset without breaking bezel/edge controls; extracted thDrawCanvas (web/canvas_draw.js) scaling backing resolution on zoom (<=4096px); split web/player.js to 432 lines (all libth files <=500 lines). Verified: node web/check_lens.js, check_mouse.js, check_jog.js, cargo test, clippy --all-targets -- -D warnings, and wasm32-unknown-unknown all PASS.",
+      "id": 318,
+      "issue": 55,
+      "resolved": false,
+      "updated_ms": 1797812204650,
+      "workpad": false
+    },
+    {
+      "body": "Implemented in 72717ca1 (plus todo.replay monty:true in actions.json via 395e8f48). todo.update now enrolls manual issues while preserving review checks; closed/Closed normalized to Done in human todo output with symmetric query matching; --limit <1..50> and --after <id> documented in commands/todo.txt. Verified: make lint, clippy -D warnings, 35/35 targeted backmux lib tests, test_help.sh, and test_todo_window.sh all PASS.",
+      "id": 320,
+      "issue": 54,
+      "resolved": false,
+      "updated_ms": 1797812204691,
+      "workpad": false
+    },
+    {
+      "body": "Implemented in 395e8f48. Added Monty script.run hints in operator.txt and MONTY RECIPES in reference/scripting.txt; added two-tier include_str! recipe registry (api/script/recipes.rs) with safe .backmux/scripts/ overrides wired into script.run and script.catalog; shipped paginated built-in todo_rollup recipe. Verified live via ./backmux-test api script.run '{\"recipe\":\"todo_rollup\"}' (status ok, builtin, total 55, has_more false, calls [todo.status, todo.list, todo.list]). Note: protected Makefile:119 CORE_SRCS does not yet list $(wildcard scripts/recipes/*.py).",
+      "id": 322,
+      "issue": 52,
+      "resolved": false,
+      "updated_ms": 1797812204733,
+      "workpad": false
+    },
+    {
+      "body": "Implemented in c5f82186. Added macOS <libproc.h> listening TCP port discovery in src/runtime/observe.c + process_adapter.c (retaining has_host ENOTSUP on macOS), DirWatcher::sync_files EVFILT_VNODE in-place file watch for WORKFLOW.md, canonical HOME and dir=/tmp (104B sun_path) in todo.py/todo_reconnect.py/test_project_history.sh, PATH wrappers (1023B limit) in todo_reconnect.py and todo.py remote_workers, and turn-completion sync in project_handoffs.py. Verified: FULL 11/11 tests/test_project_history.sh PASS natively on macOS (plus make lint with todo.py at 600/600 lines and clippy -D warnings).",
+      "id": 324,
+      "issue": 53,
+      "resolved": false,
+      "updated_ms": 1797812204772,
+      "workpad": false
     }
   ],
   "events": [
@@ -3920,6 +3952,94 @@
       "seq": 317,
       "state": "Todo",
       "time_ms": 1797810898804
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 55,
+      "note": "Implemented on crates/libth main (89a50aa, pushed to origin/main) and bumped in Backmux 67c86828. Extracted thLens (web/lens.js) with 2D drag-pan, clamping, recenter, dblclick/0 reset without breaking bezel/edge controls; extracted thDrawCanvas (web/canvas_draw.js) scaling backing resolution on zoom (<=4096px); split web/player.js to 432 lines (all libth files <=500 lines). Verified: node web/check_lens.js, check_mouse.js, check_jog.js, cargo test, clippy --all-targets -- -D warnings, and wasm32-unknown-unknown all PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 318,
+      "state": "Todo",
+      "time_ms": 1797812204650
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 55,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 319,
+      "state": "Human Review",
+      "time_ms": 1797812204663
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 54,
+      "note": "Implemented in 72717ca1 (plus todo.replay monty:true in actions.json via 395e8f48). todo.update now enrolls manual issues while preserving review checks; closed/Closed normalized to Done in human todo output with symmetric query matching; --limit <1..50> and --after <id> documented in commands/todo.txt. Verified: make lint, clippy -D warnings, 35/35 targeted backmux lib tests, test_help.sh, and test_todo_window.sh all PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 320,
+      "state": "Todo",
+      "time_ms": 1797812204691
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 54,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 321,
+      "state": "Human Review",
+      "time_ms": 1797812204715
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 52,
+      "note": "Implemented in 395e8f48. Added Monty script.run hints in operator.txt and MONTY RECIPES in reference/scripting.txt; added two-tier include_str! recipe registry (api/script/recipes.rs) with safe .backmux/scripts/ overrides wired into script.run and script.catalog; shipped paginated built-in todo_rollup recipe. Verified live via ./backmux-test api script.run '{\"recipe\":\"todo_rollup\"}' (status ok, builtin, total 55, has_more false, calls [todo.status, todo.list, todo.list]). Note: protected Makefile:119 CORE_SRCS does not yet list $(wildcard scripts/recipes/*.py).",
+      "related": null,
+      "revision": 0,
+      "seq": 322,
+      "state": "Todo",
+      "time_ms": 1797812204733
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 52,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 323,
+      "state": "Human Review",
+      "time_ms": 1797812204753
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 53,
+      "note": "Implemented in c5f82186. Added macOS <libproc.h> listening TCP port discovery in src/runtime/observe.c + process_adapter.c (retaining has_host ENOTSUP on macOS), DirWatcher::sync_files EVFILT_VNODE in-place file watch for WORKFLOW.md, canonical HOME and dir=/tmp (104B sun_path) in todo.py/todo_reconnect.py/test_project_history.sh, PATH wrappers (1023B limit) in todo_reconnect.py and todo.py remote_workers, and turn-completion sync in project_handoffs.py. Verified: FULL 11/11 tests/test_project_history.sh PASS natively on macOS (plus make lint with todo.py at 600/600 lines and clippy -D warnings).",
+      "related": null,
+      "revision": 0,
+      "seq": 324,
+      "state": "Todo",
+      "time_ms": 1797812204772
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 53,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 325,
+      "state": "Human Review",
+      "time_ms": 1797812204794
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4802,10 +4922,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Add operator.txt discovery for Monty script.run and design baked-in reusable recipes",
-      "updated_ms": 1797810898785
+      "updated_ms": 1797812204753
     },
     {
       "assignee": null,
@@ -4817,10 +4937,10 @@
       "labels": [],
       "priority": "low",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "macOS test_project_history.sh remaining portability gaps (process.ports ENOTSUP, todo_reconnect 1023B PATH, reload/handoff timing)",
-      "updated_ms": 1797810898804
+      "updated_ms": 1797812204794
     },
     {
       "assignee": null,
@@ -4837,10 +4957,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Todo/Issue CLI unity, --limit docs, closed/Done normalization, and todo.replay Monty flag",
-      "updated_ms": 1797810898738
+      "updated_ms": 1797812204715
     },
     {
       "assignee": null,
@@ -4858,10 +4978,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Browser recording player: 2D drag-pan/recenter and crisp vector-font zoom",
-      "updated_ms": 1797810898764
+      "updated_ms": 1797812204663
     }
   ],
   "relations": [
