@@ -192,7 +192,11 @@ static void apply_todo_geom(struct mux *m, const struct bm_todo_outcome *out) {
     }
     int w = 78, h = 20;
     desired_todo_size(m, &w, &h);
-    if (f->mgr) bm_float_set_user_rect(f->mgr, f->bm_id, f->ux, f->uy, f->user_w, f->user_h, f->min_w, f->min_h);
+    if (f->mgr) {
+        bm_float_set_user_rect(f->mgr, f->bm_id, (int16_t)f->ux, (int16_t)f->uy,
+                               (uint16_t)f->user_w, (uint16_t)f->user_h,
+                               (uint16_t)f->min_w, (uint16_t)f->min_h);
+    }
     float_fit(f, w, h, m->arows, m->tcols);
     m->dirty = true;
 }

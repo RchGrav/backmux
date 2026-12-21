@@ -1,10 +1,10 @@
 //! Unified `' ☰ '` Menu and Button Manager dialog models backed by `BmBar`.
-use crate::bar::{btn_label_cstr, BmBar, BTN_COUNT};
-use libc::{c_char, c_int};
+use crate::bar::{btn_label_cstr, BmBar, BTN_COUNT, F_BTNS_OPEN, F_MENU_OPEN};
+use libc::c_char;
 use std::ffi::CStr;
 use std::slice;
 
-#[repr(C)]
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     None = 0,
@@ -21,6 +21,10 @@ pub enum MenuAction {
     Launcher = 11,
 }
 
+const _: () = {
+    assert!(core::mem::size_of::<MenuAction>() == 1);
+};
+
 const MENU_ITEMS: [(&CStr, MenuAction, u8); 11] = [
     (c"Chat", MenuAction::Chat, b'c'),
     (c"Records", MenuAction::Records, b'r'),
@@ -36,9 +40,9 @@ const MENU_ITEMS: [(&CStr, MenuAction, u8); 11] = [
 ];
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_menu_open(bar: *mut BmBar, anchor_x: c_int) {
+pub unsafe extern "C" fn bm_menu_open(bar: *mut BmBar, anchor_x: i16) {
     if let Some(b) = bar.as_mut() {
-        b.menu_open = true;
+        b.set_flag(F_MENU_OPEN, true);
         b.menu_anchor_x = anchor_x.max(0);
         b.menu_sel = 0;
     }
@@ -47,45 +51,45 @@ pub unsafe extern "C" fn bm_menu_open(bar: *mut BmBar, anchor_x: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn bm_menu_close(bar: *mut BmBar) {
     if let Some(b) = bar.as_mut() {
-        b.menu_open = false;
+        b.set_flag(F_MENU_OPEN, false);
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_menu_is_open(bar: *const BmBar) -> bool {
-    bar.as_ref().is_some_and(|b| b.menu_open)
+    bar.as_ref().is_some_and(|b| b.has_flag(F_MENU_OPEN))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_menu_count(bar: *const BmBar) -> usize {
-    if bar.is_null() { 0 } else { MENU_ITEMS.len() }
+pub unsafe extern "C" fn bm_menu_count(bar: *const BmBar) -> u8 {
+    if bar.is_null() { 0 } else { MENU_ITEMS.len() as u8 }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_menu_label(bar: *const BmBar, index: usize) -> *const c_char {
+pub unsafe extern "C" fn bm_menu_label(bar: *const BmBar, index: u8) -> *const c_char {
     if bar.is_null() {
         return c"".as_ptr();
     }
-    MENU_ITEMS.get(index).map_or(c"".as_ptr(), |it| it.0.as_ptr())
+    MENU_ITEMS.get(index as usize).map_or(c"".as_ptr(), |it| it.0.as_ptr())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_menu_action(bar: *const BmBar, index: usize) -> c_int {
+pub unsafe extern "C" fn bm_menu_action(bar: *const BmBar, index: u8) -> u8 {
     if bar.is_null() {
-        return MenuAction::None as c_int;
+        return MenuAction::None as u8;
     }
-    MENU_ITEMS.get(index).map_or(MenuAction::None as c_int, |it| it.1 as c_int)
+    MENU_ITEMS.get(index as usize).map_or(MenuAction::None as u8, |it| it.1 as u8)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_menu_selected(bar: *const BmBar) -> usize {
+pub unsafe extern "C" fn bm_menu_selected(bar: *const BmBar) -> u8 {
     bar.as_ref().map_or(0, |b| b.menu_sel)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_menu_set_selected(bar: *mut BmBar, sel: usize) {
+pub unsafe extern "C" fn bm_menu_set_selected(bar: *mut BmBar, sel: u8) {
     if let Some(b) = bar.as_mut() {
-        if sel < MENU_ITEMS.len() {
+        if (sel as usize) < MENU_ITEMS.len() {
             b.menu_sel = sel;
         }
     }
@@ -94,24 +98,33 @@ pub unsafe extern "C" fn bm_menu_set_selected(bar: *mut BmBar, sel: usize) {
 #[no_mangle]
 pub unsafe extern "C" fn bm_menu_place(
     bar: *const BmBar,
-    arows: c_int,
-    tcols: c_int,
-    y: *mut c_int,
-    x: *mut c_int,
-    h: *mut c_int,
-    w: *mut c_int,
+    arows: u16,
+    tcols: u16,
+    y: *mut u16,
+    x: *mut u16,
+    h: *mut u16,
+    w: *mut u16,
 ) {
     let Some(b) = bar.as_ref() else {
         return;
     };
-    let mw = 18.min(tcols.max(1));
-    let mh = (MENU_ITEMS.len() as c_int + 2).min(arows.max(1));
-    let my = (arows - mh).max(0);
-    let mx = b.menu_anchor_x.min((tcols - mw).max(0)).max(0);
-    if !y.is_null() { *y = my; }
-    if !x.is_null() { *x = mx; }
-    if !h.is_null() { *h = mh; }
-    if !w.is_null() { *w = mw; }
+    let mw = 18u16.min(tcols.max(1));
+    let mh = (MENU_ITEMS.len() as u16 + 2).min(arows.max(1));
+    let my = arows.saturating_sub(mh);
+    let max_x = tcols.saturating_sub(mw) as i16;
+    let mx = b.menu_anchor_x.min(max_x).max(0) as u16;
+    if !y.is_null() {
+        *y = my;
+    }
+    if !x.is_null() {
+        *x = mx;
+    }
+    if !h.is_null() {
+        *h = mh;
+    }
+    if !w.is_null() {
+        *w = mw;
+    }
 }
 
 #[no_mangle]
@@ -120,42 +133,55 @@ pub unsafe extern "C" fn bm_menu_key(
     key: *const u8,
     len: usize,
     out_close: *mut bool,
-) -> c_int {
+) -> u8 {
     let Some(b) = bar.as_mut() else {
-        return MenuAction::None as c_int;
+        return MenuAction::None as u8;
     };
-    if !out_close.is_null() { *out_close = false; }
-    let bytes = if len == 0 || key.is_null() { &[] } else { slice::from_raw_parts(key, len) };
+    if !out_close.is_null() {
+        *out_close = false;
+    }
+    let bytes = if len == 0 || key.is_null() {
+        &[]
+    } else {
+        slice::from_raw_parts(key, len)
+    };
+    let count = MENU_ITEMS.len() as u8;
     if bytes == b"\x1b[A" || bytes == b"\x1bOA" {
-        b.menu_sel = (b.menu_sel + MENU_ITEMS.len() - 1) % MENU_ITEMS.len();
-        return MenuAction::None as c_int;
+        b.menu_sel = (b.menu_sel + count - 1) % count;
+        return MenuAction::None as u8;
     }
     if bytes == b"\x1b[B" || bytes == b"\x1bOB" {
-        b.menu_sel = (b.menu_sel + 1) % MENU_ITEMS.len();
-        return MenuAction::None as c_int;
+        b.menu_sel = (b.menu_sel + 1) % count;
+        return MenuAction::None as u8;
     }
     if bytes == b"\r" || bytes == b"\n" {
-        b.menu_open = false;
-        if !out_close.is_null() { *out_close = true; }
-        return MENU_ITEMS[b.menu_sel.min(MENU_ITEMS.len() - 1)].1 as c_int;
+        b.set_flag(F_MENU_OPEN, false);
+        if !out_close.is_null() {
+            *out_close = true;
+        }
+        return MENU_ITEMS[b.menu_sel.min(count - 1) as usize].1 as u8;
     }
     if bytes.len() == 1 {
         let lower = bytes[0].to_ascii_lowercase();
         if let Some(it) = MENU_ITEMS.iter().find(|it| it.2 == lower) {
-            b.menu_open = false;
-            if !out_close.is_null() { *out_close = true; }
-            return it.1 as c_int;
+            b.set_flag(F_MENU_OPEN, false);
+            if !out_close.is_null() {
+                *out_close = true;
+            }
+            return it.1 as u8;
         }
     }
-    b.menu_open = false;
-    if !out_close.is_null() { *out_close = true; }
-    MenuAction::None as c_int
+    b.set_flag(F_MENU_OPEN, false);
+    if !out_close.is_null() {
+        *out_close = true;
+    }
+    MenuAction::None as u8
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_btns_open(bar: *mut BmBar) {
     if let Some(b) = bar.as_mut() {
-        b.btns_open = true;
+        b.set_flag(F_BTNS_OPEN, true);
         b.btns_sel = 0;
     }
 }
@@ -163,31 +189,31 @@ pub unsafe extern "C" fn bm_btns_open(bar: *mut BmBar) {
 #[no_mangle]
 pub unsafe extern "C" fn bm_btns_close(bar: *mut BmBar) {
     if let Some(b) = bar.as_mut() {
-        b.btns_open = false;
+        b.set_flag(F_BTNS_OPEN, false);
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_btns_is_open(bar: *const BmBar) -> bool {
-    bar.as_ref().is_some_and(|b| b.btns_open)
+    bar.as_ref().is_some_and(|b| b.has_flag(F_BTNS_OPEN))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_btns_selected(bar: *const BmBar) -> usize {
+pub unsafe extern "C" fn bm_btns_selected(bar: *const BmBar) -> u8 {
     bar.as_ref().map_or(0, |b| b.btns_sel)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_btns_set_selected(bar: *mut BmBar, sel: usize) {
+pub unsafe extern "C" fn bm_btns_set_selected(bar: *mut BmBar, sel: u8) {
     if let Some(b) = bar.as_mut() {
-        if sel < BTN_COUNT {
+        if (sel as usize) < BTN_COUNT {
             b.btns_sel = sel;
         }
     }
 }
 
 #[no_mangle]
-pub extern "C" fn bm_btns_label(btn_id: c_int) -> *const c_char {
+pub extern "C" fn bm_btns_label(btn_id: u8) -> *const c_char {
     btn_label_cstr(btn_id)
 }
 
@@ -201,14 +227,21 @@ pub unsafe extern "C" fn bm_btns_key(
     let Some(b) = bar.as_mut() else {
         return false;
     };
-    if !out_close.is_null() { *out_close = false; }
-    let bytes = if len == 0 || key.is_null() { &[] } else { slice::from_raw_parts(key, len) };
+    if !out_close.is_null() {
+        *out_close = false;
+    }
+    let bytes = if len == 0 || key.is_null() {
+        &[]
+    } else {
+        slice::from_raw_parts(key, len)
+    };
+    let count = BTN_COUNT as u8;
     if bytes == b"\x1b[A" || bytes == b"\x1bOA" {
-        b.btns_sel = (b.btns_sel + BTN_COUNT - 1) % BTN_COUNT;
+        b.btns_sel = (b.btns_sel + count - 1) % count;
         return false;
     }
     if bytes == b"\x1b[B" || bytes == b"\x1bOB" {
-        b.btns_sel = (b.btns_sel + 1) % BTN_COUNT;
+        b.btns_sel = (b.btns_sel + 1) % count;
         return false;
     }
     if bytes == b" " || bytes == b"\r" || bytes == b"\n" {
@@ -229,8 +262,10 @@ pub unsafe extern "C" fn bm_btns_key(
         b.reset();
         return true;
     }
-    b.btns_open = false;
-    if !out_close.is_null() { *out_close = true; }
+    b.set_flag(F_BTNS_OPEN, false);
+    if !out_close.is_null() {
+        *out_close = true;
+    }
     false
 }
 
@@ -246,12 +281,12 @@ mod tests {
             assert!(!bar.is_null());
             bm_menu_open(bar, 1);
             let mut close = false;
-            assert_eq!(bm_menu_key(bar, b"b".as_ptr(), 1, &mut close), MenuAction::Buttons as c_int);
+            assert_eq!(bm_menu_key(bar, b"b".as_ptr(), 1, &mut close), MenuAction::Buttons as u8);
             assert!(close);
             bm_menu_open(bar, 1);
-            assert_eq!(bm_menu_key(bar, b"e".as_ptr(), 1, &mut close), MenuAction::Effects as c_int);
+            assert_eq!(bm_menu_key(bar, b"e".as_ptr(), 1, &mut close), MenuAction::Effects as u8);
             bm_menu_open(bar, 1);
-            assert_eq!(bm_menu_key(bar, b"o".as_ptr(), 1, &mut close), MenuAction::Todo as c_int);
+            assert_eq!(bm_menu_key(bar, b"o".as_ptr(), 1, &mut close), MenuAction::Todo as u8);
             bm_bar_close(bar);
         }
     }

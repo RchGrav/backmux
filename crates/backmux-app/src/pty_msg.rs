@@ -1,58 +1,79 @@
 //! Active-user-typing detector for incoming PTY `backmux msg` delivery.
 //! Holds incoming PTY messages while the user has an unsent line in progress
 //! so a message never cuts off or auto-submits half-typed text.
-use libc::{c_char, c_int};
+use libc::c_char;
 use std::ffi::CStr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::slice;
 
-const DEFAULT_HOLD_MS: i64 = 15_000;
+const DEFAULT_HOLD_MS: i64 = 180_000;
 
+const F_DIRTY: u8 = 1 << 0;
+const F_CSI_PRIVATE: u8 = 1 << 1;
+const F_CSI_PARAM_START: u8 = 1 << 2;
+
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EscState {
-    Ground,
-    Esc,
-    Csi {
-        private: bool,
-        param_start: bool,
-        param: u32,
-    },
-    /// Legacy X10 mouse report (`ESC [ M` followed by 3 raw bytes).
-    X10Mouse {
-        remaining: u8,
-    },
-    Osc,
-    OscEsc,
+enum EscKind {
+    Ground = 0,
+    Esc = 1,
+    Csi = 2,
+    X10Mouse = 3,
+    Osc = 4,
+    OscEsc = 5,
 }
 
 pub struct BmPtyTyping {
-    dirty: bool,
-    approx_len: usize,
-    last_input_ms: Option<i64>,
-    esc: EscState,
+    last_input_ms: i64, // -1 when unset
+    approx_len: u16,
+    csi_param: u16,
+    flags: u8,
+    esc_kind: EscKind,
+    esc_rem: u8,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<EscKind>() == 1);
+    assert!(core::mem::size_of::<BmPtyTyping>() <= 24);
+};
 
 impl BmPtyTyping {
     fn new() -> Self {
         Self {
-            dirty: false,
+            last_input_ms: -1,
             approx_len: 0,
-            last_input_ms: None,
-            esc: EscState::Ground,
+            csi_param: 0,
+            flags: 0,
+            esc_kind: EscKind::Ground,
+            esc_rem: 0,
+        }
+    }
+
+    #[inline]
+    fn is_dirty(&self) -> bool {
+        (self.flags & F_DIRTY) != 0
+    }
+
+    #[inline]
+    fn set_flag(&mut self, flag: u8, on: bool) {
+        if on {
+            self.flags |= flag;
+        } else {
+            self.flags &= !flag;
         }
     }
 
     fn clear(&mut self) {
-        self.dirty = false;
+        self.set_flag(F_DIRTY, false);
         self.approx_len = 0;
-        self.last_input_ms = None;
+        self.last_input_ms = -1;
     }
 
-    fn touch(&mut self, now_ms: i64, inc: usize) {
-        self.dirty = true;
+    fn touch(&mut self, now_ms: i64, inc: u16) {
+        self.set_flag(F_DIRTY, true);
         self.approx_len = self.approx_len.saturating_add(inc);
-        self.last_input_ms = Some(now_ms);
+        self.last_input_ms = now_ms;
     }
 
     fn backspace(&mut self, now_ms: i64) {
@@ -60,132 +81,111 @@ impl BmPtyTyping {
         if self.approx_len == 0 {
             self.clear();
         } else {
-            self.last_input_ms = Some(now_ms);
+            self.last_input_ms = now_ms;
         }
     }
 
     pub fn on_detach(&mut self) {
         self.clear();
-        self.esc = EscState::Ground;
+        self.esc_kind = EscKind::Ground;
+        self.esc_rem = 0;
+        self.csi_param = 0;
+        self.set_flag(F_CSI_PRIVATE | F_CSI_PARAM_START, false);
     }
 
     pub fn on_input(&mut self, bytes: &[u8], now_ms: i64) {
         for &b in bytes {
-            match self.esc {
-                EscState::Ground => match b {
-                    0x1b => self.esc = EscState::Esc,
+            match self.esc_kind {
+                EscKind::Ground => match b {
+                    0x1b => self.esc_kind = EscKind::Esc,
                     b'\r' | b'\n' | 0x03 | 0x04 | 0x15 => self.clear(),
                     0x7f | 0x08 => self.backspace(now_ms),
-                    b'\t' => self.touch(now_ms, 1),
-                    0x20..=0x7e => self.touch(now_ms, 1),
-                    // UTF-8 lead bytes count as one character; continuation bytes do not double-count.
-                    0xc0..=0xff => self.touch(now_ms, 1),
-                    0x80..=0xbf => {
-                        if self.dirty {
-                            self.last_input_ms = Some(now_ms);
-                        }
-                    }
-                    // Other Ctrl keys (Ctrl-A/E/W/K/etc.): editing if already dirty.
+                    b'\t' | 0x20..=0x7e | 0xc0..=0xff => self.touch(now_ms, 1),
+                    0x80..=0xbf if self.is_dirty() => self.last_input_ms = now_ms,
                     0x01 | 0x02 | 0x05 | 0x06 | 0x0b | 0x0e | 0x10 | 0x17 | 0x19
-                        if self.dirty =>
+                        if self.is_dirty() =>
                     {
-                        self.last_input_ms = Some(now_ms);
+                        self.last_input_ms = now_ms;
                     }
                     _ => {}
                 },
-                EscState::Esc => match b {
+                EscKind::Esc => match b {
                     b'[' => {
-                        self.esc = EscState::Csi {
-                            private: false,
-                            param_start: true,
-                            param: 0,
-                        }
+                        self.esc_kind = EscKind::Csi;
+                        self.csi_param = 0;
+                        self.set_flag(F_CSI_PRIVATE, false);
+                        self.set_flag(F_CSI_PARAM_START, true);
                     }
-                    b']' => self.esc = EscState::Osc,
-                    // Alt + printable key counts as editing; Esc alone returns to ground.
+                    b']' => self.esc_kind = EscKind::Osc,
                     0x20..=0x7e => {
-                        self.esc = EscState::Ground;
-                        if b == b'\x1b' {
-                            self.esc = EscState::Esc;
-                        } else {
-                            self.touch(now_ms, 1);
-                        }
+                        self.esc_kind = EscKind::Ground;
+                        self.touch(now_ms, 1);
                     }
                     0x1b => {}
-                    _ => self.esc = EscState::Ground,
+                    _ => self.esc_kind = EscKind::Ground,
                 },
-                EscState::Csi {
-                    private,
-                    param_start,
-                    param,
-                } => {
+                EscKind::Csi => {
+                    let param_start = (self.flags & F_CSI_PARAM_START) != 0;
+                    let private = (self.flags & F_CSI_PRIVATE) != 0;
                     if param_start && b == b'M' {
-                        self.esc = EscState::X10Mouse { remaining: 3 };
+                        self.esc_kind = EscKind::X10Mouse;
+                        self.esc_rem = 3;
                     } else if param_start && (b == b'<' || b == b'?' || b == b'>') {
-                        self.esc = EscState::Csi {
-                            private: true,
-                            param_start: false,
-                            param: 0,
-                        };
+                        self.set_flag(F_CSI_PRIVATE, true);
+                        self.set_flag(F_CSI_PARAM_START, false);
+                        self.csi_param = 0;
                     } else if b.is_ascii_digit() {
-                        self.esc = EscState::Csi {
-                            private,
-                            param_start: false,
-                            param: param.saturating_mul(10).saturating_add((b - b'0') as u32),
-                        };
+                        self.set_flag(F_CSI_PARAM_START, false);
+                        self.csi_param = self
+                            .csi_param
+                            .saturating_mul(10)
+                            .saturating_add(u16::from(b - b'0'));
                     } else if (0x30..=0x3f).contains(&b) || (0x20..=0x2f).contains(&b) {
-                        self.esc = EscState::Csi {
-                            private,
-                            param_start: false,
-                            param,
-                        };
+                        self.set_flag(F_CSI_PARAM_START, false);
                     } else if (0x40..=0x7e).contains(&b) {
-                        self.esc = EscState::Ground;
-                        // CSI-u plain Enter (\x1b[13u) clears the active line just like \r/\n.
+                        self.esc_kind = EscKind::Ground;
+                        let param = self.csi_param;
                         if !private && b == b'u' && param == 13 {
                             self.clear();
                             continue;
                         }
-                        // Ignore focus (I/O), mouse (M/m), DSR/DA replies (R/c/n),
-                        // and bracketed paste end (201~).
                         let ignored = private && matches!(b, b'M' | b'm' | b'R' | b'c' | b'n')
                             || matches!(b, b'I' | b'O' | b'R' | b'c' | b'n')
                             || (b == b'~' && param == 201);
                         if !ignored
                             && matches!(b, b'A'..=b'D' | b'H' | b'F' | b'~')
-                            && ((b == b'~' && param == 200) || self.dirty)
+                            && ((b == b'~' && param == 200) || self.is_dirty())
                         {
                             self.touch(now_ms, 0);
                         }
                     } else if b == 0x1b {
-                        self.esc = EscState::Esc;
+                        self.esc_kind = EscKind::Esc;
                     } else {
-                        self.esc = EscState::Ground;
+                        self.esc_kind = EscKind::Ground;
                     }
                 }
-                EscState::X10Mouse { remaining } => {
-                    if remaining <= 1 {
-                        self.esc = EscState::Ground;
+                EscKind::X10Mouse => {
+                    if self.esc_rem <= 1 {
+                        self.esc_kind = EscKind::Ground;
+                        self.esc_rem = 0;
                     } else {
-                        self.esc = EscState::X10Mouse {
-                            remaining: remaining - 1,
-                        };
+                        self.esc_rem -= 1;
                     }
                 }
-                EscState::Osc => {
+                EscKind::Osc => {
                     if b == 0x07 {
-                        self.esc = EscState::Ground;
+                        self.esc_kind = EscKind::Ground;
                     } else if b == 0x1b {
-                        self.esc = EscState::OscEsc;
+                        self.esc_kind = EscKind::OscEsc;
                     }
                 }
-                EscState::OscEsc => {
+                EscKind::OscEsc => {
                     if b == b'\\' {
-                        self.esc = EscState::Ground;
+                        self.esc_kind = EscKind::Ground;
                     } else if b == 0x1b {
-                        self.esc = EscState::OscEsc;
+                        self.esc_kind = EscKind::OscEsc;
                     } else {
-                        self.esc = EscState::Osc;
+                        self.esc_kind = EscKind::Osc;
                     }
                 }
             }
@@ -193,13 +193,10 @@ impl BmPtyTyping {
     }
 
     pub fn delay_ms(&self, now_ms: i64, hold_ms: i64) -> i64 {
-        if !self.dirty || hold_ms <= 0 {
+        if !self.is_dirty() || hold_ms <= 0 || self.last_input_ms < 0 {
             return 0;
         }
-        let Some(last) = self.last_input_ms else {
-            return 0;
-        };
-        let deadline = last.saturating_add(hold_ms);
+        let deadline = self.last_input_ms.saturating_add(hold_ms);
         (deadline - now_ms).max(0)
     }
 }
@@ -250,10 +247,10 @@ pub unsafe extern "C" fn bm_pty_typing_delay_ms(
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_pty_typing_is_dirty(t: *const BmPtyTyping) -> bool {
-    !t.is_null() && (*t).dirty
+    !t.is_null() && (*t).is_dirty()
 }
 
-/// Read `BACKMUX_PTY_MSG_HOLD_MS` (default 15,000 ms; <= 0 disables hold).
+/// Read `BACKMUX_PTY_MSG_HOLD_MS` (default 180,000 ms / 3 min; <= 0 disables hold).
 #[no_mangle]
 pub extern "C" fn bm_pty_msg_hold_ms() -> i64 {
     match std::env::var("BACKMUX_PTY_MSG_HOLD_MS") {
@@ -270,13 +267,13 @@ fn valid_run_id_component(run_id: &str) -> bool {
         && !run_id.contains('\0')
 }
 
-/// Sync `<console_dir>/<run_id>.queued`: unlink when `count <= 0`, or write
+/// Sync `<console_dir>/<run_id>.queued`: unlink when `count == 0`, or write
 /// `"<count>\n"` atomically (0600) when `count > 0`.
 #[no_mangle]
 pub unsafe extern "C" fn bm_pty_queued_sync(
     console_dir: *const c_char,
     run_id: *const c_char,
-    count: c_int,
+    count: u16,
 ) {
     if console_dir.is_null() || run_id.is_null() {
         return;
@@ -291,7 +288,7 @@ pub unsafe extern "C" fn bm_pty_queued_sync(
         return;
     }
     let path = Path::new(dir).join(format!("{id}.queued"));
-    if count <= 0 {
+    if count == 0 {
         let _ = std::fs::remove_file(&path);
         return;
     }
@@ -320,22 +317,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_hold_is_three_minutes() {
+        assert_eq!(DEFAULT_HOLD_MS, 180_000);
+        assert!(core::mem::size_of::<BmPtyTyping>() <= 24);
+    }
+
+    #[test]
     fn printable_holds_and_submit_or_cancel_clears() {
         let mut t = BmPtyTyping::new();
-        assert_eq!(t.delay_ms(1000, 15_000), 0);
+        assert_eq!(t.delay_ms(1000, DEFAULT_HOLD_MS), 0);
         t.on_input(b"hello", 1000);
-        assert!(t.dirty);
-        assert_eq!(t.delay_ms(5000, 15_000), 11_000);
-        assert_eq!(t.delay_ms(16_000, 15_000), 0);
-        // hold_ms == 0 disables hold immediately.
+        assert!(t.is_dirty());
+        assert_eq!(t.delay_ms(5000, DEFAULT_HOLD_MS), 176_000);
+        assert_eq!(t.delay_ms(181_000, DEFAULT_HOLD_MS), 0);
         assert_eq!(t.delay_ms(1000, 0), 0);
 
         for terminator in [b"\r", b"\n", b"\x03", b"\x04", b"\x15"] {
             t.on_input(b"draft", 2000);
-            assert!(t.dirty);
+            assert!(t.is_dirty());
             t.on_input(terminator, 2100);
-            assert!(!t.dirty);
-            assert_eq!(t.delay_ms(2100, 15_000), 0);
+            assert!(!t.is_dirty());
+            assert_eq!(t.delay_ms(2100, DEFAULT_HOLD_MS), 0);
         }
     }
 
@@ -343,12 +345,12 @@ mod tests {
     fn backspace_to_zero_clears_dirty() {
         let mut t = BmPtyTyping::new();
         t.on_input(b"ab", 1000);
-        assert!(t.dirty);
+        assert!(t.is_dirty());
         t.on_input(b"\x7f", 1100);
-        assert!(t.dirty);
+        assert!(t.is_dirty());
         assert_eq!(t.delay_ms(1200, 15_000), 14_900);
         t.on_input(b"\x08", 1300);
-        assert!(!t.dirty);
+        assert!(!t.is_dirty());
         assert_eq!(t.delay_ms(1300, 15_000), 0);
     }
 
@@ -362,7 +364,7 @@ mod tests {
         t.on_input(b"\x1b]11;rgb:0000/0000/0000\x07", 1300);
         t.on_input(b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\", 1350);
         t.on_input(b"\x1b[12;34R", 1400);
-        assert!(!t.dirty);
+        assert!(!t.is_dirty());
         assert_eq!(t.delay_ms(1400, 15_000), 0);
     }
 
@@ -370,29 +372,29 @@ mod tests {
     fn detach_clears_dirty_and_escape_state() {
         let mut t = BmPtyTyping::new();
         t.on_input(b"abc\x1b[<12;", 1000);
-        assert!(t.dirty);
+        assert!(t.is_dirty());
         t.on_detach();
-        assert!(!t.dirty);
+        assert!(!t.is_dirty());
         t.on_input(b"x", 1100);
-        assert!(t.dirty);
+        assert!(t.is_dirty());
     }
 
     #[test]
     fn utf8_multibyte_counts_as_one_character() {
         let mut t = BmPtyTyping::new();
         t.on_input("é".as_bytes(), 1000);
-        assert!(t.dirty);
+        assert!(t.is_dirty());
         t.on_input(b"\x7f", 1100);
-        assert!(!t.dirty);
+        assert!(!t.is_dirty());
     }
 
     #[test]
     fn bracketed_paste_start_sets_dirty_and_end_alone_is_ignored() {
         let mut t = BmPtyTyping::new();
         t.on_input(b"\x1b[201~", 1000);
-        assert!(!t.dirty);
+        assert!(!t.is_dirty());
         t.on_input(b"\x1b[200~", 1100);
-        assert!(t.dirty);
+        assert!(t.is_dirty());
         assert_eq!(t.delay_ms(1200, 15_000), 14_900);
     }
 
@@ -418,7 +420,6 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "1\n");
             bm_pty_queued_sync(cdir.as_ptr(), cid.as_ptr(), 0);
             assert!(!path.exists());
-            // Reject traversal in run_id.
             let bad = CString::new("../escape").unwrap();
             bm_pty_queued_sync(cdir.as_ptr(), bad.as_ptr(), 1);
             assert!(!dir.join("../escape.queued").exists());
@@ -430,9 +431,9 @@ mod tests {
     fn csi_u_plain_enter_clears_dirty() {
         let mut t = BmPtyTyping::new();
         t.on_input(b"draft", 1000);
-        assert!(t.dirty);
+        assert!(t.is_dirty());
         t.on_input(b"\x1b[13u", 1100);
-        assert!(!t.dirty);
+        assert!(!t.is_dirty());
         assert_eq!(t.delay_ms(1100, 15_000), 0);
     }
 }

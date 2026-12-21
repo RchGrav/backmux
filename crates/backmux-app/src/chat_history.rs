@@ -8,25 +8,47 @@ const MAX_SEEN_LINES: usize = 16_384;
 const ALIAS_MAX_LEN: usize = 64;
 const ID_HEX_LEN: usize = 12;
 
+const F_LOADED: u8 = 1 << 0;
+const F_LOOKED: u8 = 1 << 1;
+
+/// Raw 16-byte peer key (zero-padded). Fits 16-hex linked store IDs with no
+/// heap allocation and no NUL terminator required since it is never lent to C.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct PeerKey([u8; 16]);
+
+const _: () = {
+    assert!(core::mem::size_of::<PeerKey>() == 16);
+    assert!(core::mem::align_of::<PeerKey>() == 1);
+};
+
+impl PeerKey {
+    fn from_str(s: &str) -> Self {
+        let mut buf = [0u8; 16];
+        let bytes = s.as_bytes();
+        let n = bytes.len().min(16);
+        buf[..n].copy_from_slice(&bytes[..n]);
+        Self(buf)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PeerCursor {
-    initial_end: Option<u64>,
+    initial_end: u64,
     live_seen: u64,
 }
 
 pub struct BmChatHistory {
-    loaded: bool,
-    looked: bool,
-    peers: HashMap<String, PeerCursor>,
-    seen: HashSet<(String, u64)>,
-    seen_order: VecDeque<(String, u64)>,
+    flags: u8,
+    peers: HashMap<PeerKey, PeerCursor>,
+    seen: HashSet<(PeerKey, u64)>,
+    seen_order: VecDeque<(PeerKey, u64)>,
 }
 
 impl BmChatHistory {
     fn new() -> Self {
         Self {
-            loaded: false,
-            looked: false,
+            flags: 0,
             peers: HashMap::new(),
             seen: HashSet::new(),
             seen_order: VecDeque::new(),
@@ -34,37 +56,31 @@ impl BmChatHistory {
     }
 
     fn begin_peer(&mut self, peer_id: &str, file_size: u64, past: bool) -> (u64, i64) {
-        let looked = self.looked;
-        let cursor = self
-            .peers
-            .entry(peer_id.to_owned())
-            .or_insert_with(|| {
-                let s0 = if past || !looked { file_size } else { 0 };
-                PeerCursor {
-                    initial_end: Some(s0),
-                    live_seen: s0,
-                }
-            });
-        let initial_end = *cursor.initial_end.get_or_insert_with(|| {
+        let key = PeerKey::from_str(peer_id);
+        let looked = (self.flags & F_LOOKED) != 0;
+        let cursor = self.peers.entry(key).or_insert_with(|| {
             let s0 = if past || !looked { file_size } else { 0 };
-            cursor.live_seen = cursor.live_seen.max(s0);
-            s0
+            PeerCursor {
+                initial_end: s0,
+                live_seen: s0,
+            }
         });
         if past {
-            (0, initial_end.min(i64::MAX as u64) as i64)
+            (0, cursor.initial_end.min(i64::MAX as u64) as i64)
         } else {
             (cursor.live_seen, -1)
         }
     }
 
     fn set_live_offset(&mut self, peer_id: &str, offset: u64) {
-        if let Some(cursor) = self.peers.get_mut(peer_id) {
+        let key = PeerKey::from_str(peer_id);
+        if let Some(cursor) = self.peers.get_mut(&key) {
             cursor.live_seen = cursor.live_seen.max(offset);
         } else {
             self.peers.insert(
-                peer_id.to_owned(),
+                key,
                 PeerCursor {
-                    initial_end: Some(offset),
+                    initial_end: offset,
                     live_seen: offset,
                 },
             );
@@ -72,8 +88,8 @@ impl BmChatHistory {
     }
 
     fn admit_line(&mut self, peer_id: &str, offset: u64) -> bool {
-        let key = (peer_id.to_owned(), offset);
-        if !self.seen.insert(key.clone()) {
+        let key = (PeerKey::from_str(peer_id), offset);
+        if !self.seen.insert(key) {
             return false;
         }
         self.seen_order.push_back(key);
@@ -145,20 +161,20 @@ pub unsafe extern "C" fn bm_chat_history_close(h: *mut BmChatHistory) {
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_chat_history_is_loaded(h: *const BmChatHistory) -> bool {
-    !h.is_null() && (*h).loaded
+    !h.is_null() && ((*h).flags & F_LOADED) != 0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_chat_history_mark_loaded(h: *mut BmChatHistory) {
     if !h.is_null() {
-        (*h).loaded = true;
+        (*h).flags |= F_LOADED;
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_chat_history_mark_looked(h: *mut BmChatHistory) {
     if !h.is_null() {
-        (*h).looked = true;
+        (*h).flags |= F_LOOKED;
     }
 }
 
@@ -236,16 +252,12 @@ mod tests {
     #[test]
     fn look_before_replay_uses_initial_end_not_live_seen() {
         let mut h = BmChatHistory::new();
-        // First live look sees S0 = 100.
         assert_eq!(h.begin_peer("peer1", 100, false), (100, -1));
-        h.looked = true;
-        // Live lines S0..S3 arrive.
+        h.flags |= F_LOOKED;
         assert!(h.admit_line("peer1", 100));
         assert!(h.admit_line("peer1", 150));
         h.set_live_offset("peer1", 220);
-        // Replay must stop at S0 = 100, NOT S3 = 220.
         assert_eq!(h.begin_peer("peer1", 220, true), (0, 100));
-        // Duplicate live offset is rejected.
         assert!(!h.admit_line("peer1", 100));
         assert!(h.admit_line("peer1", 40));
     }
@@ -254,14 +266,24 @@ mod tests {
     fn replay_before_look_splits_at_s0() {
         let mut h = BmChatHistory::new();
         assert_eq!(h.begin_peer("peer1", 120, true), (0, 120));
-        h.loaded = true;
+        h.flags |= F_LOADED;
         assert_eq!(h.begin_peer("peer1", 180, false), (120, -1));
+    }
+
+    #[test]
+    fn full_16_hex_peer_ids_remain_distinct() {
+        let mut h = BmChatHistory::new();
+        let a = "0123456789abcdef";
+        let b = "0123456789abcde0";
+        assert!(h.admit_line(a, 10));
+        assert!(h.admit_line(b, 10));
+        assert!(!h.admit_line(a, 10));
     }
 
     #[test]
     fn new_peer_after_first_look_does_not_double_replay() {
         let mut h = BmChatHistory::new();
-        h.looked = true;
+        h.flags |= F_LOOKED;
         assert_eq!(h.begin_peer("peer2", 300, false), (0, -1));
         h.set_live_offset("peer2", 300);
         assert_eq!(h.begin_peer("peer2", 300, true), (0, 0));
@@ -273,7 +295,6 @@ mod tests {
         for i in 0..=MAX_SEEN_LINES as u64 {
             assert!(h.admit_line("p", i));
         }
-        // Entry 0 was evicted; entry MAX_SEEN_LINES is still present.
         assert!(h.admit_line("p", 0));
         assert!(!h.admit_line("p", MAX_SEEN_LINES as u64));
     }

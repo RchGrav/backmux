@@ -1,9 +1,18 @@
 //! Unified floating-window geometry, per-window Pin toggle, active-pane
 //! obstruction dodging, and `Shelf (N)` popup state.
-use libc::c_int;
+use crate::fixed_id::FixedId;
 use std::ffi::CStr;
 
 pub const FLOAT_COUNT: usize = 8;
+pub const FLOAT_NONE: u8 = 0xFF;
+
+pub(crate) const F_OPEN: u8 = 1 << 0;
+pub(crate) const F_PINNED: u8 = 1 << 1;
+pub(crate) const F_SHELVED: u8 = 1 << 2;
+pub(crate) const F_AUTO_SHELVED: u8 = 1 << 3;
+pub(crate) const F_DODGED: u8 = 1 << 4;
+pub(crate) const F_PLACED: u8 = 1 << 5;
+pub(crate) const F_MOVING: u8 = 1 << 6;
 
 pub(crate) const FLOAT_LABELS: [&CStr; FLOAT_COUNT] = [
     c"Chat",
@@ -16,7 +25,7 @@ pub(crate) const FLOAT_LABELS: [&CStr; FLOAT_COUNT] = [
     c"Launch Agent",
 ];
 
-#[repr(C)]
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatPart {
     None = 0,
@@ -28,7 +37,7 @@ pub enum FloatPart {
     Resize = 6,
 }
 
-#[repr(C)]
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatEvent {
     None = 0,
@@ -38,59 +47,57 @@ pub enum FloatEvent {
     Shelved = 4,
 }
 
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Grab {
-    None,
-    Move,
-    Resize,
-    Pin,
-    Shelve,
-    Close,
+pub(crate) enum Grab {
+    None = 0,
+    Move = 1,
+    Resize = 2,
+    Pin = 3,
+    Shelve = 4,
+    Close = 5,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct FloatWin {
-    pub(crate) open: bool,
-    pub(crate) pinned: bool,
-    pub(crate) shelved: bool,
-    pub(crate) auto_shelved: bool,
-    pub(crate) dodged: bool,
-    placed: bool,
-    pub(crate) ux: c_int,
-    pub(crate) uy: c_int,
-    pub(crate) uw: c_int,
-    pub(crate) uh: c_int,
-    pub(crate) x: c_int,
-    pub(crate) y: c_int,
-    w: c_int,
-    h: c_int,
-    pub(crate) ax: c_int,
-    ay: c_int,
-    aw: c_int,
-    ah: c_int,
-    fx: c_int,
-    fy: c_int,
-    fw: c_int,
-    fh: c_int,
-    pub(crate) moving: bool,
+    pub(crate) flags: u8,
+    pub(crate) grab: Grab,
+    pub(crate) ux: i16,
+    pub(crate) uy: i16,
+    pub(crate) uw: u16,
+    pub(crate) uh: u16,
+    pub(crate) x: i16,
+    pub(crate) y: i16,
+    pub(crate) w: u16,
+    pub(crate) h: u16,
+    pub(crate) ax: i16,
+    ay: i16,
+    aw: u16,
+    ah: u16,
+    pub(crate) fx: i16,
+    pub(crate) fy: i16,
+    pub(crate) fw: u16,
+    pub(crate) fh: u16,
+    pub(crate) min_w: u16,
+    pub(crate) min_h: u16,
+    grab_dx: i16,
+    grab_dy: i16,
     pub(crate) move_start_ms: i64,
-    min_w: c_int,
-    min_h: c_int,
-    grab: Grab,
-    grab_dx: c_int,
-    grab_dy: c_int,
-    pub(crate) obstructed_pane: String,
+    pub(crate) obstructed_pane: FixedId,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<FloatPart>() == 1);
+    assert!(core::mem::size_of::<FloatEvent>() == 1);
+    assert!(core::mem::size_of::<Grab>() == 1);
+    assert!(core::mem::size_of::<FloatWin>() <= 72);
+};
 
 impl Default for FloatWin {
     fn default() -> Self {
         Self {
-            open: false,
-            pinned: false,
-            shelved: false,
-            auto_shelved: false,
-            dodged: false,
-            placed: false,
+            flags: 0,
+            grab: Grab::None,
             ux: 0,
             uy: 0,
             uw: 0,
@@ -107,43 +114,54 @@ impl Default for FloatWin {
             fy: 0,
             fw: 0,
             fh: 0,
-            moving: false,
-            move_start_ms: 0,
             min_w: 0,
             min_h: 0,
-            grab: Grab::None,
             grab_dx: 0,
             grab_dy: 0,
-            obstructed_pane: String::new(),
+            move_start_ms: 0,
+            obstructed_pane: FixedId::EMPTY,
         }
     }
 }
 
-fn rects_overlap(a: (c_int, c_int, c_int, c_int), b: (c_int, c_int, c_int, c_int)) -> bool {
+fn rects_overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     !(a.0 >= b.0 + b.2 || a.0 + a.2 <= b.0 || a.1 >= b.1 + b.3 || a.1 + a.3 <= b.1)
 }
 
-fn clamp_rect(x: c_int, y: c_int, w: c_int, h: c_int, rows: c_int, cols: c_int) -> (c_int, c_int, c_int, c_int) {
-    let fw = w.max(1).min(cols.max(1));
-    let fh = h.max(1).min(rows.max(1));
-    let fx = x.min((cols - fw).max(0)).max(0);
-    let fy = y.min((rows - fh).max(0)).max(0);
-    (fx, fy, fw, fh)
+fn clamp_rect(x: i32, y: i32, w: i32, h: i32, rows: i32, cols: i32) -> (i16, i16, u16, u16) {
+    let max_c = cols.clamp(1, i16::MAX as i32);
+    let max_r = rows.clamp(1, i16::MAX as i32);
+    let fw = w.max(1).min(max_c);
+    let fh = h.max(1).min(max_r);
+    let fx = x.min((max_c - fw).max(0)).max(0);
+    let fy = y.min((max_r - fh).max(0)).max(0);
+    (fx as i16, fy as i16, fw as u16, fh as u16)
 }
 
 impl FloatWin {
-    pub(crate) fn open_at(&mut self, x: c_int, y: c_int, w: c_int, h: c_int, min_w: c_int, min_h: c_int) {
-        if !self.placed {
+    #[inline]
+    pub(crate) fn has(&self, flag: u8) -> bool {
+        (self.flags & flag) != 0
+    }
+
+    #[inline]
+    pub(crate) fn set(&mut self, flag: u8, on: bool) {
+        if on {
+            self.flags |= flag;
+        } else {
+            self.flags &= !flag;
+        }
+    }
+
+    pub(crate) fn open_at(&mut self, x: i16, y: i16, w: u16, h: u16, min_w: u16, min_h: u16) {
+        if !self.has(F_PLACED) {
             self.ux = x;
             self.uy = y;
             self.uw = w;
             self.uh = h;
         }
-        self.open = true;
-        self.shelved = false;
-        self.auto_shelved = false;
-        self.dodged = false;
-        self.moving = false;
+        self.set(F_OPEN, true);
+        self.set(F_SHELVED | F_AUTO_SHELVED | F_DODGED | F_MOVING, false);
         self.obstructed_pane.clear();
         self.min_w = min_w;
         self.min_h = min_h;
@@ -154,68 +172,83 @@ impl FloatWin {
         self.h = if self.uh > 0 { self.uh } else { h };
     }
 
-    fn target_rect(&self, rows: c_int, cols: c_int) -> (c_int, c_int, c_int, c_int) {
+    pub(crate) fn target_rect(&self, rows: u16, cols: u16) -> (i16, i16, u16, u16) {
         let tw = if self.uw > 0 { self.uw } else { self.w };
         let th = if self.uh > 0 { self.uh } else { self.h };
-        let (tx, ty) = if self.dodged { (self.ax, self.ay) } else { (self.ux, self.uy) };
-        let (rw, rh) = if self.dodged && self.aw > 0 && self.ah > 0 {
+        let dodged = self.has(F_DODGED);
+        let (tx, ty) = if dodged { (self.ax, self.ay) } else { (self.ux, self.uy) };
+        let (rw, rh) = if dodged && self.aw > 0 && self.ah > 0 {
             (self.aw, self.ah)
         } else {
             (tw, th)
         };
-        clamp_rect(tx, ty, rw, rh, rows, cols)
+        clamp_rect(i32::from(tx), i32::from(ty), i32::from(rw), i32::from(rh), i32::from(rows), i32::from(cols))
     }
 
-    fn fit(&mut self, w: c_int, h: c_int, rows: c_int, cols: c_int) {
+    pub(crate) fn fit(&mut self, w: u16, h: u16, rows: u16, cols: u16) {
         let tw = if self.uw > 0 && self.min_w > 0 { self.uw } else { w };
         let th = if self.uh > 0 && self.min_h > 0 { self.uh } else { h };
-        let (tx, ty) = if self.dodged { (self.ax, self.ay) } else { (self.ux, self.uy) };
-        let (rw, rh) = if self.dodged && self.aw > 0 && self.ah > 0 {
+        let dodged = self.has(F_DODGED);
+        let (tx, ty) = if dodged { (self.ax, self.ay) } else { (self.ux, self.uy) };
+        let (rw, rh) = if dodged && self.aw > 0 && self.ah > 0 {
             (self.aw, self.ah)
         } else {
             (tw, th)
         };
-        let (fx, fy, fw, fh) = clamp_rect(tx, ty, rw, rh, rows, cols);
+        let (fx, fy, fw, fh) = clamp_rect(
+            i32::from(tx),
+            i32::from(ty),
+            i32::from(rw),
+            i32::from(rh),
+            i32::from(rows),
+            i32::from(cols),
+        );
         self.x = fx;
         self.y = fy;
         self.w = fw;
         self.h = fh;
     }
 
-    pub(crate) fn part_at(&self, row: c_int, col: c_int) -> FloatPart {
-        if !self.open || self.shelved {
+    pub(crate) fn part_at(&self, row: i16, col: i16) -> FloatPart {
+        if !self.has(F_OPEN) || self.has(F_SHELVED) {
             return FloatPart::None;
         }
-        if row < self.y || row >= self.y + self.h || col < self.x || col >= self.x + self.w {
+        let r = i32::from(row);
+        let c = i32::from(col);
+        let x = i32::from(self.x);
+        let y = i32::from(self.y);
+        let w = i32::from(self.w);
+        let h = i32::from(self.h);
+        if r < y || r >= y + h || c < x || c >= x + w {
             return FloatPart::None;
         }
-        if row > self.y {
-            if self.min_w > 0 && self.min_h > 0 && row == self.y + self.h - 1 && col >= self.x + self.w - 2 {
+        if r > y {
+            if self.min_w > 0 && self.min_h > 0 && r == y + h - 1 && c >= x + w - 2 {
                 return FloatPart::Resize;
             }
             return FloatPart::Body;
         }
-        if self.w >= 28 {
-            if col >= self.x + self.w - 3 {
+        if w >= 28 {
+            if c >= x + w - 3 {
                 FloatPart::Close
-            } else if col >= self.x + self.w - 6 {
+            } else if c >= x + w - 6 {
                 FloatPart::Shelve
-            } else if col >= self.x + self.w - 9 {
+            } else if c >= x + w - 9 {
                 FloatPart::Pin
             } else {
                 FloatPart::Title
             }
-        } else if self.w >= 16 {
-            if col >= self.x + self.w - 2 {
+        } else if w >= 16 {
+            if c >= x + w - 2 {
                 FloatPart::Close
-            } else if col >= self.x + self.w - 4 {
+            } else if c >= x + w - 4 {
                 FloatPart::Shelve
-            } else if col >= self.x + self.w - 6 {
+            } else if c >= x + w - 6 {
                 FloatPart::Pin
             } else {
                 FloatPart::Title
             }
-        } else if col >= self.x + self.w - 3 {
+        } else if c >= x + w - 3 {
             FloatPart::Close
         } else {
             FloatPart::Title
@@ -227,11 +260,19 @@ impl FloatWin {
         self.fy = self.y;
         self.fw = self.w;
         self.fh = self.h;
-        self.moving = true;
+        self.set(F_MOVING, true);
         self.move_start_ms = now_ms;
     }
 
-    pub(crate) fn pointer(&mut self, b: c_int, row: c_int, col: c_int, release: bool, rows: c_int, cols: c_int) -> FloatEvent {
+    pub(crate) fn pointer(
+        &mut self,
+        b: u8,
+        row: i16,
+        col: i16,
+        release: bool,
+        rows: u16,
+        cols: u16,
+    ) -> FloatEvent {
         let motion = (b & 32) != 0;
         let wheel = (b & 64) != 0;
         if wheel {
@@ -244,7 +285,7 @@ impl FloatWin {
             let part = self.part_at(row, col);
             if part == FloatPart::Resize && (b & 3) == 0 {
                 self.grab = Grab::Resize;
-                self.grab_dx = self.x + self.w - 1 - col;
+                self.grab_dx = self.x.saturating_add(self.w as i16).saturating_sub(1).saturating_sub(col);
                 return FloatEvent::Took;
             }
             self.grab = match part {
@@ -254,59 +295,65 @@ impl FloatWin {
                 FloatPart::Title => Grab::Move,
                 _ => return FloatEvent::None,
             };
-            self.grab_dx = col - self.x;
-            self.grab_dy = row - self.y;
+            self.grab_dx = col.saturating_sub(self.x);
+            self.grab_dy = row.saturating_sub(self.y);
             return FloatEvent::Took;
         }
         if motion && self.grab == Grab::Resize {
-            let w = (col - self.x + 1 + self.grab_dx).max(self.min_w).min((cols - self.x).max(1));
-            let h = (row - self.y + 1).max(self.min_h).min((rows - self.y).max(1));
+            let max_w = (i32::from(cols) - i32::from(self.x)).max(1);
+            let max_h = (i32::from(rows) - i32::from(self.y)).max(1);
+            let w = (i32::from(col) - i32::from(self.x) + 1 + i32::from(self.grab_dx))
+                .max(i32::from(self.min_w))
+                .min(max_w) as u16;
+            let h = (i32::from(row) - i32::from(self.y) + 1)
+                .max(i32::from(self.min_h))
+                .min(max_h) as u16;
             self.uw = w;
             self.uh = h;
             self.ux = self.x;
             self.uy = self.y;
-            self.dodged = false;
-            self.moving = false;
-            self.placed = true;
+            self.set(F_DODGED | F_MOVING, false);
+            self.set(F_PLACED, true);
             self.fit(w, h, rows, cols);
         } else if motion && self.grab == Grab::Move {
-            let (fx, fy, fw, fh) = clamp_rect(col - self.grab_dx, row - self.grab_dy, self.w, self.h, rows, cols);
+            let (fx, fy, fw, fh) = clamp_rect(
+                i32::from(col) - i32::from(self.grab_dx),
+                i32::from(row) - i32::from(self.grab_dy),
+                i32::from(self.w),
+                i32::from(self.h),
+                i32::from(rows),
+                i32::from(cols),
+            );
             self.ux = fx;
             self.uy = fy;
             self.x = fx;
             self.y = fy;
             self.w = fw;
             self.h = fh;
-            self.dodged = false;
-            self.moving = false;
-            self.placed = true;
+            self.set(F_DODGED | F_MOVING, false);
+            self.set(F_PLACED, true);
         } else if release {
             let part = self.part_at(row, col);
             let grab = self.grab;
             self.grab = Grab::None;
             return match grab {
                 Grab::Close if part == FloatPart::Close => {
-                    self.open = false;
-                    self.shelved = false;
-                    self.dodged = false;
-                    self.moving = false;
+                    self.set(F_OPEN | F_SHELVED | F_DODGED | F_MOVING, false);
                     self.obstructed_pane.clear();
                     FloatEvent::Closed
                 }
                 Grab::Pin if part == FloatPart::Pin => {
-                    self.pinned = !self.pinned;
-                    if self.pinned {
-                        self.dodged = false;
-                        self.moving = false;
+                    let pinned = !self.has(F_PINNED);
+                    self.set(F_PINNED, pinned);
+                    if pinned {
+                        self.set(F_DODGED | F_MOVING, false);
                         self.obstructed_pane.clear();
                     }
                     FloatEvent::Pinned
                 }
                 Grab::Shelve if part == FloatPart::Shelve => {
-                    self.shelved = true;
-                    self.auto_shelved = false;
-                    self.dodged = false;
-                    self.moving = false;
+                    self.set(F_SHELVED, true);
+                    self.set(F_AUTO_SHELVED | F_DODGED | F_MOVING, false);
                     FloatEvent::Shelved
                 }
                 _ => FloatEvent::Took,
@@ -318,245 +365,119 @@ impl FloatWin {
 
 pub struct BmFloatMgr {
     pub(crate) wins: [FloatWin; FLOAT_COUNT],
+    pub(crate) shelf_anchor_x: i16,
+    pub(crate) shelf_sel: u8,
     pub(crate) shelf_open: bool,
-    pub(crate) shelf_anchor_x: c_int,
-    pub(crate) shelf_sel: usize,
 }
 
 impl BmFloatMgr {
     pub(crate) fn new() -> Self {
         Self {
             wins: std::array::from_fn(|_| FloatWin::default()),
-            shelf_open: false,
             shelf_anchor_x: 0,
             shelf_sel: 0,
+            shelf_open: false,
         }
     }
 
-    pub(crate) fn shelf_ids(&self) -> Vec<usize> {
-        (0..FLOAT_COUNT)
-            .filter(|&i| self.wins[i].open && self.wins[i].shelved)
+    pub(crate) fn shelf_ids(&self) -> Vec<u8> {
+        (0..FLOAT_COUNT as u8)
+            .filter(|&i| {
+                let w = &self.wins[i as usize];
+                w.has(F_OPEN) && w.has(F_SHELVED)
+            })
             .collect()
     }
 
     pub(crate) fn on_pane_focus(
         &mut self,
         pane_id: &str,
-        pane: (c_int, c_int, c_int, c_int),
-        arows: c_int,
-        tcols: c_int,
+        pane: (i16, i16, u16, u16),
+        arows: u16,
+        tcols: u16,
         now_ms: i64,
         active_float: u8,
     ) -> bool {
-        let (pane_col, pane_row, pane_cols, pane_rows) = pane;
+        let pane_i = (
+            i32::from(pane.0),
+            i32::from(pane.1),
+            i32::from(pane.2),
+            i32::from(pane.3),
+        );
+        let (pane_col, pane_row, pane_cols, pane_rows) = pane_i;
+        let arows_i = i32::from(arows);
+        let tcols_i = i32::from(tcols);
         let mut changed = false;
         for (idx, w) in self.wins.iter_mut().enumerate() {
-            if !w.open || w.pinned || idx == active_float as usize {
+            if !w.has(F_OPEN) || w.has(F_PINNED) || idx == active_float as usize {
                 continue;
             }
-            // Restore windows auto-dodged/auto-shelved for a different pane.
-            if (w.dodged || w.auto_shelved) && !w.obstructed_pane.is_empty() && w.obstructed_pane != pane_id {
-                if w.dodged {
+            if (w.has(F_DODGED) || w.has(F_AUTO_SHELVED))
+                && !w.obstructed_pane.is_empty()
+                && w.obstructed_pane != pane_id
+            {
+                if w.has(F_DODGED) {
                     w.begin_move(now_ms);
-                    w.dodged = false;
+                    w.set(F_DODGED, false);
                 }
-                if w.auto_shelved {
-                    w.shelved = false;
-                    w.auto_shelved = false;
+                if w.has(F_AUTO_SHELVED) {
+                    w.set(F_SHELVED | F_AUTO_SHELVED, false);
                 }
                 w.obstructed_pane.clear();
                 changed = true;
             }
-            if w.shelved {
+            if w.has(F_SHELVED) {
                 continue;
             }
             let rw = if w.uw > 0 && w.min_w > 0 { w.uw } else { w.w };
             let rh = if w.uh > 0 && w.min_h > 0 { w.uh } else { w.h };
-            let (ux, uy, uw, uh) = clamp_rect(w.ux, w.uy, rw, rh, arows, tcols);
-            if !rects_overlap((ux, uy, uw, uh), pane) {
+            let (ux, uy, uw, uh) =
+                clamp_rect(i32::from(w.ux), i32::from(w.uy), i32::from(rw), i32::from(rh), arows_i, tcols_i);
+            let (uxi, uyi, uwi, uhi) = (i32::from(ux), i32::from(uy), i32::from(uw), i32::from(uh));
+            if !rects_overlap((uxi, uyi, uwi, uhi), pane_i) {
                 continue;
             }
-            // Search 4 corners + cardinal edges for a clear spot without shrinking.
-            let max_x = (tcols - uw).max(0);
-            let max_y = (arows - uh).max(0);
+            let max_x = (tcols_i - uwi).max(0);
+            let max_y = (arows_i - uhi).max(0);
             let candidates = [
                 (0, 0),
                 (max_x, 0),
                 (0, max_y),
                 (max_x, max_y),
-                (pane_col + pane_cols, uy),
-                (pane_col - uw, uy),
-                (ux, pane_row + pane_rows),
-                (ux, pane_row - uh),
+                (pane_col + pane_cols, uyi),
+                (pane_col - uwi, uyi),
+                (uxi, pane_row + pane_rows),
+                (uxi, pane_row - uhi),
             ];
-            let mut best: Option<(i64, c_int, c_int)> = None;
+            let mut best: Option<(i64, i16, i16)> = None;
             for (cx, cy) in candidates {
-                let (nx, ny, nw, nh) = clamp_rect(cx, cy, uw, uh, arows, tcols);
-                if rects_overlap((nx, ny, nw, nh), pane) {
+                let (nx, ny, nw, nh) = clamp_rect(cx, cy, uwi, uhi, arows_i, tcols_i);
+                if rects_overlap((i32::from(nx), i32::from(ny), i32::from(nw), i32::from(nh)), pane_i) {
                     continue;
                 }
-                let d = i64::from(nx - ux).pow(2) + i64::from(ny - uy).pow(2);
+                let d = i64::from(i32::from(nx) - uxi).pow(2) + i64::from(i32::from(ny) - uyi).pow(2);
                 if best.is_none_or(|(bd, _, _)| d < bd) {
                     best = Some((d, nx, ny));
                 }
             }
             if let Some((_, nx, ny)) = best {
-                if !w.dodged || w.ax != nx || w.ay != ny {
+                if !w.has(F_DODGED) || w.ax != nx || w.ay != ny {
                     w.begin_move(now_ms);
-                    w.dodged = true;
+                    w.set(F_DODGED, true);
                     w.ax = nx;
                     w.ay = ny;
                     w.aw = uw;
                     w.ah = uh;
-                    w.obstructed_pane = pane_id.to_owned();
+                    w.obstructed_pane.set(pane_id);
                     changed = true;
                 }
             } else {
-                w.shelved = true;
-                w.auto_shelved = true;
-                w.dodged = false;
-                w.moving = false;
-                w.obstructed_pane = pane_id.to_owned();
+                w.set(F_SHELVED | F_AUTO_SHELVED, true);
+                w.set(F_DODGED | F_MOVING, false);
+                w.obstructed_pane.set(pane_id);
                 changed = true;
             }
         }
         changed
     }
-}
-
-#[no_mangle]
-pub extern "C" fn bm_float_mgr_open() -> *mut BmFloatMgr {
-    Box::into_raw(Box::new(BmFloatMgr::new()))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_float_mgr_close(mgr: *mut BmFloatMgr) {
-    if !mgr.is_null() {
-        drop(Box::from_raw(mgr));
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_float_open(
-    mgr: *mut BmFloatMgr,
-    id: c_int,
-    x: c_int,
-    y: c_int,
-    w: c_int,
-    h: c_int,
-    min_w: c_int,
-    min_h: c_int,
-) {
-    if let Some(win) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) {
-        win.open_at(x, y, w, h, min_w, min_h);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_float_close(mgr: *mut BmFloatMgr, id: c_int) {
-    if let Some(win) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) {
-        win.open = false;
-        win.shelved = false;
-        win.auto_shelved = false;
-        win.dodged = false;
-        win.moving = false;
-        win.grab = Grab::None;
-        win.obstructed_pane.clear();
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_float_set_user_rect(
-    mgr: *mut BmFloatMgr,
-    id: c_int,
-    x: c_int,
-    y: c_int,
-    w: c_int,
-    h: c_int,
-    min_w: c_int,
-    min_h: c_int,
-) {
-    if let Some(win) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) {
-        win.ux = x;
-        win.uy = y;
-        win.uw = w;
-        win.uh = h;
-        win.min_w = min_w;
-        win.min_h = min_h;
-        win.placed = true;
-        win.dodged = false;
-        win.moving = false;
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_float_fit(mgr: *mut BmFloatMgr, id: c_int, w: c_int, h: c_int, rows: c_int, cols: c_int) {
-    if let Some(win) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) {
-        win.fit(w, h, rows, cols);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_float_step(
-    mgr: *mut BmFloatMgr,
-    id: c_int,
-    now_ms: i64,
-    motion_ms: f64,
-    x: *mut c_int,
-    y: *mut c_int,
-    w: *mut c_int,
-    h: *mut c_int,
-) -> bool {
-    let Some(win) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) else {
-        return false;
-    };
-    let (tx, ty, tw, th) = win.target_rect(i32::MAX / 2, i32::MAX / 2);
-    let mut animating = false;
-    if win.moving && motion_ms > 0.0 {
-        let t = (now_ms - win.move_start_ms) as f64 / motion_ms;
-        if t >= 1.0 {
-            win.moving = false;
-            win.x = tx;
-            win.y = ty;
-            win.w = tw;
-            win.h = th;
-        } else {
-            let e = 1.0 - (1.0 - t.max(0.0)).powi(3);
-            let lerp = |a: c_int, b: c_int| a + ((b - a) as f64 * e).round() as c_int;
-            win.x = lerp(win.fx, tx);
-            win.y = lerp(win.fy, ty);
-            win.w = lerp(win.fw, tw);
-            win.h = lerp(win.fh, th);
-            animating = true;
-        }
-    } else {
-        win.moving = false;
-    }
-    if !x.is_null() { *x = win.x; }
-    if !y.is_null() { *y = win.y; }
-    if !w.is_null() { *w = win.w; }
-    if !h.is_null() { *h = win.h; }
-    animating
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_float_rect(
-    mgr: *const BmFloatMgr,
-    id: c_int,
-    x: *mut c_int,
-    y: *mut c_int,
-    w: *mut c_int,
-    h: *mut c_int,
-) -> bool {
-    let Some(win) = mgr.as_ref().and_then(|m| m.wins.get(id as usize)) else {
-        return false;
-    };
-    if !win.open || win.shelved {
-        return false;
-    }
-    if !x.is_null() { *x = win.x; }
-    if !y.is_null() { *y = win.y; }
-    if !w.is_null() { *w = win.w; }
-    if !h.is_null() { *h = win.h; }
-    true
 }

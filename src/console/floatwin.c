@@ -7,73 +7,94 @@
 static const struct comp_style ST_TITLE = {BACKMUX_ATTR_BOLD, 231, 25};
 static const struct comp_style ST_TITLE_IDLE = {0, 252, 240};
 
-void float_bind(struct float_win *f, struct bm_float_mgr *mgr, int bm_id) {
+static int16_t to_i16(int v) {
+    if (v > INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (v < INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (int16_t)v;
+}
+
+static uint16_t to_u16(int v) {
+    if (v < 0) {
+        return 0;
+    }
+    if (v > UINT16_MAX) {
+        return UINT16_MAX;
+    }
+    return (uint16_t)v;
+}
+
+void float_bind(struct float_win *f, struct bm_float_mgr *mgr, uint8_t bm_id) {
     f->mgr = mgr;
     f->bm_id = bm_id;
 }
 
 void float_sync(struct float_win *f) {
-    if (!f->mgr) return;
-    int x = 0, y = 0, w = 0, h = 0;
+    if (!f || !f->mgr) {
+        return;
+    }
+    int16_t x = 0, y = 0;
+    uint16_t w = 0, h = 0;
     if (bm_float_rect(f->mgr, f->bm_id, &x, &y, &w, &h)) {
         f->open = true;
-        f->x = x; f->y = y; f->w = w; f->h = h;
+        f->x = x;
+        f->y = y;
+        f->w = w;
+        f->h = h;
     } else {
         f->open = false;
     }
 }
 
 void float_open(struct float_win *f, int x, int y, int w, int h) {
-    if (f->mgr) {
-        bm_float_open(f->mgr, f->bm_id, x, y, w, h, f->min_w, f->min_h);
-        if (!f->placed) f->ux = x, f->uy = y;
-        f->grab = FW_NONE;
-        float_sync(f);
+    if (!f || !f->mgr) {
         return;
     }
-    if (!f->placed) f->ux = x, f->uy = y;
-    f->open = true;
+    bm_float_open(f->mgr, f->bm_id, to_i16(x), to_i16(y), to_u16(w), to_u16(h),
+                  to_u16(f->min_w), to_u16(f->min_h));
+    if (!f->placed) {
+        f->ux = x;
+        f->uy = y;
+    }
     f->grab = FW_NONE;
-    f->x = f->ux, f->y = f->uy, f->w = w, f->h = h;
+    float_sync(f);
 }
 
 void float_close(struct float_win *f) {
-    if (f->mgr) bm_float_close(f->mgr, f->bm_id);
+    if (!f) {
+        return;
+    }
+    if (f->mgr) {
+        bm_float_close(f->mgr, f->bm_id);
+    }
     f->open = false;
     f->grab = FW_NONE;
 }
 
 void float_fit(struct float_win *f, int w, int h, int rows, int cols) {
-    if (f->mgr) {
-        bm_float_fit(f->mgr, f->bm_id, w, h, rows, cols);
-        float_sync(f);
+    if (!f || !f->mgr) {
         return;
     }
-    if (f->user_w) w = f->user_w < cols ? f->user_w : cols;
-    if (f->user_h) h = f->user_h < rows ? f->user_h : rows;
-    f->w = w, f->h = h;
-    f->x = f->ux, f->y = f->uy;
-    if (f->x > cols - w) f->x = cols - w;
-    if (f->y > rows - h) f->y = rows - h;
-    if (f->x < 0) f->x = 0;
-    if (f->y < 0) f->y = 0;
+    bm_float_fit(f->mgr, f->bm_id, to_u16(w), to_u16(h), to_u16(rows), to_u16(cols));
+    float_sync(f);
 }
 
 enum float_part float_part_at(const struct float_win *f, int row, int col) {
-    if (f->mgr) {
-        switch (bm_float_part_at(f->mgr, f->bm_id, row, col)) {
-        case BM_FP_TITLE:  return FP_TITLE;
-        case BM_FP_PIN:    return FP_PIN;
-        case BM_FP_SHELVE: return FP_SHELVE;
-        case BM_FP_CLOSE:  return FP_CLOSE;
-        case BM_FP_BODY:
-        case BM_FP_RESIZE: return FP_BODY;
-        default:           return FP_NONE;
-        }
+    if (!f || !f->mgr) {
+        return FP_NONE;
     }
-    if (!f->open || row < f->y || row >= f->y + f->h || col < f->x || col >= f->x + f->w) return FP_NONE;
-    if (row > f->y) return FP_BODY;
-    return col >= f->x + f->w - 3 ? FP_CLOSE : FP_TITLE;
+    switch (bm_float_part_at(f->mgr, f->bm_id, to_i16(row), to_i16(col))) {
+    case BM_FP_TITLE:  return FP_TITLE;
+    case BM_FP_PIN:    return FP_PIN;
+    case BM_FP_SHELVE: return FP_SHELVE;
+    case BM_FP_CLOSE:  return FP_CLOSE;
+    case BM_FP_BODY:
+    case BM_FP_RESIZE: return FP_BODY;
+    default:           return FP_NONE;
+    }
 }
 
 bool float_is_pinned(const struct float_win *f) {
@@ -105,54 +126,29 @@ void float_draw_title(const struct float_win *f, struct compositor *comp, const 
 }
 
 enum float_event float_pointer(struct float_win *f, int b, int row, int col, bool release, int rows, int cols) {
-    if (f->mgr) {
-        int ev = bm_float_pointer(f->mgr, f->bm_id, b, row, col, release, rows, cols);
-        float_sync(f);
-        if (ev == BM_FE_NONE) { f->grab = FW_NONE; return FE_NONE; }
-        f->grab = release ? FW_NONE : FW_MOVE;
-        if (ev == BM_FE_CLOSED) { f->open = false; f->grab = FW_NONE; return FE_CLOSED; }
-        if (ev == BM_FE_PINNED) return FE_PINNED;
-        if (ev == BM_FE_SHELVED) { f->open = false; f->grab = FW_NONE; return FE_SHELVED; }
-        return FE_TOOK;
+    if (!f || !f->mgr) {
+        return FE_NONE;
     }
-    bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
-    if (wheel) return FE_NONE;
-    if (f->grab == FW_NONE) {
-        if (motion || release) return FE_NONE;
-        enum float_part part = float_part_at(f, row, col);
-        if (part == FP_BODY && f->min_w && f->min_h && (b & 3) == 0 &&
-            row == f->y + f->h - 1 && col >= f->x + f->w - 2) {
-            f->grab = FW_RESIZE;
-            f->grab_dx = f->x + f->w - 1 - col;
-            return FE_TOOK;
-        }
-        if (part != FP_TITLE && part != FP_CLOSE) return FE_NONE;
-        f->grab = part == FP_CLOSE ? FW_CLOSE : FW_MOVE;
-        f->grab_dx = col - f->x, f->grab_dy = row - f->y;
-        return FE_TOOK;
-    }
-    if (motion && f->grab == FW_RESIZE) {
-        int w = col - f->x + 1 + f->grab_dx;
-        int h = row - f->y + 1;
-        if (w < f->min_w) w = f->min_w;
-        if (h < f->min_h) h = f->min_h;
-        f->user_w = w > cols - f->x ? cols - f->x : w;
-        f->user_h = h > rows - f->y ? rows - f->y : h;
-        f->ux = f->x, f->uy = f->y;
-        f->placed = true;
-        float_fit(f, f->user_w, f->user_h, rows, cols);
-    } else if (motion && f->grab == FW_MOVE) {
-        f->ux = col - f->grab_dx, f->uy = row - f->grab_dy;
-        float_fit(f, f->w, f->h, rows, cols);
-        f->ux = f->x, f->uy = f->y;
-        f->placed = true;
-    } else if (release) {
-        bool close = f->grab == FW_CLOSE && float_part_at(f, row, col) == FP_CLOSE;
+    uint8_t ev = bm_float_pointer(f->mgr, f->bm_id, (uint8_t)(b & 0xFF), to_i16(row), to_i16(col),
+                                  release, to_u16(rows), to_u16(cols));
+    float_sync(f);
+    if (ev == BM_FE_NONE) {
         f->grab = FW_NONE;
-        if (close) {
-            f->open = false;
-            return FE_CLOSED;
-        }
+        return FE_NONE;
+    }
+    f->grab = release ? FW_NONE : FW_MOVE;
+    if (ev == BM_FE_CLOSED) {
+        f->open = false;
+        f->grab = FW_NONE;
+        return FE_CLOSED;
+    }
+    if (ev == BM_FE_PINNED) {
+        return FE_PINNED;
+    }
+    if (ev == BM_FE_SHELVED) {
+        f->open = false;
+        f->grab = FW_NONE;
+        return FE_SHELVED;
     }
     return FE_TOOK;
 }

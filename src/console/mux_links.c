@@ -275,8 +275,11 @@ struct comp_style mux_links_style(const char *machine) {
         nothers = 0;
         read_at = now;
     }
-    for (int i = 0; i < count; i++)
-        if (!strcmp(known[i].name, machine)) return (struct comp_style){BACKMUX_ATTR_BOLD, bm_link_color_fg(known[i].color), -1};
+    for (int i = 0; i < count; i++) {
+        if (!strcmp(known[i].name, machine)) {
+            return (struct comp_style){BACKMUX_ATTR_BOLD, bm_link_color_fg((uint8_t)known[i].color), -1};
+        }
+    }
     int k = 0;
     while (k < nothers && strcmp(others[k].name, machine) != 0) k++;
     if (k == nothers && nothers < (int)(sizeof(others) / sizeof(others[0]))) {
@@ -284,7 +287,7 @@ struct comp_style mux_links_style(const char *machine) {
         others[k].color = home ? backmux_remote_color_get(home, machine) : -1;
         nothers++;
     }
-    int color = k < nothers && others[k].color >= 0 ? others[k].color : 0;
+    uint8_t color = k < nothers && others[k].color >= 0 ? (uint8_t)others[k].color : 0;
     return (struct comp_style){BACKMUX_ATTR_BOLD, bm_link_color_fg(color), -1};
 }
 

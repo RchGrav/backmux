@@ -33,7 +33,7 @@ enum {
 };
 
 struct bm_web_outcome {
-    int kind;
+    uint8_t kind;
     const char *notice;
 };
 
@@ -47,6 +47,6 @@ void bm_web_toggle(struct bm_web *web, const char *active_cwd);
 void bm_web_show(struct bm_web *web, const char *active_cwd);
 void bm_web_hide(struct bm_web *web);
 struct bm_web_outcome bm_web_key(struct bm_web *web, const unsigned char *key, size_t len);
-struct bm_web_outcome bm_web_mouse(struct bm_web *web, int button, int body_row, int body_col,
-                                 bool release);
-struct bm_web_frame bm_web_render(struct bm_web *web, int body_rows, int body_cols);
+struct bm_web_outcome bm_web_mouse(struct bm_web *web, uint8_t button, int16_t body_row,
+                                 int16_t body_col, bool release);
+struct bm_web_frame bm_web_render(struct bm_web *web, uint16_t body_rows, uint16_t body_cols);

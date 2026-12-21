@@ -4,6 +4,10 @@
 #include "mux.h"
 #include "backmux/app_web.h"
 
+_Static_assert(sizeof(struct bm_web_span) == 24, "bm_web_span ABI size");
+_Static_assert(sizeof(struct bm_web_frame) == 40, "bm_web_frame ABI size");
+_Static_assert(sizeof(struct bm_web_outcome) == 16, "bm_web_outcome ABI size");
+
 static const struct comp_style ST_WB_OK   = {BACKMUX_ATTR_BOLD, 114, 236};
 static const struct comp_style ST_WB_WARN = {BACKMUX_ATTR_BOLD, 214, 236};
 static const struct comp_style ST_WB_ERR  = {0, 203, 236};
@@ -146,7 +150,8 @@ bool mux_web_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (float_part_at(&m->web_win, row, col) != FP_BODY) return false;
     int brow = row - (m->web_win.y + 1);
     int bcol = col - m->web_win.x;
-    struct bm_web_outcome out = bm_web_mouse(m->web, b, brow, bcol, release);
+    struct bm_web_outcome out = bm_web_mouse(m->web, (uint8_t)(b & 0xFF),
+                                             (int16_t)brow, (int16_t)bcol, release);
     handle_web_outcome(m, &out);
     m->dirty = true;
     return true;
@@ -161,7 +166,7 @@ void mux_web_draw(struct mux *m, struct comp_want *want) {
     float_fit(f, w, h, m->arows, m->tcols);
     if (f->w < 12 || f->h < 4) return;
     int body_rows = f->h > 1 ? f->h - 1 : 1;
-    struct bm_web_frame fr = bm_web_render(m->web, body_rows, f->w);
+    struct bm_web_frame fr = bm_web_render(m->web, (uint16_t)body_rows, (uint16_t)f->w);
     bool focused = m->pn.keys == PANEL_WEB;
     float_draw_title(f, m->comp, fr.title ? fr.title : "Server", focused);
     if (fr.title_right && fr.title_right[0] && f->w > 32) {

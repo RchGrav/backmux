@@ -4,9 +4,12 @@
 #include "mux.h"
 #include "mux_fx.h"
 
+_Static_assert(sizeof(struct bm_bar_item_in) == 12, "bm_bar_item_in ABI size");
+_Static_assert(sizeof(struct bm_bar_item_out) == 10, "bm_bar_item_out ABI size");
+
 struct bar_item {
     char full[176], brief[48];
-    int btn_id, group, rank, brief_rank, payload;
+    uint8_t btn_id, group, rank, brief_rank, payload;
     const struct comp_style *st;
     enum bar_act act;
 };
@@ -35,7 +38,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
 
     /* Non-optional far-left anchor: ' ≡ ' Menu (green while zoomed). */
     const struct comp_style *menu_st = m->fl == FL_MENU ? &ST_BTN_ON : mux_is_zoomed(m) ? &ST_BTN_ZOOM : &ST_BTN_OFF;
-    ITEM(-1, 0, 99, menu_st, BA_MENU, 0);
+    ITEM(BM_BTN_NONE, 0, 99, menu_st, BA_MENU, 0);
     strcpy(b->full, " \xe2\x89\xa1 ");
 
     /* Optional counters (grouped under BM_BTN_COUNTERS). */
@@ -95,7 +98,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
             strcpy(b->brief, " T ");
         }
         if (tb.proposal_count > 0 && !bm_bar_btn_visible(m->bar, BM_BTN_TODO)) {
-            ITEM(-1, 0, 10, &ST_BTN_UNREAD, BA_TODO, 1);
+            ITEM(BM_BTN_NONE, 0, 10, &ST_BTN_UNREAD, BA_TODO, 1);
             b->brief_rank = 8;
             snprintf(b->full, sizeof(b->full), " Proposals \xe2\x97\x8f%zu ", tb.proposal_count);
             snprintf(b->brief, sizeof(b->brief), " P\xe2\x97\x8f%zu ", tb.proposal_count);
@@ -130,7 +133,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         for (int w = 0; w < 9; w++)
             if (lit[w]) dots[(w % 3) / 2] |= bit[(w % 3) % 2][w / 3];
         bool open = mux_panel_lit(m, map == 0 ? PANEL_WINDOWS : PANEL_ZONES);
-        ITEM(-1, 0, 99, open ? &ST_WIN_CUR : &ST_WIN, map == 0 ? BA_WINMAP : BA_ZONEMAP, 1);
+        ITEM(BM_BTN_NONE, 0, 99, open ? &ST_WIN_CUR : &ST_WIN, map == 0 ? BA_WINMAP : BA_ZONEMAP, 1);
         char *o = b->full;
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);
         *o = '\0';
@@ -139,7 +142,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     int drain_idx = -1;
     if (try_drain) {
         drain_idx = n;
-        ITEM(-1, 0, 7, &ST_BAR, BA_DRAIN, 1);
+        ITEM(BM_BTN_NONE, 0, 7, &ST_BAR, BA_DRAIN, 1);
         strcpy(b->full, FX_DRAIN_LABEL);
     }
     enum bm_weather_button_state weather = m->fx
@@ -147,22 +150,22 @@ static void draw_bar(struct mux *m, bool try_drain) {
     if (weather != BM_WX_HIDDEN) {
         const struct bm_weather_details *d = &m->fx->details;
         static const struct comp_style red = {BACKMUX_ATTR_BOLD, 231, 124};
-        ITEM(-1, 0, 12, weather == BM_WX_PULSE ? &red : m->fl == FL_WEATHER ? &ST_BTN_ON : &ST_BTN_OFF, BA_WEATHER, 1);
+        ITEM(BM_BTN_NONE, 0, 12, weather == BM_WX_PULSE ? &red : m->fl == FL_WEATHER ? &ST_BTN_ON : &ST_BTN_OFF, BA_WEATHER, 1);
         b->brief_rank = 8;
         strcpy(b->full, d->unread ? " ! ALERT " : d->emergency ? " Alert * " : " Weather ");
         strcpy(b->brief, d->unread ? "!WX" : d->emergency ? "WX*" : " WX");
     }
 
     /* Centered group 1: "Add to bar" pinned quick-peek terminals + first-run hint. */
-    size_t bp_count = bm_zoom_bar_count(m->zoom_peek);
+    uint8_t bp_count = bm_zoom_bar_count(m->zoom_peek);
     const char *zid = bm_zoom_pane_id(m->zoom_peek);
-    for (size_t i = 0; i < bp_count && n < MUX_BAR_ITEMS; i++) {
+    for (uint8_t i = 0; i < bp_count && n < MUX_BAR_ITEMS; i++) {
         const char *pid = bm_zoom_bar_at(m->zoom_peek, i);
         if (!pid || !pid[0]) continue;
         const struct pane *p = pane_by_id(m, pid);
         if (!p) continue;
         bool active_zoom = mux_is_zoomed(m) && zid && !strcmp(zid, pid);
-        ITEM(-1, 1, 10, active_zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_PINNED_PANE, (int)i);
+        ITEM(BM_BTN_NONE, 1, 10, active_zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_PINNED_PANE, (uint8_t)i);
         b->brief_rank = 7;
         snprintf(b->full, sizeof(b->full), " %.14s ", p->name);
         snprintf(b->brief, sizeof(b->brief), " %.6s ", p->name);
@@ -170,22 +173,22 @@ static void draw_bar(struct mux *m, bool try_drain) {
     if (m->first_run_hint) {
         char key[16];
         mux_key_label(m->prefix, key);
-        ITEM(-1, 1, 11, &ST_WIN_CUR, BA_NONE, 0);
+        ITEM(BM_BTN_NONE, 1, 11, &ST_WIN_CUR, BA_NONE, 0);
         snprintf(b->full, sizeof(b->full), "%s /: agents and setup", key);
     }
 
     /* Dynamic Shelf (N) button: inner-left of Right group (payload = 99). */
-    size_t shelf_n = m->floats ? bm_float_shelf_count(m->floats) : 0;
+    uint8_t shelf_n = m->floats ? bm_float_shelf_count(m->floats) : 0;
     if (shelf_n > 0) {
-        ITEM(-1, 2, 12, m->fl == FL_SHELF ? &ST_BTN_ON : &ST_BTN_UNREAD, BA_SHELF, 99);
+        ITEM(BM_BTN_NONE, 2, 12, m->fl == FL_SHELF ? &ST_BTN_ON : &ST_BTN_UNREAD, BA_SHELF, 99);
         b->brief_rank = 9;
-        snprintf(b->full, sizeof(b->full), " Shelf (%zu) ", shelf_n);
-        snprintf(b->brief, sizeof(b->brief), " S(%zu) ", shelf_n);
+        snprintf(b->full, sizeof(b->full), " Shelf (%u) ", (unsigned)shelf_n);
+        snprintf(b->brief, sizeof(b->brief), " S(%u) ", (unsigned)shelf_n);
     }
 
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
     if (cap_mode > 0) {
-        ITEM(-1, 2, 11, &ST_BTN_ON, BA_RECORDS, 0);
+        ITEM(BM_BTN_NONE, 2, 11, &ST_BTN_ON, BA_RECORDS, 0);
         b->brief_rank = 7;
         if (cap_mode == 2) {
             strcpy(b->full, " \xe2\x97\x8f" " Cap Full ");
@@ -198,7 +201,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     if (m->recording_bytes) {
         char size[24];
         mux_human_bytes(m->recording_bytes, size, sizeof(size));
-        ITEM(-1, 2, 0, &ST_BAR_DIM, BA_NONE, 98);
+        ITEM(BM_BTN_NONE, 2, 0, &ST_BAR_DIM, BA_NONE, 98);
         snprintf(b->full, sizeof(b->full), "Saved %s", size);
     }
 
@@ -221,7 +224,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     ITEM(BM_BTN_HELP, 2, 6, m->help ? &ST_BTN_ON : &ST_BTN_OFF, BA_HELP, 0);
     strcpy(b->full, " ? ");
     if (m->view_session[0]) {
-        ITEM(-1, 2, 12, &ST_MODE, BA_STOP_VIEW, 0);
+        ITEM(BM_BTN_NONE, 2, 12, &ST_MODE, BA_STOP_VIEW, 0);
         strcpy(b->full, " Stop sharing ");
         strcpy(b->brief, " Stop share ");
     }
@@ -256,19 +259,20 @@ static void draw_bar(struct mux *m, bool try_drain) {
             .group = it[i].group,
             .rank = it[i].rank,
             .brief_rank = it[i].brief_rank,
-            .full_w = mux_text_cols(it[i].full),
-            .brief_w = it[i].brief[0] ? mux_text_cols(it[i].brief) : 0,
-            .action = (int)it[i].act,
+            .full_w = (uint16_t)mux_text_cols(it[i].full),
+            .brief_w = it[i].brief[0] ? (uint16_t)mux_text_cols(it[i].brief) : 0,
+            .action = (uint8_t)it[i].act,
             .payload = it[i].payload,
-            .slot_index = i,
+            .slot_index = (uint8_t)i,
         };
     }
     struct bm_bar_item_out out[MUX_BAR_ITEMS];
-    size_t placed = bm_bar_layout(m->bar, in, (size_t)n, m->tcols, out, MUX_BAR_ITEMS);
+    size_t placed = bm_bar_layout(m->bar, in, (size_t)n, (uint16_t)(m->tcols > 0 ? m->tcols : 0),
+                                  out, MUX_BAR_ITEMS);
 
     if (drain_idx >= 0) {
         for (size_t i = 0; i < placed; i++) {
-            if (out[i].slot_index == drain_idx && !mux_fx_drain(m, out[i].x0, false)) {
+            if ((int)out[i].slot_index == drain_idx && !mux_fx_drain(m, (int)out[i].x0, false)) {
                 draw_bar(m, false);
                 return;
             }
@@ -278,18 +282,20 @@ static void draw_bar(struct mux *m, bool try_drain) {
     m->nhits = 0;
     for (size_t i = 0; i < placed; i++) {
         const struct bar_item *src = &it[out[i].slot_index];
-        const char *t = out[i].use_brief && src->brief[0] ? src->brief : src->full;
-        int w = out[i].x1 - out[i].x0;
+        bool use_brief = (out[i].flags & BM_BAR_F_BRIEF) != 0;
+        const char *t = use_brief && src->brief[0] ? src->brief : src->full;
+        int w = (int)out[i].x1 - (int)out[i].x0;
         if (src->act == BA_DRAIN) {
             struct backmux_cell cells[BM_DRAIN_WIDTH];
             mux_fx_drain_cells(m, cells);
             struct backmux_snapshot bar = {.rows = 1, .cols = BM_DRAIN_WIDTH, .cells = cells};
-            comp_blit(m->comp, &bar, row, out[i].x0, 1, w);
+            comp_blit(m->comp, &bar, row, (int)out[i].x0, 1, w);
         } else {
-            mux_put(m, row, out[i].x0, w, t, src->st);
+            mux_put(m, row, (int)out[i].x0, w, t, src->st);
         }
-        if (src->act != BA_NONE && m->nhits < MUX_BAR_ITEMS)
-            m->hits[m->nhits++] = (struct bar_hit){out[i].x0, out[i].x1, src->act, src->payload};
+        if (src->act != BA_NONE && m->nhits < MUX_BAR_ITEMS) {
+            m->hits[m->nhits++] = (struct bar_hit){(int)out[i].x0, (int)out[i].x1, src->act, (int)src->payload};
+        }
     }
 }
 
@@ -315,7 +321,7 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         mux_shelf_toggle(m, hit_x0(m, BA_SHELF));
         return;
     case BA_PINNED_PANE: {
-        const char *pid = bm_zoom_bar_at(m->zoom_peek, (size_t)payload);
+        const char *pid = bm_zoom_bar_at(m->zoom_peek, (uint8_t)payload);
         if (pid && pid[0]) {
             struct pane *p = (struct pane *)pane_by_id(m, pid);
             if (p) mux_zoom_pane(m, p);
