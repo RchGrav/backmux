@@ -647,6 +647,30 @@
       "resolved": false,
       "updated_ms": 1797830584805,
       "workpad": false
+    },
+    {
+      "body": "Additional direction from Rich (2026-12-21, parked pending discussion before implementation):\n- Bomgar-style outbound wss:// backchannel: Backmux Hub (BM-26 ACME HTTPS) is the reachable anchor; remote/internal NATed nodes dial outbound over authenticated wss:// with zero inbound SSH port required.\n- Dual-mode direct ssh stdio connect stays supported without requiring a web hub: dynamically delivers the binary Format 6 (.th6) stream (convertible to text log locally), live PTY interaction, and direct remote kill.\n- Real-time TiVo-like rewindable Format 6 stream as single binary source of truth, plus a bidirectional PTY backchannel and an out-of-band control channel (status, cleanup, KILL) that works even when the child PTY/agent is hung.\n- Prevent orphaned remote processes across SSH drops/reboots via a home-side tombstone (reaping via TOMBSTONE_REAP on reconnect) plus explicit per-session lifetime policy (persistent vs orphan_ttl).\n- Packaging: one shared Rust holder module run in-process on local fork() (no extra local binary; OS shares .text pages) and compiled standalone per remote target arch (eliminating the 4-process wrapper chain and duplicate libvterm).\n- A2A dropped from remote/local agent parity (see BM-59); native backmux msg / message.send + <store>/chat/ is the sole messaging bus.",
+      "id": 375,
+      "issue": 30,
+      "resolved": false,
+      "updated_ms": 1797834599285,
+      "workpad": false
+    },
+    {
+      "body": "Verified on both Mac Studio (arm64, default -Werror) and WSL2 (Linux x86_64: make lint, cppcheck 309/309 clean, clippy -D warnings, backmux-app, GCC -Werror backmux-test, test_source_installer, test_wave2a_ergonomics, test_wave2b_ergonomics, test_web_panel, test_native_launcher, help stays concise, script.run todo_rollup). Merged to dev at 67af535c with default -Werror enabled in Makefile and v2 test suites registered.",
+      "id": 380,
+      "issue": 56,
+      "resolved": false,
+      "updated_ms": 1797849653581,
+      "workpad": false
+    },
+    {
+      "body": "Verified on both Mac Studio (arm64) and WSL2 (Linux x86_64: make lint, cppcheck, clippy -D warnings, backmux-app, GCC -Werror). Merged to dev at 67af535c.",
+      "id": 382,
+      "issue": 57,
+      "resolved": false,
+      "updated_ms": 1797849653636,
+      "workpad": false
     }
   ],
   "events": [
@@ -4763,6 +4787,193 @@
       "seq": 374,
       "state": "Todo",
       "time_ms": 1797830584827
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 30,
+      "note": "Additional direction from Rich (2026-12-21, parked pending discussion before implementation):\n- Bomgar-style outbound wss:// backchannel: Backmux Hub (BM-26 ACME HTTPS) is the reachable anchor; remote/internal NATed nodes dial outbound over authenticated wss:// with zero inbound SSH port required.\n- Dual-mode direct ssh stdio connect stays supported without requiring a web hub: dynamically delivers the binary Format 6 (.th6) stream (convertible to text log locally), live PTY interaction, and direct remote kill.\n- Real-time TiVo-like rewindable Format 6 stream as single binary source of truth, plus a bidirectional PTY backchannel and an out-of-band control channel (status, cleanup, KILL) that works even when the child PTY/agent is hung.\n- Prevent orphaned remote processes across SSH drops/reboots via a home-side tombstone (reaping via TOMBSTONE_REAP on reconnect) plus explicit per-session lifetime policy (persistent vs orphan_ttl).\n- Packaging: one shared Rust holder module run in-process on local fork() (no extra local binary; OS shares .text pages) and compiled standalone per remote target arch (eliminating the 4-process wrapper chain and duplicate libvterm).\n- A2A dropped from remote/local agent parity (see BM-59); native backmux msg / message.send + <store>/chat/ is the sole messaging bus.",
+      "related": null,
+      "revision": 0,
+      "seq": 375,
+      "state": "Backlog",
+      "time_ms": 1797834599285
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 59,
+      "note": "Rich decided to drop A2A (2026-12-21): it adds no benefit over native backmux msg / message.send and <store>/chat/.\n\nScope (zero-legacy clean removal):\n- Delete crates/backmux/src/api/collaboration/a2a.rs and remove a2a.agents, a2a.send, a2a.history from actions.json, actions.rs, collaboration.rs, api/mod.rs, api/tests.rs, and web/auth.rs.\n- Remove a2a.jsonl persistence and any A2A references in docs/help/web UI.\n- Wire Web Chat & Agents (web/ui_js_chat.rs, ui_html.rs, ui_js_core.rs, ui_js_live_issues.rs, web/events.rs) directly to process.list + linked discovery + message.send + <store>/chat/*.log.\n- Rename/scope tests/test_mcp_http_a2a.py to test Streamable HTTP /mcp + native Web Chat & Agents messaging.\n\nVerification:\n- Zero remaining a2a code/schema references in crates/ and web UI.\n- make lint, clippy -D warnings, targeted backmux lib tests, and renamed Web Chat + HTTP /mcp test pass.",
+      "related": null,
+      "revision": 0,
+      "seq": 376,
+      "state": "Todo",
+      "time_ms": 1797834599322
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 59,
+      "note": "cleanup, messaging, web, zero-cruft",
+      "related": null,
+      "revision": 0,
+      "seq": 377,
+      "state": "Todo",
+      "time_ms": 1797834601571
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 60,
+      "note": "Exposed during WSL2 unexpected host crash on 2026-12-21.\n\nWhat already works (src/runtime/restore.c, src/store/term_state.c, src/runtime/call.c):\n- Lost (STATE_STALE across boot_id change) already preserves Backmux ID, name, hosting shell, observed cwd, terminal dimensions, foreground workload argv, invoked_via_sudo / store scope, and .log/.th6.\n- Verified live when recall restored rustic_hatch (bb5ab83554a8) with its exact ID, name, /home/rich/backmux cwd, 252x68 size, agy workload, and 14.3 MB .log/.th6.\n\nRemaining recovery UX gaps:\n1. Startup discovery: backmux opens silently with Lost terminals (e.g. rustic_hatch) and Lost services (e.g. todo_web a6107ae5199d) hidden behind list all / Record Manager, causing users to spawn duplicate fresh panes (e.g. trained_wraith) if they do not remember the old random handle.\n2. Ephemeral map placement: unsaved panes from the crashed boot lose which zone/subquad (1A, 2C, etc.) they occupied.\n3. sudo / system-store recovery: records with invoked_via_sudo or in STORE_SYSTEM_MANAGED should guide/prompt sudo re-elevation cleanly during batch recovery.",
+      "related": null,
+      "revision": 0,
+      "seq": 378,
+      "state": "Backlog",
+      "time_ms": 1797840072705
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 60,
+      "note": "mux, recovery, runtime, ux",
+      "related": null,
+      "revision": 0,
+      "seq": 379,
+      "state": "Backlog",
+      "time_ms": 1797840072724
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 56,
+      "note": "Verified on both Mac Studio (arm64, default -Werror) and WSL2 (Linux x86_64: make lint, cppcheck 309/309 clean, clippy -D warnings, backmux-app, GCC -Werror backmux-test, test_source_installer, test_wave2a_ergonomics, test_wave2b_ergonomics, test_web_panel, test_native_launcher, help stays concise, script.run todo_rollup). Merged to dev at 67af535c with default -Werror enabled in Makefile and v2 test suites registered.",
+      "related": null,
+      "revision": 0,
+      "seq": 380,
+      "state": "Human Review",
+      "time_ms": 1797849653581
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 56,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 381,
+      "state": "Done",
+      "time_ms": 1797849653606
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 57,
+      "note": "Verified on both Mac Studio (arm64) and WSL2 (Linux x86_64: make lint, cppcheck, clippy -D warnings, backmux-app, GCC -Werror). Merged to dev at 67af535c.",
+      "related": null,
+      "revision": 0,
+      "seq": 382,
+      "state": "Human Review",
+      "time_ms": 1797849653636
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 57,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 383,
+      "state": "Done",
+      "time_ms": 1797849653663
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 61,
+      "note": "Architectural directive from Rich (2026-12-21): stop using ACP entirely and delete legacy ~70k-line bloat cleanly with zero compatibility shims.\n\nScope:\n- Delete crates/backmux/src/acp/ (~32,946 L), crates/backmux/src/ui/ (~35,650 L), ffi_acp*, ffi_ui, ffi_policy, bmux ACP shims, src/runtime/{acp_msg,remote_acp,remote_acp_serve,policy_apply}.c, src/cli/interface.c, src/cli/help/commands/{acp,interface}.txt, ratatui & crossterm deps, and the ACP branch in todo/supervisor/ (making native_runner.rs the sole Todo worker runner).\n- Build a compact (<=500 L) crate::agent_registry programmatic importer translating https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json (stripping -acp wrapper packages/flags to real native CLIs while preserving SVG watermark icons) into Backmux Native Agent Manifest.\n- Keep FEAT_AI module boundaries cleanly isolated for BM-64 (--without-ai builds).\n- Pair with BM-59 (drop A2A).\n- Do NOT edit protected files (Makefile, scripts/ci.sh, AGENTS.md, DESIGN.md); rustic_hatch owns all protected-file updates. Report invalidated ACP/interface/policy test scripts for rustic_hatch to prune from Makefile during peer review.",
+      "related": null,
+      "revision": 0,
+      "seq": 384,
+      "state": "Todo",
+      "time_ms": 1797849653687
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 61,
+      "note": "acp, cleanup, registry, rust, zero-cruft",
+      "related": null,
+      "revision": 0,
+      "seq": 385,
+      "state": "Todo",
+      "time_ms": 1797849653712
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 62,
+      "note": "Architectural directive from Rich (2026-12-21).\n\nScope:\n1. Embedded Monty Python recipes (scripts/recipes/agent_*.py + .backmux/scripts/ overrides + [Custom] script hook in Agents Menu) driving harness/model discovery, model settings, account/Vault activation checks, and launch command generation.\n2. Multi-angle Agents Menu (Ctrl-Space A): pivot by Harness -> Model -> Settings -> Access OR by Model (e.g. Gemini Carbon) -> compatible Harnesses filtered strictly to activated accounts or keys present in Vault (displaying account/key type). Keep common fields simple plus a [Custom] Python script button.\n3. Deterministic Named Agents & Prefix-/ System-Shell Launcher (Ctrl-Space /): users name defined agents freely (e.g. omega, diamond, carboncore). Ctrl-Space / pops up defined names; Enter launches inside a pane running on the system hosting shell (shell=on frame) with exact saved settings + auto-MCP. When <name> is not running, it reclaims <name> every time; concurrent launches deterministically receive <name>-2, <name>-3, ..., <name>-N.\n4. Launch-Provenance .env Vault Uncovering: .env stores masked placeholders carrying a 5-character tail to identify which key it matches in the provider dashboard. ONLY processes verified as launched directly by Backmux from the exact verified registry string and running as a live child/descendant of Backmux shim/holder get .env placeholders uncovered with real Vault API keys (console output masking stays active). Everything else sees only the masked value + 5-character tail.",
+      "related": null,
+      "revision": 0,
+      "seq": 386,
+      "state": "Todo",
+      "time_ms": 1797849653730
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 62,
+      "note": "agents, launcher, monty, mux, security, vault",
+      "related": null,
+      "revision": 0,
+      "seq": 387,
+      "state": "Todo",
+      "time_ms": 1797849653749
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "Authoritative spec landed at docs/pinotcord-spec.md (PINOT001 / PNK1 / PNSTRM01).\n\nKey invariants:\n- Power-of-2 16Hz clock (62.5 ms beats, 64 sub-beat ticks = 2^-10 s, u64 fixed-point (beat<<6)|tick, exact shifts 1/128x..1024x).\n- Stateless symmetric planar spatial XOR (no Vec<Note> undo stack); 6 lazy byte-plane layers; <=255 palette folding xterm 255->254 + lazy 24-bit RGB escalation; Pinned Hot (96..=191) + Evictable (192..) glyph table.\n- 2-tier radix-16 infinite seek: Full K -> 16-beat Direct Diff A (promoted at >=90% of Full RLE) -> <=8 bidirectional beat XORs inside 15s (240-beat) sparse blocks with 60-byte ActiveBeat+Keyframe bitmap footer.\n- Trajectory-inversion corridor cubic Bezier mouse (knots only on discrete action/V-pivot, idle pause, or strict dx/dy sign inversion; dx==0 or dy==0 is NOT an inversion).\n- Standalone pure-Rust ~1 MB pinotcord (zero Tokio/TLS/SQLite/AI), unified Rust VT model retiring third_party/libvterm, zero-Tokio HTTP/1.1+WS live WebGL player with hidden textarea IME + LIVE playhead split, HTML/MP4/--binary exports, HolderHooks trait for Backmux Vault masking & pty_msg.",
+      "related": 30,
+      "revision": 0,
+      "seq": 388,
+      "state": "Backlog",
+      "time_ms": 1797849653766
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "libth, pinotcord, recording, rust, streaming, web",
+      "related": null,
+      "revision": 0,
+      "seq": 389,
+      "state": "Backlog",
+      "time_ms": 1797849653787
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 64,
+      "note": "Directive from Rich (2026-12-21): replicate and improve full-matrix release/CI/lint build scripts across both backmux and crates/libth (pinotcord), plus orthogonal compile-time feature switches and modular variants.\n\nSwitches (Makefile FEAT_* <-> Cargo features <-> C -DBACKMUX_FEAT_* <-> scripts/release_build.sh):\n- --with-ai / --without-ai (FEAT_AI): drops Todo, Agents, Launcher, MCP completely (100% AI-free binary & SBOM).\n- --with-web / --without-web (FEAT_WEB): drops axum/tokio-rustls/instant-acme HTTPS/WSS server; modular website renders only compiled-in panels (e.g. Terminals/Recordings/Server when ai=0; adds Todo/Agents/Chat when ai=1).\n- --with-monty / --without-monty (FEAT_MONTY): Monty Python VM & recipes.\n- --with-fx / --without-fx (FEAT_FX): Weather/NWS, shaders & SVG watermarks.\n- --with-player / --without-player (FEAT_PLAYER): WebGL CRT/LCD HTML exporter bundle in pinotcord/libth.\n\nCanonical release variants (--variant full|mux|slim|custom):\n- full (backmux): everything enabled.\n- mux (backmux-mux): FEAT_AI=0 zero-AI mux + process manager + Vault + remote links/Web (no Todo/Agents/MCP).\n- slim (backmux-slim): FEAT_AI=0 FEAT_WEB=0 FEAT_MONTY=0 FEAT_FX=0 pure mux + pinotcord attach compatibility (~3-4 MB static musl for containers/mipsel/riscv64/armhf).\n- pinotcord full vs slim in crates/libth (full w/ HTML/search/--web; slim ~500-800 KB PTY cord + Pinot recorder).\n\nAll disabled modules dynamically omit their Menu / Button Manager / Web UI nav entries while keeping 100% cross-variant attach compatibility with manually installed pinotcord instances over PNSTRM01. Note: rustic_hatch alone edits protected Makefile / scripts/ci.sh.",
+      "related": null,
+      "revision": 0,
+      "seq": 390,
+      "state": "Todo",
+      "time_ms": 1797849653805
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 64,
+      "note": "build, ci, libth, pinotcord, release, variants",
+      "related": null,
+      "revision": 0,
+      "seq": 391,
+      "state": "Todo",
+      "time_ms": 1797849653824
     }
   ],
   "format": "backmux.tickets.v1",
@@ -5223,7 +5434,7 @@
       "state": "Backlog",
       "ticket": true,
       "title": "Phase 5: Unify local broker & remote shim into Rust holder w/ Format 6 WSS transport",
-      "updated_ms": 1797829306163
+      "updated_ms": 1797834599285
     },
     {
       "assignee": null,
@@ -5721,10 +5932,10 @@
       ],
       "priority": "critical",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Restore 100% green GitHub Actions CI under strict -Werror, ASan/UBSan, Clang, and macOS installer lanes",
-      "updated_ms": 1797830584742
+      "updated_ms": 1797849653606
     },
     {
       "assignee": null,
@@ -5742,10 +5953,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Tighten Rust/C FFI and application state to exact-width types (u8/u16/bitflags, inline fixed IDs)",
-      "updated_ms": 1797830584788
+      "updated_ms": 1797849653663
     },
     {
       "assignee": null,
@@ -5767,6 +5978,135 @@
       "ticket": true,
       "title": "Consolidate single Zstd-packed font asset, drop duplicate resvg font engine & 983 KB static BSS, and deduplicate overlapping crates",
       "updated_ms": 1797830584827
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Rich decided to drop A2A (2026-12-21): it adds no benefit over native backmux msg / message.send and <store>/chat/.\n\nScope (zero-legacy clean removal):\n- Delete crates/backmux/src/api/collaboration/a2a.rs and remove a2a.agents, a2a.send, a2a.history from actions.json, actions.rs, collaboration.rs, api/mod.rs, api/tests.rs, and web/auth.rs.\n- Remove a2a.jsonl persistence and any A2A references in docs/help/web UI.\n- Wire Web Chat & Agents (web/ui_js_chat.rs, ui_html.rs, ui_js_core.rs, ui_js_live_issues.rs, web/events.rs) directly to process.list + linked discovery + message.send + <store>/chat/*.log.\n- Rename/scope tests/test_mcp_http_a2a.py to test Streamable HTTP /mcp + native Web Chat & Agents messaging.\n\nVerification:\n- Zero remaining a2a code/schema references in crates/ and web UI.\n- make lint, clippy -D warnings, targeted backmux lib tests, and renamed Web Chat + HTTP /mcp test pass.",
+      "duplicate_of": null,
+      "id": 59,
+      "labels": [
+        "cleanup",
+        "messaging",
+        "web",
+        "zero-cruft"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Remove redundant A2A layer (a2a.rs / a2a.*) and wire Web Chat & Agents directly to native backmux msg",
+      "updated_ms": 1797834601571
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Exposed during WSL2 unexpected host crash on 2026-12-21.\n\nWhat already works (src/runtime/restore.c, src/store/term_state.c, src/runtime/call.c):\n- Lost (STATE_STALE across boot_id change) already preserves Backmux ID, name, hosting shell, observed cwd, terminal dimensions, foreground workload argv, invoked_via_sudo / store scope, and .log/.th6.\n- Verified live when recall restored rustic_hatch (bb5ab83554a8) with its exact ID, name, /home/rich/backmux cwd, 252x68 size, agy workload, and 14.3 MB .log/.th6.\n\nRemaining recovery UX gaps:\n1. Startup discovery: backmux opens silently with Lost terminals (e.g. rustic_hatch) and Lost services (e.g. todo_web a6107ae5199d) hidden behind list all / Record Manager, causing users to spawn duplicate fresh panes (e.g. trained_wraith) if they do not remember the old random handle.\n2. Ephemeral map placement: unsaved panes from the crashed boot lose which zone/subquad (1A, 2C, etc.) they occupied.\n3. sudo / system-store recovery: records with invoked_via_sudo or in STORE_SYSTEM_MANAGED should guide/prompt sudo re-elevation cleanly during batch recovery.",
+      "duplicate_of": null,
+      "id": 60,
+      "labels": [
+        "mux",
+        "recovery",
+        "runtime",
+        "ux"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Backlog",
+      "ticket": true,
+      "title": "Surface post-crash Lost sessions on startup with batch recall, map layout placement, and sudo re-elevation",
+      "updated_ms": 1797840072724
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Architectural directive from Rich (2026-12-21): stop using ACP entirely and delete legacy ~70k-line bloat cleanly with zero compatibility shims.\n\nScope:\n- Delete crates/backmux/src/acp/ (~32,946 L), crates/backmux/src/ui/ (~35,650 L), ffi_acp*, ffi_ui, ffi_policy, bmux ACP shims, src/runtime/{acp_msg,remote_acp,remote_acp_serve,policy_apply}.c, src/cli/interface.c, src/cli/help/commands/{acp,interface}.txt, ratatui & crossterm deps, and the ACP branch in todo/supervisor/ (making native_runner.rs the sole Todo worker runner).\n- Build a compact (<=500 L) crate::agent_registry programmatic importer translating https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json (stripping -acp wrapper packages/flags to real native CLIs while preserving SVG watermark icons) into Backmux Native Agent Manifest.\n- Keep FEAT_AI module boundaries cleanly isolated for BM-64 (--without-ai builds).\n- Pair with BM-59 (drop A2A).\n- Do NOT edit protected files (Makefile, scripts/ci.sh, AGENTS.md, DESIGN.md); rustic_hatch owns all protected-file updates. Report invalidated ACP/interface/policy test scripts for rustic_hatch to prune from Makefile during peer review.",
+      "duplicate_of": null,
+      "id": 61,
+      "labels": [
+        "acp",
+        "cleanup",
+        "registry",
+        "rust",
+        "zero-cruft"
+      ],
+      "priority": "critical",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Delete entire ACP stack & backmux interface (~70k lines + ratatui/crossterm) and replace with compact Native Agent Registry Importer",
+      "updated_ms": 1797849653712
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [
+        61
+      ],
+      "description": "Architectural directive from Rich (2026-12-21).\n\nScope:\n1. Embedded Monty Python recipes (scripts/recipes/agent_*.py + .backmux/scripts/ overrides + [Custom] script hook in Agents Menu) driving harness/model discovery, model settings, account/Vault activation checks, and launch command generation.\n2. Multi-angle Agents Menu (Ctrl-Space A): pivot by Harness -> Model -> Settings -> Access OR by Model (e.g. Gemini Carbon) -> compatible Harnesses filtered strictly to activated accounts or keys present in Vault (displaying account/key type). Keep common fields simple plus a [Custom] Python script button.\n3. Deterministic Named Agents & Prefix-/ System-Shell Launcher (Ctrl-Space /): users name defined agents freely (e.g. omega, diamond, carboncore). Ctrl-Space / pops up defined names; Enter launches inside a pane running on the system hosting shell (shell=on frame) with exact saved settings + auto-MCP. When <name> is not running, it reclaims <name> every time; concurrent launches deterministically receive <name>-2, <name>-3, ..., <name>-N.\n4. Launch-Provenance .env Vault Uncovering: .env stores masked placeholders carrying a 5-character tail to identify which key it matches in the provider dashboard. ONLY processes verified as launched directly by Backmux from the exact verified registry string and running as a live child/descendant of Backmux shim/holder get .env placeholders uncovered with real Vault API keys (console output masking stays active). Everything else sees only the masked value + 5-character tail.",
+      "duplicate_of": null,
+      "id": 62,
+      "labels": [
+        "agents",
+        "launcher",
+        "monty",
+        "mux",
+        "security",
+        "vault"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Monty-scripted multi-angle Agents Menu, deterministic named Prefix-/ system-shell launcher, and launch-provenance .env Vault uncovering",
+      "updated_ms": 1797849653749
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Authoritative spec landed at docs/pinotcord-spec.md (PINOT001 / PNK1 / PNSTRM01).\n\nKey invariants:\n- Power-of-2 16Hz clock (62.5 ms beats, 64 sub-beat ticks = 2^-10 s, u64 fixed-point (beat<<6)|tick, exact shifts 1/128x..1024x).\n- Stateless symmetric planar spatial XOR (no Vec<Note> undo stack); 6 lazy byte-plane layers; <=255 palette folding xterm 255->254 + lazy 24-bit RGB escalation; Pinned Hot (96..=191) + Evictable (192..) glyph table.\n- 2-tier radix-16 infinite seek: Full K -> 16-beat Direct Diff A (promoted at >=90% of Full RLE) -> <=8 bidirectional beat XORs inside 15s (240-beat) sparse blocks with 60-byte ActiveBeat+Keyframe bitmap footer.\n- Trajectory-inversion corridor cubic Bezier mouse (knots only on discrete action/V-pivot, idle pause, or strict dx/dy sign inversion; dx==0 or dy==0 is NOT an inversion).\n- Standalone pure-Rust ~1 MB pinotcord (zero Tokio/TLS/SQLite/AI), unified Rust VT model retiring third_party/libvterm, zero-Tokio HTTP/1.1+WS live WebGL player with hidden textarea IME + LIVE playhead split, HTML/MP4/--binary exports, HolderHooks trait for Backmux Vault masking & pty_msg.",
+      "duplicate_of": null,
+      "id": 63,
+      "labels": [
+        "libth",
+        "pinotcord",
+        "recording",
+        "rust",
+        "streaming",
+        "web"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Backlog",
+      "ticket": true,
+      "title": "Build pinotcord (16fps planar-XOR 2-tier radix-16 infinite-seek recorder, corridor-Bezier mouse, Unix socket & zero-Tokio WebGL cord) per docs/pinotcord-spec.md",
+      "updated_ms": 1797849653787
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Directive from Rich (2026-12-21): replicate and improve full-matrix release/CI/lint build scripts across both backmux and crates/libth (pinotcord), plus orthogonal compile-time feature switches and modular variants.\n\nSwitches (Makefile FEAT_* <-> Cargo features <-> C -DBACKMUX_FEAT_* <-> scripts/release_build.sh):\n- --with-ai / --without-ai (FEAT_AI): drops Todo, Agents, Launcher, MCP completely (100% AI-free binary & SBOM).\n- --with-web / --without-web (FEAT_WEB): drops axum/tokio-rustls/instant-acme HTTPS/WSS server; modular website renders only compiled-in panels (e.g. Terminals/Recordings/Server when ai=0; adds Todo/Agents/Chat when ai=1).\n- --with-monty / --without-monty (FEAT_MONTY): Monty Python VM & recipes.\n- --with-fx / --without-fx (FEAT_FX): Weather/NWS, shaders & SVG watermarks.\n- --with-player / --without-player (FEAT_PLAYER): WebGL CRT/LCD HTML exporter bundle in pinotcord/libth.\n\nCanonical release variants (--variant full|mux|slim|custom):\n- full (backmux): everything enabled.\n- mux (backmux-mux): FEAT_AI=0 zero-AI mux + process manager + Vault + remote links/Web (no Todo/Agents/MCP).\n- slim (backmux-slim): FEAT_AI=0 FEAT_WEB=0 FEAT_MONTY=0 FEAT_FX=0 pure mux + pinotcord attach compatibility (~3-4 MB static musl for containers/mipsel/riscv64/armhf).\n- pinotcord full vs slim in crates/libth (full w/ HTML/search/--web; slim ~500-800 KB PTY cord + Pinot recorder).\n\nAll disabled modules dynamically omit their Menu / Button Manager / Web UI nav entries while keeping 100% cross-variant attach compatibility with manually installed pinotcord instances over PNSTRM01. Note: rustic_hatch alone edits protected Makefile / scripts/ci.sh.",
+      "duplicate_of": null,
+      "id": 64,
+      "labels": [
+        "build",
+        "ci",
+        "libth",
+        "pinotcord",
+        "release",
+        "variants"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Replicate and improve full-matrix build, release, and CI scripts across backmux and crates/libth (pinotcord) with modular feature switches",
+      "updated_ms": 1797849653824
     }
   ],
   "relations": [
@@ -5785,6 +6125,10 @@
     [
       29,
       48
+    ],
+    [
+      30,
+      63
     ],
     [
       35,
