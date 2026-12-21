@@ -91,14 +91,14 @@ There is **one** character/grapheme layer (`L_GLYPH`), allocated contiguously st
 
 ## 4. Dual-Buffer Capture, Scroll-Shift Decoupling & Planar Zero-RLE
 
-### 4.1 Dual-Buffer Fake-Damage & Blink Suppression
+### 4.1 Dual-Buffer Fake-Destruction & Blink Suppression
 
 During each `62.5 ms` beat window, the recorder keeps:
 1. **`B_prev` (Committed Buffer):** Exact terminal grid state at the end of Beat `T - 1`.
 2. **`B_curr` (Candidate Buffer):** Live terminal grid state mutated by PTY output during Beat `T`.
 
-At the beat boundary:
-- **Transient Redraw Cancellation:** Cells overwritten `A → B → A` within the `62.5 ms` window resolve to `B_prev`, producing `0x00` under XOR and emitting zero beat-delta bytes.
+- **No Per-Escape Damage Hooks:** `pinotcord` **never** records intermediate `EL`/`ED` erase callbacks before subsequent `write` bytes in the same burst (eliminating the old `SPEC.md` *"Keep the intermediate B in A → B → A"* rule that turned `\r\x1b[K` + a 200-column rewrite into 400 recorded operations).
+- **Drain-Before-Diff (Beat & Sub-Beat / Live):** The VT parser drains all ready PTY `read()` bytes into `B_curr` first (holding across `CSI ? 2026 h ... l`, and coalescing any bare `EL`/`ED` erase landing on a `read()` boundary when rewrite bytes arrive within the sub-tick window) before comparing against `B_prev` (or `B_sub_prev` for sub-beat and live `PNSTRM01` ticks). Every fake-destroyed/rewritten cell (`A → 0 → A` or `A → A`) XORs to `0x00` and is skipped by a single forward cursor jump without touching memory.
 - **Cursor Blink Filtering:** `DECTCEM` (`CSI ? 25 h/l`) visibility toggles and reverse-video inversions occurring solely at the cursor coordinate without character/color changes are suppressed. Cursor `(row, col)` records as lightweight beat metadata only on movement.
 - **Idle Beat Elision:** If `B_curr == B_prev`, no rows scrolled, and no pointer events arrived, the beat is **Idle** (bit `0` in `ActiveBeatBitmap`, **0 bytes** emitted).
 
@@ -116,7 +116,7 @@ At the beat boundary:
   1. Append all `K` displaced transcript rows (plus `wrap_mask`) to `PRIMARY_HISTORY`—never pushing footer rows `>= H` so fossilized prompt boxes never enter scrollback.
   2. Shift **only `B_prev[0 .. H - 1]`** upward by `k_clamped = min(K, H)` (zeroing `[H - k_clamped .. H - 1]`) while keeping **`B_prev[H .. rows - 1]` stationary in place**.
   3. Compute `Delta_t = B_prev_shifted ^ B_curr`: shifted transcript `[0 .. H - k_clamped - 1]` XORs to `0x00`, and unchanged composer/HUD cells in `[H .. rows - 1]` also XOR to `0x00`—avoiding full-composer XOR churn when inline CLIs scroll via `\n` and redraw their bottom `N` lines.
-  4. Track `dirty_row_min..=dirty_row_max` per beat so spinner/typing ticks confined to the bottom `N` rows scan `O(N × cols)` cells while upper rows collapse to a single leading `0x00 + varint` run (or trailing-zero elision).
+  4. Track `dirty_row_min..=dirty_row_max` per beat so spinner/typing ticks confined to the bottom `N` rows scan `O(N × cols)` cells while upper rows collapse to a single leading `JUMP_LONG` forward cursor jump (or trailing-zero elision).
 - **Exact Symmetric Backward Reversal (`Unshift`):** Compute `B_work = B_t ^ Delta_t`, shift `B_work[0 .. H - 1]` downward by `k_clamped = min(K, H)`, copy **`evicted[0 .. k_clamped]`** (always the *first* `min(K, H)` rows of Beat `t`'s `PRIMARY_HISTORY` slice, valid for both `K < H` and burst `K >= H`) into `B_{t-1}[0 .. k_clamped]`, and leave `B_work[H .. rows - 1]` untouched—recovering `B_{t-1}` bit-for-bit.
 - **Interior Sub-Windows (`DECSTBM` `top > 0` or `K < 0`):** Shift strictly within `[top..=bot]`, keep rows outside `[top..=bot]` pinned in `B_prev`, and tag evicted rows `REGION_EVICT` (used for backward `Unshift`, excluded from `PRIMARY_HISTORY`).
 - **Mode / Geometry Barriers:** Entering/exiting alternate screen (`1049`/`47`/`1047`) or resizing (`SIGWINCH`) forces an immediate **Full Keyframe `K`** and acts as a reverse-traversal barrier for earlier beats.
@@ -136,22 +136,24 @@ No process-name hardcoding is used; `pinotcord` detects and dynamically updates 
 - **Scroll-Back Slide-Out (`scroll_up = u`):** At `u == 0`, renders `[B_live[0 .. H - 1]]` + `[B_live[H .. rows - 1]]`. When scrolling back by `u > 0` lines across `[evicted PRIMARY_HISTORY] ++ B_live[0 .. H - 1]`, the live `N`-line footer slides downward off the bottom edge (`visible_footer = max(0, N - u)` rows; completely out of sight once `u >= N`) and returns cleanly at `u == 0`.
 - **Hosting-Shell Launch Boundary (`inherited_rows`):** When a foreground agent starts inside an existing hosting shell (`Ctrl-Space /`) with `R_init` pre-existing rows on screen, `HasExtra` records `AppBoundary { inherited_rows: R_init }` so scoped agent scrollback skips those `R_init` pre-launch rows as they scroll off `top == 0`.
 
-### 4.3 Planar Zero-Suppression RLE
+### 4.3 Planar Forward-Jump / Literal / Repeat Bytecode
 
-Every spatial buffer (Full Keyframe `B_K`, Anchor Diff `B_K ^ B_A`, or Beat Delta `B_{t-1} ^ B_t`) encodes per screen and per byte plane:
+Every spatial buffer (Full Keyframe `B_K`, Anchor Diff `B_K ^ B_A`, Beat Delta `B_{t-1} ^ B_t`, or Sub-Beat / Live `PNSTRM01` slice) encodes per screen and per byte plane with a 100%-dense 8-bit forward-cursor command map (`cursor` starts at `0` per changed plane and advances automatically on every jump, literal, or repeat):
 
 1. **`changed_planes_mask`** (`varint` / `u16` covering `(screen, layer, plane_index)` bits — untouched layers emit **0 bytes**).
-2. For each set plane, encode bytes `[0..cells)` using **Zero-Suppression RLE**:
-   - `0x00` followed by `varint(run_len)`: skip `run_len` consecutive `0x00` bytes.
-   - Non-zero literal run: `count (1..=127)` byte followed by `count` literal non-zero bytes (or PackBits framing where high bit flags zero/repeat run).
-   - **Trailing-Zero Elision:** Any trailing run of `0x00` through the end of the plane is omitted implicitly.
+2. For each set plane, encode bytes `[0..cells)` using four opcodes:
+   - **`0x00..=0x7E` (`JUMP_SHORT`, `jump = op + 1`, `1..=127`):** Advance `cursor += jump` past unchanged / fake-damaged (`0x00`) cells in **1 byte** (zero RAM writes on playback).
+   - **`0x7F + varint(jump - 128)` (`JUMP_LONG`, `jump >= 128`):** Advance `cursor += jump` in **2+ bytes**—**200 fake damages in a row become a single 2-byte jump right (`0x7F, 0x48`)**.
+   - **`0x80..=0xDF` (`LIT_RUN`, `len = (op - 0x80) + 1`, `1..=96`):** XOR-apply `len` literal non-zero bytes at `plane[cursor .. cursor + len]` and advance `cursor += len` (**0 cursor-move bytes** across contiguous characters on a row).
+   - **`0xE0..=0xFE` (`REP_SHORT`, `rep = (op - 0xE0) + 3`, `3..=33` + 1 non-zero XOR byte) & `0xFF + varint(rep - 34) + 1 byte` (`REP_LONG`, `rep >= 34`):** Splat-XOR one non-zero byte `rep` times and advance `cursor += rep` (2–4 bytes for a 200-column `─` rule or highlight bar).
+   - **Implicit End-of-Plane Skip:** Once the final non-zero byte of a plane is emitted, trailing unchanged cells through `rows * cols` emit **0 bytes**.
 3. **Full Keyframe Encoding:** XORed against an all-zero buffer, so empty default cells compress identically to unchanged XOR cells.
-4. **Sparse Typing Size:** Typing one ASCII character over blank emits `changed_planes_mask (1B) + 0x00 + varint(cell_idx) (2B) + literal_len (1B) + char_xor (1B)` ≈ **`5 bytes raw`**.
+4. **Sparse Typing & Fake-Damage Sizes:** Typing 1 ASCII character at col 50 of row 0 is **`4 bytes` raw** (`mask + 0x31 + 0x80 + char_xor`); `\r\x1b[K` + rewriting 200 identical chars + 1 changed char at col 200 is **`5 bytes` raw** (`mask + 0x7F, 0x48 + 0x80 + char_xor`).
 
 ### 4.4 Sub-Beat Temporal Mutation Table
 
 When PTY reads arrive at distinct sub-beat ticks within an active beat `T`, a separate **Sub-Beat Table** accompanies the beat record:
-- Each entry: `(subtick: u8 0..=63, delta_count, cell_idx: varint, xor_delta)` — invertible cell-level XOR so `1/128×`–`1/2×` slow-motion and `1×`–`4×` high-refresh (`120Hz–240Hz+`) displays step individual sub-beat mutations forward and backward smoothly.
+- Each entry: `(subtick: u8 0..=63, planar forward-jump payload)` — reuses the **exact same Section 4.3 decoder** against `B_sub_prev` so sub-beat slow-motion, `120Hz–240Hz+` interpolation, and live `PNSTRM01` packets also collapse 200 fake damages into one 2-byte forward jump and remain their own exact XOR inverse forward and backward.
 - Beats with only one burst omit the table (`0 bytes`).
 - Seeking and playback at `>= 8×` **skip the Sub-Beat Table completely**.
 
