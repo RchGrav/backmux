@@ -5211,6 +5211,39 @@
       "seq": 406,
       "state": "Human Review",
       "time_ms": 1797855378866
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 59,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 407,
+      "state": "Done",
+      "time_ms": 1797856632214
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 61,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 408,
+      "state": "Done",
+      "time_ms": 1797856632250
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 62,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 409,
+      "state": "Done",
+      "time_ms": 1797856632275
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6231,10 +6264,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Remove redundant A2A layer (a2a.rs / a2a.*) and wire Web Chat & Agents directly to native backmux msg",
-      "updated_ms": 1797855378825
+      "updated_ms": 1797856632214
     },
     {
       "assignee": null,
@@ -6272,10 +6305,10 @@
       ],
       "priority": "critical",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Delete entire ACP stack & backmux interface (~70k lines + ratatui/crossterm) and replace with compact Native Agent Registry Importer",
-      "updated_ms": 1797855378837
+      "updated_ms": 1797856632250
     },
     {
       "assignee": null,
@@ -6296,10 +6329,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Monty-scripted multi-angle Agents Menu, deterministic named Prefix-/ system-shell launcher, and launch-provenance .env Vault uncovering",
-      "updated_ms": 1797855378866
+      "updated_ms": 1797856632275
     },
     {
       "assignee": null,
