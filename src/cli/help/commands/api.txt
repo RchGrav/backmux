@@ -63,6 +63,7 @@ local session. Pass task to history.search to search related sources.
 Search project history
   backmux api history.list
   backmux api history.search '{"source":"recording","query":"failed"}'
+  backmux api console.search '{"query":"build failed","source":"logical"}'
   backmux api history.read '{"session":"codex:example","limit":10}'
 
 The default search reads local recordings and saved conversations.

@@ -16,6 +16,7 @@ mod caller;
 pub(crate) mod catalog;
 mod collaboration;
 mod console;
+mod console_search;
 mod dispatch;
 mod execution;
 mod history;

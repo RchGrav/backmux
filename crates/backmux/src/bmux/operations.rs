@@ -123,7 +123,30 @@ pub fn cli(args: &[String]) -> Result<i32> {
         parse(args)?
     };
     let output = Host::local_client(store).call(&request.method, request.params)?;
-    if matches!(command.as_str(), "issue" | "todo") {
+    let wants_json = args.iter().any(|a| a == "--json");
+    if command == "console" && request.method == "console.search" && !wants_json {
+        if output["status"] == "ok" {
+            let matches = output["data"]["matches"].as_array().cloned().unwrap_or_default();
+            if matches.is_empty() {
+                println!("No console search matches.");
+            } else {
+                for m in &matches {
+                    let sid = m["session_id"].as_str().unwrap_or("?");
+                    let who = m["handle"].as_str().unwrap_or(sid);
+                    let kind = m["source_kind"].as_str().unwrap_or("?");
+                    let line_no = m["line_no"].as_u64().unwrap_or(0);
+                    let snip = m["snippet"].as_str().unwrap_or("");
+                    println!("{who} ({kind}:{line_no})  {snip}");
+                }
+            }
+            if let Some(next) = output["data"]["next"].as_u64() {
+                println!("Next page · repeat with --offset {next}");
+            }
+        } else {
+            let msg = output["error"]["message"].as_str().unwrap_or("search failed");
+            eprintln!("backmux: {msg}");
+        }
+    } else if matches!(command.as_str(), "issue" | "todo") {
         #[cfg(feature = "ai")]
         for line in super::todo::lines(&output) {
             if output["status"] == "ok" {
@@ -220,6 +243,41 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
         }
         #[cfg(not(feature = "ai"))]
         "models" => return Err("Models are not enabled in this build (FEAT_AI=0).".into()),
+        "console" if args.get(1).is_some_and(|s| s == "search") => {
+            #[cfg(feature = "ai")]
+            {
+                let options = Options::parse(
+                    &args[2..],
+                    &["--reindex", "--json"],
+                    &["--limit", "--offset", "--session", "--handle", "--harness", "--source"],
+                    true,
+                )?;
+                let query = options.ids.join(" ");
+                if query.trim().is_empty() {
+                    return Err("Usage: backmux console search <query> [--source all|logical|spatial|log] [--session ID] [--handle NAME] [--harness NAME] [--limit N] [--offset N] [--reindex] [--json]".into());
+                }
+                let mut params = serde_json::Map::new();
+                params.insert("query".into(), Value::String(query));
+                if let Some(v) = options.value("--session") { params.insert("session".into(), Value::String(v)); }
+                if let Some(v) = options.value("--handle") { params.insert("handle".into(), Value::String(v)); }
+                if let Some(v) = options.value("--harness") { params.insert("harness".into(), Value::String(v)); }
+                if let Some(v) = options.value("--source") { params.insert("source".into(), Value::String(v)); }
+                if let Some(v) = options.value("--limit") {
+                    let n: u64 = v.parse().map_err(|_| "Invalid --limit value.")?;
+                    params.insert("limit".into(), json!(n));
+                }
+                if let Some(v) = options.value("--offset") {
+                    let n: u64 = v.parse().map_err(|_| "Invalid --offset value.")?;
+                    params.insert("offset".into(), json!(n));
+                }
+                if options.has("--reindex") {
+                    params.insert("reindex".into(), json!(true));
+                }
+                ("console.search", Value::Object(params))
+            }
+            #[cfg(not(feature = "ai"))]
+            return Err("Console FTS5 search is not enabled in this build (FEAT_AI=0).".into());
+        }
         "api" => {
             if args.len() > 3 {
                 return Err(
@@ -306,6 +364,25 @@ mod tests {
         ] {
             assert!(request(disabled).is_err(), "{disabled}");
         }
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn console_search_parses_flags_and_query_words() {
+        let argv = |words: &[&str]| words.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let req = parse(&argv(&[
+            "console", "search", "build", "failed", "--source", "logical",
+            "--handle", "alpha", "--limit", "5", "--offset", "10", "--reindex", "--json",
+        ]))
+        .unwrap();
+        assert_eq!(req.method, "console.search");
+        assert_eq!(req.params["query"], "build failed");
+        assert_eq!(req.params["source"], "logical");
+        assert_eq!(req.params["handle"], "alpha");
+        assert_eq!(req.params["limit"], 5);
+        assert_eq!(req.params["offset"], 10);
+        assert_eq!(req.params["reindex"], true);
+        assert!(parse(&argv(&["console", "search"])).is_err());
     }
 
     #[test]

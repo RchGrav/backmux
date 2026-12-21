@@ -99,3 +99,6 @@ dkms.conf
 
 # Local Python script imports
 /scripts/__pycache__/
+
+# Local per-project FTS5 console search index
+.backmux/console_search.sqlite*

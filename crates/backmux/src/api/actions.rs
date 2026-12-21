@@ -80,6 +80,9 @@ impl Runner<'_> {
                 return Err(Reply::fail("disabled", "Agent profiles are not enabled in this build (FEAT_AI=0).", name));
             }
         }
+        if name == "console.search" {
+            return self.console_search(x);
+        }
         if name == "credentials.list" {
             let entries = self.vault_previews.unwrap_or(&[]);
             let names = entries.iter().map(|(n, _)| n).collect::<Vec<_>>();

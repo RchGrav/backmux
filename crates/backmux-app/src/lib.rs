@@ -206,6 +206,7 @@ mod entry {
             let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();
             if matches!(arg(1), b"todo" | b"issue" | b"provider" | b"models" | b"api" | b"web" | b"_bmux_relay")
                 || (arg(1) == b"acp" && argc >= 3 && arg(2) == b"test")
+                || (arg(1) == b"console" && argc >= 3 && arg(2) == b"search")
             {
                 #[cfg(not(feature = "api-core"))]
                 {
