@@ -1,7 +1,7 @@
 //! The host verifies sender identity before delivering to a local recipient.
 //! Linked transports and hosts without native bindings use the command adapter.
-pub mod a2a;
 pub mod audience;
+pub mod chat_log;
 pub mod delivery;
 pub mod inbox;
 pub mod received;
@@ -106,6 +106,9 @@ impl Runner<'_> {
         let message = x[text].as_str().unwrap();
         let Some(harness) = x["harness"].as_str() else {
             let delivery = self.send_message(target, message)?;
+            if !self.config.store_dir.as_os_str().is_empty() && name == "message.send" {
+                let _ = chat_log::append_chat_log(&self.config.store_dir, "web", true, target, message);
+            }
             return Ok(Reply::ok(json!({"delivery":delivery})));
         };
 

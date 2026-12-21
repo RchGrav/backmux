@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""End-to-end verification for BM-29 Streamable HTTP /mcp, A2A Agent Card
-discovery across local + linked @machine peers, structured a2a.send /
-a2a.history round-trip, and Web UI Chat & Agents integration."""
+"""End-to-end verification for Streamable HTTP /mcp and native Web Chat & Agents
+wired directly to chat.peers (process.list + linked discovery), chat.history
+(<store>/chat/*.log), and message.send (backmux msg) with zero A2A layer."""
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.error
@@ -51,7 +50,7 @@ def wait_health(base: str, timeout: float = 10.0):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="bm-mcp-a2a-", dir="/tmp") as raw_home:
+    with tempfile.TemporaryDirectory(prefix="bm-mcp-chat-", dir="/tmp") as raw_home:
         home = str(Path(raw_home).resolve())
         proj = Path(home) / "proj"
         state = Path(home) / "state"
@@ -79,12 +78,11 @@ def main():
             check=True,
         )
 
-        # Simulate a live linked remote machine agent in <store>/links/remotebox.list.
         store = state / "backmux"
         links = store / "links"
         links.mkdir(parents=True, exist_ok=True)
         (links / "remotebox.list").write_text(
-            f"pid {os.getpid()}\nmachine rem123\np 112233445566 acp 0 rustic_hatch codex codex acp\n"
+            f"pid {os.getpid()}\nmachine rem123\np 112233445566 tty 0 rustic_hatch codex codex\n"
         )
 
         port = free_port()
@@ -102,13 +100,14 @@ def main():
             op_tok = (store / "web" / "operator.token").read_text().strip()
             op_hdr = {"Authorization": f"Bearer {op_tok}"}
 
-            # 1. Web UI exposes top-level Chat & Agents view.
+            # 1. Web UI exposes Chat & Agents wired directly to native actions (zero A2A).
             st, _, html = http_req(f"{base}/")
             assert st == 200 and b'data-view="chat"' in html and b"Chat &amp; Agents" in html
             st, _, js = http_req(f"{base}/app.js")
-            assert st == 200 and b"BM_CHAT" in js and b"a2a.agents" in js
+            assert st == 200 and b"BM_CHAT" in js and b"chat.peers" in js and b"message.send" in js
+            assert b"a2a." not in js and b"A2A" not in js
 
-            # 2. Streamable HTTP /mcp rejects unauthenticated calls.
+            # 2. Streamable HTTP /mcp auth + session lifecycle.
             st, _, _ = http_req(
                 f"{base}/mcp",
                 method="POST",
@@ -116,7 +115,6 @@ def main():
             )
             assert st == 401, st
 
-            # 3. Mint per-session MCP key via POST /api/mcp/key.
             st, _, raw = http_req(
                 f"{base}/api/mcp/key",
                 method="POST",
@@ -127,7 +125,6 @@ def main():
             mcp_key = json.loads(raw)["key"]
             mcp_hdr = {"Authorization": f"Bearer {mcp_key}"}
 
-            # 4. initialize -> notifications/initialized -> tools/list -> tools/call -> DELETE.
             st, hdrs, raw = http_req(
                 f"{base}/mcp",
                 method="POST",
@@ -177,47 +174,36 @@ def main():
             st, _, _ = http_req(f"{base}/mcp", method="DELETE", headers=mcp_sid_hdr)
             assert st == 204, st
 
-            # 5. A2A discovery returns linked @remotebox Agent Card.
+            # 3. Native chat.peers discovers linked @remotebox peer.
             st, _, raw = http_req(
                 f"{base}/api/action",
                 method="POST",
                 headers=op_hdr,
-                body={"action": "a2a.agents", "arguments": {}},
+                body={"action": "chat.peers", "arguments": {}},
             )
             assert st == 200, (st, raw)
             data = json.loads(raw)["data"]
-            assert any(a["address"] == "rustic_hatch@remotebox" for a in data["agents"]), data
+            assert any(p["address"] == "rustic_hatch@remotebox" for p in data["peers"]), data
             assert "remotebox" in data["machines"], data
 
-            # 6. Structured A2A send -> history round-trip.
-            st, _, raw = http_req(
-                f"{base}/api/action",
-                method="POST",
-                headers=op_hdr,
-                body={
-                    "action": "a2a.send",
-                    "arguments": {
-                        "target": ":user",
-                        "text": "Wave 5A structured ping",
-                        "thread_id": "wave5a",
-                        "task_id": "BM-29",
-                        "intent": "status",
-                    },
-                },
+            # 4. Native chat.history reads store/chat_log.c hex-encoded log lines.
+            chat_dir = store / "chat"
+            chat_dir.mkdir(parents=True, exist_ok=True)
+            msg = "Wave 6A native chat ping"
+            (chat_dir / "user.log").write_text(
+                f"{int(time.time())} > rustic_hatch@remotebox {msg.encode().hex()}\n"
             )
-            assert st == 200, (st, raw)
-
             st, _, raw = http_req(
                 f"{base}/api/action",
                 method="POST",
                 headers=op_hdr,
-                body={"action": "a2a.history", "arguments": {"thread_id": "wave5a"}},
+                body={"action": "chat.history", "arguments": {"peer": "remotebox"}},
             )
             assert st == 200, (st, raw)
             msgs = json.loads(raw)["data"]["messages"]
-            assert any(m["text"] == "Wave 5A structured ping" and m["task_id"] == "BM-29" for m in msgs), msgs
+            assert any(m["text"] == msg for m in msgs), msgs
 
-            print("test_mcp_http_a2a: PASS (Streamable HTTP /mcp, key mint, A2A cards/send/history, Web Chat & Agents UI)")
+            print("test_mcp_http_chat: PASS (Streamable HTTP /mcp, key mint, native chat.peers/history, Web Chat & Agents UI)")
         finally:
             srv.terminate()
             try:

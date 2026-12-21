@@ -100,8 +100,11 @@ impl Runner<'_> {
         if a["group"] == "web" {
             return self.web(name, x);
         }
-        if a["group"] == "a2a" {
-            return self.a2a(name, x);
+        if name == "chat.peers" {
+            return self.chat_peers(x);
+        }
+        if name == "chat.history" {
+            return self.chat_history(x);
         }
         let cfg = self.config;
         let field = |k: &str| x[k].as_str().unwrap_or_default().to_owned();
