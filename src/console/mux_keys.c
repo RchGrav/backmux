@@ -2,6 +2,7 @@
  * prefix (select, move), the name prompt, and the pane list's keys. */
 #include "mux.h"
 #include "backmux/app.h"
+#include "backmux/app_features.h"
 #include "backmux/platform.h"
 #include "mux_links.h"
 #include "mux_share.h"
@@ -364,22 +365,42 @@ int mux_command(struct mux *m, unsigned char key) {
         if (mux_fx_begin_detach(m)) return 0;
         return 1;
     case 'e': /* Effects menu */
-        mux_fx_menu_open(m, false);
+        if (bm_has_feature(BM_FEAT_FX)) {
+            mux_fx_menu_open(m, false);
+        } else {
+            mux_notice(m, "Effects are not enabled in this build.");
+        }
         return 0;
     case 'p':
-        mux_fx_menu_open(m, true);
+        if (bm_has_feature(BM_FEAT_FX)) {
+            mux_fx_menu_open(m, true);
+        } else {
+            mux_notice(m, "Effects are not enabled in this build.");
+        }
         return 0;
     case 'c':
         mux_chat_key_pressed(m);
         return 0;
     case 'd':
-        mux_changes_toggle(m);
+        if (bm_has_feature(BM_FEAT_AI)) {
+            mux_changes_toggle(m);
+        } else {
+            mux_notice(m, "Agents are not enabled in this build.");
+        }
         return 0;
     case 'A':
-        mux_agents_toggle(m);
+        if (bm_has_feature(BM_FEAT_AI)) {
+            mux_agents_toggle(m);
+        } else {
+            mux_notice(m, "Agents are not enabled in this build.");
+        }
         return 0;
     case 'o':
-        mux_todo_toggle(m);
+        if (bm_has_feature(BM_FEAT_AI)) {
+            mux_todo_toggle(m);
+        } else {
+            mux_notice(m, "Todo is not enabled in this build.");
+        }
         return 0;
     case 'a':
         mux_approval_authorize_newest(m);
@@ -457,8 +478,12 @@ int mux_command(struct mux *m, unsigned char key) {
     case '\n':
         mux_new_terminal(m, -1);
         return 0;
-    case '/': /* a new pane: Native Agent Launcher picker (with backmux interface fallback) */
-        mux_launcher_toggle(m);
+    case '/': /* a new pane: Native Agent Launcher picker */
+        if (bm_has_feature(BM_FEAT_AI)) {
+            mux_launcher_toggle(m);
+        } else {
+            mux_notice(m, "Agent Launcher is not enabled in this build.");
+        }
         return 0;
     case 't':
         mux_panel_toggle(m, PANEL_ZONES);
@@ -484,7 +509,11 @@ int mux_command(struct mux *m, unsigned char key) {
         const char *home = backmux_console_home();
         if (home && home[0] && backmux_settings_get(home, "todo-key", tk, sizeof(tk)) == 0 &&
             tk[0] && !tk[1] && key == (unsigned char)tk[0]) {
-            mux_todo_toggle(m);
+            if (bm_has_feature(BM_FEAT_AI)) {
+                mux_todo_toggle(m);
+            } else {
+                mux_notice(m, "Todo is not enabled in this build.");
+            }
             return 0;
         }
         if (window_of_digit(key) >= 0) go_to_window(m, window_of_digit(key));

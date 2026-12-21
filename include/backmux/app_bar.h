@@ -116,6 +116,8 @@ uint8_t bm_menu_key(struct bm_bar *bar, const unsigned char *key, size_t len, bo
 void bm_btns_open(struct bm_bar *bar);
 void bm_btns_close(struct bm_bar *bar);
 bool bm_btns_is_open(const struct bm_bar *bar);
+uint8_t bm_btns_count(void);
+uint8_t bm_btns_id_at(uint8_t index);
 uint8_t bm_btns_selected(const struct bm_bar *bar);
 void bm_btns_set_selected(struct bm_bar *bar, uint8_t sel);
 const char *bm_btns_label(uint8_t btn_id);

@@ -13,7 +13,7 @@ const state = {
   project: "",
   integrationBranch: "dev",
   storeScope: "",
-  view: "today",
+  view: document.querySelector('.nav-item[data-view="today"]') ? "today" : "live",
   selectedId: null,
   selectedTab: "overview",
   expanded: false,

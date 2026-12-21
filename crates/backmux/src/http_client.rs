@@ -13,9 +13,10 @@ static RING_INIT: Once = Once::new();
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 /// Install the `ring` rustls crypto provider once per process.
+#[allow(deprecated)]
 pub fn ensure_ring_provider() {
     RING_INIT.call_once(|| {
-        crate::web::tls_resolver::ensure_ring_provider();
+        let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }
 

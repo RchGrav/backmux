@@ -1,5 +1,93 @@
 //! A remote operation and all of its event reads share one owner connection.
 //! Only the local operation ID can be used by callers of this host.
+#[cfg(not(feature = "ai"))]
+use crate::api::{native::Runner, Reply};
+#[cfg(not(feature = "ai"))]
+use serde_json::Value;
+#[cfg(not(feature = "ai"))]
+use std::process::Command;
+
+#[cfg(not(feature = "ai"))]
+pub(in crate::api) struct OwnerOperation;
+
+#[cfg(not(feature = "ai"))]
+pub(in crate::api) fn invalid() -> Reply {
+    Reply::fail(
+        "invalid_output",
+        "The owner returned an invalid operation result.",
+        "peer",
+    )
+}
+
+#[cfg(not(feature = "ai"))]
+fn mcp_disabled() -> Reply {
+    Reply::fail(
+        "disabled",
+        "Remote MCP peer forwarding is not enabled in this build (FEAT_AI=0).",
+        "peer",
+    )
+}
+
+#[cfg(not(feature = "ai"))]
+impl Runner<'_> {
+    pub(crate) fn connection_error(&self, _e: impl ToString) -> Reply {
+        mcp_disabled()
+    }
+
+    pub(in crate::api) fn owner_log_reply(
+        &self,
+        _command: Command,
+        _action: &str,
+        _args: Value,
+        _limit: usize,
+    ) -> Result<Value, Reply> {
+        Err(mcp_disabled())
+    }
+
+    pub(in crate::api) fn start_owner(
+        &self,
+        _command: Command,
+        _action: &str,
+        _args: Value,
+    ) -> Result<(OwnerOperation, Value), Reply> {
+        Err(mcp_disabled())
+    }
+
+    pub(super) fn owner_failure(&self, _body: Value) -> Reply {
+        mcp_disabled()
+    }
+
+    pub(in crate::api) fn wait_owner(
+        &self,
+        _command: Command,
+        _machine: &str,
+        _args: Value,
+    ) -> Result<Reply, Reply> {
+        Err(mcp_disabled())
+    }
+
+    pub(crate) fn owner_action(
+        &self,
+        _command: Command,
+        _name: &str,
+        _args: Value,
+    ) -> Result<Reply, Reply> {
+        Err(mcp_disabled())
+    }
+}
+
+#[cfg(not(feature = "ai"))]
+impl OwnerOperation {
+    pub(in crate::api) fn finish(
+        &mut self,
+        _runner: &Runner<'_>,
+        _publish: impl FnMut(&Value) -> Result<(), Reply>,
+    ) -> Result<Value, Reply> {
+        Err(mcp_disabled())
+    }
+}
+
+#[cfg(feature = "ai")]
 use crate::{
     api::{
         native::{ChildIo, Runner},
@@ -9,7 +97,9 @@ use crate::{
     mcp::peer::Connection,
     vault::mask::mask_json_value,
 };
+#[cfg(feature = "ai")]
 use serde_json::{json, Value};
+#[cfg(feature = "ai")]
 use std::{
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
@@ -17,7 +107,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "ai")]
 pub(super) struct Transport(Arc<Mutex<Child>>);
+#[cfg(feature = "ai")]
 impl Drop for Transport {
     fn drop(&mut self) {
         let mut child = self.0.lock().unwrap();
@@ -26,6 +118,7 @@ impl Drop for Transport {
     }
 }
 
+#[cfg(feature = "ai")]
 pub(in crate::api) struct OwnerOperation {
     client: Connection,
     _transport: Transport,
@@ -33,6 +126,7 @@ pub(in crate::api) struct OwnerOperation {
     cursor: u64,
 }
 
+#[cfg(feature = "ai")]
 pub(in crate::api) fn invalid() -> Reply {
     Reply::fail(
         "invalid_output",
@@ -41,6 +135,7 @@ pub(in crate::api) fn invalid() -> Reply {
     )
 }
 
+#[cfg(feature = "ai")]
 impl Runner<'_> {
     pub(crate) fn connection_error(&self, e: impl ToString) -> Reply {
         if self.operation.is_some_and(|op| op.cancelled()) {
@@ -177,6 +272,7 @@ impl Runner<'_> {
     }
 }
 
+#[cfg(feature = "ai")]
 fn cursor(body: &Value) -> Result<u64, Reply> {
     body["cursor"]
         .as_str()
@@ -184,6 +280,7 @@ fn cursor(body: &Value) -> Result<u64, Reply> {
         .ok_or_else(invalid)
 }
 
+#[cfg(feature = "ai")]
 impl OwnerOperation {
     pub(in crate::api) fn finish(
         &mut self,

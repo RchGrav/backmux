@@ -7,32 +7,51 @@ pub(crate) use portable_atomic::AtomicU64;
 pub use th;
 
 pub mod agent_registry;
+#[cfg(feature = "ai")]
 pub mod agents_panel;
 mod agent_text;
 mod executable;
 pub mod events;
+#[cfg(feature = "api-core")]
 pub mod api;
+#[cfg(not(feature = "api-core"))]
+#[path = "api_slim.rs"]
+pub mod api;
+#[cfg(feature = "api-core")]
 pub mod bmux;
+#[cfg(feature = "ai")]
 pub mod changes_inbox;
 pub mod diff;
 pub mod ffi_mask;
+#[cfg(feature = "ai")]
 pub mod ffi_mcp;
 pub mod ffi_oauth;
+#[cfg(any(not(feature = "ai"), not(feature = "fx")))]
+pub mod ffi_stubs;
 pub mod ffi_util;
 pub mod ffi_vault;
+pub mod font;
+#[cfg(feature = "api-core")]
 mod history;
+#[cfg(feature = "http")]
 pub mod http_client;
+#[cfg(feature = "ai")]
 pub mod launcher_panel;
 pub mod project;
+#[cfg(feature = "ai")]
 pub mod todo_panel;
+#[cfg(feature = "ai")]
 pub mod mcp;
 pub mod oauth;
 mod settings;
 mod utf8;
 pub mod util;
 pub mod vault;
+#[cfg(feature = "web")]
 pub mod web;
+#[cfg(feature = "web")]
 pub mod web_panel;
+#[cfg(feature = "fx")]
 mod weather;
 
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).

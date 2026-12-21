@@ -6,6 +6,7 @@ pub mod auth;
 mod browser;
 pub mod events;
 pub mod manage;
+#[cfg(feature = "ai")]
 pub mod mcp_http;
 pub mod proxy_proto;
 pub mod server;

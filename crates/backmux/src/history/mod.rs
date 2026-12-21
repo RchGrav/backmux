@@ -1,6 +1,7 @@
 //! History identifiers are resolved against the caller's project on every read.
 //! No client-supplied identifier is used as a pathname or launch command.
 mod bindings;
+#[cfg(feature = "ai")]
 mod databases;
 mod files;
 mod pages;
@@ -242,7 +243,9 @@ impl<'a> Catalog<'a> {
                 if wanted(name) {
                     match name {
                         "codex" | "claude" | "gemini" => self.files(name, id),
+                        #[cfg(feature = "ai")]
                         "opencode" => self.opencode(id),
+                        #[cfg(feature = "ai")]
                         "agy" => self.agy(id),
                         _ => {}
                     }
@@ -264,8 +267,14 @@ impl<'a> Catalog<'a> {
         match &s.origin {
             Source::Recording(..) => return Err("Use a page to read terminal history.".into()),
             Source::Json(path) => self.read_file(s, path, &mut turns)?,
+            #[cfg(feature = "ai")]
             Source::OpenCode(path) => databases::read_opencode(path, s, &mut turns)?,
+            #[cfg(feature = "ai")]
             Source::Agy(path) => databases::read_agy(path, s, &mut turns)?,
+            #[cfg(not(feature = "ai"))]
+            Source::OpenCode(_) | Source::Agy(_) => {
+                return Err("Conversation database reading is disabled in this build (FEAT_AI=0).".into())
+            }
         }
         for t in &mut turns.0 {
             t.text = self.clean(&t.text)

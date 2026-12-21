@@ -10,8 +10,8 @@
 #     different OS/arch come from `scripts/linux.sh release` or CI.
 #
 # Usage:
-#   scripts/release_build.sh [output_dir]     # default: dist/ ; native host
-#   scripts/linux.sh release  [output_dir]    # the Linux matrix, in-container
+#   scripts/release_build.sh [--variant full|mux|slim|custom] [--with-*|--without-*] [output_dir]
+#   scripts/linux.sh release [output_dir]    # the Linux matrix, in-container
 #
 # Builds the native-arch Linux gnu static/dynamic tarballs and the musl matrix
 # (or the native macOS tarball) the way release.yml does. Cross-arch GNU
@@ -31,6 +31,30 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "release_build: commit or stash changes, then rerun from the clean tag/CI checkout" >&2
     exit 1
   fi
+fi
+
+variant_args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --variant)
+      [ $# -ge 2 ] || { echo "release_build: --variant needs a value" >&2; exit 2; }
+      variant_args+=("--variant" "$2"); shift 2 ;;
+    --variant=*|--with-*|--without-*)
+      variant_args+=("$1"); shift ;;
+    --)
+      shift; break ;;
+    -*)
+      echo "release_build: unknown option '$1'" >&2; exit 2 ;;
+    *)
+      break ;;
+  esac
+done
+
+VARIANT="full"
+APP_CARGOFLAGS=""
+LIBTH_CARGOFLAGS=""
+if [ "${#variant_args[@]}" -gt 0 ]; then
+  eval "$(bash scripts/build_matrix.sh "${variant_args[@]}" --print-flags)"
 fi
 
 out="${1:-dist}"
@@ -56,8 +80,12 @@ runv() { # binary
   return 1
 }
 emit() { # target  binary
+  local src_name="backmux-${ver}-${1}.tar.xz"
+  local dst_name="$src_name"
+  [ "$VARIANT" = "full" ] || dst_name="backmux-${VARIANT}-${ver}-${1}.tar.xz"
   if "$pkg" "$1" "$ver" "$2" "$out" >/dev/null; then
-    printf '    packaged: backmux-%s-%s.tar.xz\n' "$ver" "$1"; ok=$((ok + 1))
+    [ "$dst_name" = "$src_name" ] || mv -f "$out/$src_name" "$out/$dst_name"
+    printf '    packaged: %s\n' "$dst_name"; ok=$((ok + 1))
   else
     printf '    PACKAGE FAILED: %s\n' "$1" >&2; fail=$((fail + 1))
   fi
@@ -73,12 +101,24 @@ verify_emit() { # target binary should_run
 
 case "$os" in
 Darwin)
-  section "macOS native ($hostm)"
+  section "macOS native ($hostm, variant=$VARIANT)"
   make clean >/dev/null
-  if make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' \
-       CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' >"$log" 2>&1; then
-    show backmux; verify_emit "macos-$hostm" backmux 1
-  else bfail; fi
+  if [ "$VARIANT" = "full" ]; then
+    if make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' \
+         CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' >"$log" 2>&1; then
+      show backmux; verify_emit "macos-$hostm" backmux 1
+    else bfail; fi
+  else
+    # shellcheck disable=SC2086
+    if env -u CFLAGS CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+         cargo build --locked --release --target-dir target/release-size -p libth $LIBTH_CARGOFLAGS >"$log" 2>&1 && \
+       env -u CFLAGS CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+         cargo build --locked --release --target-dir target/release-size -p backmux-app $APP_CARGOFLAGS >>"$log" 2>&1 && \
+       make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' APP_SRCS= CORE_SRCS= TH_SRCS= \
+         CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' >>"$log" 2>&1; then
+      show backmux; verify_emit "macos-$hostm" backmux 1
+    else bfail; fi
+  fi
   ;;
 Linux)
   case "$hostm" in
@@ -142,6 +182,10 @@ esac
 
 rm -f "$log" "${log}.run"
 section "artifacts in $out"
-ls -la "$out"/backmux-"$ver"-*.tar.xz 2>/dev/null | awk '{print "   ", $NF, $5"B"}'
+if [ "$VARIANT" = "full" ]; then
+  ls -la "$out"/backmux-"$ver"-*.tar.xz 2>/dev/null | awk '{print "   ", $NF, $5"B"}'
+else
+  ls -la "$out"/backmux-"$VARIANT"-"$ver"-*.tar.xz 2>/dev/null | awk '{print "   ", $NF, $5"B"}'
+fi
 printf '\n===== release build: %d ok, %d failed, %d skipped =====\n' "$ok" "$fail" "$skip"
 [ "$fail" -eq 0 ]

@@ -1,8 +1,12 @@
+use super::api::Host;
+#[cfg(feature = "ai")]
 use super::{
-    api::Host,
     gateway::{self, Route},
     providers::{self, Endpoint, Result},
 };
+#[cfg(not(feature = "ai"))]
+type Result<T> = std::result::Result<T, String>;
+#[cfg(feature = "ai")]
 use crate::util::cancel::CancelPipe;
 use serde_json::{json, Value};
 
@@ -46,9 +50,11 @@ impl<'a> Options<'a> {
     fn has(&self, key: &str) -> bool {
         self.values.contains_key(key)
     }
+    #[allow(dead_code)]
     pub(super) fn value(&self, key: &str) -> Option<String> {
         self.values.get(key).map(|s| s.to_string())
     }
+    #[allow(dead_code)]
     fn provider(&self) -> String {
         self.value("--provider").unwrap_or_else(|| "venice".into())
     }
@@ -56,18 +62,38 @@ impl<'a> Options<'a> {
 
 pub fn cli(args: &[String]) -> Result<i32> {
     let command = args.first().ok_or("Provide a command.")?;
+    #[cfg(feature = "ai")]
     if command == gateway::harness::RELAY {
         return gateway::harness::relay(&args[1..]);
     }
+    #[cfg(feature = "ai")]
     let store = providers::store()?;
+    #[cfg(not(feature = "ai"))]
+    let store = {
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| crate::util::sys::resolve_home_dir().ok().map(|h| h.join(".local/state")))
+            .ok_or_else(|| "Cannot determine XDG_STATE_HOME.".to_string())?;
+        Ok::<_, String>(base.join("backmux"))
+    }?;
     if command == "web" {
+        #[cfg(feature = "web")]
         return crate::web::run_cli(&args[1..], store);
+        #[cfg(not(feature = "web"))]
+        return Err("Web server is not enabled in this build (FEAT_WEB=0).".into());
     }
     if command == "todo" && args.get(1).is_some_and(|x| x == "web" || x == "serve") {
+        #[cfg(feature = "web")]
         return crate::web::run_cli(&args[2..], store);
+        #[cfg(not(feature = "web"))]
+        return Err("Web server is not enabled in this build (FEAT_WEB=0).".into());
     }
     if command == "acp" && args.get(1).is_some_and(|x| x == "test") {
+        #[cfg(feature = "ai")]
         return run_tests(&args[2..], &store);
+        #[cfg(not(feature = "ai"))]
+        return Err("ACP compatibility testing was removed in BM-61.".into());
     }
     let request = if command == "api"
         && args.get(1).is_some_and(|s| s == "script.run")
@@ -96,6 +122,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
     };
     let output = Host::local_client(store).call(&request.method, request.params)?;
     if matches!(command.as_str(), "issue" | "todo") {
+        #[cfg(feature = "ai")]
         for line in super::todo::lines(&output) {
             if output["status"] == "ok" {
                 println!("{line}");
@@ -132,8 +159,15 @@ pub(crate) struct Request {
 pub(crate) fn parse(args: &[String]) -> Result<Request> {
     let command = args.first().ok_or("Provide a command.")?;
     let (method, params) = match command.as_str() {
+        #[cfg(feature = "ai")]
         "todo" => return super::todo::parse(&args[1..]),
+        #[cfg(not(feature = "ai"))]
+        "todo" => return Err("Todo is not enabled in this build (FEAT_AI=0).".into()),
+        #[cfg(feature = "ai")]
         "issue" => return super::issues::parse(&args[1..]),
+        #[cfg(not(feature = "ai"))]
+        "issue" => return Err("Issues are not enabled in this build (FEAT_AI=0).".into()),
+        #[cfg(feature = "ai")]
         "provider" => match args.get(1).map(String::as_str) {
             Some("add") => {
                 let id = args
@@ -161,6 +195,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
             Some("list") | None if args.len() <= 2 => ("providers.list", json!({})),
             _ => return Err("Run backmux help provider for the list and add commands.".into()),
         },
+        #[cfg(not(feature = "ai"))]
+        "provider" => return Err("Providers are not enabled in this build (FEAT_AI=0).".into()),
+        #[cfg(feature = "ai")]
         "models" => {
             let options = Options::parse(
                 &args[1..],
@@ -179,6 +216,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
             });
             (op, params)
         }
+        #[cfg(not(feature = "ai"))]
+        "models" => return Err("Models are not enabled in this build (FEAT_AI=0).".into()),
         "api" => {
             if args.len() > 3 {
                 return Err(
@@ -202,6 +241,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
     })
 }
 
+#[cfg(feature = "ai")]
 fn run_tests(args: &[String], store: &std::path::Path) -> Result<i32> {
     let options = Options::parse(
         args,

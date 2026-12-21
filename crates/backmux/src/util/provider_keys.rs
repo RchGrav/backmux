@@ -55,7 +55,17 @@ pub(crate) fn catalog_name(provider: &str, var: &str) -> Option<String> {
         return Some(var.to_owned());
     }
     let scoped = format!("proxy-{provider}-{var}");
-    crate::bmux::providers::valid(&scoped).then_some(scoped)
+    #[cfg(feature = "ai")]
+    {
+        crate::bmux::providers::valid(&scoped).then_some(scoped)
+    }
+    #[cfg(not(feature = "ai"))]
+    {
+        (!scoped.is_empty()
+            && scoped.len() <= 128
+            && scoped.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
+            .then_some(scoped)
+    }
 }
 
 pub(crate) fn default_name<'a>(vault: &Vault, name: &'a str) -> &'a str {

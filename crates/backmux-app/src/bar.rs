@@ -83,6 +83,16 @@ pub struct BmBar {
     pub(crate) btns_sel: u8,
 }
 
+pub(crate) fn btn_enabled(id: u8) -> bool {
+    let f = crate::features::compiled_features();
+    match id {
+        11 | 12 => (f & crate::features::BM_FEAT_AI) != 0,
+        13 => (f & crate::features::BM_FEAT_FX) != 0,
+        15 => (f & crate::features::BM_FEAT_WEB) != 0,
+        _ => (id as usize) < BTN_COUNT,
+    }
+}
+
 impl BmBar {
     fn new() -> Self {
         let mut bar = Self {
@@ -150,7 +160,7 @@ impl BmBar {
             valid_any = true;
             for tok in list.split(',').filter(|t| !t.trim().is_empty()) {
                 if let Some(id) = Self::btn_from_name(tok) {
-                    if !seen[id as usize] {
+                    if btn_enabled(id) && !seen[id as usize] {
                         seen[id as usize] = true;
                         target.push(id);
                     }
@@ -180,7 +190,7 @@ impl BmBar {
     }
 
     pub(crate) fn is_visible(&self, id: u8) -> bool {
-        self.left_order.contains(&id) || self.right_order.contains(&id)
+        btn_enabled(id) && (self.left_order.contains(&id) || self.right_order.contains(&id))
     }
 
     pub(crate) fn side(&self, id: u8) -> u8 {
@@ -207,7 +217,7 @@ impl BmBar {
     /// - Left side: append to tail (immediately left of Braille map pair).
     /// - Right side: insert at index 0 (closest to center).
     pub(crate) fn toggle(&mut self, id: u8) {
-        if (id as usize) >= BTN_COUNT {
+        if !btn_enabled(id) {
             return;
         }
         if let Some(pos) = self.left_order.iter().position(|&x| x == id) {
@@ -228,7 +238,7 @@ impl BmBar {
     }
 
     pub(crate) fn switch_side(&mut self, id: u8) {
-        if (id as usize) >= BTN_COUNT {
+        if !btn_enabled(id) {
             return;
         }
         if let Some(pos) = self.left_order.iter().position(|&x| x == id) {

@@ -6,6 +6,7 @@
 #include "backmux/runtime.h"
 #include "backmux_ffi.h"
 #include "backmux/app.h"
+#include "backmux/app_features.h"
 #include <signal.h>
 
 /* runtime/mcp_cmd.c - backmux mcp add|ls|rm and Rust MCP broker mode
@@ -117,6 +118,10 @@ static int cmd_mcp_rm(int argc, char **argv) {
 
 int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     if (argc >= 1 && (!strcmp(argv[0], "-h") || !strcmp(argv[0], "--help"))) return BACKMUX_RC_SHOW_HELP;
+    if (!bm_has_feature(BM_FEAT_AI)) {
+        fputs("backmux: mcp is not enabled in this build (FEAT_AI=0).\n", stderr);
+        return 1;
+    }
     if (argc >= 1 && !strcmp(argv[0], "add")) return cmd_mcp_add(argc, argv);
     if (argc >= 1 && !strcmp(argv[0], "mode")) {
         if (argc != 3) {

@@ -5,6 +5,7 @@
 #include "mux.h"
 #include "mux_fx.h"
 #include "motion.h"
+#include "backmux/app_features.h"
 
 enum fx_menu_row {
     FX_ROW_ENABLED,
@@ -177,6 +178,10 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
 }
 
 void mux_fx_menu_open(struct mux *m, bool speed) {
+    if (!bm_has_feature(BM_FEAT_FX)) {
+        mux_notice(m, "Effects are not enabled in this build.");
+        return;
+    }
     if (m->tcols < 24 || m->arows < 5) {
         mux_notice(m, "terminal too small for Effects menu");
         return;

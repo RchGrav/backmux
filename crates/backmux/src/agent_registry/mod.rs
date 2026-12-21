@@ -19,7 +19,9 @@ use builtins::BUILTINS;
 pub use icons::harness_icon;
 pub use matcher::{program_name, AgentMatcher};
 
-use crate::util::sys::{parse_https_host, resolve_home_dir};
+#[cfg(feature = "http")]
+use crate::util::sys::parse_https_host;
+use crate::util::sys::resolve_home_dir;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, DirBuilder};
@@ -334,6 +336,7 @@ pub fn load_manifest_cached_only(home: &Path) -> NativeAgentManifest {
     load_manifest_cached_only_with(home, file.as_deref())
 }
 
+#[cfg(feature = "http")]
 pub fn refresh_manifest(home: &Path) -> Result<NativeAgentManifest, String> {
     let url = std::env::var(ENV_REGISTRY_URL)
         .ok()
@@ -353,6 +356,11 @@ pub fn refresh_manifest(home: &Path) -> Result<NativeAgentManifest, String> {
         }
     }
     Ok(manifest)
+}
+
+#[cfg(not(feature = "http"))]
+pub fn refresh_manifest(_home: &Path) -> Result<NativeAgentManifest, String> {
+    Err("Registry refresh is disabled in this build (no HTTP client).".into())
 }
 
 pub fn refresh_if_due(home: PathBuf) {

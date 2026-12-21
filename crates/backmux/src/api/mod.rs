@@ -5,7 +5,12 @@
 //! identify stored records independently of the transport and the caller.
 
 mod actions;
+#[cfg(feature = "ai")]
 mod agents;
+#[cfg(any(not(feature = "ai"), not(feature = "monty"), not(feature = "web")))]
+mod disabled;
+#[cfg(not(feature = "ai"))]
+use disabled::agents;
 mod application;
 mod caller;
 pub(crate) mod catalog;
@@ -14,7 +19,10 @@ mod console;
 mod dispatch;
 mod execution;
 mod history;
+#[cfg(feature = "monty")]
 pub mod script;
+#[cfg(not(feature = "monty"))]
+pub use disabled::script;
 pub mod launch;
 mod layout;
 mod logs;
@@ -25,6 +33,7 @@ mod operations;
 mod pane;
 mod peer;
 mod private;
+#[cfg(feature = "ai")]
 pub(crate) use process::managed_agent_caller;
 mod process;
 mod requests;
@@ -40,10 +49,17 @@ mod retention;
 mod screen;
 mod services;
 pub(crate) mod settings;
+#[cfg(feature = "web")]
 mod web;
+#[cfg(feature = "ai")]
 mod tasks;
+#[cfg(not(feature = "ai"))]
+use disabled::tasks;
 pub mod terminal;
+#[cfg(feature = "ai")]
 pub mod upstreams;
+#[cfg(not(feature = "ai"))]
+pub use disabled::upstreams;
 mod validation;
 mod workspace;
 
@@ -51,6 +67,7 @@ use crate::vault::{mask::SecretMasker, Vault};
 use serde_json::Value;
 use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
+#[cfg(feature = "ai")]
 pub use crate::bmux::journal::{HistoryCursor, HistoryPage, InferenceHistory};
 pub use application::Application;
 pub use caller::CallerScope;
@@ -63,6 +80,7 @@ pub use collaboration::received::{
     MessageContent, MessageHistory, MessageSink, MessageStatus, ReceivedMessage,
 };
 pub use console::ConsoleProbe;
+#[cfg(feature = "ai")]
 pub(crate) use dispatch::CommandResult;
 pub use dispatch::{EventReader, PendingRead, Subscription};
 pub use execution::{Completion, ExecutionId, ExecutionRef, StoreRef};
