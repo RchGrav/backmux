@@ -321,7 +321,7 @@ impl AgentsPanel {
             };
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let pane_name = profiles::resolve_deterministic_launch_name(&self.store, &row.harness_id);
-            let argv = matrix::build_native_shell_argv(&self.store, &row.harness_id, &pane_name, Some(&row.model));
+            let argv = matrix::build_native_shell_argv(&self.store, &cwd, &row.harness_id, &pane_name, Some(&row.model));
             self.hide();
             return InboxAction::OpenEditor(EditLaunch { cwd, pane_name, argv });
         }
@@ -335,6 +335,7 @@ impl AgentsPanel {
             let model = p.connection.to_route().map(|r| r.model);
             let argv = matrix::build_native_shell_argv(
                 &self.store,
+                &cwd,
                 &p.harness,
                 &pane_name,
                 model.as_deref(),
@@ -346,6 +347,7 @@ impl AgentsPanel {
             let cwd = live.profile.cwd.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
             let argv = matrix::build_native_shell_argv(
                 &self.store,
+                &cwd,
                 &live.profile.harness,
                 &live.profile.name,
                 None,

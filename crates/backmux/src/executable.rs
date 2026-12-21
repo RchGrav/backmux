@@ -1,5 +1,4 @@
 //! Invoke a separate Backmux process for launches and legacy CLI operations.
-use std::path::Path;
 
 // A direct child can execute this interface's image even after an install
 // unlinks it. Never pass /proc/self/exe to another program as a command path.
@@ -23,7 +22,7 @@ struct StartupSelfBin {
 static STARTUP_SELF_BIN: std::sync::OnceLock<Option<StartupSelfBin>> = std::sync::OnceLock::new();
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn stat_self_bin(path: &Path) -> Option<StartupSelfBin> {
+fn stat_self_bin(path: &std::path::Path) -> Option<StartupSelfBin> {
     use std::os::unix::fs::MetadataExt;
     let md = std::fs::metadata(path).ok()?;
     Some(StartupSelfBin {

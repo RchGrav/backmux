@@ -165,7 +165,11 @@ impl Operation {
             cancel();
         }
         if let Some((child, mode)) = child {
-            terminate(&mut child.lock().unwrap(), mode.owns_group());
+            if mode == ChildIo::Login {
+                super::native::cancel_login(child);
+            } else {
+                terminate(&mut child.lock().unwrap(), mode.owns_group());
+            }
         }
     }
 

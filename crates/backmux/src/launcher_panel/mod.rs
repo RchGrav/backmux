@@ -63,6 +63,8 @@ pub struct LauncherEntry {
     pub registry_id: String,
     pub display_name: String,
     pub bin: String,
+    pub profile_cwd: Option<PathBuf>,
+    pub profile_model: Option<String>,
     pub flags: u8,
 }
 
@@ -190,6 +192,16 @@ impl LauncherPanel {
                 .find(|a| a.id == hid)
                 .map(|a| a.registry_id.clone())
                 .unwrap_or_else(|| format!("backmux-registry://native/{hid}@latest"));
+            let profile_cwd = prof
+                .cwd
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let profile_model = prof
+                .connection
+                .to_route()
+                .map(|r| r.model)
+                .filter(|m| !m.is_empty());
             profiles_list.push(LauncherEntry {
                 id: prof.name.clone(),
                 harness_id: hid,
@@ -199,6 +211,8 @@ impl LauncherPanel {
                     .as_ref()
                     .map(|p| p.display().to_string())
                     .unwrap_or(bin_name),
+                profile_cwd,
+                profile_model,
                 flags: ENTRY_PROFILE | if found.is_some() { ENTRY_INSTALLED } else { 0 },
             });
         }
@@ -224,6 +238,8 @@ impl LauncherPanel {
                     .as_ref()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| spec.bin.to_string()),
+                profile_cwd: None,
+                profile_model: None,
                 flags: if found.is_some() { ENTRY_INSTALLED } else { 0 },
             });
         }
@@ -243,6 +259,8 @@ impl LauncherPanel {
                     .as_ref()
                     .map(|p| p.display().to_string())
                     .unwrap_or(agent.bin),
+                profile_cwd: None,
+                profile_model: None,
                 flags: if found.is_some() { ENTRY_INSTALLED } else { 0 },
             });
         }
@@ -317,11 +335,17 @@ impl LauncherPanel {
         } else {
             resolve_deterministic_launch_name(&self.store_dir, &entry.id)
         };
-        let cli_argv = vec![if remote.is_some() {
+        let mut cli_argv = vec![if remote.is_some() {
             entry.harness_id.clone()
         } else {
             entry.bin.clone()
         }];
+        if let Some(m) = entry.profile_model.as_deref().filter(|s| !s.is_empty()) {
+            if matches!(entry.harness_id.as_str(), "claude" | "codex" | "gemini" | "opencode" | "aider") {
+                cli_argv.push("--model".into());
+                cli_argv.push(m.to_string());
+            }
+        }
         let (extra_args, mut env) = if remote.is_some() {
             // Never leak local config paths, local binary path, or local cwd to a remote host.
             prepare_remote(
@@ -348,6 +372,25 @@ impl LauncherPanel {
             (inj.extra_args, inj.env)
         };
         env.insert("BACKMUX_REGISTRY_ID".into(), entry.registry_id.clone());
+        let effective_cwd = if remote.is_none() {
+            entry
+                .profile_cwd
+                .as_deref()
+                .filter(|p| p.is_dir())
+                .or_else(|| self.active_cwd.as_deref().filter(|p| p.is_dir()))
+        } else {
+            None
+        };
+        if let Some(cwd) = effective_cwd {
+            let dotenv = cwd.join(".env");
+            if std::fs::symlink_metadata(&dotenv).is_ok_and(|m| m.is_file()) {
+                if let Ok(text) = std::fs::read_to_string(&dotenv) {
+                    if !crate::vault::dotenv::parse_masked_dotenv(&text).is_empty() {
+                        env.insert("BACKMUX_DOTENV_PATH".into(), dotenv.display().to_string());
+                    }
+                }
+            }
+        }
         // Host the native CLI inside the user's system shell (`shell=on` frame):
         // passes binary + auto-MCP flags via "$@" and drops to an interactive shell on exit.
         let mut argv = vec![
@@ -370,10 +413,8 @@ impl LauncherPanel {
             "rows": 40,
             "env": Value::Object(env_obj),
         });
-        if remote.is_none() {
-            if let Some(cwd) = self.active_cwd.as_deref().filter(|p| p.is_dir()) {
-                args["cwd"] = json!(cwd.display().to_string());
-            }
+        if let Some(cwd) = effective_cwd {
+            args["cwd"] = json!(cwd.display().to_string());
         }
         if let Some(host) = remote {
             args["host"] = json!(host);

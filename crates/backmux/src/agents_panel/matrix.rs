@@ -307,6 +307,7 @@ pub fn run_custom_recipe(store: &Path, cwd: Option<&Path>) -> String {
 /// config and returning to the user's interactive shell when the CLI exits.
 pub fn build_native_shell_argv(
     store: &Path,
+    cwd: &Path,
     harness_id: &str,
     agent_name: &str,
     model: Option<&str>,
@@ -348,6 +349,14 @@ pub fn build_native_shell_argv(
         argv.push(format!(
             "BACKMUX_REGISTRY_ID=backmux-registry://native/{harness_id}@latest"
         ));
+        let dotenv = cwd.join(".env");
+        if std::fs::symlink_metadata(&dotenv).is_ok_and(|m| m.is_file()) {
+            if let Ok(text) = std::fs::read_to_string(&dotenv) {
+                if !crate::vault::dotenv::parse_masked_dotenv(&text).is_empty() {
+                    argv.push(format!("BACKMUX_DOTENV_PATH={}", dotenv.display()));
+                }
+            }
+        }
         for (k, v) in inj.env {
             argv.push(format!("{k}={v}"));
         }

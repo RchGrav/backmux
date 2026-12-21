@@ -169,33 +169,99 @@ static const char *env_list_get(int envc, char *const *env, const char *key) {
     return getenv(key);
 }
 
+static bool is_shell_host_wrapper(char *const *launch_argv) {
+    /* Match ONLY the exact immutable shell-host wrapper from LauncherPanel / AgentsPanel. */
+    static const char *const shell_script = "\"$@\"; exec \"${SHELL:-/bin/sh}\" -i";
+    return launch_argv && launch_argv[0] &&
+           strcmp(launch_argv[0], "/bin/sh") == 0 &&
+           launch_argv[1] && strcmp(launch_argv[1], "-c") == 0 &&
+           launch_argv[2] && strcmp(launch_argv[2], shell_script) == 0 &&
+           launch_argv[3] && strcmp(launch_argv[3], "--") == 0 &&
+           launch_argv[4] && launch_argv[4][0];
+}
+
+static bool is_env_assignment(const char *tok) {
+    if (!tok || !tok[0] || tok[0] == '=') {
+        return false;
+    }
+    return strchr(tok, '=') != NULL;
+}
+
+static const char *shell_env_token_get(char *const *launch_argv, const char *key) {
+    if (!is_shell_host_wrapper(launch_argv) || strcmp(launch_argv[4], "env") != 0) {
+        return NULL;
+    }
+    size_t klen = strlen(key);
+    const char *found = NULL;
+    for (int i = 5; launch_argv[i] && is_env_assignment(launch_argv[i]); i++) {
+        if (strncmp(launch_argv[i], key, klen) == 0 && launch_argv[i][klen] == '=') {
+            found = launch_argv[i] + klen + 1;
+        }
+    }
+    return found;
+}
+
+static void strip_shell_env_token(int argc, char **launch_argv, const char *key) {
+    if (!is_shell_host_wrapper(launch_argv) || strcmp(launch_argv[4], "env") != 0) {
+        return;
+    }
+    size_t klen = strlen(key);
+    int i = 5;
+    while (i < argc && launch_argv[i] && is_env_assignment(launch_argv[i])) {
+        if (strncmp(launch_argv[i], key, klen) == 0 && launch_argv[i][klen] == '=') {
+            free(launch_argv[i]);
+            int j = i;
+            while (j < argc - 1) {
+                launch_argv[j] = launch_argv[j + 1];
+                j++;
+            }
+            launch_argv[argc - 1] = NULL;
+            continue;
+        }
+        i++;
+    }
+}
+
 static const char *resolve_launch_program(char *const *launch_argv) {
     if (!launch_argv || !launch_argv[0]) {
         return NULL;
     }
-    /* Match ONLY the exact immutable shell-host wrapper from LauncherPanel / AgentsPanel. */
-    static const char *const shell_script = "\"$@\"; exec \"${SHELL:-/bin/sh}\" -i";
-    if (strcmp(launch_argv[0], "/bin/sh") == 0 &&
-        launch_argv[1] && strcmp(launch_argv[1], "-c") == 0 &&
-        launch_argv[2] && strcmp(launch_argv[2], shell_script) == 0 &&
-        launch_argv[3] && strcmp(launch_argv[3], "--") == 0 &&
-        launch_argv[4] && launch_argv[4][0]) {
-        return launch_argv[4];
+    if (is_shell_host_wrapper(launch_argv)) {
+        int i = 4;
+        if (strcmp(launch_argv[i], "env") == 0) {
+            i++;
+            while (launch_argv[i] && is_env_assignment(launch_argv[i])) {
+                i++;
+            }
+        }
+        return (launch_argv[i] && launch_argv[i][0]) ? launch_argv[i] : NULL;
     }
     return launch_argv[0];
 }
 
 int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
                                   int secretc, char **secrets, int envc, char *const *env,
-                                  char *const *launch_argv, struct bm_masker **out_masker) {
+                                  int argc, char **launch_argv, struct bm_masker **out_masker) {
     backmux_child_secrets_clear();
     if (out_masker) {
         *out_masker = NULL;
     }
     const char *rid = env_list_get(envc, env, "BACKMUX_REGISTRY_ID");
+    if (!rid || !*rid) {
+        rid = shell_env_token_get(launch_argv, "BACKMUX_REGISTRY_ID");
+    }
     const char *dotenv_path = env_list_get(envc, env, "BACKMUX_DOTENV_PATH");
+    if (!dotenv_path || !*dotenv_path) {
+        dotenv_path = shell_env_token_get(launch_argv, "BACKMUX_DOTENV_PATH");
+    }
+    /* Copy dotenv_path before stripping its token from launch_argv so the child never sees it. */
+    char dotenv_buf[BACKMUX_PATH_MAX] = {0};
+    if (dotenv_path && *dotenv_path) {
+        snprintf(dotenv_buf, sizeof(dotenv_buf), "%s", dotenv_path);
+    }
+    strip_shell_env_token(argc, launch_argv, "BACKMUX_DOTENV_PATH");
     const char *launch_program = resolve_launch_program(launch_argv);
-    bool have_dotenv = rid && *rid && dotenv_path && *dotenv_path && launch_program && *launch_program;
+    bool have_dotenv = rid && *rid && dotenv_buf[0] && launch_program && *launch_program;
     if ((secretc <= 0 || !secrets) && !have_dotenv) {
         return 0;
     }
@@ -251,7 +317,7 @@ int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const st
         g_child_secret_count++;
     }
     if (have_dotenv) {
-        int dfd = open(dotenv_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        int dfd = open(dotenv_buf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         struct stat dst;
         FILE *df = NULL;
         if (dfd >= 0) {

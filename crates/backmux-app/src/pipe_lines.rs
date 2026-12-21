@@ -72,6 +72,19 @@ impl PipeLines {
             }
         }
     }
+
+    pub fn peek(&self, emit: EmitFn, ctx: *mut c_void) {
+        for idx in 0..2 {
+            if !self.bufs[idx].is_empty() {
+                let channel = if self.channels[idx] != 0 {
+                    self.channels[idx]
+                } else {
+                    1 + idx as u32
+                };
+                emit(ctx, channel, self.bufs[idx].as_ptr(), self.bufs[idx].len());
+            }
+        }
+    }
 }
 
 #[no_mangle]
@@ -132,6 +145,19 @@ pub unsafe extern "C" fn bm_pipe_lines_flush_all(
     }
 }
 
+/// # Safety
+/// `pl` and `ctx` are borrowed for this call; emitted slices are borrowed for the callback only.
+#[no_mangle]
+pub unsafe extern "C" fn bm_pipe_lines_peek(
+    pl: *const PipeLines,
+    emit: EmitFn,
+    ctx: *mut c_void,
+) {
+    if let Some(pl) = pl.as_ref() {
+        pl.peek(emit, ctx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +202,23 @@ mod tests {
                 (2, b"\n".to_vec()),
                 (2, b"err-line\n".to_vec()),
             ]
+        );
+    }
+
+    #[test]
+    fn peek_exposes_partial_bytes_without_draining() {
+        let mut pl = PipeLines::default();
+        let mut seen = Vec::<(u32, Vec<u8>)>::new();
+        let mut out = Vec::<(u32, Vec<u8>)>::new();
+        pl.push(1, b"before ", collect, (&mut out as *mut Vec<_>).cast());
+        assert!(out.is_empty());
+        pl.peek(collect, (&mut seen as *mut Vec<_>).cast());
+        assert_eq!(seen, vec![(1, b"before ".to_vec())]);
+        pl.push(2, b"err\n", collect, (&mut out as *mut Vec<_>).cast());
+        pl.push(1, b"after\n", collect, (&mut out as *mut Vec<_>).cast());
+        assert_eq!(
+            out,
+            vec![(2, b"err\n".to_vec()), (1, b"before after\n".to_vec())]
         );
     }
 }

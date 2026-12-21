@@ -1,5 +1,6 @@
 //! Native agent discovery. Legacy ACP broker sessions were removed in BM-61.
 mod harnesses;
+mod peers;
 use super::{native::Runner, Host, Reply};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -17,7 +18,7 @@ impl Runner<'_> {
         if store.as_os_str().is_empty() {
             return Err(failed("No local store."));
         }
-        let peers = super::collaboration::chat_log::linked_peers(store);
+        let peers = peers::collect_peers(store, self);
         let mut data = json!({"brokers": [], "peers": peers});
         if let Some(mask) = self.masker {
             crate::vault::mask::mask_json_value(&mut data, mask);

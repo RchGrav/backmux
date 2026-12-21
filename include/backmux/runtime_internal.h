@@ -303,7 +303,7 @@ void backmux_child_identity_prepare(const char *id, const char *name, bool tty);
 struct bm_masker;
 int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
                                   int secretc, char **secrets, int envc, char *const *env,
-                                  char *const *launch_argv, struct bm_masker **out_masker);
+                                  int argc, char **launch_argv, struct bm_masker **out_masker);
 void backmux_child_secrets_free_masker(struct bm_masker *masker);
 void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);

@@ -254,7 +254,7 @@ mod tests {
         let manifest = builtin_manifest();
         let rid = "backmux-registry://native/claude@latest";
         let pid = std::process::id();
-        let (env, mask) = uncover_for_verified_launch(&parsed, &vault, rid, "/usr/local/bin/claude", pid, pid, &manifest).unwrap();
+        let (env, mask) = uncover_for_verified_launch(&parsed, &vault, rid, "claude", pid, pid, &manifest).unwrap();
         assert_eq!(env, vec![("ANTHROPIC_API_KEY".into(), "sk-ant-secret-xyz99".into())]);
         assert_eq!(mask[0].0, "anthropic-api-key");
 

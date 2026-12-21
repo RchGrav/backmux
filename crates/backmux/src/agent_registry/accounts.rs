@@ -38,10 +38,10 @@ fn local_account_markers(harness_id: &str) -> &'static [&'static str] {
     }
 }
 
-/// Discovers activated local accounts under `home` and matching keys in `vault` (if opened).
-pub fn discover_access(home: &Path, vault: Option<&Vault>) -> Vec<AgentAccess> {
+/// Discovers activated local accounts under `home` and matching keys from
+/// already-authorized Vault `previews` (never opens the Vault directly).
+pub fn discover_access_from_previews(home: &Path, previews: &[(String, String)]) -> Vec<AgentAccess> {
     let mut out = Vec::new();
-    let previews = vault.map(|v| v.previews()).unwrap_or_default();
     for h in all_harnesses() {
         for rel in local_account_markers(h.id) {
             if home.join(rel).is_file() {
@@ -68,6 +68,12 @@ pub fn discover_access(home: &Path, vault: Option<&Vault>) -> Vec<AgentAccess> {
         }
     }
     out
+}
+
+/// Discovers activated local accounts under `home` and matching keys in `vault` (if opened).
+pub fn discover_access(home: &Path, vault: Option<&Vault>) -> Vec<AgentAccess> {
+    let previews = vault.map(|v| v.previews()).unwrap_or_default();
+    discover_access_from_previews(home, &previews)
 }
 
 #[cfg(test)]

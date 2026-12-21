@@ -6,7 +6,7 @@ use crate::settings::{setting_in, settings_path};
 use crate::util::sys::resolve_home_dir;
 use std::fs;
 
-const DEFAULT_AGENT_KEY: &str = "default_agent";
+const DEFAULT_AGENT_KEY: &str = "default-agent";
 
 fn save_setting(key: &str, value: &str) -> Result<(), String> {
     let home = resolve_home_dir()?;

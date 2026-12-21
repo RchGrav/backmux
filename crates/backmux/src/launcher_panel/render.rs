@@ -48,11 +48,11 @@ impl LauncherPanel {
             text: clip_cols(&hdr, cols),
         });
 
-        // Row 1: compact legend / separator.
+        // Row 1: compact legend / separator (fits cleanly inside 68-col window).
         spans.push(LauncherSpan {
             row: 1,
             role: ROLE_DIM,
-            text: clip_cols(" Shell-hosted native CLI + auto-MCP (Enter launch · Tab host · Esc close)", cols),
+            text: clip_cols(" Shell-hosted CLI + auto-MCP (Enter launch · Tab host · Esc close)", cols),
         });
 
         // Reserve bottom row for status/message if present.

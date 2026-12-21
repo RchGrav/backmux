@@ -14,3 +14,4 @@ void bm_pipe_lines_push(struct bm_pipe_lines *pl, unsigned channel, const uint8_
                         size_t len, bm_pipe_emit_fn emit, void *ctx);
 void bm_pipe_lines_flush(struct bm_pipe_lines *pl, unsigned channel, bm_pipe_emit_fn emit, void *ctx);
 void bm_pipe_lines_flush_all(struct bm_pipe_lines *pl, bm_pipe_emit_fn emit, void *ctx);
+void bm_pipe_lines_peek(const struct bm_pipe_lines *pl, bm_pipe_emit_fn emit, void *ctx);

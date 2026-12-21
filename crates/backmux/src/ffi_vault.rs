@@ -386,17 +386,30 @@ pub unsafe extern "C" fn bm_vault_uncover_dotenv_line(
             launcher_pid,
             &manifest,
         ) {
-            Ok((env_pairs, mask_pairs)) => {
-                let (k, v) = &env_pairs[0];
-                let (vn, _) = &mask_pairs[0];
-                match (alloc_cstring(k), alloc_cstring(vn), alloc_cstring(v)) {
+            Ok((mut env_pairs, mut mask_pairs)) => {
+                use zeroize::Zeroize;
+                let kp = alloc_cstring(&env_pairs[0].0);
+                let np = alloc_cstring(&mask_pairs[0].0);
+                let vp = alloc_cstring(&env_pairs[0].1);
+                env_pairs[0].1.zeroize();
+                mask_pairs[0].1.zeroize();
+                match (kp, np, vp) {
                     (Ok(kp), Ok(np), Ok(vp)) => {
                         *out_key = kp;
                         *out_name = np;
                         *out_value = vp;
                         BM_OK
                     }
-                    _ => {
+                    (k_res, n_res, v_res) => {
+                        if let Ok(p) = k_res {
+                            bm_secret_free(p);
+                        }
+                        if let Ok(p) = n_res {
+                            bm_secret_free(p);
+                        }
+                        if let Ok(p) = v_res {
+                            bm_secret_free(p);
+                        }
                         write_error(err, err_cap, "allocation failed");
                         BM_ERR_INVALID_ARG
                     }

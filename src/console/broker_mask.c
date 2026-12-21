@@ -330,3 +330,75 @@ void backmux_broker_pipe_close(struct bm_pipe_lines **pl, struct backmux_recorde
     bm_pipe_lines_free(*pl);
     *pl = NULL;
 }
+
+struct pipe_pending_ctx {
+    struct bm_masker *masker;
+    char *buf;
+    size_t len;
+    size_t cap;
+    bool failed;
+};
+
+static void pipe_pending_cb(void *ctx, unsigned channel, const uint8_t *d, size_t n) {
+    struct pipe_pending_ctx *p = ctx;
+    (void)channel;
+    if (p->failed || n == 0) {
+        return;
+    }
+    const uint8_t *src = d;
+    size_t src_len = n;
+    uint8_t *masked = NULL;
+    size_t masked_len = 0;
+    if (p->masker) {
+        char err[128] = {0};
+        struct bm_mask_stream *s = bm_mask_stream_new(p->masker, err, sizeof(err));
+        if (!s) {
+            p->failed = true;
+            return;
+        }
+        int rc = bm_mask_stream_push(s, d, n, &masked, &masked_len, err, sizeof(err));
+        bm_mask_stream_free(s);
+        if (rc != BM_OK) {
+            bm_bytes_free(masked, masked_len);
+            p->failed = true;
+            return;
+        }
+        src = masked;
+        src_len = masked_len;
+    }
+    if (src_len > 0) {
+        size_t need = p->len + src_len + 2;
+        if (need > p->cap) {
+            size_t next_cap = p->cap ? p->cap * 2 : 256;
+            while (next_cap < need) {
+                next_cap *= 2;
+            }
+            char *next = realloc(p->buf, next_cap);
+            if (!next) {
+                bm_bytes_free(masked, masked_len);
+                p->failed = true;
+                return;
+            }
+            p->buf = next;
+            p->cap = next_cap;
+        }
+        memcpy(p->buf + p->len, src, src_len);
+        p->len += src_len;
+        p->buf[p->len++] = '\n';
+        p->buf[p->len] = '\0';
+    }
+    bm_bytes_free(masked, masked_len);
+}
+
+char *backmux_broker_pipe_pending_text(const struct bm_pipe_lines *pl, struct bm_masker *masker) {
+    if (!pl) {
+        return NULL;
+    }
+    struct pipe_pending_ctx ctx = {.masker = masker, .buf = NULL, .len = 0, .cap = 0, .failed = false};
+    bm_pipe_lines_peek(pl, pipe_pending_cb, &ctx);
+    if (ctx.failed || ctx.len == 0) {
+        free(ctx.buf);
+        return NULL;
+    }
+    return ctx.buf;
+}

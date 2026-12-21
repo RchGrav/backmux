@@ -118,6 +118,8 @@ fn remote_launch_emits_zero_local_paths() {
             registry_id: format!("backmux-registry://native/{id}@latest"),
             display_name: id.into(),
             bin: format!("/Users/local/bin/{id}"),
+            profile_cwd: Some(PathBuf::from("/Users/local/profile-dir")),
+            profile_model: Some("test-model".into()),
             flags: ENTRY_INSTALLED,
         };
         let (payload, _) = panel
@@ -143,6 +145,7 @@ fn remote_launch_emits_zero_local_paths() {
         let env = payload["env"].as_object().unwrap();
         assert!(!env.contains_key("BACKMUX_MCP_CONFIG"), "{id}: {env:?}");
         assert!(!env.contains_key("OPENCODE_CONFIG"), "{id}: {env:?}");
+        assert!(!env.contains_key("BACKMUX_DOTENV_PATH"), "{id}: {env:?}");
         assert_eq!(env["BACKMUX_MCP_BIN"], "backmux");
         assert_eq!(env["BACKMUX_NAME"], id);
         assert!(env["BACKMUX_CONCIERGE_HINT"].as_str().is_some());
@@ -153,4 +156,41 @@ fn remote_launch_emits_zero_local_paths() {
         }
     }
     assert!(!store.join("mcp-launch").exists());
+}
+
+#[test]
+fn profile_preserves_cwd_model_and_auto_dotenv_on_local_launch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("store");
+    let proj = tmp.path().join("proj");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(".env"), "ANTHROPIC_API_KEY=bmv1:anthropic-api-key:...12345\n").unwrap();
+    upsert_profile(
+        &store,
+        AgentProfile {
+            name: "omega".into(),
+            harness: "claude".into(),
+            connection: ConnectionMode::Proxy(crate::bmux::gateway::Route {
+                provider: "openrouter".into(),
+                model: "claude-sonnet-4-6".into(),
+                ..Default::default()
+            }),
+            cwd: Some(proj.display().to_string()),
+            policy: None,
+            keep: false,
+        },
+    )
+    .unwrap();
+    let mut panel = LauncherPanel::new(store, Some(tmp.path().to_path_buf()));
+    panel.show(None);
+    let omega = panel.entries()[0].clone();
+    let (payload, _) = panel.build_launch_payload(&omega, None, "/bin/backmux").unwrap();
+    assert_eq!(payload["cwd"], proj.display().to_string());
+    let argv = payload["argv"].as_array().unwrap();
+    assert!(argv.windows(2).any(|w| w[0] == "--model" && w[1] == "claude-sonnet-4-6"), "{argv:?}");
+    assert_eq!(
+        payload["env"]["BACKMUX_DOTENV_PATH"],
+        proj.join(".env").display().to_string()
+    );
 }

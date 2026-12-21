@@ -215,7 +215,9 @@ impl Host {
         if name == "script.run" && args.get("requests").is_some() && background == Some(true) {
             // Capture the task and terminal execution before acknowledging
             // the script, even when its first call waits on another event.
-            let runner = Runner::new(&self.config, Some(&self.masker));
+            let previews = self.vault_previews();
+            let mut runner = Runner::new(&self.config, Some(&self.masker));
+            runner.vault_previews = previews.as_deref().map(Vec::as_slice);
             let requests = match runner.plan_script(&args) {
                 Ok(plans) => plans,
                 Err(reply) => return Ok(reply),
@@ -251,7 +253,9 @@ impl Host {
             }
         }
         if matches!(name, "agent.list" | "agent.harnesses" | "agent.profiles" | "credentials.list") {
-            let runner = Runner::new(&self.config, Some(&self.masker));
+            let previews = self.vault_previews();
+            let mut runner = Runner::new(&self.config, Some(&self.masker));
+            runner.vault_previews = previews.as_deref().map(Vec::as_slice);
             return Ok(runner.typed(action, &args).unwrap_or_else(|r| r));
         }
         if action["group"] == "agents" || name == "policy.apply" {
@@ -339,12 +343,18 @@ impl Host {
         {
             return self.background(move |job| job.with_task(action, &args, binding));
         }
+        let previews = self.vault_previews();
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         runner.stream_masker = Some(&self.masker);
+        runner.vault_previews = previews.as_deref().map(Vec::as_slice);
         runner.allow_condition_time(&args);
         Ok(runner
             .with_task(action, &args, binding)
             .unwrap_or_else(|r| r))
+    }
+
+    fn vault_previews(&self) -> Option<Arc<Vec<(String, String)>>> {
+        self.vault.as_ref().map(|v| Arc::new(v.previews()))
     }
 
     pub(super) fn background(
@@ -353,11 +363,13 @@ impl Host {
     ) -> Result<Reply, Error> {
         let config = self.config.clone();
         let masker = self.masker.clone();
+        let vault_previews = self.vault_previews();
         let timeout = self.background_timeout.unwrap_or(Duration::from_secs(86400));
         self.start_operation(move |op| {
             let mut job = Runner::new(&config, Some(&masker));
             job.operation = Some(op);
             job.stream_masker = Some(&masker);
+            job.vault_previews = vault_previews.as_deref().map(Vec::as_slice);
             job.timeout = timeout;
             run(&job).unwrap_or_else(|r| r)
         })

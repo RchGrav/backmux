@@ -12,7 +12,7 @@ mod builtins;
 mod icons;
 mod matcher;
 
-pub use accounts::{discover_access, AccessKind, AgentAccess};
+pub use accounts::{discover_access, discover_access_from_previews, AccessKind, AgentAccess};
 
 pub use builtins::BuiltinHarness;
 use builtins::BUILTINS;
@@ -394,12 +394,28 @@ pub fn detect_agent(id: &str) -> Option<DetectedAgent> {
 }
 
 /// Checks whether a candidate executable/command matches a verified registry entry.
+/// When `program` contains `'/'`, requires its canonical path to match the binary
+/// resolved on `PATH` so an arbitrary `/tmp/spoof/<name>` binary cannot uncover Vault keys.
 pub fn verify_registry_command(registry_id: &str, program: &str, manifest: &NativeAgentManifest) -> bool {
     let base = program.rsplit('/').next().unwrap_or(program);
-    manifest
+    let Some(agent) = manifest
         .agents
         .iter()
-        .any(|a| a.registry_id == registry_id && a.bin.eq_ignore_ascii_case(base))
+        .find(|a| a.registry_id == registry_id && a.bin.eq_ignore_ascii_case(base))
+    else {
+        return false;
+    };
+    if program.contains('/') {
+        let path_var = std::env::var("PATH").unwrap_or_default();
+        let Some(on_path) = find_on_path(&path_var, &agent.bin) else {
+            return false;
+        };
+        let (Ok(canon_prog), Ok(canon_path)) = (fs::canonicalize(program), fs::canonicalize(on_path)) else {
+            return false;
+        };
+        return canon_prog == canon_path;
+    }
+    true
 }
 
 pub fn remote_login_script(harness: &str) -> Option<String> {
@@ -442,8 +458,20 @@ mod tests {
         assert_eq!(claude.bin, "claude");
         assert_eq!(claude.registry_id, "backmux-registry://native/claude@0.115.1");
         assert!(claude.argv.is_empty());
-        assert!(verify_registry_command(&claude.registry_id, "/usr/local/bin/claude", &m));
+        assert!(verify_registry_command(&claude.registry_id, "claude", &m));
+        assert!(!verify_registry_command(&claude.registry_id, "/tmp/spoof/claude", &m));
         assert!(!verify_registry_command(&claude.registry_id, "/tmp/evil", &m));
+        let tmp = tempfile::tempdir().unwrap();
+        let spoof_dir = tmp.path().join("spoof");
+        fs::create_dir_all(&spoof_dir).unwrap();
+        let spoof_bin = spoof_dir.join("claude");
+        fs::write(&spoof_bin, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&spoof_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!verify_registry_command(
+            &claude.registry_id,
+            spoof_bin.to_str().unwrap(),
+            &m
+        ));
         let gemini = m.agents.iter().find(|a| a.id == "gemini").unwrap();
         assert_eq!(gemini.argv, vec!["--model", "gemini-2.5-pro"]);
         let rbot = m.agents.iter().find(|a| a.id == "registrybot").unwrap();

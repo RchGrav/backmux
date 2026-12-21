@@ -822,12 +822,19 @@ static char *screen_text(struct broker *b) {
     return text;
 }
 
+static bool text_matches(const char *text, struct wait_request *w) {
+    if (!text) return false;
+    return w->match_regex ? (w->re_ok && regexec(&w->re, text, 0, NULL, 0) == 0) : strstr(text, w->match) != NULL;
+}
+
 static bool screen_matches(struct broker *b, struct wait_request *w) {
     char *text = screen_text(b);
-    bool hit = false;
-    if (text) {
-        hit = w->match_regex ? (w->re_ok && regexec(&w->re, text, 0, NULL, 0) == 0) : strstr(text, w->match) != NULL;
-        free(text);
+    bool hit = text_matches(text, w);
+    free(text);
+    if (!hit && b->pipe_lines) {
+        char *pending = backmux_broker_pipe_pending_text(b->pipe_lines, b->secret_masker);
+        hit = text_matches(pending, w);
+        free(pending);
     }
     return hit;
 }

@@ -220,7 +220,16 @@ impl<'a> Catalog<'a> {
             self.scan_recordings(store);
         }
         if conversations && !only.is_some_and(|id| id.starts_with("terminal:")) {
-            let reg = agent_registry::load_manifest_cached_only(&self.home);
+            let mut reg = agent_registry::load_manifest_cached_only(&self.home);
+            for builtin in agent_registry::builtin_manifest().agents {
+                if !reg
+                    .agents
+                    .iter()
+                    .any(|a| same_harness_or_id(&a.id, &builtin.id))
+                {
+                    reg.agents.push(builtin);
+                }
+            }
             for entry in reg.agents {
                 if self.cancel.is_cancelled() {
                     return;
