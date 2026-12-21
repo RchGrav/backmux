@@ -251,7 +251,86 @@ Between consecutive knots, optimize cubic handle bars `(P_1, P_2)` to minimize c
 
 ---
 
-## 8. `pinotcord` Standalone & Embedded Architecture
+## 8. `PNSTRM01` Bidirectional PTY Wire Protocol & Return Channels
+
+`PNSTRM01` is the single full-duplex binary wire protocol used across **Unix domain sockets**, **raw SSH `stdin`/`stdout`**, and **RFC 6455 WebSocket binary messages**—with zero transcoding and identical semantics whether attached locally or over a WAN.
+
+### 8.1 Handshake & Compact Frame Envelope
+
+1. **Client Handshake (9 bytes):** Literal magic `"PNSTRM01"` (8 B) followed by a `caps: u8` bitmask:
+   - `bit 0` (`ROLE_CONTROL`): Interactive session permitted to send upstream text, key, paste, mouse, resize, focus, and signal packets. Omitted for read-only `ROLE_WATCH` viewers.
+   - `bit 1` (`WANT_MOUSE_OVERLAY`): Subscribe to recorded end-of-beat pointer overlay packets.
+   - `bit 2` (`WANT_SUBBEAT`): Subscribe to live sub-beat (`2^-10 s`) delta updates in addition to beat commits.
+2. **Envelope:** Every subsequent frame in either direction is:
+   ```text
+   tag: u8 | len: varint (LEB128) | payload[len]
+   ```
+   Packets exceeding a negotiated transport bound (default `1 MiB`) are rejected without crashing the holder or wedging other clients.
+
+### 8.2 Downstream Channels (`pinotcord` → Client, `0x01..=0x05`)
+
+| Tag | Name | Payload Layout |
+| --- | --- | --- |
+| `0x01` | `DN_WELCOME` | `rows: u16`, `cols: u16`, `term_modes: u16` (`DECCKM ?1`, `DECKPAM`, `BRACKETED_PASTE ?2004`, `MOUSE_1000/1002/1003`, `MOUSE_SGR_1006`, `FOCUS_1004`, `ALT_SCREEN`, `KITTY_KBD`), `footer_rows: u16`, `scrollback_rows: u32`, `keyframe_epoch: u32` |
+| `0x02` | `DN_FRAME` | Live Beat or Sub-Beat spatial XOR frame (Section 5.2 beat flags/cursor/scroll/extra + Section 4.3 planar forward-jump payload + optional mouse overlay) |
+| `0x03` | `DN_DICT` | Epoch dictionary `[96 .. 96 + count)` or intra-epoch glyph additions `(start_id: u16, utf8_entries)` |
+| `0x04` | `DN_HISTORY` | `PRIMARY_HISTORY` scrollback slice response (`start_row: u32`, `keyframe_epoch: u32`, rows + `wrap_mask`) |
+| `0x05` | `DN_EVENT` | Out-of-grid terminal notifications: `bell`, `title`, `osc52_clipboard`, `child_exit(code: i32)`, `input_backpressure(queued: u16)` |
+
+### 8.3 Upstream Return Text, Key & Paste Channel (Client → `pinotcord` → PTY Master, `0x20..=0x22`)
+
+Requires **`ROLE_CONTROL`**; ignored/rejected for `ROLE_WATCH` clients.
+
+| Tag | Name | Payload & Holder Behavior |
+| --- | --- | --- |
+| `0x20` | `UP_TEXT` | Raw UTF-8 / committed IME text bytes (`1 B tag + 1 B len + UTF-8`; a single ASCII keystroke is **3 bytes** on wire). Written directly to the non-blocking PTY master input ring. |
+| `0x21` | `UP_KEY` | Structured logical key `(key_code: u16 LE, mods: u8 [Shift\|Alt\|Ctrl\|Super], kind: u8 [Press\|Repeat\|Release])` (**4 B** payload). `pinotcord` encodes against the child PTY's **live** `DECCKM`, `DECKPAM`, `modifyOtherKeys`, or Kitty keyboard flags at write time, eliminating client/child mode-desync races. |
+| `0x22` | `UP_PASTE` | Framed paste payload. `pinotcord` wraps bytes in `\x1b[200~ ... \x1b[201~` iff the child currently has `?2004h` active (stripping embedded `\x1b[201~` escape breaks while bracketed) and streams through the PTY master input ring. |
+
+### 8.4 Upstream Return Mouse Channel (Client → `pinotcord`, `0x30`)
+
+Requires **`ROLE_CONTROL`**. Fixed **8-byte** packed payload:
+
+```text
+kind: u8 | button: u8 | mods: u8 | subcell_q4: u8 | col: u16 LE | row: u16 LE
+```
+
+- `kind`: `Move=0, Press=1, Release=2, WheelUp=3, WheelDown=4, WheelLeft=5, WheelRight=6`
+- `button`: `Left=0, Middle=1, Right=2, None=3`
+- `mods`: `Shift=1, Alt=2, Ctrl=4, BypassLocalScroll=8`
+- `subcell_q4`: sub-cell position (`x`: high nibble `0..15`, `y`: low nibble `0..15`) — zero extra wire bytes for smooth pointer recording
+- `col`, `row`: 0-based cell coordinates (`u16 LE`)
+
+**Three-Way Holder Routing:**
+1. **Recording Capture:** Always anchors into Beat `T`'s pointer coalescer so Section 6 Corridor-Bézier paths and clicks record faithfully even when the child shell has mouse reporting disabled.
+2. **Hybrid-Composer Wheel Gate (Section 4.2):** When `footer_rows = N >= 1` on primary screen, wheel events over `row < H` (unless `BypassLocalScroll` is set or alt-screen is active) scroll local `PRIMARY_HISTORY` rather than leaking wheel escapes into the PTY; wheel over `row >= H` at `scroll_up == 0` routes to the child app.
+3. **Mode-Accurate PTY Encoding:** Checks the child's live `?1000` / `?1002` / `?1003` reporting filter and formats 1-based `(col + 1, row + 1)` in the child's active encoding (`?1006` SGR `CSI < Cb ; Cx ; Cy M/m`, or classic/UTF-8 fallback) directly into the PTY master input ring.
+
+### 8.5 Out-of-Band PTY & TiVo Control Channel (`0x40..=0x46`)
+
+- **`ROLE_CONTROL` only:**
+  - `0x40 CTRL_RESIZE`: `(rows: u16, cols: u16, xpx: u16, ypx: u16)` — executes `ioctl(TIOCSWINSZ)`, delivers `SIGWINCH`, and forces an immediate Full Keyframe `K`.
+  - `0x41 CTRL_FOCUS`: `(focused: u8)` — emits `\x1b[I` / `\x1b[O` to the PTY iff `?1004h` is active.
+  - `0x42 CTRL_SIGNAL`: `(sig: u8)` — delivers `killpg` / `EOF` out-of-band even when child `stdin` is completely wedged.
+- **`ROLE_CONTROL` & `ROLE_WATCH`:**
+  - `0x43 CTRL_SEEK`: `(tick: u64)` — jumps the viewer camera to any fixed-point tick without disturbing live PTY recording.
+  - `0x44 CTRL_HISTORY`: `(before_row: u32, count: u16)` — requests a `DN_HISTORY` slice from `PRIMARY_HISTORY`.
+  - `0x45 CTRL_LIVE`: snaps the viewer camera back to the live cursor.
+  - `0x46 CTRL_EXPORT`: triggers an on-demand export (`html` / `raw` / `log`) of the held recording.
+
+### 8.6 Non-Blocking `64 KiB` PTY Master `POLLOUT` Ring & Zero-RTT Local VT Query Responder
+
+- **Bounded `64 KiB` PTY Master Input Ring:** Return channels (`UP_TEXT`, `UP_KEY`, `UP_PASTE`, `UP_MOUSE`, `CTRL_FOCUS`) never block on `write(pty_master)`. Any bytes not accepted immediately queue in a bounded `64 KiB` ring buffer, arm `POLLOUT` / `EVFILT_WRITE` on the PTY master fd, and emit `DN_EVENT(input_backpressure(queued: u16))` if nearing capacity—guaranteeing `CTRL_SIGNAL`, `CTRL_SEEK`, and downstream recording stay live even if the child stops reading `stdin`.
+- **Zero-RTT Local VT Query Responder:** `pinotcord` answers terminal capability/state queries locally from `B_curr` directly into the PTY master input ring:
+  - `DSR` (`CSI 5 n` status OK, `CSI 6 n` CPR cursor row/col)
+  - `DA1` / `DA2` (device attributes)
+  - `DECRQM` (current DEC private mode status)
+  - `OSC 10` / `OSC 11` (configured foreground/background color)
+  This gives **`0 ms` RTT** even when headless/detached and prevents `N` attached viewers from injecting `N` duplicate `CPR` replies into the child's `stdin`.
+
+---
+
+## 9. `pinotcord` Standalone & Embedded Architecture
 
 **`pinotcord`** is a single compact, pure-Rust PTY holder, recorder, and browser-terminal cord (target **~1 MB** standalone binary):
 
