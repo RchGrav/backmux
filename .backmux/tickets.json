@@ -783,6 +783,14 @@
       "resolved": false,
       "updated_ms": 1797875722481,
       "workpad": false
+    },
+    {
+      "body": "Wave 7A (BM-63 Phase 1) ready for peer review on origin/feature/wave7a-pinotcord (crates/libth origin/feature/pinotcord @ dabcfe6):\n- Implemented docs/pinotcord-spec.md Sections 1-9 inside crates/libth/src/pinot/ (22 modules, all <= 469L) + standalone src/bin/pinotcord.rs (zero new crates; kept existing Format 6 th_rec_* C ABI unchanged).\n- Core: 16 Hz fixed-point clock ((beat<<6)|sub, 1/128x..1024x), 6 lazy byte-plane layers, <= 255 palette (xterm 255->254 + exact RGB fold) + lazy 24-bit TrueColor, aged-frequency seniority glyph table (< 128 compaction + Plane 1 reclamation + epoch snapshots), drain-before-diff 100%-dense 8-bit forward-jump/lit/rep bytecode (200 fake damages = exact [0x7F, 0x48] 2B; 1 ASCII char = 4B), Hybrid-Composer (DECSTBM + ED0/LF + 64-bit row-hash CUP shift + OSC hint) & reversible Unshift, 2-tier radix-16 seek (1 K + 1 A + <= 8 beat XORs, 90% promotion, optional HAS_ANCHOR_PREV delta for backward seek from A_next), corridor-Bezier mouse (zero knots on staircase, V-corner on click).\n- Wire/PTY (Sec 8): 9B PNSTRM01 handshake, 0x01..=0x05 / 0x20..=0x22 / fixed 8B 0x30 / 0x40..=0x46, live DECCKM/DECKPAM/modifyOtherKeys/Kitty translation, ?2004h paste sanitization, 3-way UP_MOUSE routing (capture + wheel gate + SGR), 64 KiB non-blocking POLLOUT input ring + backpressure, zero-RTT local DSR/CPR/DA/DECRQM/OSC 10/11 responder (zero duplicate CPRs).\n- Standalone/Web (Sec 9): HolderHooks trait (() standalone), Unix forkpty event-driven poll loop (timeout=-1 idle), pure-std HTTP/1.1 + RFC 6455 WS helpers (SHA-1 + control_key/watch_key), .html/.mp4/PINBIN01 exports, web/live.js hidden <textarea> IME + LIVE playhead split.\n- Standalone release pinotcord binary: 669,872 B (654.2 KiB, target ~1 MB).\n- pinot_bench (40x120): idle_blink_64beats 385->197 stored/148 zstd (2.60x); scroll_200_lines 6,890->22,839/3,515 (1.96x); fake_damage_100beats 11,495->1,104/411 (27.97x); hybrid_composer_60b 3,345->5,166/858 (3.90x).\n- Verified: every .rs/.h in libth <= 500L, pinot_core 9/9, pinot_wire_pty 7/7, libth build_matrix.sh --variant all (full+slim tests, clippy -D warnings, wasm32, staticlib), node web/check_{live,lens,mouse,jog,stream}.js, pinotcord CLI smoke test, Backmux make backmux/backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 63/63.",
+      "id": 422,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797876670463,
+      "workpad": false
     }
   ],
   "events": [
@@ -5416,6 +5424,17 @@
       "seq": 421,
       "state": "In Progress",
       "time_ms": 1797875722494
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 63,
+      "note": "Wave 7A (BM-63 Phase 1) ready for peer review on origin/feature/wave7a-pinotcord (crates/libth origin/feature/pinotcord @ dabcfe6):\n- Implemented docs/pinotcord-spec.md Sections 1-9 inside crates/libth/src/pinot/ (22 modules, all <= 469L) + standalone src/bin/pinotcord.rs (zero new crates; kept existing Format 6 th_rec_* C ABI unchanged).\n- Core: 16 Hz fixed-point clock ((beat<<6)|sub, 1/128x..1024x), 6 lazy byte-plane layers, <= 255 palette (xterm 255->254 + exact RGB fold) + lazy 24-bit TrueColor, aged-frequency seniority glyph table (< 128 compaction + Plane 1 reclamation + epoch snapshots), drain-before-diff 100%-dense 8-bit forward-jump/lit/rep bytecode (200 fake damages = exact [0x7F, 0x48] 2B; 1 ASCII char = 4B), Hybrid-Composer (DECSTBM + ED0/LF + 64-bit row-hash CUP shift + OSC hint) & reversible Unshift, 2-tier radix-16 seek (1 K + 1 A + <= 8 beat XORs, 90% promotion, optional HAS_ANCHOR_PREV delta for backward seek from A_next), corridor-Bezier mouse (zero knots on staircase, V-corner on click).\n- Wire/PTY (Sec 8): 9B PNSTRM01 handshake, 0x01..=0x05 / 0x20..=0x22 / fixed 8B 0x30 / 0x40..=0x46, live DECCKM/DECKPAM/modifyOtherKeys/Kitty translation, ?2004h paste sanitization, 3-way UP_MOUSE routing (capture + wheel gate + SGR), 64 KiB non-blocking POLLOUT input ring + backpressure, zero-RTT local DSR/CPR/DA/DECRQM/OSC 10/11 responder (zero duplicate CPRs).\n- Standalone/Web (Sec 9): HolderHooks trait (() standalone), Unix forkpty event-driven poll loop (timeout=-1 idle), pure-std HTTP/1.1 + RFC 6455 WS helpers (SHA-1 + control_key/watch_key), .html/.mp4/PINBIN01 exports, web/live.js hidden <textarea> IME + LIVE playhead split.\n- Standalone release pinotcord binary: 669,872 B (654.2 KiB, target ~1 MB).\n- pinot_bench (40x120): idle_blink_64beats 385->197 stored/148 zstd (2.60x); scroll_200_lines 6,890->22,839/3,515 (1.96x); fake_damage_100beats 11,495->1,104/411 (27.97x); hybrid_composer_60b 3,345->5,166/858 (3.90x).\n- Verified: every .rs/.h in libth <= 500L, pinot_core 9/9, pinot_wire_pty 7/7, libth build_matrix.sh --variant all (full+slim tests, clippy -D warnings, wasm32, staticlib), node web/check_{live,lens,mouse,jog,stream}.js, pinotcord CLI smoke test, Backmux make backmux/backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 63/63.",
+      "related": null,
+      "revision": 0,
+      "seq": 422,
+      "state": "In Progress",
+      "time_ms": 1797876670463
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6526,7 +6545,7 @@
       "state": "In Progress",
       "ticket": true,
       "title": "Build pinotcord (16fps planar-XOR 2-tier radix-16 infinite-seek recorder, corridor-Bezier mouse, Unix socket & zero-Tokio WebGL cord) per docs/pinotcord-spec.md",
-      "updated_ms": 1797875722494
+      "updated_ms": 1797876670463
     },
     {
       "assignee": null,
