@@ -207,3 +207,52 @@ fn build_fts5_query_rejects_empty() {
         "\"foo\" AND \"bar baz\""
     );
 }
+
+#[test]
+fn fts5_indexes_pinot_v3_spatial_rotate_inline_frames() {
+    use th::pinot::archive::PinotArchive;
+    use th::pinot::block::BeatOp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let store = dir.path().join("store");
+    fs::create_dir_all(repo.join(".backmux/recordings")).unwrap();
+    fs::create_dir_all(&store).unwrap();
+    fs::write(repo.join(".backmux/project.toml"), "id = \"proj-bm31-v3\"\n").unwrap();
+
+    let mut rec = PinotRecorder::new(14, 60, Codec::Zstd);
+    let mut vt = PinotVt::new(14, 60);
+    vt.feed(&mut rec, b"\r\x1b[Jalpha-hdr row-00\r\nrow-01 beta-hdr");
+    vt.release_clear_hold(&mut rec);
+    rec.commit_beat(0);
+    let mut saw_rotate = false;
+    for i in 2..20u64 {
+        let filler: String = (0..40)
+            .map(|c| (b'a' + (((i as usize) * 5 + c * 3) % 26) as u8) as char)
+            .collect();
+        vt.feed(&mut rec, format!("\r\nrotate-needle-{i:02} {filler}").as_bytes());
+        if let Some(r) = rec.commit_beat(i) {
+            if r.ops.iter().any(|o| matches!(o, BeatOp::SpatialRotate { .. })) {
+                saw_rotate = true;
+            }
+        }
+    }
+    assert!(saw_rotate, "fixture must exercise PINOT002 v3 SpatialRotate (0x15)");
+    let bytes = rec.finish().encode().unwrap();
+    assert_eq!(PinotArchive::decode(&bytes).unwrap().version, 3);
+    fs::write(repo.join(".backmux/recordings/rotated.pinot"), bytes).unwrap();
+
+    let project = Project::resolve(&repo).unwrap();
+    let sources = discover_sources(&project, &store);
+    let mut idx = ConsoleSearchStore::open_for_project(&project).unwrap();
+    idx.sync(&sources, &SecretMasker::default(), false).unwrap();
+
+    let hits = idx
+        .search(&SearchQuery {
+            query: "rotate-needle-19".into(),
+            limit: 5,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(hits.total_hits >= 1, "expected FTS5 hit across SpatialRotate (0x15)");
+}

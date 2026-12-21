@@ -138,8 +138,8 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                                 break;
                             }
                             if let Some(tick) = res.seek {
-                                detached = true;
                                 if let Ok(sf) = seek_recorder_tick(&core.rec, Tick(tick)) {
+                                    detached = true;
                                     let _ = send_wire(conn, &WireFrame::Dict(sf.dict_bytes), &mut next_frag_id);
                                     let _ = send_wire(conn, &WireFrame::Frame(sf.frame_bytes), &mut next_frag_id);
                                 }
@@ -260,13 +260,17 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
             };
             let frames = spool_sync(&core, &mut spool, &mut sync_st, ws.is_none());
             flush_spool_ws(&mut ws, frames, &mut next_frag_id);
-            beat_deadline = None;
+            beat_deadline = if core.beat_dirty {
+                beat_deadline.map(|dl| dl + Duration::from_nanos(BEAT_NS))
+            } else {
+                None
+            };
         }
     }
 
     // Drain any final child PTY bytes before committing & spooling the last beat.
     drain_pty_final(&child, &mut core);
-    core.vt.release_clear_hold(&mut core.rec);
+    core.vt.finish(&mut core.rec);
     if let Some(rec) = core.try_commit_beat() {
         let mut enc = Vec::new();
         rec.encode(&mut enc);
