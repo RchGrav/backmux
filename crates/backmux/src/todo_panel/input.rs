@@ -213,10 +213,20 @@ impl TodoPanel {
                 TodoAction::Redraw
             }
             b"a" => self.approve_current_shortcut(),
+            b"h" => {
+                if self
+                    .selected_id
+                    .is_some_and(|id| self.selected_state(id) == "Agent Review")
+                {
+                    self.trigger_action("human_review")
+                } else {
+                    TodoAction::None
+                }
+            }
             b"c" => {
                 if let Some(id) = self.selected_id {
                     let state = self.selected_state(id);
-                    if state == "Human Review" {
+                    if matches!(state.as_str(), "Human Review" | "Agent Review") {
                         self.open_feedback(id, "rework", 0, true);
                     } else if state == "proposed" {
                         let rev = self
@@ -262,7 +272,7 @@ impl TodoPanel {
         };
         match self.selected_state(id).as_str() {
             "proposed" => self.approve_selected_proposal(),
-            "Human Review" => self.approve_selected_merge(),
+            "Human Review" | "Agent Review" => self.approve_selected_merge(),
             _ => TodoAction::None,
         }
     }

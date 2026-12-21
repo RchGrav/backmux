@@ -129,6 +129,24 @@ fn is_exhausted(q: Option<&QuotaRow>, now_ms: i64) -> bool {
     q.exhausted || q.remaining == Some(0)
 }
 
+/// Return true when `pool` defines at least one reviewer-capable entry allowed
+/// to review work implemented by `exclude` (ignoring temporary quota/concurrency).
+/// An empty pool (single-harness mode) only allows review when `!require_distinct`.
+pub(super) fn has_configured_reviewer(
+    pool: &[PoolEntry],
+    exclude: Option<&str>,
+    require_distinct: bool,
+) -> bool {
+    if pool.is_empty() {
+        return !require_distinct;
+    }
+    pool.iter().any(|entry| {
+        entry.accepts_role(HarnessRole::Reviewer)
+            && !(require_distinct
+                && exclude.is_some_and(|ex| !ex.is_empty() && entry.name == ex))
+    })
+}
+
 /// Select the best available harness from `pool` for `role`, avoiding exhausted
 /// harnesses, respecting per-harness concurrency caps, and enforcing distinct
 /// reviewer selection when `require_distinct` is true.
@@ -313,5 +331,32 @@ mod tests {
             .name,
             "worker-b"
         );
+    }
+
+    #[test]
+    fn checks_configured_reviewer_availability() {
+        // Empty pool (single-harness mode) cannot satisfy distinct review.
+        assert!(!has_configured_reviewer(&[], None, true));
+        assert!(!has_configured_reviewer(&[], Some("codex"), true));
+        assert!(has_configured_reviewer(&[], Some("codex"), false));
+
+        // Single worker-only pool has no reviewer regardless of require_distinct.
+        let worker_only = vec![PoolEntry {
+            name: "worker-a".into(),
+            roles: vec![HarnessRole::Worker],
+            ..Default::default()
+        }];
+        assert!(!has_configured_reviewer(&worker_only, Some("worker-a"), true));
+        assert!(!has_configured_reviewer(&worker_only, Some("worker-a"), false));
+
+        // Single worker+reviewer pool rejects self-review when distinct is required.
+        let combo = vec![PoolEntry {
+            name: "solo".into(),
+            roles: vec![HarnessRole::Worker, HarnessRole::Reviewer],
+            ..Default::default()
+        }];
+        assert!(!has_configured_reviewer(&combo, Some("solo"), true));
+        assert!(has_configured_reviewer(&combo, Some("solo"), false));
+        assert!(has_configured_reviewer(&combo, Some("other"), true));
     }
 }

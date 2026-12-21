@@ -335,7 +335,9 @@ impl TodoPanel {
                     out.push(("[R] Reject".into(), ROLE_REMOVED, Some(HitTarget::Action("reject"))));
                 } else if state == "Agent Review" {
                     out.push(("Awaiting autonomous peer review by a distinct reviewer harness.".into(), ROLE_ACCENT, None));
-                    out.push(("[a] Override -> Human Review".into(), ROLE_KEY, Some(HitTarget::Action("approve_merge"))));
+                    out.push(("[a] Approve merge (Merging)".into(), ROLE_ADDED, Some(HitTarget::Action("approve_merge"))));
+                    out.push(("[h] Escalate -> Human Review".into(), ROLE_KEY, Some(HitTarget::Action("human_review"))));
+                    out.push(("[c] Request rework".into(), ROLE_REMOVED, Some(HitTarget::Action("rework"))));
                 } else if state == "Human Review" {
                     out.push(("[a] Approve merge (Merging)".into(), ROLE_ADDED, Some(HitTarget::Action("approve_merge"))));
                     out.push(("[c] Request rework".into(), ROLE_REMOVED, Some(HitTarget::Action("rework"))));

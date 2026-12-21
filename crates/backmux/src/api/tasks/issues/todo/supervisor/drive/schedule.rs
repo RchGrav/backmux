@@ -211,6 +211,18 @@ impl Schedule {
             return Ok(None);
         }
         let is_review = state == "agent review";
+        let exclude = if is_review {
+            let rev = j.summary(id)?["revision"].as_i64().unwrap_or(0);
+            review_lane::last_implementer(&j, id, rev)?
+        } else {
+            None
+        };
+        if is_review
+            && escalate_if_no_reviewer(&j, id, flow, exclude.as_deref(), c.actor)?
+        {
+            self.waiting.remove(&id);
+            return Ok(None);
+        }
         let mut args = if !flow.pool.is_empty() {
             let mut active_counts: BTreeMap<String, usize> = BTreeMap::new();
             for w in active {
@@ -218,12 +230,6 @@ impl Schedule {
                     *active_counts.entry(w.agent.clone()).or_default() += 1;
                 }
             }
-            let rev = j.summary(id)?["revision"].as_i64().unwrap_or(0);
-            let exclude = if is_review {
-                review_lane::last_implementer(&j, id, rev)?
-            } else {
-                None
-            };
             let remaining_subtasks: i64 = j
                 .db
                 .query_row(
@@ -309,6 +315,25 @@ impl Schedule {
     }
 }
 
+fn escalate_if_no_reviewer(
+    j: &Journal,
+    id: i64,
+    flow: &workflow::Flow,
+    exclude: Option<&str>,
+    actor: &Value,
+) -> Result<bool> {
+    if pool::has_configured_reviewer(&flow.pool, exclude, flow.review.require_distinct_reviewer) {
+        return Ok(false);
+    }
+    review_lane::escalate_to_human(
+        j,
+        id,
+        "Escalated to Human Review (no distinct reviewer harness configured).",
+        actor,
+    )?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,5 +390,52 @@ mod tests {
         j.db.execute("UPDATE todo_runs SET due_ms=1", []).unwrap();
         assert_eq!(schedule.ready(instant), vec![3]);
         assert_eq!(schedule.next(), Some(instant));
+    }
+
+    #[test]
+    fn escalates_when_no_distinct_reviewer_is_configured() {
+        let root = Path::new("/missing-backmux-test");
+        let j = open(&root.join("no-reviewer"), false).unwrap();
+        let actor = json!({"id": "tester"});
+        let flow = workflow::load(root, root, &json!({"workflow": "builtin"})).unwrap();
+        // Default single-harness flow has an empty pool and require_distinct_reviewer = true.
+        assert!(flow.pool.is_empty());
+        assert!(flow.review.require_distinct_reviewer);
+
+        let solo_id = j
+            .write_ticket(
+                true,
+                &json!({"title": "Fix parse bug", "labels": ["bug"], "state": "Agent Review"}),
+                &actor,
+                true,
+            )
+            .unwrap()["issue"]["id"]
+            .as_i64()
+            .unwrap();
+        assert!(escalate_if_no_reviewer(&j, solo_id, &flow, Some("codex"), &actor).unwrap());
+        assert_eq!(j.summary(solo_id).unwrap()["state"], "Human Review");
+
+        // Single worker-only pool also escalates instead of stalling in Agent Review.
+        let mut worker_pool_flow = flow;
+        worker_pool_flow.pool = vec![pool::PoolEntry {
+            name: "worker-only".into(),
+            roles: vec![pool::HarnessRole::Worker],
+            ..Default::default()
+        }];
+        let worker_id = j
+            .write_ticket(
+                true,
+                &json!({"title": "Fix clamp bug", "labels": ["bug"], "state": "Agent Review"}),
+                &actor,
+                true,
+            )
+            .unwrap()["issue"]["id"]
+            .as_i64()
+            .unwrap();
+        assert!(
+            escalate_if_no_reviewer(&j, worker_id, &worker_pool_flow, Some("worker-only"), &actor)
+                .unwrap()
+        );
+        assert_eq!(j.summary(worker_id).unwrap()["state"], "Human Review");
     }
 }

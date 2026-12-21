@@ -166,13 +166,15 @@ function renderDetailOverview(show, runs) {
         <button type="button" class="btn btn-ghost" id="btn-skip-review">Skip</button>
       </div>
     </div>`;
-  } else if (iss.state === "Human Review") {
+  } else if (iss.state === "Human Review" || iss.state === "Agent Review") {
+    const isAgentReview = iss.state === "Agent Review";
     html += `<div class="action-bar">
-      <div class="muted" style="font-size:12.5px">Approving merge sets state to <b>Merging</b> so a worker handles landing. The state alone does not establish a merged PR.</div>
+      ${isAgentReview ? `<div class="inline-warn">Autonomous Agent Review active. Override below to approve merge, escalate to Human Review, or request rework.</div>` : `<div class="muted" style="font-size:12.5px">Approving merge sets state to <b>Merging</b> so a worker handles landing. The state alone does not establish a merged PR.</div>`}
       ${partial ? `<div class="inline-warn">Feedback was already recorded. Complete the state change to Rework below.</div>` : ""}
       <textarea id="decision-note" rows="3" placeholder="Feedback when requesting rework (preserved if the state change fails)">${esc(draft)}</textarea>
       <div class="row-actions">
         <button type="button" class="btn btn-approve" id="btn-approve-merge" ${!canWrite() ? "disabled" : ""}>✓ Approve merge</button>
+        ${isAgentReview ? `<button type="button" class="btn" id="btn-escalate-human" ${!canWrite() ? "disabled" : ""}>Escalate to Human Review</button>` : ""}
         <button type="button" class="btn btn-danger" id="btn-request-rework" ${!canWrite() ? "disabled" : ""}>${partial ? "Retry move to Rework" : "Request changes (Rework)"}</button>
         <button type="button" class="btn btn-ghost" id="btn-skip-review">Skip</button>
       </div>
@@ -235,6 +237,23 @@ function bindDecisionHandlers(show) {
         await apiAction("todo.update", { id: iss.id, action: "state", state: "Merging" });
         state.lastDecisionId = iss.id;
         toast(`Moved BM-${iss.id} to Merging.`);
+        advanceAfterDecision(iss.id);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        state.busy = false;
+      }
+    };
+  }
+  const escalateHuman = document.getElementById("btn-escalate-human");
+  if (escalateHuman) {
+    escalateHuman.onclick = async () => {
+      if (state.busy) return;
+      state.busy = true;
+      try {
+        await apiAction("todo.update", { id: iss.id, action: "state", state: "Human Review" });
+        state.lastDecisionId = iss.id;
+        toast(`Moved BM-${iss.id} to Human Review.`);
         advanceAfterDecision(iss.id);
       } catch (err) {
         toast(err.message, true);

@@ -71,6 +71,24 @@ pub(super) fn last_implementer(j: &Journal, id: i64, rev: i64) -> Result<Option<
     .map_err(failure)
 }
 
+/// Transition a ticket in `Agent Review` to `Human Review` with an audit note.
+pub(super) fn escalate_to_human(j: &Journal, id: i64, note: &str, actor: &Value) -> Result<()> {
+    j.transaction(|| {
+        j.write_ticket(
+            false,
+            &json!({
+                "id": id,
+                "action": "state",
+                "state": "Human Review",
+                "note": note,
+            }),
+            actor,
+            false,
+        )
+    })?;
+    Ok(())
+}
+
 /// If a ticket in `Agent Review` requires human sign-off, escalate it to `Human Review`
 /// and return `true` so the scheduler pauses without dispatching an autonomous reviewer.
 pub(super) fn escalate_if_flagged(
@@ -82,19 +100,12 @@ pub(super) fn escalate_if_flagged(
     if !requires_human_review(j, id, cfg)? {
         return Ok(false);
     }
-    j.transaction(|| {
-        j.write_ticket(
-            false,
-            &json!({
-                "id": id,
-                "action": "state",
-                "state": "Human Review",
-                "note": "Escalated to Human Review (flagged architectural/epic ticket)."
-            }),
-            actor,
-            false,
-        )
-    })?;
+    escalate_to_human(
+        j,
+        id,
+        "Escalated to Human Review (flagged architectural/epic ticket).",
+        actor,
+    )?;
     Ok(true)
 }
 

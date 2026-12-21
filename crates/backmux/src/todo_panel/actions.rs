@@ -176,6 +176,24 @@ impl TodoPanel {
         TodoAction::Redraw
     }
 
+    pub(super) fn escalate_selected_human_review(&mut self) -> TodoAction {
+        let Some(id) = self.selected_id else {
+            return TodoAction::None;
+        };
+        match self.call_api(
+            "todo.update",
+            json!({ "id": id, "action": "state", "state": "Human Review" }),
+            false,
+        ) {
+            Ok(_) => {
+                self.message = Some((format!("Moved BM-{id} to Human Review."), false));
+                self.refresh();
+            }
+            Err(e) => self.message = Some((e, true)),
+        }
+        TodoAction::Redraw
+    }
+
     pub(super) fn submit_new_issue(&mut self) -> TodoAction {
         let title = self.new_title.trim().to_string();
         if title.is_empty() {
@@ -339,6 +357,7 @@ impl TodoPanel {
             "compact" => TodoAction::Geom(super::TodoGeomOp::CompactToggle),
             "approve" => self.approve_selected_proposal(),
             "approve_merge" => self.approve_selected_merge(),
+            "human_review" => self.escalate_selected_human_review(),
             "rework" => {
                 if let Some(id) = self.selected_id {
                     self.open_feedback(id, "rework", 0, true);
