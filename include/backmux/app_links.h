@@ -7,7 +7,7 @@
 
 /* Readable 256-color foreground index for a remote machine color slot (0..7).
  * Falls back to blue (75) for out-of-range values. */
-int bm_link_color_fg(int color);
+uint8_t bm_link_color_fg(uint8_t color);
 
 /* Opaque cursor/deduplication state for linked-machine chat history. */
 struct bm_chat_history;

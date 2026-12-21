@@ -317,14 +317,20 @@ static void chat_mouse(struct chat *c, int b, int x, int y, bool release) {
             c->uy = c->y;
             c->uw = c->w;
             c->uh = c->h;
-            if (c->float_mgr) bm_float_set_user_rect(c->float_mgr, BM_FLOAT_CHAT, c->ux, c->uy, c->uw, c->uh, CHAT_MIN_W, CHAT_MIN_H);
+            if (c->float_mgr) {
+                bm_float_set_user_rect(c->float_mgr, BM_FLOAT_CHAT, (int16_t)c->ux, (int16_t)c->uy,
+                                       (uint16_t)c->uw, (uint16_t)c->uh, CHAT_MIN_W, CHAT_MIN_H);
+            }
             c->dirty = true;
         } else if (ev == BACKMUX_MOUSE_RELEASE) {
             if (c->grab == GRAB_CLOSE && on_close(c, row, col)) {
-                if (c->float_mgr) bm_float_close(c->float_mgr, BM_FLOAT_CHAT);
+                if (c->float_mgr) {
+                    bm_float_close(c->float_mgr, BM_FLOAT_CHAT);
+                }
                 chat_hide(c);
             } else if (c->grab == GRAB_SHELVE && on_shelve(c, row, col) && c->float_mgr) {
-                bm_float_open(c->float_mgr, BM_FLOAT_CHAT, c->ux, c->uy, c->uw, c->uh, CHAT_MIN_W, CHAT_MIN_H);
+                bm_float_open(c->float_mgr, BM_FLOAT_CHAT, (int16_t)c->ux, (int16_t)c->uy,
+                              (uint16_t)c->uw, (uint16_t)c->uh, CHAT_MIN_W, CHAT_MIN_H);
                 bm_float_shelve(c->float_mgr, BM_FLOAT_CHAT);
                 chat_set_focus(c, false);
                 c->dirty = true;

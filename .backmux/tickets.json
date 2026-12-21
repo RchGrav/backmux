@@ -615,6 +615,38 @@
       "resolved": false,
       "updated_ms": 1797829306186,
       "workpad": false
+    },
+    {
+      "body": "--text Approved ~1 MB Hybrid Font Architecture (Rich, 2026-12-21):\nTotal ~985 KB (~1.0 MB) vs 2.89 MB raw font_data.h (~1.9 MB saved directly; ~2.3 MB net incl. ~400 KB dropped resvg rustybuzz/fontdb text shaper) — ZERO visual or coverage loss:\n\n1. O(1) 6-range + 1-bit width bitmap + uint16_t 64-glyph popcount index (~9.7 KB), replacing 495 KB of 32-bit font_cp/font_off arrays.\n2. Zstd-packed GNU Unifont .hex (61,821 glyphs, ~680 KB) + Noto Emoji 32x32 4bpp (1,073 emoji, ~170 KB), unpacked via libth's existing Zstd decoder.\n3. Zstd-packed OFL Vector Monospace .ttf subset (~110 KB: Latin/Greek/Cyrillic/math/symbols) + ~15 KB zero-dependency Rust glyf scanline rasterizer ported from scripts/gen_font.py, also served by backmux web / libth canvas player for cross-OS metric consistency.\n4. Dispatch rule:\n   - scale == 1 (8x16 default): procedural box/arc/block/Braille + pixel-snapped Unifont .hex + Noto Emoji 4bpp (maximum 1px stem contrast for AI vision models).\n   - scale >= 2 (16x32+) & Web/libth canvas: procedural geometry + smooth anti-aliased Vector Monospace .ttf outlines, falling back seamlessly to Noto Emoji 32x32 4bpp and Unifont .hex on Emoji/CJK so zero missing-glyph boxes ever appear even in fontless containers.",
+      "id": 368,
+      "issue": 58,
+      "resolved": false,
+      "updated_ms": 1797830186653,
+      "workpad": false
+    },
+    {
+      "body": "Wave 5-CI fixes implemented on feature/wave5-ci-frugality (a7a35b1e, bc69d93a):\n1. src/console/broker.c:151 braced/split to clear GCC -Werror=misleading-indentation.\n2. src/cli/help/overview.txt condensed 3 blank lines so FIND HELP stays on Page 1 inside a 120x28 pane (keeping stop/kill/delete and help commands).\n3. src/console/mux_layout.c mux_focus_in_view() calls bm_zoom_follow(m->zoom_peek, base[c]->id) when zoomed before mux_relayout(m) so Ctrl-Space 2 keeps zoom active.\n4. Added active_float (BM_FLOAT_NONE = 0xFF) to float_mgr.rs, float_shelf.rs, app_float.h, and mux_bar_menus.c so the focused floater (e.g. Window Panel during right-click Zoom) is not auto-shelved.\n5. Explicit test assertion updates:\n   - tests/test_view_size.sh:284 (test_view_four_equal): replaced stale default-bar wait ' ${n}x${n} ' (superseded by BM-41 bar) with wait_mouse term && wait --idle 160; 125/126/125/126 x 28/28/28/28 assertions intact.\n   - tests/test_manager_grid.sh:155 (test_manager_delete_own_shell_exits_quietly): aligned with BM-36 resident empty workspace (wait 'No terminals are attached here', send C-Space x, assert EXIT=0 and zero post-exit notices).\n6. crates/backmux-app/src/script/mod.rs skips RLIMIT_AS when Linux /proc/self/statm vsize > 512 MiB (ASan shadow space guard), keeping RLIMIT_CORE=0, RLIMIT_CPU=5, and Monty ResourceLimits.\n7. tests/test_source_installer.sh: root cause of macOS 30-min hang was XNU ttydrain() blocking sh exit in state E (?Es) because echoed reply+LF sat unread on master while proc.communicate() ran. Fix drains [err_fd, out_fd, master] in one bounded select loop, sends reply after b'[y/N]' on stderr, closes master before wait, and handles PermissionError on killpg fallback. Now passes in 1.465s!\n\nVerified on macOS arm64: make lint PASS, clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, strict CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' build PASS, 7/7 test_backmux.sh checks (both help tests + all 5 BM-56 regressions) PASS, test_wave2a_ergonomics/test_wave2b_ergonomics/test_web_panel/test_native_launcher/test_source_installer PASS, bash .github/scripts/test_macos_ci.sh PASS, PNG screenshots inspected (wave5ci_overview.png, wave5ci_panel_zoom.png).",
+      "id": 369,
+      "issue": 56,
+      "resolved": false,
+      "updated_ms": 1797830584731,
+      "workpad": false
+    },
+    {
+      "body": "Wave 5-CI exact-width tightening implemented on feature/wave5-ci-frugality (7844f8bd):\n- Added crates/backmux-app/src/fixed_id.rs (16-byte stack-inline NUL-terminated FixedId, size/align asserts).\n- Tightened float_mgr.rs/float_shelf.rs/app_float.h (#[repr(u8)] FloatPart/FloatEvent/Grab, u8 flags bitmask, i16/u16 coords, FixedId obstructed_pane; moved FFI wrappers to float_shelf.rs so both files <= 500 lines).\n- Deleted dead !f->mgr fallback geometry/pointer branches in src/console/floatwin.c and removed dead grab_dx/grab_dy from struct float_win.\n- Tightened bar.rs/bar_menu.rs/app_bar.h (BarItemIn 12B/align 2, BarItemOut 10B/align 2, _Static_assert in mux_bar.c, #[repr(u8)] MenuAction, u8 flags/orders/indices, i8 order).\n- Tightened zoom_peek.rs/app_zoom.h (#[repr(u8)] MenuAct, FixedId for zoomed/return/click/menu/bar_panes, packed BM_PM_F_* flags, i16 slot/row/col, u8 indices).\n- Tightened links.rs/chat_history.rs/app_links.h (uint8_t bm_link_color_fg, u8 flags, raw 16-byte PeerKey for 16-hex store IDs with zero heap alloc).\n- Tightened pty_msg.rs/app_pty_msg.h (DEFAULT_HOLD_MS raised 15_000 -> 180_000 ms / 3 min, BmPtyTyping packed <= 24B, uint16_t count).\n- Tightened web_server.rs/app_web.h (u8 kind/button, i16 row/col, u16 rows/cols, size/align asserts + _Static_assert 24B/40B/16B in mux_web.c).\n\nVerified: make lint PASS, clippy --locked -p backmux -p backmux-app --all-targets -- -D warnings PASS, cargo test --locked -p backmux-app 72/72 PASS, web_panel 1/1 PASS, strict -Werror build PASS, test_wave2a/wave2b/web_panel/native_launcher/macos_ci PASS.",
+      "id": 371,
+      "issue": 57,
+      "resolved": false,
+      "updated_ms": 1797830584768,
+      "workpad": false
+    },
+    {
+      "body": "Wave 5-CI non-font quick cuts landed on feature/wave5-ci-frugality (3ef12f89); src/screen/font_data.h and src/screen/render.c left UNTOUCHED awaiting Rich's Proposal A vs B font choice.\n- Dropped features = ['system-fonts', 'text'] from resvg in crates/backmux-app/Cargo.toml and removed the 7-line fontdb block in crates/backmux-app/src/watermark.rs.\n- Replaced static char hex[2 * RUN_CHUNK + 1] (983,041 B .bss) in src/runtime/shell_run.c with dynamic malloc/free.\nMeasured deltas (macOS arm64):\n- backmux binary: 31,193,048 -> 30,360,456 bytes (-832,592 B / -813 KiB disk)\n- __TEXT: 18,104,320 -> 17,629,184 bytes (-475,136 B / -464 KiB)\n- __DATA (incl. .bss): 1,277,952 -> 294,912 bytes (-983,040 B / -960 KiB; _send_output.hex removed)\n- Cargo.lock packages: 452 -> 439 (-13 crates; rustybuzz, fontdb, ttf-parser all absent)\n- Watermark unit tests and all TUI checks PASS. Leaving BM-58 in Todo pending font asset decision.",
+      "id": 373,
+      "issue": 58,
+      "resolved": false,
+      "updated_ms": 1797830584805,
+      "workpad": false
     }
   ],
   "events": [
@@ -4621,6 +4653,116 @@
       "seq": 364,
       "state": "Todo",
       "time_ms": 1797829306186
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 56,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 365,
+      "state": "In Progress",
+      "time_ms": 1797829570256
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 57,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 366,
+      "state": "In Progress",
+      "time_ms": 1797829570267
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 58,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 367,
+      "state": "In Progress",
+      "time_ms": 1797829570288
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 58,
+      "note": "--text Approved ~1 MB Hybrid Font Architecture (Rich, 2026-12-21):\nTotal ~985 KB (~1.0 MB) vs 2.89 MB raw font_data.h (~1.9 MB saved directly; ~2.3 MB net incl. ~400 KB dropped resvg rustybuzz/fontdb text shaper) — ZERO visual or coverage loss:\n\n1. O(1) 6-range + 1-bit width bitmap + uint16_t 64-glyph popcount index (~9.7 KB), replacing 495 KB of 32-bit font_cp/font_off arrays.\n2. Zstd-packed GNU Unifont .hex (61,821 glyphs, ~680 KB) + Noto Emoji 32x32 4bpp (1,073 emoji, ~170 KB), unpacked via libth's existing Zstd decoder.\n3. Zstd-packed OFL Vector Monospace .ttf subset (~110 KB: Latin/Greek/Cyrillic/math/symbols) + ~15 KB zero-dependency Rust glyf scanline rasterizer ported from scripts/gen_font.py, also served by backmux web / libth canvas player for cross-OS metric consistency.\n4. Dispatch rule:\n   - scale == 1 (8x16 default): procedural box/arc/block/Braille + pixel-snapped Unifont .hex + Noto Emoji 4bpp (maximum 1px stem contrast for AI vision models).\n   - scale >= 2 (16x32+) & Web/libth canvas: procedural geometry + smooth anti-aliased Vector Monospace .ttf outlines, falling back seamlessly to Noto Emoji 32x32 4bpp and Unifont .hex on Emoji/CJK so zero missing-glyph boxes ever appear even in fontless containers.",
+      "related": null,
+      "revision": 0,
+      "seq": 368,
+      "state": "In Progress",
+      "time_ms": 1797830186653
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 56,
+      "note": "Wave 5-CI fixes implemented on feature/wave5-ci-frugality (a7a35b1e, bc69d93a):\n1. src/console/broker.c:151 braced/split to clear GCC -Werror=misleading-indentation.\n2. src/cli/help/overview.txt condensed 3 blank lines so FIND HELP stays on Page 1 inside a 120x28 pane (keeping stop/kill/delete and help commands).\n3. src/console/mux_layout.c mux_focus_in_view() calls bm_zoom_follow(m->zoom_peek, base[c]->id) when zoomed before mux_relayout(m) so Ctrl-Space 2 keeps zoom active.\n4. Added active_float (BM_FLOAT_NONE = 0xFF) to float_mgr.rs, float_shelf.rs, app_float.h, and mux_bar_menus.c so the focused floater (e.g. Window Panel during right-click Zoom) is not auto-shelved.\n5. Explicit test assertion updates:\n   - tests/test_view_size.sh:284 (test_view_four_equal): replaced stale default-bar wait ' ${n}x${n} ' (superseded by BM-41 bar) with wait_mouse term && wait --idle 160; 125/126/125/126 x 28/28/28/28 assertions intact.\n   - tests/test_manager_grid.sh:155 (test_manager_delete_own_shell_exits_quietly): aligned with BM-36 resident empty workspace (wait 'No terminals are attached here', send C-Space x, assert EXIT=0 and zero post-exit notices).\n6. crates/backmux-app/src/script/mod.rs skips RLIMIT_AS when Linux /proc/self/statm vsize > 512 MiB (ASan shadow space guard), keeping RLIMIT_CORE=0, RLIMIT_CPU=5, and Monty ResourceLimits.\n7. tests/test_source_installer.sh: root cause of macOS 30-min hang was XNU ttydrain() blocking sh exit in state E (?Es) because echoed reply+LF sat unread on master while proc.communicate() ran. Fix drains [err_fd, out_fd, master] in one bounded select loop, sends reply after b'[y/N]' on stderr, closes master before wait, and handles PermissionError on killpg fallback. Now passes in 1.465s!\n\nVerified on macOS arm64: make lint PASS, clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, strict CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' build PASS, 7/7 test_backmux.sh checks (both help tests + all 5 BM-56 regressions) PASS, test_wave2a_ergonomics/test_wave2b_ergonomics/test_web_panel/test_native_launcher/test_source_installer PASS, bash .github/scripts/test_macos_ci.sh PASS, PNG screenshots inspected (wave5ci_overview.png, wave5ci_panel_zoom.png).",
+      "related": null,
+      "revision": 0,
+      "seq": 369,
+      "state": "In Progress",
+      "time_ms": 1797830584731
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 56,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 370,
+      "state": "Human Review",
+      "time_ms": 1797830584742
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 57,
+      "note": "Wave 5-CI exact-width tightening implemented on feature/wave5-ci-frugality (7844f8bd):\n- Added crates/backmux-app/src/fixed_id.rs (16-byte stack-inline NUL-terminated FixedId, size/align asserts).\n- Tightened float_mgr.rs/float_shelf.rs/app_float.h (#[repr(u8)] FloatPart/FloatEvent/Grab, u8 flags bitmask, i16/u16 coords, FixedId obstructed_pane; moved FFI wrappers to float_shelf.rs so both files <= 500 lines).\n- Deleted dead !f->mgr fallback geometry/pointer branches in src/console/floatwin.c and removed dead grab_dx/grab_dy from struct float_win.\n- Tightened bar.rs/bar_menu.rs/app_bar.h (BarItemIn 12B/align 2, BarItemOut 10B/align 2, _Static_assert in mux_bar.c, #[repr(u8)] MenuAction, u8 flags/orders/indices, i8 order).\n- Tightened zoom_peek.rs/app_zoom.h (#[repr(u8)] MenuAct, FixedId for zoomed/return/click/menu/bar_panes, packed BM_PM_F_* flags, i16 slot/row/col, u8 indices).\n- Tightened links.rs/chat_history.rs/app_links.h (uint8_t bm_link_color_fg, u8 flags, raw 16-byte PeerKey for 16-hex store IDs with zero heap alloc).\n- Tightened pty_msg.rs/app_pty_msg.h (DEFAULT_HOLD_MS raised 15_000 -> 180_000 ms / 3 min, BmPtyTyping packed <= 24B, uint16_t count).\n- Tightened web_server.rs/app_web.h (u8 kind/button, i16 row/col, u16 rows/cols, size/align asserts + _Static_assert 24B/40B/16B in mux_web.c).\n\nVerified: make lint PASS, clippy --locked -p backmux -p backmux-app --all-targets -- -D warnings PASS, cargo test --locked -p backmux-app 72/72 PASS, web_panel 1/1 PASS, strict -Werror build PASS, test_wave2a/wave2b/web_panel/native_launcher/macos_ci PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 371,
+      "state": "In Progress",
+      "time_ms": 1797830584768
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 57,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 372,
+      "state": "Human Review",
+      "time_ms": 1797830584788
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 58,
+      "note": "Wave 5-CI non-font quick cuts landed on feature/wave5-ci-frugality (3ef12f89); src/screen/font_data.h and src/screen/render.c left UNTOUCHED awaiting Rich's Proposal A vs B font choice.\n- Dropped features = ['system-fonts', 'text'] from resvg in crates/backmux-app/Cargo.toml and removed the 7-line fontdb block in crates/backmux-app/src/watermark.rs.\n- Replaced static char hex[2 * RUN_CHUNK + 1] (983,041 B .bss) in src/runtime/shell_run.c with dynamic malloc/free.\nMeasured deltas (macOS arm64):\n- backmux binary: 31,193,048 -> 30,360,456 bytes (-832,592 B / -813 KiB disk)\n- __TEXT: 18,104,320 -> 17,629,184 bytes (-475,136 B / -464 KiB)\n- __DATA (incl. .bss): 1,277,952 -> 294,912 bytes (-983,040 B / -960 KiB; _send_output.hex removed)\n- Cargo.lock packages: 452 -> 439 (-13 crates; rustybuzz, fontdb, ttf-parser all absent)\n- Watermark unit tests and all TUI checks PASS. Leaving BM-58 in Todo pending font asset decision.",
+      "related": null,
+      "revision": 0,
+      "seq": 373,
+      "state": "In Progress",
+      "time_ms": 1797830584805
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 58,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 374,
+      "state": "Todo",
+      "time_ms": 1797830584827
     }
   ],
   "format": "backmux.tickets.v1",
@@ -5579,10 +5721,10 @@
       ],
       "priority": "critical",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Restore 100% green GitHub Actions CI under strict -Werror, ASan/UBSan, Clang, and macOS installer lanes",
-      "updated_ms": 1797827809598
+      "updated_ms": 1797830584742
     },
     {
       "assignee": null,
@@ -5600,10 +5742,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Tighten Rust/C FFI and application state to exact-width types (u8/u16/bitflags, inline fixed IDs)",
-      "updated_ms": 1797829306133
+      "updated_ms": 1797830584788
     },
     {
       "assignee": null,
@@ -5624,7 +5766,7 @@
       "state": "Todo",
       "ticket": true,
       "title": "Consolidate single Zstd-packed font asset, drop duplicate resvg font engine & 983 KB static BSS, and deduplicate overlapping crates",
-      "updated_ms": 1797829306186
+      "updated_ms": 1797830584827
     }
   ],
   "relations": [

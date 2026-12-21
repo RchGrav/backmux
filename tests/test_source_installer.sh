@@ -44,7 +44,7 @@ install: backmux
 EOF
 # No controlling terminal must never consent to an installation.
 python3 - "$script" <<'PY'
-import os, pty, subprocess, sys
+import os, pty, select, signal, subprocess, sys, time
 cmd = ["sh", sys.argv[1], "--local"]
 p = subprocess.run(cmd, start_new_session=True, capture_output=True, timeout=15)
 assert p.returncode and b"No interactive terminal" in p.stderr
@@ -53,8 +53,11 @@ assert not os.path.exists("backmux")
 
 def answer(reply):
     # Only /dev/tty needs a terminal. Capture the prompt and build output
-    # through pipes so a closed terminal cannot leave the reader spinning.
+    # through pipes and drain master so macOS XNU ttydrain() cannot stall exit.
     master, slave = pty.openpty()
+    slave_open = True
+    master_open = True
+    proc = None
     child = """
 import fcntl, os, sys, termios
 os.setsid()
@@ -62,22 +65,73 @@ fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 os.execvp("sh", sys.argv[1:])
 """
     try:
-        with subprocess.Popen([sys.executable, "-c", child, *cmd], stdin=slave,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            os.write(master, reply + b"\n")
-            try:
-                _, output = proc.communicate(timeout=25)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
-                raise
-            assert b"[y/N]" in output, output
-            if reply:
-                assert proc.returncode == 0, output
-            return proc.returncode
-    finally:
+        proc = subprocess.Popen([sys.executable, "-c", child, *cmd], stdin=slave,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         os.close(slave)
-        os.close(master)
+        slave_open = False
+        err_fd = proc.stderr.fileno()
+        out_fd = proc.stdout.fileno()
+        open_fds = [err_fd, out_fd, master]
+        err_buf = b""
+        sent = False
+        deadline = time.monotonic() + 25.0
+        while err_fd in open_fds or out_fd in open_fds:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                if master_open:
+                    os.close(master)
+                    master_open = False
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                raise AssertionError(f"timed out waiting for installer; stderr={err_buf!r}")
+            r, _, _ = select.select(open_fds, [], [], min(rem, 0.25))
+            for fd in r:
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    open_fds.remove(fd)
+                elif fd == err_fd:
+                    err_buf += chunk
+                    if not sent and b"[y/N]" in err_buf:
+                        os.write(master, reply + b"\n")
+                        sent = True
+        if master_open:
+            os.close(master)
+            master_open = False
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            raise AssertionError(f"timed out waiting for installer exit; stderr={err_buf!r}")
+        assert b"[y/N]" in err_buf, err_buf
+        if reply:
+            assert proc.returncode == 0, err_buf
+        return proc.returncode
+    finally:
+        if slave_open:
+            os.close(slave)
+        if master_open:
+            os.close(master)
+        if proc is not None:
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
 
 assert answer(b"") != 0
 assert not os.path.exists(os.path.expanduser("~/installed"))

@@ -86,17 +86,29 @@ static char *ask(const struct run *r, const char *extra, const char *body, size_
 }
 
 static bool send_output(const struct run *r, char stream, const char *data, size_t n) {
-    static char hex[2 * RUN_CHUNK + 1];
+    size_t chunk = n < RUN_CHUNK ? n : RUN_CHUNK;
+    if (chunk == 0) {
+        return true;
+    }
+    size_t hex_cap = 2 * chunk + 1;
+    char *hex = malloc(hex_cap);
+    if (!hex) {
+        return false;
+    }
+    bool ok = true;
     for (size_t at = 0; at < n; at += RUN_CHUNK) {
         size_t part = n - at < RUN_CHUNK ? n - at : RUN_CHUNK;
-        backmux_hex_encode((const unsigned char *)data + at, part, hex, sizeof(hex));
+        backmux_hex_encode((const unsigned char *)data + at, part, hex, hex_cap);
         char *reply = NULL, extra[16];
         snprintf(extra, sizeof(extra), " stream=%c", stream);
-        bool ok = ask(r, extra, hex, 2 * part, &reply) != NULL;
+        ok = ask(r, extra, hex, 2 * part, &reply) != NULL;
         free(reply);
-        if (!ok) return false;
+        if (!ok) {
+            break;
+        }
     }
-    return true;
+    free(hex);
+    return ok;
 }
 
 /* The request's input, hex in the JSON, as bytes; NULL with *n 0 for none. */

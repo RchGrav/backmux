@@ -4,7 +4,7 @@ PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 CPPFLAGS ?=
 EXTRA_CPPFLAGS ?=
-CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -O2
+CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -Werror -O2
 LDFLAGS ?=
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
@@ -116,7 +116,7 @@ TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
 rust_sources = $(wildcard $(1)/*.rs) $(foreach dir,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(dir))))
 TH_SRCS := crates/libth/build.rs $(call rust_sources,crates/libth/src) $(wildcard crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux.a
-CORE_SRCS := WORKFLOW.md scripts/symphony_continuation.txt scripts/symphony_skills.py scripts/symphony_pr_body.py scripts/symphony_media.py scripts/symphony_remote.py third_party/symphony/pull_request_template.md $(wildcard third_party/symphony/.codex/skills/*/*) third_party/symphony/LICENSE third_party/symphony/NOTICE crates/backmux/build.rs src/cli/help/keys/interface-keyboard.txt crates/backmux/src/api/actions.json crates/backmux/src/acp/deploy/install.sh $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
+CORE_SRCS := WORKFLOW.md scripts/symphony_continuation.txt scripts/symphony_skills.py scripts/symphony_pr_body.py scripts/symphony_media.py scripts/symphony_remote.py third_party/symphony/pull_request_template.md $(wildcard third_party/symphony/.codex/skills/*/*) third_party/symphony/LICENSE third_party/symphony/NOTICE crates/backmux/build.rs $(wildcard src/cli/help/keys/interface-keyboard.txt crates/backmux/src/acp/deploy/install.sh scripts/recipes/*.py) crates/backmux/src/api/actions.json $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
 APP_SRCS := $(call rust_sources,crates/backmux-app/src) crates/backmux-app/Cargo.toml $(CORE_SRCS)
 # Discard unreferenced sections from the Rust static libraries.
@@ -337,6 +337,12 @@ test: backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_acp_msg.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run_edge.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_wave2a_ergonomics.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_wave2b_ergonomics.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_wave3a_polish.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_web_panel.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_native_launcher.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" python3 tests/todo_native_runner.py
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
 	@$(MAKE) history-test

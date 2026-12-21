@@ -5,10 +5,10 @@ use libc::{c_char, c_int};
 use std::ffi::{CStr, CString};
 use std::path::PathBuf;
 
-const BM_WEB_NONE: c_int = 0;
-const BM_WEB_REDRAW: c_int = 1;
-const BM_WEB_CLOSE: c_int = 2;
-const BM_WEB_NOTICE: c_int = 3;
+const BM_WEB_NONE: u8 = 0;
+const BM_WEB_REDRAW: u8 = 1;
+const BM_WEB_CLOSE: u8 = 2;
+const BM_WEB_NOTICE: u8 = 3;
 
 #[repr(C)]
 pub struct BmWebSpan {
@@ -31,9 +31,18 @@ pub struct BmWebFrame {
 
 #[repr(C)]
 pub struct BmWebOutcome {
-    pub kind: c_int,
+    pub kind: u8,
     pub notice: *const c_char,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<BmWebSpan>() == 24);
+    assert!(core::mem::align_of::<BmWebSpan>() == 8);
+    assert!(core::mem::size_of::<BmWebFrame>() == 40);
+    assert!(core::mem::align_of::<BmWebFrame>() == 8);
+    assert!(core::mem::size_of::<BmWebOutcome>() == 16);
+    assert!(core::mem::align_of::<BmWebOutcome>() == 8);
+};
 
 impl Default for BmWebOutcome {
     fn default() -> Self {
@@ -174,23 +183,28 @@ pub unsafe extern "C" fn bm_web_key(
 #[no_mangle]
 pub unsafe extern "C" fn bm_web_mouse(
     web: *mut BmWeb,
-    button: c_int,
-    body_row: c_int,
-    body_col: c_int,
+    button: u8,
+    body_row: i16,
+    body_col: i16,
     release: bool,
 ) -> BmWebOutcome {
     if web.is_null() {
         return BmWebOutcome::default();
     }
-    let act = (*web).panel.handle_mouse(button, body_row, body_col, release);
+    let act = (*web).panel.handle_mouse(
+        i32::from(button),
+        i32::from(body_row),
+        i32::from(body_col),
+        release,
+    );
     (*web).pack(act)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_web_render(
     web: *mut BmWeb,
-    body_rows: c_int,
-    body_cols: c_int,
+    body_rows: u16,
+    body_cols: u16,
 ) -> BmWebFrame {
     let Some(w) = web.as_mut() else {
         return BmWebFrame {
@@ -203,7 +217,7 @@ pub unsafe extern "C" fn bm_web_render(
             cursor_visible: false,
         };
     };
-    let rendered = w.panel.render(body_rows.max(1) as usize, body_cols.max(1) as usize);
+    let rendered = w.panel.render(usize::from(body_rows.max(1)), usize::from(body_cols.max(1)));
     w.title_buf = cstring_lossy(&rendered.title);
     w.title_right_buf = cstring_lossy(&rendered.title_right);
     w.span_texts.clear();

@@ -16,6 +16,7 @@ mod compositor;
 mod execution;
 mod feedback;
 mod fill;
+mod fixed_id;
 mod float_mgr;
 mod float_shelf;
 mod help;

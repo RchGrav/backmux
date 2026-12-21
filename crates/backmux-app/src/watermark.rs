@@ -37,20 +37,13 @@ impl Artwork {
             });
         }
         // Registry artwork is self-contained. Never open external images.
-        let mut options = usvg::Options {
+        let options = usvg::Options {
             image_href_resolver: usvg::ImageHrefResolver {
                 resolve_data: Box::new(|_, _, _| None),
                 resolve_string: Box::new(|_, _| None),
             },
             ..Default::default()
         };
-        if doc.descendants().any(|node| node.has_tag_name("text")) {
-            let fonts = options.fontdb_mut();
-            fonts.load_system_fonts();
-            fonts.set_serif_family("DejaVu Serif");
-            fonts.set_sans_serif_family("DejaVu Sans");
-            fonts.set_monospace_family("DejaVu Sans Mono");
-        }
         let tree = usvg::Tree::from_xmltree(&doc, &options).ok()?;
         let mut image = tiny_skia::Pixmap::new(RASTER as u32, RASTER as u32)?;
         let scale = RASTER as f32 / tree.size().width().max(tree.size().height());

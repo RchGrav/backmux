@@ -1,7 +1,8 @@
 //! Non-destructive, viewport-preserving pane zoom/peek state, centered
 //! `"Add to bar"` quick-peek terminal buttons, Window Panel double-click
 //! detection, and the Window Panel right-click context menu model.
-use libc::{c_char, c_int};
+use crate::fixed_id::FixedId;
+use libc::c_char;
 use std::ffi::{CStr, CString};
 use std::slice;
 
@@ -9,7 +10,11 @@ const DOUBLE_CLICK_MS: i64 = 400;
 const MENU_W_MAX: i32 = 30;
 const MENU_W_MIN: i32 = 16;
 
-#[repr(C)]
+pub const PM_F_HAS_RECORD: u8 = 1 << 0;
+pub const PM_F_IS_REMOTE: u8 = 1 << 1;
+pub const PM_F_IS_ZOOMED: u8 = 1 << 2;
+
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAct {
     None = 0,
@@ -24,6 +29,10 @@ pub enum MenuAct {
     Kill = 9,
 }
 
+const _: () = {
+    assert!(core::mem::size_of::<MenuAct>() == 1);
+};
+
 struct MenuItem {
     label: CString,
     usable: bool,
@@ -32,18 +41,18 @@ struct MenuItem {
 }
 
 pub struct BmZoomPeek {
-    zoomed_id: Option<CString>,
-    return_focus_id: Option<String>,
-    bar_panes: Vec<CString>,
-    last_click_id: String,
+    zoomed_id: FixedId,
+    return_focus_id: FixedId,
+    last_click_id: FixedId,
+    menu_pane_id: FixedId,
+    bar_panes: Vec<FixedId>,
     last_click_ms: i64,
     menu_open: bool,
-    menu_pane_id: CString,
+    menu_sel: u8,
+    menu_target_slot: i16,
+    menu_row: i16,
+    menu_col: i16,
     menu_title: CString,
-    menu_target_slot: c_int,
-    menu_row: c_int,
-    menu_col: c_int,
-    menu_sel: usize,
     menu_items: Vec<MenuItem>,
 }
 
@@ -52,93 +61,97 @@ const EMPTY_CSTR: &CStr = c"";
 impl BmZoomPeek {
     fn new() -> Self {
         Self {
-            zoomed_id: None,
-            return_focus_id: None,
+            zoomed_id: FixedId::EMPTY,
+            return_focus_id: FixedId::EMPTY,
+            last_click_id: FixedId::EMPTY,
+            menu_pane_id: FixedId::EMPTY,
             bar_panes: Vec::new(),
-            last_click_id: String::new(),
             last_click_ms: 0,
             menu_open: false,
-            menu_pane_id: CString::default(),
-            menu_title: CString::default(),
+            menu_sel: 0,
             menu_target_slot: -1,
             menu_row: 0,
             menu_col: 0,
-            menu_sel: 0,
+            menu_title: CString::default(),
             menu_items: Vec::new(),
         }
     }
 
-    fn toggle_zoom(&mut self, target_id: &str, current_focus_id: &str, allow_single: bool) -> (c_int, Option<String>) {
+    fn take_return_focus(&mut self) -> Option<FixedId> {
+        if self.return_focus_id.is_empty() {
+            None
+        } else {
+            let id = self.return_focus_id;
+            self.return_focus_id.clear();
+            Some(id)
+        }
+    }
+
+    fn toggle_zoom(&mut self, target_id: &str, current_focus_id: &str, allow_single: bool) -> (i8, Option<FixedId>) {
         if target_id.is_empty() {
             return (-1, None);
         }
-        if let Some(ref cur) = self.zoomed_id {
-            if cur.to_str().ok() == Some(target_id) {
-                let restore = self.return_focus_id.take();
-                self.zoomed_id = None;
-                return (0, restore);
+        if !self.zoomed_id.is_empty() {
+            if self.zoomed_id == target_id {
+                self.zoomed_id.clear();
+                return (0, self.take_return_focus());
             }
-            // Switching zoom directly to another pane preserves the original return focus.
-            self.zoomed_id = CString::new(target_id).ok();
+            self.zoomed_id.set(target_id);
             return (1, None);
         }
         if !allow_single {
             return (-1, None);
         }
-        self.zoomed_id = CString::new(target_id).ok();
-        self.return_focus_id = (!current_focus_id.is_empty()).then(|| current_focus_id.to_owned());
+        self.zoomed_id.set(target_id);
+        self.return_focus_id.set(current_focus_id);
         (1, None)
     }
 
-    fn exit_zoom(&mut self) -> Option<String> {
-        self.zoomed_id.take()?;
-        self.return_focus_id.take()
+    fn exit_zoom(&mut self) -> Option<FixedId> {
+        if self.zoomed_id.is_empty() {
+            return None;
+        }
+        self.zoomed_id.clear();
+        self.take_return_focus()
     }
 
     pub(crate) fn follow_zoom(&mut self, pane_id: &str) {
-        if self.zoomed_id.is_some() && !pane_id.is_empty() {
-            self.zoomed_id = CString::new(pane_id).ok();
+        if !self.zoomed_id.is_empty() && !pane_id.is_empty() {
+            self.zoomed_id.set(pane_id);
         }
     }
 
-    fn on_pane_gone(&mut self, pane_id: &str) -> (bool, Option<String>) {
-        self.bar_panes.retain(|p| p.to_str().ok() != Some(pane_id));
+    fn on_pane_gone(&mut self, pane_id: &str) -> (bool, Option<FixedId>) {
+        self.bar_panes.retain(|p| p != &pane_id);
         if self.last_click_id == pane_id {
             self.last_click_id.clear();
             self.last_click_ms = 0;
         }
-        if self.return_focus_id.as_deref() == Some(pane_id) {
-            self.return_focus_id = None;
+        if self.return_focus_id == pane_id {
+            self.return_focus_id.clear();
         }
-        let exited = self
-            .zoomed_id
-            .as_ref()
-            .and_then(|s| s.to_str().ok())
-            == Some(pane_id);
-        if exited {
-            self.zoomed_id = None;
-            (true, self.return_focus_id.take())
+        if self.zoomed_id == pane_id {
+            self.zoomed_id.clear();
+            (true, self.take_return_focus())
         } else {
             (false, None)
         }
     }
 
     fn has_bar_pane(&self, pane_id: &str) -> bool {
-        self.bar_panes.iter().any(|p| p.to_str().ok() == Some(pane_id))
+        self.bar_panes.iter().any(|p| p == &pane_id)
     }
 
     fn toggle_bar_pane(&mut self, pane_id: &str) -> bool {
         if pane_id.is_empty() {
             return false;
         }
-        if let Some(pos) = self.bar_panes.iter().position(|p| p.to_str().ok() == Some(pane_id)) {
+        if let Some(pos) = self.bar_panes.iter().position(|p| p == &pane_id) {
             self.bar_panes.remove(pos);
             false
-        } else if let Ok(c) = CString::new(pane_id) {
-            self.bar_panes.push(c);
-            true
         } else {
-            false
+            self.bar_panes.push(FixedId::from_str(pane_id));
+            true
         }
     }
 
@@ -157,24 +170,24 @@ impl BmZoomPeek {
             self.last_click_ms = 0;
             true
         } else {
-            self.last_click_id = pane_id.to_owned();
+            self.last_click_id.set(pane_id);
             self.last_click_ms = now_ms;
             false
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn open_menu(
         &mut self,
         pane_id: &str,
         title: &str,
-        has_record: bool,
-        is_remote: bool,
-        is_zoomed: bool,
-        free_slot: c_int,
-        row: c_int,
-        col: c_int,
+        flags: u8,
+        free_slot: i16,
+        row: i16,
+        col: i16,
     ) {
+        let has_record = (flags & PM_F_HAS_RECORD) != 0;
+        let is_remote = (flags & PM_F_IS_REMOTE) != 0;
+        let is_zoomed = (flags & PM_F_IS_ZOOMED) != 0;
         self.menu_items.clear();
         let push = |items: &mut Vec<MenuItem>, label: &str, usable: bool, action: MenuAct, shortcut: u8| {
             items.push(MenuItem {
@@ -215,17 +228,17 @@ impl BmZoomPeek {
             push(&mut self.menu_items, "Attach...", can_create, MenuAct::Attach, b'a');
         }
         self.menu_open = true;
-        self.menu_pane_id = CString::new(pane_id).unwrap_or_default();
+        self.menu_pane_id.set(pane_id);
         self.menu_title = CString::new(title).unwrap_or_default();
         self.menu_target_slot = free_slot;
         self.menu_row = row;
         self.menu_col = col;
-        self.menu_sel = self.menu_items.iter().position(|it| it.usable).unwrap_or(0);
+        self.menu_sel = self.menu_items.iter().position(|it| it.usable).unwrap_or(0) as u8;
     }
 
     fn close_menu(&mut self) {
         self.menu_open = false;
-        self.menu_pane_id = CString::default();
+        self.menu_pane_id.clear();
         self.menu_items.clear();
         self.menu_sel = 0;
         self.menu_target_slot = -1;
@@ -237,33 +250,33 @@ impl BmZoomPeek {
             return;
         }
         for _ in 0..len {
-            let next = (self.menu_sel as isize + by).rem_euclid(len as isize) as usize;
-            self.menu_sel = next;
+            let next = (isize::from(self.menu_sel) + by).rem_euclid(len as isize) as usize;
+            self.menu_sel = next as u8;
             if self.menu_items[next].usable {
                 return;
             }
         }
     }
 
-    fn place_menu(&self, arows: c_int, tcols: c_int) -> (c_int, c_int, c_int, c_int) {
-        let title_cols = self.menu_title.to_str().map_or(0, |s| s.chars().count()) as c_int;
+    fn place_menu(&self, arows: u16, tcols: u16) -> (u16, u16, u16, u16) {
+        let title_cols = self.menu_title.to_str().map_or(0, |s| s.chars().count()) as i32;
         let item_cols = self
             .menu_items
             .iter()
-            .map(|it| it.label.to_str().map_or(0, |s| s.chars().count()) as c_int)
+            .map(|it| it.label.to_str().map_or(0, |s| s.chars().count()) as i32)
             .max()
             .unwrap_or(0);
         let w = (title_cols.max(item_cols) + 6).clamp(MENU_W_MIN, MENU_W_MAX);
-        let h = self.menu_items.len() as c_int + 2;
-        let mut y = self.menu_row;
-        let mut x = self.menu_col;
-        if y + h > arows {
-            y = arows - h;
+        let h = self.menu_items.len() as i32 + 2;
+        let mut y = i32::from(self.menu_row);
+        let mut x = i32::from(self.menu_col);
+        if y + h > i32::from(arows) {
+            y = i32::from(arows) - h;
         }
-        if x + w > tcols {
-            x = tcols - w;
+        if x + w > i32::from(tcols) {
+            x = i32::from(tcols) - w;
         }
-        (y.max(0), x.max(0), h, w)
+        (y.max(0) as u16, x.max(0) as u16, h.max(0) as u16, w.max(0) as u16)
     }
 
     fn menu_key(&mut self, key: &[u8]) -> (MenuAct, bool) {
@@ -274,10 +287,9 @@ impl BmZoomPeek {
             return (MenuAct::None, false);
         }
         if key == b"\r" || key == b"\n" {
-            if let Some(it) = self.menu_items.get(self.menu_sel) {
+            if let Some(it) = self.menu_items.get(self.menu_sel as usize) {
                 if it.usable {
-                    let act = it.action;
-                    return (act, true);
+                    return (it.action, true);
                 }
             }
             return (MenuAct::None, false);
@@ -301,11 +313,11 @@ unsafe fn cstr_or_empty<'a>(ptr: *const c_char) -> &'a str {
     }
 }
 
-unsafe fn write_opt_cstr(dst: *mut c_char, cap: usize, value: Option<&str>) {
+unsafe fn write_opt_cstr(dst: *mut c_char, cap: usize, value: Option<FixedId>) {
     if dst.is_null() || cap == 0 {
         return;
     }
-    let bytes = value.unwrap_or("").as_bytes();
+    let bytes = value.as_ref().map_or(&[][..], |v| v.as_str().as_bytes());
     let n = bytes.len().min(cap - 1);
     std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), dst, n);
     *dst.add(n) = 0;
@@ -325,15 +337,16 @@ pub unsafe extern "C" fn bm_zoom_peek_close(z: *mut BmZoomPeek) {
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_zoom_active(z: *const BmZoomPeek) -> bool {
-    !z.is_null() && (*z).zoomed_id.is_some()
+    !z.is_null() && !(*z).zoomed_id.is_empty()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_zoom_pane_id(z: *const BmZoomPeek) -> *const c_char {
-    if z.is_null() {
-        return EMPTY_CSTR.as_ptr();
+    if z.is_null() || (*z).zoomed_id.is_empty() {
+        EMPTY_CSTR.as_ptr()
+    } else {
+        (*z).zoomed_id.as_c_ptr()
     }
-    (*z).zoomed_id.as_deref().unwrap_or(EMPTY_CSTR).as_ptr()
 }
 
 #[no_mangle]
@@ -344,7 +357,7 @@ pub unsafe extern "C" fn bm_zoom_toggle(
     allow_single: bool,
     restore_focus: *mut c_char,
     cap: usize,
-) -> c_int {
+) -> i8 {
     if z.is_null() {
         return -1;
     }
@@ -353,7 +366,7 @@ pub unsafe extern "C" fn bm_zoom_toggle(
         cstr_or_empty(current_focus_id),
         allow_single,
     );
-    write_opt_cstr(restore_focus, cap, restore.as_deref());
+    write_opt_cstr(restore_focus, cap, restore);
     rc
 }
 
@@ -366,9 +379,9 @@ pub unsafe extern "C" fn bm_zoom_exit(
     if z.is_null() {
         return false;
     }
-    let was = (*z).zoomed_id.is_some();
+    let was = !(*z).zoomed_id.is_empty();
     let restore = (*z).exit_zoom();
-    write_opt_cstr(restore_focus, cap, restore.as_deref());
+    write_opt_cstr(restore_focus, cap, restore);
     was
 }
 
@@ -390,7 +403,7 @@ pub unsafe extern "C" fn bm_zoom_on_pane_gone(
         return false;
     }
     let (exited, restore) = (*z).on_pane_gone(cstr_or_empty(pane_id));
-    write_opt_cstr(restore_focus, cap, restore.as_deref());
+    write_opt_cstr(restore_focus, cap, restore);
     exited
 }
 
@@ -405,16 +418,20 @@ pub unsafe extern "C" fn bm_zoom_bar_toggle(z: *mut BmZoomPeek, pane_id: *const 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_zoom_bar_count(z: *const BmZoomPeek) -> usize {
-    if z.is_null() { 0 } else { (*z).bar_panes.len() }
+pub unsafe extern "C" fn bm_zoom_bar_count(z: *const BmZoomPeek) -> u8 {
+    if z.is_null() {
+        0
+    } else {
+        (*z).bar_panes.len().min(u8::MAX as usize) as u8
+    }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_zoom_bar_at(z: *const BmZoomPeek, index: usize) -> *const c_char {
+pub unsafe extern "C" fn bm_zoom_bar_at(z: *const BmZoomPeek, index: u8) -> *const c_char {
     let Some(z) = z.as_ref() else {
         return EMPTY_CSTR.as_ptr();
     };
-    z.bar_panes.get(index).map_or(EMPTY_CSTR.as_ptr(), |s| s.as_ptr())
+    z.bar_panes.get(index as usize).map_or(EMPTY_CSTR.as_ptr(), FixedId::as_c_ptr)
 }
 
 #[no_mangle]
@@ -431,20 +448,16 @@ pub unsafe extern "C" fn bm_pane_menu_open(
     z: *mut BmZoomPeek,
     pane_id: *const c_char,
     title: *const c_char,
-    has_record: bool,
-    is_remote: bool,
-    is_zoomed: bool,
-    free_slot: c_int,
-    row: c_int,
-    col: c_int,
+    flags: u8,
+    free_slot: i16,
+    row: i16,
+    col: i16,
 ) {
     if !z.is_null() {
         (*z).open_menu(
             cstr_or_empty(pane_id),
             cstr_or_empty(title),
-            has_record,
-            is_remote,
-            is_zoomed,
+            flags,
             free_slot,
             row,
             col,
@@ -471,46 +484,50 @@ pub unsafe extern "C" fn bm_pane_menu_title(z: *const BmZoomPeek) -> *const c_ch
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_pane_menu_target_id(z: *const BmZoomPeek) -> *const c_char {
-    if z.is_null() { EMPTY_CSTR.as_ptr() } else { (*z).menu_pane_id.as_ptr() }
+    if z.is_null() || (*z).menu_pane_id.is_empty() {
+        EMPTY_CSTR.as_ptr()
+    } else {
+        (*z).menu_pane_id.as_c_ptr()
+    }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_pane_menu_target_slot(z: *const BmZoomPeek) -> c_int {
+pub unsafe extern "C" fn bm_pane_menu_target_slot(z: *const BmZoomPeek) -> i16 {
     if z.is_null() { -1 } else { (*z).menu_target_slot }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_pane_menu_count(z: *const BmZoomPeek) -> usize {
-    if z.is_null() { 0 } else { (*z).menu_items.len() }
+pub unsafe extern "C" fn bm_pane_menu_count(z: *const BmZoomPeek) -> u8 {
+    if z.is_null() { 0 } else { (*z).menu_items.len() as u8 }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_pane_menu_label(z: *const BmZoomPeek, index: usize) -> *const c_char {
+pub unsafe extern "C" fn bm_pane_menu_label(z: *const BmZoomPeek, index: u8) -> *const c_char {
     let Some(z) = z.as_ref() else {
         return EMPTY_CSTR.as_ptr();
     };
-    z.menu_items.get(index).map_or(EMPTY_CSTR.as_ptr(), |it| it.label.as_ptr())
+    z.menu_items.get(index as usize).map_or(EMPTY_CSTR.as_ptr(), |it| it.label.as_ptr())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_pane_menu_usable(z: *const BmZoomPeek, index: usize) -> bool {
-    z.as_ref().is_some_and(|z| z.menu_items.get(index).is_some_and(|it| it.usable))
+pub unsafe extern "C" fn bm_pane_menu_usable(z: *const BmZoomPeek, index: u8) -> bool {
+    z.as_ref().is_some_and(|z| z.menu_items.get(index as usize).is_some_and(|it| it.usable))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_pane_menu_action(z: *const BmZoomPeek, index: usize) -> c_int {
-    z.as_ref().map_or(0, |z| z.menu_items.get(index).map_or(0, |it| it.action as c_int))
+pub unsafe extern "C" fn bm_pane_menu_action(z: *const BmZoomPeek, index: u8) -> u8 {
+    z.as_ref().map_or(0, |z| z.menu_items.get(index as usize).map_or(0, |it| it.action as u8))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_pane_menu_selected(z: *const BmZoomPeek) -> usize {
+pub unsafe extern "C" fn bm_pane_menu_selected(z: *const BmZoomPeek) -> u8 {
     if z.is_null() { 0 } else { (*z).menu_sel }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_pane_menu_set_selected(z: *mut BmZoomPeek, sel: usize) {
+pub unsafe extern "C" fn bm_pane_menu_set_selected(z: *mut BmZoomPeek, sel: u8) {
     if let Some(z) = z.as_mut() {
-        if z.menu_items.get(sel).is_some_and(|it| it.usable) {
+        if z.menu_items.get(sel as usize).is_some_and(|it| it.usable) {
             z.menu_sel = sel;
         }
     }
@@ -519,12 +536,12 @@ pub unsafe extern "C" fn bm_pane_menu_set_selected(z: *mut BmZoomPeek, sel: usiz
 #[no_mangle]
 pub unsafe extern "C" fn bm_pane_menu_place(
     z: *const BmZoomPeek,
-    arows: c_int,
-    tcols: c_int,
-    y: *mut c_int,
-    x: *mut c_int,
-    h: *mut c_int,
-    w: *mut c_int,
+    arows: u16,
+    tcols: u16,
+    y: *mut u16,
+    x: *mut u16,
+    h: *mut u16,
+    w: *mut u16,
 ) {
     if z.is_null() || y.is_null() || x.is_null() || h.is_null() || w.is_null() {
         return;
@@ -542,16 +559,16 @@ pub unsafe extern "C" fn bm_pane_menu_key(
     key: *const u8,
     len: usize,
     out_close: *mut bool,
-) -> c_int {
+) -> u8 {
     if z.is_null() || (len > 0 && key.is_null()) {
-        return MenuAct::None as c_int;
+        return MenuAct::None as u8;
     }
     let bytes = if len == 0 { &[] } else { slice::from_raw_parts(key, len) };
     let (act, close) = (*z).menu_key(bytes);
     if !out_close.is_null() {
         *out_close = close;
     }
-    act as c_int
+    act as u8
 }
 
 #[cfg(test)]

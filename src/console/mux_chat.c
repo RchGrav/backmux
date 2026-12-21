@@ -391,7 +391,8 @@ void mux_chat_key_pressed(struct mux *m) {
     if (m->floats && chat_visible(m->chat)) {
         int cx = 0, cy = 0, cw = 0, ch = 0;
         chat_rect(m->chat, &cx, &cy, &cw, &ch);
-        bm_float_open(m->floats, BM_FLOAT_CHAT, cx, cy, cw, ch, 28, 6);
+        bm_float_open(m->floats, BM_FLOAT_CHAT, (int16_t)cx, (int16_t)cy,
+                      (uint16_t)cw, (uint16_t)ch, 28, 6);
     }
     m->dirty = true;
 }
