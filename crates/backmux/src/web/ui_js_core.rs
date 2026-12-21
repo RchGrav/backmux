@@ -303,6 +303,9 @@ function connectWs() {
         setConn("live");
       } else if (msg.type === "change" || msg.type === "resync") {
         state.seq = msg.seq || state.seq;
+        if (msg.kind === "chat" && window.BM_CHAT) {
+          window.BM_CHAT.refreshChat(true);
+        }
         if (state.modalOpen || (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName))) {
           state.pendingUpdates += 1;
           updateNewUpdatesBar();
@@ -335,6 +338,7 @@ function showApp() {
   document.getElementById("app").classList.remove("hidden");
   connectWs();
   refreshData(true);
+  if (window.BM_CHAT) window.BM_CHAT.refreshChat(false);
 }
 
 async function selectIssue(id, tab) {

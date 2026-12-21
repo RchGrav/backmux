@@ -100,6 +100,9 @@ impl Runner<'_> {
         if a["group"] == "web" {
             return self.web(name, x);
         }
+        if a["group"] == "a2a" {
+            return self.a2a(name, x);
+        }
         let cfg = self.config;
         let field = |k: &str| x[k].as_str().unwrap_or_default().to_owned();
         let mut args = vec![];

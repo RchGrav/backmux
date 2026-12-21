@@ -75,7 +75,9 @@ pub fn spawn_watchers(
     let tasks_dir = store_dir.join("tasks");
     let logs_dir = store_dir.join("logs");
     let runs_dir = store_dir.join("runs");
-    for d in [&tasks_dir, &logs_dir, &runs_dir] {
+    let chat_dir = store_dir.join("chat");
+    let links_dir = store_dir.join("links");
+    for d in [&tasks_dir, &logs_dir, &runs_dir, &chat_dir, &links_dir] {
         ensure_private_dir(d);
     }
 
@@ -96,7 +98,14 @@ pub fn spawn_watchers(
     let sync_set: BTreeSet<PathBuf> = [logs_dir, runs_dir].into_iter().collect();
     log_watch.sync_dirs(&sync_set);
     if log_watch.fd() >= 0 {
-        handles.push(spawn_fd_loop(log_watch, "activity", hub, shutdown));
+        handles.push(spawn_fd_loop(log_watch, "activity", Arc::clone(&hub), shutdown.clone()));
+    }
+
+    let mut chat_watch = DirWatcher::new();
+    let chat_set: BTreeSet<PathBuf> = [chat_dir, links_dir].into_iter().collect();
+    chat_watch.sync_dirs(&chat_set);
+    if chat_watch.fd() >= 0 {
+        handles.push(spawn_fd_loop(chat_watch, "chat", hub, shutdown));
     }
     handles
 }

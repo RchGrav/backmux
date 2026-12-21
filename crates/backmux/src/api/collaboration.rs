@@ -1,5 +1,6 @@
 //! The host verifies sender identity before delivering to a local recipient.
 //! Linked transports and hosts without native bindings use the command adapter.
+pub mod a2a;
 pub mod audience;
 pub mod delivery;
 pub mod inbox;

@@ -44,6 +44,7 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
       <button type="button" class="nav-item active" data-view="today">Today</button>
       <button type="button" class="nav-item" data-view="review">Review <span id="nav-review-count" class="badge hidden">0</span></button>
       <button type="button" class="nav-item" data-view="live">Live <span id="nav-live-count" class="badge hidden">0</span></button>
+      <button type="button" class="nav-item" data-view="chat">Chat &amp; Agents <span id="nav-agents-count" class="badge hidden">0</span></button>
       <button type="button" class="nav-item" data-view="issues">Issues</button>
       <button type="button" class="nav-item" data-view="history">History</button>
       <button type="button" class="nav-item" data-view="ops">Operations</button>
