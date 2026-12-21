@@ -15,7 +15,8 @@ enum bm_float_id {
     BM_FLOAT_ZOOM = 3,
     BM_FLOAT_TODO = 4,
     BM_FLOAT_AGENTS = 5,
-    BM_FLOAT_COUNT = 6
+    BM_FLOAT_WEB = 6,
+    BM_FLOAT_COUNT = 7
 };
 
 enum bm_float_part {

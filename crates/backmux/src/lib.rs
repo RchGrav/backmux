@@ -37,6 +37,7 @@ pub mod ui;
 mod utf8;
 pub mod vault;
 pub mod web;
+pub mod web_panel;
 mod weather;
 
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).

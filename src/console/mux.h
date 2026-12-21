@@ -142,6 +142,8 @@ struct mux {
     struct float_win changes_win;
     struct bm_todo *todo;
     struct float_win todo_win;
+    struct bm_web *web;
+    struct float_win web_win;
     bool todo_top, todo_saved_valid;
     int todo_saved_x, todo_saved_y, todo_saved_w, todo_saved_h;
     int64_t workspace_started;

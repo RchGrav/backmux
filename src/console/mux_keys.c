@@ -298,6 +298,7 @@ static void open_floater(struct mux *m, enum floater f, const struct pane *here)
     mux_panels_stop(m); /* the map panels are hidden while either is up */
     mux_changes_hide(m);
     mux_todo_hide(m);
+    mux_web_hide(m);
     /* The Record Manager takes the whole screen, and attaching from it adds
      * a pane: inline, the terminal goes to the alternate screen before the
      * manager draws, so the person's own screen - their lines above the

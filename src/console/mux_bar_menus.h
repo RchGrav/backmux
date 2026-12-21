@@ -27,4 +27,5 @@ void mux_shelf_draw(struct mux *m);
 void mux_shelf_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_shelf_mouse(struct mux *m, int b, int row, int col, bool release);
 
+#include "mux_web.h"
 #endif /* BACKMUX_CONSOLE_MUX_BAR_MENUS_H */

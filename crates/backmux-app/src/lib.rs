@@ -25,6 +25,7 @@ mod message;
 mod receipts;
 mod terminal_messages;
 mod todo;
+mod web_server;
 #[cfg(not(test))]
 mod launch;
 #[cfg(not(test))]

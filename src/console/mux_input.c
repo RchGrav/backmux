@@ -306,6 +306,8 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         mux_floater_key(m, k, n);
     } else if (m->pn.keys == PANEL_TODO) {
         mux_todo_key(m, k, n);
+    } else if (m->pn.keys == PANEL_WEB) {
+        mux_web_key(m, k, n);
     } else if (m->pn.keys == PANEL_AGENTS) {
         mux_changes_key(m, k, n);
     } else if (m->mode != MODE_NONE && mux_mode_key(m, k, n)) {
@@ -444,9 +446,9 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                         chat_input(m->chat, s, k, m->now);
                         continue;
                     }
-                    bool taken = m->todo_top
+                    bool taken = mux_web_mouse(m, mb, my - 1, mx - 1, release) || (m->todo_top
                         ? (mux_todo_mouse(m, mb, my - 1, mx - 1, release) || mux_changes_mouse(m, mb, my - 1, mx - 1, release))
-                        : (mux_changes_mouse(m, mb, my - 1, mx - 1, release) || mux_todo_mouse(m, mb, my - 1, mx - 1, release));
+                        : (mux_changes_mouse(m, mb, my - 1, mx - 1, release) || mux_todo_mouse(m, mb, my - 1, mx - 1, release)));
                     if (taken) continue;
                     /* the map panels take what is theirs first (mux_panels_first);
                      * chat picks out what is its own (its window, a drag of

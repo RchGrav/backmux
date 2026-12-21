@@ -10,6 +10,7 @@ const BM_TODO_REDRAW: c_int = 1;
 const BM_TODO_CLOSE: c_int = 2;
 const BM_TODO_NOTICE: c_int = 3;
 const BM_TODO_GEOM: c_int = 4;
+const BM_TODO_OPEN_WEB: c_int = 5;
 
 const BM_TODO_GEOM_NONE: c_int = 0;
 const BM_TODO_GEOM_EXPAND_TOGGLE: c_int = 1;
@@ -108,6 +109,10 @@ impl BmTodo {
             },
             TodoAction::Close => BmTodoOutcome {
                 kind: BM_TODO_CLOSE,
+                ..Default::default()
+            },
+            TodoAction::OpenWeb => BmTodoOutcome {
+                kind: BM_TODO_OPEN_WEB,
                 ..Default::default()
             },
             TodoAction::Notice(msg) => {

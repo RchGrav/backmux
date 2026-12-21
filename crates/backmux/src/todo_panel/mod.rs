@@ -150,6 +150,7 @@ pub enum TodoAction {
     Close,
     Notice(String),
     Geom(TodoGeomOp),
+    OpenWeb,
 }
 
 pub struct TodoPanel {

@@ -19,7 +19,7 @@ struct comp_style;
 
 /* Zero is none, so a terminal starts with no panel open, pressed, or
  * holding the keyboard. */
-enum { PANEL_TODO = -2, PANEL_AGENTS = -1, PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
+enum { PANEL_WEB = -3, PANEL_TODO = -2, PANEL_AGENTS = -1, PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
 
 /* The bodies, under the title bar. The Window Panel: 3 by 3 windows, each
  * 2 by 2 quads of 2 rows by 7 columns, with a line between and around. The

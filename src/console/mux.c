@@ -1,6 +1,7 @@
 /* Console operations for the Rust compositor loop in backmux-app. */
 #include "mux.h"
 #include "backmux/app.h"
+#include "backmux/app_web.h"
 #include "mux_export.h"
 #include "bus.h"
 #include "mux_share.h"
@@ -97,7 +98,7 @@ static void on_config_watch_event(struct mux *m) {
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, config, changes_fd, todo_start, todo_count, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, config, changes_fd, web_fd, todo_start, todo_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons;
 };
 
@@ -203,12 +204,13 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     m->watermarks = bm_watermarks_new();
-    *fd_cap = 15 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 16 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     char init_cwd[BACKMUX_PATH_MAX] = "";
     if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
     m->todo = bm_todo_open(store->base, init_cwd[0] ? init_cwd : NULL);
+    m->web = bm_web_open(store->base, init_cwd[0] ? init_cwd : NULL);
     if (m->todo) {
         char note[192];
         if (bm_todo_take_notice(m->todo, note, sizeof(note)) > 0) mux_notice(m, "%s", note);
@@ -278,7 +280,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&
-        !mux_changes_open(m) && !mux_todo_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+        !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
          * be in the first */
         struct pane *p = NULL;
@@ -367,6 +369,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     console->todo_start = (int)nf;
     console->todo_count = m->todo ? (int)bm_todo_poll_fds(m->todo, pfds + nf, 2) : 0;
     nf += console->todo_count;
+    console->web_fd = -1;
+    int wfd = m->web ? bm_web_watch_fd(m->web) : -1;
+    if (wfd >= 0) { console->web_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = wfd, .events = POLLIN}; }
     wait->pane_count = 0;
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
@@ -439,6 +444,9 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     }
     if (ready && console->changes_fd >= 0 && (pfds[console->changes_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
         if (m->changes && bm_changes_on_watch_ready(m->changes)) m->dirty = true;
+    }
+    if (ready && console->web_fd >= 0 && (pfds[console->web_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
+        if (m->web && bm_web_on_ready(m->web)) m->dirty = true;
     }
     if (ready && console->todo_count > 0 && m->todo) {
         bool hit = false;
@@ -513,6 +521,7 @@ void bm_console_close(struct bm_console *console, int result) {
     mux_manager_close(m);
     if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
     if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }
+    if (m->web) { bm_web_close(m->web); m->web = NULL; }
     if (m->comp_cap) { bm_comp_capture_close(m->comp_cap); m->comp_cap = NULL; }
     mux_export_forget(m);
     mux_slide_stop(m);

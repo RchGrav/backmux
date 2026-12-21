@@ -232,6 +232,7 @@ impl TodoPanel {
                 }
             }
             b"u" => self.trigger_action("replay_undo"),
+            b"W" => TodoAction::OpenWeb,
             b"x" => self.trigger_action("replay_exclude"),
             b"\x1b[A" | b"k" => self.move_selection(-1, body_rows),
             b"\x1b[B" | b"j" => self.move_selection(1, body_rows),

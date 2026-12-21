@@ -205,6 +205,8 @@ static void apply_todo_outcome(struct mux *m, struct bm_todo_outcome out) {
         m->dirty = true;
     } else if (out.kind == BM_TODO_GEOM) {
         apply_todo_geom(m, &out);
+    } else if (out.kind == BM_TODO_OPEN_WEB) {
+        mux_web_open_focus(m);
     } else if (out.kind == BM_TODO_REDRAW) {
         m->dirty = true;
     }

@@ -40,7 +40,8 @@ enum {
     BM_TODO_REDRAW = 1,
     BM_TODO_CLOSE = 2,
     BM_TODO_NOTICE = 3,
-    BM_TODO_GEOM = 4
+    BM_TODO_GEOM = 4,
+    BM_TODO_OPEN_WEB = 5
 };
 
 enum {

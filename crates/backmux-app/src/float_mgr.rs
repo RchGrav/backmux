@@ -3,7 +3,7 @@
 use libc::c_int;
 use std::ffi::CStr;
 
-pub const FLOAT_COUNT: usize = 6;
+pub const FLOAT_COUNT: usize = 7;
 
 pub(crate) const FLOAT_LABELS: [&CStr; FLOAT_COUNT] = [
     c"Chat",
@@ -12,6 +12,7 @@ pub(crate) const FLOAT_LABELS: [&CStr; FLOAT_COUNT] = [
     c"Zoom bar",
     c"Todo",
     c"Agents",
+    c"Server",
 ];
 
 #[repr(C)]
