@@ -839,6 +839,14 @@
       "resolved": false,
       "updated_ms": 1797883488365,
       "workpad": false
+    },
+    {
+      "body": "Wave 8A implemented on feature/wave8a-bm60-crash-recovery: Rust-owned recovery model + atomic 0600 crash_map.json rotation (include/backmux/app_recovery.h, crates/backmux-app/src/{recovery,recovery_map,recovery_tests}.rs), Menu -> Recover Lost... (app_bar.h, bar_menu.rs), thin C adapter (src/console/mux_recovery.{h,c} + resident startup trigger in mux.c), and tests/test_bm60_crash_recovery.sh. Verified macOS arm64: make -j4 backmux backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 68/68, test_bm60_crash_recovery.sh (120x40 & 80x24 PNGs visually inspected), and test_wave2b_ergonomics.sh all PASS. Caught & fixed user-store record dir (<store_base>/<id>.json vs <sys>/runs/<id>.json) and resident cmd startup gate.",
+      "id": 435,
+      "issue": 60,
+      "resolved": false,
+      "updated_ms": 1797887559426,
+      "workpad": false
     }
   ],
   "events": [
@@ -5604,6 +5612,28 @@
       "seq": 433,
       "state": "In Progress",
       "time_ms": 1797883488365
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 60,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 434,
+      "state": "In Progress",
+      "time_ms": 1797886877218
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 60,
+      "note": "Wave 8A implemented on feature/wave8a-bm60-crash-recovery: Rust-owned recovery model + atomic 0600 crash_map.json rotation (include/backmux/app_recovery.h, crates/backmux-app/src/{recovery,recovery_map,recovery_tests}.rs), Menu -> Recover Lost... (app_bar.h, bar_menu.rs), thin C adapter (src/console/mux_recovery.{h,c} + resident startup trigger in mux.c), and tests/test_bm60_crash_recovery.sh. Verified macOS arm64: make -j4 backmux backmux-test (-Werror), make lint, clippy -D warnings, backmux-app 68/68, test_bm60_crash_recovery.sh (120x40 & 80x24 PNGs visually inspected), and test_wave2b_ergonomics.sh all PASS. Caught & fixed user-store record dir (<store_base>/<id>.json vs <sys>/runs/<id>.json) and resident cmd startup gate.",
+      "related": null,
+      "revision": 0,
+      "seq": 435,
+      "state": "In Progress",
+      "time_ms": 1797887559426
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6644,10 +6674,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Backlog",
+      "state": "In Progress",
       "ticket": true,
       "title": "Surface post-crash Lost sessions on startup with batch recall, map layout placement, and sudo re-elevation",
-      "updated_ms": 1797840072724
+      "updated_ms": 1797887559426
     },
     {
       "assignee": null,

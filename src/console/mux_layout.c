@@ -112,6 +112,9 @@ void mux_relayout(struct mux *m) {
         for (int c = 0; c < cells; c++) m->cell[c] = m->active ? m->active : m->cell[0];
     mux_band_lay_out(m, rows, cols);
     mux_place_parts(m);
+    if (!m->dry) {
+        mux_recovery_persist_map(m);
+    }
     m->dirty = true;
     if (!m->dry) m->advertise = true;
 }

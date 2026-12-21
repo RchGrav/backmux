@@ -86,7 +86,7 @@ static inline const char *mux_pane_harness(const struct pane *p) {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX, FL_RECOVERY };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -177,6 +177,7 @@ struct mux {
     struct bm_zoom_peek *zoom_peek; /* Rust-owned non-destructive zoom/peek, bar pins, Window Panel menu */
     struct bm_float_mgr *floats;    /* Rust-owned float geometry, Pin, dodge, Shelf (N) */
     struct bm_bar *bar;             /* Rust-owned bottom bar layout, Menu, Button Manager */
+    struct bm_recovery *recovery;   /* Rust-owned post-crash Lost discovery & crash_map.json */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
@@ -558,6 +559,7 @@ bool mux_help_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_draw_bar(struct mux *m, bool effects);
 void mux_bar_click(struct mux *m, enum bar_act act, int payload);
 #include "mux_bar_menus.h"
+#include "mux_recovery.h"
 /* mux_keys.c */
 int mux_edit_pane(const struct mux *m, const struct pane *p, char *name, char *message, size_t size);
 void mux_prompt_open(struct mux *m, enum prompt kind);
