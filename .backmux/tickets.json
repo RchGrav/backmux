@@ -591,6 +591,30 @@
       "resolved": false,
       "updated_ms": 1797828274620,
       "workpad": false
+    },
+    {
+      "body": "--text Additional requirements from Rich (2026-12-20):\n1. Raise DEFAULT_HOLD_MS in crates/backmux-app/src/pty_msg.rs from 15_000 (15s) to 180_000 (3 min) while packing BmPtyTyping to u8/u16 so thinking pauses >15s never flush an incoming PTY message into half-typed user input (keep BACKMUX_PTY_MSG_HOLD_MS override for tests).\n2. Zero-legacy / zero-migration-cruft standard (pre-1.0): do NOT keep backwards-compatibility shims, data-migration code, or dead superseded state; delete dead/superseded fields and compatibility branches cleanly instead of maintaining dual paths.",
+      "id": 362,
+      "issue": 57,
+      "resolved": false,
+      "updated_ms": 1797829306133,
+      "workpad": false
+    },
+    {
+      "body": "--text Additional standard from Rich (2026-12-20):\n- Zero-legacy clean-cutover: when unifying into the compact Rust headless process holder, delete superseded broker.c and C backmux-shim code cleanly without maintaining legacy shim protocols or compatibility migration wrappers.\n- Keep architecture-independent assets (single shared font, web player bundles, recipes) separate from tiny per-arch remote holders, compressed with Zstd instead of gzip.",
+      "id": 363,
+      "issue": 30,
+      "resolved": false,
+      "updated_ms": 1797829306163,
+      "workpad": false
+    },
+    {
+      "body": "--text Clarification from Rich (2026-12-20): screenshot --image (src/screen/render.c) is a FIRST-CLASS hot-path feature (pixel-locked 8x16*scale integer grid with ruler, red cursor ring, cyan mouse reticle, and procedural box/arc/block/Braille geometry — directly used for TUI verification and computer-use agents).\n\nLeave font_data.h / render.c untouched until Rich chooses between two proposals:\n- Proposal A (Recommended): Single shared compact OFL vector monospace .ttf (~80-120 KB Zstd-packed) + tiny scanline curve rasterizer cached per scale into an in-memory cell atlas (keeping procedural box/arc/block/Braille geometry, sharp anti-aliased text at --scale 2..4, shared 1x with Web UI & libth canvas_draw.js; ~2.7 MB smaller binary).\n- Proposal B: Two-tier hot O(1) direct-indexed uncompressed ASCII/Latin table (~6 KB, faster than today's binary search, zero unpack on typical screenshots) + cold Zstd-compressed 256-codepoint Unifont/Emoji pages (~420 KB, uint16_t 16-byte offsets) cached on first hit (~2.4 MB saved, 100% airgapped 61,821-glyph bitmap parity).",
+      "id": 364,
+      "issue": 58,
+      "resolved": false,
+      "updated_ms": 1797829306186,
+      "workpad": false
     }
   ],
   "events": [
@@ -4542,6 +4566,61 @@
       "seq": 359,
       "state": "Human Review",
       "time_ms": 1797828274620
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 58,
+      "note": "Measured binary audit findings (nm -S --size-sort on installed binary, Makefile, Cargo.lock):\n\n1. Cross-arch shims (Makefile:59-63, scripts/build_remote_builds.sh):\n   - SHIM_SRCS already excludes src/screen/render.c, so font_data.h is NOT duplicated 4x inside remote-builds/*.gz.\n   - However, remote-builds/*.gz still embeds up to 4 full per-arch static C+Rust backmux-shim binaries (libvterm + libth + zstd) compressed with gzip even though backmux already links Zstd (311 KiB).\n\n2. src/screen/font_data.h = 2,818.8 KiB (2.88 MB) raw uncompressed .rodata:\n   - font_bits 1,838,096 B + emoji_mask 549,376 B + 32-bit font_cp 247,284 B + 32-bit font_off 247,284 B.\n   - Touched only during 'backmux screenshot --image <png>'.\n   - Packing offsets to exact-width uint16_t 16-byte glyph blocks / range runs and Zstd-compressing the font table once using the zstd codec already linked in libth (lazy-unpacked only when --image runs, and shareable with Web UI/player on demand) saves ~2.2+ MB.\n\n3. Second entire font/text-shaping engine bundled via resvg (crates/backmux-app/Cargo.toml:18):\n   - features = [\"system-fonts\", \"text\"] pulls in rustybuzz (155 KiB), ttf-parser (100 KiB), fontdb, fontconfig-parser, unicode-bidi, unicode-script, unicode-ccc (~15+ crates, ~400+ KiB) just for watermark.rs:47-53 <text> fallback when rasterizing SVG brand icons into 2x4 Braille watermarks.\n   - resvg/tiny-skia also pulls in Rust png + fdeflate + miniz_oxide alongside Backmux's C PNG writer (src/screen/png.c).\n\n4. 983,041 B (~1 MB) permanent static .bss (hex.0):\n   - src/runtime/shell_run.c:89 allocates static char hex[2 * RUN_CHUNK + 1] permanently in every process even when shell_run never executes.\n\n5. Overlapping crates in Cargo.lock (452 packages, 33 duplicate-version families):\n   - C sha256.c + sha2 (0.10 & 0.11) + ring SHA-256\n   - 4 Unix syscall crates: libc, rustix (0.38 & 1.1), nix (0.31)\n   - rand (0.8, 0.9, 0.10) + getrandom (0.2, 0.3, 0.4)\n   - regex + fancy_regex; time + jiff; unicode-width (0.1 & 0.2)\n   - Legacy 35,650-line ratatui/crossterm crates/backmux/src/ui/ ACP TUI (to remove cleanly once Native Agent Launcher + Web UI fully supersede backmux interface).\n\nExecution plan:\n- Immediate safe cuts (Wave 5-CI alongside BM-56 + BM-57):\n  (a) Drop features = [\"system-fonts\", \"text\"] from resvg in crates/backmux-app/Cargo.toml:18 and remove the 7-line fontdb block in crates/backmux-app/src/watermark.rs:47-53 (verify watermark tests & registry icons still render).\n  (b) Replace static char hex[2 * RUN_CHUNK + 1] in src/runtime/shell_run.c:89 with dynamic allocation freed on return (or chunked encoding).\n- Dedicated consolidation pass (coordinate with BM-30):\n  (c) Compress src/screen/font_data.h once with Zstd + exact-width uint16_t block offsets (lazy-unpacked via libth's Zstd only when --image runs; shareable with Web UI/player).\n  (d) Separate arch-independent assets (font, web player bundles, recipes) from tiny per-arch headless Rust remote holders in BM-30, compressed with Zstd instead of gzip.\n  (e) Deduplicate overlapping Cargo.lock crate families and schedule clean removal of legacy ratatui/crossterm ui/.",
+      "related": null,
+      "revision": 0,
+      "seq": 360,
+      "state": "Todo",
+      "time_ms": 1797828784694
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 29,
+      "note": "--note Wave 5A verified on Mac Studio & WSL2 (including peer-review fixes 5672bdb3 + help-wrap/welcome sync 8da17344). All checks PASS: make lint, cppcheck, GCC & Clang -std=c11 -Wall -Wextra -Wpedantic -Werror -O2, clippy -D warnings, backmux-app (68/68), backmux targeted (73/73), test_native_launcher.sh, test_mcp_http_a2a.py, test_agents_panel.sh, test_interface.sh, test_interface_keys.sh, test_first_run.sh, test_first_run_edge.sh, test_web_panel.sh, both test_help.sh tests, todo_ui_e2e.py, FULL 11/11 test_project_history.sh, and nested TUI dogfooding (120x36 text ruler + PNG screenshot inspected). Merged to dev and installed (0.6.8-482832d8).",
+      "related": null,
+      "revision": 0,
+      "seq": 361,
+      "state": "Done",
+      "time_ms": 1797829306108
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 57,
+      "note": "--text Additional requirements from Rich (2026-12-20):\n1. Raise DEFAULT_HOLD_MS in crates/backmux-app/src/pty_msg.rs from 15_000 (15s) to 180_000 (3 min) while packing BmPtyTyping to u8/u16 so thinking pauses >15s never flush an incoming PTY message into half-typed user input (keep BACKMUX_PTY_MSG_HOLD_MS override for tests).\n2. Zero-legacy / zero-migration-cruft standard (pre-1.0): do NOT keep backwards-compatibility shims, data-migration code, or dead superseded state; delete dead/superseded fields and compatibility branches cleanly instead of maintaining dual paths.",
+      "related": null,
+      "revision": 0,
+      "seq": 362,
+      "state": "Todo",
+      "time_ms": 1797829306133
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 30,
+      "note": "--text Additional standard from Rich (2026-12-20):\n- Zero-legacy clean-cutover: when unifying into the compact Rust headless process holder, delete superseded broker.c and C backmux-shim code cleanly without maintaining legacy shim protocols or compatibility migration wrappers.\n- Keep architecture-independent assets (single shared font, web player bundles, recipes) separate from tiny per-arch remote holders, compressed with Zstd instead of gzip.",
+      "related": null,
+      "revision": 0,
+      "seq": 363,
+      "state": "Backlog",
+      "time_ms": 1797829306163
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 58,
+      "note": "--text Clarification from Rich (2026-12-20): screenshot --image (src/screen/render.c) is a FIRST-CLASS hot-path feature (pixel-locked 8x16*scale integer grid with ruler, red cursor ring, cyan mouse reticle, and procedural box/arc/block/Braille geometry — directly used for TUI verification and computer-use agents).\n\nLeave font_data.h / render.c untouched until Rich chooses between two proposals:\n- Proposal A (Recommended): Single shared compact OFL vector monospace .ttf (~80-120 KB Zstd-packed) + tiny scanline curve rasterizer cached per scale into an in-memory cell atlas (keeping procedural box/arc/block/Braille geometry, sharp anti-aliased text at --scale 2..4, shared 1x with Web UI & libth canvas_draw.js; ~2.7 MB smaller binary).\n- Proposal B: Two-tier hot O(1) direct-indexed uncompressed ASCII/Latin table (~6 KB, faster than today's binary search, zero unpack on typical screenshots) + cold Zstd-compressed 256-codepoint Unifont/Emoji pages (~420 KB, uint16_t 16-byte offsets) cached on first hit (~2.4 MB saved, 100% airgapped 61,821-glyph bitmap parity).",
+      "related": null,
+      "revision": 0,
+      "seq": 364,
+      "state": "Todo",
+      "time_ms": 1797829306186
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4982,10 +5061,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Phase 4: Native Ctrl-Space / agent launcher, trim interface UI, auto-MCP & A2A bus",
-      "updated_ms": 1797828274620
+      "updated_ms": 1797829306108
     },
     {
       "assignee": null,
@@ -5002,7 +5081,7 @@
       "state": "Backlog",
       "ticket": true,
       "title": "Phase 5: Unify local broker & remote shim into Rust holder w/ Format 6 WSS transport",
-      "updated_ms": 1797810898713
+      "updated_ms": 1797829306163
     },
     {
       "assignee": null,
@@ -5524,7 +5603,28 @@
       "state": "Todo",
       "ticket": true,
       "title": "Tighten Rust/C FFI and application state to exact-width types (u8/u16/bitflags, inline fixed IDs)",
-      "updated_ms": 1797827809609
+      "updated_ms": 1797829306133
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Measured binary audit findings (nm -S --size-sort on installed binary, Makefile, Cargo.lock):\n\n1. Cross-arch shims (Makefile:59-63, scripts/build_remote_builds.sh):\n   - SHIM_SRCS already excludes src/screen/render.c, so font_data.h is NOT duplicated 4x inside remote-builds/*.gz.\n   - However, remote-builds/*.gz still embeds up to 4 full per-arch static C+Rust backmux-shim binaries (libvterm + libth + zstd) compressed with gzip even though backmux already links Zstd (311 KiB).\n\n2. src/screen/font_data.h = 2,818.8 KiB (2.88 MB) raw uncompressed .rodata:\n   - font_bits 1,838,096 B + emoji_mask 549,376 B + 32-bit font_cp 247,284 B + 32-bit font_off 247,284 B.\n   - Touched only during 'backmux screenshot --image <png>'.\n   - Packing offsets to exact-width uint16_t 16-byte glyph blocks / range runs and Zstd-compressing the font table once using the zstd codec already linked in libth (lazy-unpacked only when --image runs, and shareable with Web UI/player on demand) saves ~2.2+ MB.\n\n3. Second entire font/text-shaping engine bundled via resvg (crates/backmux-app/Cargo.toml:18):\n   - features = [\"system-fonts\", \"text\"] pulls in rustybuzz (155 KiB), ttf-parser (100 KiB), fontdb, fontconfig-parser, unicode-bidi, unicode-script, unicode-ccc (~15+ crates, ~400+ KiB) just for watermark.rs:47-53 <text> fallback when rasterizing SVG brand icons into 2x4 Braille watermarks.\n   - resvg/tiny-skia also pulls in Rust png + fdeflate + miniz_oxide alongside Backmux's C PNG writer (src/screen/png.c).\n\n4. 983,041 B (~1 MB) permanent static .bss (hex.0):\n   - src/runtime/shell_run.c:89 allocates static char hex[2 * RUN_CHUNK + 1] permanently in every process even when shell_run never executes.\n\n5. Overlapping crates in Cargo.lock (452 packages, 33 duplicate-version families):\n   - C sha256.c + sha2 (0.10 & 0.11) + ring SHA-256\n   - 4 Unix syscall crates: libc, rustix (0.38 & 1.1), nix (0.31)\n   - rand (0.8, 0.9, 0.10) + getrandom (0.2, 0.3, 0.4)\n   - regex + fancy_regex; time + jiff; unicode-width (0.1 & 0.2)\n   - Legacy 35,650-line ratatui/crossterm crates/backmux/src/ui/ ACP TUI (to remove cleanly once Native Agent Launcher + Web UI fully supersede backmux interface).\n\nExecution plan:\n- Immediate safe cuts (Wave 5-CI alongside BM-56 + BM-57):\n  (a) Drop features = [\"system-fonts\", \"text\"] from resvg in crates/backmux-app/Cargo.toml:18 and remove the 7-line fontdb block in crates/backmux-app/src/watermark.rs:47-53 (verify watermark tests & registry icons still render).\n  (b) Replace static char hex[2 * RUN_CHUNK + 1] in src/runtime/shell_run.c:89 with dynamic allocation freed on return (or chunked encoding).\n- Dedicated consolidation pass (coordinate with BM-30):\n  (c) Compress src/screen/font_data.h once with Zstd + exact-width uint16_t block offsets (lazy-unpacked via libth's Zstd only when --image runs; shareable with Web UI/player).\n  (d) Separate arch-independent assets (font, web player bundles, recipes) from tiny per-arch headless Rust remote holders in BM-30, compressed with Zstd instead of gzip.\n  (e) Deduplicate overlapping Cargo.lock crate families and schedule clean removal of legacy ratatui/crossterm ui/.",
+      "duplicate_of": null,
+      "id": 58,
+      "labels": [
+        "binary-size",
+        "compactness",
+        "deps",
+        "fonts",
+        "frugality"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Consolidate single Zstd-packed font asset, drop duplicate resvg font engine & 983 KB static BSS, and deduplicate overlapping crates",
+      "updated_ms": 1797829306186
     }
   ],
   "relations": [
