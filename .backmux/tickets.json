@@ -567,6 +567,14 @@
       "resolved": false,
       "updated_ms": 1797825614411,
       "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (b9e03a5a) and WSL2 Linux (cppcheck 308/308, all 3 lints, clippy -D warnings, backmux-app & backmux unit tests, todo_native_runner.py, help checks, test_todo_window.sh, test_web_panel.sh, full todo_ui_e2e.py, full 11/11 test_project_history.sh) and merged to dev.",
+      "id": 352,
+      "issue": 27,
+      "resolved": false,
+      "updated_ms": 1797826315188,
+      "workpad": false
     }
   ],
   "events": [
@@ -4430,6 +4438,39 @@
       "seq": 351,
       "state": "Human Review",
       "time_ms": 1797825614411
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 27,
+      "note": "Verified on Mac Studio (b9e03a5a) and WSL2 Linux (cppcheck 308/308, all 3 lints, clippy -D warnings, backmux-app & backmux unit tests, todo_native_runner.py, help checks, test_todo_window.sh, test_web_panel.sh, full todo_ui_e2e.py, full 11/11 test_project_history.sh) and merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 352,
+      "state": "Human Review",
+      "time_ms": 1797826315188
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 27,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 353,
+      "state": "Done",
+      "time_ms": 1797826315213
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 29,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 354,
+      "state": "Todo",
+      "time_ms": 1797826315238
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4838,10 +4879,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Phase 2: Decouple Todo from ACP with native CLI runner, harness pool & peer review",
-      "updated_ms": 1797825614411
+      "updated_ms": 1797826315213
     },
     {
       "assignee": null,
@@ -4870,10 +4911,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Backlog",
+      "state": "Todo",
       "ticket": true,
       "title": "Phase 4: Native Ctrl-Space / agent launcher, trim interface UI, auto-MCP & A2A bus",
-      "updated_ms": 1797782771637
+      "updated_ms": 1797826315238
     },
     {
       "assignee": null,
