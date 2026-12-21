@@ -36,7 +36,7 @@ int backmux_prepare_shell(void *ctx) {
     } else dprintf(STDOUT_FILENO, "  Backmux\n");
     if (ws.ws_col >= 42 && ws.ws_row >= 11) {
         dprintf(STDOUT_FILENO, "\n  Press %s, then a key\n", prefix);
-        const char *hints[] = {"Enter  New shell", "r      Record Manager", "/      Agent interface",
+        const char *hints[] = {"Enter  New shell", "r      Record Manager", "/      Launch agent",
                                "c      Chat", "e      Effects", "?      Keyboard shortcuts"};
         for (int i = 0; i < 6; i++)
             dprintf(STDOUT_FILENO, "  %s%.5s%s%s\n", color ? "\033[1;36m" : "", hints[i], color ? "\033[0m" : "", hints[i] + 5);
