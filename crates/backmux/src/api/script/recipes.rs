@@ -16,14 +16,40 @@ pub(super) struct BuiltinRecipe {
     pub source: &'static str,
 }
 
-const BUILTINS: &[BuiltinRecipe] = &[BuiltinRecipe {
-    name: "todo_rollup",
-    description: "Summarize project Todo counts by normalized state, open priority, proposals, and active runs.",
-    source: include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../scripts/recipes/todo_rollup.py"
-    )),
-}];
+const BUILTINS: &[BuiltinRecipe] = &[
+    BuiltinRecipe {
+        name: "todo_rollup",
+        description: "Summarize project Todo counts by normalized state, open priority, proposals, and active runs.",
+        source: include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/recipes/todo_rollup.py"
+        )),
+    },
+    BuiltinRecipe {
+        name: "agent_discover",
+        description: "Discover installed native agent CLIs, saved named profiles, activated accounts, and Vault key names.",
+        source: include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/recipes/agent_discover.py"
+        )),
+    },
+    BuiltinRecipe {
+        name: "agent_plan",
+        description: "Build a multi-angle (by_harness / by_model) agent matrix filtered to activated accounts and Vault keys.",
+        source: include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/recipes/agent_plan.py"
+        )),
+    },
+    BuiltinRecipe {
+        name: "agent_custom",
+        description: "Custom Agents Menu hook triggered by the [Custom] button (override in .backmux/scripts/agent_custom.py).",
+        source: include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/recipes/agent_custom.py"
+        )),
+    },
+];
 
 pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty()

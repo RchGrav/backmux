@@ -61,6 +61,40 @@ impl Runner<'_> {
         if name == "agent.list" {
             return self.agent_list();
         }
+        if name == "agent.profiles" {
+            let profiles = crate::bmux::profiles::load_profiles(&self.config.store_dir);
+            let home = crate::util::sys::resolve_home_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let vpath = self
+                .config
+                .vault_path
+                .clone()
+                .unwrap_or_else(|| self.config.store_dir.join("vault"));
+            let vault = crate::vault::Vault::open(vpath).ok();
+            let accounts = crate::agent_registry::discover_access(&home, vault.as_ref());
+            let mut data = json!({"profiles": profiles, "accounts": accounts});
+            if let Some(masker) = self.masker {
+                crate::vault::mask::mask_json_value(&mut data, masker);
+            }
+            return Ok(Reply::ok(data));
+        }
+        if name == "credentials.list" {
+            let vpath = self
+                .config
+                .vault_path
+                .clone()
+                .unwrap_or_else(|| self.config.store_dir.join("vault"));
+            let entries = crate::vault::Vault::open(vpath)
+                .ok()
+                .map(|v| v.previews())
+                .unwrap_or_default();
+            let names = entries.iter().map(|(n, _)| n).collect::<Vec<_>>();
+            let masked = entries
+                .iter()
+                .map(|(n, v)| (n, v))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            return Ok(Reply::ok(json!({"names": names, "masked": masked})));
+        }
         if name == "logs.read" && x["follow"] != true {
             if let Some(bound) = self.bind_log(&x["target"], name)? {
                 return bound.read(self, false).map(|data| Reply::ok(json!(data)));

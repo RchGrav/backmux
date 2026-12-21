@@ -1,10 +1,12 @@
 //! Floating Agents toolbar panel: combines named agent profile management
-//! (`Agents` tab) with the existing ACP file-changes inbox (`Changes` tab).
+//! and multi-angle activated-account discovery (`Agents` tab) with the
+//! file-changes inbox (`Changes` tab).
 
 mod form;
 mod global;
 mod input;
 mod live;
+mod matrix;
 mod render;
 mod render_form;
 
@@ -16,9 +18,12 @@ use crate::agent_registry::harness_label;
 use crate::bmux::gateway::harness;
 use crate::bmux::profiles::{self, AgentProfile};
 use crate::changes_inbox::{BarSummary, ChangesInbox, EditLaunch, InboxAction};
+use crate::util::sys::resolve_home_dir;
+use crate::vault::Vault;
 
 use self::form::AgentForm;
 use self::live::LiveBrokerRow;
+use self::matrix::{AgentsView, MatrixRow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelTab {
@@ -45,22 +50,16 @@ pub struct AgentsPanel {
     changes: ChangesInbox,
     open: bool,
     tab: PanelTab,
+    view: AgentsView,
     profiles: Vec<AgentProfile>,
     live: Vec<LiveBrokerRow>,
+    matrix_rows: Vec<MatrixRow>,
     global: Option<String>,
     selected: usize,
     mode: AgentsMode,
     notice: Option<String>,
     last_render_cols: Option<usize>,
     catalog_fetch: Option<CatalogFetch>,
-}
-
-fn backmux_exe() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.into_os_string().into_string().ok())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "backmux".to_string())
 }
 
 impl AgentsPanel {
@@ -70,8 +69,10 @@ impl AgentsPanel {
             store,
             open: false,
             tab: PanelTab::Agents,
+            view: AgentsView::Profiles,
             profiles: Vec::new(),
             live: Vec::new(),
+            matrix_rows: Vec::new(),
             global: None,
             selected: 0,
             mode: AgentsMode::List,
@@ -240,6 +241,7 @@ impl AgentsPanel {
         self.profiles = profiles::load_profiles(&self.store);
         self.global = global::configured();
         self.live.clear();
+        self.refresh_matrix();
         let len = self.list_len();
         if len == 0 {
             self.selected = 0;
@@ -248,7 +250,27 @@ impl AgentsPanel {
         }
     }
 
+    pub(super) fn refresh_matrix(&mut self) {
+        if self.view == AgentsView::Profiles {
+            self.matrix_rows.clear();
+            return;
+        }
+        let home = resolve_home_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let vault = Vault::open(self.store.join("vault")).ok();
+        let cwd = std::env::current_dir().ok();
+        self.matrix_rows = matrix::build_matrix_for_panel(
+            &self.store,
+            cwd.as_deref(),
+            &home,
+            vault.as_ref(),
+            self.view,
+        );
+    }
+
     fn list_len(&self) -> usize {
+        if self.view != AgentsView::Profiles {
+            return self.matrix_rows.len();
+        }
         self.profiles.len() + self.live.len() + usize::from(self.registry_default().is_some())
     }
 
@@ -268,7 +290,7 @@ impl AgentsPanel {
                 }
             }
         } else if let Some(live) = self.live.get(self.selected.saturating_sub(self.profiles.len())) {
-            format!("Running · {} · {} · e Edit and save a profile", live.id, live.profile.connection.summary())
+            format!("Running · {} · e Edit and save a profile", live.profile.connection.summary())
         } else if self.registry_default().is_some() {
             "This harness starts in new interfaces. Press e to save a profile or g to clear the global agent.".into()
         } else {
@@ -292,37 +314,47 @@ impl AgentsPanel {
     }
 
     fn launch_selected(&mut self) -> InboxAction {
+        if self.view != AgentsView::Profiles {
+            let Some(row) = self.matrix_rows.get(self.selected).cloned() else {
+                self.notice = Some("No activated accounts or Vault keys match this view.".into());
+                return InboxAction::Redraw;
+            };
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let pane_name = profiles::resolve_deterministic_launch_name(&self.store, &row.harness_id);
+            let argv = matrix::build_native_shell_argv(&self.store, &row.harness_id, &pane_name, Some(&row.model));
+            self.hide();
+            return InboxAction::OpenEditor(EditLaunch { cwd, pane_name, argv });
+        }
         if let Some(p) = self.profiles.get(self.selected).cloned() {
             let cwd = p
                 .cwd
                 .as_deref()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let pane_name = profiles::resolve_deterministic_launch_name(&self.store, &p.name);
+            let model = p.connection.to_route().map(|r| r.model);
+            let argv = matrix::build_native_shell_argv(
+                &self.store,
+                &p.harness,
+                &pane_name,
+                model.as_deref(),
+            );
+            self.hide();
+            return InboxAction::OpenEditor(EditLaunch { cwd, pane_name, argv });
+        }
+        if let Some(live) = self.live.get(self.selected.saturating_sub(self.profiles.len())).cloned() {
+            let cwd = live.profile.cwd.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            let argv = matrix::build_native_shell_argv(
+                &self.store,
+                &live.profile.harness,
+                &live.profile.name,
+                None,
+            );
             self.hide();
             return InboxAction::OpenEditor(EditLaunch {
                 cwd,
-                // Keep the disposable interface pane unnamed so the ACP broker
-                // itself claims the profile's alias cleanly.
-                pane_name: String::new(),
-                argv: vec![
-                    backmux_exe(),
-                    "interface".into(),
-                    "--profile".into(),
-                    p.name,
-                ],
-            });
-        }
-        if let Some(live) = self.live.get(self.selected.saturating_sub(self.profiles.len())).cloned() {
-            self.hide();
-            return InboxAction::OpenEditor(EditLaunch {
-                cwd: live.profile.cwd.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")),
-                pane_name: String::new(),
-                argv: vec![
-                    backmux_exe(),
-                    "interface".into(),
-                    "-r".into(),
-                    live.id,
-                ],
+                pane_name: live.profile.name,
+                argv,
             });
         }
         if self.registry_default().is_some() {
@@ -424,8 +456,9 @@ mod tests {
         let act = panel.handle_key(b"\r", 24, None);
         match act {
             InboxAction::OpenEditor(launch) => {
-                assert!(launch.argv.contains(&"interface".to_string()), "{:?}", launch.argv);
-                assert!(launch.argv.contains(&"--profile".to_string()), "{:?}", launch.argv);
+                assert!(!launch.argv.iter().any(|a| a == "interface"), "{:?}", launch.argv);
+                assert!(launch.argv.first().is_some_and(|a| a == "/bin/sh"), "{:?}", launch.argv);
+                assert!(!launch.pane_name.is_empty());
             }
             other => panic!("expected OpenEditor launch, got {other:?}"),
         }

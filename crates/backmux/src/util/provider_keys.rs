@@ -118,11 +118,3 @@ pub(crate) fn endpoint(key: Key) -> Option<(&'static str, &'static str)> {
     };
     Some(("openai", url))
 }
-
-pub(crate) fn private_env(key: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    upper.ends_with("_API_KEY")
-        || upper.ends_with("_AUTH_TOKEN")
-        || upper.ends_with("_ACCESS_TOKEN")
-        || upper.contains("SECRET")
-}

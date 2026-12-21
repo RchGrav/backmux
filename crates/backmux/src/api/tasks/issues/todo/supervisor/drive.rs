@@ -91,7 +91,6 @@ fn work(
         prepared: false,
         tracker: flow.tracker.clone(),
         blocked: false,
-        read_ms: flow.acp.read_timeout_ms.unwrap_or(5000),
         jobs: hooks::Jobs::new(&flow.hooks),
         claim,
         host: Host::open(cfg.clone()).map_err(error)?,

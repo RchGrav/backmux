@@ -4,6 +4,7 @@
 use crate::agent_registry::harness_label;
 use crate::changes_inbox::{CellRole, InboxSpan, RenderedInbox};
 
+use super::matrix::AgentsView;
 use super::{AgentsMode, AgentsPanel, PanelTab};
 
 pub(super) fn pad(s: &str, width: usize) -> String {
@@ -128,6 +129,9 @@ impl AgentsPanel {
     fn render_list(&self, body_rows: usize, body_cols: usize) -> RenderedInbox {
         let mut rows = vec![self.tab_header()];
         let w = body_cols.max(40);
+        if self.view != AgentsView::Profiles {
+            return self.render_matrix(rows, body_rows, body_cols, w);
+        }
         let name_w = 18.min(w / 4);
         let harn_w = 18.min(w / 4);
         let stat_w = 8;
@@ -233,13 +237,13 @@ impl AgentsPanel {
         if body_cols >= 55 {
             keys.push(("Enter", operation));
         }
-        keys.extend([("e", "Edit"), ("g", global)]);
-        if body_cols >= 99 {
+        keys.extend([("v", "Pivot"), ("x", "Custom"), ("e", "Edit"), ("g", global)]);
+        if body_cols >= 106 {
             keys.extend([("r", "Rename"), ("k", "Keep"), ("d", "Delete")]);
-        } else if body_cols >= 70 {
+        } else if body_cols >= 88 {
             keys.push(("d", "Del"));
         }
-        if body_cols >= 70 {
+        if body_cols >= 94 {
             keys.push(("Tab", "Changes"));
         }
         keys.push(("Esc", "Close"));
@@ -250,6 +254,85 @@ impl AgentsPanel {
                 Some(id) => format!("Agents · Global agent {}", super::global::label(id)),
                 None => "Agents · No global agent".into(),
             },
+            rows,
+        }
+    }
+
+    fn render_matrix(
+        &self,
+        mut rows: Vec<Vec<InboxSpan>>,
+        body_rows: usize,
+        body_cols: usize,
+        w: usize,
+    ) -> RenderedInbox {
+        let by_model = self.view == AgentsView::ByModel;
+        let c1_w = 18.min(w / 4);
+        let c2_w = 18.min(w / 4);
+        let c3_w = w.saturating_sub(c1_w + c2_w + 4).max(8);
+        let (h1, h2) = if by_model { ("MODEL", "HARNESS") } else { ("HARNESS", "MODEL") };
+        rows.push(plain(
+            CellRole::Accent,
+            format!(" {} {} {}", pad(h1, c1_w), pad(h2, c2_w), pad("ACCESS / SETTINGS", c3_w)),
+        ));
+        let messages = self.notice.as_deref()
+            .map(|note| wrap_prefixed(" ", note, body_cols.saturating_sub(1)))
+            .unwrap_or_default();
+        let footer_rows = 3 + messages.len();
+        let vp = body_rows.saturating_sub(2 + footer_rows).max(1);
+        let total = self.matrix_rows.len();
+        if total == 0 {
+            rows.push(plain(CellRole::Normal, ""));
+            rows.push(plain(CellRole::Normal, "  No activated accounts or Vault keys found."));
+            rows.push(plain(CellRole::Dim, "  Sign in to a harness CLI or add a key in Backmux Vault."));
+        } else {
+            let start = if total > vp && self.selected >= vp {
+                (self.selected + 1 - vp).min(total - vp)
+            } else {
+                0
+            };
+            for idx in start..(start + vp).min(total) {
+                let r = &self.matrix_rows[idx];
+                let sel = idx == self.selected;
+                let role = if sel { CellRole::Selected } else { CellRole::Normal };
+                let mark = if sel { "▸" } else { " " };
+                let (v1, v2) = if by_model {
+                    (r.model.as_str(), r.harness_name.as_str())
+                } else {
+                    (r.harness_name.as_str(), r.model.as_str())
+                };
+                let right = if r.installed {
+                    format!("{} · {}", r.access_label, r.settings)
+                } else {
+                    format!("{} · not on PATH", r.access_label)
+                };
+                rows.push(plain(
+                    role,
+                    format!("{mark}{} {} {}", pad(v1, c1_w), pad(v2, c2_w), pad(&right, c3_w)),
+                ));
+            }
+        }
+        while rows.len() + footer_rows < body_rows {
+            rows.push(plain(CellRole::Normal, ""));
+        }
+        for line in messages {
+            rows.push(plain(CellRole::Unread, line));
+        }
+        rows.push(plain(
+            CellRole::Dim,
+            pad(&format!(" View: {} (filtered to active accounts & Vault keys)", self.view.label()), body_cols)
+                .trim_end()
+                .to_string(),
+        ));
+        rows.push(plain(CellRole::Dim, "─".repeat(w.min(132))));
+        rows.push(footer_hints(&[
+            ("Enter", "Launch"),
+            ("v", "Pivot"),
+            ("x", "Custom"),
+            ("Tab", "Changes"),
+            ("Esc", "Close"),
+        ]));
+        RenderedInbox {
+            title: format!("Agents · {}", self.view.label()),
             rows,
         }
     }

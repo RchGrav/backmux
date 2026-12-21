@@ -172,6 +172,21 @@ int64_t bm_oauth_relay_remaining_ms(const bm_oauth_relay_t *relay);
  * frees the relay handle. */
 void bm_oauth_relay_stop(bm_oauth_relay_t *relay);
 
+/* Uncovers one masked .env line (`ENV=bmv1:<vault_name>:<...tail5>`) only for a
+ * verified Backmux-launched child/descendant matching `registry_id`.
+ * Returned strings are freed via `bm_secret_free`. */
+int bm_vault_uncover_dotenv_line(const bm_vault_t *vault,
+                                 const char *line,
+                                 const char *registry_id,
+                                 const char *program,
+                                 uint32_t child_pid,
+                                 uint32_t launcher_pid,
+                                 char **out_key,
+                                 char **out_name,
+                                 char **out_value,
+                                 char *err,
+                                 size_t err_cap);
+
 /* --- MCP stdio server and registry --- */
 
 typedef struct {

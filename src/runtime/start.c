@@ -503,7 +503,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     g_liveness_lock = fallback && waiter;
     g_output_lock = fallback && !waiter;
     struct bm_masker *secret_masker = NULL;
-    if (backmux_child_secrets_prepare(inv, store, opts->secretc, opts->secrets, &secret_masker) != 0) {
+    if (backmux_child_secrets_prepare(inv, store, opts->secretc, opts->secrets, envc, env, launch_argv, &secret_masker) != 0) {
         launch_undo(&u);
         return 1;
     }

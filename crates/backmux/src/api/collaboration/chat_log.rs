@@ -46,7 +46,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn hex_decode_lossy(raw: &str) -> String {
-    if raw.is_empty() || raw.len() % 2 != 0 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if raw.is_empty() || !raw.len().is_multiple_of(2) || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         return raw.to_owned();
     }
     let mut out = Vec::with_capacity(raw.len() / 2);

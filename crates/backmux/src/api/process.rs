@@ -227,12 +227,6 @@ fn platform_boot_id() -> Option<String> {
     None
 }
 
-pub(crate) fn current_boot_id() -> Option<String> {
-    SOURCE
-        .get()
-        .map_or_else(platform_boot_id, |source| source.boot_id())
-}
-
 static SOURCE: OnceLock<&'static dyn ProcessSource> = OnceLock::new();
 pub(crate) fn managed_agent_caller() -> bool {
     SOURCE.get().is_some_and(|source| source.managed_agent())

@@ -101,7 +101,6 @@ fn execute(host: &str, request: Value) -> Result<Value> {
 pub(super) struct Remote {
     pub host: String,
     key: Value,
-    relay: Option<Connection>,
 }
 impl Remote {
     pub fn prepare(
@@ -146,7 +145,6 @@ impl Remote {
             Self {
                 host: host.into(),
                 key,
-                relay: None,
             },
             created,
         ))
@@ -172,68 +170,6 @@ impl Remote {
         execute(&self.host, req)?;
         self.mark(c, "removed")
     }
-    pub fn serve(&mut self, c: &Context, run: i64, cfg: Config) -> Result<()> {
-        let mut req = self.key.clone();
-        req["op"] = json!("serve");
-        let watch = skills::land_watch(&c.skills);
-        for root in c.skills["roots"].as_array().unwrap() {
-            for skill in c.skills["skills"].as_array().unwrap() {
-                for (file, text) in skills::files(skill, &watch) {
-                    let name = format!(
-                        "{}/{}/{}",
-                        root.as_str().unwrap(),
-                        skill["name"].as_str().unwrap(),
-                        file
-                    );
-                    req["files"][name] = json!(text);
-                }
-            }
-        }
-        let (mut link, mut output, _) = connect(&self.host, req)?;
-        let mut input = link.child.stdin.take().unwrap();
-        let db = c.path.to_owned();
-        let mut local = Host::open(cfg).map_err(error)?;
-        std::thread::Builder::new().name("todo-tracker".into()).spawn(move||{
-            loop{
-                let mut line=String::new();
-                if !matches!(output.by_ref().take(LIMIT).read_line(&mut line),Ok(n) if n>0 && line.ends_with('\n')){break;}
-                let Ok(request)=serde_json::from_str::<Value>(&line) else{break};
-                let reply=relay(&mut local,&db,run,request).unwrap_or_else(|e|e);
-                if writeln!(input,"{}",reply.body).is_err(){break;}
-            }
-            local.close();
-        }).map_err(error)?;
-        self.relay = Some(link);
-        Ok(())
-    }
-}
-fn relay(host: &mut Host, db: &Path, run: i64, mut request: Value) -> Result<Reply> {
-    let name = request["name"].as_str().unwrap_or_default().to_owned();
-    if !matches!(
-        name.as_str(),
-        "todo.create"
-            | "todo.update"
-            | "todo.list"
-            | "todo.show"
-            | "todo.status"
-            | "todo.asset"
-            | "todo.upload"
-    ) {
-        return Err(invalid("Use a tracker operation on this worker."));
-    }
-    let args = &mut request["args"];
-    host.config.validate(&name, args).map_err(error)?;
-    if matches!(name.as_str(), "todo.create" | "todo.update") {
-        let mut reply = Runner::new(&host.config, Some(&host.masker)).todo_mutation(
-            db,
-            &name,
-            args,
-            Some(run),
-        )?;
-        mask_json_value(&mut reply, &host.masker);
-        return Ok(Reply::ok(reply));
-    }
-    host.call(&name, args.take(), Some(false)).map_err(error)
 }
 
 pub(super) fn hook(host: &str, path: &Path, id: i64, script: &str, root: &Path) -> Result<Value> {
@@ -333,7 +269,6 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
         let remote = Remote {
             host,
             key,
-            relay: None,
         };
         remote.mark(c, "removing")?;
         if let Some(script) = &flow.hooks.before_remove {

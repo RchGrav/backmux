@@ -47,8 +47,6 @@ impl Drop for SecretMasker {
     }
 }
 
-mod window;
-
 impl SecretMasker {
     pub(crate) fn is_empty(&self) -> bool {
         self.ac.is_none()
@@ -314,10 +312,6 @@ impl MaskStream {
         }
         self.masked_prefix = cursor - tps;
         out
-    }
-
-    pub(crate) fn has_tail(&self) -> bool {
-        !self.pending.is_empty()
     }
 
     fn zeroize_pending(&mut self) {

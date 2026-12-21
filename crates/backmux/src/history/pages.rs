@@ -1,6 +1,8 @@
 //! Terminal pages join the same soft-wrapped rows as the live viewport.
 //! Search also returns overwritten text through occurrence references.
-use super::{snippet, Catalog, Session, Turn};
+use super::{snippet, Catalog, Session};
+#[cfg(test)]
+use super::Turn;
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -232,6 +234,7 @@ impl Catalog<'_> {
         Ok(json!({"session":session,"messages":messages,"total":total,"next":next}))
     }
 
+    #[cfg(test)]
     pub fn recent(&self, session: &Session, limit: usize) -> Result<Vec<Turn>, String> {
         let mut turns = vec![];
         self.rows(session, true, 0, limit, |_, role, text| {

@@ -142,7 +142,7 @@ test_chat_agents_only_and_assist() {
   fake_harness childbot || return 1
   mkdir -p "$HOME/.cache/backmux" || return 1
   printf '%s\n' '{"agents":[{"id":"registrybot","distribution":{"npx":{"package":"@demo/childbot@1.0.0"}}}]}' \
-    >"$HOME/.cache/backmux/acp-registry.json" || return 1
+    >"$HOME/.cache/backmux/agent-registry.json" || return 1
   actor_chown "$HOME/.cache/backmux"
   "$BACKMUX_TEST_BIN" detach --name childapp -- sh -c '"$1"; :' sh "$TEST_ROOT/bin/childbot" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait childapp --match childbot-UP --timeout 5000 >/dev/null || return 1

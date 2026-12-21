@@ -79,27 +79,6 @@ pub(crate) fn read_bounded_line_recovering<R: std::io::BufRead>(
     }
 }
 
-/// Reads a single newline-delimited UTF-8 line up to `max_bytes` bytes.
-/// Returns `Ok(None)` on clean EOF and `Err(InvalidData)` if the line exceeds
-/// `max_bytes` or is not valid UTF-8.
-pub(crate) fn read_bounded_line<R: std::io::BufRead>(
-    reader: &mut R,
-    max_bytes: usize,
-) -> std::io::Result<Option<String>> {
-    match read_bounded_line_recovering(reader, max_bytes)? {
-        BoundedLine::Line(s) => Ok(Some(s)),
-        BoundedLine::Eof => Ok(None),
-        BoundedLine::Oversized => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("JSON-RPC line exceeds maximum size of {max_bytes} bytes"),
-        )),
-        BoundedLine::InvalidUtf8 => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid UTF-8 line",
-        )),
-    }
-}
-
 #[cfg(test)]
 mod ffi_tests {
     use std::ffi::{CStr, CString};

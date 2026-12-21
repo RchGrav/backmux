@@ -4,7 +4,6 @@ use serde_json::json;
 use std::{path::Path, process::Command};
 mod dimcode;
 pub const RELAY: &str = "_bmux_relay";
-pub(crate) const MINION_VOCAB: &str = "fb374d419588a4632f3f557e76b4b70aebbca790";
 /// Whether Backmux has a verified local-proxy adapter for a harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxySupport {

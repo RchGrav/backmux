@@ -250,7 +250,7 @@ impl Host {
                 return Ok(reply);
             }
         }
-        if matches!(name, "agent.list" | "agent.harnesses") {
+        if matches!(name, "agent.list" | "agent.harnesses" | "agent.profiles" | "credentials.list") {
             let runner = Runner::new(&self.config, Some(&self.masker));
             return Ok(runner.typed(action, &args).unwrap_or_else(|r| r));
         }
@@ -258,19 +258,6 @@ impl Host {
             return Ok(self
                 .agent_call(name, &args, background.unwrap_or(true))
                 .unwrap_or_else(|r| r));
-        }
-        if name == "credentials.list" {
-            let entries = self
-                .vault
-                .as_ref()
-                .map(|v| v.previews())
-                .unwrap_or_default();
-            let names = entries.iter().map(|(name, _)| name).collect::<Vec<_>>();
-            let masked = entries
-                .iter()
-                .map(|(name, value)| (name, value))
-                .collect::<std::collections::BTreeMap<_, _>>();
-            return Ok(Reply::ok(json!({"names":names, "masked":masked})));
         }
         if name == "logs.read" && (args["follow"] == true || background == Some(true)) {
             let mut runner = Runner::new(&self.config, Some(&self.masker));

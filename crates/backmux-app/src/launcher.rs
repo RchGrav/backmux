@@ -10,7 +10,6 @@ const BM_LAUNCHER_REDRAW: u8 = 1;
 const BM_LAUNCHER_CLOSE: u8 = 2;
 const BM_LAUNCHER_NOTICE: u8 = 3;
 const BM_LAUNCHER_OPEN_PANE: u8 = 4;
-const BM_LAUNCHER_INTERFACE: u8 = 5;
 
 #[repr(C)]
 pub struct BmLauncherSpan {
@@ -119,10 +118,6 @@ impl BmLauncher {
                     notice: std::ptr::null(),
                 }
             }
-            LauncherAction::OpenInterface => BmLauncherOutcome {
-                kind: BM_LAUNCHER_INTERFACE,
-                ..Default::default()
-            },
         }
     }
 }

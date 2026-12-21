@@ -96,14 +96,6 @@ impl Runner<'_> {
         Ok(finish(binding, action["name"].as_str().unwrap(), reply))
     }
 
-    pub(in crate::api) fn bind_turn(
-        &self,
-        name: &str,
-        _broker: &str,
-        _session: &Value,
-    ) -> Result<Option<Binding>, Reply> {
-        self.task_binding(name)
-    }
 }
 
 pub(in crate::api) fn finish(

@@ -117,9 +117,12 @@ static int apply_default_term(void) {
 }
 
 static int apply_child_identity(void) {
-    /* Never leak operator role to child processes; only ACP brokers set it explicitly. */
+    /* Never leak operator role or masked dotenv pointer to child processes. */
     if (unsetenv("BACKMUX_ROLE") != 0 ||
-        unsetenv("BACKMUX_MCP_TERMINAL_PID") != 0) return -1;
+        unsetenv("BACKMUX_MCP_TERMINAL_PID") != 0 ||
+        unsetenv("BACKMUX_DOTENV_PATH") != 0) {
+        return -1;
+    }
     if (!g_child_identity.set) return 0;
     if (setenv("BACKMUX_ID", g_child_identity.id, 1) != 0) return -1;
     if (g_child_identity.name[0] ? setenv("BACKMUX_NAME", g_child_identity.name, 1) != 0
@@ -153,30 +156,77 @@ void backmux_child_secrets_free_masker(struct bm_masker *masker) {
     if (masker) bm_masker_free(masker);
 }
 
+static const char *env_list_get(int envc, char *const *env, const char *key) {
+    size_t klen = strlen(key);
+    for (int i = envc - 1; i >= 0; i--) {
+        if (!env || !env[i]) {
+            continue;
+        }
+        if (strncmp(env[i], key, klen) == 0 && env[i][klen] == '=') {
+            return env[i] + klen + 1;
+        }
+    }
+    return getenv(key);
+}
+
+static const char *resolve_launch_program(char *const *launch_argv) {
+    if (!launch_argv || !launch_argv[0]) {
+        return NULL;
+    }
+    /* Match ONLY the exact immutable shell-host wrapper from LauncherPanel / AgentsPanel. */
+    static const char *const shell_script = "\"$@\"; exec \"${SHELL:-/bin/sh}\" -i";
+    if (strcmp(launch_argv[0], "/bin/sh") == 0 &&
+        launch_argv[1] && strcmp(launch_argv[1], "-c") == 0 &&
+        launch_argv[2] && strcmp(launch_argv[2], shell_script) == 0 &&
+        launch_argv[3] && strcmp(launch_argv[3], "--") == 0 &&
+        launch_argv[4] && launch_argv[4][0]) {
+        return launch_argv[4];
+    }
+    return launch_argv[0];
+}
+
 int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                  int secretc, char **secrets, struct bm_masker **out_masker) {
+                                  int secretc, char **secrets, int envc, char *const *env,
+                                  char *const *launch_argv, struct bm_masker **out_masker) {
     backmux_child_secrets_clear();
-    if (out_masker) *out_masker = NULL;
-    if (secretc <= 0 || !secrets) return 0;
+    if (out_masker) {
+        *out_masker = NULL;
+    }
+    const char *rid = env_list_get(envc, env, "BACKMUX_REGISTRY_ID");
+    const char *dotenv_path = env_list_get(envc, env, "BACKMUX_DOTENV_PATH");
+    const char *launch_program = resolve_launch_program(launch_argv);
+    bool have_dotenv = rid && *rid && dotenv_path && *dotenv_path && launch_program && *launch_program;
+    if ((secretc <= 0 || !secrets) && !have_dotenv) {
+        return 0;
+    }
     if (secretc > CHILD_SECRETS_MAX) {
         fprintf(stderr, "backmux: error: too many --secret entries (max %d)\n", CHILD_SECRETS_MAX);
         return -1;
     }
     struct backmux_store personal;
-    if (store && store->kind == STORE_SYSTEM_MANAGED && inv && inv->euid_root)
+    if (store && store->kind == STORE_SYSTEM_MANAGED && inv && inv->euid_root) {
         store = backmux_init_personal_store(inv, &personal) == 0 ? &personal : NULL;
+    }
     char vpath[BACKMUX_PATH_MAX], err[256] = {0};
     if (!store || !store->base[0] || backmux_checked_snprintf(vpath, sizeof(vpath), "%s/vault", store->base) != 0) {
+        if (secretc <= 0) {
+            return 0;
+        }
         fprintf(stderr, "backmux: error: cannot resolve vault path\n");
         return -1;
     }
     bm_vault_t *v = bm_vault_open(vpath, err, sizeof(err));
     if (!v) {
+        if (secretc <= 0) {
+            return 0;
+        }
         fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to open vault");
         return -1;
     }
     const char *names[CHILD_SECRETS_MAX];
     const char *values[CHILD_SECRETS_MAX];
+    char *owned_names[CHILD_SECRETS_MAX] = {0};
+    int owned_count = 0;
     for (int i = 0; i < secretc; i++) {
         const char *spec = secrets[i];
         char key[256];
@@ -200,16 +250,65 @@ int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const st
         values[g_child_secret_count] = val;
         g_child_secret_count++;
     }
-    if (out_masker) {
+    if (have_dotenv) {
+        int dfd = open(dotenv_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        struct stat dst;
+        FILE *df = NULL;
+        if (dfd >= 0) {
+            if (fstat(dfd, &dst) == 0 && S_ISREG(dst.st_mode)) {
+                df = fdopen(dfd, "r");
+            }
+            if (!df) {
+                close(dfd);
+            }
+        }
+        if (df) {
+            char line[1024];
+            uint32_t self_pid = (uint32_t)getpid();
+            while (fgets(line, sizeof(line), df) && g_child_secret_count < CHILD_SECRETS_MAX) {
+                char *ek = NULL;
+                char *vn = NULL;
+                char *vv = NULL;
+                if (bm_vault_uncover_dotenv_line(v, line, rid, launch_program, self_pid, self_pid,
+                                                 &ek, &vn, &vv, err, sizeof(err)) == BM_OK && ek && vn && vv) {
+                    snprintf(g_child_secrets[g_child_secret_count].key, sizeof(g_child_secrets[0].key), "%s", ek);
+                    g_child_secrets[g_child_secret_count].value = vv;
+                    names[g_child_secret_count] = vn;
+                    values[g_child_secret_count] = vv;
+                    owned_names[owned_count++] = vn;
+                    g_child_secret_count++;
+                    bm_secret_free(ek);
+                } else {
+                    if (ek) {
+                        bm_secret_free(ek);
+                    }
+                    if (vn) {
+                        bm_secret_free(vn);
+                    }
+                    if (vv) {
+                        bm_secret_free(vv);
+                    }
+                }
+            }
+            fclose(df);
+        }
+    }
+    if (out_masker && g_child_secret_count > 0) {
         bm_masker_t *masker = bm_masker_new_from_pairs(names, values, (size_t)g_child_secret_count, err, sizeof(err));
         if (!masker) {
             fprintf(stderr, "backmux: error: failed to build secret masker: %s\n",
                     err[0] ? err : "unknown error");
+            for (int j = 0; j < owned_count; j++) {
+                bm_secret_free(owned_names[j]);
+            }
             bm_vault_close(v);
             backmux_child_secrets_clear();
             return -1;
         }
         *out_masker = masker;
+    }
+    for (int j = 0; j < owned_count; j++) {
+        bm_secret_free(owned_names[j]);
     }
     bm_vault_close(v);
     return 0;

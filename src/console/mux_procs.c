@@ -403,32 +403,6 @@ void mux_new_terminal(struct mux *m, int at) {
     (void)open_pane_id(m, id, "terminal", at);
 }
 
-/* A new pane (prefix /): backmux interface, started in the background in
- * the active pane's working directory and placed the same way as prefix
- * Enter (mux_new_terminal). */
-void mux_new_interface(struct mux *m, int at) {
-    if (mux_pane_total(m) >= MUX_MAX_PANES) {
-        mux_notice(m, MUX_PANES_FULL);
-        return;
-    }
-    char self[BACKMUX_PATH_MAX];
-    if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
-        mux_notice(m, "cannot find backmux itself");
-        return;
-    }
-    char cwd[BACKMUX_PATH_MAX];
-    mux_active_cwd(m, cwd, sizeof(cwd));
-    char key[16], err[200], id[ID_STR_LEN + 8];
-    mux_key_label(m->prefix, key);
-    const char *args[] = {self, "interface", NULL};
-    struct bm_terminal request = {.directory = m->store->base, .argv = args, .cwd = cwd, .prefix = key};
-    if (!mux_start_terminal(&request, m->store->kind == STORE_SYSTEM_MANAGED, id, sizeof(id), err, sizeof(err))) {
-        mux_notice(m, "cannot start backmux interface: %s", err[0] ? err : "backmux failed");
-        return;
-    }
-    if (open_pane_id(m, id, "interface", at)) mux_chat_avoid(m, m->active, false);
-}
-
 /* Each view is a disposable terminal client. The broker owns the session. */
 int backmux_open_agent_view(const char *broker, struct backmux_view *view, char *err, size_t en) {
     char self[BACKMUX_PATH_MAX];

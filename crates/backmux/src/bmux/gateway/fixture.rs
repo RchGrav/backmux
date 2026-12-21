@@ -17,17 +17,6 @@ impl Gate {
     }
 }
 
-impl Gateway {
-    /// The sender keeps the offline response pending while the adapter
-    /// handles cancellation. Dropping it also releases a timed-out request.
-    pub(crate) fn hold_cancel(&self) -> Result<(Arc<CancelPipe>, oneshot::Sender<()>)> {
-        let signal = CancelPipe::new().map_err(|_| "Cannot create a cancellation signal.")?;
-        let (tx, rx) = oneshot::channel();
-        *self.gate.0.lock().unwrap() = Some((signal.clone(), rx));
-        Ok((signal, tx))
-    }
-}
-
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub(super) enum Step {
     #[default]

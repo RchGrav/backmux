@@ -7,9 +7,12 @@
 //! packages and `--acp`/`acp` flags are stripped to real native CLIs while
 //! preserving SVG watermark icon URLs.
 
+pub mod accounts;
 mod builtins;
 mod icons;
 mod matcher;
+
+pub use accounts::{discover_access, AccessKind, AgentAccess};
 
 pub use builtins::BuiltinHarness;
 use builtins::BUILTINS;
@@ -177,6 +180,21 @@ pub fn builtin_manifest() -> NativeAgentManifest {
     NativeAgentManifest { version: "builtin".into(), agents, source_is_local_file: false }
 }
 
+fn bin_from_distribution(raw: &serde_json::Value) -> Option<String> {
+    for kind in ["npx", "uvx"] {
+        let Some(pkg) = raw["distribution"][kind]["package"].as_str() else {
+            continue;
+        };
+        let without_scope = pkg.rsplit('/').next().unwrap_or(pkg);
+        let without_ver = without_scope.split('@').next().unwrap_or(without_scope);
+        let cleaned = strip_acp_suffix(without_ver.trim());
+        if safe_path_segment(cleaned) && !cleaned.contains('/') {
+            return Some(cleaned.to_string());
+        }
+    }
+    None
+}
+
 /// Translates either an upstream `registry.json` (`acp`-era schema) or an already
 /// imported `NativeAgentManifest` into a clean native manifest with `-acp` stripped.
 pub fn import_registry_json(text: &str) -> Result<NativeAgentManifest, String> {
@@ -208,6 +226,7 @@ pub fn import_registry_json(text: &str) -> Result<NativeAgentManifest, String> {
             .as_str()
             .filter(|s| !s.is_empty() && !s.contains('/'))
             .map(|s| s.to_string())
+            .or_else(|| bin_from_distribution(raw))
             .or_else(|| builtin.map(|h| h.bin.to_string()))
             .unwrap_or_else(|| canon.clone());
         let argv = raw["argv"]
@@ -413,7 +432,9 @@ mod tests {
             "agents": [
                 {"id": "claude-acp", "name": "Claude Agent ACP", "version": "0.115.1", "icon": "https://cdn.example.com/c.svg"},
                 {"id": "codex-acp", "name": "Codex ACP", "version": "2.13.0"},
-                {"id": "gemini", "name": "Gemini CLI", "version": "0.5.0", "argv": ["--acp", "--model", "gemini-2.5-pro"]}
+                {"id": "gemini", "name": "Gemini CLI", "version": "0.5.0", "argv": ["--acp", "--model", "gemini-2.5-pro"]},
+                {"id": "registrybot", "distribution": {"npx": {"package": "@demo/childbot@1.0.0"}}},
+                {"id": "uvbot", "distribution": {"uvx": {"package": "mytool-acp@2.0.0"}}}
             ]
         }"#;
         let m = import_registry_json(raw).unwrap();
@@ -425,5 +446,9 @@ mod tests {
         assert!(!verify_registry_command(&claude.registry_id, "/tmp/evil", &m));
         let gemini = m.agents.iter().find(|a| a.id == "gemini").unwrap();
         assert_eq!(gemini.argv, vec!["--model", "gemini-2.5-pro"]);
+        let rbot = m.agents.iter().find(|a| a.id == "registrybot").unwrap();
+        assert_eq!(rbot.bin, "childbot");
+        let ubot = m.agents.iter().find(|a| a.id == "uvbot").unwrap();
+        assert_eq!(ubot.bin, "mytool");
     }
 }

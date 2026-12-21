@@ -46,25 +46,6 @@ pub fn install_settings_service(service: SettingsService) -> Result<(), Settings
     SERVICE.set(service)
 }
 
-// The first-run wizard is a native client. Host calls additionally require
-// the session's policy and credential mask.
-pub(crate) fn native_setting(name: &str, action: SettingAction<'_>) -> Option<Result<(), String>> {
-    let result = SERVICE.get()?(name, action, &|| true);
-    if result.error.is_none() {
-        return Some(Ok(()));
-    }
-    let message = result
-        .receipt
-        .stderr
-        .trim()
-        .trim_start_matches("backmux: error: ");
-    Some(Err(if message.is_empty() {
-        format!("Cannot update {name}.")
-    } else {
-        message.into()
-    }))
-}
-
 impl Host {
     /// A missing value returns a receipt with configured=false and CLI status 1.
     pub fn user_setting(

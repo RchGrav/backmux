@@ -85,7 +85,6 @@ impl McpHttpHub {
             caller: CallerScope {
                 operator,
                 local_account,
-                explicit_session: false,
                 cwd: Some(state.project_root.clone()),
                 ..Default::default()
             },

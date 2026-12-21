@@ -111,7 +111,6 @@ struct Session {
 pub struct Gateway {
     pub token: String,
     pub stats: Arc<Mutex<Stats>>,
-    gate: Arc<fixture::Gate>,
     runtime: Option<tokio::runtime::Runtime>,
     socket: PathBuf,
 }
@@ -219,7 +218,6 @@ impl Gateway {
         });
         drop(scope);
         Ok(Self {
-            gate,
             stats,
             token,
             runtime: Some(runtime),
@@ -387,11 +385,6 @@ async fn handle(
         protocol::reply(source, &reply, &names)
     })
     .into_response()
-}
-
-pub(crate) fn broker_route(broker: &str) -> Option<Route> {
-    let store = providers::store().ok()?;
-    Some(super::saved::Connection::get(&store, broker).ok()?.route)
 }
 
 #[cfg(test)]

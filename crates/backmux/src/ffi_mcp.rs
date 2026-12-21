@@ -120,7 +120,6 @@ pub unsafe extern "C" fn bm_mcp_run_server(
             expose,
             backmux_bin,
             caller: crate::api::CallerScope {
-                explicit_session: !cfg_ref.session_id.is_null(),
                 operator: std::env::var("BACKMUX_ROLE").as_deref() == Ok("operator"),
                 ..Default::default()
             },

@@ -109,7 +109,6 @@ struct Live {
     tracker: workflow::Tracker,
     flow: std::sync::Arc<workflow::Flow>,
     blocked: bool,
-    read_ms: u64,
     claim: Claim,
     host: Host,
     execution: Value,

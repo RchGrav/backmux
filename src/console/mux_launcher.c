@@ -112,9 +112,6 @@ void mux_launcher_toggle(struct mux *m) {
 static void handle_launcher_outcome(struct mux *m, const struct bm_launcher_outcome *out) {
     if (out->kind == BM_LAUNCHER_CLOSE) {
         mux_launcher_hide(m);
-    } else if (out->kind == BM_LAUNCHER_INTERFACE) {
-        mux_launcher_hide(m);
-        mux_new_interface(m, -1);
     } else if (out->kind == BM_LAUNCHER_OPEN_PANE) {
         char id[ID_STR_LEN + 8] = "";
         char name[ALIAS_MAX_LEN + 1] = "";

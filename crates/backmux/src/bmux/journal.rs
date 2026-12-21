@@ -1,10 +1,13 @@
 //! The gateway and compatibility tests append independent JSON records.
 //! Readers use the size at open, so later writes cannot move the page.
-use super::{gateway::Route, providers::Result};
+#[cfg(test)]
+use super::gateway::Route;
+use super::providers::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(test)]
+use std::collections::HashSet;
 use std::{
-    collections::HashSet,
     fs::{File, OpenOptions},
     io::{ErrorKind, Write},
     os::unix::fs::{FileExt, OpenOptionsExt},
@@ -202,6 +205,7 @@ pub(crate) fn list(store: &Path, name: &str, args: &Value) -> Result<Value> {
     )?))
 }
 
+#[cfg(test)]
 pub(crate) fn latest_tests(store: &Path, route: Option<&Route>) -> Result<Vec<Value>> {
     let mut seen = HashSet::new();
     let mut rows = vec![];
