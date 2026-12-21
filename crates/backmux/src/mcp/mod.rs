@@ -6,6 +6,7 @@
 //! secret values in outputs.
 
 pub mod discovery;
+pub mod inject;
 mod local;
 pub mod msg_tool;
 pub(crate) mod peer;
@@ -294,6 +295,18 @@ impl McpServer {
         }
         self.host.check_output()?;
         Ok(messages.join("\n\n"))
+    }
+
+    /// Handle one JSON-RPC 2.0 value for HTTP transport (`None` for notifications).
+    pub fn handle_json_rpc_value(&mut self, val: Value) -> Option<Value> {
+        val.get("id")?;
+        let req: JsonRpcRequest = match serde_json::from_value(val) {
+            Ok(r) => r,
+            Err(e) => return serde_json::to_value(JsonRpcResponse::err(
+                crate::acp::protocol::JsonRpcId::Null, -32600, format!("invalid request: {e}"),
+            )).ok(),
+        };
+        serde_json::to_value(self.handle_request(req)).ok()
     }
 
     fn handle_request(&mut self, req: JsonRpcRequest) -> JsonRpcResponse {
