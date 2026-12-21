@@ -6,6 +6,8 @@ look, drive.
 The whole page: backmux help --full attach
 [person]
 usage: backmux attach <target> [--detach-keys <keys>] [--no-stdin]
+       backmux console search <query> [--source all|logical|spatial|log]
+                                      [--handle NAME] [--limit N] [--json]
 
 Attach to a running process
 

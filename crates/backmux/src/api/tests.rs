@@ -342,7 +342,7 @@ fn monty_bindings_require_explicit_review() {
         .map(|a| a["name"].as_str().unwrap()).collect();
     reads.sort_unstable();
     assert_eq!(reads, [
-        "access.self", "agent.harnesses", "agent.list", "agent.profiles", "chat.history", "chat.peers", "credentials.list", "history.context", "history.list", "history.read", "history.search",
+        "access.self", "agent.harnesses", "agent.list", "agent.profiles", "chat.history", "chat.peers", "console.search", "credentials.list", "history.context", "history.list", "history.read", "history.search",
         "logs.read", "logs.search", "message.received", "process.list", "process.observe", "project.current",
         "recording.reconstruct", "request.read", "screenshot", "script.catalog", "task.activity",
         "task.current", "task.inbox", "task.list", "todo.asset", "todo.list", "todo.preview", "todo.replay", "todo.runs", "todo.show", "todo.skills", "todo.status", "wait", "web.status",
