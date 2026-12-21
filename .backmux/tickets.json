@@ -487,6 +487,38 @@
       "resolved": false,
       "updated_ms": 1797812599467,
       "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "id": 329,
+      "issue": 55,
+      "resolved": false,
+      "updated_ms": 1797813277032,
+      "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "id": 331,
+      "issue": 54,
+      "resolved": false,
+      "updated_ms": 1797813277086,
+      "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "id": 333,
+      "issue": 52,
+      "resolved": false,
+      "updated_ms": 1797813277135,
+      "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "id": 335,
+      "issue": 53,
+      "resolved": false,
+      "updated_ms": 1797813277182,
+      "workpad": false
     }
   ],
   "events": [
@@ -4097,6 +4129,94 @@
       "seq": 328,
       "state": "Human Review",
       "time_ms": 1797812599467
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 55,
+      "note": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 329,
+      "state": "Human Review",
+      "time_ms": 1797813277032
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 55,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 330,
+      "state": "Done",
+      "time_ms": 1797813277055
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 54,
+      "note": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 331,
+      "state": "Human Review",
+      "time_ms": 1797813277086
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 54,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 332,
+      "state": "Done",
+      "time_ms": 1797813277117
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 52,
+      "note": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 333,
+      "state": "Human Review",
+      "time_ms": 1797813277135
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 52,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 334,
+      "state": "Done",
+      "time_ms": 1797813277159
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 53,
+      "note": "Verified on Mac Studio (aca3dbd8 / libth 0ef160e) and WSL2 Linux (cppcheck 307/307, all 3 lints, libth JS/Rust/clippy/wasm32, backmux+backmux-app clippy -D warnings, backmux-app 68/68, targeted backmux lib tests, help tests, test_todo_window.sh, test_wave3a_polish.sh, full 11/11 test_project_history.sh) and merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 335,
+      "state": "Human Review",
+      "time_ms": 1797813277182
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 53,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 336,
+      "state": "Done",
+      "time_ms": 1797813277213
     }
   ],
   "format": "backmux.tickets.v1",
@@ -4979,10 +5099,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Add operator.txt discovery for Monty script.run and design baked-in reusable recipes",
-      "updated_ms": 1797812204753
+      "updated_ms": 1797813277159
     },
     {
       "assignee": null,
@@ -4994,10 +5114,10 @@
       "labels": [],
       "priority": "low",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "macOS test_project_history.sh remaining portability gaps (process.ports ENOTSUP, todo_reconnect 1023B PATH, reload/handoff timing)",
-      "updated_ms": 1797812599467
+      "updated_ms": 1797813277213
     },
     {
       "assignee": null,
@@ -5014,10 +5134,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Todo/Issue CLI unity, --limit docs, closed/Done normalization, and todo.replay Monty flag",
-      "updated_ms": 1797812599439
+      "updated_ms": 1797813277117
     },
     {
       "assignee": null,
@@ -5035,10 +5155,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Browser recording player: 2D drag-pan/recenter and crisp vector-font zoom",
-      "updated_ms": 1797812599429
+      "updated_ms": 1797813277055
     }
   ],
   "relations": [
