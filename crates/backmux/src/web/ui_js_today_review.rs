@@ -78,7 +78,7 @@ function renderTodayList(tb, body) {
 
 function renderIssueRow(i) {
   const sel = i.id === state.selectedId ? "selected" : "";
-  const kind = i.state === "proposed" ? "Proposal" : i.state === "Human Review" ? "Review fix" : i.next_action || i.state;
+  const kind = i.state === "proposed" ? "Proposal" : i.state === "Agent Review" ? "Agent review" : i.state === "Human Review" ? "Review fix" : i.next_action || i.state;
   return `<div class="row ${sel}" role="option" aria-selected="${i.id === state.selectedId}" data-select="${esc(i.id)}">
     <div class="row-top"><span class="row-id">BM-${esc(i.id)}</span>${fmtStateBadge(i.state)}</div>
     <div class="row-title">${esc(i.title)}</div>

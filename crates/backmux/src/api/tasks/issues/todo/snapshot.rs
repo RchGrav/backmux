@@ -37,6 +37,34 @@ pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
             .filter(|v| v.is_object())
             .map(Value::to_string);
         let j = open(path, false)?;
+        if let Some(ref lim_str) = limits {
+            if let Ok(lim_val) = serde_json::from_str::<Value>(lim_str) {
+                let remaining = lim_val["remaining"].as_i64();
+                let ctx_headroom = match (update["size"].as_i64(), update["used"].as_i64()) {
+                    (Some(cap), Some(used)) => Some(cap.saturating_sub(used)),
+                    _ => None,
+                };
+                if remaining.is_some() || ctx_headroom.is_some() {
+                    if let Ok(agent_name) = j
+                        .db
+                        .query_row("SELECT agent FROM todo_runs WHERE run=?", [run], |r| {
+                            r.get::<_, String>(0)
+                        })
+                    {
+                        let _ = pool::record_quota(
+                            &j,
+                            &agent_name,
+                            &pool::QuotaRow {
+                                remaining,
+                                context_headroom: ctx_headroom,
+                                exhausted: remaining == Some(0),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+            }
+        }
         j.db.execute(
             "INSERT INTO todo_usage(run,input,output,total,used,capacity,limits,changed_ms)
             SELECT ?1,?2,?3,?4,?5,?6,?7,?8 FROM todo_runs WHERE run=?1 AND session=?9
@@ -99,10 +127,36 @@ impl Journal {
                 retrying.push(row);
             }
         }
-        let totals=self.db.query_row("SELECT coalesce(sum(u.input),0),coalesce(sum(u.output),0),coalesce(sum(u.total),0),
+        let mut totals=self.db.query_row("SELECT coalesce(sum(u.input),0),coalesce(sum(u.output),0),coalesce(sum(u.total),0),
             coalesce(sum(max(0,coalesce(r.finished_ms,?)-r.started_ms)),0)/1000.0 FROM todo_runs r LEFT JOIN todo_usage u ON u.run=r.run WHERE r.owner=(SELECT owner FROM todo_settings)",
             [now()],|r|Ok(json!({"input_tokens":r.get::<_,i64>(0)?,"output_tokens":r.get::<_,i64>(1)?,
                 "total_tokens":r.get::<_,i64>(2)?,"seconds_running":r.get::<_,f64>(3)?}))).map_err(failure)?;
+        let open_subtasks: i64 = self
+            .db
+            .query_row(
+                "SELECT count(*) FROM issues i JOIN todo_tickets t ON i.id=t.issue
+                 WHERE lower(i.state) NOT IN ('done','closed','duplicate','cancelled','canceled')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let ctx_headroom: Option<i64> = self
+            .db
+            .query_row(
+                "SELECT capacity - used FROM todo_usage
+                 WHERE capacity IS NOT NULL AND used IS NOT NULL
+                 ORDER BY changed_ms DESC, run DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        totals["remaining_subtasks"] = json!(open_subtasks);
+        if let Some(h) = ctx_headroom {
+            totals["context_headroom"] = json!(h);
+        }
+        data["harness_stats"] = telemetry::summarize(self).unwrap_or_else(|_| json!([]));
+        data["pool_quota"] = pool::pool_summary(self).unwrap_or_else(|_| json!([]));
         let limits:Option<String>=self.db.query_row("SELECT limits FROM todo_usage u JOIN todo_runs r USING(run) WHERE r.owner=(SELECT owner FROM todo_settings) AND limits IS NOT NULL ORDER BY changed_ms DESC,run DESC LIMIT 1",[],|r|r.get(0)).optional().map_err(failure)?;
         data["rate_limits"] = limits
             .and_then(|s| serde_json::from_str(&s).ok())

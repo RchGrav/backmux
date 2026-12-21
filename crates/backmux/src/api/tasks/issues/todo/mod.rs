@@ -1,12 +1,15 @@
 //! One project journal for manual issue work and supervised ACP attempts.
 mod activity;
 mod assets;
+mod pool;
 mod queue;
 mod replay;
+mod review_lane;
 mod skills;
 mod snapshot;
 mod supervisor;
 mod sync;
+mod telemetry;
 mod tickets;
 mod tracker;
 mod workflow;
@@ -56,6 +59,8 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     j.db.execute_batch(tickets::SCHEMA).map_err(failure)?;
     j.db.execute_batch(assets::SCHEMA).map_err(failure)?;
     j.db.execute_batch(TABLES).map_err(failure)?;
+    j.db.execute_batch(pool::SCHEMA).map_err(failure)?;
+    j.db.execute_batch(telemetry::SCHEMA).map_err(failure)?;
     Ok(j)
 }
 fn project(r: &Runner<'_>) -> Result<Project> {
@@ -412,6 +417,7 @@ impl Journal {
                 _ if eligible && current && last["due_ms"].is_number() => "retry",
                 _ if eligible => "ready",
                 "Backlog" => "backlog",
+                "Agent Review" => "agent_review",
                 "Human Review" => "review",
                 "Todo" if blocked => "blocked",
                 _ if ticket => "inactive",

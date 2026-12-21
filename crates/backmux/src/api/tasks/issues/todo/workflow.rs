@@ -23,6 +23,9 @@ struct Settings {
     worker: Worker,
     polling: Polling,
     acp: Acp,
+    runner: Option<pool::RunnerKind>,
+    pool: Vec<pool::PoolEntry>,
+    review: review_lane::ReviewConfig,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -70,7 +73,7 @@ impl Default for Tracker {
             kind: "backmux".into(),
             provider: BTreeMap::new(),
             required_labels: vec![],
-            active_states: ["todo", "in progress", "merging", "rework"]
+            active_states: ["todo", "in progress", "agent review", "merging", "rework"]
                 .map(String::from)
                 .to_vec(),
             terminal_states: ["done", "closed", "duplicate", "cancelled", "canceled"]
@@ -212,6 +215,9 @@ pub(super) struct Flow {
     pub watch_file: Option<PathBuf>,
     pub interval_ms: u64,
     pub acp: Acp,
+    pub runner: pool::RunnerKind,
+    pub pool: Vec<pool::PoolEntry>,
+    pub review: review_lane::ReviewConfig,
     template: std::result::Result<liquid::Template, ()>,
     source: String,
     integration_branch: String,
@@ -431,12 +437,25 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>
         watch_file: (source != "builtin").then(|| dir.join(source)),
         interval_ms: cfg.polling.interval_ms,
         acp: cfg.acp,
+        runner: cfg.runner.unwrap_or(pool::RunnerKind::Acp),
+        pool: cfg.pool,
+        review: cfg.review,
         template,
         source: source.into(),
         integration_branch: branch.unwrap_or_else(|| "main".into()),
     })
 }
 impl Flow {
+    pub fn uses_native_only(&self) -> bool {
+        if !self.pool.is_empty() {
+            return self
+                .pool
+                .iter()
+                .all(|e| e.effective_runner(self.runner) == pool::RunnerKind::Native);
+        }
+        self.runner == pool::RunnerKind::Native
+    }
+
     pub fn bindings(&self, x: &Value) -> Result<Value> {
         let mut args = x.clone();
         let acp = serde_json::to_value(&self.acp).map_err(|_| invalid("Invalid ACP adapter."))?;

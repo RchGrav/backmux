@@ -7,6 +7,7 @@ pub(super) const STATES: &[&str] = &[
     "Backlog",
     "Todo",
     "In Progress",
+    "Agent Review",
     "Human Review",
     "Rework",
     "Merging",
@@ -33,8 +34,28 @@ CREATE TABLE IF NOT EXISTS todo_relations(
  lhs INTEGER NOT NULL REFERENCES issues(id), rhs INTEGER NOT NULL REFERENCES issues(id),
  PRIMARY KEY(lhs,rhs));";
 
+/// Match harness-neutral level-2 workpad headings: `## Workpad` or `## <Harness> Workpad`
+/// (case-insensitive on `Workpad`), preserving full compatibility with `## Codex Workpad`.
 fn workpad(text: &str) -> bool {
-    text.lines().any(|line| line.trim() == "## Codex Workpad")
+    text.lines().any(|line| {
+        let Some(rest) = line.trim().strip_prefix("## ") else {
+            return false;
+        };
+        let heading = rest.trim();
+        if heading.eq_ignore_ascii_case("workpad") {
+            return true;
+        }
+        let mut parts = heading.split_whitespace();
+        let Some(first) = parts.next() else {
+            return false;
+        };
+        let Some(second) = parts.next() else {
+            return false;
+        };
+        parts.next().is_none()
+            && !first.is_empty()
+            && second.eq_ignore_ascii_case("workpad")
+    })
 }
 
 impl Journal {
@@ -185,12 +206,21 @@ impl Journal {
                     .copied()
                     .find(|s| s.eq_ignore_ascii_case(state))
                     .ok_or_else(|| invalid("Unknown workflow state. See todo.show."))?;
+                let prev_state = self
+                    .summary(id)?
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 self.db
                     .execute(
                         "UPDATE issues SET state=?,duplicate_of=NULL WHERE id=?",
                         params![state, id],
                     )
                     .map_err(failure)?;
+                if !create {
+                    telemetry::record_transition(self, id, &prev_state, state, actor, &note);
+                }
             }
             "comment" => {
                 string(x, "note")?;
@@ -303,5 +333,27 @@ mod tests {
         )
         .unwrap();
         assert_ne!(call(false, add).unwrap()["comment_id"], key);
+    }
+
+    #[test]
+    fn harness_neutral_workpad_headers() {
+        for heading in [
+            "## Workpad",
+            "## workpad",
+            "## Codex Workpad",
+            "## Claude Workpad",
+            "## Gemini Workpad",
+            "## Antigravity Workpad",
+        ] {
+            assert!(workpad(&format!("{heading}\nnotes")), "expected match: {heading}");
+        }
+        for heading in [
+            "### Workpad",
+            "## Summary",
+            "## My Custom Workpad Extra",
+            "Workpad",
+        ] {
+            assert!(!workpad(heading), "expected no match: {heading}");
+        }
     }
 }
