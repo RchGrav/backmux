@@ -127,7 +127,10 @@ struct mux_fx *mux_fx_new(struct mux *m) {
     f->sky = (struct bm_sky){.arc = 0.5f, .daylight = 1};
     const char *home = backmux_console_home();
     if (home) (void)backmux_settings_get(home, "fx-location", f->location, sizeof(f->location));
-    f->monitoring = f->location[0] && strcmp(f->location, "off") && strcmp(f->location, "auto");
+    /* Keep NWS alert polling active even when weather screen effects are off,
+     * unless fx-location is explicitly "off" (or unset inside hermetic tests). */
+    f->monitoring = strcmp(f->location, "off") != 0 &&
+                    (f->location[0] != '\0' || getenv("BACKMUX_TEST_SYSTEM_STATE_DIR") == NULL);
     mux_fx_load_colors(f, home);
     mux_fx_load_prefs_from(f, home);
     return f;

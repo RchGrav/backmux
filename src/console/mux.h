@@ -86,7 +86,7 @@ static inline const char *mux_pane_harness(const struct pane *p) {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -278,8 +278,6 @@ struct mux {
     struct pane *app; /* the pane Assist asks about: the last one in focus that is not an agent */
     char notice[160];
     int64_t notice_until;
-    bool first_run_hint; /* shown in the bottom bar on first start until setup finishes/skips */
-    struct backmux_event_watch cfg_watch; /* event-driven watch on config file/dir while hint is active */
     bool link_click; /* a Ctrl-click opened a link: its release is not the program's */
     /* The user's chat window, floating over the panes. */
     struct chat *chat;
@@ -526,7 +524,6 @@ void mux_chat_pointer(void *app, int b, int x, int y, bool release);
 void mux_chat_key_pressed(struct mux *m);
 void mux_chat_click(struct mux *m, int row, int col);
 bool mux_chat_quick_keys(struct mux *m);
-void mux_arm_config_watch(struct mux *m, const char *home);
 void mux_chat_avoid(struct mux *m, struct pane *p, bool always); /* chat off p: if it covers it, or always */
 void mux_advertise(struct mux *m);
 /* mux_changes.c */

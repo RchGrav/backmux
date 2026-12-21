@@ -151,7 +151,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   # simultaneously while a live pane ripple/storm effect plays on the outer screen!
   rm -f "$HOME"/.local/state/backmux/compositor-*.th6
   "$b" -dt --name comp-clean --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-clean --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-clean >&2; return 1; }
+  "$b" wait comp-clean --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-clean >&2; return 1; }
 
   # Open a second split pane (Ctrl-Space Enter) and activate live ripple effect on active pane
   "$b" send comp-clean -k C-Space -k Enter || return 1
@@ -176,7 +176,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
 
   # Mode A (--record-compositor-fx): Whole compositor WITH effects overlay (session-only)
   "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-fx --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-fx >&2; return 1; }
+  "$b" wait comp-fx --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-fx >&2; return 1; }
   "$b" send comp-fx -k C-Space e --keys "Down Down Down Down Down Down Space" -k Escape || return 1
   "$b" send comp-fx 'echo FX-OVERLAY-ACTIVE' -k Enter || return 1
   "$b" wait comp-fx --match 'FX-OVERLAY-ACTIVE' --timeout 5000 >/dev/null || return 1
@@ -227,7 +227,7 @@ function inspectTh6(p) {
 const clean = inspectTh6(cleanPath);
 const fx = inspectTh6(fxPath);
 console.log(`compositor benchmark: clean_gui=${clean.fileSize}B (raw=${clean.rawSize}B, BM6R=${clean.bm6r}) | with_fx=${fx.fileSize}B (raw=${fx.rawSize}B)`);
-if (!clean.text.includes('LPANE-DONE') || !clean.text.includes('RPANE-DONE') || !clean.text.includes('Records')) {
+if (!clean.text.includes('LPANE-DONE') || !clean.text.includes('RPANE-DONE') || !clean.text.includes('≡')) {
     console.error('clean GUI recording missing expected compositor GUI elements:\n' + clean.text);
     process.exit(1);
 }
@@ -247,7 +247,7 @@ test_compositor_live_stream_and_backchannel() {
   local b="$BACKMUX_TEST_BIN" sock="$HOME/comp.stream.sock"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" -dt --name comp-stream --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --stream-compositor "$sock" /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-stream --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-stream >&2; return 1; }
+  "$b" wait comp-stream --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-stream >&2; return 1; }
 
   if [ -n "${BACKMUX_TEST_SOCKETS_DENIED:-}" ]; then
     [ ! -e "$sock" ] || { echo "Unexpected compositor socket at $sock" >&2; return 1; }
@@ -258,7 +258,7 @@ test_compositor_live_stream_and_backchannel() {
   fi
 
   # 1. Connect late-joiner StreamClient and verify full compositor GUI bootstrap + capabilities
-  "$STREAM_PROBE" "$sock" --wait 'Records' >"$TEST_ROOT/stream1.txt" || return 1
+  "$STREAM_PROBE" "$sock" --wait '≡' >"$TEST_ROOT/stream1.txt" || return 1
   grep -q '^# 100x26 ' "$TEST_ROOT/stream1.txt" || { cat "$TEST_ROOT/stream1.txt" >&2; return 1; }
 
   # 2. Drive the compositor through the Format 6 keyboard backchannel!

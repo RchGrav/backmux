@@ -106,6 +106,10 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         mux_buttons_mouse(m, b, row, col, release);
         return;
     }
+    if (m->fl == FL_PREFIX) {
+        mux_prefix_mouse(m, b, row, col, release);
+        return;
+    }
     if (m->fl == FL_SHELF) {
         mux_shelf_mouse(m, b, row, col, release);
         return;
@@ -481,7 +485,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             int arrow_mod = 0;
             if (mux_sliding(m) && !(m->cam && mux_arrow_of(s, k, &arrow_mod, false) && arrow_mod == 3))
                 mux_slide_stop(m);
-            if (!m->lead && !m->panel && m->prefix < 0x20 && m->prefix != 0x1b &&
+            if (!m->lead && !m->panel && m->fl != FL_PREFIX && m->prefix < 0x20 && m->prefix != 0x1b &&
                 backmux_term_ctrl_chord_byte(s, k) == (int)m->prefix) {
                 m->lead = true;
                 m->dirty = true;
@@ -539,7 +543,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
          * closes: x leaves the terminal there as anywhere. Why: without it,
          * the key after Ctrl-Space was the Record Manager's own (x exported,
          * r launched). backmux manager has no terminal and no prefix. */
-        if (!m->lead && k == 1 && b == m->prefix && !m->panel) {
+        if (!m->lead && k == 1 && b == m->prefix && !m->panel && m->fl != FL_PREFIX) {
             m->lead = true; /* waits for the next key, however long it takes */
             m->dirty = true;
             continue;

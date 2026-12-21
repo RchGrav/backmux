@@ -267,6 +267,10 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_buttons_key(m, seq, n);
         return;
     }
+    if (m->fl == FL_PREFIX) {
+        mux_prefix_key(m, seq, n);
+        return;
+    }
     if (m->fl == FL_SHELF) {
         mux_shelf_key(m, seq, n);
         return;

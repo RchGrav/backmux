@@ -367,8 +367,8 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 1 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM1-UP' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || return 1
-  out_has 'Info  ⠁⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" screenshot zmterm ||
-    { echo "braille maps not pinned next to Info" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
+  out_has '^  ≡  ⠁⠀ ⠁⠀' "$BACKMUX_TEST_BIN" screenshot zmterm ||
+    { echo "braille maps not pinned next to Menu" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   map_col=$(screen_pos zmterm '⠁⠀ ⠁⠀' | cut -d' ' -f1)
 
   # Zoom zm1. The prefix and Right select zm2, which is then the zoomed
@@ -391,7 +391,7 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 2 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM3-UP' --timeout 5000 >/dev/null || return 1
   # Window 2 in Zone 1: left map is window 2 (⠈⠀), right map is zone 1 (⠁⠀), column unchanged.
-  out_has 'Info  ⠈⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" screenshot zmterm ||
+  out_has '^  ≡  ⠈⠀ ⠁⠀' "$BACKMUX_TEST_BIN" screenshot zmterm ||
     { echo "window/zone braille order wrong" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   [ "$(screen_pos zmterm '⠈⠀ ⠁⠀' | cut -d' ' -f1)" = "$map_col" ] ||
     { echo "braille maps shifted horizontally" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }

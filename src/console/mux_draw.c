@@ -435,6 +435,9 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     } else if (m->fl == FL_BUTTONS) {
         mux_buttons_draw(m);
         want->cursor_visible = false;
+    } else if (m->fl == FL_PREFIX) {
+        mux_prefix_draw(m);
+        want->cursor_visible = false;
     } else if (m->fl == FL_SHELF) {
         mux_shelf_draw(m);
         want->cursor_visible = false;
@@ -526,6 +529,9 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         comp_size(m->comp, &rows, &cols);
         bm_feedback_draw(m->feedback, comp_frame_cells(m->comp), rows, cols, m->arows,
                          panes, count, m->now, g_slide);
+    }
+    if (mux_fx_attaching(m) || mux_fx_exiting(m) || (m->fx && m->fx->slots[MUX_FX_PREVIEW_SLOT].fx)) {
+        want->cursor_visible = false;
     }
     if (cap_mode == 2)
         bm_comp_capture_frame(m->comp_cap, true, m->trows, m->tcols, comp_frame_cells(m->comp),

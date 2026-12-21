@@ -151,7 +151,7 @@ test_layouts_clean_start() {
   printf 'autoload-1 old\n' >>"$d/config" || return 1
   printf '# Backmux layout 7\nview 0 0\npane 1A unwanted\n' >"$d/layouts/old" && actor_chown "$d" || return 1
   "$BACKMUX_TEST_BIN" -dt --size 100 28 --name host -- "$BACKMUX_TEST_REAL_BIN" shell --name clean /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait host --match Records --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" wait host --match '≡' --timeout 5000 || return 1
   wait_slots '11A:clean ' || return 1
   "$BACKMUX_TEST_BIN" layout save Demo >/dev/null || return 1
   f="$d/layouts/Demo"
@@ -160,7 +160,7 @@ test_layouts_clean_start() {
   "$BACKMUX_TEST_BIN" send host -k C-Space x || return 1
   "$BACKMUX_TEST_BIN" wait host --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" -dt --size 100 28 --name again -- "$BACKMUX_TEST_REAL_BIN" shell --name fresh /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait again --match Records --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" wait again --match '≡' --timeout 5000 || return 1
   wait_slots '11A:fresh ' || return 1
   for value in 10 -1 0 abc; do
     if "$BACKMUX_TEST_BIN" layout default Demo "$value" 2>/dev/null; then return 1; fi

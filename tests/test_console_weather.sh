@@ -19,7 +19,7 @@ done
 "$bm" config set fx-attach off
 "$bm" config set slide off
 "$bm" detach --size 150 26 --name host -- "$bm" shell /bin/sh
-see Records
+see '≡'
 if "$bm" screenshot host | grep -Eq 'Weather| WX |ALERT'; then exit 1; fi
 send -k C-Space e
 see 'Weather +On .*needs Special effects'
@@ -29,7 +29,7 @@ send --keys 'Up Up Up Up Up Enter'
 see 'Special effects +On'
 if "$bm" screenshot host | grep -q 'needs Special effects'; then exit 1; fi
 send -k Escape
-see ' Weather '
+see ' Weather'
 left=$("$bm" screenshot host --ruler | tail -1)
 left=${left#*|}
 left=${left%%Weather*}
@@ -48,9 +48,9 @@ see 'Special effects'
 send w
 see 'Local weather'
 send -k Escape
-see ' Records '
+see '≡'
 send -k C-Space e --keys 'Down Down Down Down Down Enter Escape'
-see ' Records '
+see '≡'
 test "$("$bm" config get zone1-fx-weather)" = off
 if "$bm" screenshot host | grep -Eq 'Weather| WX '; then exit 1; fi
 echo 'Weather controls passed'

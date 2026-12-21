@@ -156,6 +156,10 @@ static void dispatch_menu_action(struct mux *m, int act) {
         bm_btns_open(m->bar);
         m->fl = FL_BUTTONS;
         break;
+    case BM_MENU_PREFIX:
+        bm_prefix_open(m->bar, m->prefix);
+        m->fl = FL_PREFIX;
+        break;
     case BM_MENU_TODO:
         if (bm_has_feature(BM_FEAT_AI)) {
             mux_todo_toggle(m);
@@ -298,7 +302,7 @@ void mux_buttons_draw(struct mux *m) {
         comp_fill(m->comp, y + 1 + i, x + 1, w - 2, st);
         mux_put(m, y + 1 + i, x + 1, w - 2, line, st);
     }
-    mux_put(m, y + h - 2, x + 2, w - 4, "Fixed: [≡] left, Braille pair inner-left", &ST_BOX_DIM);
+    mux_put(m, y + h - 2, x + 2, w - 4, "Fixed: [≡] Menu left (alerts & pins auto-show)", &ST_BOX_DIM);
 }
 
 void mux_buttons_key(struct mux *m, const unsigned char *k, size_t n) {
@@ -338,6 +342,96 @@ void mux_buttons_mouse(struct mux *m, int b, int row, int col, bool release) {
         }
     } else {
         bm_btns_close(m->bar);
+        m->fl = FL_NONE;
+    }
+    m->dirty = true;
+}
+
+static void apply_prefix_change(struct mux *m, uint8_t new_lead, bool reset) {
+    char label[16], canon[32];
+    m->prefix = new_lead;
+    unsigned char dkeys[2] = {new_lead, m->detach_key};
+    (void)backmux_console_set_detach_keys(dkeys, 2);
+    if (m->chat) {
+        chat_set_lead(m->chat, new_lead);
+    }
+    const char *home = backmux_console_home();
+    if (home && home[0]) {
+        if (reset) {
+            (void)backmux_settings_put(home, "prefix-key", NULL);
+        } else if (bm_prefix_canonical(new_lead, canon, sizeof(canon)) > 0) {
+            (void)backmux_settings_put(home, "prefix-key", canon);
+        }
+    }
+    mux_key_label(new_lead, label);
+    mux_notice(m, "Prefix key set to %s", label);
+}
+
+static void prefix_rect(const struct mux *m, int *y, int *x, int *h, int *w) {
+    int count = (int)bm_prefix_count();
+    *w = m->tcols < 50 ? m->tcols : 50;
+    *h = count + 4;
+    if (*h > m->arows) {
+        *h = m->arows;
+    }
+    *x = (m->tcols - *w) / 2;
+    *y = (m->arows - *h) / 2;
+}
+
+void mux_prefix_draw(struct mux *m) {
+    int y = 0, x = 0, h = 0, w = 0;
+    prefix_rect(m, &y, &x, &h, &w);
+    mux_draw_frame(m, y, x, h, w, "Prefix Key", "Enter Set  r Default  Esc");
+    uint8_t sel = bm_prefix_selected(m->bar);
+    int count = (int)bm_prefix_count();
+    int rows = h - 3;
+    int first = (int)sel >= rows ? (int)sel - rows + 1 : 0;
+    for (int i = 0; i < rows && first + i < count; i++) {
+        uint8_t idx = (uint8_t)(first + i);
+        bool cur = bm_prefix_byte_at(idx) == m->prefix;
+        const struct comp_style *st = idx == sel ? &ST_SEL : &ST_BOX;
+        char line[96];
+        snprintf(line, sizeof(line), " %c %s", cur ? '*' : ' ', bm_prefix_label_at(idx));
+        comp_fill(m->comp, y + 1 + i, x + 1, w - 2, st);
+        mux_put(m, y + 1 + i, x + 1, w - 2, line, st);
+    }
+    mux_put(m, y + h - 2, x + 2, w - 4, "Or press any Ctrl-<key> chord directly", &ST_BOX_DIM);
+}
+
+void mux_prefix_key(struct mux *m, const unsigned char *k, size_t n) {
+    uint8_t lead = 0;
+    bool reset = false, close = false;
+    int chord = backmux_term_ctrl_chord_byte(k, n);
+    bool changed = bm_prefix_key(m->bar, k, n, chord, &lead, &reset, &close);
+    if (close) {
+        m->fl = FL_NONE;
+    }
+    if (changed) {
+        apply_prefix_change(m, lead, reset);
+    }
+    m->dirty = true;
+}
+
+void mux_prefix_mouse(struct mux *m, int b, int row, int col, bool release) {
+    if (release || (b & 96) != 0) {
+        return;
+    }
+    int y = 0, x = 0, h = 0, w = 0;
+    prefix_rect(m, &y, &x, &h, &w);
+    if (row > y && row < y + h - 2 && col > x && col < x + w - 1) {
+        uint8_t sel = bm_prefix_selected(m->bar);
+        int count = (int)bm_prefix_count();
+        int rows = h - 3;
+        int first = (int)sel >= rows ? (int)sel - rows + 1 : 0;
+        int idx = first + (row - y - 1);
+        if (idx >= 0 && idx < count) {
+            uint8_t lead = bm_prefix_byte_at((uint8_t)idx);
+            bm_prefix_close(m->bar);
+            m->fl = FL_NONE;
+            apply_prefix_change(m, lead, lead == 0);
+        }
+    } else {
+        bm_prefix_close(m->bar);
         m->fl = FL_NONE;
     }
     m->dirty = true;

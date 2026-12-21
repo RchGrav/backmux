@@ -79,6 +79,7 @@ test_grid_new_terminals() {
 # the bar bring it back; the prefix then ? shows the keys in a framed box.
 test_shell_is_the_persons_screen() {
   local c r
+  "$BACKMUX_TEST_BIN" config set bar-layout 'L:counters,chat,info,windows,zones;R:records,move,lock,slide,equal,help,stats,clock' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 28 --name sterm -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sterm 'echo BEFORE-LINE' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait sterm --regex '^BEFORE-LINE$' --timeout 5000 >/dev/null || return 1
@@ -197,6 +198,7 @@ test_chat_agents_only_and_assist() {
 # relaunches one, as a pane).
 test_bar_counters_launch() {
   local c r line
+  "$BACKMUX_TEST_BIN" config set bar-layout 'L:counters,chat,info,windows,zones;R:records,move,lock,slide,equal,help,stats,clock' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name base -- sh -c 'echo BASE-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" server -w --name srv -- sh -c 'i=0; while :; do i=$((i+1)); echo "SRV-$i"; sleep 1; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --name gone1 -- sh -c 'echo GONE1-RAN; exec cat' mark-gone1 >/dev/null || return 1
@@ -384,8 +386,8 @@ test_bare_backmux_opens_the_workspace() {
   "$BACKMUX_TEST_BIN" config set start shell >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 28 --name bterm -- env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_PARENT SHELL=/bin/sh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait bterm --match ' Info ' --timeout 5000 >/dev/null || { echo "bare backmux did not open the terminal" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; }
-  out_has '^  ≡  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" screenshot bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait bterm --match '  ≡  ' --timeout 5000 >/dev/null || { echo "bare backmux did not open the terminal" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; }
+  out_has '^  ≡  ⠁⠀ ⠁⠀' "$BACKMUX_TEST_BIN" screenshot bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; }
   if "$BACKMUX_TEST_BIN" screenshot bterm | grep -q 'chat ->'; then echo "bare backmux opened chat over the shell" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; fi
   # inside it: help, not panes inside a pane
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
@@ -410,7 +412,7 @@ test_new_terminal_after_reinstall() {
   "$BACKMUX_TEST_BIN" detach --size 360 28 --name rterm -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send rterm "\"$bin\" shell --name rs1 /bin/sh" -k Enter || return 1
   wait_call rs1 || return 1
-  "$BACKMUX_TEST_BIN" wait rterm --match ' Info ' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait rterm --match '  ≡  ' --timeout 5000 >/dev/null || return 1
   # install unlinks the file it replaces: the running shell's file has no name
   # from here on. First a file that is no program, then the build again.
   printf 'not a program\n' >"$TEST_ROOT/junk" && install -m 755 "$TEST_ROOT/junk" "$bin" || return 1
@@ -474,6 +476,7 @@ test_map_move_leaves_a_pane_moved_on_purpose() {
 # on the divider even it out again.
 test_dragging_a_line_is_kept() {
   local width='import json,sys; print(json.load(sys.stdin)["cols"])' f="$HOME/.config/backmux/layouts/dlk"
+  "$BACKMUX_TEST_BIN" config set bar-layout 'L:counters,chat,info,windows,zones;R:records,move,lock,slide,equal,help,stats,clock' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 80 12 --name dl -- /bin/sh >/dev/null || return 1
   start_term dlterm dl 100 30 || return 1
   "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k Enter || return 1

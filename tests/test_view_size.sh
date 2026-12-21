@@ -145,7 +145,7 @@ wait_zoom() {
 # active pane and leaves the size as it is; a change of size ends zoom.
 test_zoom_bar_and_z() {
   four_panes || return 1
-  out_has '^  ≡  \[' "$BACKMUX_TEST_BIN" screenshot term || { echo "the Menu button is missing from the bar" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^  ≡  ' "$BACKMUX_TEST_BIN" screenshot term || { echo "the Menu button is missing from the bar" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Z || return 1
   "$BACKMUX_TEST_BIN" wait term --match ' 2x2 ' --timeout 5000 >/dev/null || { echo "the zoom bar does not show 2x2" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
@@ -269,6 +269,7 @@ test_view_four_equal() {
   printf '# Backmux layout 7\nview 0 0 2 2\npane 1A qa\npane 1B qb\npane 1C qc\npane 1D qd\n' >"$d/four" || return 1
   actor_chown "$HOME/.config" || return 1
   "$b" config set slide off || return 1
+  "$b" config set bar-layout 'L:windows,zones;R:records,equal,help' >/dev/null || return 1
   "$b" -dt --size 252 59 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/sh || return 1
   "$b" wait term --match initial --timeout 5000 || return 1
   "$b" layout load four || return 1
@@ -301,6 +302,7 @@ test_view_pane_expansion() {
   done
   actor_chown "$HOME/.config" || return 1
   "$b" config set slide off || return 1
+  "$b" config set bar-layout 'L:windows,zones;R:records,equal,help' >/dev/null || return 1
   "$b" -dt --size 252 59 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/sh || return 1
   "$b" wait term --match initial --timeout 5000 || return 1
   for n in 3 4; do
@@ -488,6 +490,7 @@ test_view_clipped_home() {
   printf '# Backmux layout 7\nview 1 1 3 3\npane 1D tuned_lizard\npane 2A urban_bronze\npane 3C ready_hatch\npane 4B quantum_giant\n' >"$d/clip" || return 1
   actor_chown "$HOME/.config" || return 1
   "$b" config set slide off || return 1
+  "$b" config set bar-layout 'L:windows,zones;R:records,equal,help' >/dev/null || return 1
   "$b" -dt --size 252 59 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/sh || return 1
   "$b" wait term --match initial --timeout 5000 || return 1
   "$b" layout load clip || return 1

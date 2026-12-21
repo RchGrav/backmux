@@ -20,7 +20,7 @@ check_capture() {
     shift 2
     export BACKMUX_COMPOSITOR_REC_PATH="$root/$name.th6"
     "$bm" detach --name "$name" --size 120 30 -- "$bm" shell "$@" /bin/sh
-    "$bm" wait "$name" --match Records --timeout 6000
+    "$bm" wait "$name" --match '≡' --timeout 6000
     "$bm" send "$name" -k C-Space r
     "$bm" wait "$name" --match "R Capture $expected" --timeout 6000 || {
         "$bm" screenshot "$name" --ruler

@@ -54,6 +54,7 @@ mod script;
 #[cfg(all(not(test), feature = "api-core"))]
 mod machines;
 mod pipe_lines;
+mod prefix_picker;
 #[cfg(all(not(test), feature = "api-core"))]
 mod settings;
 #[cfg(all(not(test), feature = "api-core"))]

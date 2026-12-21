@@ -12,8 +12,7 @@ struct bm_bar;
 #define BM_BAR_F_BRIEF 0x01u
 
 /* Optional button IDs managed by the Button Manager.
- * Non-optional anchors (' ☰ ' far left, WINMAP + ZONEMAP rightmost in Left
- * group) are always present and cannot be hidden. */
+ * Non-optional anchor (' ☰ ' far left) is always present and cannot be hidden. */
 enum bm_bar_btn {
     BM_BTN_COUNTERS = 0,
     BM_BTN_CHAT = 1,
@@ -31,7 +30,9 @@ enum bm_bar_btn {
     BM_BTN_EFFECTS = 13,
     BM_BTN_VAULT = 14,
     BM_BTN_SERVER = 15,
-    BM_BTN_COUNT = 16
+    BM_BTN_WINDOWS = 16,
+    BM_BTN_ZONES = 17,
+    BM_BTN_COUNT = 18
 };
 
 /* Menu actions dispatched when the user selects an item from ' ☰ ' Menu. */
@@ -47,7 +48,8 @@ enum bm_menu_act {
     BM_MENU_VAULT = 8,
     BM_MENU_SERVER = 9,
     BM_MENU_HELP = 10,
-    BM_MENU_LAUNCHER = 11
+    BM_MENU_LAUNCHER = 11,
+    BM_MENU_PREFIX = 12
 };
 
 /* Candidate bar item passed from C runtime into bm_bar_layout(). */
@@ -123,3 +125,19 @@ void bm_btns_set_selected(struct bm_bar *bar, uint8_t sel);
 const char *bm_btns_label(uint8_t btn_id);
 /* Returns true if config changed (caller should save bar-layout). Sets *out_close on Esc. */
 bool bm_btns_key(struct bm_bar *bar, const unsigned char *key, size_t len, bool *out_close);
+
+/* Prefix Key picker dialog model (crates/backmux-app/src/prefix_picker.rs). */
+void bm_prefix_open(struct bm_bar *bar, uint8_t current_lead);
+void bm_prefix_close(struct bm_bar *bar);
+bool bm_prefix_is_open(const struct bm_bar *bar);
+uint8_t bm_prefix_count(void);
+uint8_t bm_prefix_selected(const struct bm_bar *bar);
+void bm_prefix_set_selected(struct bm_bar *bar, uint8_t sel);
+uint8_t bm_prefix_byte_at(uint8_t index);
+const char *bm_prefix_label_at(uint8_t index);
+/* Format canonical settings value ("ctrl-space", "ctrl-a", ..., "ctrl-_"). */
+size_t bm_prefix_canonical(uint8_t lead, char *out, size_t cap);
+/* Returns true if the prefix key should be changed to *out_lead (or reset when *out_reset).
+ * Pass ctrl_chord_byte >= 0 when backmux_term_ctrl_chord_byte decoded a multi-byte chord. */
+bool bm_prefix_key(struct bm_bar *bar, const unsigned char *key, size_t len, int ctrl_chord_byte,
+                   uint8_t *out_lead, bool *out_reset, bool *out_close);

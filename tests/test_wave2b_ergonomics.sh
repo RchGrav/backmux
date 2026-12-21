@@ -41,30 +41,40 @@ bm config set chat-name tester >/dev/null
 
 # Start isolated compositor at 120x40 with 1 shell pane.
 bm detach --name host --size 120 40 -- "$BM" shell --name p1 /bin/sh >/dev/null
-bm wait host --match ' Info ' --timeout 6000 >/dev/null || { bm screenshot host >&2; fail "bar missing"; }
+bm wait host --match '  ≡  ' --timeout 6000 >/dev/null || { bm screenshot host >&2; fail "bar missing"; }
 
-# ---- BM-41: clean mux-first default bar ----------------------------------
+# ---- BM-41: minimal default bar (Menu + hideable Braille maps only) --------
 bar="$(bm screenshot host | tail -1)"
-[[ "$bar" == "  ≡  ["* ]] || fail "expected ' ≡ ' far left, got: $bar"
-! [[ "$bar" == *" Todo "* || "$bar" == *" Agents "* || "$bar" == *" Effects "* ]] || fail "default bar should hide Todo/Agents/Effects: $bar"
+[[ "$bar" == "  ≡  ⠁⠀ ⠁⠀"* ]] || fail "expected ' ≡  ⠁⠀ ⠁⠀' minimal bar, got: $bar"
+! [[ "$bar" == *" Info "* || "$bar" == *" Records "* || "$bar" == *" Todo "* || "$bar" == *" Agents "* || "$bar" == *" Effects "* || "$bar" == *"agents and setup"* ]] || fail "default bar has unwanted clutter: $bar"
 
 # Open ' ≡ ' Menu by clicking it, then open Button Manager via 'b'.
 bm send host --mouse click,2,39 >/dev/null
 bm wait host --match 'Buttons...' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Menu did not open"; }
 bm send host --text 'b' >/dev/null
 bm wait host --match 'Button Manager' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Button Manager did not open"; }
-# Move to Todo (index 11) and toggle it visible, then verify bar-layout saved.
-for _ in $(seq 1 11); do bm send host -k Down >/dev/null; done
+# Move to Todo (index 11) and Info (index 2) and toggle visible, then hide/restore Windows panel (index 16).
+bm send host -k Down -k Down -k Space >/dev/null
+for _ in $(seq 1 9); do bm send host -k Down >/dev/null; done
 bm send host -k Space >/dev/null
+for _ in $(seq 1 5); do bm send host -k Down >/dev/null; done
+bm send host -k Space >/dev/null # hide Windows panel (Braille)
 sleep 0.15
 bm send host -k Escape >/dev/null
 bm wait host --match ' Todo ' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Todo button did not appear after enabling"; }
 cfg="$(bm config get bar-layout 2>/dev/null || true)"
-[[ "$cfg" == *"todo"* ]] || fail "bar-layout did not persist todo: '$cfg'"
-# Braille pair stays rightmost in Left group (after Todo and Info).
+[[ "$cfg" == *"todo"* && "$cfg" != *"windows"* && "$cfg" == *"zones"* ]] || fail "bar-layout did not persist todo/hidden windows: '$cfg'"
+# Restore Windows panel and confirm Braille pair stays rightmost in Left group (after Info and Todo).
+bm send host --mouse click,2,39 >/dev/null
+bm wait host --match 'Buttons...' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Menu did not reopen"; }
+bm send host --text 'b' >/dev/null
+bm wait host --match 'Button Manager' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Button Manager did not reopen"; }
+for _ in $(seq 1 16); do bm send host -k Down >/dev/null; done
+bm send host -k Space -k Escape >/dev/null
+bm wait host --match '⠁⠀ ⠁⠀' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Windows panel Braille button did not return"; }
 bar="$(bm screenshot host | tail -1)"
 python3 - "$bar" <<'PY' || fail "Braille pair must remain rightmost in Left group"
-import sys, re
+import sys
 bar = sys.argv[1]
 todo_i = bar.find("Todo")
 info_i = bar.find("Info")
@@ -72,6 +82,26 @@ braille = [i for i, ch in enumerate(bar) if 0x2800 <= ord(ch) <= 0x28ff]
 assert todo_i >= 0 and info_i >= 0 and braille, f"missing tokens in {bar!r}"
 assert braille[0] > max(todo_i, info_i), f"braille {braille} not right of Todo({todo_i})/Info({info_i}) in {bar!r}"
 PY
+
+# ---- Menu -> Prefix Key... live switching + persistence --------------------
+bm send host --mouse click,2,39 >/dev/null
+bm wait host --match 'Prefix Key...' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Menu missing Prefix Key..."; }
+bm send host --text 'p' >/dev/null
+bm wait host --match 'Or press any Ctrl-<key> chord directly' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Prefix Key dialog did not open"; }
+bm send host -k Down -k Enter >/dev/null
+bm wait host --match 'Prefix key set to Ctrl-A' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Prefix Key switch notice missing"; }
+[ "$(bm config get prefix-key)" = "ctrl-a" ] || fail "prefix-key did not persist ctrl-a"
+bm send host -k C-a --text '?' >/dev/null
+bm wait host --match 'Keys after Ctrl-A' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Ctrl-A ? did not open help"; }
+bm send host -k Escape >/dev/null
+# Switch back to default Ctrl-Space via Prefix Key... -> r.
+bm send host --mouse click,2,39 >/dev/null
+bm wait host --match 'Prefix Key...' --timeout 5000 >/dev/null || fail "Menu did not open for reset"
+bm send host --text 'p' >/dev/null
+bm wait host --match 'Prefix Key' --timeout 5000 >/dev/null || fail "Prefix Key dialog did not reopen"
+bm send host --text 'r' >/dev/null
+bm wait host --match 'Prefix key set to Ctrl-Space' --timeout 5000 >/dev/null || fail "Prefix reset notice missing"
+if bm config get prefix-key >/dev/null 2>&1; then fail "prefix-key should be unset after reset"; fi
 
 # ---- BM-38 + BM-39: Window Panel right-click create, double-click zoom, Add to bar ----
 bm send host -k C-Space -k w >/dev/null
@@ -117,7 +147,7 @@ bm send host --text 'b' >/dev/null || true
 bm send host -k Down -k Enter >/dev/null
 sleep 0.2
 bar="$(bm screenshot host | tail -1)"
-[[ "$bar" == *" p1 "* ]] || fail "pinned p1 missing from bar center after Add to bar: $bar"
+[[ "$bar" =~ " p1"($|" ") ]] || fail "pinned p1 missing from bar center after Add to bar: $bar"
 
 # ---- BM-35: Pin toggle, manual Shelve (−) -> Shelf (1), and unshelve ------
 # Shelve the open Window Panel using its '−' title-bar control.

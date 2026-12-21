@@ -6216,11 +6216,11 @@ test_footers_lock_rearrange_and_names() {
   wait_gone term '┤ zed ├' || { echo "i did not hide the name bars" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k i || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┤ zed ├' --timeout 5000 >/dev/null || { echo "i did not bring the name bars back" >&2; return 1; }
-  out_has ' Info ' "$BACKMUX_TEST_BIN" screenshot term || { echo "no bar with panes up" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '  ≡  ' "$BACKMUX_TEST_BIN" screenshot term || { echo "no bar with panes up" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k b || return 1
-  wait_gone term ' Info ' || { echo "b did not hide the bar" >&2; return 1; }
+  wait_gone term '  ≡  ' || { echo "b did not hide the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k b || return 1
-  "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { echo "b did not bring the bar back" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '  ≡  ' --timeout 5000 >/dev/null || { echo "b did not bring the bar back" >&2; return 1; }
   # the active pane is xray (the last one arranged): lock it
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '\' || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^━ 1C ━ LOCKED .*┥ xray ┝' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
@@ -6679,7 +6679,7 @@ test_nested_attach_detaches_innermost_first() {
     # shellcheck disable=SC2086
     "$BACKMUX_TEST_BIN" -dt --size 100 24 --name "term-$t" -- "$BACKMUX_TEST_REAL_BIN" $launch </dev/null >/dev/null || return 1
     wait_call "around-$t" || return 1
-    if [ "$t" = sh ]; then "$BACKMUX_TEST_BIN" wait "term-$t" --match ' Info ' --timeout 5000 >/dev/null || return 1; fi
+    if [ "$t" = sh ]; then "$BACKMUX_TEST_BIN" wait "term-$t" --match '  ≡  ' --timeout 5000 >/dev/null || return 1; fi
     "$BACKMUX_TEST_BIN" send "term-$t" 'echo READY' -k Enter || return 1
     "$BACKMUX_TEST_BIN" wait "term-$t" --regex '^READY$' --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot "term-$t" >&2; return 1; }
     "$BACKMUX_TEST_BIN" send "term-$t" "\"$BACKMUX_TEST_REAL_BIN\" attach inner" -k Enter || return 1

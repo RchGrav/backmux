@@ -465,6 +465,12 @@ bool chat_has_keyboard(const struct chat *c) {
     return chat_visible(c) && c->focused;
 }
 
+void chat_set_lead(struct chat *c, unsigned char lead) {
+    if (!c) return;
+    c->host.lead = lead;
+    c->dirty = true;
+}
+
 bool chat_covers(const struct chat *c, int row, int col) {
     bool shown = chat_visible(c);
     return (shown && chat_inside(c, row, col)) || (!shown && c->badge_col >= 0 && row == 0 && col >= c->badge_col);

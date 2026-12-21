@@ -4,16 +4,20 @@ use libc::c_char;
 use std::ffi::CStr;
 use std::slice;
 
-pub const BTN_COUNT: usize = 16;
+pub const BTN_COUNT: usize = 18;
+pub const BTN_WINDOWS: u8 = 16;
+pub const BTN_ZONES: u8 = 17;
 pub const BTN_NONE: u8 = 0xFF;
 pub const BAR_F_BRIEF: u8 = 1 << 0;
 
 pub(crate) const F_MENU_OPEN: u8 = 1 << 0;
 pub(crate) const F_BTNS_OPEN: u8 = 1 << 1;
+pub(crate) const F_PREFIX_OPEN: u8 = 1 << 2;
 
 const BTN_NAMES: [&str; BTN_COUNT] = [
     "counters", "chat", "info", "records", "move", "lock", "slide", "equal",
     "help", "stats", "clock", "todo", "agents", "effects", "vault", "server",
+    "windows", "zones",
 ];
 
 const BTN_LABELS: [&CStr; BTN_COUNT] = [
@@ -33,12 +37,14 @@ const BTN_LABELS: [&CStr; BTN_COUNT] = [
     c"Effects",
     c"Vault",
     c"Server",
+    c"Windows panel (Braille)",
+    c"Zone panel (Braille)",
 ];
 
-/// Clean pure-mux default bar: no AI/agent buttons (`Todo`, `Agents`) and no
-/// Easter-egg `Effects` button out of the box.
-const DEFAULT_LEFT: [u8; 3] = [0, 1, 2]; // counters, chat, info
-const DEFAULT_RIGHT: [u8; 8] = [3, 4, 5, 6, 7, 8, 9, 10]; // records..clock
+/// Minimal default bottom bar: Menu anchor plus hideable Windows/Zone Braille maps.
+/// Center stays strictly reserved for pinned quick-peek subquad zoom buttons.
+const DEFAULT_LEFT: [u8; 2] = [BTN_WINDOWS, BTN_ZONES];
+const DEFAULT_RIGHT: [u8; 0] = [];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +87,8 @@ pub struct BmBar {
     pub(crate) menu_anchor_x: i16,
     pub(crate) menu_sel: u8,
     pub(crate) btns_sel: u8,
+    pub(crate) prefix_sel: u8,
+    pub(crate) prefix_cur: u8,
 }
 
 pub(crate) fn btn_enabled(id: u8) -> bool {
@@ -103,6 +111,8 @@ impl BmBar {
             menu_anchor_x: 1,
             menu_sel: 0,
             btns_sel: 0,
+            prefix_sel: 0,
+            prefix_cur: 0,
         };
         bar.reset();
         bar
@@ -126,12 +136,9 @@ impl BmBar {
         self.left_order = DEFAULT_LEFT.to_vec();
         self.right_order = DEFAULT_RIGHT.to_vec();
         self.preferred_side = [2; BTN_COUNT];
-        for id in DEFAULT_LEFT {
+        for id in [0u8, 1, 2, 11, 12, 13, BTN_WINDOWS, BTN_ZONES] {
             self.preferred_side[id as usize] = 0;
         }
-        self.preferred_side[11] = 0; // todo
-        self.preferred_side[12] = 0; // agents
-        self.preferred_side[13] = 0; // effects
     }
 
     fn btn_from_name(name: &str) -> Option<u8> {
@@ -213,8 +220,27 @@ impl BmBar {
         }
     }
 
+    fn insert_left(&mut self, id: u8) {
+        if id == BTN_WINDOWS || id == BTN_ZONES {
+            if id == BTN_WINDOWS {
+                if let Some(zpos) = self.left_order.iter().position(|&x| x == BTN_ZONES) {
+                    self.left_order.insert(zpos, id);
+                    return;
+                }
+            }
+            self.left_order.push(id);
+            return;
+        }
+        let pos = self
+            .left_order
+            .iter()
+            .position(|&x| x == BTN_WINDOWS || x == BTN_ZONES)
+            .unwrap_or(self.left_order.len());
+        self.left_order.insert(pos, id);
+    }
+
     /// Hide/re-add stacks inward toward the center:
-    /// - Left side: append to tail (immediately left of Braille map pair).
+    /// - Left side: insert immediately before the Braille map pair (or at tail if hidden).
     /// - Right side: insert at index 0 (closest to center).
     pub(crate) fn toggle(&mut self, id: u8) {
         if !btn_enabled(id) {
@@ -231,7 +257,7 @@ impl BmBar {
             return;
         }
         if self.preferred_side[id as usize] == 0 {
-            self.left_order.push(id);
+            self.insert_left(id);
         } else {
             self.right_order.insert(0, id);
         }
@@ -248,7 +274,7 @@ impl BmBar {
         } else if let Some(pos) = self.right_order.iter().position(|&x| x == id) {
             self.right_order.remove(pos);
             self.preferred_side[id as usize] = 0;
-            self.left_order.push(id);
+            self.insert_left(id);
         } else {
             self.preferred_side[id as usize] = if self.preferred_side[id as usize] == 0 { 2 } else { 0 };
         }
@@ -278,15 +304,20 @@ impl BmBar {
                 else {
                     continue;
                 };
+                let tier = if pos.0 == 0 && (bid == BTN_WINDOWS || bid == BTN_ZONES) {
+                    2
+                } else {
+                    1
+                };
                 work.push(Working {
                     item,
                     group: pos.0,
-                    order_key: (1, pos.1, idx),
+                    order_key: (tier, pos.1, idx),
                     flags: 0,
                 });
             } else {
                 let tier = if item.group == 0 {
-                    if item.rank >= 99 && item.payload == 0 { 0 } else { 2 }
+                    if item.rank >= 99 && item.payload == 0 { 0 } else { 3 }
                 } else if item.group == 2 && item.payload >= 98 {
                     0
                 } else {

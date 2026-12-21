@@ -401,16 +401,25 @@ static void emit_pen(struct obuf *o, const struct backmux_cell *c) {
     ob_str(o, "m");
 }
 
+static bool blank_bce_cell(const struct backmux_cell *c) {
+    return c->ch == ' ' && c->width == 1 && c->marks == 0 && c->attrs == 0;
+}
+
 /* Every cell that differs from what the terminal shows. Each run starts with
  * an absolute cursor move, and so does whatever follows a character that is
  * not plain ASCII: terminals disagree about the width of some of those, and
- * a wrong guess must not shift the rest of the row. */
-static void paint(struct compositor *c, struct obuf *o) {
+ * a wrong guess must not shift the rest of the row. Uses BCE EL/ECH for blank
+ * runs and reports whether the entire diff is one contiguous plain-ASCII run
+ * ending at the cursor so callers can keep the cursor hidden on all other
+ * paints (critical on terminals like MobaXterm/PuTTY without DEC mode 2026). */
+static void paint(struct compositor *c, struct obuf *o, int crow, int ccol, bool *out_local_echo) {
     const struct backmux_cell *pen = NULL;
+    bool local_echo = c->term_known && c->term.cursor_visible && c->term.cursor_row == crow;
+    bool saw_run = false;
     for (int r = 0; r < c->rows; r++) {
         const struct backmux_cell *row = c->frame + (size_t)r * c->cols;
         const struct backmux_cell *old = c->shown + (size_t)r * c->cols;
-        int at = -1, drawn = -1;
+        int at = -1, drawn = -1, run_start = -1, run_row = -1;
         for (int col = 0; col < c->cols;) {
             if (cell_eq(&row[col], &old[col])) {
                 col++;
@@ -425,7 +434,43 @@ static void paint(struct compositor *c, struct obuf *o) {
                 }
             }
             const struct backmux_cell *cell = &row[col];
-            if (at != col) ob_fmt(o, "\033[%d;%dH", r + 1, col + 1);
+            if (blank_bce_cell(cell)) {
+                int rem = c->cols - col;
+                int run = 1;
+                while (run < rem && cell_eq(&row[col + run], cell)) run++;
+                if (run == rem && rem >= 4) {
+                    if (at != col) ob_fmt(o, "\033[%d;%dH", r + 1, col + 1);
+                    if (!pen || !pen_eq(pen, cell)) {
+                        emit_pen(o, cell);
+                        pen = cell;
+                    }
+                    ob_str(o, "\033[K");
+                    local_echo = false;
+                    at = -1;
+                    break;
+                }
+                if (run >= 8) {
+                    if (at != col) ob_fmt(o, "\033[%d;%dH", r + 1, col + 1);
+                    if (!pen || !pen_eq(pen, cell)) {
+                        emit_pen(o, cell);
+                        pen = cell;
+                    }
+                    ob_fmt(o, "\033[%dX", run);
+                    local_echo = false;
+                    drawn = col + run - 1;
+                    col += run;
+                    at = -1;
+                    continue;
+                }
+            }
+            if (at != col) {
+                ob_fmt(o, "\033[%d;%dH", r + 1, col + 1);
+                if (saw_run) local_echo = false;
+                saw_run = true;
+                run_row = r;
+                run_start = col;
+                if (run_row != crow || run_start != c->term.cursor_col) local_echo = false;
+            }
             if (!pen || !pen_eq(pen, cell)) {
                 emit_pen(o, cell);
                 pen = cell;
@@ -435,12 +480,15 @@ static void paint(struct compositor *c, struct obuf *o) {
             if (n == 0) ob_add(o, " ", 1);
             ob_add(o, u, n);
             bool plain = cell->ch < 0x80 && cell->marks == 0;
+            if (!plain || r != crow) local_echo = false;
             drawn = col;
             col += cell->width == 2 ? 2 : 1;
             at = plain ? col : -1;
         }
+        if (local_echo && run_row == crow && at != ccol) local_echo = false;
     }
     if (pen) ob_str(o, "\033[0m");
+    *out_local_echo = local_echo && saw_run;
 }
 
 static void sanitize_title(const char *in, char *out, size_t n) {
@@ -456,14 +504,24 @@ int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, s
     if (cleared)
         for (size_t i = 0; i < ncells; i++) c->shown[i] = blank_cell;
     struct obuf cells = {0}, o = {.p = *buf, .len = *len, .cap = *cap};
-    paint(c, &cells);
+    int crow = want->cursor_row < 0 ? 0 : want->cursor_row >= c->rows ? c->rows - 1 : want->cursor_row;
+    int ccol = want->cursor_col < 0 ? 0 : want->cursor_col >= c->cols ? c->cols - 1 : want->cursor_col;
+    bool local_echo = false;
+    paint(c, &cells, crow, ccol, &local_echo);
     bool painting = cleared || cells.len > 0;
     bool known = c->term_known;
     struct term_state *t = &c->term;
+    bool hide_during_paint = cleared || !want->cursor_visible || (cells.len > 0 && !local_echo);
+    bool cursor_hidden = false;
 
     if (painting) ob_str(&o, "\033[?2026h");
-    /* Toggling visibility during incremental paints can reset cursor blink. */
-    if ((!known || t->cursor_visible) && (cleared || !want->cursor_visible)) ob_str(&o, "\033[?25l");
+    /* Hide the cursor during clears and non-echo paints (effects, splits,
+     * overlays) so terminals without DEC mode 2026 (e.g. MobaXterm/PuTTY)
+     * never show the cursor jumping across the screen. */
+    if ((!known || t->cursor_visible || cleared) && hide_during_paint) {
+        ob_str(&o, "\033[?25l");
+        cursor_hidden = true;
+    }
     if (cleared) ob_str(&o, "\033[0m\033[H\033[2J");
     if (cells.len) ob_add(&o, cells.p, cells.len);
     if (!known || t->app_cursor_keys != want->app_cursor_keys)
@@ -490,10 +548,8 @@ int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, s
         memcpy(t->title, title, sizeof(t->title));
     }
     if (want->bell) ob_str(&o, "\a");
-    int crow = want->cursor_row < 0 ? 0 : want->cursor_row >= c->rows ? c->rows - 1 : want->cursor_row;
-    int ccol = want->cursor_col < 0 ? 0 : want->cursor_col >= c->cols ? c->cols - 1 : want->cursor_col;
     if (painting || !known || t->cursor_row != crow || t->cursor_col != ccol) ob_fmt(&o, "\033[%d;%dH", crow + 1, ccol + 1);
-    if (want->cursor_visible && (!known || !t->cursor_visible || cleared)) ob_str(&o, "\033[?25h");
+    if (want->cursor_visible && (!known || !t->cursor_visible || cleared || cursor_hidden)) ob_str(&o, "\033[?25h");
     if (painting) ob_str(&o, "\033[?2026l");
 
     free(cells.p);

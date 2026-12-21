@@ -81,25 +81,10 @@ static bool last_is_linked(const struct mux *m) {
     return false;
 }
 
-static void on_config_watch_event(struct mux *m) {
-    if (!m->first_run_hint) {
-        backmux_event_watch_close(&m->cfg_watch);
-        return;
-    }
-    const char *home = backmux_console_home();
-    /* Re-arm FIRST, then check the setting, so no write between check and arm is missed. */
-    mux_arm_config_watch(m, home);
-    if (!backmux_setup_is_pending(home)) {
-        m->first_run_hint = false;
-        m->dirty = true;
-        backmux_event_watch_close(&m->cfg_watch);
-    }
-}
-
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, config, changes_fd, web_fd, todo_start, todo_count, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, changes_fd, web_fd, todo_start, todo_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons;
 };
 
@@ -114,7 +99,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->store = store;
     m->workspace_started = mux_mono_ms();
     backmux_event_watch_init(&m->requests);
-    backmux_event_watch_init(&m->cfg_watch);
     snprintf(m->me, sizeof(m->me), "%s", chat_name ? chat_name : "");
     unsigned char keys[8];
     bool two = backmux_console_get_detach_keys(keys, sizeof(keys)) == 2;
@@ -187,7 +171,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     mux_approval_scan(m); /* startup scan only; live updates arrive over the bus */
     struct pane *first = mux_pane_open(ff.id[0] ? ff.id : "", ff.name[0] ? ff.name : "process", first_sock, m->trows, m->tcols, &why);
     if (!first) {
-        backmux_event_watch_close(&m->cfg_watch);
         mux_share_close(m);
         backmux_term_signals_restore(&console->signals);
         chat_free(m->chat);
@@ -241,14 +224,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
     if (m->resident && m->chat) chat_put_away(m->chat);
-    /* First start (setup pending): arm config watch BEFORE checking state so no
-     * write between check and poll is missed, and show the setup hint. */
-    if (m->resident) {
-        const char *home = backmux_console_home();
-        mux_arm_config_watch(m, home);
-        m->first_run_hint = backmux_setup_is_pending(home);
-        if (!m->first_run_hint) backmux_event_watch_close(&m->cfg_watch);
-    }
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) return BM_DETACH;
     if (m->fx && m->fx->fx_enabled) mux_fx_ask_colors(m);
     char requests[BACKMUX_PATH_MAX];
@@ -318,7 +293,6 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     }
     mux_chat_look(m);
     mux_links_follow(m);
-    if (!m->first_run_hint && m->cfg_watch.watch_fd >= 0) backmux_event_watch_close(&m->cfg_watch);
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
     if (!mux_selecting(m)) mux_fx_weather_tick(m);
     int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
@@ -356,11 +330,6 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     if (m->requests.watch_fd >= 0) {
         console->requests = (int)nf;
         pfds[nf++] = (struct pollfd){.fd = m->requests.watch_fd, .events = POLLIN};
-    }
-    console->config = -1;
-    if (m->first_run_hint && m->cfg_watch.watch_fd >= 0) {
-        console->config = (int)nf;
-        pfds[nf++] = (struct pollfd){.fd = m->cfg_watch.watch_fd, .events = POLLIN};
     }
     console->changes_fd = -1;
     int cfd = m->changes ? bm_changes_watch_fd(m->changes) : -1;
@@ -438,11 +407,6 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     if (ready && console->requests >= 0 && pfds[console->requests].revents) {
         (void)backmux_event_watch_drain(&m->requests);
         wait->request_pending = true;
-    }
-    if (ready && console->config >= 0 && (pfds[console->config].revents & (POLLIN | POLLERR | POLLHUP))) {
-        if (backmux_event_watch_drain(&m->cfg_watch) & BACKMUX_EVENT_PATH) {
-            on_config_watch_event(m);
-        }
     }
     if (ready && console->changes_fd >= 0 && (pfds[console->changes_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
         if (m->changes && bm_changes_on_watch_ready(m->changes)) m->dirty = true;
@@ -541,7 +505,6 @@ void bm_console_close(struct bm_console *console, int result) {
     mux_ui_managers_close(m);
     mux_approval_free(m);
     mux_fx_free(m->fx);
-    backmux_event_watch_close(&m->cfg_watch);
     backmux_event_watch_close(&m->requests);
     mux_share_close(m);
     bus_activity_close(store, console->activity, console->activity_guard);

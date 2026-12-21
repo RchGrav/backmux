@@ -266,7 +266,7 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 # immediately before it stay in place while the label disappears.
 "$BM" config set zone1-fx-attach off >/dev/null
 "$BM" detach --name drainhost --size 120 30 -- "$BM" shell /bin/sh
-"$BM" wait drainhost --match Records --timeout 8000
+"$BM" wait drainhost --match '≡' --timeout 8000
 "$BM" send drainhost -k C-Space e
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
 "$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right'

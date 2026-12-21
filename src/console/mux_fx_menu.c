@@ -129,8 +129,11 @@ static void sky_value(const struct mux *m, const struct mux_fx *f, char *buf, si
                  sky->thunder ? " + thunder" : sky->rain && sky->air <= BM_ICE ? " + rain" : "");
         weather = combined;
     }
-    if (!f->fx_enabled || !f->fx_weather) snprintf(buf, n, "-");
-    else if (sky->source == 5) snprintf(buf, n, "Expired report (clock)");
+    if (!f->fx_enabled || !f->fx_weather) {
+        if (f->details.count > 0 && f->details.alert[0])
+            snprintf(buf, n, "%.*s", (int)(n > 0 ? n - 1 : 0), f->details.alert);
+        else snprintf(buf, n, "-");
+    } else if (sky->source == 5) snprintf(buf, n, "Expired report (clock)");
     else if (sky->source < 3) snprintf(buf, n, "%s (%s)", phase, source[sky->source]);
     else if (m->tcols < 42) snprintf(buf, n, "%s %s", source[sky->source], weather);
     else snprintf(buf, n, "%s %s (%s)", phase, weather, source[sky->source]);

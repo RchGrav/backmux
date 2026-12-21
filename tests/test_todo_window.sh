@@ -48,7 +48,7 @@ send() { "$bm" send host "$@"; }
 
 # 1. Start isolated compositor at 120x40.
 "$bm" detach --name host --size 120 40 -- "$bm" shell --name starter /bin/sh
-expect 'Info'
+expect '≡'
 
 # 2. Open floating Todo window with Ctrl-Space o.
 send -k C-Space o
@@ -144,7 +144,7 @@ fi
 "$bm" config set prefix-key ^G >/dev/null
 [ "$("$bm" config get prefix-key)" = "ctrl-g" ]
 "$bm" detach --name ghost --size 120 40 -- "$bm" shell --name gshell /bin/sh
-"$bm" wait ghost --match 'Info' --timeout 6000 >/dev/null
+"$bm" wait ghost --match '≡' --timeout 6000 >/dev/null
 "$bm" send ghost -k C-g o
 "$bm" wait ghost --match 'Resize drops unsaved edits' --timeout 6000 >/dev/null
 "$bm" send ghost -k q

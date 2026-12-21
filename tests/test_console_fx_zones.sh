@@ -31,7 +31,7 @@ trap cleanup EXIT
 "$BM" config set fx-attach off
 "$BM" config set slide off
 "$BM" -dt --name zonetest --size 110 34 -- "$BM" shell /bin/sh
-"$BM" wait zonetest --match Records --timeout 5000
+"$BM" wait zonetest --match '≡' --timeout 5000
 # Start a storm, visit all the other zones and return to the same scene.
 "$BM" send zonetest -k C-Space e --keys 'Down Down Down Down Down Down Right Right'
 "$BM" wait zonetest --regex 'Screen effect +storm' --timeout 3000

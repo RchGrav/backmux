@@ -20,17 +20,19 @@ pub enum MenuAction {
     Server = 9,
     Help = 10,
     Launcher = 11,
+    PrefixKey = 12,
 }
 
 const _: () = {
     assert!(core::mem::size_of::<MenuAction>() == 1);
 };
 
-const MENU_ITEMS: [(&CStr, MenuAction, u8); 11] = [
+const MENU_ITEMS: [(&CStr, MenuAction, u8); 12] = [
     (c"Chat", MenuAction::Chat, b'c'),
     (c"Records", MenuAction::Records, b'r'),
     (c"View / Zoom", MenuAction::ZoomBar, b'z'),
     (c"Buttons...", MenuAction::Buttons, b'b'),
+    (c"Prefix Key...", MenuAction::PrefixKey, b'p'),
     (c"Todo", MenuAction::Todo, b'o'),
     (c"Agents", MenuAction::Agents, b'a'),
     (c"Launch Agent", MenuAction::Launcher, b'/'),
@@ -365,6 +367,10 @@ mod tests {
             bm_menu_open(bar, 1);
             let mut close = false;
             assert_eq!(bm_menu_key(bar, b"b".as_ptr(), 1, &mut close), MenuAction::Buttons as u8);
+            assert!(close);
+
+            bm_menu_open(bar, 1);
+            assert_eq!(bm_menu_key(bar, b"p".as_ptr(), 1, &mut close), MenuAction::PrefixKey as u8);
             assert!(close);
 
             let expect_fx = if cfg!(feature = "fx") { MenuAction::Effects as u8 } else { MenuAction::None as u8 };

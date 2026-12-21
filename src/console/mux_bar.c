@@ -107,7 +107,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     ITEM(BM_BTN_INFO, 0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO, 0);
     b->brief_rank = 7;
     strcpy(b->full, " Info ");
-    if (!m->first_run_hint) strcpy(b->brief, " i ");
+    strcpy(b->brief, " i ");
 
     ITEM(BM_BTN_EFFECTS, 0, 6, m->fl == FL_FX ? &ST_BTN_ON : &ST_BTN_OFF, BA_EFFECTS, 0);
     strcpy(b->full, " Effects ");
@@ -119,7 +119,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     strcpy(b->full, " Server ");
     strcpy(b->brief, "S");
 
-    /* Non-optional Braille pair: ALWAYS rightmost in Left group (payload = 1). */
+    /* Hideable Braille pair (on by default), kept right of optional Left items. */
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};
     z_view[zone] = true;
@@ -133,7 +133,8 @@ static void draw_bar(struct mux *m, bool try_drain) {
         for (int w = 0; w < 9; w++)
             if (lit[w]) dots[(w % 3) / 2] |= bit[(w % 3) % 2][w / 3];
         bool open = mux_panel_lit(m, map == 0 ? PANEL_WINDOWS : PANEL_ZONES);
-        ITEM(BM_BTN_NONE, 0, 99, open ? &ST_WIN_CUR : &ST_WIN, map == 0 ? BA_WINMAP : BA_ZONEMAP, 1);
+        ITEM(map == 0 ? BM_BTN_WINDOWS : BM_BTN_ZONES, 0, 99, open ? &ST_WIN_CUR : &ST_WIN,
+             map == 0 ? BA_WINMAP : BA_ZONEMAP, 1);
         char *o = b->full;
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);
         *o = '\0';
@@ -156,7 +157,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         strcpy(b->brief, d->unread ? "!WX" : d->emergency ? "WX*" : " WX");
     }
 
-    /* Centered group 1: "Add to bar" pinned quick-peek terminals + first-run hint. */
+    /* Centered group 1 is strictly reserved for pinned quick-peek zoom terminals. */
     uint8_t bp_count = bm_zoom_bar_count(m->zoom_peek);
     const char *zid = bm_zoom_pane_id(m->zoom_peek);
     for (uint8_t i = 0; i < bp_count && n < MUX_BAR_ITEMS; i++) {
@@ -169,12 +170,6 @@ static void draw_bar(struct mux *m, bool try_drain) {
         b->brief_rank = 7;
         snprintf(b->full, sizeof(b->full), " %.14s ", p->name);
         snprintf(b->brief, sizeof(b->brief), " %.6s ", p->name);
-    }
-    if (m->first_run_hint) {
-        char key[16];
-        mux_key_label(m->prefix, key);
-        ITEM(BM_BTN_NONE, 1, 11, &ST_WIN_CUR, BA_NONE, 0);
-        snprintf(b->full, sizeof(b->full), "%s /: agents and setup", key);
     }
 
     /* Dynamic Shelf (N) button: inner-left of Right group (payload = 99). */
@@ -198,7 +193,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
             strcpy(b->brief, " \xe2\x97\x8f" "Scr ");
         }
     }
-    if (m->recording_bytes) {
+    if (m->recording_bytes && bm_bar_btn_visible(m->bar, BM_BTN_RECORDS)) {
         char size[24];
         mux_human_bytes(m->recording_bytes, size, sizeof(size));
         ITEM(BM_BTN_NONE, 2, 0, &ST_BAR_DIM, BA_NONE, 98);
@@ -208,7 +203,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     ITEM(BM_BTN_RECORDS, 2, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);
     b->brief_rank = 8;
     strcpy(b->full, " Records ");
-    if (!m->first_run_hint) strcpy(b->brief, " R ");
+    strcpy(b->brief, " R ");
 
     ITEM(BM_BTN_MOVE, 2, 5, m->mode == MODE_MOVE ? &ST_MODE : &ST_BTN_OFF, BA_MOVE, 0);
     strcpy(b->full, " Move ");
@@ -228,14 +223,14 @@ static void draw_bar(struct mux *m, bool try_drain) {
         strcpy(b->full, " Stop sharing ");
         strcpy(b->brief, " Stop share ");
     }
-    if (!m->first_run_hint && m->sys_total) {
+    if (m->sys_total) {
         ITEM(BM_BTN_STATS, 2, 5, &ST_BAR, BA_NONE, 0);
         b->brief_rank = 4;
         if (m->sys_cpu >= 0) snprintf(b->brief, sizeof(b->brief), "%3d%%", m->sys_cpu);
         else strcpy(b->brief, "  --");
         snprintf(b->full, sizeof(b->full), "CPU %s", b->brief);
     }
-    if (!m->first_run_hint && m->mem_total) {
+    if (m->mem_total) {
         char used[16], total[16];
         mux_human_bytes(m->mem_used, used, sizeof(used));
         mux_human_bytes(m->mem_total, total, sizeof(total));
