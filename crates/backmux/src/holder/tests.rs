@@ -304,8 +304,8 @@ fn bomgar_wss_holder_auth_disconnect_spool_ack_and_tombstone_reap() {
 
     // 5. Verify SpoolDir prune semantics directly on an unacked spool.
     let mut sp = SpoolDir::open_or_create(&dir.join("ack_check"), 8, 40, Codec::Stored).unwrap();
-    let c1 = sp.append_raw(th::pinot::spool::SpoolKind::BlockPnk1, vec![1, 2]).unwrap();
-    let c2 = sp.append_raw(th::pinot::spool::SpoolKind::BlockPnk1, vec![3, 4]).unwrap();
+    let c1 = sp.append_raw(th::pinot::spool::SpoolKind::BlockPnk2, vec![1, 2]).unwrap();
+    let c2 = sp.append_raw(th::pinot::spool::SpoolKind::BlockPnk2, vec![3, 4]).unwrap();
     assert_eq!(sp.ack_durable(c1.offset).unwrap(), 1);
     assert_eq!(sp.pending_since(c1.offset).unwrap()[0].offset, c2.offset);
 
