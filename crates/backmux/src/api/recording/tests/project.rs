@@ -1,5 +1,5 @@
 use super::*;
-use crate::{acp::probe::CancelPipe, history::Catalog};
+use crate::{history::Catalog, util::cancel::CancelPipe};
 
 fn project() -> (tempfile::TempDir, Host) {
     let (dir, host) = setup();

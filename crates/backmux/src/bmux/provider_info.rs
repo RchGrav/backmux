@@ -4,7 +4,7 @@ use super::{
     models_dev::{public_url, safe_text, variable, Catalog},
     providers, saved,
 };
-use crate::acp::probe_io::CancelPipe;
+use crate::util::cancel::CancelPipe;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};

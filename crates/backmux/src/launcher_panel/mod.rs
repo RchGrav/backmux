@@ -8,13 +8,10 @@
 //! launched agent acts as a Backmux concierge out of the box.
 mod render;
 
-use crate::acp::{
-    harnesses::all_harnesses,
-    registry::{
-        detect_registry_agents, find_on_path, load_registry_cached_only, resolve_home_dir,
-        AgentAvailability, Platform,
-    },
+use crate::agent_registry::{
+    all_harnesses, find_on_path, load_manifest_cached_only,
 };
+use crate::util::sys::resolve_home_dir;
 use crate::api::{self, linked_machines, CallerScope};
 use crate::mcp::inject::{prepare, prepare_remote, McpInjectOpts};
 use serde_json::{json, Value};
@@ -176,40 +173,36 @@ impl LauncherPanel {
 
         // 1. Built-in known agent harnesses (native CLIs first).
         for spec in all_harnesses() {
-            if !seen.insert(spec.name.to_string()) {
+            if !seen.insert(spec.id.to_string()) {
                 continue;
             }
-            let found = find_on_path(&path_var, spec.name);
+            let found = find_on_path(&path_var, spec.bin);
             list.push(LauncherEntry {
-                id: spec.name.to_string(),
+                id: spec.id.to_string(),
                 display_name: spec.display_name.to_string(),
                 bin: found
                     .as_ref()
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| spec.name.to_string()),
+                    .unwrap_or_else(|| spec.bin.to_string()),
                 flags: if found.is_some() { ENTRY_INSTALLED } else { 0 },
             });
         }
 
-        // 2. Additional locally detected CLI candidates from cached ACP registry.
-        let reg = load_registry_cached_only(&home);
-        let platform = Platform::current();
-        for item in detect_registry_agents(&reg, &path_var, &home, &platform) {
-            let cli_name = item.agent.id.trim_end_matches("-acp").to_string();
-            if cli_name.is_empty() || !seen.insert(cli_name.clone()) {
+        // 2. Additional locally detected CLI candidates from cached native registry.
+        let reg = load_manifest_cached_only(&home);
+        for agent in reg.agents {
+            if agent.id.is_empty() || !seen.insert(agent.id.clone()) {
                 continue;
             }
-            let found = find_on_path(&path_var, &cli_name);
-            let installed = found.is_some()
-                || matches!(item.availability, AgentAvailability::Available(_));
+            let found = find_on_path(&path_var, &agent.bin);
             list.push(LauncherEntry {
-                id: cli_name.clone(),
-                display_name: item.agent.display_name().to_string(),
+                id: agent.id,
+                display_name: agent.name,
                 bin: found
                     .as_ref()
                     .map(|p| p.display().to_string())
-                    .unwrap_or(cli_name),
-                flags: if installed { ENTRY_INSTALLED } else { 0 },
+                    .unwrap_or(agent.bin),
+                flags: if found.is_some() { ENTRY_INSTALLED } else { 0 },
             });
         }
 

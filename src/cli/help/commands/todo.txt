@@ -1,6 +1,6 @@
 usage: backmux todo [<action> [<args>...]]
 
-Review work and run ACP agents
+Review work and run agents
 
   init                              Create WORKFLOW.md in this directory.
   status [--since-ms <unix-ms>] [--after <id>] [--limit <1..50>]

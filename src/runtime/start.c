@@ -220,7 +220,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         backmux_usage();
         return BACKMUX_EXIT_USAGE;
     }
-    if ((opts->secretc > 0 || backmux_broker_maps_credentials(opts->argc, opts->argv)) &&
+    if (opts->secretc > 0 &&
         !bm_managed_agent_caller()) {
         fputs("backmux: Only Backmux agents can pass vault credentials to programs.\n", stderr);
         return 1;
@@ -365,9 +365,13 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     } else if (!getcwd(observed_cwd, sizeof(observed_cwd))) {
         observed_cwd[0] = '\0';
     }
-    int sb_rc = backmux_policy_prepare_launch(inv, opts, &argc,
-                                              &u.observed_argv, &u.launch_argv);
-    if (sb_rc != 0) return sb_rc;
+    if (backmux_copy_argv(&u.observed_argv, argc, opts->argv) != 0 ||
+        backmux_copy_argv(&u.launch_argv, argc, opts->argv) != 0) {
+        backmux_free_argv_alloc(u.observed_argv, argc);
+        backmux_free_argv_alloc(u.launch_argv, argc);
+        fprintf(stderr, "backmux: failed to prepare argv\n");
+        return 1;
+    }
     u.argc = argc;
     char **observed_argv = u.observed_argv;
     char **launch_argv = u.launch_argv;

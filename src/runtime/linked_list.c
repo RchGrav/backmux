@@ -60,7 +60,7 @@ static int add_record(const char *id, const char *path, struct backmux_run_recor
     if (!r) return 0;
     bool running = !r->has_exit_code && !r->has_ended_at && (!r->has_state || !strcmp(r->state, "running")) &&
                    backmux_console_record_alive(r);
-    const char *kind = !running ? "ended" : backmux_record_is_acp_broker(r) ? "acp" : r->recipe.mode_tty && r->has_console ? "tty" : "run";
+    const char *kind = !running ? "ended" : r->recipe.mode_tty && r->has_console ? "tty" : "run";
     char agent[AGENT_NAME_MAX] = "";
     bool has_agent = running && (backmux_agent_of_record(r, agent, sizeof(agent)) ||
                                  (r->pid > 0 && backmux_agent_in_foreground(-1, r->pid, agent, sizeof(agent))));

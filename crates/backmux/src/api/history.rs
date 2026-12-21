@@ -1,7 +1,7 @@
 //! History queries are bound to the broker's working directory. Never accept
 //! a filesystem path, executable or registry override from an MCP request.
 use super::{native::Runner, reply::Reply, Config, OccurrenceRef};
-use crate::acp::probe::CancelPipe;
+use crate::util::cancel::CancelPipe;
 use crate::{
     history::{short, snippet, Catalog, Session},
     vault::mask::mask_json_value,

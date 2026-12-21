@@ -135,19 +135,17 @@ for name, alias in commands:
 
 # The complete reference and the Ctrl-Space ? panel read the
 # same pages, and every key there is one the prefix code handles.
-order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more", "mouse", "interface-keyboard"]
+order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more", "mouse"]
 assert help_output("help", "--full", "keys") == b"".join(whole(pages / "keys" / (n + ".txt")) for n in order)
 keys = help_output("help", "keys")
 assert keys == person(pages / "menus/keyboard.txt")
 vault = help_output("help", "vault")
 assert vault == person(pages / "commands/vault.txt") and len(vault.splitlines()) <= 24
 assert b"backmux vault create openrouter" in vault and b"backmux vault create venice" in vault
-assert b"--profile <name>" in help_output("help", "interface")
 assert len(help_output("help", "keyboard").splitlines()) <= 12
 for topic in ["prefix", "scrollback", "playback", "windows", "zones"]:
     source = "terminal" if topic == "zones" else topic
     assert help_output("help", topic) == person(pages / "keys" / (source + ".txt"))
-assert help_output("help", "interface-keys") == (pages / "keys/interface-keyboard.txt").read_bytes()
 for query in ("key", "credentials", "token", "secret", "apikey", "API-KEY"):
     assert help_output("help", query) == vault
 assert b"backmux api help" in help_output("help", "api")
@@ -158,7 +156,6 @@ for provider in ("openrouter", "venice"):
     assert len(card.splitlines()) <= 12
     assert b"backmux vault create " + provider.encode() in card and b"Connection" in card
     assert b"marked Provider" in card and b"Direct + Proxy" not in card
-assert b".context" in help_output("help", "interface")
 for query, match in [(("search", "encrypted"), b"vault"), (("openruter",), b"connection"),
                      (("copy", "text"), b"scrollback"), (("find", "agents"), b"harnesses"),
                      (("save api key",), b"vault"), (("secreet",), b"vault"),

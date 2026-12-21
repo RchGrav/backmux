@@ -8,10 +8,9 @@ static bool ended(const struct backmux_store *store, const char *id, const char 
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, id, &record, path, sizeof(path)) == 0) {
         enum run_state state = backmux_eval_state(&record, boot);
-        bool queued = backmux_acp_msg_has_pending(store, &record);
         backmux_free_run_record(&record);
         bool eligible = state == STATE_EXITED || state == STATE_FAILED || (include_lost && state == STATE_STALE);
-        return eligible && !queued && !backmux_existing_run_claimed(store, id);
+        return eligible && !backmux_existing_run_claimed(store, id);
     }
     struct stat st;
     if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.json", store->record_dir, id) != 0 ||

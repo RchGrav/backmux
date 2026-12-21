@@ -1,7 +1,7 @@
 //! The orchestrator owns all ticket mutations. A remote worker gets a
 //! per-attempt Unix socket backed by a reconnecting shim stream.
 use super::*;
-use crate::acp::transport::{build_ssh_command, remote_stream};
+use crate::util::sys::{build_ssh_command, remote_stream};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,

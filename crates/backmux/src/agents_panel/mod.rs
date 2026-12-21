@@ -12,7 +12,7 @@ use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use crate::acp::records::running_brokers;
+use crate::agent_registry::harness_label;
 use crate::bmux::gateway::harness;
 use crate::bmux::profiles::{self, AgentProfile};
 use crate::changes_inbox::{BarSummary, ChangesInbox, EditLaunch, InboxAction};
@@ -239,10 +239,7 @@ impl AgentsPanel {
     fn refresh_agents(&mut self) {
         self.profiles = profiles::load_profiles(&self.store);
         self.global = global::configured();
-        self.live = running_brokers(&self.store)
-            .into_iter()
-            .filter_map(|id| LiveBrokerRow::load(&self.store, &id))
-            .collect();
+        self.live.clear();
         let len = self.list_len();
         if len == 0 {
             self.selected = 0;
@@ -259,7 +256,7 @@ impl AgentsPanel {
         if let Some(p) = self.profiles.get(self.selected) {
             match &p.connection {
                 profiles::ConnectionMode::Direct => {
-                    format!("Agent settings: runs {} with its own sign-in or API key (no proxy).", crate::acp::harnesses::harness_label(&p.harness))
+                    format!("Agent settings: runs {} with its own sign-in or API key (no proxy).", harness_label(&p.harness))
                 }
                 profiles::ConnectionMode::Proxy(_) => {
                     let short_via = harness::proxy_summary(&p.harness)

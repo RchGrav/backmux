@@ -982,11 +982,7 @@ static int msg_action_impl(const struct backmux_invocation *inv,
     struct screen_target t;
     rc = open_screen_target(inv, user_store, system_store, "msg", token, &t);
     if (rc != 0) goto out;
-    if (backmux_record_is_acp_broker(&t.r)) {
-        rc = backmux_acp_msg_deliver(&t.target.store, t.r.id, t.label, submit, &route, text.p, text.len);
-        if (rc == 0 && route.made) backmux_operator_first_note(opname);
-        if (rc == 0 && wait_reply) rc = backmux_inbox_wait(user_store, opname, reply_from, false, reply_timeout_ms);
-    } else if (!t.r.has_console) {
+    if (!t.r.has_console) {
         rc = no_screen(&t);
     } else if (state_ended(t.st)) {
         fprintf(stderr, "backmux: %s has ended\n", t.label);

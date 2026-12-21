@@ -30,6 +30,3 @@ Backmux ID and retains the program's exit status.
                      the Backmux process that restarts the program ends or
                      the 32-pipe limit closes their pipe.
   --detach-keys KEYS Set the terminal detach sequence.
-  --policy NAME      Apply policy NAME from ~/.config/backmux/policies/
-                     (adds skip-permission flags for known CLI harnesses unless
-                     skip_permissions is off or a conflicting flag is present).

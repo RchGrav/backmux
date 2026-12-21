@@ -17,7 +17,7 @@ pub fn now() -> u64 {
         .as_secs()
 }
 pub fn store() -> Result<PathBuf> {
-    let home = crate::acp::registry::resolve_home_dir()?;
+    let home = crate::util::sys::resolve_home_dir()?;
     Ok(std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -113,7 +113,7 @@ impl Endpoint {
     fn builtin_for(p: Provider, vault: Option<&Vault>) -> Self {
         let mut ep = Self::builtin(p);
         if let Some(v) = vault {
-            ep.credential = Some(crate::acp::provider_keys::default_name(v, p.secret()).into());
+            ep.credential = Some(crate::util::provider_keys::default_name(v, p.secret()).into());
         }
         ep
     }
@@ -141,7 +141,7 @@ impl Endpoint {
     }
     fn match_saved(mut self, vault: Option<&Vault>) -> Self {
         if let (Some(vault), Some(var)) = (vault, &self.catalog_variable) {
-            if let Some(k) = crate::acp::provider_keys::by_name(var) {
+            if let Some(k) = crate::util::provider_keys::by_name(var) {
                 if vault.get(var).is_none() && vault.get(k.legacy).is_some() {
                     self.credential = Some(k.legacy.to_owned())
                 }
@@ -191,15 +191,15 @@ impl Endpoint {
     }
     pub(crate) fn accepts(&self, name: &str) -> bool {
         if let Some(var) = &self.catalog_variable {
-            return crate::acp::provider_keys::catalog_name(&self.id, var).as_deref() == Some(name)
-                || crate::acp::provider_keys::by_name(name)
+            return crate::util::provider_keys::catalog_name(&self.id, var).as_deref() == Some(name)
+                || crate::util::provider_keys::by_name(name)
                     .is_some_and(|k| k.variable == var && k.provider == self.id);
         }
         match self.id.as_str() {
             "openrouter" | "venice" => {
-                crate::acp::provider_keys::by_name(name).is_some_and(|k| k.provider == self.id)
+                crate::util::provider_keys::by_name(name).is_some_and(|k| k.provider == self.id)
             }
-            _ => crate::acp::provider_keys::by_name(name).is_none(),
+            _ => crate::util::provider_keys::by_name(name).is_none(),
         }
     }
     pub(super) fn key(&self, store: &Path) -> Result<Option<zeroize::Zeroizing<String>>> {
@@ -215,10 +215,10 @@ impl Endpoint {
             .get(name)
             .filter(|s| !s.is_empty())
             .ok_or("Set the provider credential first.")?;
-        if let Some(key) = crate::acp::provider_keys::by_name(name) {
-            crate::acp::provider_keys::check_prefix(key, value)?;
+        if let Some(key) = crate::util::provider_keys::by_name(name) {
+            crate::util::provider_keys::check_prefix(key, value)?;
         } else if self.catalog_variable.is_some()
-            && crate::acp::provider_keys::prefix(value).is_some()
+            && crate::util::provider_keys::prefix(value).is_some()
         {
             return Err("The key prefix suggests another provider.".into());
         }
@@ -295,7 +295,7 @@ impl Endpoint {
                 Catalog::refresh(
                     store,
                     force,
-                    &crate::acp::probe_io::CancelPipe::new_or_unarmed(),
+                    &crate::util::cancel::CancelPipe::new_or_unarmed(),
                 )
                 .err()
             } else {

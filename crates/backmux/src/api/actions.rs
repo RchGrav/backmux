@@ -111,7 +111,7 @@ impl Runner<'_> {
         let mut args = vec![];
         let mut input = None;
         if name.starts_with("policy.") {
-            return self.administrative(name, x);
+            return Err(Reply::fail("removed", "Launch policies were removed in BM-61.", name));
         }
         if a["group"] == "tui" {
             return self.screen(name, x);
@@ -143,7 +143,7 @@ impl Runner<'_> {
             }
         }
         if name == "message.withdraw" {
-            return self.withdraw_action(&field("target"), &field("id"));
+            return Err(Reply::fail("removed", "ACP message withdrawal was removed in BM-61.", name));
         }
         if super::valid_workspace_request(name, x) {
             return self.workspace(name, x);
@@ -161,12 +161,10 @@ impl Runner<'_> {
             }
             "access.self" => {
                 let participant = self.participant()?;
-                let mcp = participant["process"].as_str()
-                    .and_then(|id| crate::acp::server::mcp::status(&cfg.store_dir, id));
                 return Ok(Reply::ok(json!({
                     "broker":cfg.session_id,
                     "participant":participant,
-                    "mcp":mcp,
+                    "mcp":serde_json::Value::Null,
                     "project":self.history("project.current",&json!({})).ok().map(|r|r.body["data"].clone()),
                     "machine":"local",
                     "mcp_euid":unsafe { libc::geteuid() },
@@ -175,7 +173,7 @@ impl Runner<'_> {
                     "console":super::ConsoleProbe::inspect().report(),
                 })));
             }
-            "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
+            "shell.open" | "viewer.open" => return self.open_client(name, x),
             "record.launch" | "record.relaunch"
                 if self.local_processes(&field("target")).is_some() =>
             {
@@ -333,8 +331,6 @@ impl Runner<'_> {
                 args.push(field("target"));
                 args.extend(strings(&x["argv"]));
             }
-            "agent.start" => return self.broker_action(x),
-            "agent.install" => return self.install_remote(&field("machine"), &field("harness")),
             "agent.auth" => {
                 args.extend([
                     "remote".into(),
@@ -438,7 +434,7 @@ impl Runner<'_> {
             .execute(&args, input)
             .map_err(|e| Reply::fail("command_error", &e.to_string(), name))?;
         if name == "agent.auth" {
-            return self.login_result(&field("machine"), &field("harness"), out);
+            return Ok(Reply::ok(json!({"machine":field("machine"),"harness":field("harness"),"exit_code":out.code,"stdout":out.stdout,"stderr":out.stderr})));
         }
         if name == "process.exec" && out.metadata.is_some() {
             return Ok(Reply::new(

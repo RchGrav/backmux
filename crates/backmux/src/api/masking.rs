@@ -121,9 +121,6 @@ impl Host {
             self.vault = vault;
         }
         self.masker = Arc::new(masker);
-        for session in self.agents.values() {
-            session.set_masker(self.masker.clone());
-        }
         self.vault_revision = revision;
         Ok(())
     }

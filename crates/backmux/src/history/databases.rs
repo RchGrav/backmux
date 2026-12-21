@@ -85,7 +85,7 @@ impl Catalog<'_> {
             return;
         };
         for (key, uris, title, ts) in rows.flatten() {
-            if !registry::safe_path_segment(&key) {
+            if !crate::agent_registry::safe_path_segment(&key) {
                 continue;
             }
             let Ok(paths) = serde_json::from_str::<Vec<String>>(&uris) else {

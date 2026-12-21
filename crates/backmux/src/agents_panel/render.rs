@@ -1,7 +1,7 @@
 //! Span renderer for the floating Agents toolbar panel (Agents list, New/Edit
 //! form, Harness & Model sub-pickers, and delegated Changes tab).
 
-use crate::acp::harnesses::harness_label;
+use crate::agent_registry::harness_label;
 use crate::changes_inbox::{CellRole, InboxSpan, RenderedInbox};
 
 use super::{AgentsMode, AgentsPanel, PanelTab};

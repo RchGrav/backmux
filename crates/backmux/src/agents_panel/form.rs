@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use crate::acp::registry::{self, AgentAvailability};
+use crate::agent_registry::{self, harness_label};
+use crate::util::sys::resolve_home_dir;
 use crate::bmux::gateway::{harness, Route};
 use crate::bmux::profiles::{self, AgentProfile, ConnectionMode};
 use crate::bmux::providers::{self, Endpoint};
@@ -65,22 +66,15 @@ const FALLBACK_HARNESSES: &[&str] = &[
 
 pub(super) fn load_harnesses(store: &Path) -> Vec<HarnessChoice> {
     let mut out = Vec::new();
-    let home = registry::resolve_home_dir().ok();
+    let home = resolve_home_dir().ok();
     if let Some(ref h) = home {
-        let reg = registry::load_registry_cached_only(h);
-        let path_var = std::env::var("PATH").unwrap_or_default();
-        let platform = registry::Platform::current();
-        for e in registry::detect_registry_agents(&reg, &path_var, h, &platform) {
-            let status = match &e.availability {
-                AgentAvailability::Installed { .. } => "installed",
-                AgentAvailability::InstalledNeedsAdapter { .. } => "needs adapter",
-                AgentAvailability::Available(_) => "available",
-                AgentAvailability::Unsupported(_) => "unsupported",
-            };
+        let reg = agent_registry::load_manifest_cached_only(h);
+        for e in agent_registry::detect_installed_agents(&reg) {
+            let status = if e.is_installed() { "installed" } else { "available" };
             out.push(HarnessChoice {
                 proxy_verified: harness::verified_proxy(&e.agent.id),
                 summary: harness::proxy_summary(&e.agent.id),
-                display_name: e.display_name().to_string(),
+                display_name: e.agent.name,
                 id: e.agent.id,
                 status: status.to_string(),
             });
@@ -90,7 +84,7 @@ pub(super) fn load_harnesses(store: &Path) -> Vec<HarnessChoice> {
         for &id in FALLBACK_HARNESSES {
             out.push(HarnessChoice {
                 id: id.into(),
-                display_name: crate::acp::harnesses::harness_label(id).into(),
+                display_name: harness_label(id).into(),
                 status: "registry".into(),
                 proxy_verified: harness::verified_proxy(id),
                 summary: harness::proxy_summary(id),
@@ -164,7 +158,7 @@ impl AgentForm {
                     0,
                     HarnessChoice {
                         id: profile.harness.clone(),
-                        display_name: crate::acp::harnesses::harness_label(&profile.harness).into(),
+                        display_name: harness_label(&profile.harness).into(),
                         status: "custom".into(),
                         proxy_verified: harness::verified_proxy(&profile.harness),
                         summary: harness::proxy_summary(&profile.harness),

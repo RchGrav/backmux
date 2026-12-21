@@ -103,7 +103,7 @@ impl Worker {
             .name("registry-icons".into())
             .spawn(move || {
                 for id in requests {
-                    let logo = backmux::acp::registry::harness_icon(&id)
+                    let logo = backmux::agent_registry::harness_icon(&id)
                         .and_then(|source| Artwork::parse(&source))
                         .map(Logo::new);
                     if finished.send((id, logo)).is_err() || notify.write_all(&[1]).is_err() {

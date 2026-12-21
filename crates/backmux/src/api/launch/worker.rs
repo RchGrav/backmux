@@ -9,8 +9,6 @@ impl Runner<'_> {
     ) -> Result<(R, Output), Reply> {
         let cfg = self.config;
         let (action, verb, admin) = match &plan {
-            Plan::Broker(b) if b.delegated => ("agent.delegate", "msg", false),
-            Plan::Broker(b) => ("agent.start", "acp", b.administrative),
             Plan::Terminate(request) => {
                 let (name, verb) = request.action.route();
                 (name, verb, false)
@@ -39,10 +37,6 @@ impl Runner<'_> {
         };
         cfg.action(action).map_err(|_| denied())?;
         match &plan {
-            Plan::Broker(b) if b.delegated => {}
-            Plan::Broker(_) => cfg
-                .check(&["acp".into(), "--serve".into()])
-                .map_err(|_| denied())?,
             Plan::Record { action, .. } => cfg
                 .check(&[verb.into(), action.route().1.into()])
                 .map_err(|_| denied())?,
@@ -94,7 +88,7 @@ impl Runner<'_> {
             .stderr(Stdio::piped());
         let cwd = match &request.plan {
             // Creation shares the CLI workdir check inside the worker.
-            Plan::Terminate(_) | Plan::Broker(_) | Plan::Create(_) | Plan::Retained { .. } => None,
+            Plan::Terminate(_) | Plan::Create(_) | Plan::Retained { .. } => None,
             Plan::Record { cwd, .. } => cwd.as_deref(),
             Plan::Launch { plan, .. } => plan.cwd.as_deref(),
         };

@@ -68,37 +68,6 @@ int bm_machine_transport(const char *name, bm_transport_emit emit, void *context
     return rc;
 }
 
-int remote_agent_install(const char *home, const char *host, const char *harness) {
-    char **words = NULL;
-    int nw = 0;
-    int selected = saved_transport(home, host, &words, &nw);
-    if (selected) {
-        if (selected == 6) fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
-        else fprintf(stderr, "backmux: error: cannot read the command of %s\n", host);
-        return selected;
-    }
-    if (!bm_acp_has_harness(harness)) {
-        fprintf(stderr, "backmux: error: unknown harness %s (supported: claude, codex, agy, opencode, gemini)\n",
-                harness);
-        backmux_free_argv_alloc(words, nw);
-        return BACKMUX_EXIT_USAGE;
-    }
-    bm_acp_deploy_result_t res;
-    memset(&res, 0, sizeof(res));
-    char err[512] = "";
-    int rc = bm_acp_remote_install((const char *const *)words, (size_t)nw, harness, &res, err, sizeof(err));
-    backmux_free_argv_alloc(words, nw);
-    if (rc != BM_OK) {
-        fprintf(stderr, "backmux: error: %s: %s\n", host, err[0] ? err : "failed to install harness");
-        return 1;
-    }
-    if (res.status == BM_DEPLOY_ALREADY_INSTALLED)
-        printf("%s: %s already installed (%s %s): %s\n", host, harness, res.os, res.arch, res.acp_path);
-    else
-        printf("%s: installed %s (%s %s): %s\n", host, harness, res.os, res.arch, res.acp_path);
-    return 0;
-}
-
 static bool auth_env_pass(const char *entry) {
     return !strncmp(entry, "TERM=", 5) || !strncmp(entry, "COLORTERM=", 10) ||
            !strncmp(entry, "LANG=", 5) || !strncmp(entry, "LC_", 3);

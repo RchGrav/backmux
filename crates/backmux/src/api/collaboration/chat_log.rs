@@ -272,25 +272,31 @@ impl Runner<'_> {
         let query = args["query"].as_str().map(str::to_ascii_lowercase);
 
         let mut peers = Vec::new();
-        if let Ok(rows) = self
-            .config
-            .source
-            .list(&self.config.caller, ProcessScope::User, false)
-        {
-            for p in rows {
-                let name = if p.name.is_empty() { p.id.clone() } else { p.name.clone() };
-                peers.push(json!({
-                    "id": p.id,
-                    "name": name,
-                    "address": name,
-                    "machine": "local",
-                    "local": true,
-                    "harness": p.agent,
-                    "kind": p.kind,
-                    "cwd": p.cwd,
-                    "status": if p.running { "running" } else { "ended" },
-                    "messaging": p.running,
-                }));
+        if let Some(source) = self.local_processes("") {
+            if let Ok(rows) = source.list(store, ProcessScope::User, false, None, None) {
+                for p in rows {
+                    let name = p
+                        .name
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&p.id);
+                    let running = matches!(
+                        p.state.as_str(),
+                        "running" | "starting" | "stopping"
+                    );
+                    peers.push(json!({
+                        "id": p.id,
+                        "name": name,
+                        "address": name,
+                        "machine": "local",
+                        "local": true,
+                        "harness": p.r#type.as_deref().unwrap_or(""),
+                        "kind": p.r#type.as_deref().unwrap_or(""),
+                        "cwd": "",
+                        "status": if running { "running" } else { "ended" },
+                        "messaging": running,
+                    }));
+                }
             }
         }
         peers.extend(linked_peers(store));

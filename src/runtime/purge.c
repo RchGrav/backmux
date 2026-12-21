@@ -135,7 +135,7 @@ static int prune_record(const struct backmux_store *store, const char *id, const
         return wanted && replaced ? BACKMUX_SIGNAL_CHANGED : 2;
     }
     if ((grid && (r.saved || kept_media(store, id))) ||
-        (purge && (r.saved || backmux_acp_msg_has_pending(store, &r)))) {
+        (purge && r.saved)) {
         backmux_store_unlock(lock_fd);
         backmux_free_run_record(&r);
         return 0;
@@ -346,9 +346,8 @@ static void prune_locked(struct prune_walk *w, const char *path, struct backmux_
     else if (state == STATE_RUNNING || backmux_existing_run_claimed(w->store, r->id)) w->stats->kept_live++;
     else if (state != STATE_EXITED && state != STATE_FAILED && state != STATE_STALE) w->stats->kept_other++;
     else if (state == STATE_STALE && !w->include_stale) w->stats->kept_stale++;
-    else if (w->only_stale && state != STATE_STALE) w->stats->kept_other++;
-    else if (backmux_acp_msg_has_pending(w->store, r)) w->stats->kept_queued++;
-    else if (backmux_history_retain_name(w->store, r)) failed(w->stats, errno);
+    else if (w->only_stale && state != STATE_STALE) { w->stats->kept_other++; }
+    else if (backmux_history_retain_name(w->store, r)) { failed(w->stats, errno); }
     else if (unlink_record(path)) {
         if (errno != ENOENT) failed(w->stats, errno);
     } else {
@@ -376,8 +375,6 @@ static int prune_record_cb(const char *id, const char *path, struct backmux_run_
         w->stats->kept_other++;
     } else if (st == STATE_STALE && !w->include_stale) {
         w->stats->kept_stale++;
-    } else if (backmux_acp_msg_has_pending(w->store, r)) {
-        w->stats->kept_queued++;
     } else if (st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE) {
         /* Under the store lock, as a targeted purge: a racing exit stamp
          * must not recreate the record after this unlink. */

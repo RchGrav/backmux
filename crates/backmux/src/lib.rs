@@ -1,14 +1,12 @@
 //! `backmux`: Rust library and C ABI for the Backmux secrets vault,
-//! streaming secret masker, OAuth loopback relay, ACP broker, and MCP server.
+//! streaming secret masker, OAuth loopback relay, native agent registry, and MCP server.
 
 #[cfg(not(target_has_atomic = "64"))]
 pub(crate) use portable_atomic::AtomicU64;
-#[cfg(target_has_atomic = "64")]
-pub(crate) use std::sync::atomic::AtomicU64;
 
 pub use th;
 
-pub mod acp;
+pub mod agent_registry;
 pub mod agents_panel;
 mod agent_text;
 mod executable;
@@ -17,13 +15,9 @@ pub mod api;
 pub mod bmux;
 pub mod changes_inbox;
 pub mod diff;
-pub mod ffi_acp;
-pub mod ffi_acp_msg;
 pub mod ffi_mask;
 pub mod ffi_mcp;
 pub mod ffi_oauth;
-pub mod ffi_policy;
-pub mod ffi_ui;
 pub mod ffi_util;
 pub mod ffi_vault;
 mod history;
@@ -34,8 +28,8 @@ pub mod todo_panel;
 pub mod mcp;
 pub mod oauth;
 mod settings;
-pub mod ui;
 mod utf8;
+pub mod util;
 pub mod vault;
 pub mod web;
 pub mod web_panel;

@@ -1,9 +1,5 @@
-//! Index project terminal recordings alongside ACP and external harness transcripts.
-use crate::acp::{
-    identity::AgentMatcher,
-    records::{broker_record, is_acp_or_interface_record, read_broker_record_json},
-    sock::broker_socket_path,
-};
+//! Index project terminal recordings alongside external harness transcripts.
+use crate::agent_registry::AgentMatcher;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,12 +40,7 @@ impl Catalog<'_> {
                 {
                     continue;
                 }
-                let broker = broker_record(&rec);
-                let Some(cwd) = broker
-                    .as_ref()
-                    .and_then(|b| b.cwd.as_deref())
-                    .or_else(|| record_cwd(&rec))
-                else {
+                let Some(cwd) = record_cwd(&rec) else {
                     continue;
                 };
                 if !self.matches_record(Path::new(cwd), &rec) {
@@ -58,17 +49,7 @@ impl Catalog<'_> {
                 let Some(media) = find_recording_media(store, id) else {
                     continue;
                 };
-                // A broker's diagnostic log is separate from its ACP transcript.
-                // Include a real recording when the broker owns one.
-                if (rec["acp_broker"] == true || broker.is_some())
-                    && !media.extension().is_some_and(|ext| ext == "runs")
-                {
-                    continue;
-                }
-                let harness = broker
-                    .as_ref()
-                    .map(|b| b.harness.clone())
-                    .unwrap_or_else(|| infer_record_harness(store, id, &rec, &matcher));
+                let harness = infer_record_harness(&rec, &matcher);
                 let program = record_program(&rec);
                 let title = format_record_title(&rec, id, program);
                 let updated = modified(&media);
@@ -109,27 +90,7 @@ fn find_recording_media(store: &Path, id: &str) -> Option<PathBuf> {
         .find(|p| regular(p) && p.metadata().is_ok_and(|m| m.len() > 0))
 }
 
-fn interface_harness(store: &Path, id: &str, rec: &Value) -> Option<String> {
-    let file = store.join("console").join(format!("{id}.broker"));
-    let marker = regular(&file)
-        .then(|| fs::read_to_string(file).ok())
-        .flatten();
-    let broker = marker.as_deref().map(str::trim).or_else(|| {
-        rec["argv"]
-            .as_array()?
-            .windows(2)
-            .find(|a| a[0] == "-r" || a[0] == "--resume")?[1]
-            .as_str()
-    })?;
-    let sock = broker_socket_path(store, broker).ok()?;
-    let (_, _, record) = read_broker_record_json(&sock)?;
-    Some(broker_record(&record)?.harness)
-}
-
-fn infer_record_harness(store: &Path, id: &str, rec: &Value, matcher: &AgentMatcher) -> String {
-    if is_acp_or_interface_record(rec) {
-        return interface_harness(store, id, rec).unwrap_or_else(|| "terminal".to_string());
-    }
+fn infer_record_harness(rec: &Value, matcher: &AgentMatcher) -> String {
     for ptr in [
         "/terminal/workload/argv",
         "/terminal/argv",
@@ -138,7 +99,7 @@ fn infer_record_harness(store: &Path, id: &str, rec: &Value, matcher: &AgentMatc
     ] {
         if let Some(arr) = rec.pointer(ptr).and_then(Value::as_array) {
             let argv: Vec<_> = arr.iter().filter_map(Value::as_str).collect();
-            if let Some(name) = matcher.harness(&argv) {
+            if let Some(name) = matcher.identify(&argv) {
                 return name.to_string();
             }
         }
@@ -259,14 +220,13 @@ mod tests {
         runs.begin_run(1_000, th::gop::TRANSPORT_PTY, b"xterm")
             .unwrap();
 
-        let cancel = crate::acp::probe::CancelPipe::new().unwrap();
+        let cancel = crate::util::cancel::CancelPipe::new().unwrap();
         let mut cat = Catalog::open(&store, &work, &cancel).unwrap();
         cat.scan(&store, Some("terminal"), None);
-        assert_eq!(cat.sessions.len(), 1);
-        assert_eq!(cat.sessions[0].id, format!("terminal:{term_id}"));
-        assert_eq!(cat.sessions[0].harness, "codex");
+        let session = cat.sessions.iter().find(|s| s.id == format!("terminal:{term_id}")).unwrap();
+        assert_eq!(session.id, format!("terminal:{term_id}"));
+        assert_eq!(session.harness, "codex");
 
-        let session = &cat.sessions[0];
         assert_eq!(session.source, "recording");
         assert_eq!(session.process.as_deref(), Some(term_id));
         assert_eq!(session.program.as_deref(), Some("codex"));
@@ -283,65 +243,8 @@ mod tests {
         runs.end_run(2 * th::BEAT_NS, 1, 0).unwrap();
         assert_eq!(cat.page(session, false, 0, 0, 2).unwrap(), page);
         assert_eq!(cat.page(session, true, 0, 0, 2).unwrap(), tail);
-        fs::copy(&beats, store.join(format!("{acp_id}.th6"))).unwrap();
-        fs::copy(&run_file_path, store.join(format!("{acp_id}.runs"))).unwrap();
-        let mut agents = Catalog::open(&store, &work, &cancel).unwrap();
-        let broker_session = format!("terminal:{acp_id}");
-        agents.scan_source(
-            &store,
-            Some("codex"),
-            Some(&broker_session),
-            Some("recording"),
-        );
-        assert_eq!(agents.sessions.len(), 1);
-        let broker = &agents.sessions[0];
-        assert_eq!(broker.harness, "codex-acp");
-        assert_eq!(agents.recent(broker, 8).unwrap().len(), 8);
-        assert_eq!(
-            agents.page(broker, false, 0, 0, 1).unwrap()["messages"][0]["text"],
-            line_str
-        );
         cancel.cancel();
         assert!(cat.page(session, false, 0, 0, 1).is_err());
-    }
-
-    #[test]
-    fn interface_capture_uses_its_broker_and_stays_in_the_project() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = dir.path().join("store");
-        let work = dir.path().join("project");
-        fs::create_dir_all(store.join("runs")).unwrap();
-        fs::create_dir_all(store.join("logs")).unwrap();
-        fs::create_dir_all(&work).unwrap();
-
-        let broker = "b123456789ab";
-        let interface = "a123456789ab";
-        let foreign = "c123456789ab";
-        let write = |id: &str, cwd: &Path, argv: Value| {
-            let record = json!({"id":id,"working":cwd,"argv":argv});
-            fs::write(store.join(format!("runs/{id}.json")), record.to_string()).unwrap();
-            fs::write(store.join(format!("logs/{id}.log")), "Output").unwrap();
-        };
-        write(
-            broker,
-            &work,
-            json!(["backmux", "acp", "_serve", "--agent", "portable-acp"]),
-        );
-        write(
-            interface,
-            &work,
-            json!(["backmux", "interface", "-r", broker]),
-        );
-        write(
-            foreign,
-            dir.path(),
-            json!(["backmux", "interface", "-r", broker]),
-        );
-        let cancel = crate::acp::probe::CancelPipe::new().unwrap();
-        let mut cat = Catalog::open(&store, &work, &cancel).unwrap();
-        cat.scan_source(&store, Some("portable-acp"), None, Some("recording"));
-        assert_eq!(cat.sessions.len(), 1);
-        assert_eq!(cat.sessions[0].id, format!("terminal:{interface}"));
     }
 
     #[test]
@@ -355,7 +258,7 @@ mod tests {
         let log = format!("first\n{line}end\nold-token secret-value\n");
         fs::write(store.join(format!("{id}.log")), log).unwrap();
         fs::write(store.join(format!("{id}.screen")), "only the final screen").unwrap();
-        let cancel = crate::acp::probe::CancelPipe::new().unwrap();
+        let cancel = crate::util::cancel::CancelPipe::new().unwrap();
         let mut cat = Catalog::open(store, store, &cancel).unwrap();
         cat.masker = std::sync::Arc::new(
             crate::vault::mask::SecretMasker::from_pairs([("test", "secret-value")]).unwrap(),

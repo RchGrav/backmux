@@ -127,7 +127,7 @@ impl McpRegistry {
                 return p.join("backmux").join("mcp.json");
             }
         }
-        match crate::acp::registry::resolve_home_dir() {
+        match crate::util::sys::resolve_home_dir() {
             Ok(home) => home.join(".config").join("backmux").join("mcp.json"),
             Err(_) => PathBuf::new(),
         }

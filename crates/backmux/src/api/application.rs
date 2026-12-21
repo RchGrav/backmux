@@ -1,24 +1,15 @@
 //! Local application services share a caller's action host. Only a trusted
 //! local application can manage installations, routes and billable tests.
 use crate::bmux::{
-    evaluation,
     gateway::Route,
     journal,
     providers::{Endpoint, Result},
     saved::Connection,
 };
 use crate::{
-    acp::{
-        install::{install_agent, InstallOutcome},
-        probe_io::CancelPipe,
-        registry::*,
-    },
-    api::{
-        self,
-        launch::{BrokerLaunch, BrokerPlan},
-        native::Runner,
-        Reply,
-    },
+    agent_registry::{self, DetectedAgent},
+    api::{self, Reply},
+    util::{cancel::CancelPipe, sys::resolve_home_dir},
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -127,61 +118,10 @@ impl Application {
         }
         services::verify(method, &args).map_err(|e| e.to_string())?;
         if method == "connections.create" {
-            let (entry, route) = route_input(&args)?;
-            let dir = PathBuf::from(args["directory"].as_str().unwrap_or("."))
-                .canonicalize()
-                .map_err(|e| e.to_string())?;
-            let launch = BrokerLaunch {
-                plan: BrokerPlan {
-                    harness: Some(entry.agent.id.clone()),
-                    command: route.command(),
-                    ..Default::default()
-                },
-                policy: Some("default".into()),
-                operator: true,
-                ..Default::default()
-            };
-            let host = self.actions()?;
-            host.refresh_output().map_err(|e| e.to_string())?;
-            let binding = Runner::new(&host.config, Some(&host.masker)).task_binding("agent.start");
-            let run = move |runner: &Runner<'_>| {
-                let reply = runner.operator_broker(&dir, launch)
-                    .map(|r| Reply::ok(json!(r)))
-                    .unwrap_or_else(|r| r);
-                Ok(super::tasks::finish(binding, "agent.start", reply))
-            };
-            if background == Some(true) {
-                return host.background(run).map_err(|e| e.to_string());
-            }
-            return Ok(run(&Runner::new(&host.config, Some(&host.masker))).unwrap_or_else(|r| r));
+            return Err("ACP broker connections were removed in BM-61. Launch native CLIs directly.".into());
         }
         if method == "compatibility.test" {
-            let (entry, route) = route_input(&args)?;
-            let cancel = CancelPipe::new().map_err(|e| e.to_string())?;
-            if background != Some(true) {
-                return Ok(Reply::ok(evaluation::test(
-                    &self.config.store_dir,
-                    &entry,
-                    route,
-                    None,
-                    cancel,
-                )));
-            }
-            let store = self.config.store_dir.clone();
-            let host = self.actions()?;
-            host.refresh_output().map_err(|e| e.to_string())?;
-            return host
-                .start_operation(move |op| {
-                    let stop = cancel.clone();
-                    op.on_cancel(move || stop.cancel());
-                    let report = evaluation::test(&store, &entry, route, None, cancel.clone());
-                    if cancel.is_cancelled() {
-                        Reply::new("cancelled", report)
-                    } else {
-                        Reply::ok(report)
-                    }
-                })
-                .map_err(|e| e.to_string());
+            return Err("ACP compatibility testing was removed in BM-61.".into());
         }
         if background == Some(true) {
             return Err("This local service requires a foreground call.".into());
@@ -233,7 +173,7 @@ impl Application {
         let endpoint = || {
             let id=field("provider")?;
             Endpoint::get(store,id).or_else(|e|{
-                let cancel=crate::acp::probe_io::CancelPipe::new_or_unarmed();
+                let cancel=CancelPipe::new_or_unarmed();
                 crate::bmux::models_dev::Catalog::refresh(store,false,&cancel).map_err(|_|e)?;
                 Endpoint::get(store,id)
             })
@@ -245,55 +185,31 @@ impl Application {
                 Some(name) => services::describe(&self.config, name).map_err(|e| e.to_string())?,
                 None => services::list(&self.config, &args),
             },
-            "agents.list" => json!(crate::bmux::agents(&evaluation::entries()?, search)),
+            "agents.list" => {
+                let home = resolve_home_dir()?;
+                let manifest = agent_registry::load_manifest_cached_only(&home);
+                let detected = agent_registry::detect_installed_agents(&manifest);
+                json!(crate::bmux::agents(&detected, search))
+            }
             "agents.inspect" => {
                 let e = agent()?;
-                // Inspection is metadata-only. Live discovery requires the
-                // selected installed adapter and runs in the local picker.
                 let id = &e.agent.id;
-                let installed=match &e.availability{
-                    crate::acp::registry::AgentAvailability::Installed{argv,..}=>crate::acp::auth::installed_argv(id,&crate::acp::registry::resolve_home_dir()?,argv),
-                    _=>None,
-                };
-                let providers = installed.map(|argv|crate::acp::provider_setup::fallback(id,&argv)).unwrap_or_default()
-                    .into_iter()
-                    .map(|b| json!({
-                        "id": b.key.provider, "name": b.key.label,
-                        "vault_variable": b.key.variable, "variable": b.variable(id),
-                        "setting": b.setting(id), "description": b.key.description()
-                    }))
-                    .collect::<Vec<_>>();
                 json!({
                     "agent": crate::bmux::agents(std::slice::from_ref(&e), "")[0],
                     "method": crate::bmux::gateway::harness::method(id),
                     "description": e.agent.description,
-                    "provider_fallbacks": providers,
+                    "provider_fallbacks": [],
                     "proxy_verified": crate::bmux::gateway::harness::verified_proxy(id)
                 })
             }
             "agents.install" => {
-                let e = agent()?;
-                let method = match &e.availability {
-                    AgentAvailability::Installed { .. } => return Ok(json!({"installed":true})),
-                    AgentAvailability::Available(m)
-                    | AgentAvailability::InstalledNeedsAdapter { method: m, .. } => m,
-                    _ => return Err("Unsupported adapter.".into()),
-                };
-                let state = install_agent(
-                    &e.agent,
-                    method,
-                    &resolve_home_dir()?,
-                    args["confirmed"] == true,
-                    false,
-                )?;
-                json!({"installed":matches!(state,InstallOutcome::Installed{..}),"confirmation_required":matches!(state,InstallOutcome::NeedsConfirm(_))})
+                return Err("ACP adapter installation was removed in BM-61. Install native agent CLIs directly.".into());
             }
             "agents.prepare" => {
-                crate::bmux::package::prepare(&agent()?)?;
-                json!({"prepared":true})
+                return Err("ACP package preparation was removed in BM-61.".into());
             }
             "providers.list" => {
-                let cancel=crate::acp::probe_io::CancelPipe::new_or_unarmed();
+                let cancel=CancelPipe::new_or_unarmed();
                 use crate::bmux::models_dev::Catalog;
                 let result=Catalog::refresh(store,args["refresh"]==true,&cancel);
                 let list=Endpoint::list(store);
@@ -366,7 +282,8 @@ impl Application {
     }
 }
 
-fn route_input(args: &Value) -> Result<(AgentEntry, Route)> {
+#[allow(dead_code)]
+fn route_input(args: &Value) -> Result<(DetectedAgent, Route)> {
     let route: Route =
         serde_json::from_value(args["route"].clone()).map_err(|_| "Invalid route.")?;
     route.validate()?;
@@ -376,9 +293,11 @@ fn route_input(args: &Value) -> Result<(AgentEntry, Route)> {
     Ok((registry_entry(args)?, route))
 }
 
-fn registry_entry(args: &Value) -> Result<AgentEntry> {
+fn registry_entry(args: &Value) -> Result<DetectedAgent> {
     let id = args["id"].as_str().ok_or("Provide id.")?;
-    let entry = evaluation::entries()?
+    let home = resolve_home_dir()?;
+    let manifest = agent_registry::load_manifest_cached_only(&home);
+    let entry = agent_registry::detect_installed_agents(&manifest)
         .into_iter()
         .find(|e| e.agent.id == id)
         .ok_or_else(|| format!("Unknown agent {id}."))?;

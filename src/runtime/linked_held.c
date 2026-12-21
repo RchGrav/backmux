@@ -83,20 +83,12 @@ static int64_t mono_ms(void) {
 /* The process's console channel, when it is a running terminal here; -1
  * with a message on standard error. */
 static int open_console(const struct backmux_store *store, const char *id, int *w, struct backmux_view *view) {
+    (void)view;
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX], name[ALIAS_MAX_LEN + 1], sock[BACKMUX_PATH_MAX];
     if (!backmux_valid_id(id) || backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) {
         fprintf(stderr, "backmux: no process %s here\n", id);
         return -1;
-    }
-    if (backmux_record_is_acp_broker(&r) && backmux_console_record_alive(&r)) {
-        backmux_free_run_record(&r);
-        char err[256];
-        if (backmux_open_agent_view(id, view, err, sizeof(err)) != 0) {
-            fprintf(stderr, "backmux: %s\n", err);
-            return -1;
-        }
-        if (backmux_load_record_by_id(store->record_dir, view->id, &r, path, sizeof(path)) != 0) return -1;
     }
     bool ok = r.recipe.mode_tty && r.has_console && backmux_console_record_alive(&r);
     snprintf(sock, sizeof(sock), "%s", r.console_sock);

@@ -12,9 +12,8 @@ Start your shell, panes, chat
 
 Start an attached shell on a pseudoterminal (PTY). It continues running after
 detachment. recall restarts an ended shell using its recorded launch settings.
-backmux alone, typed on a terminal, opens your shell in panes by default
-(or backmux interface when start is set to interface). Where there is no
-terminal, or inside a backmux process, bare backmux prints help.
+backmux alone, typed on a terminal, opens your shell in panes. Where there is
+no terminal, or inside a backmux process, bare backmux prints help.
 
 Backmux options precede the shell name; subsequent arguments go to the shell.
 Example: backmux shell zsh -l

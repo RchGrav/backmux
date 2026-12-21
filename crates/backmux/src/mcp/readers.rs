@@ -2,7 +2,7 @@
 //! removes the request from this queue. Only operation.cancel stops the work.
 use super::{local::render, write_response, McpError};
 use crate::{
-    acp::protocol::{JsonRpcId, JsonRpcResponse},
+    util::jsonrpc::{JsonRpcId, JsonRpcResponse},
     api::{Error, EventReader, PendingRead, Reply},
     events::Notification,
 };

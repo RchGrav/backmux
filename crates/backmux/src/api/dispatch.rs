@@ -254,7 +254,7 @@ impl Host {
             let runner = Runner::new(&self.config, Some(&self.masker));
             return Ok(runner.typed(action, &args).unwrap_or_else(|r| r));
         }
-        if (action["group"] == "agents" && name != "agent.start") || name == "policy.apply" {
+        if action["group"] == "agents" || name == "policy.apply" {
             return Ok(self
                 .agent_call(name, &args, background.unwrap_or(true))
                 .unwrap_or_else(|r| r));

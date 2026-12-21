@@ -224,7 +224,7 @@ unsafe extern "C" fn bm_machine_login_script(
     let Ok(name) = CStr::from_ptr(harness).to_str() else {
         return false;
     };
-    let Some(script) = backmux::acp::harnesses::remote_login_script(name) else {
+    let Some(script) = backmux::agent_registry::remote_login_script(name) else {
         return false;
     };
     if script.len() >= cap {

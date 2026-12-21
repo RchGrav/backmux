@@ -67,7 +67,10 @@ impl AgentProfile {
             return Err("Select a valid harness ID.".into());
         }
         if let Some(name) = &self.policy {
-            if !crate::acp::policy::validate_policy_name(name) {
+            if name.is_empty()
+                || name.len() > 64
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            {
                 return Err("Invalid launch policy name.".into());
             }
         }
@@ -231,17 +234,8 @@ pub fn generate_name(harness: &str, existing: &[AgentProfile]) -> String {
 
 /// Chooses a non-colliding session/record name (`base`, `base-2`, ...) for a
 /// profile launch when the user did not supply an explicit `-n <name>`.
-pub fn unique_profile_session_name(store: &Path, cwd: &Path, base: &str) -> String {
+pub fn unique_profile_session_name(store: &Path, _cwd: &Path, base: &str) -> String {
     let mut taken = std::collections::HashSet::new();
-    for s in crate::ui::session_mgr::list_folder_sessions(store, cwd) {
-        taken.insert(s.broker_id.to_ascii_lowercase());
-        if let Some(n) = s.record_name {
-            taken.insert(n.to_ascii_lowercase());
-        }
-        if let Some(n) = s.explicit_name {
-            taken.insert(n.to_ascii_lowercase());
-        }
-    }
     if let Ok(rd) = std::fs::read_dir(store.join("records")) {
         for entry in rd.flatten() {
             let path = entry.path();

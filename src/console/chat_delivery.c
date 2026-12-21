@@ -99,21 +99,26 @@ static void submit(struct chat *c, struct chat_thread *t, struct chat_msg *m, si
         fail_msg(c, m, "cannot read the process record for %s", dest->label);
         return;
     }
-    bool reachable = linked, acp = false;
+    bool reachable = linked;
     if (!linked) {
-        if (!t->group && r.has_name && r.name[0]) snprintf(t->label, sizeof(t->label), "%s", r.name);
-        if ((acp = backmux_record_is_acp_broker(&r))) reachable = chat_record_live(&r);
-        else if ((reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock)))
+        if (!t->group && r.has_name && r.name[0]) {
+            snprintf(t->label, sizeof(t->label), "%s", r.name);
+        }
+        if ((reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock))) {
             snprintf(sock, sizeof(sock), "%s", r.console_sock);
+        }
         backmux_free_run_record(&r);
     }
     if (!reachable) {
-        fail_msg(c, m, acp ? "%s is no longer running" : "%s has no active console", dest->label);
+        fail_msg(c, m, "%s has no active console", dest->label);
         return;
     }
     struct outbound *o = NULL;
-    for (int i = 0; i < CHAT_MAX_OUTBOUND && !o; i++)
-        if (!c->out[i].pid) o = &c->out[i];
+    for (int i = 0; i < CHAT_MAX_OUTBOUND && !o; i++) {
+        if (!c->out[i].pid) {
+            o = &c->out[i];
+        }
+    }
     int fds[2] = {-1, -1};
     if (!o) {
         fail_msg(c, m, "outgoing message limit reached; retry after a send completes");
@@ -126,12 +131,10 @@ static void submit(struct chat *c, struct chat_thread *t, struct chat_msg *m, si
     pid_t pid = fork();
     if (pid == 0) {
         close(fds[0]);
-        if (acp)
-            chat_send_acp(c->host.store->base, dest->key, c->host.person, c->host.run_id,
-                          body, body_len, fds[1]);
-        if (linked)
+        if (linked) {
             chat_send_linked(c->host.store, dest->key, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
                              body, body_len, fds[1]);
+        }
         chat_send_helper(sock, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
                     body, body_len, fds[1]);
     }

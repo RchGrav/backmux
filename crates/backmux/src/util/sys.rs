@@ -1,0 +1,257 @@
+//! System helpers: home resolution, binary path, timestamps, message IDs,
+//! safe Unix socket bind/connect, and remote relay command building.
+use std::ffi::{CStr, OsStr};
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+pub(crate) const DIRECT_SUN_PATH_MAX: usize = 96;
+static BIND_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn resolve_home_dir() -> Result<PathBuf, String> {
+    let env_home = std::env::var_os("HOME");
+    resolve_home_from(env_home.as_deref(), || {
+        passwd_home_for_uid(unsafe { libc::geteuid() })
+    })
+}
+
+pub fn resolve_home_from(
+    env_home: Option<&OsStr>,
+    passwd_fallback: impl FnOnce() -> Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(raw) = env_home {
+        if raw.is_empty() {
+            return Err("HOME must not be empty.".into());
+        }
+        let p = PathBuf::from(raw);
+        if !p.is_absolute() {
+            return Err(format!("HOME must be an absolute path: {}", p.display()));
+        }
+        return Ok(p);
+    }
+    match passwd_fallback() {
+        Some(p) if !p.as_os_str().is_empty() && p.is_absolute() => Ok(p),
+        _ => Err("Cannot determine an absolute home directory (HOME is unset).".into()),
+    }
+}
+
+fn passwd_home_for_uid(uid: libc::uid_t) -> Option<PathBuf> {
+    let mut buf_len = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
+        n if n > 0 => n as usize,
+        _ => 16_384,
+    };
+    for _ in 0..4 {
+        let mut pwd = std::mem::MaybeUninit::<libc::passwd>::zeroed();
+        let mut buf = vec![0u8; buf_len];
+        let mut res: *mut libc::passwd = std::ptr::null_mut();
+        let rc = unsafe {
+            libc::getpwuid_r(
+                uid,
+                pwd.as_mut_ptr(),
+                buf.as_mut_ptr().cast::<libc::c_char>(),
+                buf.len(),
+                &mut res,
+            )
+        };
+        if rc == libc::ERANGE {
+            buf_len = buf_len.saturating_mul(2);
+            continue;
+        }
+        if rc != 0 || res.is_null() {
+            return None;
+        }
+        let pwd = unsafe { pwd.assume_init() };
+        if pwd.pw_dir.is_null() {
+            return None;
+        }
+        let bytes = unsafe { CStr::from_ptr(pwd.pw_dir) }.to_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        return Some(PathBuf::from(OsStr::from_bytes(bytes)));
+    }
+    None
+}
+
+pub fn resolve_backmux_bin() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.into_os_string().into_string().ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "backmux".to_string())
+}
+
+pub fn resolve_local_backmux_bin(explicit: Option<&Path>) -> String {
+    if let Some(p) = explicit.filter(|p| p.is_absolute() && p.exists()) {
+        return p.display().to_string();
+    }
+    resolve_backmux_bin()
+}
+
+pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
+    let dt = time::OffsetDateTime::parse(
+        s.trim(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()?;
+    let ms = dt.unix_timestamp_nanos() / 1_000_000;
+    u64::try_from(ms).ok()
+}
+
+pub fn generate_msg_id(used: &[&str]) -> String {
+    for _ in 0..64 {
+        let id = format!("{:06x}", rand::random::<u32>() & 0x00ff_ffff);
+        if !used.contains(&id.as_str()) {
+            return id;
+        }
+    }
+    format!("{:06x}", rand::random::<u32>() & 0x00ff_ffff)
+}
+
+pub fn validate_broker_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 80
+        || id == "."
+        || id == ".."
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains('\0')
+    {
+        return Err(format!("invalid process id: '{id}'"));
+    }
+    Ok(())
+}
+
+pub fn is_valid_msg_id(id: &str) -> bool {
+    id.len() == 6 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn msgs_history_path(store_dir: &Path, id: &str) -> Result<PathBuf, String> {
+    validate_broker_id(id)?;
+    let dir = if store_dir.join("logs").is_dir() {
+        store_dir.join("logs")
+    } else if store_dir.join("runs").is_dir() {
+        store_dir.join("runs")
+    } else {
+        store_dir.to_path_buf()
+    };
+    Ok(dir.join(format!("{id}.msgs")))
+}
+
+fn with_parent_dir_io<T, F>(path: &Path, op: F) -> io::Result<T>
+where
+    F: FnOnce(&Path) -> io::Result<T>,
+{
+    if path.as_os_str().len() < DIRECT_SUN_PATH_MAX {
+        return op(path);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no filename"))?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::io::AsRawFd;
+        let dir = fs::File::open(parent)?;
+        let proc_path = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(file_name);
+        op(&proc_path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let prev = std::env::current_dir()?;
+        std::env::set_current_dir(parent)?;
+        let res = op(Path::new(file_name));
+        let restore = std::env::set_current_dir(&prev);
+        restore?;
+        res
+    }
+}
+
+pub fn connect_unix_socket_io(path: &Path) -> io::Result<UnixStream> {
+    with_parent_dir_io(path, |p| UnixStream::connect(p))
+}
+
+pub fn bind_service_socket(path: &Path) -> Result<UnixListener, String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create socket dir {}: {e}", parent.display()))?;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use std::os::unix::fs::FileTypeExt;
+    if path.symlink_metadata().is_ok_and(|m| m.file_type().is_socket()) {
+        let _ = fs::remove_file(path);
+    }
+    let old_mask = unsafe { libc::umask(0o077) };
+    let res = with_parent_dir_io(path, |p| UnixListener::bind(p));
+    unsafe {
+        libc::umask(old_mask);
+    }
+    if res.is_ok() {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    res.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn remote_stream(host: &str, argv: &[String]) -> Result<Command, String> {
+    if host.is_empty() || host.starts_with('-') || host.chars().any(char::is_control) {
+        return Err("Invalid remote machine.".into());
+    }
+    let id = format!("{:032x}", rand::random::<u128>());
+    let mut cmd = Command::new(resolve_backmux_bin());
+    cmd.args(["remote", "relay", "--stream", &id, host, "--"])
+        .args(argv);
+    Ok(cmd)
+}
+
+pub fn build_ssh_command(
+    host: &str,
+    remote_argv: &[String],
+    cwd: Option<&str>,
+) -> Result<Command, String> {
+    if host.is_empty() || host.starts_with('-') || host.chars().any(char::is_control) {
+        return Err("Invalid remote host.".into());
+    }
+    let mut script = String::new();
+    if let Some(dir) = cwd.filter(|s| !s.is_empty()) {
+        let escaped = dir.replace('\'', "'\\''");
+        script.push_str(&format!("cd '{escaped}' && "));
+    }
+    let quoted: Vec<String> = remote_argv
+        .iter()
+        .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
+        .collect();
+    script.push_str("exec ");
+    script.push_str(&quoted.join(" "));
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-T", "--", host, &script]);
+    Ok(cmd)
+}
+
+/// Validates an `https://` URL and returns its host.
+pub fn parse_https_host(url: &str) -> Result<String, String> {
+    if url.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return Err("URL contains whitespace or control characters".into());
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| format!("URL must use https:// (got '{url}')"))?;
+    let authority = rest
+        .split(['#', '?', '/'])
+        .next()
+        .unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("URL has empty host or disallowed userinfo".into());
+    }
+    Ok(authority.to_string())
+}

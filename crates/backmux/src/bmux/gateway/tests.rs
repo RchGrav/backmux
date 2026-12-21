@@ -2,7 +2,7 @@ use super::*;
 use std::io::{Read, Write};
 
 fn request(socket: &Path, key: &str, path: &str, body: Value) -> String {
-    let mut stream = crate::acp::sock::connect_unix_socket_io(socket).unwrap();
+    let mut stream = crate::util::sys::connect_unix_socket_io(socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

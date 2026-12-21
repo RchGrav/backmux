@@ -324,8 +324,4 @@ bool backmux_argv_is_acp_broker(int argc, char *const *argv) {
     return strcmp(argv[1], "acp") == 0 && strcmp(argv[2], "_serve") == 0;
 }
 
-bool backmux_record_is_acp_broker(const struct backmux_run_record *r) {
-    if (!r) return false;
-    if (r->acp_broker) return true;
-    return backmux_argv_is_acp_broker(r->recipe.argc, r->recipe.argv);
-}
+

@@ -222,11 +222,11 @@ impl Model {
         }
         let vault = Vault::open(path).map_err(|_| "Cannot open the Backmux vault.")?;
         let key = vault
-            .get(crate::acp::provider_keys::default_name(&vault, name))
+            .get(crate::util::provider_keys::default_name(&vault, name))
             .filter(|k| !k.is_empty())
             .ok_or_else(missing)?;
-        if let Some(k)=crate::acp::provider_keys::by_name(name){
-            crate::acp::provider_keys::check_prefix(k,key)?;
+        if let Some(k)=crate::util::provider_keys::by_name(name){
+            crate::util::provider_keys::check_prefix(k,key)?;
         }
         let opts = crate::http_client::RequestOpts {
             timeout: Duration::from_secs(20),

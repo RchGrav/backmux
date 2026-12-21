@@ -367,7 +367,7 @@ impl<'a> Runner<'a> {
             self.timeout.min(MAX_CALL_TIMEOUT)
         };
         let deadline = std::time::Instant::now() + timeout;
-        let status = crate::acp::pid_wait::wait_for_exit(id, timeout, |block| {
+        let status = crate::util::pid_wait::wait_for_exit(id, timeout, |block| {
             let mut c = child.lock().unwrap();
             if block {
                 c.wait().map(Some)
@@ -378,9 +378,6 @@ impl<'a> Runner<'a> {
         let code = match status {
             Ok(Some(st)) => st.code().unwrap_or(-1),
             other => {
-                if mode == ChildIo::Login {
-                    super::remote_agent::stop_login(&child);
-                }
                 let mut c = child.lock().unwrap();
                 super::operations::terminate(&mut c, mode.owns_group());
                 let _ = c.wait();

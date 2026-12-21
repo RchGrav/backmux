@@ -206,7 +206,7 @@ impl Gateway {
             .fallback(handle)
             .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
             .with_state(session);
-        let listener = crate::acp::sock::bind_service_socket(socket)
+        let listener = crate::util::sys::bind_service_socket(socket)
             .map_err(|e| format!("Cannot open the model gateway socket. {e}"))?;
         let listener = listener.set_nonblocking(true)
             .and_then(|()| tokio::net::UnixListener::from_std(listener))

@@ -1,7 +1,7 @@
 //! Select the terminal before launch. Once a process exists, a failed
 //! placement must return its identity and must never repeat the launch.
 use super::{
-    launch::{BrokerReceipt, LaunchMode, LaunchPlan, RecordAction},
+    launch::{LaunchMode, LaunchPlan, RecordAction},
     native::Runner,
     ExecutionId, ExecutionRef, Host, ProcessRef, ProcessState, Reply,
 };
@@ -242,18 +242,7 @@ impl Runner<'_> {
         self.attach_pane(selected, execution, launched).map(Some)
     }
 
-    // A delegate may request a view only for its just-published broker.
-    // Do not expose the terminal inventory or accept a terminal selector.
-    pub(super) fn delegated_pane(&self, broker: &BrokerReceipt) -> Result<Option<Value>, Reply> {
-        if broker.system_store || self.local_processes("").is_none() {
-            return Ok(None);
-        }
-        let Some(selected) = self.select_pane_terminal(None)? else {
-            return Ok(None);
-        };
-        let placement = self.attach_pane(selected, broker.execution.clone(), false)?;
-        Ok(Some(json!(placement)))
-    }
+    // A delegate may request a view only for its just-published process.
 
     fn attach_pane(
         &self,

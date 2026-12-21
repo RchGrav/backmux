@@ -1,7 +1,7 @@
 //! Observe the parts of a request needed by the offline tests. Never record
 //! the prompt, tool arguments, or output in a compatibility report.
 use super::*;
-use crate::acp::probe_io::CancelPipe;
+use crate::util::cancel::CancelPipe;
 use tokio::sync::oneshot;
 
 #[derive(Default)]

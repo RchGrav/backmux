@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::McpError;
 use crate::api::Config;
 use base64::prelude::*;
-use crate::acp::transport::resolve_backmux_bin;
+use crate::util::sys::resolve_local_backmux_bin;
 
 pub(super) fn definition() -> Value {
     json!({
@@ -22,8 +22,7 @@ pub(super) fn definition() -> Value {
 }
 
 fn run(cfg: &Config, args: &[&str]) -> Result<Vec<u8>, McpError> {
-    let bin = resolve_backmux_bin(Some(&cfg.backmux_bin), None)
-        .unwrap_or_else(|| cfg.backmux_bin.clone());
+    let bin = resolve_local_backmux_bin(Some(std::path::Path::new(&cfg.backmux_bin)));
     let output = Command::new(bin)
         .args(args)
         .env("BACKMUX_VIEW_SESSION", &cfg.session_id)

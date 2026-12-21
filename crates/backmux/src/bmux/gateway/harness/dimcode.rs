@@ -1,6 +1,6 @@
 //! DimCode imports providers from its private home on the first command.
 use super::{json, Command, Path, Result};
-use crate::acp::pid_wait::wait_child_exit;
+use crate::util::pid_wait::wait_child_exit;
 use std::fs;
 use std::process::Stdio;
 use std::time::Duration;
@@ -91,7 +91,7 @@ mod tests {
         assert_eq!(provider["baseUrl"], "http://127.0.0.1:1234/v1");
         assert_eq!(provider["apiKey"], "local-token");
         assert_eq!(provider["adapter"], "openai-compatible");
-        let mut reject = Command::new("/bin/false");
+        let mut reject = Command::new(if std::path::Path::new("/usr/bin/false").exists() { "/usr/bin/false" } else { "/bin/false" });
         reject.arg("acp");
         let error = configure(&reject, &home, "unused", "unused").unwrap_err();
         assert!(error.contains("rejected the provider model"), "{error}");

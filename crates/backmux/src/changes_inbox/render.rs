@@ -1,8 +1,7 @@
 //! Renders the floating ACP changes window body into styled row spans for the
 //! Backmux compositor (`src/console/mux_changes.c`).
 
-use crate::ui::diff_view::wrap_text_chunks;
-use crate::ui::input_wrap::{char_display_width, display_width};
+use crate::util::text::{char_display_width, display_width, wrap_text_chunks};
 
 use super::ui::{
     CellRole, ChangesInbox, FileMode, InboxSpan, InboxView, RenderedInbox,
@@ -47,7 +46,7 @@ fn path_rows(path: &str, cols: usize, page: usize) -> [Vec<InboxSpan>; 2] {
     }
     let indent = " ".repeat(prefix.len());
     [prefix, indent].map(|label| {
-        let text = chunks.get(start).copied().unwrap_or("");
+        let text = chunks.get(start).map_or("", String::as_str);
         start += 1;
         vec![sp(CellRole::FooterKey, label), sp(CellRole::Normal, text)]
     })
@@ -115,7 +114,7 @@ impl ChangesInbox {
                     sp(mark_role, format!(" {mark} ")),
                     sp(base, format!("{:<name_width$.name_width$}  ", ag.title)),
                     sp(if sel { CellRole::Selected } else { CellRole::Accent },
-                       format!("{:<18.18}  ", crate::acp::harnesses::harness_label(&ag.harness))),
+                       format!("{:<18.18}  ", crate::agent_registry::harness_label(&ag.harness))),
                     sp(base, format!("{:>4}    ", ag.files.len())),
                     sp(if sel { CellRole::SelStatAdd } else { CellRole::StatAdd }, format!("+{:<5}", ag.added)),
                     sp(if sel { CellRole::SelStatDel } else { CellRole::StatDel }, format!("-{:<6} ", ag.removed)),
@@ -147,7 +146,7 @@ impl ChangesInbox {
         let title = format!(
             "Changes · {} via {} · {} file{}",
             ag.title,
-            crate::acp::harnesses::harness_label(&ag.harness),
+            crate::agent_registry::harness_label(&ag.harness),
             ag.files.len(),
             if ag.files.len() == 1 { "" } else { "s" }
         );

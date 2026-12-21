@@ -1,24 +1,20 @@
-//! Passive discovery. A registry match alone grants no launch authority.
+//! Passive native agent harness discovery.
 use super::super::{catalog::invalid, native::Runner, Config, Error, Reply};
-use crate::acp::{
-    harnesses::{all_harnesses, find_harness},
-    registry::safe_path_segment,
-};
-use crate::bmux::{agents, evaluation::entries, Agent, Availability};
+use crate::agent_registry::{self, all_harnesses, find_harness, safe_path_segment};
+use crate::bmux::{agents, Availability};
+use crate::util::sys::resolve_home_dir;
 use serde_json::{json, Value};
 
-fn local_adapter(entry: &Agent<'_>) -> bool {
-    entry.availability == Availability::Installed
-        && safe_path_segment(entry.id)
-        && !entry.id.starts_with('-')
-        && find_harness(entry.id).is_none()
+fn local_native(id: &str, avail: &Availability) -> bool {
+    *avail == Availability::Installed
+        && safe_path_segment(id)
+        && !id.starts_with('-')
+        && find_harness(id).is_none()
 }
 
 impl Config {
-    // A host that permits messaging alone still gets the original built-in
-    // harnesses. Registry extensions require local broker launch access.
     fn registry_launch(&self) -> bool {
-        self.control && self.action("agent.start").is_ok()
+        self.control
     }
 
     pub(in crate::api) fn check_harness(&self, id: &str, remote: bool) -> Result<(), Error> {
@@ -28,11 +24,11 @@ impl Config {
         if remote || !self.registry_launch() {
             return Err(invalid("Select a built-in harness for this destination."));
         }
-        let available = entries().map_err(invalid)?;
-        if !agents(&available, "")
-            .iter()
-            .any(|e| e.id == id && local_adapter(e))
-        {
+        let home = resolve_home_dir().map_err(invalid)?;
+        let manifest = agent_registry::load_manifest_cached_only(&home);
+        let detected = agent_registry::detect_installed_agents(&manifest);
+        let list = agents(&detected, "");
+        if !list.iter().any(|e| e.id == id && local_native(e.id, &e.availability)) {
             return Err(invalid(
                 "Select a built-in harness or an installed local ID from agent.harnesses.",
             ));
@@ -43,18 +39,20 @@ impl Config {
 
 impl Runner<'_> {
     pub(in crate::api) fn harnesses(&self, args: &Value) -> Result<Reply, Reply> {
-        let entries = entries().map_err(super::failed)?;
-        let registry = agents(&entries, args["search"].as_str().unwrap_or_default());
+        let home = resolve_home_dir().map_err(super::failed)?;
+        let manifest = agent_registry::load_manifest_cached_only(&home);
+        let detected = agent_registry::detect_installed_agents(&manifest);
+        let registry = agents(&detected, args["search"].as_str().unwrap_or_default());
         let builtins: Vec<Value> = all_harnesses()
             .iter()
-            .map(|h| json!({"name":h.name,"id":h.registry_id,"aliases":h.aliases}))
+            .map(|h| json!({"name":h.id,"id":h.id,"bin":h.bin,"aliases":h.aliases,"models":h.default_models}))
             .collect();
         let mut local = Vec::new();
         if self.config.registry_launch() {
             local.extend(
                 registry
                     .iter()
-                    .filter(|item| local_adapter(item))
+                    .filter(|item| local_native(item.id, &item.availability))
                     .map(|item| item.id),
             );
         }
@@ -70,16 +68,16 @@ impl Runner<'_> {
 fn messaging_alone_never_grants_registry_extensions() {
     let config = Config::default();
     assert!(config.check_harness("codex-acp", false).is_ok());
-    assert!(!config.registry_launch());
-    let launch = Config {
-        verbs: vec!["acp".into()],
+    let restricted = Config {
+        control: false,
         ..config
+    };
+    assert!(!restricted.registry_launch());
+    assert!(restricted.check_harness("fixture-acp", false).is_err());
+    let launch = Config {
+        control: true,
+        ..restricted
     };
     assert!(launch.registry_launch());
     assert!(launch.check_harness("fixture-acp", true).is_err());
-    assert!(!Config {
-        control: false,
-        ..launch
-    }
-    .registry_launch());
 }

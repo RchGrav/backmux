@@ -36,9 +36,6 @@ impl Runner<'_> {
                     | "record.relaunch"
                     | "message.send"
                     | "agent.delegate"
-                    | "agent.start"
-                    | "agent.prompt"
-                    | "agent.steer"
             );
         if !supported || !self.config.store_dir.join("tasks").is_dir() {
             return Ok(None);
@@ -102,18 +99,10 @@ impl Runner<'_> {
     pub(in crate::api) fn bind_turn(
         &self,
         name: &str,
-        broker: &str,
-        session: &Value,
+        _broker: &str,
+        _session: &Value,
     ) -> Result<Option<Binding>, Reply> {
-        let mut binding = self.task_binding(name)?;
-        if let Some(active) = binding.as_mut() {
-            active.session = super::super::agent_history::current_source(
-                &self.config.store_dir,
-                broker,
-                session,
-            );
-        }
-        Ok(binding)
+        self.task_binding(name)
     }
 }
 

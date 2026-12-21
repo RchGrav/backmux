@@ -1,17 +1,66 @@
 //! The default-agent setting identifies one registry harness or one profile.
 //! Derive row markers from it so changing the selection clears the old marker.
 use super::{profiles, AgentForm, AgentProfile, AgentsMode, AgentsPanel, InboxAction};
-use crate::acp::registry::resolve_home_dir;
-use crate::ui::setup::{save_setting, unset_setting, UiSettings, DEFAULT_AGENT_KEY};
+use crate::agent_registry::harness_label;
+use crate::settings::{setting_in, settings_path};
+use crate::util::sys::resolve_home_dir;
+use std::fs;
+
+const DEFAULT_AGENT_KEY: &str = "default_agent";
+
+fn save_setting(key: &str, value: &str) -> Result<(), String> {
+    let home = resolve_home_dir()?;
+    let path = settings_path(&home);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = existing
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start_matches([' ', '\t']);
+            let end = t.find([' ', '\t']).unwrap_or(t.len());
+            &t[..end] != key
+        })
+        .map(str::to_string)
+        .collect();
+    lines.push(format!("{key} {value}"));
+    let mut out = lines.join("\n");
+    out.push('\n');
+    fs::write(&path, out).map_err(|e| e.to_string())
+}
+
+fn unset_setting(key: &str) -> Result<(), String> {
+    let home = resolve_home_dir()?;
+    let path = settings_path(&home);
+    if !path.exists() {
+        return Ok(());
+    }
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let lines: Vec<&str> = existing
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start_matches([' ', '\t']);
+            let end = t.find([' ', '\t']).unwrap_or(t.len());
+            &t[..end] != key
+        })
+        .collect();
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    fs::write(&path, out).map_err(|e| e.to_string())
+}
 
 pub(super) fn configured() -> Option<String> {
     resolve_home_dir()
         .ok()
-        .and_then(|home| UiSettings::load(&home).default_agent)
+        .and_then(|home| fs::read_to_string(settings_path(&home)).ok())
+        .and_then(|text| setting_in(&text, DEFAULT_AGENT_KEY))
 }
 
 pub(super) fn label(value: &str) -> &str {
-    value.strip_prefix("profile:").unwrap_or_else(|| crate::acp::harnesses::harness_label(value))
+    value.strip_prefix("profile:").unwrap_or_else(|| harness_label(value))
 }
 
 impl AgentForm {

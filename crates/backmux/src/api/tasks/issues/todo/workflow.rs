@@ -437,7 +437,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>
         watch_file: (source != "builtin").then(|| dir.join(source)),
         interval_ms: cfg.polling.interval_ms,
         acp: cfg.acp,
-        runner: cfg.runner.unwrap_or(pool::RunnerKind::Acp),
+        runner: cfg.runner.unwrap_or(pool::RunnerKind::Native),
         pool: cfg.pool,
         review: cfg.review,
         template,

@@ -114,13 +114,10 @@ impl Config {
             return Err(invalid("Selecting a machine requires a control session."));
         }
         super::validation::verify(name, &action["inputSchema"], args)?;
-        if name == "agent.start" && args.get("policy").is_some() && !self.control {
-            return Err(invalid("Selecting a policy requires a control session."));
-        }
         if matches!(name, "message.send" | "agent.delegate") {
             self.validate_delivery(name, args)?;
         }
-        if matches!(name, "message.received" | "message.withdraw")
+        if name == "message.received"
             && args["id"]
                 .as_str()
                 .is_some_and(|id| !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
@@ -240,12 +237,6 @@ impl Config {
                 .as_array_mut()
                 .unwrap()
                 .retain(|m| self.action(m.as_str().unwrap()).is_ok());
-        }
-        if a["name"] == "agent.start" && !self.control {
-            schema["properties"]
-                .as_object_mut()
-                .unwrap()
-                .remove("policy");
         }
         if a["name"] == "agent.delegate" && !self.control {
             let properties = schema["properties"].as_object_mut().unwrap();
