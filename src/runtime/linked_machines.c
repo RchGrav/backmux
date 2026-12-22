@@ -331,6 +331,7 @@ static void exchange(const struct side *s, int wake) {
     pid_t flusher = -1;
     struct linked_chat_feed feed = {0};
     struct linked_person person = {0};
+    struct linked_terminals terms = {0};
     char you[ALIAS_MAX_LEN + 8]; /* the other machine's name here */
     int yn = snprintf(you, sizeof(you), "you %s\n", s->keep_as);
     if (!send_frame(rd, s, you, (size_t)yn)) rd->eof = true;
@@ -344,7 +345,7 @@ static void exchange(const struct side *s, int wake) {
                 errors = backmux_event_watch_add_fd(&w, rd->err);
                 requests = backmux_event_watch_add_fd(&w, s->listener);
                 stop = backmux_event_watch_add_fd(&w, wake);
-                watching = linked_watch_paths(&w, s->store, s->home, s->keep_as, &person);
+                watching = linked_watch_paths(&w, s->store, s->home, s->keep_as, &person, &terms);
             }
             if (s->go_on && !s->go_on(s->ctx)) break;
             if (flusher > 0) {
@@ -365,7 +366,7 @@ static void exchange(const struct side *s, int wake) {
                     else if (!backmux_event_watch_add_pid(&w, flusher)) watching = false;
                 }
             }
-            size_t n = linked_list_build(s->store, s->home, mine);
+            size_t n = linked_list_build(s->store, s->home, mine, &terms);
             if (!n) break;
             if ((n != sent_len || memcmp(mine, sent, n)) && !send_frame(rd, s, mine, n)) break;
             memcpy(sent, mine, n), sent_len = n;

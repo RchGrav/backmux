@@ -48,10 +48,29 @@ static bool watch_chat_files(struct backmux_event_watch *w, const struct backmux
 }
 #endif
 
+/* User stores put recordings and process records in the same directory.
+ * Only the foreground job can change the advertised list during PTY output.
+ * Keep all rename, creation and removal events, including record replacement. */
+static bool record_write(const char *name, void *ctx) {
+    if (strlen(name) <= ID_HEX_LEN || name[ID_HEX_LEN] != '.') return true;
+    const char *suffix = name + ID_HEX_LEN;
+    if (!strcmp(suffix, ".log") || !strcmp(suffix, ".th6") ||
+        !strcmp(suffix, ".th6.tail") || !strcmp(suffix, ".th6.closing")) return false;
+    if (strcmp(suffix, ".output")) return true;
+    const struct linked_terminals *terms = ctx;
+    for (size_t i = 0; i < terms->count; i++) {
+        if (strncmp(name, terms->items[i].id, ID_HEX_LEN)) continue;
+        pid_t group = 0;
+        (void)backmux_proc_foreground_group(terms->items[i].root, &group);
+        return group != terms->items[i].group;
+    }
+    return true;
+}
+
 bool linked_watch_paths(struct backmux_event_watch *w, const struct backmux_store *store,
-                        const char *home, const char *name, const struct linked_person *person) {
+                        const char *home, const char *name, const struct linked_person *person, struct linked_terminals *terms) {
     char path[BACKMUX_PATH_MAX];
-    bool ok = backmux_event_watch_add_dir_updates(w, store->record_dir);
+    bool ok = backmux_event_watch_add_filtered_dir(w, store->record_dir, record_write, terms);
     if (linked_path(store, name, ".queue", path, sizeof(path)) != 0 || !watch_dir(w, path)) ok = false;
     if (backmux_checked_snprintf(path, sizeof(path), "%s/inbox", store->base) != 0 || !watch_dir(w, path)) ok = false;
     if (backmux_checked_snprintf(path, sizeof(path), "%s/chat", store->base) != 0 || !watch_dir(w, path)) ok = false;

@@ -91,8 +91,14 @@ int linked_serve(const struct backmux_store *store, const char *from);
 #define LINKED_TOKEN_LEN 16 /* a store's ID, and a stream's token: hex digits */
 /* The local reader adds a PID line when keeping the list as a store file. */
 #define LINKED_LIST_MAX (MAX_RECORD_BYTES - 32)
+/* Foreground groups observed while building the last published list.
+ * Uncached terminals fall back to a full check on output. */
+struct linked_terminals {
+    struct { char id[ID_STR_LEN]; pid_t root, group; } items[128];
+    size_t count;
+};
 /* Writes one complete list into LINKED_LIST_MAX bytes. Zero on identity failure. */
-size_t linked_list_build(const struct backmux_store *store, const char *home, char *text);
+size_t linked_list_build(const struct backmux_store *store, const char *home, char *text, struct linked_terminals *terms);
 /* A store keeps its ID in <store>/links/self. Two lists with one ID
  * represent one machine. */
 int linked_self_id(const struct backmux_store *store, char out[LINKED_TOKEN_LEN + 1]);
@@ -152,7 +158,7 @@ struct linked_person {
 };
 /* Arm local watches before reading the list, chat and held messages. */
 bool linked_watch_paths(struct backmux_event_watch *w, const struct backmux_store *store,
-                        const char *home, const char *name, const struct linked_person *person);
+                        const char *home, const char *name, const struct linked_person *person, struct linked_terminals *terms);
 size_t linked_person_collect(const struct backmux_store *store, const char *home, const char *keep_as,
                              struct linked_person *p, char *out, size_t cap);
 bool linked_person_line(const struct backmux_store *store, const char *home, const char *keep_as, bool joins,
