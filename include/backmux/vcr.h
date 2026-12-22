@@ -5,12 +5,13 @@
 
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #define VCR_V0       1.0
 #define VCR_DU       0.35
 #define VCR_LAMBDA   0.45
 #define VCR_VMAX     256.0
-#define VCR_VMIN     (1.0 / 1024.0)
+#define VCR_VMIN     (1.0 / 128.0)
 #define VCR_EXP_STEP 2.0
 #define VCR_PLAY_MAX 1024.0
 
@@ -60,22 +61,29 @@ static inline void vcr_stop(vcr_transport *t) {
     t->v    = 0.0;
 }
 
-/* One cell on each side of the stop selects minimum speed. Equal
- * distances along either half of the scale give equal speed ratios. */
-static inline void vcr_jog(vcr_transport *t, int offset, int radius) {
-    if (!offset || radius < 2) {
-        vcr_stop(t);
-        return;
-    }
-    double distance = fmin(fabs((double)offset), radius);
-    double fraction = (distance - 1) / (radius - 1);
-    *t = (vcr_transport){VCR_PLAYING, offset < 0 ? -1 : 1, VCR_VMIN * pow(VCR_PLAY_MAX / VCR_VMIN, fraction)};
+/* One column per shift. The eighth column either side is real time. */
+enum { VCR_RADIUS = 18, VCR_WIDTH = 2 * VCR_RADIUS + 1 };
+
+static inline void vcr_jog(vcr_transport *t, int offset) {
+    if (!offset) { vcr_stop(t); return; }
+    int x = offset < -VCR_RADIUS ? -VCR_RADIUS : offset > VCR_RADIUS ? VCR_RADIUS : offset;
+    int shift = (x < 0 ? -x : x) - 8;
+    *t = (vcr_transport){VCR_PLAYING, x < 0 ? -1 : 1, ldexp(1.0, shift)};
 }
 
-static inline int vcr_jog_position(const vcr_transport *t, int radius) {
-    if (t->mode != VCR_PLAYING || radius < 2) return 0;
-    double fraction = log(t->v / VCR_VMIN) / log(VCR_PLAY_MAX / VCR_VMIN);
-    return t->dir * (1 + (int)lround(fraction * (radius - 1)));
+static inline int vcr_jog_position(const vcr_transport *t) {
+    return t->mode == VCR_PLAYING ? t->dir * (ilogb(t->v) + 8) : 0;
+}
+
+/* Carry signed fractions in 1/128 ns units across pause and direction
+ * changes. Never round the duration of an individual playback tick. */
+static inline uint64_t vcr_elapsed(const vcr_transport *t, uint64_t ns, int *fraction) {
+    if (t->mode != VCR_PLAYING) return 0;
+    int shift = ilogb(t->v);
+    if (shift >= 0) return ns > (UINT64_MAX >> shift) ? UINT64_MAX : ns << shift;
+    int low = (int)((ns & 127) << (7 + shift)) * t->dir + *fraction;
+    *fraction = low % 128;
+    return ((ns >> 7) << (7 + shift)) + (uint64_t)(low / 128 * t->dir);
 }
 
 static inline void vcr_scale_speed(vcr_transport *t, double factor) {
@@ -94,26 +102,14 @@ static inline void vcr_step_direction(vcr_transport *t, int dir) {
     }
 }
 
-/* Shuttle (, and .): the speeds 1/8 1/4 1/2 1 2 4 ... 512, 1024. From a stop the
- * key plays at 1x its way. While playing, the key of the way it plays takes
- * the next speed up and the other key the next one down; below 1/8 it
- * stops. A speed between two of these, set by the fine keys, goes to the
- * nearest one in the direction of the step. */
+/* Shuttle starts at real time and uses the same steps as the arrows. */
 static inline void vcr_shuttle(vcr_transport *t, int dir) {
-    static const double speeds[] = {0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, VCR_PLAY_MAX};
-    enum { COUNT = sizeof(speeds) / sizeof(speeds[0]) };
     if (t->mode != VCR_PLAYING) {
         *t = (vcr_transport){.mode = VCR_PLAYING, .dir = dir, .v = VCR_V0};
-    } else if (t->dir == dir) {
-        int i = 0;
-        while (i < COUNT - 1 && speeds[i] <= t->v * 1.0001) i++;
-        t->v = speeds[i];
-    } else {
-        int i = COUNT - 1;
-        while (i >= 0 && speeds[i] >= t->v * 0.9999) i--;
-        if (i < 0) vcr_stop(t);
-        else t->v = speeds[i];
-    }
+    } else if (ldexp(1.0, ilogb(t->v)) != t->v) {
+        int shift = ilogb(t->v) + (dir == t->dir);
+        t->v = ldexp(1.0, shift);
+    } else vcr_step_direction(t, dir);
 }
 
 static inline void vcr_on_space(vcr_transport *t) {

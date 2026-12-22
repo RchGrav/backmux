@@ -40,8 +40,8 @@ enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col);
 double play_bar_fraction(const struct play_bar_hit *hit, int col);
 
 struct play_jog {
-    bool open, resizing, sliding;
-    int width, left, right, top, limit, grip;
+    bool open, sliding, visible;
+    int left, right, top;
 };
 
 void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int col, int rows, int cols, const vcr_transport *t);

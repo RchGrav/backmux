@@ -57,8 +57,8 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
     if (!bar->playing) {
         snprintf(speed, sizeof(speed), "PAUSED");
     } else {
-        /* between the slowest speed and .01, a fourth digit tells the steps apart */
-        if (bar->speed > VCR_VMIN && bar->speed < 0.01) snprintf(rate, sizeof(rate), "%.4f", bar->speed);
+        if (bar->speed >= VCR_VMIN && bar->speed < 1 && exp2(ilogb(bar->speed)) == bar->speed)
+            snprintf(rate, sizeof(rate), "1/%d", (int)(1 / bar->speed));
         else backmux_rate_text(bar->speed, rate);
         snprintf(speed, sizeof(speed), "%s %s\xc3\x97", bar->dir > 0 ? "\xe2\x96\xb6" : "\xe2\x97\x80", rate[0] == '0' ? rate + 1 : rate);
     }
@@ -166,74 +166,51 @@ void play_scrollbar(struct compositor *comp, int row, int col, int height, uint6
 
 bool play_jog_key(struct play_jog *j, unsigned char key) {
     if (key != 'j' && !(key == 27 && j->open)) return false;
-    *j = (struct play_jog){.open = !j->open, .width = j->width};
+    *j = (struct play_jog){.open = !j->open};
     return true;
 }
 
-/* An odd number of columns gives the stop a unique position. Keep the
- * right edge fixed while the left handle changes the resolution. */
 void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int col, int rows, int cols, const vcr_transport *t) {
     if (!j->open) return;
-    if (rows < 4 || cols < 23) {
-        j->open = false;
+    j->visible = rows >= 4 && cols >= VCR_WIDTH;
+    if (!j->visible) {
+        j->sliding = false;
+        j->left = col;
+        if (rows >= 2) put(comp, bottom - 1, col, cols, "Jog needs 37 columns", &ST_CODE);
         return;
     }
-    /* Each half has a real-time tick midway between the two limits. */
-    j->limit = (cols - 3) / 4 * 4 + 3;
-    if (!j->width) j->width = 51;
-    int width = j->width < j->limit ? j->width : j->limit;
     j->right = col + cols - 1;
-    j->left = j->right + 1 - width;
+    j->left = j->right + 1 - VCR_WIDTH;
     j->top = bottom - 3;
-    int mid = j->left + width / 2, radius = width / 2;
-    int thumb = vcr_jog_position(t, radius);
-    for (int y = 0; y < 3; y++) comp_fill(comp, j->top + y, j->left, width, &ST_BAR);
-    put(comp, j->top, j->left, 3, " ↔ ", &ST_BUTTON);
-    put(comp, j->top, j->left + 3, width - 6, width >= 47 ? " Jog   Drag ↔ to resize   .001× to 1024×" : " Jog", &ST_CODE);
+    int mid = j->left + VCR_RADIUS;
+    int thumb = vcr_jog_position(t);
+    for (int y = 0; y < 3; y++) comp_fill(comp, j->top + y, j->left, VCR_WIDTH, &ST_BAR);
+    put(comp, j->top, j->left, VCR_WIDTH - 3, " Jog     1/128× to 1024×", &ST_CODE);
     put(comp, j->top, j->right - 2, 3, "[x]", &ST_BUTTON);
     int label = j->top + 2;
     put(comp, label, j->left, 5, "1024×", &ST_REV);
     put(comp, label, j->right - 4, 5, "1024×", &ST_FWD);
     put(comp, label, mid - 2, 5, "Pause", &ST_STOP);
-    if (width >= 39) {
-        put(comp, label, mid - 10, 7, "Reverse", &ST_REV);
-        put(comp, label, mid + 4, 7, "Forward", &ST_FWD);
-    }
-    if (width >= 51) {
-        put(comp, label, mid - (radius + 1) / 2 - 1, 2, "1×", &ST_REV);
-        put(comp, label, mid + (radius + 1) / 2, 2, "1×", &ST_FWD);
-    }
-    for (int x = -radius; x <= radius; x++) {
+    put(comp, label, mid - 9, 2, "1×", &ST_REV);
+    put(comp, label, mid + 8, 2, "1×", &ST_FWD);
+    for (int x = -VCR_RADIUS; x <= VCR_RADIUS; x++) {
         const struct comp_style *st = x < 0 ? &ST_REV : x > 0 ? &ST_FWD : &ST_STOP;
-        bool mark = abs(x) == (radius + 1) / 2;
+        bool mark = abs(x) == 8;
         comp_put(comp, j->top + 1, mid + x, x == thumb ? 0x25c6 : x == 0 ? 0x2502 : mark ? 0x253c : 0x2500, st);
     }
 }
 
 bool play_jog_mouse(struct play_jog *j, vcr_transport *t, int b, int row, int col, bool release) {
-    if (!j->open || !j->limit || (b & 64)) return false;
-    if (!j->resizing && !j->sliding) {
+    if (!j->open || !j->visible || (b & 64)) return false;
+    if (!j->sliding) {
         if (release || (b & 35) || row < j->top || row > j->top + 2 || col < j->left || col > j->right)
             return false;
         if (row == j->top) {
             if (col >= j->right - 2) j->open = false;
-            else if (col < j->left + 3) {
-                j->resizing = true;
-                j->grip = col - j->left;
-            }
             return true;
         }
-        j->sliding = true;
     }
-    if (j->resizing) {
-        int width = (j->right - col + j->grip) / 4 * 4 + 3;
-        j->width = width < 23 ? 23 : width > j->limit ? j->limit : width;
-    } else {
-        int radius = (j->right - j->left) / 2;
-        int offset = col - j->left - radius;
-        if (row == j->top + 2 && abs(offset) <= 2) offset = 0;
-        vcr_jog(t, offset, radius);
-    }
-    if (release) j->sliding = j->resizing = false;
+    vcr_jog(t, col - j->left - VCR_RADIUS);
+    j->sliding = !release;
     return true;
 }

@@ -21,6 +21,7 @@ struct recording_player {
     struct backmux_snapshot frame;
     uint64_t run, run_count, start, end, at;
     vcr_transport transport;
+    int fraction;
     int64_t painted;
     bool remaining;
     struct play_bar_hit hit; /* the bar as last drawn */
@@ -298,9 +299,9 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     if (rows < 2 || cols < 3) return 0;
     if (play_search_update(&p->search)) seek_search_hit(p);
     if (recording_player_moving(p) && now > p->painted) {
-        double step = (double)(now - p->painted) * 1000000 * p->transport.v;
+        uint64_t step = vcr_elapsed(&p->transport, (uint64_t)(now - p->painted) * 1000000, &p->fraction);
         uint64_t left = p->transport.dir > 0 ? high(p) - p->at : p->at - low(p);
-        uint64_t move = step < (double)left ? (uint64_t)step : left;
+        uint64_t move = step < left ? step : left;
         p->at = p->transport.dir > 0 ? p->at + move : p->at - move;
         if (move == left) vcr_stop(&p->transport);
         follow(p);

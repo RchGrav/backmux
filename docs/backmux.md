@@ -205,24 +205,20 @@ pane's recording. Playback opens paused. Press comma again to rewind at
 1×. Space pauses or plays forward at 1×. At the end, Space plays from the
 beginning. Esc returns to the live pane.
 
-`,` plays in reverse and `.` plays forward, in the speeds 1/8×, 1/4×, 1/2×,
-1×, 2×, 4× and so on to 512×, then 1000×. From a pause the key starts at 1× in its
-direction. While playback moves, the key for the current direction takes the
-next speed up and the other key takes the next speed down. A step down from
-1/8× pauses.
+`,` plays in reverse and `.` plays forward. From a pause either key starts
+at 1× in its direction. Left and Right start at 1/128×. Each press in
+the current direction doubles the speed up to 1024×. The opposite key
+halves the speed, then pauses after 1/128×.
 
-Press `?` to rewind at 8×. At the beginning it rewinds from the end.
-Left and Right start at 0.001× in either direction. Each further press
-in the same direction multiplies the speed by 1.5, up to 1000×. The
-opposite key divides by 1.5 down to 0.001×, then pauses. Up pauses one
+Press `?` to rewind at 8×. At the beginning it rewinds from the end. Up pauses one
 progress bar column earlier and Down pauses one column later, as in clip
 selection. Press `h` in pane playback for controls.
 
 Click Jog or press `j` to open the speed control. Drag left of center
 to rewind or right to play forward. The center pauses playback. The first
-position on either side plays at 0.001×. Each half uses a logarithmic scale
-with a tick at 1× and a limit of 1000×. Drag the ↔ handle to the left to
-make room for smaller speed changes. Press Esc to close Jog.
+position on either side plays at 1/128×. Jog uses exactly 37 columns. The
+18 positions on either side double up to 1024×. Each 1× mark sits eight
+columns from the center. Use the keys in narrower panes. Press Esc to close Jog.
 
 The bottom row shows playback controls, the direction and speed or
 `PAUSED`, the timecode, the progress bar, Jog and Search. Record Manager

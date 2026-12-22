@@ -222,7 +222,7 @@ fn fts5_indexes_pinot_v3_spatial_rotate_inline_frames() {
 
     let mut rec = PinotRecorder::new(14, 60, Codec::Zstd);
     let mut vt = PinotVt::new(14, 60);
-    vt.feed(&mut rec, b"\r\x1b[Jalpha-hdr row-00\r\nrow-01 beta-hdr");
+    vt.feed(&mut rec, b"\r\x1b[J\x1b[14;1Hfooter\x1b[Halpha-hdr row-00\r\nrow-01 beta-hdr");
     vt.release_clear_hold(&mut rec);
     rec.commit_beat(0);
     let mut saw_rotate = false;
@@ -239,7 +239,7 @@ fn fts5_indexes_pinot_v3_spatial_rotate_inline_frames() {
     }
     assert!(saw_rotate, "fixture must exercise PINOT002 v3 SpatialRotate (0x15)");
     let bytes = rec.finish().encode().unwrap();
-    assert_eq!(PinotArchive::decode(&bytes).unwrap().version, 3);
+    assert_eq!(PinotArchive::decode(&bytes).unwrap().version, 4);
     fs::write(repo.join(".backmux/recordings/rotated.pinot"), bytes).unwrap();
 
     let project = Project::resolve(&repo).unwrap();

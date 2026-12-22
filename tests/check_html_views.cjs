@@ -97,12 +97,12 @@ async function check() {
         };
         await dragTo(0, 0);
         for (const sign of [1, -1]) {
-            await dragTo(4 * sign, sign * .0001);
+            await dragTo(4 * sign, sign * 0.0078125);
             const start = (await call('getState')).elapsed;
             await page.waitForFunction(([at, dir]) =>
                 (THPlayer.first().getState().elapsed - at) * dir > .000001, [start, sign], { timeout: 3000 });
             assert.match(await page.locator('[data-time]').textContent(), /\.\d{6}$/);
-            assert.equal(await page.locator('[data-jog-speed]').textContent(), (sign > 0 ? '+' : '−') + '0.0001×');
+            assert.equal(await page.locator('[data-jog-speed]').textContent(), (sign > 0 ? '+' : '−') + '1/128×');
             await dragTo(0, 0);
             for (const pos of [.455, .5, .545]) {
                 await dragTo((track.width - 16) / 2 * pos * sign, sign);
@@ -110,8 +110,8 @@ async function check() {
             await dragTo(0, 0);
         }
         await page.mouse.up();
-        await call('setJog', -.0001);
-        assert.equal((await call('getState')).speed, -.0001);
+        await call('setJog', -0.0078125);
+        assert.equal((await call('getState')).speed, -0.0078125);
         await call('setJog', 0);
         assert.equal((await call('getState')).playing, false);
         await page.keyboard.press('Escape');

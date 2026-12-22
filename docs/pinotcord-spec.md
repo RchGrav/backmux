@@ -109,6 +109,7 @@ Verified against live **`agy` (Go `charmbracelet/bubbletea/v2`)** session traces
 3. **Reflow-Safe Cursor Domain:** Each beat cursor record carries a 1-bit domain tag:
    - `0` = Logical tail cursor `(byte_offset: varint, flags: u8)` — reflows automatically with `W_play`.
    - `1` = Spatial cursor `(spatial_row: varint, spatial_col: varint, flags: u8)` inside `R_spatial`.
+   - In PINOT002 v4, non-keyframe beat flag `0x40` adds a varint after the optional mouse mode. XOR the previous and current packed cursors (domain bit 39, flags 32–38, logical offset or `row << 16 | col` below). Omit a zero change. The same operation restores the cursor in reverse.
 4. **Idle & Hosting-Shell Launch Boundary:** Silent beats emit bit `0` in `ActiveBeatBitmap` (`0 B`). `inherited_rows: u16` records pre-existing shell rows on `Ctrl-Space /` launches so scoped history skips them cleanly.
 
 ### 3.5 Fake Clear-Screen Hold, Blank Normalization & Boundary Invariants
@@ -138,7 +139,7 @@ Each active beat `t` carries only active domain mutations:
 | `0x04` | `LOGICAL_TRUNCATE` | `old_count: varint, new_count: varint, undo_off: varint` | Mark `[new_count .. old_count)` `TRUNCATED = 1`; reversible in `O(1)`. |
 | `0x10` | `SPATIAL_RESIZE` | `new_w: u16, new_h_spatial: u16, flags: u8 [alt\|pinned_bottom], prev_spatial_undo_off: varint, kf_planes` | Resize or mode-switch `R_spatial` with `O(1)` backward restore via `UNDO_ARENA`. |
 | `0x11` | `SPATIAL_XOR` | `changed_planes_mask: varint, zero_rle_planes` | Planar XOR strictly over `(W_rec, H_spatial)`. Promotes to Full Spatial Keyframe when `sizeof(diff_ka) >= 0.90 * sizeof(full_a)`. |
-| `0x12` | `CURSOR` | `domain_and_flags: u8, ...` | Logical `(byte_offset)` or spatial `(row, col)` update (omitted if unmoved / blink-only). |
+| `0x12` | `CURSOR` | `domain_and_flags: u8, ...` | Absolute cursor at a keyframe or in a legacy v2/v3 beat. |
 | `0x13` | `SUBBEAT` | `count: varint, [(subtick: u8 0..=63, delta)]` | Optional `2^-10 s` intra-beat deltas (skipped at `>= 8×` and seeks). |
 | `0x14` | `MOUSE` | `count: varint, [MouseEvent; 8 B]` | End-of-beat coalesced pointer overlay events. |
 | `0x15` | `SPATIAL_ROTATE` | `top: varint, bot: varint, k_zz: varint, payload_len: varint, xor_payload` | Exact reversible in-place row rotation (`DECSTBM`/scroll) plus residual planar XOR diff (v3 archives). |
@@ -146,7 +147,7 @@ Each active beat `t` carries only active domain mutations:
 ### 2-Tier Radix-16 Seek Index & `PNK2` Container
 
 - **Keyframe Checkpoint:** `beat_index: u32`, `logical_line_head: u64`, `logical_tail_bytes: u32`, `undo_arena_offset: u64`, `spatial_w: u16`, `spatial_h: u16`, `spatial_flags: u8`, `spatial_snapshot` (Zstd-optional in sealed archives), plus epoch-scoped glyph snapshot `[96 .. 96 + count)`.
-- **Tier-1 Direct Diff Anchors (every 16 beats / 1 s):** `SPATIAL_XOR(B_K ^ B_A)` directly against active Tier-0 `B_K` (never chained), promoting to Full Keyframe `K'` when `>= 90%` of full encoded size. Worst-case seek anywhere in an infinite recording: `1 K + 1 A + <= 8 beat ops`.
+- **Tier-1 Direct Diff Anchors (every 16 beats / 1 s):** `SPATIAL_XOR(B_K ^ B_A)` directly against active Tier-0 `B_K` (never chained), promoting to Full Keyframe `K'` when `>= 90%` of full encoded size. The picture replay budget is `1 K + 1 A + <= 8 beat ops`. Version 4 can seal a fallback anchor on the ninth change when the next checkpoint cannot be used in reverse. The budget excludes restoring metadata and undo entries.
 - **15-Second (`240`-Beat) Block (`PNK2`):** `16 B` header (`block_index`, `logical_head`, `initial_w`, `initial_h_spatial`) + `M` active beat records + sparse `u16`/`u32` offset directory + fixed `60 B` (`ActiveBeatBitmap` + `KeyframeBitmap`) footer. `PNIX` archive trailer maps `block_index -> (file_offset, active_kf_offset)` alongside `LOGICAL_ARENA`, `UNDO_ARENA`, and `OSC8_TABLE` offsets.
 - **Codec:** `0` = Stored (live wire default), `1` = Zstd, `2` = seeded Zstd dictionary (sealed archives).
 

@@ -21,6 +21,7 @@ struct mux_play {
      * bar jumped back at each refresh. */
     uint64_t bar_end_ns;
     vcr_transport vcr;
+    int fraction; /* signed 1/128 ns carried between wall-clock intervals */
     int64_t wall_ms;      /* when the playhead last moved */
     bool big_clock, remaining;
     bool have_frame, dragging;
@@ -481,15 +482,15 @@ void mux_play_tick(struct mux *m) {
     }
     uint64_t elapsed = m->now > pl->wall_ms ? (uint64_t)(m->now - pl->wall_ms) * 1000000 : 0;
     pl->wall_ms = m->now;
-    double delta = (double)elapsed * vcr_signed_rate(&pl->vcr);
+    uint64_t delta = vcr_elapsed(&pl->vcr, elapsed, &pl->fraction);
     uint64_t target = pl->at_ns;
-    if (delta < 0) {
-        target -= -delta >= (double)(target - pl->first_ns) ? target - pl->first_ns : (uint64_t)-delta;
+    if (pl->vcr.dir < 0) {
+        target -= delta >= target - pl->first_ns ? target - pl->first_ns : delta;
     } else {
         /* Refresh before clamping so a growing tail cannot stay one
          * frame ahead of the playhead indefinitely at fast speeds. */
-        if (delta >= (double)(pl->through_ns - target)) (void)refresh_range(pl);
-        target += delta >= (double)(pl->through_ns - target) ? pl->through_ns - target : (uint64_t)delta;
+        if (delta >= (pl->through_ns - target)) (void)refresh_range(pl);
+        target += delta >= (pl->through_ns - target) ? pl->through_ns - target : delta;
     }
     bool moved = pl->at_ns != target;
     set_playhead(pl, target);

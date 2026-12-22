@@ -1,14 +1,14 @@
 Playback
   Space       Pause, or play at 1x
-  , .         Rewind / forward: 1/8x to 1024x
-  Left Right  Double or halve speed between 1/1024x and 1024x
+  , .         Rewind / forward: 1/128x to 1024x
+  Left Right  Double or halve speed between 1/128x and 1024x
   Up Down     Pause one bar column earlier or later
   ?           Rewind at 8x
   Home        Pause at the start of the recording
   End         Pause at the end of the recording
   t           Toggle elapsed / remaining time
   /           Toggle large timecode
-  j or Jog    Drag for speed, center to pause, ↔ to resize, Esc to close
+  j or Jog    37 columns. Drag for speed, center to pause, Esc to close
   f or Search  Search the recording or return to results
   Right-click  Filter history in the selected region
   Search      Type a phrase. Insert or click hides similar rows.
