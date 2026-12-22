@@ -103,6 +103,18 @@ test_recording_resize_and_full_screen() {
     return 1
   fi
 
+  "$BACKMUX_TEST_BIN" detach --size 60 10 --name syncgrid -- /bin/sh -c '
+    printf "\033[Hkeep\033[3;1Hleft-OLD-right"
+    printf "\033[?2026h\033[3;6HNEW\033[9;1Hbottom\033[?2026l"
+    printf "\033[?2026h\033[3;6HNEW\033[?2026l\033[?2026h\033[5;5H\033[?2026l"
+  ' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait syncgrid --timeout 5000 >/dev/null || return 1
+  f=$(recording_of syncgrid)
+  "$TH6_TEXT" "$f" >"$TEST_ROOT/syncgrid.frame" || return 1
+  [[ $(sed -n '2p' "$TEST_ROOT/syncgrid.frame") == keep ]] || return 1
+  [[ $(sed -n '4p' "$TEST_ROOT/syncgrid.frame") == left-NEW-right ]] || return 1
+  [[ $(sed -n '10p' "$TEST_ROOT/syncgrid.frame") == bottom ]] || return 1
+
   "$BACKMUX_TEST_BIN" detach --size 60 10 --name primary -- /bin/sh -c '
     echo earlier-line; sleep 0.2
     printf "\033[H\033[2JPRIMARY-FRAME"; sleep 0.2

@@ -122,7 +122,10 @@ void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen
                         unsigned v = 0;
                         for (unsigned j = 1; j <= r->wire.len; j++) {
                             if (j == r->wire.len || r->wire.args[j] == ';') {
-                                if (v == 2026) record_moves_hold(r, record_now(r), c == 'h');
+                                if (v == 2026) {
+                                    if (c == 'h' && !r->moves_held_until_ns) r->sync_deltas = true;
+                                    record_moves_hold(r, record_now(r), c == 'h');
+                                }
                                 v = 0;
                             } else if (isdigit((unsigned char)r->wire.args[j]) && v <= 2026) {
                                 v = v * 10 + (unsigned)(r->wire.args[j] - '0');

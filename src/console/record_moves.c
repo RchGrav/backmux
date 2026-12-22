@@ -80,11 +80,13 @@ void record_moves_open(struct backmux_recorder *r, const char *th6, uint64_t now
  * that a change belongs to. */
 static bool moves_place(struct backmux_recorder *r, uint64_t now, int rows, int cols, bool alternate) {
     if (rows != r->moves_rows || cols != r->moves_cols) {
+        r->sync_deltas = false;
         if (th_rec_resize(r->moves, now, (uint16_t)rows, (uint16_t)cols) != TH_OK) return false;
         r->moves_rows = rows;
         r->moves_cols = cols;
     }
     if (alternate != r->moves_alternate) {
+        r->sync_deltas = false;
         if (th_rec_screen(r->moves, now, alternate) != TH_OK) return false;
         r->moves_alternate = alternate;
     }
@@ -323,8 +325,29 @@ static void moves_release(struct backmux_recorder *r, uint64_t at) {
     r->moves_held_until_ns = 0;
     r->moves_update_held = false;
     r->moves_held_drawn = false;
-    record_moves_sync(r, r->screen, r->held_start_ns ? r->held_start_ns : at);
+    uint64_t now = r->held_start_ns ? r->held_start_ns : at;
     r->held_start_ns = 0;
+    bool tracked = r->sync_deltas;
+    r->sync_deltas = false;
+    if (tracked) {
+        /* Cell damage and row moves were staged in order. Commit that
+         * group once, including mode changes, without rereading every cell. */
+        struct backmux_screen_modes modes;
+        int rows, cols;
+        backmux_screen_modes(r->screen, &modes);
+        backmux_screen_size(r->screen, &rows, &cols);
+        if (rows == r->moves_rows && cols == r->moves_cols && modes.alt_screen == r->moves_alternate) {
+            if (th_rec_change_begin(r->moves) != TH_OK ||
+                !moves_metadata(r, r->screen, now, modes.mouse) ||
+                th_rec_change_end(r->moves) != TH_OK) {
+                moves_fail(r);
+                return;
+            }
+            record_moves_settle(r, r->screen, now);
+            return;
+        }
+    }
+    record_moves_sync(r, r->screen, now);
 }
 
 void record_moves_end_read(struct backmux_recorder *r) {

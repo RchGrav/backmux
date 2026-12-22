@@ -26,6 +26,7 @@ struct backmux_recorder {
     pid_t foreground;
     int inherited_rows;
     uint64_t moves_held_until_ns, held_start_ns;
+    bool sync_deltas; /* DEC 2026 update with continuous cell tracking on the same grid */
     bool moves_update_held;       /* the hold is a synchronized update: it ends when the program ends the update */
     uint64_t moves_output_ns;     /* when the program last wrote: a hold for a clear ends when it pauses */
     bool moves_held_drawn;        /* a hold for a clear: the program has drawn since the clear */
