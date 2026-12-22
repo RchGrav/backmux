@@ -8,6 +8,15 @@ Serves the full-screen two-way browser terminal at / (with live rewind,
 search, and export) and, when built with FEAT_AI=1, the Todo board at /board.
 Sessions persist across restarts for 30 days (sliding on use).
 
+TODO AND CHAT
+  Todo issues lists work for this project. Choose all to see closed items.
+  Chat & Agents lists running agents. Chat history spans projects and may
+  include local copies of messages from linked machines.
+  Hide earlier messages changes this browser only. Operators can use Delete
+  message or Delete history to remove messages from this server's Chat logs.
+  This leaves other machines, delivery inboxes, recordings and agent context
+  unchanged. Deletion cannot be undone.
+
 SUBCOMMANDS
   open [--board|--terminal] [--no-start]
                               Open browser via one-time link (or print OSC 52)
