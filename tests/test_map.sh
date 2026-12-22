@@ -124,7 +124,7 @@ test_zone_panel_and_an_empty_zone() {
 }
 
 test_windows_panel_drags_a_pane() {
-  local i c r x y info w1c w1r zc zr
+  local i c r x y map w1c w1r zc zr
   "$BACKMUX_TEST_BIN" detach --name wpone -- sh -c 'echo WPONE-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name wptwo -- sh -c 'echo WPTWO-UP; exec cat' mark-wptwo >/dev/null || return 1
   start_term term wpone 120 30 || return 1
@@ -133,8 +133,8 @@ test_windows_panel_drags_a_pane() {
   # The Window Panel goes to a window: the bar has no button for each one.
   if "$BACKMUX_TEST_BIN" screenshot term | tail -1 | grep -q ' w[0-9] '; then echo "the bar has window buttons" >&2; "$BACKMUX_TEST_BIN" screenshot term | tail -1 >&2; return 1; fi
   wait_mouse term || return 1
-  info=$("$BACKMUX_TEST_BIN" screenshot term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 1)') || return 1
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$((info + 6)),29" || return 1
+  map=$(bar_map_column term) || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$map,29" || return 1
   # wptwo is not on screen (window 2): its name shows only in the panel
   for i in $(seq 1 30); do screen_pos_last term wptwo >/dev/null && break; sleep 0.1; done
   read -r c r < <(screen_pos_last term wptwo) || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
@@ -147,7 +147,7 @@ test_windows_panel_drags_a_pane() {
   wait_slots "11A:wpone 11B:wptwo " || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # onto the zone map, then zone 5's window 1
   read -r c r < <(screen_pos_last term wptwo) || { echo "the panel closed after a drag" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term --mouse "press,$c,$r" --mouse "drag,$((info + 9)),29" || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "press,$c,$r" --mouse "drag,$((map + 3)),29" || return 1
   read -r zc zr < <(wait_zone_panel term) || { echo "dragging onto the zone map did not show the zones" >&2; return 1; }
   read -r x y < <(zone_cell 5 1 "$zc" "$zr")
   "$BACKMUX_TEST_BIN" send term --mouse "drag,$x,$y" --mouse "release,$x,$y" || return 1
@@ -278,6 +278,8 @@ test_map_zone_fills_before_the_next() {
 # screen; a click there changes it. Panes at A and D of a V window stand
 # side by side; with H one is above the other. The bar has no H/V button.
 test_bar_direction_button() {
+  # The recording size is visible only when the Records button is enabled.
+  "$BACKMUX_TEST_BIN" config set bar-layout "L:counters,chat,info,windows,zones;R:records,move,lock,slide,equal,help,stats,clock" >/dev/null || return 1
   local c r
   "$BACKMUX_TEST_BIN" detach --name v1 -- sh -c 'echo V1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name v2 -- sh -c 'echo V2-UP; exec cat' mark-v2 >/dev/null || return 1
@@ -311,11 +313,21 @@ for end in range(len(lines) - 1, 17, -1):
 sys.exit(1)'
 }
 
+# Locate the pair itself, independent of optional bar buttons.
+bar_map_column() {
+  "$BACKMUX_TEST_BIN" screenshot "$1" | tail -1 | python3 -c '
+import re, sys
+maps = re.search("[⠀-⣿]{2} [⠀-⣿]{2}", sys.stdin.read())
+if not maps:
+    sys.exit("Window and zone maps are missing from the bar")
+print(maps.start())'
+}
+
 # A click on the left braille map on the bar (the bar is the last ROWS row).
 open_windows_panel() {
-  local info
-  info=$("$BACKMUX_TEST_BIN" screenshot "$1" | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 1)') || return 1
-  "$BACKMUX_TEST_BIN" send "$1" --mouse "click,$((info + 6)),$(($2 - 1))"
+  local map
+  map=$(bar_map_column "$1") || return 1
+  "$BACKMUX_TEST_BIN" send "$1" --mouse "click,$map,$(($2 - 1))"
 }
 
 # Opening the Record Manager closes the map panels, and opening a map
@@ -325,7 +337,7 @@ test_panels_close_record_manager() {
   "$BACKMUX_TEST_BIN" detach --name pr -- sh -c 'exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name pr2 -- sh -c 'exec cat' mark-pr2 >/dev/null || return 1
   start_term term pr 120 30 && add_pane term mark-pr2 w1B && wait_mouse term || return 1
-  map=$("$BACKMUX_TEST_BIN" screenshot term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 7)') || return 1
+  map=$(bar_map_column term) || return 1
   for target in windows zones chat; do
     "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
     wait_screen term 'Record Manager' || return 1
