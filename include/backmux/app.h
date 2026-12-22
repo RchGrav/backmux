@@ -19,9 +19,7 @@ struct backmux_store;
 struct backmux_help_view;
 struct backmux_help_page;
 
-/* Borrow the optional home, configured names and argv for this call. The caller
- * owns out (n bytes), which may be NULL for a predicate. Only built-in and
- * explicitly configured programs qualify for automatic message input. */
+/* Borrow the optional home, configured names and argv for this call. */
 enum bm_agent_mode { BM_AGENT_LABEL, BM_AGENT_INPUT, BM_AGENT_PROGRAM };
 bool bm_agent_match(const char *home, const char *extra, const char *const *argv, int argc,
                     int mode, char *out, size_t n);
@@ -240,9 +238,7 @@ struct bm_process_stats {
     size_t pids;
     char cpu[32], memory[32];
 };
-/* Borrow the snapshot and context for the call. The application filters
- * the visible table to the returned group and descendants before exposure.
- * Copy each name before returning. The CLI lends its options until return. */
+/* Borrow the snapshot and context for the call. Copy each name before returning. */
 typedef void (*bm_tree_emit)(void *, int pid, int parent, int group, int session, const char *name);
 int bm_tree_walk(const struct bm_process_snapshot *snapshot, bm_tree_emit emit, void *context,
                  int *group, int *session, bool *partial);
@@ -597,3 +593,4 @@ int bm_cli_operation(const char *verb, int argc, char *const *argv);
 #include "backmux/app_zoom.h"
 #include "backmux/app_float.h"
 #include "backmux/app_bar.h"
+#include "backmux/app_broker_tap.h"

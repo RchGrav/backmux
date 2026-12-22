@@ -1,7 +1,7 @@
 //! `console.search` API action backed by `.backmux/console_search.sqlite` FTS5 (`BM-31`).
 
 use super::{native::Runner, reply::Reply};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 impl Runner<'_> {
     pub(super) fn console_search(&self, x: &Value) -> Result<Reply, Reply> {
@@ -13,6 +13,7 @@ impl Runner<'_> {
             };
             use crate::project::Project;
             use crate::vault::{mask::mask_json_value, mask::SecretMasker, Vault};
+            use serde_json::json;
 
             let err = |s: &str| Reply::fail("console_search", s, "console.search");
             let query = x["query"]

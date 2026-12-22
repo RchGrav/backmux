@@ -15,7 +15,7 @@
 | 1 | **Logical Output Stream** (`R_logical`) | `LOGICAL_ARENA` + `UNDO_ARENA` | Non-XOR unwrapped UTF-8 + compact inline style spans for native top-down console output & scrollback. **Zero** 2D cell grids, **zero** trailing blank columns, **zero** soft-wrap bitmasks. Soft-wrapped dynamically at playback to `W_play`. |
 | 2 | **Spatial Grid Stream** (`R_spatial`) | `SPATIAL_ARENA` | 6-layer lazy bit-sliced planar-XOR 2D grid of recorded dimensions `(W_rec, H_spatial)` (`0 <= H_spatial <= H_rec`) tracking terminal size `(W_rec, H_rec)` and attachment row `Y_spatial`. Emits **0 bytes** on pure console beats (`H_spatial == 0`). |
 | 3 | **Keyboard Return Stream** | `UP_TEXT` `0x20`, `UP_KEY` `0x21`, `UP_PASTE` `0x22` | Client/browser `<textarea>` IME text, logical keys, and bracketed paste encoded against the child PTY's **live** modes into a bounded `64 KiB` non-blocking `POLLOUT` ring. |
-| 4 | **Mouse Return & Corridor-Bézier Stream** | `UP_MOUSE` `0x30` + Beat Pointer Overlay | Fixed 8-byte packets with raycasted `(col, row, subcell_q4)` coordinates, axis-inversion Corridor Cubic Bézier recording, split-plane wheel gating, and live SGR `?1006h` forwarding when requested by the app. |
+| 4 | **Mouse Return & Corridor-Bézier Stream** | `UP_MOUSE` `0x30` | Fixed **8-byte payload** (**10-byte wire packet** with `tag` + `len` envelope) carrying raycasted `(col, row, subcell_q4)` coordinates, axis-inversion Corridor Cubic Bézier recording, split-plane wheel gating, and live SGR `?1006h` forwarding when requested by the app. |
 
 ### Viewport Partition & Top-Down Attachment Modes
 
@@ -141,6 +141,7 @@ Each active beat `t` carries only active domain mutations:
 | `0x12` | `CURSOR` | `domain_and_flags: u8, ...` | Logical `(byte_offset)` or spatial `(row, col)` update (omitted if unmoved / blink-only). |
 | `0x13` | `SUBBEAT` | `count: varint, [(subtick: u8 0..=63, delta)]` | Optional `2^-10 s` intra-beat deltas (skipped at `>= 8×` and seeks). |
 | `0x14` | `MOUSE` | `count: varint, [MouseEvent; 8 B]` | End-of-beat coalesced pointer overlay events. |
+| `0x15` | `SPATIAL_ROTATE` | `top: varint, bot: varint, k_zz: varint, payload_len: varint, xor_payload` | Exact reversible in-place row rotation (`DECSTBM`/scroll) plus residual planar XOR diff (v3 archives). |
 
 ### 2-Tier Radix-16 Seek Index & `PNK2` Container
 
@@ -174,7 +175,7 @@ Each active beat `t` carries only active domain mutations:
 
 ### 5.3 Live WebGL/SVG Player Raycasting (`< xterm.js`) & Corridor-Bézier Pointer
 
-- **3D Monitor / Lens / CRT Raycasting:** Pointer events `(clientX, clientY)` inverse-project through the active 3D monitor bezel, pan/zoom lens (`root._thCellAt`), and CRT barrel-distortion shader (`crt.screenUv`) into exact `(col, row)` **plus 4-bit sub-cell coordinates `subcell_q4`** (`(fx << 4) | fy`), packed into the 8-byte `UP_MOUSE` (`0x30`) frame at zero extra wire cost.
+- **3D Monitor / Lens / CRT Raycasting:** Pointer events `(clientX, clientY)` inverse-project through the active 3D monitor bezel, pan/zoom lens (`root._thCellAt`), and CRT barrel-distortion shader (`crt.screenUv`) into exact `(col, row)` **plus 4-bit sub-cell coordinates `subcell_q4`** (`(fx << 4) | fy`), packed into the 8-byte `UP_MOUSE` (`0x30`) payload (10 bytes on the wire including `[0x30, 0x08]`) at zero extra wire cost.
 - **Corridor-Bézier Recording:** Each visited cell `(col, row)` is a `1 × 1` unit corridor box; cubic Bézier knots drop **only** on discrete click/release/wheel (crisp `V` corners), idle pauses, or strict axis sign inversions (`+ <-> -`; `dx == 0` or `dy == 0` never drops a knot, preventing stepped mini S-curves on shallow diagonals).
 
 ---
@@ -182,23 +183,26 @@ Each active beat `t` carries only active domain mutations:
 ## 6. `PNSTRM01` Bidirectional Wire Protocol & Durable Spool
 
 Full-duplex framing across Unix sockets (`0600`), raw SSH `--stdio`, and RFC 6455 WebSockets (`ws://`/`wss://`):
-- **Handshake (9 B):** `"PNSTRM01"` + `caps: u8` (`ROLE_CONTROL=1`, `WANT_MOUSE_OVERLAY=2`, `WANT_SUBBEAT=4`).
-- **Envelope:** `tag: u8 | len: varint | payload[len]` (`1 MiB` bound).
+- **Unix / `--stdio` Handshake (9 B):** `"PNSTRM01"` + `caps: u8` (`ROLE_CONTROL=1`, `WANT_MOUSE_OVERLAY=2`, `WANT_SUBBEAT=4`, `WANT_TIMED_FRAMES=8`).
+- **Browser WebSocket Role Negotiation:** Authenticated during the HTTP upgrade (`?key=<control_key|watch_key>` on `pinotcord --web`, or `HttpOnly` session cookie + `Origin` check on `backmux web`); the server assigns `ROLE_CONTROL` + `WANT_TIMED_FRAMES` authoritatively and rejects spool tags (`0x06`, `0x47`, `0x48`) on browser sockets.
+- **Envelope:** `tag: u8 | len: varint | payload[len]` (`1 MiB` single-frame limit; payloads `> 1 MiB` fragment via `DN_FRAG` `0x07`, up to `32 MiB` reassembly).
 
 | Direction | Tag | Name | Summary |
 | --- | --- | --- | --- |
-| Down | `0x01` | `DN_WELCOME` | `rows, cols, term_modes: u16, h_spatial: u16, logical_lines: u64, epoch: u32` |
-| Down | `0x02` | `DN_FRAME` | Live Beat / Sub-Beat Split-Plane delta packet (`0x01..0x14`) |
+| Down | `0x01` | `DN_WELCOME` | `rows, cols, term_modes: u16, h_spatial: u16, logical_lines: u64, epoch: u32` (20 B) |
+| Down | `0x02` | `DN_FRAME` | Legacy live Beat / Sub-Beat Split-Plane delta packet (`0x01..0x15`) |
 | Down | `0x03` | `DN_DICT` | Epoch glyph dictionary snapshot or intra-epoch additions |
 | Down | `0x04` | `DN_HISTORY` | `LOGICAL_ARENA` unwrapped line slice response |
-| Down | `0x05` | `DN_EVENT` | `bell`, `title`, `osc52`, `child_exit(code)`, `input_backpressure(queued)` |
-| Down | `0x06` | `DN_SPOOL_CHUNK` | `(offset: u64, kind: u8, data)` durable block/arena chunk from `SpoolDir` |
+| Down | `0x05` | `DN_EVENT` | `bell`, `title`, `osc52`, `child_exit(code)`, `input_backpressure(queued)`, `export_ready` |
+| Down | `0x06` | `DN_SPOOL_CHUNK` | `(offset: u64, kind: u8, data)` durable block/arena chunk (holder/hub only, never browser WS) |
+| Down | `0x07` | `DN_FRAG` | `(orig_tag: u8, transfer_id: u32, total_len: u32, offset: u32, data)` fragment for `> 1 MiB` payloads (`32 MiB` reassembly bound) |
+| Down | `0x08` | `DN_TIMED_FRAME` | Negotiated (`WANT_TIMED_FRAMES`): `(kind: u8 [Live=0, SeekPreview=1, LiveResync=2], abs_tick: u64, snapshot_gen: u64, dict_len: varint, dict_bytes, frame_bytes)` preserving exact silent-gap timing and isolating per-viewer seek previews |
 | Up (`CONTROL`) | `0x20` | `UP_TEXT` | Raw UTF-8 / hidden `<textarea>` IME text (**3 B** for 1 ASCII char) |
 | Up (`CONTROL`) | `0x21` | `UP_KEY` | `(key_code: u16, mods: u8, kind: u8)` live `DECCKM`/`DECKPAM`/`modifyOtherKeys`/Kitty encode |
 | Up (`CONTROL`) | `0x22` | `UP_PASTE` | Bracketed `?2004h` wrap + `\x1b[201~` sanitization |
-| Up (`CONTROL`) | `0x30` | `UP_MOUSE` | Fixed 8 B raycasted `(kind, button, mods, subcell_q4, col:u16, row:u16)`. **Terminal-owned default:** when child has no `?1000h..1006h` (`gemini`, `agy`), mouse never leaks to `stdin` (selection, OSC 8 links, scrollback stay local); wheel above `Y_spatial` scrolls `LOGICAL_ARENA` unless `BypassLocalScroll` is set |
-| Ctrl | `0x40..0x46` | `RESIZE/FOCUS/SIGNAL/SEEK/HISTORY/LIVE/EXPORT` | Out-of-band `TIOCSWINSZ`, `?1004h`, `killpg`, TiVo seek, history, live snap, `.html`/`.mp4`/`PINBIN01` export |
-| Ctrl | `0x47..0x48` | `CTRL_SPOOL_ACK` / `CTRL_TOMBSTONE_REAP` | Monotonic `confirmed_offset` pruning (`<= confirmed_offset` only) and anti-orphan reap |
+| Up (`CONTROL`) | `0x30` | `UP_MOUSE` | Fixed **8 B payload** (**10 B** packet: `[0x30, 0x08, ...]`) raycasted `(kind, button, mods, subcell_q4, col:u16, row:u16)`. **Terminal-owned default:** when child has no `?1000h..1006h` (`gemini`, `agy`), mouse never leaks to `stdin` (selection, OSC 8 links, scrollback stay local); wheel above `Y_spatial` scrolls `LOGICAL_ARENA` unless `BypassLocalScroll` is set |
+| Ctrl | `0x40..0x46` | `RESIZE/FOCUS/SIGNAL/SEEK/HISTORY/LIVE/EXPORT` | Out-of-band `TIOCSWINSZ`, `?1004h`, `killpg`, TiVo seek, history, live snap, `.html`/`.mp4`/`PINBIN01` export (`RESIZE`/`FOCUS`/`SIGNAL` require `ROLE_CONTROL`) |
+| Ctrl | `0x47..0x48` | `CTRL_SPOOL_ACK` / `CTRL_TOMBSTONE_REAP` | Monotonic `confirmed_offset` pruning (`<= confirmed_offset` only) and anti-orphan reap (holder/hub only, never browser WS) |
 
 - **Non-Blocking `64 KiB` PTY `POLLOUT` Ring:** Input writes never block the event loop; `CTRL_SIGNAL`, recording, and seeking stay live even if child `stdin` wedges.
 - **Zero-RTT Local VT Responder:** Answers `DSR`/`CPR`/`DA1`/`DA2`/`DECRQM`/`OSC 10/11` directly from the holder (zero duplicate `CPR`s across `N` attached viewers).

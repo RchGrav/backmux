@@ -27,6 +27,7 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
   <header class="topbar" role="banner">
     <div class="topbar-left">
       <span class="brand">Backmux</span>
+      <a href="/" class="btn btn-ghost btn-sm" style="text-decoration:none">Terminal</a>
       <span id="project-badge" class="mono project-badge">loading…</span>
       <span id="supervisor-badge" class="status-pill muted">Checking…</span>
       <button id="proposal-badge" type="button" class="status-pill pill-warn hidden" title="Review proposals awaiting approval"></button>
@@ -106,6 +107,7 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
   <header class="topbar" role="banner">
     <div class="topbar-left">
       <span class="brand">Backmux</span>
+      <a href="/" class="btn btn-ghost btn-sm" style="text-decoration:none">Terminal</a>
       <span id="project-badge" class="mono project-badge">loading…</span>
     </div>
     <div class="topbar-right">

@@ -82,6 +82,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"issue", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux issue [<action> [<args>...]]"},
     {"web", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux web [options]"},
     {"holder", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux holder <run|attach|inspect> [options]"},
+    {"export", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux export [<target>] [<format>] <output> [--format FMT] [--stdout] [--overwrite]"},
     {"models", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux models [--provider <id>] [options]"},
     {"api", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux api [<operation> [<json>]]"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,

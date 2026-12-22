@@ -4,13 +4,15 @@
  * mux_manager_form.c, and the keys of every text field in mux_field.c. */
 #include "mux_manager.h"
 #include "backmux/store.h"
+#include "backmux/app_features.h"
 
 /* A recording's export begins on the player, choosing the part of the run;
  * a row with no recording, or one that cannot be played, at the file type. */
 static void open_export(struct mux *m, const struct backmux_session_item *item) {
     struct mux_manager *manager = m->manager;
     const char *home = backmux_console_home();
-    manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
+    bool has_player = bm_has_feature(BM_FEAT_PLAYER);
+    manager->export_kind = !item->recording ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
     manager->use_chapters = false;
     manager->export_part = false;
     mux_export_dialog_init(&manager->export_dlg, home);
@@ -18,7 +20,7 @@ static void open_export(struct mux *m, const struct backmux_session_item *item) 
     manager->status[0] = '\0';
     manager->dragging = false;
     manager->export_step = EXPORT_FORMAT;
-    if (!item->recording) return;
+    if (!item->recording || !has_player) return;
     if (!manager->player) {
         mux_manager_play(m);
         manager->export_player = manager->player != NULL;
@@ -54,6 +56,10 @@ static void range_key(struct mux *m, const unsigned char *key, size_t len) {
     if (len == 1 && key[0] == 27) {
         close_export(manager);
     } else if (len == 1 && (key[0] == 'a' || key[0] == 'c' || key[0] == 'l')) {
+        if (!bm_has_feature(BM_FEAT_PLAYER)) {
+            snprintf(manager->status, sizeof(manager->status), "Playback is not enabled in this build.");
+            return;
+        }
         mux_chapters_open(m, key[0]);
     } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
         manager->export_run = recording_player_run(manager->player);
@@ -96,7 +102,8 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
     } else if (manager->export_step == EXPORT_FORMAT) {
         int modifier;
         char arrow = mux_arrow_of(key, len, &modifier, false);
-        enum export_kind first = item->recording ? EXPORT_HTML : EXPORT_LOG;
+        bool has_player = bm_has_feature(BM_FEAT_PLAYER);
+        enum export_kind first = !item->recording ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
         enum export_kind last = item->log ? EXPORT_LOG : EXPORT_ARCHIVE;
         if (arrow == 'A' && manager->export_kind > first) manager->export_kind--;
         if (arrow == 'B' && manager->export_kind < last) manager->export_kind++;
@@ -205,6 +212,10 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     }
     if (len == 1 && (key[0] == 'q' || key[0] == 3)) { m->fl = FL_NONE; return; }
     if (len == 1 && key[0] == 'R' && m->comp_cap) {
+        if (!bm_has_feature(BM_FEAT_PLAYER)) {
+            snprintf(manager->status, sizeof(manager->status), "Playback is not enabled in this build.");
+            return;
+        }
         char msg[sizeof(manager->status)] = "";
         int before = bm_comp_capture_mode(m->comp_cap);
         int mode = bm_comp_capture_cycle(m->comp_cap, m->trows, m->tcols, msg, sizeof(msg));
@@ -236,6 +247,10 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     if (key[0] == '\r' || key[0] == '\n') {
         mux_manager_enter(m);
     } else if (key[0] == 'p' || key[0] == ',') {
+        if (!bm_has_feature(BM_FEAT_PLAYER)) {
+            snprintf(manager->status, sizeof(manager->status), "Playback is not enabled in this build.");
+            return;
+        }
         mux_manager_play(m);
     } else if (key[0] == 'x' && (item->recording || item->log)) {
         open_export(m, item);
@@ -347,4 +362,40 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     if (manager->dragging) recording_player_seek(manager->player, col);
     else if (!release && (b & 35) == 0) manager->dragging = recording_player_press(manager->player, row, col, m->now);
     if (release) manager->dragging = false;
+}
+
+void mux_manager_export_active(struct mux *m) {
+    if (!m->active || !m->active->id[0]) {
+        mux_notice(m, "Focus a pane with a record before exporting.");
+        return;
+    }
+    if (m->active->machine[0]) {
+        mux_notice(m, "Export linked-machine pane '%s' on %s.",
+                   m->active->name[0] ? m->active->name : m->active->id, m->active->machine);
+        return;
+    }
+    char target_id[ID_STR_LEN], target_machine[ALIAS_MAX_LEN + 1];
+    snprintf(target_id, sizeof(target_id), "%s", m->active->id);
+    snprintf(target_machine, sizeof(target_machine), "%s", m->active->machine);
+    mux_open_floater(m, FL_MANAGER);
+    struct mux_manager *manager = m->manager;
+    if (!manager) return;
+    size_t found = manager->count;
+    for (size_t i = 0; i < manager->count; i++) {
+        if (!strcmp(manager->items[i].id, target_id) &&
+            !strcmp(manager->items[i].machine, target_machine)) {
+            found = i;
+            break;
+        }
+    }
+    if (found == manager->count) {
+        m->fl = FL_NONE;
+        mux_notice(m, "Focused pane record is not available for export.");
+        return;
+    }
+    manager->selected = found;
+    mux_manager_selected(m);
+    const struct backmux_session_item *item = &manager->items[found];
+    if (item->recording || item->log) open_export(m, item);
+    else snprintf(manager->status, sizeof(manager->status), "Nothing to export for this pane.");
 }

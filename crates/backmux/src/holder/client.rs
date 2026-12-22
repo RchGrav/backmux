@@ -184,9 +184,32 @@ impl CordClient {
                 self.player =
                     PinotPlayer::from_archive(PinotArchive::new(w.rows, w.cols, Codec::Stored));
             }
+            WireFrame::Dict(b) => {
+                if let Some((snap, _)) = th::pinot::glyphs::GlyphSnapshot::decode(b) {
+                    self.player.glyphs.restore_snapshot(&snap);
+                }
+            }
             WireFrame::Frame(b) => {
                 if let Ok((rec, _)) = BeatRecord::decode(b, 0) {
                     let _ = self.player.apply_forward(&rec);
+                }
+            }
+            WireFrame::TimedFrame {
+                kind,
+                dict_bytes,
+                frame_bytes,
+                ..
+            } => {
+                if *kind != th::pinot::wire::TimedFrameKind::SeekPreview {
+                    if !dict_bytes.is_empty() {
+                        if let Some((snap, _)) = th::pinot::glyphs::GlyphSnapshot::decode(dict_bytes)
+                        {
+                            self.player.glyphs.restore_snapshot(&snap);
+                        }
+                    }
+                    if let Ok((rec, _)) = BeatRecord::decode(frame_bytes, 0) {
+                        let _ = self.player.apply_forward(&rec);
+                    }
                 }
             }
             WireFrame::Event(th::pinot::wire::DnEvent::ChildExit(code)) => {

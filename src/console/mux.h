@@ -124,7 +124,7 @@ struct pick {
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_TODO, BA_INFO, BA_MENU, BA_LOCK,
                BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_EFFECTS, BA_WEATHER,
-               BA_SHELF, BA_PINNED_PANE };
+               BA_SHELF, BA_PINNED_PANE, BA_SERVER, BA_VAULT };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -462,6 +462,7 @@ bool mux_manager_moving(const struct mux *m);
 void mux_manager_draw(struct mux *m, struct comp_want *want);
 void mux_manager_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release);
+void mux_manager_export_active(struct mux *m);
 void mux_panes_fit(struct mux *m);
 void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now);
 int mux_sync_wait(const struct mux *m);

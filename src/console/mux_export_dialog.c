@@ -3,6 +3,7 @@
  * spawning `backmux manager export`. */
 #include "mux_export_dialog.h"
 #include "mux_manager.h"
+#include "backmux/app_features.h"
 #include "backmux/store.h"
 #include <math.h>
 #include <stdlib.h>
@@ -415,6 +416,10 @@ void mux_export_dialog_mouse(struct mux *m, int b, int col, int row, bool releas
 /* Keep the list across visits to Clip Selection, independent of the current row. */
 void mux_chapters_open(struct mux *m, unsigned char action) {
     struct mux_manager *g = m->manager;
+    if (!bm_has_feature(BM_FEAT_PLAYER)) {
+        snprintf(g->status, sizeof(g->status), "HTML chapter export is not enabled in this build.");
+        return;
+    }
     g->status[0] = 0;
     g->editing_title = false;
     g->export_step = EXPORT_CHAPTERS;

@@ -1,6 +1,7 @@
 /* console/broker_mask.c - write-time secret masking for broker log blocks,
  * persisted screen snapshots (.screen/.altscreen), and .msgs history. */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/console_internal.h"
 #include "backmux/app_pipe.h"
 #include "backmux/output.h"
@@ -31,6 +32,7 @@ void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_ca
                               unsigned channel, const char *buf, size_t len) {
     if (len == 0 || capture->failed) return;
     if (!masker) {
+        if (capture->tap) bm_broker_tap_push_output(capture->tap, (const uint8_t *)buf, len);
         write_compressed_chunked(logfd, output_index, capture, channel, (const uint8_t *)buf, len);
         return;
     }
@@ -43,7 +45,10 @@ void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_ca
     size_t out_len = 0;
     if (bm_mask_stream_push(*stream, (const uint8_t *)buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
         log_failed(capture);
-    else if (out_len > 0) write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
+    else if (out_len > 0) {
+        if (capture->tap) bm_broker_tap_push_output(capture->tap, out, out_len);
+        write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
+    }
     bm_bytes_free(out, out_len);
 }
 
@@ -55,7 +60,10 @@ void backmux_broker_log_flush(int logfd, int output_index, struct backmux_log_ca
     char err[128] = {0};
     if (bm_mask_stream_finish(*stream, &out, &out_len, err, sizeof(err)) != BM_OK)
         log_failed(capture);
-    else if (out_len > 0) write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
+    else if (out_len > 0) {
+        if (capture->tap) bm_broker_tap_push_output(capture->tap, out, out_len);
+        write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
+    }
     bm_bytes_free(out, out_len);
     bm_mask_stream_free(*stream);
     *stream = NULL;

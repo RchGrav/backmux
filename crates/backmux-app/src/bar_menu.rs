@@ -22,15 +22,17 @@ pub enum MenuAction {
     Launcher = 11,
     PrefixKey = 12,
     RecoverLost = 13,
+    Export = 14,
 }
 
 const _: () = {
     assert!(core::mem::size_of::<MenuAction>() == 1);
 };
 
-const MENU_ITEMS: [(&CStr, MenuAction, u8); 13] = [
+const MENU_ITEMS: [(&CStr, MenuAction, u8); 14] = [
     (c"Chat", MenuAction::Chat, b'c'),
     (c"Records", MenuAction::Records, b'r'),
+    (c"Export...", MenuAction::Export, b'x'),
     (c"Recover Lost...", MenuAction::RecoverLost, b'l'),
     (c"View / Zoom", MenuAction::ZoomBar, b'z'),
     (c"Buttons...", MenuAction::Buttons, b'b'),

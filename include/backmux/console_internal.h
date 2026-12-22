@@ -232,7 +232,8 @@ const char *backmux_console_kv_get(const char *line, const char *key);
 struct bm_masker;
 struct bm_mask_stream;
 struct backmux_snapshot;
-struct backmux_log_capture { const char *path; uint64_t offset; bool failed; };
+struct bm_broker_tap;
+struct backmux_log_capture { const char *path; uint64_t offset; bool failed; struct bm_broker_tap *tap; };
 void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_capture *capture,
                               struct bm_masker *masker, struct bm_mask_stream **stream,
                               unsigned channel, const char *buf, size_t len);
@@ -272,5 +273,11 @@ void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_strea
 int backmux_broker_resolve_sender(const char *record_dir, const char *claim, char *label, size_t n,
                                   char id[ID_STR_LEN]);
 int backmux_broker_sender_watch_fd(struct backmux_event_watch *w, const char *record_dir);
+struct bm_broker_tap *backmux_broker_tap_open_for(const struct backmux_store *store, const char *run_id,
+                                                  uint16_t rows, uint16_t cols, bool is_pty);
+void backmux_broker_own_like_log(int logfd, int fd);
+void backmux_broker_write_beside_log(const struct backmux_store *store, const char *run_id,
+                                     const char *log_path, int logfd, const char *suffix,
+                                     const unsigned char *blob, size_t len);
 
 #endif /* BACKMUX_CONSOLE_INTERNAL_H */

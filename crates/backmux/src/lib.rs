@@ -25,6 +25,7 @@ pub mod changes_inbox;
 #[cfg(feature = "ai")]
 pub mod console_search;
 pub mod diff;
+pub mod export;
 pub mod ffi_mask;
 #[cfg(feature = "ai")]
 pub mod ffi_mcp;

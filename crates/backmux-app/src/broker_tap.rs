@@ -1,0 +1,121 @@
+//! C-ABI adapter for `backmux::holder::broker_tap::BrokerTap`.
+#![cfg(unix)]
+
+use backmux::holder::broker_tap::{BrokerTap, TapAction};
+use libc::{c_char, c_int};
+use std::ffi::CStr;
+use std::path::Path;
+use std::ptr;
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_open(
+    sock_path: *const c_char,
+    rows: u16,
+    cols: u16,
+    is_pty: bool,
+) -> *mut BrokerTap {
+    if sock_path.is_null() {
+        return ptr::null_mut();
+    }
+    let Ok(s) = CStr::from_ptr(sock_path).to_str() else {
+        return ptr::null_mut();
+    };
+    match BrokerTap::open(Path::new(s), rows, cols, is_pty) {
+        Ok(tap) => Box::into_raw(Box::new(tap)),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_fd(tap: *const BrokerTap) -> c_int {
+    tap.as_ref().map_or(-1, BrokerTap::action_fd)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_push_output(
+    tap: *mut BrokerTap,
+    masked_bytes: *const u8,
+    len: usize,
+) {
+    if let Some(t) = tap.as_ref() {
+        if !masked_bytes.is_null() && len > 0 {
+            t.push_output(std::slice::from_raw_parts(masked_bytes, len));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_push_resize(tap: *mut BrokerTap, rows: u16, cols: u16) {
+    if let Some(t) = tap.as_ref() {
+        t.push_resize(rows, cols);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_push_exit(tap: *mut BrokerTap, exit_code: i32) {
+    if let Some(t) = tap.as_ref() {
+        t.push_exit(exit_code);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_pop_action(
+    tap: *mut BrokerTap,
+    kind: *mut u8,
+    a: *mut u16,
+    b: *mut u16,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> c_int {
+    let Some(t) = tap.as_ref() else {
+        return 0;
+    };
+    let Some(act) = t.pop_action() else {
+        return 0;
+    };
+    if !out_len.is_null() {
+        *out_len = 0;
+    }
+    match act {
+        TapAction::Input(bytes) => {
+            let n = bytes.len().min(cap);
+            if !kind.is_null() {
+                *kind = 1;
+            }
+            if !buf.is_null() && n > 0 {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), buf, n);
+            }
+            if !out_len.is_null() {
+                *out_len = n;
+            }
+        }
+        TapAction::Resize { rows, cols } => {
+            if !kind.is_null() {
+                *kind = 2;
+            }
+            if !a.is_null() {
+                *a = rows;
+            }
+            if !b.is_null() {
+                *b = cols;
+            }
+        }
+        TapAction::Signal(sig) => {
+            if !kind.is_null() {
+                *kind = 3;
+            }
+            if !a.is_null() {
+                *a = u16::from(sig);
+            }
+        }
+    }
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_close(tap: *mut BrokerTap) {
+    if !tap.is_null() {
+        drop(Box::from_raw(tap));
+    }
+}

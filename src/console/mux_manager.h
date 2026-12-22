@@ -180,3 +180,4 @@ void mux_manager_remote_command(const char *name, char *out, size_t n);
 const char *mux_manager_remote_state(const struct mux *m, const char *name);
 void mux_manager_remote_text(const struct mux *m, char *text, size_t size);
 bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len);
+void mux_manager_export_active(struct mux *m);

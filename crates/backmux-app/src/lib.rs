@@ -6,6 +6,8 @@ extern crate backmux;
 mod agy;
 mod bar;
 mod bar_menu;
+#[cfg(unix)]
+mod broker_tap;
 mod cell;
 #[cfg(feature = "ai")]
 mod changes;
@@ -120,6 +122,13 @@ mod entry {
                 1
             });
         }
+        #[cfg(unix)]
+        if verb_bytes == b"export" {
+            return backmux::export::run_cli(&args[1..]).unwrap_or_else(|e| {
+                eprintln!("backmux: {e}");
+                1
+            });
+        }
         #[cfg(feature = "api-core")]
         {
             backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
@@ -205,6 +214,19 @@ mod entry {
         }
         if argc >= 2 {
             let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();
+            if arg(1) == b"export" {
+                if (2..argc as usize).any(|i| matches!(arg(i), b"-h" | b"--help")) {
+                    extern "C" { fn backmux_show_help(topic: *const c_char) -> c_int; }
+                    return backmux_show_help(*argv.add(1));
+                }
+                let args: Vec<_> = (2..argc as usize)
+                    .map(|i| String::from_utf8_lossy(arg(i)).into_owned())
+                    .collect();
+                return backmux::export::run_cli(&args).unwrap_or_else(|e| {
+                    eprintln!("backmux: {e}");
+                    1
+                });
+            }
             if matches!(arg(1), b"todo" | b"issue" | b"provider" | b"models" | b"api" | b"web" | b"_bmux_relay")
                 || (arg(1) == b"acp" && argc >= 3 && arg(2) == b"test")
                 || (arg(1) == b"console" && argc >= 3 && arg(2) == b"search")

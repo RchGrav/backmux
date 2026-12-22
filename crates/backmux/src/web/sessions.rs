@@ -1,0 +1,144 @@
+//! Unified Backmux web session discovery & spawning (zero duplicate PTY loops).
+//!
+//! Discovers:
+//! 1. Local managed Backmux processes with `<console_dir>/<id>.pinot.sock` (live two-way Pinot).
+//! 2. Pre-upgrade local Backmux processes without `.pinot.sock` (`legacy_broker: true`, `rewind: false`).
+//! 3. Registered remote `wss://` cords from `CordRegistry`.
+//!
+//! New web shells spawn via `backmux detach --size <cols> <rows> ...` (`Command::current_dir`)
+//! so they appear in `backmux ps` / TUI with full Vault masking and a real broker tap socket.
+
+use crate::export::store_dirs;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub struct LocalSessionInfo {
+    pub id: String,
+    pub name: String,
+    pub pinot_sock: PathBuf,
+    pub has_pinot_sock: bool,
+    pub live: bool,
+}
+
+fn pid_alive(pid: i64) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 || *libc::__errno_location() == libc::EPERM }
+}
+
+pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
+    let (record_dir, _) = store_dirs(store);
+    let console_dir = store.join("console");
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(&record_dir) else {
+        return out;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&p) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else { continue };
+        let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+        if id.is_empty() {
+            continue;
+        }
+        let name = v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(&id).to_owned();
+        let bpid = v.get("broker_pid").and_then(Value::as_i64).unwrap_or(0);
+        let ppid = v.get("pid").and_then(Value::as_i64).unwrap_or(0);
+        let state = v.get("state").and_then(Value::as_str).unwrap_or("");
+        let pinot_sock = console_dir.join(format!("{id}.pinot.sock"));
+        let has_pinot_sock = pinot_sock.exists();
+        let live = has_pinot_sock || (state != "exited" && (pid_alive(bpid) || pid_alive(ppid)));
+        if !live {
+            continue;
+        }
+        out.push(LocalSessionInfo { id, name, pinot_sock, has_pinot_sock, live });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    out
+}
+
+pub fn find_local_session(store: &Path, target: &str) -> Option<LocalSessionInfo> {
+    list_local_sessions(store)
+        .into_iter()
+        .find(|s| s.id == target || s.name == target)
+}
+
+pub fn list_session_json(store: &Path, cords: &[Value]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for s in list_local_sessions(store) {
+        out.push(json!({
+            "id": s.id,
+            "name": s.name,
+            "kind": if s.has_pinot_sock { "local-pinot" } else { "legacy-broker" },
+            "live": s.live,
+            "rewind": s.has_pinot_sock,
+            "legacy_broker": !s.has_pinot_sock,
+        }));
+    }
+    for c in cords {
+        if let Some(id) = c["session_id"].as_str() {
+            if !out.iter().any(|t| t["id"].as_str() == Some(id)) {
+                out.push(json!({
+                    "id": id,
+                    "name": id,
+                    "kind": "remote-cord",
+                    "live": c["connected"].as_bool().unwrap_or(false),
+                    "rewind": true,
+                    "legacy_broker": false,
+                }));
+            }
+        }
+    }
+    out
+}
+
+/// Launch a real managed Backmux PTY session (never an isolated web-only PTY or process-wide `chdir`).
+pub fn spawn_managed_shell(
+    store: &Path,
+    name: Option<String>,
+    rows: u16,
+    cols: u16,
+    cwd: &Path,
+    command: Vec<String>,
+) -> Result<(String, String), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let rows = rows.clamp(5, 200);
+    let cols = cols.clamp(20, 400);
+    let mut cmd = Command::new(exe);
+    cmd.arg("detach");
+    if let Some(n) = name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.args(["--name", n]);
+    }
+    cmd.args(["--size", &cols.to_string(), &rows.to_string(), "--"]);
+    if command.is_empty() {
+        cmd.arg(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+    } else {
+        cmd.args(&command);
+    }
+    if cwd.is_dir() {
+        cmd.current_dir(cwd);
+    }
+    cmd.env("BACKMUX_STORE", store);
+    let out = cmd.output().map_err(|e| format!("Failed to spawn managed shell: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("backmux detach failed: {}", err.trim()));
+    }
+    let id = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .last()
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if id.is_empty() {
+        return Err("backmux detach returned no session ID.".into());
+    }
+    let display = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| id.clone());
+    Ok((id, display))
+}

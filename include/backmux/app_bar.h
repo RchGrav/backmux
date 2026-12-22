@@ -50,7 +50,8 @@ enum bm_menu_act {
     BM_MENU_HELP = 10,
     BM_MENU_LAUNCHER = 11,
     BM_MENU_PREFIX = 12,
-    BM_MENU_RECOVER_LOST = 13
+    BM_MENU_RECOVER_LOST = 13,
+    BM_MENU_EXPORT = 14
 };
 
 /* Candidate bar item passed from C runtime into bm_bar_layout(). */

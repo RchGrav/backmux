@@ -151,6 +151,7 @@ static void dispatch_menu_action(struct mux *m, int act) {
     switch (act) {
     case BM_MENU_CHAT:    mux_chat_key_pressed(m); break;
     case BM_MENU_RECORDS: (void)mux_command(m, 'r'); break;
+    case BM_MENU_EXPORT:  mux_manager_export_active(m); break;
     case BM_MENU_RECOVER_LOST: mux_recovery_open_menu(m); break;
     case BM_MENU_ZOOM_BAR: mux_panel_open(m, PANEL_ZOOM); break;
     case BM_MENU_BUTTONS:

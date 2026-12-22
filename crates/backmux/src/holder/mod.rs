@@ -5,6 +5,7 @@
 //! backchannels with Vault `SecretMasker` redaction, idle-typing `pty_msg`
 //! queuing, durable `PNK2`/`PNLG`/`PNUN` disk spooling, and anti-orphan tombstones.
 
+pub mod broker_tap;
 pub mod cli;
 pub mod client;
 pub mod hooks;

@@ -130,6 +130,8 @@ struct broker {
 static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
     backmux_broker_pipe_close(&b->pipe_lines, &b->rec, b->screen);
+    bm_broker_tap_close(b->capture.tap);
+    b->capture.tap = NULL;
     backmux_broker_mask_cleanup(&b->secret_masker, b->log_mask);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     backmux_shell_exec_free(b->shell_exec);
@@ -209,11 +211,7 @@ static void close_program_input(struct broker *b) {
 static int flush_program_input(struct broker *b) {
     while (b->inq_len > 0 && b->ep.in_fd >= 0) {
         ssize_t w = write(b->ep.in_fd, b->inq, b->inq_len);
-        if (w > 0) {
-            memmove(b->inq, b->inq + w, b->inq_len - (size_t)w);
-            b->inq_len -= (size_t)w;
-            continue;
-        }
+        if (w > 0) { memmove(b->inq, b->inq + w, b->inq_len - (size_t)w); b->inq_len -= (size_t)w; continue; }
         if (w < 0 && errno == EINTR) continue;
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
         if (w == 0) errno = EIO;
@@ -348,6 +346,7 @@ static int apply_size(struct broker *b, int rows, int cols, bool by_agent) {
     }
     backmux_screen_resize(b->screen, rows, cols);
     backmux_recorder_read(&b->rec, b->screen); /* a resize is recorded when it happens */
+    bm_broker_tap_push_resize(b->capture.tap, (uint16_t)rows, (uint16_t)cols);
     b->size_by_agent = by_agent;
     if (b->chat) {
         /* A size from the attached terminal is that terminal's window; a
@@ -994,14 +993,7 @@ static void handle_msg(struct broker *b, struct control_client *c, const char *a
     c->phase = CTL_MSG;
 }
 
-/* A root broker serving a process in a user's store (sudo from that user's
- * home) gives the files it creates beside the log the log's owner, so the
- * user can still read them (backmux screenshot, backmux msg --received). */
-static void own_like_log(const struct broker *b, int fd) {
-    struct stat st;
-    if (geteuid() == 0 && b->logfd >= 0 && fstat(b->logfd, &st) == 0 && st.st_uid != 0)
-        if (fchown(fd, st.st_uid, st.st_gid) != 0) { /* best effort: the file stays root's */ }
-}
+/* Root brokers preserve the log owner on sidecar files. */
 
 /* <id>.msgs beside <id>.log: one line per delivered message, "ID UNIXTIME
  * FROMCALL SENDER HEXTEXT" - the process's message history (backmux msg
@@ -1017,7 +1009,7 @@ static int record_received(struct broker *b, const struct pending_msg *m, const 
     int fd = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
     int err = errno;
     if (fd >= 0) {
-        own_like_log(b, fd);
+        backmux_broker_own_like_log(b->logfd, fd);
         err = bm_terminal_message_append(&b->msg_history, fd, line, len);
         if (!err) {
             memcpy(id, line, 6);
@@ -1283,30 +1275,6 @@ static void feed_screen(void *context, const char *buf, size_t n) {
 
 /* ---- the final frame ----------------------------------------------------- */
 
-static void write_beside_log(const struct broker *b, const char *suffix, const unsigned char *blob, size_t len) {
-    size_t ll = b->log_path ? strlen(b->log_path) : 0;
-    if (ll < 5 || strcmp(b->log_path + ll - 4, ".log") != 0) return;
-    char path[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(path, sizeof(path), "%.*s%s", (int)(ll - 4), b->log_path, suffix) != 0 ||
-        backmux_checked_snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid()) != 0)
-        return;
-    int lock = backmux_store_lock(b->store->record_dir);
-    if (lock < 0) return;
-    struct stat named, opened;
-    int fd = -1;
-    if (backmux_owns_console(b->store, b->run_id, getpid()) &&
-        lstat(b->log_path, &named) == 0 && fstat(b->logfd, &opened) == 0 &&
-        named.st_dev == opened.st_dev && named.st_ino == opened.st_ino)
-        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd >= 0) {
-        own_like_log(b, fd);
-        bool ok = backmux_write_all(fd, blob, len) == 0;
-        if (close(fd) != 0) ok = false;
-        if (!ok || rename(tmp, path) != 0) unlink(tmp);
-    }
-    backmux_store_unlock(lock);
-}
-
 /* <id>.screen beside <id>.log: the last screen, for backmux screenshot after exit;
  * <id>.altscreen: the last full-screen frame, for backmux screenshot --last-alt. */
 static void write_final_screen(struct broker *b) {
@@ -1315,9 +1283,10 @@ static void write_final_screen(struct broker *b) {
     size_t blob_len = 0;
     if (take_snapshot(b, &snap) != 0) return;
     if (backmux_broker_serialize_snapshot(&snap, b->secret_masker, &blob, &blob_len) == 0)
-        write_beside_log(b, ".screen", blob, blob_len);
+        backmux_broker_write_beside_log(b->store, b->run_id, b->log_path, b->logfd, ".screen", blob, blob_len);
     free(blob);
-    if (b->last_alt) write_beside_log(b, ".altscreen", b->last_alt, b->last_alt_len);
+    if (b->last_alt)
+        backmux_broker_write_beside_log(b->store, b->run_id, b->log_path, b->logfd, ".altscreen", b->last_alt, b->last_alt_len);
 }
 
 /* ---- the one serve loop ------------------------------------------------- */
@@ -1447,6 +1416,12 @@ static void broker_serve(struct broker *b) {
         if (b->inq_len > 0 && b->ep.in_fd >= 0) {
             inq_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = b->ep.in_fd, .events = POLLOUT};
+        }
+        int tap_idx = -1;
+        int tap_fd = bm_broker_tap_fd(b->capture.tap);
+        if (tap_fd >= 0) {
+            tap_idx = (int)nfds;
+            pfds[nfds++] = (struct pollfd){.fd = tap_fd, .events = POLLIN};
         }
         int64_t now = now_ms();
         /* Wait for an event. Time limits only these: output after the exit
@@ -1631,6 +1606,21 @@ static void broker_serve(struct broker *b) {
             if (repaint_attach(b, &cl) != 0) drop_attach(b, &cl);
         }
 
+        if (tap_idx >= 0 && pr > 0 && (pfds[tap_idx].revents & POLLIN)) {
+            uint8_t ak = 0, abuf[4096];
+            uint16_t aa = 0, ab = 0;
+            size_t alen = 0;
+            while (bm_broker_tap_pop_action(b->capture.tap, &ak, &aa, &ab, abuf, sizeof(abuf), &alen) == 1) {
+                if (ak == BM_TAP_INPUT && alen > 0) {
+                    if (b->typing) bm_pty_typing_on_input(b->typing, abuf, alen, now_ms());
+                    (void)attach_input(b, abuf, alen);
+                } else if (ak == BM_TAP_RESIZE && cl.fd < 0) {
+                    (void)apply_size(b, (int)aa, (int)ab, false);
+                } else if (ak == BM_TAP_SIGNAL && !b->target_done && b->target > 0) {
+                    (void)kill(-b->target, (int)aa);
+                }
+            }
+        }
         if (inq_idx >= 0 && (pfds[inq_idx].revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL))) flush_program_input(b);
         for (int stream = 0; pr > 0 && stream < 2; stream++) {
             if (!(pfds[stream].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) continue;
@@ -1731,6 +1721,7 @@ static void broker_serve(struct broker *b) {
     backmux_broker_pipe_close(&b->pipe_lines, &b->rec, b->screen);
     write_final_screen(b);
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
+    bm_broker_tap_push_exit(b->capture.tap, exit_code_of(b->target_status));
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     close(b->output_index);
     b->output_index = -1;
@@ -1864,7 +1855,10 @@ void backmux_run_console_broker(int parent_pipe,
     /* Report the target PID before closing the launch handshake. */
     b.program_pid = b.target;
     b.relay = options && options->relay;
-    if (!b.relay) b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output);
+    if (!b.relay) {
+        b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output);
+        b.capture.tap = backmux_broker_tap_open_for(store, run_id, init_rows, init_cols, b.ep.pty);
+    }
     if (target_pid_fd >= 0) {
         if (backmux_write_all(target_pid_fd, &b.target, sizeof(b.target)) != 0) {
             broker_fail_errno(&b, errno);

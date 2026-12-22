@@ -8,6 +8,7 @@
 #include "mux_manager.h"
 #include "mux_links.h"
 #include "link_files.h"
+#include "backmux/app_features.h"
 
 #define MANAGER_KINDS_MS 1000 /* how often the list reads again which processes run */
 #define MANAGER_LINKING_MS 20000 /* the machine's command connects first */
@@ -392,6 +393,10 @@ bool mux_manager_enter_opens(const struct mux *m) {
 
 void mux_manager_play(struct mux *m) {
     struct mux_manager *manager = m->manager;
+    if (!bm_has_feature(BM_FEAT_PLAYER)) {
+        snprintf(manager->status, sizeof(manager->status), "Playback is not enabled in this build.");
+        return;
+    }
     const struct backmux_session_item *item = &manager->items[manager->selected];
     char path[BACKMUX_PATH_MAX];
     if (item->machine[0]) { /* read from that machine (section 10): the player opens once the stream is up */

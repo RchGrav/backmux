@@ -445,6 +445,10 @@ int mux_command(struct mux *m, unsigned char key) {
         mux_open_floater(m, FL_MANAGER);
         return 0;
     case 'R': { /* cycle full-compositor capture: GUI (no effects) -> Full + effects (session) -> Off */
+        if (!bm_has_feature(BM_FEAT_PLAYER)) {
+            mux_notice(m, "Playback is not enabled in this build.");
+            return 0;
+        }
         char msg[160] = "";
         (void)bm_comp_capture_cycle(m->comp_cap, m->trows, m->tcols, msg, sizeof(msg));
         if (msg[0]) mux_notice(m, "%s", msg);
@@ -463,9 +467,17 @@ int mux_command(struct mux *m, unsigned char key) {
         else mux_notice(m, "Select a pane first.");
         return 0;
     case 'f':
+        if (!bm_has_feature(BM_FEAT_PLAYER)) {
+            mux_notice(m, "Playback is not enabled in this build.");
+            return 0;
+        }
         if (f) mux_play_find(m);
         return 0;
     case ',': /* open playback for the active pane, going back from the end */
+        if (!bm_has_feature(BM_FEAT_PLAYER)) {
+            mux_notice(m, "Playback is not enabled in this build.");
+            return 0;
+        }
         if (f) mux_play_enter(m);
         return 0;
     case 'z': /* the active pane fills the screen, and back */

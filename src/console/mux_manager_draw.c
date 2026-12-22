@@ -5,6 +5,7 @@
  * keys for that cell. Also the export dialog. Keys are in
  * mux_manager_keys.c. */
 #include "mux_manager.h"
+#include "backmux/app_features.h"
 #include "mux_links.h"
 #include "backmux/timecode.h"
 
@@ -212,7 +213,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         const char *enter = g->attach_here && g->tab == TAB_RUNNING
                             ? (kind == PK_TTY || !item->machine[0] ? "Attach here" : NULL)
                             : mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
-                            : !mux_manager_enter_opens(m) ? (g->run_count ? "Play" : NULL)
+                            : !mux_manager_enter_opens(m) ? (bm_has_feature(BM_FEAT_PLAYER) && g->run_count ? "Play" : NULL)
                             : kind == PK_SCROLL && g->detail.acp && !strcmp(g->detail.id, item->id)
                                 ? (!place[0] ? "Attach agent" : visible ? "Select pane" : "Move here")
                             : kind == PK_SCROLL ? "Open output" : kind == PK_ENDED ? "Launch"
@@ -224,7 +225,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (g->column == COL_NAME) KEY("Space", "Tag");
         if (!item->machine[0]) KEY("Del", "Delete");
         if (item->has_record) KEY("e", "Edit");
-        if ((item->recording || item->machine[0]) && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
+        if (bm_has_feature(BM_FEAT_PLAYER) && (item->recording || item->machine[0]) && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
         if (item->recording || item->log) KEY("x", "Export");
     }
     KEY("Tab", "Next tab");
@@ -348,12 +349,14 @@ static void draw_export(struct mux *m, struct comp_want *want) {
         const struct backmux_session_item *item = &manager->items[manager->selected];
         mux_put(m, y + 1, x + 2, width, "Choose a file type", &ST_HEAD);
         int row = y + 2;
-        for (int i = item->recording ? EXPORT_HTML : EXPORT_LOG; i <= (item->log ? EXPORT_LOG : EXPORT_ARCHIVE); i++) {
+        bool has_player = bm_has_feature(BM_FEAT_PLAYER);
+        int first = !item->recording ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
+        for (int i = first; i <= (item->log ? EXPORT_LOG : EXPORT_ARCHIVE); i++) {
             const struct comp_style *style = i == (int)kind ? &ST_SEL : &ST_BOX;
             comp_fill(m->comp, row, x + 2, width, style);
             mux_put(m, row++, x + 2, width, export_choices[i].label, style);
         }
-        if (item->recording) mux_put(m, y + 6, x + 2, width, run, &ST_BOX_DIM);
+        if (item->recording && has_player) mux_put(m, y + 6, x + 2, width, run, &ST_BOX_DIM);
         return;
     }
     if (manager->export_step == EXPORT_FILENAME) {
@@ -465,7 +468,7 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     if (g->filter[0] || g->filtering) snprintf(title, sizeof(title), "Record Manager \u00b7 filter %s", g->filter);
     else if (g->attach_here && g->tab == TAB_RUNNING)
         snprintf(title, sizeof(title), "Record Manager · Attach here %s", g->here_place);
-    else if (m->comp_cap && w >= 45) {
+    else if (m->comp_cap && bm_has_feature(BM_FEAT_PLAYER) && w >= 45) {
         int mode = bm_comp_capture_mode(m->comp_cap);
         const char *state = mode == 2 ? "Screen + effects" : mode == 1 ? "Screen" : "Off";
         snprintf(title, sizeof(title), "Record Manager · R Capture %s", state);

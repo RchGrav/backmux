@@ -1,11 +1,10 @@
 usage: backmux web [options]
        backmux todo web [options]
 
-Serve Todo web UI (HTTPS)
+Serve web terminal and UI
 
-Serves the Backmux Todo HTTPS, HTTP/2, and WebSocket interface with
-automatic Let's Encrypt TLS certificate management (RFC 8738 shortlived
-IP certificates and standard FQDN certificates).
+Serves the full-screen two-way browser terminal at / (with live rewind,
+search, and export) and, when built with FEAT_AI=1, the Todo board at /board.
 
 LISTENER OPTIONS
   --http-addr <addr>          HTTP-01 and redirect bind (default 0.0.0.0:80)

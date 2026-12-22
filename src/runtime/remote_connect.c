@@ -110,7 +110,11 @@ int transport_upload(char **command, const char *os, const char *arch, char *why
     const unsigned char *data;
     size_t len;
     if (b < 0 || remote_build_bytes(b, &data, &len) != 0) {
-        snprintf(why, wn, "this build of backmux has no shim for %s on %s", os, arch);
+        if (remote_build_count() == 0) {
+            snprintf(why, wn, "this build embeds no remote shims (--shims none); rebuild with --shims host or --shims all");
+        } else {
+            snprintf(why, wn, "this build of backmux has no shim for %s on %s", os, arch);
+        }
         return -1;
     }
     char script[2048];

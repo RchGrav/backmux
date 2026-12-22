@@ -192,6 +192,10 @@ impl Runner<'_> {
             }
             "access.self" => {
                 let participant = self.participant()?;
+                #[cfg(feature = "ai")]
+                let task_ctx = crate::mcp::task_context::json_from_env();
+                #[cfg(not(feature = "ai"))]
+                let task_ctx = serde_json::Value::Null;
                 return Ok(Reply::ok(json!({
                     "broker":cfg.session_id,
                     "participant":participant,
@@ -202,7 +206,7 @@ impl Runner<'_> {
                     "control":cfg.control,
                     "operator":cfg.caller.operator,
                     "console":super::ConsoleProbe::inspect().report(),
-                    "task":crate::mcp::task_context::json_from_env(),
+                    "task":task_ctx,
                 })));
             }
             "shell.open" | "viewer.open" => return self.open_client(name, x),

@@ -1,6 +1,7 @@
 /* console/broker_sender.c - name the sender of a message the console
  * delivers, and wake the console when a sender's record appears. */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/core.h"
 #include "backmux/console_internal.h"
 #include "backmux/platform.h"
@@ -60,4 +61,45 @@ int backmux_broker_resolve_sender(const char *record_dir, const char *claim, cha
 int backmux_broker_sender_watch_fd(struct backmux_event_watch *w, const char *record_dir) {
     if (!w->watching_path && (!record_dir || !backmux_event_watch_add_dir(w, record_dir))) return -1;
     return w->watch_fd;
+}
+
+struct bm_broker_tap *backmux_broker_tap_open_for(const struct backmux_store *store, const char *run_id,
+                                                  uint16_t rows, uint16_t cols, bool is_pty) {
+    if (!store || !store->console_dir[0] || !run_id || !run_id[0]) return NULL;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.pinot.sock", store->console_dir, run_id) != 0)
+        return NULL;
+    return bm_broker_tap_open(path, rows, cols, is_pty);
+}
+
+void backmux_broker_own_like_log(int logfd, int fd) {
+    struct stat st;
+    if (geteuid() == 0 && logfd >= 0 && fstat(logfd, &st) == 0 && st.st_uid != 0)
+        if (fchown(fd, st.st_uid, st.st_gid) != 0) { /* best effort: stays root's */ }
+}
+
+void backmux_broker_write_beside_log(const struct backmux_store *store, const char *run_id,
+                                     const char *log_path, int logfd, const char *suffix,
+                                     const unsigned char *blob, size_t len) {
+    size_t ll = log_path ? strlen(log_path) : 0;
+    if (ll < 5 || strcmp(log_path + ll - 4, ".log") != 0) return;
+    char path[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(path, sizeof(path), "%.*s%s", (int)(ll - 4), log_path, suffix) != 0 ||
+        backmux_checked_snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid()) != 0)
+        return;
+    int lock = backmux_store_lock(store->record_dir);
+    if (lock < 0) return;
+    struct stat named, opened;
+    int fd = -1;
+    if (backmux_owns_console(store, run_id, getpid()) &&
+        lstat(log_path, &named) == 0 && fstat(logfd, &opened) == 0 &&
+        named.st_dev == opened.st_dev && named.st_ino == opened.st_ino)
+        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) {
+        backmux_broker_own_like_log(logfd, fd);
+        bool ok = backmux_write_all(fd, blob, len) == 0;
+        if (close(fd) != 0) ok = false;
+        if (!ok || rename(tmp, path) != 0) unlink(tmp);
+    }
+    backmux_store_unlock(lock);
 }

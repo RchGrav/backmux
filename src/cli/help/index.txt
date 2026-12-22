@@ -27,12 +27,13 @@ PANES                                       save     Save a process for reuse
   swap     Swap processes or shells         set      Change a process setting
   layout   Save and load pane layouts       unset    Clear a process setting
   manager  Manage sessions and recordings   config   Change your defaults
+  export   Export recording or log
 AGENTS                                      remote   Configure remote machines
   mcp      Serve commands to an agent       connect  Sign in to a new machine
   provider  Configure model providers       vault    Manage encrypted secrets
   todo     Review work and run agents       models   List provider models
   api      Run a local API operation        issue    Track project issues
-HELP                                        web      Serve Todo web UI (HTTPS)
+HELP                                        web      Serve web terminal and UI
   help       Show help on a topic           holder   Run Pinot PTY holder
 
 GUIDES  backmux help <guide>

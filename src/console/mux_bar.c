@@ -3,6 +3,7 @@
  * visibility, inward stacking, shortening, and dropping live in Rust. */
 #include "mux.h"
 #include "mux_fx.h"
+#include "backmux/app_features.h"
 
 _Static_assert(sizeof(struct bm_bar_item_in) == 12, "bm_bar_item_in ABI size");
 _Static_assert(sizeof(struct bm_bar_item_out) == 10, "bm_bar_item_out ABI size");
@@ -112,10 +113,10 @@ static void draw_bar(struct mux *m, bool try_drain) {
     ITEM(BM_BTN_EFFECTS, 0, 6, m->fl == FL_FX ? &ST_BTN_ON : &ST_BTN_OFF, BA_EFFECTS, 0);
     strcpy(b->full, " Effects ");
     strcpy(b->brief, "FX");
-    ITEM(BM_BTN_VAULT, 2, 3, &ST_BTN_OFF, BA_NONE, 0);
+    ITEM(BM_BTN_VAULT, 2, 3, &ST_BTN_OFF, BA_VAULT, 0);
     strcpy(b->full, " Vault ");
     strcpy(b->brief, "V");
-    ITEM(BM_BTN_SERVER, 2, 3, &ST_BTN_OFF, BA_NONE, 0);
+    ITEM(BM_BTN_SERVER, 2, 3, m->web_win.open ? &ST_BTN_ON : &ST_BTN_OFF, BA_SERVER, 0);
     strcpy(b->full, " Server ");
     strcpy(b->brief, "S");
 
@@ -181,7 +182,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         snprintf(b->brief, sizeof(b->brief), " S(%u) ", (unsigned)shelf_n);
     }
 
-    int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
+    int cap_mode = (m->comp_cap && bm_has_feature(BM_FEAT_PLAYER)) ? bm_comp_capture_mode(m->comp_cap) : 0;
     if (cap_mode > 0) {
         ITEM(BM_BTN_NONE, 2, 11, &ST_BTN_ON, BA_RECORDS, 0);
         b->brief_rank = 7;
@@ -324,8 +325,15 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         return;
     }
     case BA_EFFECTS:
+        if (!bm_has_feature(BM_FEAT_FX)) return;
         if (m->fl == FL_FX) m->fl = FL_NONE;
         else mux_fx_menu_open(m, false);
+        return;
+    case BA_SERVER:
+        if (bm_has_feature(BM_FEAT_WEB)) mux_web_toggle(m);
+        return;
+    case BA_VAULT:
+        mux_notice(m, "Vault: run 'backmux vault' or use the CLI");
         return;
     case BA_WEATHER:
         if (m->fl == FL_WEATHER) m->fl = FL_NONE;
