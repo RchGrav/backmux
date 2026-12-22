@@ -64,7 +64,33 @@ function filteredPeers() {
   return chatState.peers.filter((p) => reachable(p) && (!chatState.machineFilter || p.machine === chatState.machineFilter));
 }
 
-function filteredMessages() {
+// Store only the IDs already seen, never message bodies. Incoming messages
+// can share the same second with the last hidden message.
+function hiddenKey() {
+  return "backmux.chat.hidden." + (state.storeScope || state.project);
+}
+
+function hiddenIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(hiddenKey()) || "[]")); }
+  catch (_) { return new Set(); }
+}
+
+function setHidden(hide) {
+  const ids = hiddenIds();
+  for (const m of conversation()) {
+    if (hide) ids.add(m.id);
+    else ids.delete(m.id);
+  }
+  try {
+    if (ids.size) localStorage.setItem(hiddenKey(), JSON.stringify([...ids]));
+    else localStorage.removeItem(hiddenKey());
+    updateChatFeed();
+  } catch (_) {
+    toast("Cannot save Chat preferences in this browser.", true);
+  }
+}
+
+function conversation() {
   return chatState.messages.filter((m) => {
     if (!chatState.selectedAddr) return true;
     const addr = chatState.selectedAddr.toLowerCase();
@@ -118,7 +144,14 @@ function renderChatList(tb, body) {
 }
 
 function renderFeedHtml() {
-  const msgs = filteredMessages();
+  const hidden = hiddenIds();
+  const messages = conversation();
+  const msgs = messages.filter((m) => !hidden.has(m.id));
+  const hide = document.getElementById("chat-hide");
+  const show = document.getElementById("chat-restore");
+  if (hide) hide.disabled = !msgs.length;
+  if (show) show.hidden = msgs.length === messages.length;
+  if (!msgs.length && messages.length) return '<div class="muted">Earlier messages are hidden in this browser.</div>';
   if (!msgs.length) return `<div class="muted">No chat messages yet.</div>`;
   return msgs.map((m) => {
     const to = Array.isArray(m.to) ? m.to.join(", ") : "";
@@ -145,7 +178,12 @@ function renderChatDetail(root) {
     <div class="detail-meta muted"><span>Direct native backmux msg across local and linked @machine peers</span></div>
   </div>
   ${readonlyHint()}
-  <div id="chat-feed-box" style="margin-bottom:12px">${renderFeedHtml()}</div>
+  <div class="row-actions">
+    <button id="chat-hide" type="button" class="btn btn-sm btn-ghost">Hide earlier messages</button>
+    <button id="chat-restore" type="button" class="btn btn-sm btn-ghost" hidden>Show hidden messages</button>
+    <span class="muted">This browser only · ${chatState.selectedAddr ? "Selected conversation" : "All conversations"}</span>
+  </div>
+  <div id="chat-feed-box" style="margin-bottom:12px"></div>
   <div class="action-bar">
     <div class="row-actions">
       <select id="chat-target" aria-label="Recipient">
@@ -159,6 +197,9 @@ function renderChatDetail(root) {
       <button id="btn-chat-send" type="button" class="btn btn-primary" ${offline || !canWrite() ? "disabled" : ""}>Send</button>
     </div>
   </div>`;
+  document.getElementById("chat-hide").onclick = () => setHidden(true);
+  document.getElementById("chat-restore").onclick = () => setHidden(false);
+  updateChatFeed();
   const textEl = document.getElementById("chat-compose-text");
   document.getElementById("chat-target").onchange = (e) => {
     chatState.recipient = e.target.value;
