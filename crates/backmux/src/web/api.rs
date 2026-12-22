@@ -157,6 +157,7 @@ pub fn build_app_router(state: WebState) -> Router {
     #[cfg(feature = "ai")]
     let router = router
         .route("/board", get(serve_index))
+        .route("/api/chat/history/manage", post(super::chat_admin::handle))
         .route("/api/mcp/key", post(super::mcp_http::mint_mcp_key_handler))
         .route(
             "/mcp",

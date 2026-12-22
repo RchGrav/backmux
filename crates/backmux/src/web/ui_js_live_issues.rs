@@ -506,7 +506,9 @@ async function boot() {
         }
       }
     }
-    const s = await (await fetch("/api/auth/session")).json();
+    const response = await (window.dashboardStartup.session || fetch("/api/auth/session"));
+    if (!response || !response.ok) throw new Error("Session check failed");
+    const s = await response.json();
     state.project = s.project || "project";
     state.integrationBranch = s.integration_branch || "dev";
     state.storeScope = s.store_scope || "";
@@ -518,8 +520,9 @@ async function boot() {
     } else {
       BM.showAuthGate(authErr);
     }
+    window.dashboardStartup.finish(false);
   } catch (_) {
-    BM.showAuthGate("Cannot reach Backmux web server.");
+    window.dashboardStartup.finish(true);
   }
 }
 

@@ -83,6 +83,11 @@ def main():
         links.mkdir(parents=True, exist_ok=True)
         (links / "remotebox.list").write_text(
             f"pid {os.getpid()}\nmachine rem123\np 112233445566 tty 0 rustic_hatch codex codex\n"
+            "p 223344556677 ended 1 retired codex codex\n"
+            "p 334455667788 end 0 legacy - sh\n"
+            "p 445566778899 run 0 worker - worker\n"
+            "p 556677889900 tty 0 square_ozone - bash\n"
+            "p 667788990011 tty 0 violet_boron codex codex\n"
         )
 
         port = free_port()
@@ -101,7 +106,7 @@ def main():
             op_hdr = {"Authorization": f"Bearer {op_tok}"}
 
             # 1. Web UI exposes Chat & Agents wired directly to native actions (zero A2A).
-            st, _, html = http_req(f"{base}/")
+            st, _, html = http_req(f"{base}/board")
             assert st == 200 and b'data-view="chat"' in html and b"Chat &amp; Agents" in html
             st, _, js = http_req(f"{base}/app.js")
             assert st == 200 and b"BM_CHAT" in js and b"chat.peers" in js and b"message.send" in js
@@ -185,6 +190,22 @@ def main():
             data = json.loads(raw)["data"]
             assert any(p["address"] == "rustic_hatch@remotebox" for p in data["peers"]), data
             assert "remotebox" in data["machines"], data
+            peers = {p["address"]: p for p in data["peers"]}
+            for name in ("retired", "legacy"):
+                peer = peers[name + "@remotebox"]
+                assert peer["status"] == "ended" and peer["messaging"] is False, peer
+            for name in ("rustic_hatch", "worker"):
+                peer = peers[name + "@remotebox"]
+                assert peer["status"] == "running" and peer["messaging"] is True, peer
+
+            assert b'apiAction("chat.peers", { agents_only: true })' in js
+            st, _, raw = http_req(
+                f"{base}/api/action", method="POST", headers=op_hdr,
+                body={"action": "chat.peers", "arguments": {"agents_only": True}},
+            )
+            assert st == 200, (st, raw)
+            agents = json.loads(raw)["data"]["peers"]
+            assert sorted(p["address"] for p in agents) == ["rustic_hatch@remotebox", "violet_boron@remotebox"], agents
 
             # 4. Native chat.history reads store/chat_log.c hex-encoded log lines.
             chat_dir = store / "chat"
@@ -202,6 +223,39 @@ def main():
             assert st == 200, (st, raw)
             msgs = json.loads(raw)["data"]["messages"]
             assert any(m["text"] == msg for m in msgs), msgs
+
+            # Operator deletion must preserve native link offsets and later appends.
+            manage = f"{base}/api/chat/history/manage"
+            viewer = (store / "web" / "viewer.token").read_text().strip()
+            user = chat_dir / "user.log"
+            linked = links / "chat-abc.log"
+            linked.write_bytes(b"123 < second 6869\n")
+            before = user.read_bytes()
+            st, _, _ = http_req(manage, "POST", {}, {"Authorization": f"Bearer {viewer}"})
+            assert st == 403
+            st, _, raw = http_req(manage, "POST", {}, op_hdr)
+            overview = json.loads(raw)
+            assert st == 200 and overview["all"]["count"] == 2, overview
+            assert user.read_bytes() == before
+            peer = next(row for row in overview["peers"] if row["peer"] == "rustic_hatch@remotebox")
+            with user.open("ab") as out:
+                out.write(b"456 > third 6262\n")
+            st, _, _ = http_req(manage, "POST", {"confirm": overview["all"]["revision"]}, op_hdr)
+            assert st == 409 and user.read_bytes().startswith(before)
+            request = {"peer": peer["peer"], "confirm": peer["preview"]["revision"]}
+            st, _, _ = http_req(manage, "POST", request, {"Authorization": f"Bearer {viewer}"})
+            assert st == 403 and user.read_bytes().startswith(before)
+            st, _, raw = http_req(manage, "POST", request, op_hdr)
+            assert st == 200 and json.loads(raw)["deleted"] == 1, raw
+            assert user.read_bytes() == b"-" * (len(before) - 1) + b"\n456 > third 6262\n"
+            assert linked.read_bytes() == b"123 < second 6869\n"
+            st, _, raw = http_req(manage, "POST", {}, op_hdr)
+            confirm = json.loads(raw)["all"]["revision"]
+            st, _, raw = http_req(manage, "POST", {"confirm": confirm}, op_hdr)
+            assert st == 200 and json.loads(raw)["deleted"] == 2, raw
+            st, _, raw = http_req(f"{base}/api/action", "POST", {"action": "chat.history", "arguments": {}}, op_hdr)
+            assert st == 200 and json.loads(raw)["data"]["messages"] == [], raw
+            assert b"6869" not in linked.read_bytes()
 
             print("test_mcp_http_chat: PASS (Streamable HTTP /mcp, key mint, native chat.peers/history, Web Chat & Agents UI)")
         finally:

@@ -1,6 +1,6 @@
 //! Native agent discovery. Legacy ACP broker sessions were removed in BM-61.
 mod harnesses;
-mod peers;
+pub(super) mod peers;
 use super::{native::Runner, Host, Reply};
 use serde_json::{json, Value};
 use std::collections::HashMap;
