@@ -104,7 +104,7 @@ impl Runner<'_> {
         let message = x[text].as_str().unwrap();
         let Some(harness) = x["harness"].as_str() else {
             let delivery = self.send_message(target, message)?;
-            if !self.config.store_dir.as_os_str().is_empty() && name == "message.send" {
+            if self.config.session_id == "web-operator" && !self.config.store_dir.as_os_str().is_empty() && name == "message.send" {
                 let _ = chat_log::append_chat_log(&self.config.store_dir, "web", true, target, message);
             }
             return Ok(Reply::ok(json!({"delivery":delivery})));

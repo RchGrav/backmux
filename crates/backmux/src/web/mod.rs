@@ -5,6 +5,8 @@ pub mod api;
 mod api_extra;
 pub mod auth;
 mod browser;
+#[cfg(feature = "ai")]
+mod chat_admin;
 mod cli;
 mod cord_history;
 mod cord_registry;

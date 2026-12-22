@@ -167,6 +167,56 @@ function updateChatFeed() {
   if (box) box.innerHTML = renderFeedHtml();
 }
 
+async function manageHistory() {
+  async function request(args) {
+    const res = await fetch("/api/chat/history/manage", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || "Could not manage Chat history.");
+    return body;
+  }
+  try {
+    const { all, peers } = await request({});
+    if (!all.count) return toast("No saved Chat history.");
+    const dialog = document.createElement("dialog");
+    dialog.className = "auth-card";
+    dialog.style.color = "var(--text)";
+    dialog.innerHTML = `<h1>Delete Chat history</h1>
+      <span>All projects on ${esc(location.host)} · Includes hidden messages and local copies of linked chats.</span>
+      <select aria-label="Conversation to delete">
+        <option value="">Choose a conversation</option>
+        ${peers.map((p, i) => `<option value="${i}">${esc(p.peer)} (${p.preview.count})</option>`).join("")}
+        <option value="all">All conversations (${all.count})</option>
+      </select>
+      <span>Other machines, inboxes, and terminal recordings are unchanged. This cannot be undone.</span>
+      <div class="row-actions"><button type="button" class="btn" autofocus>Cancel</button>
+      <button type="button" class="btn" disabled>Delete messages</button></div>`;
+    const select = dialog.querySelector("select");
+    const [cancel, remove] = dialog.querySelectorAll("button");
+    const current = () => select.value === "all" ? { peer: null, preview: all } : peers[Number(select.value)];
+    select.onchange = () => {
+      remove.disabled = !select.value;
+      remove.textContent = select.value ? `Delete ${current().preview.count} messages` : "Delete messages";
+    };
+    cancel.onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    remove.onclick = async () => {
+      if (!select.value) return;
+      const { peer, preview } = current();
+      remove.disabled = select.disabled = true;
+      dialog.close();
+      try {
+        const { deleted } = await request({ peer, confirm: preview.revision });
+        toast(`Deleted ${deleted} messages from this server.`);
+      } catch (err) { toast(err.message, true); }
+      await refreshChat(true);
+    };
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  } catch (err) { toast(err.message, true); }
+}
+
 function renderChatDetail(root) {
   if (!root) return;
   const targetOptions = [":user", ...chatState.peers.filter(reachable).map((p) => p.address)];
@@ -179,6 +229,7 @@ function renderChatDetail(root) {
   </div>
   ${readonlyHint()}
   <div class="row-actions">
+    ${canWrite() ? '<button id="chat-manage" type="button" class="btn btn-sm btn-ghost">Delete history…</button>' : ""}
     <button id="chat-hide" type="button" class="btn btn-sm btn-ghost">Hide earlier messages</button>
     <button id="chat-restore" type="button" class="btn btn-sm btn-ghost" hidden>Show hidden messages</button>
     <span class="muted">This browser only · ${chatState.selectedAddr ? "Selected conversation" : "All conversations"}</span>
@@ -197,6 +248,7 @@ function renderChatDetail(root) {
       <button id="btn-chat-send" type="button" class="btn btn-primary" ${offline || !canWrite() ? "disabled" : ""}>Send</button>
     </div>
   </div>`;
+  document.getElementById("chat-manage")?.addEventListener("click", manageHistory);
   document.getElementById("chat-hide").onclick = () => setHidden(true);
   document.getElementById("chat-restore").onclick = () => setHidden(false);
   updateChatFeed();

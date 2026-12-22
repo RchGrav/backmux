@@ -224,6 +224,39 @@ def main():
             msgs = json.loads(raw)["data"]["messages"]
             assert any(m["text"] == msg for m in msgs), msgs
 
+            # Operator deletion must preserve native link offsets and later appends.
+            manage = f"{base}/api/chat/history/manage"
+            viewer = (store / "web" / "viewer.token").read_text().strip()
+            user = chat_dir / "user.log"
+            linked = links / "chat-abc.log"
+            linked.write_bytes(b"123 < second 6869\n")
+            before = user.read_bytes()
+            st, _, _ = http_req(manage, "POST", {}, {"Authorization": f"Bearer {viewer}"})
+            assert st == 403
+            st, _, raw = http_req(manage, "POST", {}, op_hdr)
+            overview = json.loads(raw)
+            assert st == 200 and overview["all"]["count"] == 2, overview
+            assert user.read_bytes() == before
+            peer = next(row for row in overview["peers"] if row["peer"] == "rustic_hatch@remotebox")
+            with user.open("ab") as out:
+                out.write(b"456 > third 6262\n")
+            st, _, _ = http_req(manage, "POST", {"confirm": overview["all"]["revision"]}, op_hdr)
+            assert st == 409 and user.read_bytes().startswith(before)
+            request = {"peer": peer["peer"], "confirm": peer["preview"]["revision"]}
+            st, _, _ = http_req(manage, "POST", request, {"Authorization": f"Bearer {viewer}"})
+            assert st == 403 and user.read_bytes().startswith(before)
+            st, _, raw = http_req(manage, "POST", request, op_hdr)
+            assert st == 200 and json.loads(raw)["deleted"] == 1, raw
+            assert user.read_bytes() == b"-" * (len(before) - 1) + b"\n456 > third 6262\n"
+            assert linked.read_bytes() == b"123 < second 6869\n"
+            st, _, raw = http_req(manage, "POST", {}, op_hdr)
+            confirm = json.loads(raw)["all"]["revision"]
+            st, _, raw = http_req(manage, "POST", {"confirm": confirm}, op_hdr)
+            assert st == 200 and json.loads(raw)["deleted"] == 2, raw
+            st, _, raw = http_req(f"{base}/api/action", "POST", {"action": "chat.history", "arguments": {}}, op_hdr)
+            assert st == 200 and json.loads(raw)["data"]["messages"] == [], raw
+            assert b"6869" not in linked.read_bytes()
+
             print("test_mcp_http_chat: PASS (Streamable HTTP /mcp, key mint, native chat.peers/history, Web Chat & Agents UI)")
         finally:
             srv.terminate()
