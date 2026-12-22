@@ -447,6 +447,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     /* help is drawn over chat: a press that closes it is not chat's either */
                     if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (mux_approval_mouse(m, mb, my - 1, mx - 1, release)) continue;
+                    if (m->adj_drag && ((mb & 32) || release) &&
+                        mux_adjust_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (m->pn.chat_top && m->fl == FL_NONE && m->prompt == PROMPT_NONE && m->chat &&
                         (chat_dragging(m->chat) || chat_covers(m->chat, my - 1, mx - 1))) {
                         if ((mb & 99) == 0 && !release) mux_chat_click(m, my - 1, mx - 1);

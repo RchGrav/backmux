@@ -129,6 +129,7 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     }
     /* Transfer the history view only when another pane requests it. */
     if (m->scroll) mux_scroll_leave(m);
+    m->pn.keys = PANEL_NONE;
     struct mux_scroll *s = calloc(1, sizeof(*s));
     if (!s) return;
     s->pane = p;

@@ -141,6 +141,7 @@ void mux_play_enter(struct mux *m) {
     struct pane *p = m->active;
     if (!p || m->play) return;
     if (m->scroll) mux_scroll_leave(m); /* one look at the past at a time */
+    m->pn.keys = PANEL_NONE;
     struct mux_play *pl = calloc(1, sizeof(*pl));
     if (!pl) return;
     pl->pane = p;
