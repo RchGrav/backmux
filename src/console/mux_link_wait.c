@@ -83,7 +83,7 @@ static const char *first_bytes(struct mux *m, struct pane *p) {
     if (k <= 0) return "the connection ended";
     static const char refused[] = "backmux: console already attached";
     if ((size_t)k >= sizeof(refused) - 1 && !memcmp(buf, refused, sizeof(refused) - 1)) return "console already attached";
-    backmux_screen_feed(p->scr, buf, (size_t)k);
+    mux_scroll_feed(m, p, buf, (size_t)k);
     mux_pane_sync_scan(p, buf, (size_t)k, m->now);
     backmux_screen_discard_output(p->scr); /* its broker answers queries */
     (void)backmux_screen_take_bells(p->scr);

@@ -114,6 +114,14 @@ static int cursor_cb(VTermPos pos, VTermPos old, int visible, void *user) {
 }
 
 /* Convert the evicted primary-screen row before libvterm moves the rows. */
+static int clear_history_cb(void *user) {
+    struct backmux_screen *s = user;
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(s, &modes);
+    if (!modes.alt_screen) s->hooks->clear_history(s->hooks_ctx);
+    return 1;
+}
+
 static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
     struct backmux_screen *s = user;
     if (!s->hooks || !s->hooks->pushline || cols <= 0) return 0;
@@ -190,6 +198,7 @@ void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col) {
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx) {
     s->hooks_callbacks = backmux_screen_callbacks;
     s->hooks_callbacks.movecursor = hooks && hooks->cursor ? cursor_cb : NULL;
+    s->hooks_callbacks.sb_clear = hooks && hooks->clear_history ? clear_history_cb : NULL;
     s->hooks_callbacks.sb_pushline = hooks && hooks->pushline ? pushline_cb : NULL;
     s->hooks_callbacks.moverect = hooks && hooks->moverows ? moverect_cb : NULL;
     s->hooks_callbacks.damage = hooks && hooks->cells ? damage_cb : NULL;

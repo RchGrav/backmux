@@ -1,6 +1,7 @@
 /* Private state shared by the pane history view and the live screen adapter. */
 #pragma once
 #include "mux_th.h"
+#include "backmux/app_live_rows.h"
 #include "th_rec.h"
 
 struct mux_scroll {
@@ -19,6 +20,7 @@ struct mux_scroll {
     int select_row, select_col, sp_col;
     uint64_t sp_anchor, frozen_top;
     struct backmux_snapshot frozen;
+    bool terminal_owned;
     bool dragging, dragging_thumb, ready, sp_sel;
     int64_t shown_ms;             /* when the bar was last shown */
     /* What frame was laid out for. The reader sees new text only in

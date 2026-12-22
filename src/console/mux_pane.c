@@ -125,6 +125,7 @@ void mux_pane_free(struct pane *p) {
     if (!p) return;
     if (p->wfd >= 0 && p->wfd != p->rfd) close(p->wfd);
     if (p->rfd >= 0) close(p->rfd);
+    bm_live_rows_free(p->live_rows);
     backmux_screen_free(p->scr);
     free(p->out);
     free(p);
@@ -191,7 +192,7 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
             *why = "console connection closed";
             return NULL;
         }
-        if (n > 0) backmux_screen_feed(p->scr, p->held, (size_t)n);
+        if (n > 0) mux_scroll_feed(NULL, p, p->held, (size_t)n);
         backmux_screen_discard_output(p->scr);
         p->held_len = 0;
         p->heard = n > 0;

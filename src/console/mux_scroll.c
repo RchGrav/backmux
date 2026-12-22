@@ -17,10 +17,14 @@ static const struct comp_style ST_THUMB_END = {BACKMUX_ATTR_REVERSE, 249, -1};
 static bool refresh(struct mux_scroll *s) {
     /* Keep the same history and live boundary for the whole drag. */
     if (s->sp_sel) return true;
-    if (!s->moves.play) return false;
-    (void)mux_th_refresh(&s->src, s->r, &s->moves);
     uint64_t count = 0;
-    if (th_play_scrollback_size(s->moves.play, s->rows, s->cols, &count) != TH_OK) return false;
+    if (s->terminal_owned) {
+        count = bm_live_rows_count(s->pane->live_rows);
+    } else {
+        if (!s->moves.play) return false;
+        (void)mux_th_refresh(&s->src, s->r, &s->moves);
+        if (th_play_scrollback_size(s->moves.play, s->rows, s->cols, &count) != TH_OK) return false;
+    }
     if (s->spatial_up > 0 && count > s->spatial_max) {
         uint64_t added = count - s->spatial_max;
         s->spatial_up += added;
@@ -138,6 +142,13 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     s->src.fd = -1;
     m->scroll = s;
     s->initial_step = -(rows_up < 0 ? (s->rows > 1 ? s->rows - 1 : 1) : rows_up);
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(p->scr, &modes);
+    if (p->live_rows && !modes.alt_screen && modes.mouse == BACKMUX_MOUSE_NONE) {
+        s->terminal_owned = true;
+        start_scrolling(m);
+        return;
+    }
     if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
     s->r = s->view ? mux_th_open(m, p, &s->src, &s->pending) : NULL;
     if (s->view && !s->pending.connecting) mux_th_moves(m, p, &s->src, &s->moves);

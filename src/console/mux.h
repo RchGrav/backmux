@@ -47,6 +47,7 @@ struct pane {
     unsigned char *out;
     size_t out_start, out_end, out_cap;
     struct backmux_screen *scr;
+    struct bm_live_rows *live_rows;
     int row, col, rows, cols; /* where its program is drawn, on its window */
     int sync_at;         /* how much of ESC [ ? 2026 its output has matched */
     int64_t sync_since;  /* its program began a synchronized update then (ms); 0: none */

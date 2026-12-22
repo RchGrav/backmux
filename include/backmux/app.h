@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "backmux/app_todo.h"
+#include "backmux/app_live_rows.h"
 
 /* Start copies target. Poll the borrowed fd for HUP. Finish consumes the
  * job, copying a matching path to caller-owned out or cancelling on NULL target. */

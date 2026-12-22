@@ -137,6 +137,7 @@ struct backmux_screen_change {
 };
 struct backmux_screen_hooks {
     void (*cursor)(void *ctx, int row, int col, bool visible);
+    void (*clear_history)(void *ctx); /* ED3 on primary */
     void (*pushline)(void *ctx, int cols, const struct backmux_cell *cells);
     /* True: the recorder took the move, so cells does not come for the
      * rows that moved, only for the rows that opened. False: cells comes

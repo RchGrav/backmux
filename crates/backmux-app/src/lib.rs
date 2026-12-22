@@ -9,6 +9,7 @@ mod bar_menu;
 #[cfg(unix)]
 mod broker_tap;
 mod cell;
+mod live_rows;
 #[cfg(feature = "ai")]
 mod changes;
 mod chat;
