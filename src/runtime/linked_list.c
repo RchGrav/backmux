@@ -20,6 +20,7 @@ struct row {
 };
 
 struct listing {
+    struct linked_terminals *terms;
     struct row *rows;
     size_t n, cap, first, available;
 };
@@ -61,6 +62,14 @@ static int add_record(const char *id, const char *path, struct backmux_run_recor
     bool running = !r->has_exit_code && !r->has_ended_at && (!r->has_state || !strcmp(r->state, "running")) &&
                    backmux_console_record_alive(r);
     const char *kind = !running ? "ended" : r->recipe.mode_tty && r->has_console ? "tty" : "run";
+    struct linked_terminals *terms = l->terms;
+    if (running && r->has_console && terms->count < sizeof(terms->items) / sizeof(terms->items[0])) {
+        size_t i = terms->count++;
+        snprintf(terms->items[i].id, ID_STR_LEN, "%s", id);
+        terms->items[i].root = r->pid;
+        terms->items[i].group = 0;
+        (void)backmux_proc_foreground_group(r->pid, &terms->items[i].group);
+    }
     char agent[AGENT_NAME_MAX] = "";
     bool has_agent = running && (backmux_agent_of_record(r, agent, sizeof(agent)) ||
                                  (r->pid > 0 && backmux_agent_in_foreground(-1, r->pid, agent, sizeof(agent))));
@@ -145,11 +154,12 @@ int linked_self_id(const struct backmux_store *store, char out[LINKED_TOKEN_LEN 
     return ok ? 0 : -1;
 }
 
-size_t linked_list_build(const struct backmux_store *store, const char *home, char *text) {
+size_t linked_list_build(const struct backmux_store *store, const char *home, char *text, struct linked_terminals *terms) {
     char self[LINKED_TOKEN_LEN + 1];
     if (linked_self_id(store, self) != 0) return 0;
     size_t len = (size_t)snprintf(text, LINKED_LIST_BODY, "list\nmachine %s\n", self);
-    struct listing l = {.available = LINKED_LIST_BODY - len};
+    terms->count = 0;
+    struct listing l = {.terms = terms, .available = LINKED_LIST_BODY - len};
     int rc = backmux_for_each_record(store->record_dir, add_record, &l);
     if (rc == 0) {
         size_t layouts = linked_layouts_list(home, text + len, l.available);

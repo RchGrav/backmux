@@ -172,6 +172,11 @@ struct backmux_event_watch {
     int extra_fds[BACKMUX_EVENT_WATCH_MAX_FDS];    /* caller-owned pollable fds */
     short extra_revents[BACKMUX_EVENT_WATCH_MAX_FDS];
     int nextra_fds;
+    /* Optional Linux filter for writes to existing files in one directory.
+     * The context is borrowed until the watch is closed. */
+    int filter_wd;
+    bool (*accept_write)(const char *name, void *ctx);
+    void *write_ctx;
     bool watching_path; /* at least one file or directory watch is active */
     bool paths_changed; /* directory watches may need to follow new paths */
     bool watching_pid;  /* process exit watch is currently armed */
@@ -196,6 +201,8 @@ bool backmux_event_watch_add_dir_create(struct backmux_event_watch *w, const cha
 /* Watch directory entries and, on Linux, changes to file contents. Opening
  * a writable file for locking and closing it does not count as a change. */
 bool backmux_event_watch_add_dir_updates(struct backmux_event_watch *w, const char *dir_path);
+bool backmux_event_watch_add_filtered_dir(struct backmux_event_watch *w, const char *dir_path,
+                                          bool (*accept)(const char *, void *), void *ctx);
 /* Watch a parent directory ONLY for creation/rename of a specific subdirectory
  * (`target_subdir`, e.g. ".config" or "backmux"): on Linux, non-directory and
  * unrelated-name inotify events are discarded without waking callers. */

@@ -7,11 +7,6 @@
 #include "backmux/vcr.h"
 #include "backmux/timecode.h"
 
-/* How often the recording is looked at again for what its broker has
- * written since: the pane goes on being recorded while its past plays. */
-#define PLAY_REFRESH_MS 500
-#define PLAY_REFRESH_LINK_MS 2000 /* another machine's: each look waits for its answers */
-
 struct mux_play {
     struct play_search search;
     struct play_jog jog;
@@ -27,7 +22,6 @@ struct mux_play {
     uint64_t bar_end_ns;
     vcr_transport vcr;
     int64_t wall_ms;      /* when the playhead last moved */
-    int64_t refreshed_ms; /* when the recording was last looked at again */
     bool big_clock, remaining;
     bool have_frame, dragging;
     struct play_bar_hit hit; /* the bar as last drawn */
@@ -56,11 +50,25 @@ static const struct backmux_big_font *clock_font(const struct mux_play *pl, int 
  * playhead, including the last published beat of a live run. */
 static bool take_frame(struct mux_play *pl) {
     const th_state *s = backmux_moves_state(&pl->moves, pl->at_ns, pl->at_ns < pl->through_ns,
-                                            content_rows(pl->pane), pl->pane->cols);
+                                            pl->pane->rows, pl->pane->cols);
     if (!s) return false;
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
     pl->cursor = (th_cursor){0};
     (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
+    /* The transport occupies one row. At native size keep the actual
+     * recorded grid, including an input line on the final row. */
+    if (!pl->moves.history_up && pl->frame.rows == pl->pane->rows && pl->frame.rows > 1 && pl->cursor.row > 0) {
+        unsigned last = pl->frame.rows - 1, cols = pl->frame.cols;
+        const struct backmux_cell *bottom = pl->frame.cells + last * cols;
+        bool shift = pl->cursor.row >= last;
+        for (unsigned x = 0; !shift && x < cols; x++)
+            shift = bottom[x].ch > ' ' || !(bottom[x].flags & BACKMUX_CELL_BG_DEFAULT);
+        if (shift) {
+            memmove(pl->frame.cells, pl->frame.cells + cols, last * cols * sizeof(*bottom));
+            pl->frame.rows--;
+            pl->cursor.row--;
+        }
+    }
     pl->frame_cols = pl->pane->cols;
     pl->frame_rows = pl->pane->rows;
     pl->have_frame = true;
@@ -107,7 +115,7 @@ static void load_playback(struct mux *m) {
         mux_notice(m, "No recording is available for this pane.");
         return;
     }
-    pl->wall_ms = pl->refreshed_ms = mux_mono_ms();
+    pl->wall_ms = mux_mono_ms();
     if (pl->start_search) {
         find(m, -1, -1);
         if (pl->initial_len) play_search_key(&pl->search, pl->initial_query, pl->initial_len);
@@ -173,6 +181,12 @@ bool mux_play_moving(const struct mux *m) {
 
 static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
     pl->search.landed = false;
+    /* A wheel offset belongs to the paused picture. Following it across
+     * time hides changes to the prompt while the history shrinks. */
+    if (time_ns != pl->at_ns && pl->moves.history_up && pl->moves.play) {
+        bool changed;
+        (void)th_play_wheel(pl->moves.play, 0, 0, -INT32_MAX, &changed);
+    }
     pl->at_ns = time_ns;
     if (pl->bar_end_ns < time_ns) pl->bar_end_ns = time_ns;
 }
@@ -445,10 +459,11 @@ void mux_play_tick(struct mux *m) {
         }
         return;
     }
-    if (mux_play_watch_fd(m) < 0 && !(pl->pane && pl->pane->ended) &&
-        m->now - pl->refreshed_ms >= (mux_th_linked(&pl->src) ? PLAY_REFRESH_LINK_MS : PLAY_REFRESH_MS)) {
-        pl->refreshed_ms = m->now;
-        (void)refresh_range(pl);
+    /* The open recording covers every earlier timestamp. Refresh at
+     * the live edge, on an explicit seek to End, or on a search event. */
+    if (m->adj_drag > 0) {
+        pl->wall_ms = m->now;
+        return;
     }
     bool resized = pl->frame_cols != pl->pane->cols || pl->frame_rows != pl->pane->rows;
     if (pl->search.landed && pl->vcr.mode != VCR_PLAYING) {
@@ -470,6 +485,9 @@ void mux_play_tick(struct mux *m) {
     if (delta < 0) {
         target -= -delta >= (double)(target - pl->first_ns) ? target - pl->first_ns : (uint64_t)-delta;
     } else {
+        /* Refresh before clamping so a growing tail cannot stay one
+         * frame ahead of the playhead indefinitely at fast speeds. */
+        if (delta >= (double)(pl->through_ns - target)) (void)refresh_range(pl);
         target += delta >= (double)(pl->through_ns - target) ? pl->through_ns - target : (uint64_t)delta;
     }
     bool moved = pl->at_ns != target;
@@ -480,8 +498,7 @@ void mux_play_tick(struct mux *m) {
         /* Caught up with what has been recorded: it pauses there, and
          * playback stays until Esc, Enter, or q. Why: leaving on its own
          * took the person out of playback while they were watching. */
-        (void)refresh_range(pl);
-        if (pl->at_ns == pl->through_ns) vcr_stop(&pl->vcr);
+        vcr_stop(&pl->vcr);
     }
     if (moved) (void)take_frame(pl);
     m->dirty = true; /* the timecode rolls: the next frame is due */

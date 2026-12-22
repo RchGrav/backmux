@@ -7081,6 +7081,8 @@ register_remote_tests
 register_bus_tests; register_mcp_tests; register_link_tests; register_link_manager_tests; register_link_chat_tests; register_remote_signin_tests; register_pane_menu_tests; register_view_size_tests; register_pane_open_tests; register_connect_tests; register_shell_setting_tests; register_editor_pages_tests; register_preset_tests; register_zone_swap_tests; register_msg_sender_tests; register_link_click_tests; register_boot_reconcile_tests; register_chat_aside_tests
 run_test "pane playback opens paused and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
+run_test "rewind follows the bottom chat prompt after scrolling a paused frame" test_rewind_prompt
+run_test "divider drag crosses scrollback and releases at the new width" test_drag_into_history
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place
 register_chat_name_tests
 run_test "export: x chooses the clip, then the file type and the filename" test_export_part_of_a_run

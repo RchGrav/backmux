@@ -10,9 +10,9 @@
 #define VCR_DU       0.35
 #define VCR_LAMBDA   0.45
 #define VCR_VMAX     256.0
-#define VCR_VMIN     0.001
-#define VCR_EXP_STEP 1.5
-#define VCR_PLAY_MAX 1000.0
+#define VCR_VMIN     (1.0 / 1024.0)
+#define VCR_EXP_STEP 2.0
+#define VCR_PLAY_MAX 1024.0
 
 typedef enum { VCR_LIVE = 0, VCR_PAUSED = 1, VCR_PLAYING = 2 } vcr_mode;
 
@@ -94,7 +94,7 @@ static inline void vcr_step_direction(vcr_transport *t, int dir) {
     }
 }
 
-/* Shuttle (, and .): the speeds 1/8 1/4 1/2 1 2 4 ... 512, 1000. From a stop the
+/* Shuttle (, and .): the speeds 1/8 1/4 1/2 1 2 4 ... 512, 1024. From a stop the
  * key plays at 1x its way. While playing, the key of the way it plays takes
  * the next speed up and the other key the next one down; below 1/8 it
  * stops. A speed between two of these, set by the fine keys, goes to the

@@ -18,10 +18,18 @@ link_wait_file() {
   link_wait_path "$1" --contains="$2"
 }
 
+link_test_bar() {
+  # These tests wait for the optional Records button before sending keys.
+  local layout='L:counters,chat,info,windows,zones;R:records,move,lock,slide,equal,help,stats,clock'
+  "$BACKMUX_TEST_BIN" config set bar-layout "$layout" >/dev/null || return 1
+  link_there config set bar-layout "$layout" >/dev/null
+}
+
 link_setup() {
   local there="$TEST_ROOT/there"
   mkdir -p "$there/bin" && chmod 700 "$there" && ln -s "$BACKMUX_TEST_REAL_BIN" "$there/bin/backmux" || return 1
   if [ "$USER_ACTOR_NEEDS_SUDO" -eq 1 ]; then chown -R "$TEST_UID:$TEST_GID" "$there" || return 1; fi
+  link_test_bar || return 1
   "$BACKMUX_TEST_BIN" remote add there -- env HOME="$there" BACKMUX_TEST_INVOKING_HOME="$there" \
     PATH="$there/bin:/usr/bin:/bin" sh -c >/dev/null
 }
@@ -223,6 +231,7 @@ link_setup_droppable() {
   adir=$(actor_dir) || return 1
   mkdir -p "$there/bin" && chmod 700 "$there" && ln -s "$BACKMUX_TEST_REAL_BIN" "$there/bin/backmux" || return 1
   if [ "$USER_ACTOR_NEEDS_SUDO" -eq 1 ]; then chown -R "$TEST_UID:$TEST_GID" "$there" || return 1; fi
+  link_test_bar || return 1
   cat >"$TEST_ROOT/dropsh" <<EOF || return 1
 #!/bin/sh
 [ -e "$TEST_ROOT/down" ] && { echo "ssh: connect to host there: Network is unreachable" >&2; exit 255; }

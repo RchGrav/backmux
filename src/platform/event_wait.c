@@ -149,15 +149,28 @@ bool backmux_event_watch_add_dir_create(struct backmux_event_watch *w, const cha
 }
 
 bool backmux_event_watch_add_dir_updates(struct backmux_event_watch *w, const char *dir_path) {
+    return backmux_event_watch_add_filtered_dir(w, dir_path, NULL, NULL);
+}
+
+bool backmux_event_watch_add_filtered_dir(struct backmux_event_watch *w, const char *dir_path,
+                                          bool (*accept)(const char *, void *), void *ctx) {
 #ifdef __linux__
     if (!w || !dir_path || !dir_path[0]) return false;
     int ifd = ensure_watch_fd(w);
     uint32_t mask = IN_CREATE | IN_DELETE | IN_MODIFY | IN_MOVED_FROM | IN_MOVED_TO |
                     IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
-    if (ifd < 0 || inotify_add_watch(ifd, dir_path, mask) < 0) return false;
+    int wd = ifd < 0 ? -1 : inotify_add_watch(ifd, dir_path, mask);
+    if (wd < 0) return false;
+    if (accept) {
+        w->filter_wd = wd;
+        w->accept_write = accept;
+        w->write_ctx = ctx;
+    }
     w->watching_path = true;
     return true;
 #else
+    (void)accept;
+    (void)ctx;
     return backmux_event_watch_add_dir(w, dir_path);
 #endif
 }
@@ -234,6 +247,11 @@ static unsigned drain_watch_fd(struct backmux_event_watch *w) {
                 memcpy(&ev, buf + off, sizeof(ev));
                 size_t step = sizeof(struct inotify_event) + ev.len;
                 if (off + step > (size_t)n) break;
+                if (ev.mask == IN_MODIFY && ev.len && w->accept_write && ev.wd == w->filter_wd &&
+                    !w->accept_write(buf + off + sizeof(ev), w->write_ctx)) {
+                    off += step;
+                    continue;
+                }
                 if (ev.mask & (IN_ISDIR | IN_MOVE_SELF | IN_DELETE_SELF | IN_IGNORED | IN_Q_OVERFLOW))
                     w->paths_changed = true;
                 if (!w->subdir_name[0] || (ev.mask & IN_Q_OVERFLOW)) {

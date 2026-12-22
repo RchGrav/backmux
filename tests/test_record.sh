@@ -235,7 +235,7 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --regex '◀ [.]001×.*Reverse' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --match '◀ .0015×' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait pbterm --match '◀ .0020×' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Right || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --regex '◀ [.]001×.*Reverse' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Right || return 1
