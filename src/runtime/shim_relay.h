@@ -23,6 +23,7 @@ struct shim_apply {
     size_t held_len, held_cap;
     char th6[BACKMUX_PATH_MAX]; /* the screens, NAME.th6: put together from the spooled chunks */
     struct th_rec_rx *rx;
+    struct th_capture_rx *pinot;
     unsigned char *rec; /* a record not yet whole */
     size_t rec_len, rec_cap;
     uint64_t applied;  /* the log offset after the last whole record */

@@ -19,7 +19,7 @@ static bool refresh(struct mux_scroll *s) {
     if (s->sp_sel) return true;
     uint64_t count = 0;
     if (s->terminal_owned) {
-        count = bm_live_rows_count(s->pane->live_rows);
+        count = bm_live_rows_count(s->pane->live_rows, s->cols);
     } else {
         if (!s->moves.play) return false;
         (void)mux_th_refresh(&s->src, s->r, &s->moves);
@@ -349,9 +349,11 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
             s->sp_sel = s->dragging = false;
             backmux_snapshot_free(&s->frozen);
         }
+        bool home = s->spatial_max == s->spatial_up;
         s->cols = p->cols;
         s->rows = p->rows;
         (void)refresh(s);
+        if (home) s->spatial_up = s->spatial_max;
     }
     if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
         s->drawn = false;

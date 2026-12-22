@@ -131,8 +131,8 @@ for text in (b"a", b"ab", b"abc"):
   "$b" send chatview --mouse scroll-up,4,4 || return 1
   wait_gone chatview 'CHAT> abc' || return 1
   "$b" send chatview ',' || return 1
-  "$b" wait chatview --regex '^CHAT> ab *▐?$' --timeout 5000 || return 1
-  "$b" wait chatview --regex '^CHAT> a *▐?$' --timeout 5000 || return 1
+  "$b" wait chatview --regex '^CHAT> ab *(▐)?$' --timeout 5000 || return 1
+  "$b" wait chatview --regex '^CHAT> a *(▐)?$' --timeout 5000 || return 1
   "$b" send chatview -k End || return 1
   "$b" wait chatview --match 'CHAT> abc' --timeout 5000 || return 1
   "$b" end chatview prompt >/dev/null 2>&1 || true

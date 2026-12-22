@@ -136,12 +136,18 @@ with archive.open('r+b') as stream:
     assert stream.read(8) == b'THRUN006'
     stream.seek(0)
     stream.write(b'THRUN005')
-for ext in ('.th6.tail', '.th6.closing', '.th6.gap', '.runs.gap'):
+# Include an older format alongside the current chunks to exercise preservation.
+assert not archive.with_suffix('.th6').exists()
+chunks = archive.with_suffix('.pinot')
+assert list(chunks.glob('*/*_*'))
+import shutil
+shutil.copytree(chunks, old / chunks.name)
+for ext in ('.th6', '.th6.tail', '.th6.closing', '.th6.gap', '.runs.gap'):
     archive.with_suffix(ext).write_bytes(ext.encode())
 for suffix in ('.runs', '.th6', '.th6.tail', '.th6.closing', '.th6.gap', '.runs.gap'):
     f = archive.with_suffix(suffix)
     (old / f.name).write_bytes(f.read_bytes())
-assert len(list(old.iterdir())) == 6
+assert len(list(old.iterdir())) == 7
 PY
   if "$b" manager export separate html "$TEST_ROOT/rejected.html" 1 2>"$TEST_ROOT/export-error"; then return 1; fi
   grep -q 'Unsupported recording format' "$TEST_ROOT/export-error" || return 1
@@ -158,10 +164,15 @@ archive = pathlib.Path(sys.argv[1])
 saved, = archive.parent.glob(archive.name + '.saved.*')
 assert saved.stat().st_mode & 0o077 == 0
 for f in pathlib.Path(sys.argv[2]).iterdir():
-    assert (saved / f.name).read_bytes() == f.read_bytes(), f
+    if f.is_dir():
+        for chunk in f.glob('*/*_*'):
+            assert (saved / f.name / chunk.relative_to(f)).read_bytes() == chunk.read_bytes()
+    else:
+        assert (saved / f.name).read_bytes() == f.read_bytes(), f
 assert archive.read_bytes()[:8] == b'THRUN006'
-assert archive.with_suffix('.th6').read_bytes()[:8] == b'THREC006'
-assert archive.with_suffix('.th6').read_bytes()[16:20] == b'THK6'
+assert not archive.with_suffix('.th6').exists()
+chunks = list(archive.with_suffix('.pinot').glob('*/*_*'))
+assert chunks and all(f.read_bytes().startswith(b'PNCH005') for f in chunks)
 PY
   "$b" manager runs separate --json | python3 -c 'import json,sys; assert [r["run"] for r in json.load(sys.stdin)] == [1]' || return 1
   "$TH6_TEXT" "$file" --when 'new screen' >/dev/null || return 1
@@ -186,13 +197,22 @@ while data.count(b"M") + data.count(b"m") < 5:
       --mouse release,11,6 --mouse move,19,8 || return 1
     "$b" wait rapid --exit --timeout 5000 >/dev/null || return 1
   done
+  # The older writer deferred motion into synthetic beats. Pinot preserves
+  # ordinals within the last real beat without extending process lifetime.
+  local recording
+  recording=$(recording_of rapid) || return 1
   "$b" manager runs rapid --json | python3 -c '
-import json, sys
+import json, pathlib, sys
 first, second = json.load(sys.stdin)
 assert first["end_ns"] < second["start_ns"]
 for run in (first, second):
-    assert run["end_ns"] - run["start_ns"] > 125000000, run
-' || return 1
+    chunks=pathlib.Path(sys.argv[1]).with_suffix(".pinot")
+    if chunks.is_dir():
+        assert run["end_ns"] > run["start_ns"], run
+        assert list((chunks / ("%016x" % run["start_ns"])).glob("0_*")), run
+    else:
+        assert run["end_ns"] - run["start_ns"] > 125000000, run
+' "$recording" || return 1
   for run in 1 2; do
     "$b" manager export rapid html "$dir/rapid$run.html" "$run" || return 1
   done

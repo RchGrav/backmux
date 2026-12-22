@@ -1,10 +1,9 @@
-//! CLI entry for `backmux holder run|attach|inspect` and standalone `backmux-holder`.
+//! CLI entry for `backmux holder run|attach|inspect|repair` and standalone `backmux-holder`.
 //! Works in ALL build variants (`full`, `mux`, `slim`, and standalone holder binary).
 
 use super::hooks::{build_masker_from_pairs, make_wake_pipe, BackmuxHolderHooks, MetaStampConfig};
 use super::wss_client::{run_wss_holder, WssHolderConfig};
 use std::path::PathBuf;
-use th::pinot::archive::PinotArchive;
 use th::pinot::attach::run_attach;
 use th::pinot::holder::{run_holder, HolderConfig};
 use th::pinot::pty_unix::terminal_size;
@@ -16,15 +15,20 @@ pub fn run_cli(args: &[String]) -> Result<i32, String> {
     match sub {
         "run" => cmd_run(&args[1..]),
         "attach" => cmd_attach(&args[1..]),
+        "repair" if args.len() == 2 => {
+            th::pinot::chunks::repair_chunks(std::path::Path::new(&args[1])).map_err(|e| e.to_string())?;
+            Ok(0)
+        }
         "inspect" => cmd_inspect(&args[1..]),
         "-h" | "--help" | "help" => {
-            println!("usage: backmux holder <run|attach|inspect> [options]");
+            println!("usage: backmux holder <run|attach|inspect|repair> [options]");
             println!("  run [--socket PATH] [--stdio] [--wss URL] [--token TOK | --token-env VAR]");
-            println!("      [--ca-cert PEM] [--spool-dir DIR] [--out FILE] [--web ADDR:PORT]");
+            println!("      [--ca-cert PEM] [--spool-dir DIR] [--out DIR] [--web ADDR:PORT]");
             println!("      [--orphan-ttl MS] [--secret-env VAR]... [--meta-out FILE]");
             println!("      [--session-id ID] [--codec stored|zstd] -- CMD...");
             println!("  attach <socket> [--readonly] [--headless]");
-            println!("  inspect <file.pinot | spool_dir>");
+            println!("  inspect <recording_dir | file.pinot | spool_dir>");
+            println!("  repair DIR   Repair a stopped recording in place.");
             Ok(0)
         }
         other => Err(format!("Unknown holder subcommand '{other}'. Run 'backmux holder --help'.")),
@@ -44,7 +48,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     let mut orphan_ttl_ms: Option<u64> = None;
     let mut secret_envs: Vec<String> = Vec::new();
     let mut stdio_cord = false;
-    let mut codec = Codec::Zstd;
+    let mut codec = Codec::Stored;
     let mut i = 0;
 
     while i < args.len() {
@@ -124,6 +128,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         let tok = token.ok_or("Provide --token or --token-env with --wss.")?;
         let sp = spool_dir.ok_or("Provide --spool-dir with --wss.")?;
         let cfg = WssHolderConfig {
+            out_path,
             url,
             token: tok,
             ca_cert,
@@ -140,7 +145,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
             rows,
             cols,
             socket_path,
-            out_path: out_path.clone(),
+            out_path,
             web_bind,
             ready_notify: None,
             codec,
@@ -149,14 +154,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
             orphan_ttl_ms,
             wake_fd: Some(wake_rd),
         };
-        let (code, rec) = run_holder(&cfg, hooks).map_err(|e| e.to_string())?;
-        if let Some(path) = out_path {
-            let bytes = rec
-                .finish()
-                .encode()
-                .map_err(|e| format!("encode error: {e:?}"))?;
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-        }
+        let (code, _) = run_holder(&cfg, hooks).map_err(|e| e.to_string())?;
         Ok(code)
     };
     unsafe {
@@ -174,9 +172,9 @@ fn cmd_attach(args: &[String]) -> Result<i32, String> {
 }
 
 fn cmd_inspect(args: &[String]) -> Result<i32, String> {
-    let target = args.first().ok_or("inspect requires <file.pinot | spool_dir>.")?;
+    let target = args.first().ok_or("inspect requires <recording_dir | file.pinot | spool_dir>.")?;
     let path = PathBuf::from(target);
-    if path.is_dir() {
+    if path.is_dir() && path.join("meta.bin").is_file() {
         let sp = SpoolDir::open_or_create(&path, 24, 80, Codec::Zstd)
             .map_err(|e| e.to_string())?;
         let arch = sp.assemble_archive().map_err(|e| format!("spool error: {e:?}"))?;
@@ -191,8 +189,7 @@ fn cmd_inspect(args: &[String]) -> Result<i32, String> {
             arch.logical.scoped_count()
         );
     } else {
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let arch = PinotArchive::decode(&bytes).map_err(|e| format!("decode error: {e:?}"))?;
+        let (arch, size) = th::pinot::chunks::open(&path).map_err(|e| e.to_string())?;
         println!(
             "PINOT002 v{} codec={:?} size={}x{} blocks={} total_beats={} logical_lines={} bytes={}",
             arch.version,
@@ -202,7 +199,7 @@ fn cmd_inspect(args: &[String]) -> Result<i32, String> {
             arch.blocks.len(),
             arch.total_beats,
             arch.logical.scoped_count(),
-            bytes.len()
+            size
         );
     }
     Ok(0)

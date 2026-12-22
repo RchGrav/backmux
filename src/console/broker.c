@@ -129,7 +129,7 @@ struct broker {
 };
 static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
-    backmux_broker_pipe_close(&b->pipe_lines, &b->rec, b->screen);
+    backmux_broker_pipe_close(&b->pipe_lines, b->screen);
     bm_broker_tap_close(b->capture.tap);
     b->capture.tap = NULL;
     backmux_broker_mask_cleanup(&b->secret_masker, b->log_mask);
@@ -238,7 +238,6 @@ static int program_input(struct broker *b, const void *buf, size_t n, bool keys)
     if (keys) {
         if (b->agy_delivery) bm_agy_update(&b->agy_delivery, NULL);
         backmux_shell_exec_key(b->shell_exec, b->ep.in_fd, b->target, buf, n);
-        backmux_recorder_input(&b->rec, b->screen, buf, n);
     }
     if (b->inq_len + n > b->inq_cap) {
         size_t cap = b->inq_cap ? b->inq_cap : 16384;
@@ -314,7 +313,7 @@ static size_t strip_eof_echo(void *ctx, const char *in, size_t n, char *out) {
 /* Everything the terminal wants sent to the program (query replies, encoded
  * input) goes to the master. While a human terminal is attached it answers
  * the program's queries itself, so the screen's replies are dropped then. */
-static void flush_screen_output(struct broker *b) {
+static void flush_reports(struct broker *b, bool mouse) {
     char buf[4096];
     size_t n;
     while ((n = backmux_screen_take_output(b->screen, buf, sizeof(buf))) > 0) {
@@ -323,9 +322,10 @@ static void flush_screen_output(struct broker *b) {
         if (!b->ep.pty)
             for (size_t i = 0; i < n; i++)
                 if (buf[i] == '\r') buf[i] = '\n';
-        (void)program_write(b, buf, n); /* keys, and the terminal's reports (shell_exec.c tells them apart) */
+        if (program_write(b, buf, n) == 0 && mouse) bm_broker_tap_reports(b->capture.tap, (const uint8_t *)buf, n);
     }
 }
+static void flush_screen_output(struct broker *b) { flush_reports(b, false); }
 
 static int apply_size(struct broker *b, int rows, int cols, bool by_agent) {
     if (!backmux_term_size_valid(cols, rows)) {
@@ -345,7 +345,6 @@ static int apply_size(struct broker *b, int rows, int cols, bool by_agent) {
         if (!same && ioctl(b->ep.in_fd, TIOCSWINSZ, &ws) != 0) return -1;
     }
     backmux_screen_resize(b->screen, rows, cols);
-    backmux_recorder_read(&b->rec, b->screen); /* a resize is recorded when it happens */
     bm_broker_tap_push_resize(b->capture.tap, (uint16_t)rows, (uint16_t)cols);
     b->size_by_agent = by_agent;
     if (b->chat) {
@@ -442,6 +441,11 @@ static int process_framed(struct broker *b, struct attach_client *c) {
             if (len && !stale) {
                 if (b->typing) bm_pty_typing_on_input(b->typing, payload, len, now_ms());
                 if (attach_input(b, payload, len) != 0) return -1;
+                if (c->pane && len >= 6 && payload[0] == 27) {
+                    struct backmux_screen_modes modes;
+                    backmux_screen_modes(b->screen, &modes);
+                    if (modes.mouse != BACKMUX_MOUSE_NONE) bm_broker_tap_reports(b->capture.tap, payload, len);
+                }
             }
         } else if (type == CONSOLE_FRAME_RESIZE) {
             c->pane_start = false;
@@ -450,8 +454,6 @@ static int process_framed(struct broker *b, struct attach_client *c) {
             *(type == CONSOLE_FRAME_STREAM ? &c->stream : &c->no_terminal) = true;
             if (type == CONSOLE_FRAME_NO_TERMINAL && len == 1 && *payload == CONSOLE_PANE)
                 c->pane = c->pane_start = c->needs_repaint = true;
-        } else if (type == CONSOLE_FRAME_COMMIT) {
-            backmux_recorder_commit(&b->rec);
         } else if (type == CONSOLE_FRAME_EOF) {
             if (b->ep.pty) {
                 program_send_eof(b);
@@ -769,7 +771,7 @@ static void handle_send(struct broker *b, struct control_client *c, char *ops) {
             b->have_mouse = true;
             b->mouse_row = (uint16_t)(row < 0 ? 0 : row);
             b->mouse_col = (uint16_t)(col < 0 ? 0 : col);
-            flush_screen_output(b);
+            flush_reports(b, true);
         } else if (*line) {
             control_replyf(c, "error unknown send operation '%s'\n", line);
             return;
@@ -1397,6 +1399,7 @@ static void broker_serve(struct broker *b) {
         nfds_t nfds = 0;
         pfds[nfds++] = (struct pollfd){.fd = b->eof_ms ? -1 : b->ep.out_fd, .events = POLLIN};
         pfds[nfds++] = (struct pollfd){.fd = b->ep.err_fd, .events = POLLIN};
+        if (bm_broker_tap_backpressured(b->capture.tap)) pfds[0].fd = pfds[1].fd = -1;
         nfds_t listener_idx = nfds;
         pfds[nfds++] = (struct pollfd){.fd = b->listener, .events = POLLIN};
         nfds_t exit_idx = nfds, sender_idx = nfds + 1;
@@ -1475,7 +1478,6 @@ static void broker_serve(struct broker *b) {
         }
 
         timeout = backmux_shell_exec_timeout(b->shell_exec, timeout);
-        timeout = backmux_recorder_tick(&b->rec, b->screen, timeout);
 #if defined(__APPLE__)
         if (b->fifo_writer >= 0 && timeout > 1000) timeout = 1000; /* FIFO hang-ups: the quiet pass below */
 #endif
@@ -1635,11 +1637,10 @@ static void broker_serve(struct broker *b) {
                                          &b->log_mask[stream], channel, buf, (size_t)n);
                 b->output_seq += (uint64_t)n;
                 b->last_output_ms = now_ms();
-                if (b->ep.pty) backmux_recorder_foreground(&b->rec, b->ep.in_fd, b->target, backmux_agent_in_foreground);
                 const char *reset = backmux_shell_restore(b->shell_exec, b->ep.in_fd, b->target, b->screen);
-                if (reset) backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, reset, strlen(reset));
-                if (b->ep.pty) backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
-                else backmux_broker_pipe_push(&b->pipe_lines, &b->rec, b->screen, channel, buf, (size_t)n);
+                if (reset) feed_screen(b, reset, strlen(reset));
+                if (b->ep.pty) feed_screen(b, buf, (size_t)n);
+                else backmux_broker_pipe_push(&b->pipe_lines, b->screen, channel, buf, (size_t)n);
                 char *clip = NULL;
                 size_t clip_len = 0;
                 if (b->chat) {
@@ -1664,7 +1665,7 @@ static void broker_serve(struct broker *b) {
             } else if (n == 0) {
                 backmux_broker_log_flush(b->logfd, b->output_index, &b->capture, &b->log_mask[stream], channel);
                 if (!b->ep.pty) {
-                    backmux_broker_pipe_flush(b->pipe_lines, &b->rec, b->screen, channel);
+                    backmux_broker_pipe_flush(b->pipe_lines, b->screen, channel);
                     close(pfds[stream].fd);
                     *(stream ? &b->ep.err_fd : &b->ep.out_fd) = -1;
                 }
@@ -1720,10 +1721,11 @@ static void broker_serve(struct broker *b) {
     }
 
     reap_target(b, true);
-    backmux_broker_pipe_close(&b->pipe_lines, &b->rec, b->screen);
+    backmux_broker_pipe_close(&b->pipe_lines, b->screen);
     write_final_screen(b);
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
-    bm_broker_tap_push_exit(b->capture.tap, exit_code_of(b->target_status));
+    if (b->capture.tap && !bm_broker_tap_push_exit(b->capture.tap, exit_code_of(b->target_status)))
+        (void)backmux_capture_gap(b->log_path, ".pinot", 0);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     close(b->output_index);
     b->output_index = -1;
@@ -1858,8 +1860,8 @@ void backmux_run_console_broker(int parent_pipe,
     b.program_pid = b.target;
     b.relay = options && options->relay;
     if (!b.relay) {
-        b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output);
         b.capture.tap = backmux_broker_tap_open_for(store, run_id, init_rows, init_cols, b.ep.pty);
+        b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output, b.capture.tap);
     }
     if (target_pid_fd >= 0) {
         if (backmux_write_all(target_pid_fd, &b.target, sizeof(b.target)) != 0) {

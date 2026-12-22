@@ -47,7 +47,7 @@ static th_io io_of(int *fd) {
  * timeline. The broker has exclusive ownership of this process record. */
 static int preserve_recording(const char *path, const struct stat *archive) {
     static const char *const parts[] = {
-        ".th6.tail", ".th6.closing", ".th6", ".th6.gap", ".runs.gap", ".runs"
+        ".th6.tail", ".th6.closing", ".th6", ".th6.gap", ".pinot.gap", ".runs.gap", ".runs"
     };
     char dir[BACKMUX_PATH_MAX], saved[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s", path) != 0) return -1;
@@ -62,7 +62,10 @@ static int preserve_recording(const char *path, const struct stat *archive) {
     if (base < 0) return -1;
     char files[sizeof(parts) / sizeof(parts[0])][ID_STR_LEN + 16];
     size_t count = 0;
-    bool durable = false;
+    bool durable = false, moved = false;
+    char chunks[ID_STR_LEN + 16];
+    if (backmux_checked_snprintf(chunks, sizeof(chunks), "%.*s.pinot", (int)len - 5, name) != 0)
+        return -1;
     int result = -1, dest = -1;
     if (!mkdtemp(saved)) goto done;
     dest = open(saved, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -82,6 +85,10 @@ static int preserve_recording(const char *path, const struct stat *archive) {
         if (linkat(base, file, dest, file, 0) < 0) goto done;
         count++;
     }
+    // Directories cannot be hard-linked. Keep the original run index linked
+    // until the chunks and their saved index are durable in the same parent.
+    if (renameat(base, chunks, dest, chunks) == 0) moved = true;
+    else if (errno != ENOENT) goto done;
     if (fsync(dest) || fsync(base)) goto done;
     durable = true;
     for (size_t i = 0; i < count; ++i) {
@@ -90,6 +97,10 @@ static int preserve_recording(const char *path, const struct stat *archive) {
     result = fsync(base);
 done:
     if (dest >= 0) {
+        if (!durable && moved && renameat(dest, chunks, base, chunks) != 0) {
+            // Leave the saved copy with its matching index intact.
+            durable = true;
+        }
         if (!durable) {
             while (count) {
                 if (unlinkat(dest, files[--count], 0)) break;

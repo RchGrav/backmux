@@ -48,7 +48,7 @@ bool backmux_media_exists(const struct backmux_store *store, const char *id, con
     struct stat st;
     char path[BACKMUX_PATH_MAX];
     return backmux_valid_id(id) && backmux_checked_snprintf(path, sizeof(path), "%s/%s%s", store->log_dir, id, suffix) == 0 &&
-           lstat(path, &st) == 0 && S_ISREG(st.st_mode);
+           lstat(path, &st) == 0 && (S_ISREG(st.st_mode) || (!strcmp(suffix, ".pinot") && S_ISDIR(st.st_mode)));
 }
 
 /* The caller holds the process-store lock until the launch record is removed. */
@@ -81,7 +81,7 @@ struct backmux_coverage backmux_coverage_read(const struct backmux_store *store,
     if (!backmux_valid_id(id)) return c;
     c.log_gap = gap(store, id, ".log", &c.log_end);
     c.run_gap = gap(store, id, ".runs", &c.run_ns);
-    c.screen_gap = gap(store, id, ".th6", &c.screen_ns);
+    c.screen_gap = gap(store, id, ".pinot", &c.screen_ns) || gap(store, id, ".th6", &c.screen_ns);
     return c;
 }
 

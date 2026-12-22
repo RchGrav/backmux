@@ -1,6 +1,11 @@
 # Pinot / `pinotcord` Technical Specification (v2.0 — Quad-Stream Split-Plane)
 
-**Status:** Authoritative design specification (supersedes v1 `RowData` `PNSB` scrollback; zero legacy fallback)  
+**Version history**
+
+The v2.0 text below describes the baseline. The unified protocol addendum
+supersedes its periodic anchors, delta chains and spatial plane encoding.
+See the [version 5 implementation notes](../crates/libth/PINOT5.md) for
+the current bytes, controls and remaining differences.
 **Format family:** `PINOT002` / `PNK2` (block) / `PNIX` (index) / `PNSTRM01` (live wire)  
 **Scope:** Standalone `pinotcord` PTY protocol/recorder/player/web-cord binary and embedded Backmux console recording engine (retiring `THREC006`, `src/console/broker.c`, `src/shim/*`, `remote_embed.o`, and `third_party/libvterm`).
 

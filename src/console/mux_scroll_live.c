@@ -25,8 +25,14 @@ struct feed {
 
 static void clear_history(void *ctx);
 static void push_row(void *ctx, int cols, const struct backmux_cell *cells);
-static const struct backmux_screen_hooks watch = {.clear_history = clear_history};
-static const struct backmux_screen_hooks collect = {.clear_history = clear_history, .pushline = push_row};
+static void clear_view(void *ctx) {
+    struct feed *f = ctx;
+    /* Scope the wheel to the new application. Only ED3 discards history
+     * in the terminal recording. Leave an active selection intact. */
+    if (!f->view && f->p->live_cols) clear_history(ctx);
+}
+static const struct backmux_screen_hooks watch = {.clear_history = clear_history, .clear_view = clear_view};
+static const struct backmux_screen_hooks collect = {.clear_view = clear_view, .clear_history = clear_history, .pushline = push_row};
 
 static void clear_history(void *ctx) {
     struct feed *f = ctx;
@@ -34,12 +40,17 @@ static void clear_history(void *ctx) {
     f->view = NULL;
     bm_live_rows_free(f->p->live_rows);
     f->p->live_rows = bm_live_rows_new();
+    f->p->live_cols = 0;
     /* The first new rows can be in the same read as ED3. */
     backmux_screen_set_hooks(f->p->scr, &collect, f);
 }
 
 static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
     struct feed *f = ctx;
+    if (!f->p->live_cols) {
+        f->p->live_cols = cols;
+        if (!f->p->live_rows) f->p->live_rows = bm_live_rows_new();
+    }
     if (f->p->live_rows && !bm_live_rows_push(f->p->live_rows, cols, cells)) {
         if (f->view && f->view->terminal_owned) {
             mux_scroll_leave(f->m);
@@ -47,13 +58,14 @@ static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
         }
         bm_live_rows_free(f->p->live_rows);
         f->p->live_rows = NULL;
+        f->p->live_cols = -1;
     }
     if (mixed(f->view)) displaced(f->view, cols, cells);
 }
 
 void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t len) {
     struct feed f = {m, p, m && m->scroll && m->scroll->pane == p ? m->scroll : NULL};
-    backmux_screen_set_hooks(p->scr, p->live_rows || mixed(f.view) ? &collect : &watch, &f);
+    backmux_screen_set_hooks(p->scr, p->live_cols >= 0 || mixed(f.view) ? &collect : &watch, &f);
     backmux_screen_feed(p->scr, bytes, len);
     backmux_screen_set_hooks(p->scr, NULL, NULL);
     if (mixed(f.view)) f.view->live_dirty = true;
@@ -106,9 +118,10 @@ bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapsho
             backmux_snapshot_free(&live);
             return false;
         }
-        uint64_t count = bm_live_rows_count(s->pane->live_rows);
+        uint64_t count = bm_live_rows_count(s->pane->live_rows, s->cols);
         size_t n = top < count ? count - top : 0;
         if (n > live.rows) n = live.rows;
+        if (n && backmux_screen_row_continues(s->pane->scr, 0)) live.cells[0].flags |= BACKMUX_CELL_WRAPPED;
         memmove(live.cells + n * live.cols, live.cells, (live.rows - n) * live.cols * sizeof(*live.cells));
         bm_live_rows_draw(s->pane->live_rows, top, (int)n, live.cols, live.cells);
         free(out->cells);

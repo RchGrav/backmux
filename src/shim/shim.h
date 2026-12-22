@@ -43,16 +43,6 @@ ssize_t spool_read(const struct spool *s, uint64_t at, void *buf, size_t cap);
 /* Every byte before upto is applied there: deletes the segments it covers. */
 void spool_ack(struct spool *s, uint64_t upto);
 
-/* The Format 6 recording in spool mode (th6.c), sent through the spool
- * log: its header once, its tail's new bytes, each chunk that closed (then
- * its file is deleted), and its end. */
-struct th6_spool {
-    const char *path;
-    bool head_sent;
-    uint64_t tail_start, tail_sent;
-};
-void th6_spool_collect(struct th6_spool *t, struct spool *log, bool finished);
-
 /* Multiplexed loopback TCP tunnel (tunnel.c). */
 #define SHIM_TUNNEL_MAX 32
 

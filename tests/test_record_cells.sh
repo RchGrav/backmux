@@ -321,7 +321,7 @@ os.write(1, b"abc\rXYZ\bQ\rT" + b"\rT"*32 + b"\n" + b"\r|\r/\r-\r\\"*3)
   node - "$page" "$LIBTH_WEB" <<'JS' || return 1
 const assert = require('assert');
 const page = require('./tests/html_page.js')(process.argv[2],process.argv[3]);
-assert(page.recording.starts.length === 1);
+assert(page.head.format === 'pinot002' ? page.recording.arch.blocks.length === 1 : page.recording.starts.length === 1);
 const want = ['a','ab','abc','Xbc','XYc','XYZ','XYQ','TYQ',
               ...[...'|/-\\'.repeat(3)].map(c => 'TYQ'+c)];
 for (const forward of [true,false]) {
@@ -339,8 +339,13 @@ for (const forward of [true,false]) {
 page.show(page.head.to,false);
 const rec = page.recording;
 let written = 0;
-for (const mark of rec.marks) {
-    rec.count(mark.pos,op => { if (op < 224 || op === 248) written++; });
+if (page.head.format === 'pinot002') {
+    for (const block of rec.arch.blocks) for (const beat of block.map.values())
+        for (const op of beat.ops) if (op.pictures)
+            written += op.pictures.filter(p=>p.payload.length).length;
+} else {
+    for (const mark of rec.marks)
+        rec.count(mark.pos,op => { if (op < 224 || op === 248) written++; });
 }
 assert(written > 0 && written <= want.length, 'identical overwrites generated extra writes: '+written);
 JS

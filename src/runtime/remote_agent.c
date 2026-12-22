@@ -91,6 +91,9 @@ static int send_hello(struct remote_link *link, uint64_t session, const char *id
               buf_put(&b, &len, &cap, size, sizeof(size));
     for (char **e = environ; ok && e && *e; e++)
         if (auth_env_pass(*e)) ok = buf_put(&b, &len, &cap, *e, strlen(*e) + 1);
+    /* Login output must never enter either permanent recording store. */
+    static const char private_login[] = "BACKMUX_SHIM_AUTH=1";
+    ok = ok && buf_put(&b, &len, &cap, private_login, sizeof(private_login));
     ok = ok && buf_put(&b, &len, &cap, "", 1);
     for (int i = 0; ok && i < argc; i++) ok = buf_put(&b, &len, &cap, argv[i], strlen(argv[i]) + 1);
     int rc = ok ? remote_link_send(link, SHIM_HELLO, 0, b, len, NULL, 0) : -1;

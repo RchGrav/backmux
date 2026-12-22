@@ -106,14 +106,35 @@ pub(super) fn merge_archives(
         }
     }
 
+    // Propagate unsealed `LogicalReflow` inverse entries into `arch.undo` so
+    // backward seeks across an open reflow restore pre-reflow lines cleanly.
+    let mut has_open_reflow = false;
+    for oblk in open_blocks.values() {
+        for rec in oblk.records.values() {
+            for op in &rec.ops {
+                if let th::pinot::block::BeatOp::LogicalReflow { undo_off, op: rop } = op {
+                    has_open_reflow = true;
+                    if *undo_off == arch.undo.byte_len() + 1 {
+                        arch.undo.push(&th::pinot::undo::UndoEntry::LogicalReflow(rop.inverted()));
+                    }
+                }
+            }
+        }
+    }
+
     // Overlay open live logical lines onto spool logical arena without losing osc8/inherited_rows.
     let live_lg = materialized_logical(live_player);
-    if arch.logical.lines.len() < live_lg.lines.len() {
-        arch.logical.lines.resize_with(live_lg.lines.len(), Default::default);
-    }
-    for (&id, line) in &live_player.line_overlay {
-        if id < arch.logical.lines.len() {
-            arch.logical.lines[id] = line.clone();
+    if has_open_reflow {
+        let target_len = (live_player.logical_head as usize).min(live_lg.lines.len());
+        arch.logical.lines = live_lg.lines[..target_len].to_vec();
+    } else {
+        if arch.logical.lines.len() < live_lg.lines.len() {
+            arch.logical.lines.resize_with(live_lg.lines.len(), Default::default);
+        }
+        for (&id, line) in &live_player.line_overlay {
+            if id < arch.logical.lines.len() {
+                arch.logical.lines[id] = line.clone();
+            }
         }
     }
     if arch.logical.osc8.is_empty() && !live_lg.osc8.is_empty() {

@@ -103,3 +103,12 @@ void backmux_broker_write_beside_log(const struct backmux_store *store, const ch
     }
     backmux_store_unlock(lock);
 }
+
+struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
+                                                bool pty, bool split_output, struct bm_broker_tap *tap) {
+    uint64_t origin;
+    struct backmux_recorder *r = backmux_recorder_index_open(log_path, logfd, screen, pty, split_output, &origin);
+    if (r && !bm_broker_tap_record(tap, log_path, origin))
+        (void)backmux_capture_gap(log_path, ".pinot", 0);
+    return r;
+}

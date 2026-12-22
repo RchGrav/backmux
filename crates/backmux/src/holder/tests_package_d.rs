@@ -9,7 +9,7 @@ fn cord_registry_handles_over_1mib_fragmented_spool_and_idempotent_lost_ack() {
     use crate::web::state::{StatusTracker, WebStatusFile};
     use std::sync::{mpsc, Arc};
     use std::time::Duration;
-    use th::pinot::layers::{spatial_flags, SpatialState, NUM_LAYERS};
+    use th::pinot::layers::{spatial_flags, SpatialState};
     use th::pinot::recorder::PinotRecorder;
     use th::pinot::spool::{SpoolDir, SpoolKind};
     use th::pinot::vt::PinotVt;
@@ -56,19 +56,16 @@ fn cord_registry_handles_over_1mib_fragmented_spool_and_idempotent_lost_ack() {
 
     // Build >1 MiB SealGroup (512x512 6-plane non-zero grid) + a follow-up small seal.
     let dim = 512u16;
-    let cells = usize::from(dim) * usize::from(dim);
     let mut rec = PinotRecorder::new(dim, dim, Codec::Stored);
     let mut sp = SpatialState::new(dim, dim);
     sp.resize_spatial(dim, dim, dim, spatial_flags::ALT_SCREEN);
-    for (l, layer) in sp.grid.layers.iter_mut().enumerate().take(NUM_LAYERS) {
-        let mut plane = vec![0u8; cells];
-        for (i, b) in plane.iter_mut().enumerate() {
-            *b = ((i.wrapping_mul(19) ^ (l * 29 + i / 11)) & 0xff) as u8;
+    for (i, cell) in sp.grid.data.iter_mut().enumerate() {
+        for (l, b) in cell.iter_mut().enumerate() {
+            *b = ((i.wrapping_mul(19) ^ (l * 29 + i / 11)) & 0xff) as u32;
             if *b == 0 {
                 *b = 3;
             }
         }
-        layer.planes.push(plane);
     }
     rec.spatial_curr = sp;
     rec.commit_beat(0).unwrap();
@@ -174,6 +171,7 @@ fn wss_holder_releases_bare_clear_hold_mid_session_and_flushes_unclosed_sync_at_
     // blocks for line 2 then emits unclosed CSI ?2026h final frame right before exiting.
     let script = r"stty -echo; printf '\033[?1049h\033[1;1HSTART'; IFS= read -r _; printf '\033[2J'; IFS= read -r _; printf '\033[?2026h\033[1;1HSYNC_EOF'";
     let cfg = WssHolderConfig {
+        out_path: Some(dir.join("session.pinot")),
         url: format!("ws://127.0.0.1:{}/ws/cord/wss-hold-1?role=holder", addr.port()),
         token: tok.clone(),
         ca_cert: None,
@@ -238,10 +236,15 @@ fn wss_holder_releases_bare_clear_hold_mid_session_and_flushes_unclosed_sync_at_
     let rc = holder_thr.join().unwrap().expect("run_wss_holder");
     assert_eq!(rc, 0);
 
-    // #40: assembled archive reports version 4 and retains SYNC_EOF.
+    let local = th::pinot::chunks::read_chunks(&dir.join("session.pinot")).unwrap();
+    let mut reader = PinotPlayer::from_archive(local);
+    reader.seek_beat(reader.archive.total_beats - 1).unwrap();
+    assert!(dump_screen_text(&reader.spatial.grid, &reader.glyphs).contains("SYNC_EOF"));
+
+    // #40: assembled archive reports version 5 and retains SYNC_EOF.
     let hub_sp = SpoolDir::open_or_create(&hub_spool_dir, 6, 24, Codec::Stored).unwrap();
     let arch = hub_sp.assemble_archive().expect("assemble hub wss archive");
-    assert_eq!(arch.version, 4);
+    assert_eq!(arch.version, 5);
     assert!(!arch.blocks.is_empty());
     let mut p = PinotPlayer::from_archive(arch);
     let mut saw_sync_eof = false;

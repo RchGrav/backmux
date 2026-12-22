@@ -27,6 +27,7 @@ pub struct WssHolderConfig {
     pub token: String,
     pub ca_cert: Option<PathBuf>,
     pub spool_dir: PathBuf,
+    pub out_path: Option<PathBuf>,
     pub command: Vec<String>,
     pub rows: u16,
     pub cols: u16,
@@ -37,6 +38,7 @@ pub struct WssHolderConfig {
 /// over `ws://` or `wss://` with persistent local `PNK2`/`PNLG`/`PNUN` spooling,
 /// reconnect replay, monotonic `CTRL_SPOOL_ACK` pruning, and `CTRL_TOMBSTONE_REAP`.
 pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::Result<i32> {
+    let mut writer = cfg.out_path.as_deref().map(th::pinot::chunks::ChunkWriter::create).transpose()?;
     let child = PtyChild::spawn(&cfg.command, cfg.rows, cfg.cols)?;
     let mut spool = SpoolDir::open_or_create(&cfg.spool_dir, cfg.rows, cfg.cols, cfg.codec)?;
     let tombstone_flag = hooks.tombstone_flag();
@@ -249,6 +251,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
         // Commit beat & spool sealed blocks/scrollback (even while disconnected!).
         if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
             if let Some(rec) = core.try_commit_beat() {
+                if let Some(w) = &mut writer { w.append(&core.rec, &rec)?; }
                 let mut enc = Vec::new();
                 rec.encode(&mut enc);
                 let tf = core.timed_live_frame(core.rec.beat, enc);
@@ -282,6 +285,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
     drain_pty_final(&child, &mut core);
     core.vt.finish(&mut core.rec);
     if let Some(rec) = core.try_commit_beat() {
+        if let Some(w) = &mut writer { w.append(&core.rec, &rec)?; }
         let mut enc = Vec::new();
         rec.encode(&mut enc);
         let tf = core.timed_live_frame(core.rec.beat, enc);
@@ -302,6 +306,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
         let frames = spool_sync(&core, &mut spool, &mut sync_st, true);
         flush_spool_ws(&mut ws, frames, &mut next_frag_id);
     }
+    if let Some(w) = &mut writer { w.seal()?; }
     core.hooks.on_child_exit(exit_code);
     if let Some(conn) = ws.as_mut() {
         let _ = send_wire(conn, &WireFrame::Event(DnEvent::ChildExit(exit_code)), &mut next_frag_id);

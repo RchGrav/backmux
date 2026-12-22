@@ -99,7 +99,7 @@ struct viewer_state {
     uint64_t play_us;      /* the playhead, on the index's clock (microseconds) */
     size_t play_pos;       /* records revealed: those at or before the playhead */
     uint64_t play_wall_us; /* when the playhead was last moved (monotonic) */
-    double play_carry;     /* the part of a microsecond not yet moved: slow motion loses none */
+    int play_carry; /* signed 1/128 microseconds */
     bool dragging_playhead, big_clock;
     char clock_drawn[16];  /* the large timecode as it stands on screen; empty: draw all of it */
     unsigned source_mask; /* 0 == all sources visible */

@@ -237,9 +237,9 @@ fn fts5_indexes_pinot_v3_spatial_rotate_inline_frames() {
             }
         }
     }
-    assert!(saw_rotate, "fixture must exercise PINOT002 v3 SpatialRotate (0x15)");
+    assert!(saw_rotate, "fixture must exercise PINOT002 v5 SpatialRotate (0xf4)");
     let bytes = rec.finish().encode().unwrap();
-    assert_eq!(PinotArchive::decode(&bytes).unwrap().version, 4);
+    assert_eq!(PinotArchive::decode(&bytes).unwrap().version, 5);
     fs::write(repo.join(".backmux/recordings/rotated.pinot"), bytes).unwrap();
 
     let project = Project::resolve(&repo).unwrap();
@@ -254,5 +254,5 @@ fn fts5_indexes_pinot_v3_spatial_rotate_inline_frames() {
             ..Default::default()
         })
         .unwrap();
-    assert!(hits.total_hits >= 1, "expected FTS5 hit across SpatialRotate (0x15)");
+    assert!(hits.total_hits >= 1, "expected FTS5 hit across SpatialRotate (0xf4)");
 }

@@ -62,10 +62,14 @@ static int add_media(const struct backmux_store *store, struct inventory *items)
         const char *suffix = entry->d_name + ID_HEX_LEN;
         bool log = !strcmp(suffix, ".log") || !strcmp(suffix, ".output");
         bool recording = backmux_recording_suffix(suffix);
-        bool gap = !strcmp(suffix, ".log.gap") || !strcmp(suffix, ".runs.gap") || !strcmp(suffix, ".th6.gap");
+        bool gap = !strcmp(suffix, ".log.gap") || !strcmp(suffix, ".runs.gap") || !strcmp(suffix, ".th6.gap") || !strcmp(suffix, ".pinot.gap");
         if (!log && !recording && !gap) continue;
         struct stat st;
-        if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+        bool chunks = S_ISDIR(st.st_mode) && !strcmp(suffix, ".pinot");
+        if (chunks) {
+            st.st_blocks = 0;
+        } else if (!S_ISREG(st.st_mode)) continue;
         if (recording && backmux_recording_duplicate(dirfd(dir), entry->d_name, &st)) continue;
         char id[ID_STR_LEN];
         memcpy(id, entry->d_name, ID_HEX_LEN);
@@ -80,6 +84,10 @@ static int add_media(const struct backmux_store *store, struct inventory *items)
         item->log = log;
         item->recording = recording;
         uint64_t bytes = st.st_blocks > 0 && (uint64_t)st.st_blocks <= UINT64_MAX / 512 ? (uint64_t)st.st_blocks * 512 : 0;
+        if (chunks) {
+            bytes = backmux_pinot_allocated(dirfd(dir), entry->d_name);
+            if (bytes == UINT64_MAX) { rc = -1; break; }
+        }
         if (log) item->log_bytes = bytes;
         else item->recording_bytes = bytes;
         item->created_ns = (int64_t)st.st_mtime * 1000000000;

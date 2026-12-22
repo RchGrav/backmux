@@ -185,12 +185,15 @@ int backmux_connect_console_socket(const char *sock_path);
  * terminal can continue without recording. */
 struct backmux_screen;
 struct backmux_recorder;
+struct bm_broker_tap;
+struct backmux_recorder *backmux_recorder_index_open(const char *log_path, int logfd, struct backmux_screen *screen,
+                                                     bool pty, bool split_output, uint64_t *origin);
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
-                                         bool pty, bool split_output);
+                                         bool pty, bool split_output, struct bm_broker_tap *tap);
 /* The remote shim spools run events and screen chunks separately.
  * The run begins no earlier than not_before_ns. */
 struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, const void *data, size_t len), void *ctx,
-                                                     const char *th6, struct backmux_screen *screen,
+                                                     uint64_t *origin, struct backmux_screen *screen,
                                                      uint64_t not_before_ns);
 /* Open NAME.runs for local capture or remote replay. Keep *fd at its
  * address until the writer closes. Return 1 after preserving an unsupported
@@ -201,21 +204,11 @@ int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w,
 /* The Zstandard level of a closed Format 6 chunk (NAME.th6): high, since a
  * chunk is compressed once, on a thread of its own. */
 #define BACKMUX_MOVES_LEVEL 12
-void backmux_recorder_foreground(struct backmux_recorder **rp, int master, pid_t root,
-                                 bool (*agent)(int, pid_t, char *, size_t));
-void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen *screen,
-                          void (*feed)(void *, const char *, size_t), void *context,
-                          unsigned channel, const char *buf, size_t len);
-void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_screen *screen);
-void backmux_recorder_input(struct backmux_recorder **rp, const struct backmux_screen *screen,
-                            const void *buf, size_t len);
-int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux_screen *screen, int64_t timeout_ms);
 /* Ends the recording; gives the latest time it recorded (0 when there was
  * no recorder). Its times are the wall clock at its start plus the time
  * since, so they can be ahead of the wall clock once that is set back: a
  * run that follows in the same archive starts no earlier than this. */
 uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_screen *screen, bool ended, int wait_status);
-void backmux_recorder_commit(struct backmux_recorder **rp);
 
 /* Control request text (src/console/request.c): hex payloads decoded in
  * place (the decoded length, or -1), and "key=value" lookup in a
@@ -243,11 +236,11 @@ void backmux_broker_log_flush_all(int logfd, int output_index, struct backmux_lo
                                   struct bm_mask_stream *streams[2], bool pty);
 struct bm_pipe_lines;
 void backmux_broker_feed_screen(struct backmux_screen *screen, bool pty, const char *buf, size_t n);
-void backmux_broker_pipe_push(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+void backmux_broker_pipe_push(struct bm_pipe_lines **pl,
                               struct backmux_screen *screen, unsigned channel, const char *buf, size_t n);
-void backmux_broker_pipe_flush(struct bm_pipe_lines *pl, struct backmux_recorder **rec,
+void backmux_broker_pipe_flush(struct bm_pipe_lines *pl,
                                struct backmux_screen *screen, unsigned channel);
-void backmux_broker_pipe_close(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+void backmux_broker_pipe_close(struct bm_pipe_lines **pl,
                                struct backmux_screen *screen);
 char *backmux_broker_pipe_pending_text(const struct bm_pipe_lines *pl, struct bm_masker *masker);
 int backmux_broker_replay_pending(int output, bool split_output,

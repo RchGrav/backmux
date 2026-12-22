@@ -311,6 +311,7 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     }
     p->painted = now;
     th_cursor cursor;
+    if (p->recording.moves.play) (void)th_play_set_shift(p->recording.moves.play, p->transport.mode == VCR_PLAYING ? ilogb(p->transport.v) : 0);
     if (play_search_frame(&p->search, p->recording.reader, p->recording.moves.play, &p->frame, cols, rows - 1))
         cursor = (th_cursor){0};
     else if (backmux_recording_frame(&p->recording, p->at, p->at < p->end, cols, rows - 1, &p->frame, &cursor) != 0)

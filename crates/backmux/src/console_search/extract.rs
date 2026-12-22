@@ -221,6 +221,13 @@ pub fn extract_pinot_archive(
 }
 
 pub fn extract_pinot_file(path: &Path, masker: &SecretMasker) -> Result<Vec<ExtractedLine>, String> {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        let (size,_) = file_stats(path).ok_or_else(|| "Cannot measure the recording.".to_string())?;
+        if size as u64 > MAX_PINOT_BYTES { return Err("Recording exceeds the search size limit.".into()); }
+        let archive = th::pinot::chunks::read_chunks(path)
+            .map_err(|e| format!("Cannot read recording {} ({e})", path.display()))?;
+        return extract_pinot_archive(&archive, masker);
+    }
     let bytes = read_regular_bounded(path, MAX_PINOT_BYTES)?;
     let archive = PinotArchive::decode(&bytes)
         .map_err(|e| format!("cannot decode pinot archive {}: {e:?}", path.display()))?;
@@ -404,7 +411,7 @@ fn find_store_media(store_dir: &Path, id: &str) -> Option<(PathBuf, SourceFormat
     ];
     for dir in &dirs {
         let p = dir.join(format!("{id}.pinot"));
-        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir() || (m.is_file() && m.len() > 0)) {
             return Some((p, SourceFormat::Pinot));
         }
     }

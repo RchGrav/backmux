@@ -13,6 +13,7 @@ use std::sync::Arc;
 use th::{
     io::FileStorage,
     reader::Reader,
+    search::Source,
     rec::viewport::Viewport,
     state::State,
 };
@@ -54,6 +55,7 @@ pub(super) struct Player {
     pub run: Run,
     reader: Reader<FileStorage>,
     screens: Option<Viewport>,
+    pinot: Option<th::ffi_rec::PinotViewport>,
     cols: u32,
     rows: u32,
 }
@@ -65,6 +67,11 @@ impl Player {
         }
         let mut index = archive.index()?;
         let run = index.run(Some(number))?;
+        let pinot = run.archive.pinot(run.reference.start_ns)
+            .and_then(|session| session.filter(|(origin, _)| *origin == run.reference.start_ns)
+                .map(|(origin, archive)| th::ffi_rec::PinotViewport::from_archive(archive, 0, origin))
+                .transpose())
+            .map_err(|_| failure("recording_unavailable", "Cannot open the recorded screens for this run."))?;
         let screens = index.screens.map(|recording| {
             let mut view = Viewport::new(recording);
             view.select_run(th::run::RunWindow {
@@ -77,6 +84,7 @@ impl Player {
         Ok(Self {
             run,
             reader: index.reader,
+            pinot,
             screens,
             cols,
             rows,
@@ -102,6 +110,12 @@ impl Player {
                 "frame_unavailable",
                 "This run has no frame at the requested time.",
             ));
+        }
+        if let Some(view) = &mut self.pinot {
+            let mut state = State::new(1, 1).map_err(failed)?;
+            view.seek(at, false).map_err(failed)?;
+            view.fill(&mut state, Some((self.rows, self.cols))).map_err(failed)?;
+            return Ok((selected - start, Frame::project(state, masker)?));
         }
         let beat = self
             .reader

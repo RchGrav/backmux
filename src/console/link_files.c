@@ -13,7 +13,7 @@
 #define WAIT_MS 10000
 #define RANGES 256
 
-static const char *const kinds[] = {"th6", "closing", "tail", "runs"};
+static const char *const kinds[] = {"th6", "closing", "tail", "runs", "pinot"};
 
 /* One file: the copy of its bytes here, and the last answer held in memory. */
 struct copy {
@@ -38,7 +38,7 @@ struct link_files {
     bool answered; /* the stream is up */
     bool dead;     /* the machine did not answer: each call fails at once */
     bool missing;  /* the process has no recording there */
-    struct copy k[4];
+    struct copy k[BACKMUX_RECORDING_PINOT + 1];
 };
 
 /* ---- the copy ------------------------------------------------------------------ */
@@ -219,7 +219,7 @@ static int io_size(void *ctx, int file, uint64_t *size_out) {
     struct link_files *f = ctx;
     char line[32], head[64];
     unsigned long long size, ino;
-    if (file < 0 || file > BACKMUX_RECORDING_RUNS) return -1;
+    if (file < 0 || file > BACKMUX_RECORDING_PINOT) return -1;
     snprintf(line, sizeof(line), "s %s\n", kinds[file]);
     if (ask(f, line, head, sizeof(head)) != 0 || sscanf(head, "o %llu %llu", &size, &ino) != 2) return -1;
     sized(&f->k[file], size, ino);
@@ -229,7 +229,7 @@ static int io_size(void *ctx, int file, uint64_t *size_out) {
 
 static int io_read(void *ctx, int file, uint64_t offset, void *data, size_t len) {
     struct link_files *f = ctx;
-    if (file < 0 || file > BACKMUX_RECORDING_RUNS) return -1;
+    if (file < 0 || file > BACKMUX_RECORDING_PINOT) return -1;
     struct copy *k = &f->k[file];
     if (k->win_len && k->win_at <= offset && offset + len <= k->win_at + k->win_len) {
         memcpy(data, k->win + (offset - k->win_at), len);
@@ -321,7 +321,7 @@ struct link_files *link_files_open(const struct backmux_store *store, const char
     bool cache = backmux_checked_snprintf(dir, sizeof(dir), "%s/links/cache/%s", store->base, machine) == 0 &&
                  backmux_mkdir_p_mode(dir, 0700) == 0;
     if (cache) prune(store, dir, machine);
-    for (int i = 0; i <= BACKMUX_RECORDING_RUNS; i++) {
+    for (int i = 0; i <= BACKMUX_RECORDING_PINOT; i++) {
         f->k[i].fd = -1;
         /* .closing and .tail are replaced while the recording runs: never copied */
         if (cache && (i == BACKMUX_RECORDING_TH6 || i == BACKMUX_RECORDING_RUNS)) copy_open(&f->k[i], dir, id, kinds[i]);
@@ -343,7 +343,7 @@ int link_files_ready(struct link_files *f) {
 void link_files_close(struct link_files *f) {
     if (!f) return;
     close(f->to), close(f->from); /* the helper sees its input end, and ends */
-    for (int i = 0; i <= BACKMUX_RECORDING_RUNS; i++) {
+    for (int i = 0; i <= BACKMUX_RECORDING_PINOT; i++) {
         if (f->k[i].fd >= 0) close(f->k[i].fd);
         free(f->k[i].win);
     }
@@ -355,7 +355,7 @@ void link_files_io(struct link_files *f, struct backmux_recording_io *io) {
 }
 
 void link_files_stable(struct link_files *f, int file, uint64_t end) {
-    if (!f || file < 0 || file > BACKMUX_RECORDING_RUNS) return;
+    if (!f || file < 0 || file > BACKMUX_RECORDING_PINOT) return;
     struct copy *k = &f->k[file];
     uint64_t size;
     if (!k->checked && (!k->data[0] || io_size(f, file, &size) != 0)) return; /* its inode is not known yet */

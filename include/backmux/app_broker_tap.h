@@ -26,12 +26,19 @@ enum bm_tap_action_kind {
 struct bm_broker_tap *bm_broker_tap_open(const char *sock_path, uint16_t rows, uint16_t cols, bool is_pty);
 
 /* Borrowed non-blocking read fd signalling queued actions (valid until close). */
+/* Resume PTY reads when the action fd signals capacity. Borrowed for the call. */
+bool bm_broker_tap_backpressured(const struct bm_broker_tap *tap);
 int bm_broker_tap_fd(const struct bm_broker_tap *tap);
 
 /* Borrowed masked bytes copied before returning. Safe to call with NULL tap or len == 0. */
 void bm_broker_tap_push_output(struct bm_broker_tap *tap, const uint8_t *masked_bytes, size_t len);
+/* Input is borrowed until return. Only decoded pointer reports are queued. */
+void bm_broker_tap_reports(struct bm_broker_tap *tap, const uint8_t *data, size_t len);
 void bm_broker_tap_push_resize(struct bm_broker_tap *tap, uint16_t rows, uint16_t cols);
-void bm_broker_tap_push_exit(struct bm_broker_tap *tap, int32_t exit_code);
+/* log_path is borrowed only for this call. The observer owns the recording.
+ * Exit waits for the final frame and returns false on a recording error. */
+bool bm_broker_tap_record(struct bm_broker_tap *tap, const char *log_path, uint64_t origin_ns);
+bool bm_broker_tap_push_exit(struct bm_broker_tap *tap, int32_t exit_code);
 
 /* Peek the front queued action without dropping remaining input bytes.
  * Returns 1 if an action is ready, 0 if empty. Call consume with accepted bytes. */

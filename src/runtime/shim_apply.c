@@ -6,8 +6,8 @@
 #include "th.h"
 #include "th_rec.h"
 
-/* Apply remote run events to NAME.runs and compress closed chunks
- * into NAME.th6 with the timestamps supplied by the holder. */
+/* Apply remote run events to NAME.runs and append holder ranges
+ * into NAME.pinot with the timestamps supplied by the holder. */
 
 static int fail(struct shim_apply *a, const char *what) {
     if (!a->why[0]) snprintf(a->why, sizeof(a->why), "%s", what);
@@ -76,11 +76,14 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
     int opened = backmux_record_archive_open(a->run_file, &a->run_file_fd, &a->w, &through, !applied || a->had_exit);
     if (opened < 0 || th_calls_open(&a->calls) != TH_OK)
         return fail(a, "cannot open the recording");
+    if (a->applied && !a->had_exit && th_runs_resume(a->w) == TH_OK) a->replay = true;
     if (opened > 0) a->has_screens = a->has_tail = false;
     /* A run starts no earlier than the recording already reaches. */
     a->archive_ns = through;
     th_play *p = NULL;
-    if (th_play_open(a->th6, &p) == TH_OK) {
+    char pinot[BACKMUX_PATH_MAX];
+    if ((suffixed(pinot, a->log_path, ".pinot") && th_play_open(pinot, &p) == TH_OK) ||
+        th_play_open(a->th6, &p) == TH_OK) {
         a->has_screens = true;
         if (th_play_range(p, &origin, &end) == TH_OK && end > through) through = end;
         th_play_close(p);
@@ -155,6 +158,12 @@ static bool screens(struct shim_apply *a) {
     return a->rx != NULL;
 }
 
+static int render_terminal(void *ctx, const void *data, size_t len) {
+    struct shim_apply *a = ctx;
+    /* The receiver deduplicates replay by beat. Checkpoint at the batched ACK. */
+    return backmux_write_all(a->out, data, len);
+}
+
 static int record(struct shim_apply *a, unsigned char type, const unsigned char *p, size_t n) {
     switch (type) {
     case SHIM_REC_STDERR:
@@ -175,6 +184,15 @@ static int record(struct shim_apply *a, unsigned char type, const unsigned char 
         a->replay = true;
         if (a->calls) th_calls_close(a->calls), a->calls = NULL;
         return th_calls_open(&a->calls) == TH_OK ? 0 : fail(a, "cannot open the recording");
+    case SHIM_REC_PINOT: {
+        /* Save the identity once so a relay killed before its first batch
+         * can recognize the running process and resume its run index. */
+        if (a->run != a->durable_run) a->output_pending = true;
+        char root[BACKMUX_PATH_MAX];
+        if (a->stream || !suffixed(root, a->log_path, ".pinot") || !th_capture_receive(&a->pinot, root, p, n, a, render_terminal))
+            return fail(a, "cannot apply Pinot terminal frame");
+        return 0;
+    }
     case SHIM_REC_TH6_HEAD: return th6_head(a, p, n);
     case SHIM_REC_TH6_TAIL: return screens(a) ? th6_tail(a, p, n) : fail(a, "missing screen history");
     case SHIM_REC_TH6_CHUNK:
@@ -193,6 +211,7 @@ static int record(struct shim_apply *a, unsigned char type, const unsigned char 
         }
         return 0;
     case SHIM_REC_EXIT:
+        if (!th_capture_rx_close(&a->pinot)) return fail(a, "cannot seal terminal recording");
         if (n < 4 || a->held_len) return fail(a, "incomplete final record");
         a->exited = true, a->status = (int)remote_get_u32(p);
         return 0;
@@ -288,6 +307,7 @@ static int publish(struct shim_apply *a) {
 static int sync_data(struct shim_apply *a) {
     char path[BACKMUX_PATH_MAX];
     if (!a->run || a->held_len || a->run_file_fd < 0 || !a->w) return -1;
+    if (!th_capture_rx_checkpoint(a->pinot)) return -1;
     if (a->calls_dirty && th_commit(a->w) != TH_OK) return -1;
     a->calls_dirty = false;
     struct stat archive, named;
@@ -322,6 +342,7 @@ void shim_apply_reconnect(struct shim_apply *a) {
 }
 
 void shim_apply_close(struct shim_apply *a) {
+    (void)th_capture_rx_close(&a->pinot);
     if (a->rx) th_rec_rx_close(a->rx);
     if (a->calls) th_calls_close(a->calls);
     if (a->w) (void)th_writer_close(a->w);

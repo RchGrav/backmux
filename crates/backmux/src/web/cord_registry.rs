@@ -118,7 +118,7 @@ impl CordEntry {
     fn record_open(&mut self, beat: u64, pre_w: u16, pre_h: u16, pre_head: u64, rec: &BeatRecord) {
         let bidx = (beat / u64::from(BLOCK_BEATS)) as u32;
         let bib = (beat % u64::from(BLOCK_BEATS)) as u16;
-        let mut archived = rec.archived_copy();
+        let Ok(mut archived) = self.live_player.retain_current(rec) else { return };
         archived.beat_in_block = bib;
         self.open_blocks
             .entry(bidx)

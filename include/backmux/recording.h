@@ -7,7 +7,8 @@
  * _CLOSING NAME.th6.closing and _TAIL NAME.th6.tail (th_play_io's numbers),
  * and _RUNS NAME.runs. size: 0 with the file's size, or -1 when it is not
  * there; read_at: 0 with all len bytes at offset, or -1. */
-enum { BACKMUX_RECORDING_TH6, BACKMUX_RECORDING_CLOSING, BACKMUX_RECORDING_TAIL, BACKMUX_RECORDING_RUNS };
+enum { BACKMUX_RECORDING_TH6, BACKMUX_RECORDING_CLOSING, BACKMUX_RECORDING_TAIL, BACKMUX_RECORDING_RUNS,
+       BACKMUX_RECORDING_PINOT };
 struct backmux_recording_io {
     void *ctx;
     int (*size)(void *ctx, int file, uint64_t *size_out);

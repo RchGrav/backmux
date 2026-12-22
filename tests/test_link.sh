@@ -76,6 +76,7 @@ link_attach_steps() {
 import pathlib, sys
 root, ident = pathlib.Path(sys.argv[1]), sys.argv[2]
 parts = [root / (ident + ext) for ext in ('.runs', '.th6', '.th6.tail', '.th6.closing')]
+parts.extend((root / (ident + ".pinot")).glob("*/*_*"))
 stats = [p.stat() for p in parts if p.is_file()]
 print(sum({(s.st_dev, s.st_ino): s.st_blocks * 512 for s in stats}.values()))
 PYBYTES

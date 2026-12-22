@@ -120,6 +120,8 @@ bool backmux_recording_duplicate(int dir, const char *name, const struct stat *s
 bool backmux_recording_suffix(const char *suffix);
 bool backmux_recording_exists(const struct backmux_store *store, const char *id);
 /* Disk allocation at the process-list snapshot. UINT64_MAX means unknown. */
+uint64_t backmux_pinot_allocated(int dir, const char *name);
+int backmux_remove_pinot(int dir, const char *name);
 uint64_t backmux_recording_allocated_at(int dir, const char *id);
 int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *bytes);
 /* Choose a name shared by processes and operator inboxes, honoring records,

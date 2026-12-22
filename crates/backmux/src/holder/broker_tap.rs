@@ -1,4 +1,4 @@
-//! Non-displacing in-memory `PNSTRM01` observer attached to a C broker (`bm_broker_tap`).
+//! Non-displacing `PNSTRM01` observer attached to a C broker (`bm_broker_tap`).
 //!
 //! Serves `<console_dir>/<run_id>.pinot.sock` (`0600`) with zero duplicate PTY,
 //! zero VT query replies sent to the child, zero Vault secrets (fed only the
@@ -15,7 +15,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc,Arc, Mutex};
+use th::pinot::chunks::ChunkWriter;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use th::pinot::holder::HolderCore;
@@ -40,21 +41,38 @@ struct TapClient {
     frag_id: u32,
     detached: bool,
     closed: bool,
+    resync: bool,
 }
 
 impl TapClient {
     fn queue_frame(&mut self, frame: &WireFrame) {
-        if self.tx.len() >= MAX_CLIENT_TX_BYTES {
-            self.closed = true;
-            return;
+        let update=matches!(frame,WireFrame::Frame(_)|WireFrame::TimedFrame{kind:TimedFrameKind::Live,..});
+        if update && (self.resync || self.tx.len()>=MAX_CLIENT_TX_BYTES) {
+            // Finish the bytes already handed to the socket, including any
+            // fragment suffix. Replace all subsequent live updates together.
+            self.resync=true;
+            return
         }
+        self.enqueue(frame);
+    }
+    fn enqueue(&mut self,frame:&WireFrame){
         for pkt in frame.encode_packets(&mut self.frag_id) {
             self.tx.extend_from_slice(&pkt);
         }
     }
 
-    fn flush_tx(&mut self) {
-        while !self.tx.is_empty() {
+    fn flush_tx(&mut self, core:&HolderCore<()>) {
+        loop {
+            if self.tx.is_empty(){
+                if !std::mem::take(&mut self.resync){break}
+                if self.client_caps.unwrap_or(0)&caps::WANT_TIMED_FRAMES!=0 {
+                    self.enqueue(&core.timed_resync_frame(TimedFrameKind::LiveResync));
+                } else if !self.detached {
+                    let [_,dict,kf]=core.bootstrap_frames();
+                    self.enqueue(&dict);
+                    self.enqueue(&kf);
+                }else{break}
+            }
             match self.stream.write(&self.tx) {
                 Ok(0) => {
                     self.closed = true;
@@ -89,7 +107,7 @@ impl BrokerTap {
         let (to_tap_rd, to_tap_wr) = make_wake_pipe()?;
         let (to_broker_rd, to_broker_wr) = make_wake_pipe()?;
         let shared = Arc::new(TapShared {
-            events: Mutex::new(VecDeque::new()),
+            events:Default::default(), pending:Default::default(),
             actions: Mutex::new(ActionQueue { items: VecDeque::new(), queued_bytes: 0 }),
             to_tap_wr,
             to_broker_wr,
@@ -113,6 +131,8 @@ impl BrokerTap {
         })
     }
 
+    pub fn backpressured(&self)->bool {self.shared.backpressured()}
+
     pub fn action_fd(&self) -> i32 {
         self.to_broker_rd
     }
@@ -123,12 +143,36 @@ impl BrokerTap {
         }
     }
 
+    pub fn observe_reports(&self, bytes: &[u8]) {
+        let events = super::pointer::reports(bytes);
+        if !events.is_empty() {
+            self.shared.push_event(TapEvent::Pointer(events));
+        }
+    }
+
     pub fn push_resize(&self, rows: u16, cols: u16) {
         self.shared.push_event(TapEvent::Resize(rows.max(1), cols.max(1)));
     }
 
-    pub fn push_exit(&self, exit_code: i32) {
-        self.shared.push_event(TapEvent::Exit(exit_code));
+    pub fn start_recording(&self, root:&Path, origin:u64)->io::Result<()> {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder=std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        if let Err(e)=builder.create(root) {
+            if e.kind()!=io::ErrorKind::AlreadyExists || !root.symlink_metadata()?.is_dir() {return Err(e)}
+        }
+        let dir=root.join(format!("{origin:016x}"));
+        builder.create(&dir)?;
+        self.shared.push_event(TapEvent::Record(Box::new(ChunkWriter::new(&dir,origin)?)));
+        Ok(())
+    }
+
+    pub fn push_exit(&self, exit_code: i32)->bool {
+        // The final picture and bitmap must be visible before the broker
+        // reports the end of this run to a waiting viewer.
+        let (tx,rx)=mpsc::channel();
+        self.shared.push_event(TapEvent::Exit(exit_code,tx));
+        rx.recv().unwrap_or(false)
     }
 
     #[cfg(test)]
@@ -230,24 +274,28 @@ fn run_tap_loop(
     cols: u16,
     is_pty: bool,
 ) {
-    let mut core = HolderCore::new(rows, cols, Codec::Zstd, ());
+    let mut core = HolderCore::new(rows, cols, Codec::Stored, ());
+    let mut writer=None;
+    let mut failed=false;
     let mut clients: Vec<TapClient> = Vec::new();
     let mut beat_deadline: Option<Instant> = None;
     let mut buf = [0u8; 8192];
 
     loop {
         let mut stop = false;
-        let pending: Vec<TapEvent> = {
-            let mut q = shared.events.lock().unwrap_or_else(|p| p.into_inner());
-            q.drain(..).collect()
-        };
-        for ev in pending {
+        for ev in shared.take_events() {
+            shared.consumed();
             match ev {
                 TapEvent::Output(bytes) => {
                     feed_observer_bytes(&mut core, &bytes, is_pty);
                     if beat_deadline.is_none() {
                         beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
                     }
+                }
+                TapEvent::Pointer(events) => {
+                    for ev in events { core.rec.push_mouse(ev); }
+                    core.beat_dirty=true;
+                    beat_deadline.get_or_insert_with(|| Instant::now()+Duration::from_nanos(BEAT_NS));
                 }
                 TapEvent::Resize(r, c) => {
                     if th::pinot::valid_terminal_size(r, c) {
@@ -259,27 +307,17 @@ fn run_tap_loop(
                         }
                     }
                 }
-                TapEvent::Exit(code) => {
+                TapEvent::Record(sink)=>writer=Some(sink),
+                TapEvent::Exit(code,done) => {
                     core.vt.finish(&mut core.rec);
-                    if let Some(rec) = core.try_commit_beat() {
-                        let mut enc = Vec::new();
-                        rec.encode(&mut enc);
-                        let wf = WireFrame::Frame(enc.clone());
-                        let tf = core.timed_live_frame(core.rec.beat, enc);
-                        for cl in &mut clients {
-                            let Some(cb) = cl.client_caps else { continue };
-                            if (cb & caps::WANT_TIMED_FRAMES) != 0 {
-                                cl.queue_frame(&tf);
-                            } else if !cl.detached {
-                                cl.queue_frame(&wf);
-                            }
-                        }
-                    }
+                    failed |= !publish(&mut core,&mut clients,&mut writer);
+                    if let Some(mut w)=writer.take(){failed |= w.seal().is_err();}
+                    let _=done.send(!failed);
                     let ev_f = WireFrame::Event(DnEvent::ChildExit(code));
                     for cl in &mut clients {
                         if cl.client_caps.is_some() {
                             cl.queue_frame(&ev_f);
-                            cl.flush_tx();
+                            cl.flush_tx(&core);
                         }
                     }
                 }
@@ -292,6 +330,7 @@ fn run_tap_loop(
             break;
         }
 
+        if shared.pending.load(std::sync::atomic::Ordering::Acquire)>0 {shared.wake_tap();}
         let mut pfds = Vec::with_capacity(2 + clients.len());
         pfds.push(libc::pollfd {
             fd: listener.as_raw_fd(),
@@ -349,7 +388,7 @@ fn run_tap_loop(
                     drag: MouseDragState::default(),
                     frag_id: 1,
                     detached: false,
-                    closed: false,
+                    closed: false, resync:false,
                 });
             }
         }
@@ -358,7 +397,7 @@ fn run_tap_loop(
         for i in 0..polled {
             let rev = pfds[2 + i].revents;
             if (rev & libc::POLLOUT) != 0 {
-                clients[i].flush_tx();
+                clients[i].flush_tx(&core);
             }
             if (rev & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) == 0 {
                 continue;
@@ -399,7 +438,7 @@ fn run_tap_loop(
                         clients[i].queue_frame(&bf);
                     }
                 }
-                clients[i].flush_tx();
+                clients[i].flush_tx(&core);
             }
             loop {
                 let frame = {
@@ -427,6 +466,9 @@ fn run_tap_loop(
                 let res = core.handle_client_frame_with_drag(c_caps, &mut scroll_up, &mut drag, frame);
                 clients[i].scroll_up = scroll_up;
                 clients[i].drag = drag;
+                if core.beat_dirty && beat_deadline.is_none() {
+                    beat_deadline=Some(Instant::now()+Duration::from_nanos(BEAT_NS));
+                }
                 if res.rejected_readonly {
                     continue;
                 }
@@ -466,28 +508,13 @@ fn run_tap_loop(
                 if let Some((before, count)) = res.history {
                     clients[i].queue_frame(&core.history_frame(before, count));
                 }
-                clients[i].flush_tx();
+                clients[i].flush_tx(&core);
             }
         }
         clients.retain(|c| !c.closed);
 
         if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
-            if let Some(rec) = core.try_commit_beat() {
-                let mut enc = Vec::new();
-                rec.encode(&mut enc);
-                let wf = WireFrame::Frame(enc.clone());
-                let tf = core.timed_live_frame(core.rec.beat, enc);
-                for cl in &mut clients {
-                    let Some(cb) = cl.client_caps else { continue };
-                    if (cb & caps::WANT_TIMED_FRAMES) != 0 {
-                        cl.queue_frame(&tf);
-                        cl.flush_tx();
-                    } else if !cl.detached {
-                        cl.queue_frame(&wf);
-                        cl.flush_tx();
-                    }
-                }
-            }
+            failed |= !publish(&mut core,&mut clients,&mut writer);
             beat_deadline = if core.beat_dirty {
                 beat_deadline.map(|dl| dl + Duration::from_nanos(BEAT_NS))
             } else {
@@ -496,3 +523,26 @@ fn run_tap_loop(
         }
     }
 }
+
+fn publish(core:&mut HolderCore<()>, clients:&mut [TapClient], writer:&mut Option<Box<ChunkWriter>>)->bool {
+    let Some(frame)=core.try_commit_beat() else{return true};
+    if !clients.is_empty(){
+    let mut enc=Vec::new();
+    frame.encode(&mut enc);
+    let wf=WireFrame::Frame(enc.clone());
+    let tf=core.timed_live_frame(core.rec.beat,enc);
+    for cl in clients {
+        let Some(cb)=cl.client_caps else{continue};
+        if cb & caps::WANT_TIMED_FRAMES != 0 {cl.queue_frame(&tf);}
+        else if !cl.detached {cl.queue_frame(&wf);}
+        cl.flush_tx(core);
+    }
+    }
+    let failed=writer.as_mut().is_some_and(|w|w.append(&core.rec,&frame).is_err());
+    if failed{*writer=None}
+    !failed
+}
+
+#[cfg(test)]
+#[path="broker_tap_test.rs"]
+mod tests;

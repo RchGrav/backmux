@@ -5,6 +5,7 @@
 #include "backmux/platform.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
+#include "th_rec.h"
 
 /* runtime/linked_files.c - another machine reads the recording of a
  * process here (docs/linked-workspaces.md, section 10, rule 1).
@@ -65,6 +66,7 @@ int linked_files_serve(const struct backmux_store *store, const char *id, int in
     /* a transport's ends are non-blocking (remote_connect.c); a request is waited for */
     (void)fcntl(in, F_SETFL, fcntl(in, F_GETFL) & ~O_NONBLOCK);
     (void)fcntl(out, F_SETFL, fcntl(out, F_GETFL) & ~O_NONBLOCK);
+    th_chunk_list *chunks = NULL;
     char line[128], *buf = malloc(LINKED_FILES_READ_MAX);
     while (buf && read_line(in, line, sizeof(line)) == 0) {
         char kind[16] = "", head[64];
@@ -78,7 +80,19 @@ int linked_files_serve(const struct backmux_store *store, const char *id, int in
         if (k >= 0 && (size_ask || read_ask)) fd = open_kind(store, id, k, &st);
         int hn = snprintf(head, sizeof(head), "n\n");
         bool data = false;
-        if (fd >= 0 && size_ask) {
+        if (!strcmp(kind, "pinot") && size_ask) {
+            char path[BACKMUX_PATH_MAX];
+            uint64_t size, generation;
+            th_chunks_close(chunks);
+            chunks = NULL;
+            if (!backmux_checked_snprintf(path, sizeof(path), "%s/%s.pinot", store->log_dir, id))
+                chunks = th_chunks_open(path, &size, &generation);
+            if (chunks) hn = snprintf(head, sizeof(head), "o %" PRIu64 " %" PRIu64 "\n", size, generation);
+        } else if (!strcmp(kind, "pinot") && read_ask && chunks && len <= LINKED_FILES_READ_MAX &&
+                   th_chunks_read(chunks, off, buf, (size_t)len)) {
+            hn = snprintf(head, sizeof(head), "d %llu\n", len);
+            data = true;
+        } else if (fd >= 0 && size_ask) {
             hn = snprintf(head, sizeof(head), "o %lld %llu\n", (long long)st.st_size, (unsigned long long)st.st_ino);
         } else if (fd >= 0 && len <= LINKED_FILES_READ_MAX && off <= (unsigned long long)st.st_size &&
                    len <= (unsigned long long)st.st_size - off && pread_all(fd, buf, (size_t)len, (off_t)off) == 0) {
@@ -88,6 +102,7 @@ int linked_files_serve(const struct backmux_store *store, const char *id, int in
         if (fd >= 0) close(fd);
         if (backmux_write_all(out, head, (size_t)hn) != 0 || (data && backmux_write_all(out, buf, (size_t)len) != 0)) break;
     }
+    th_chunks_close(chunks);
     free(buf);
     return 0;
 }

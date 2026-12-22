@@ -72,7 +72,14 @@ test_motion_orientations() {
   "$b" send motion -k C-Space -k w || return 1
   "$b" wait motion --match 'Window Panel' --timeout 5000 || return 1
   "$b" wait motion --regex '\[\|\].*\[\|\]' --timeout 5000 || return 1
-  for state in '0 58' '32 42' '48 62' '32 38'; do
+  # The Window Panel follows the configured map on the bar. Locate each
+  # control in the displayed panel instead of assuming a fixed bar offset.
+  local first second
+  read -r first second < <("$b" screenshot motion | python3 -c 'import re,sys
+row=sys.stdin.readlines()[10]
+print(*(m.start()+2 for m in re.finditer(r"\[\|\]",row)))') || return 1
+  [ -n "$first" ] && [ -n "$second" ] || return 1
+  for state in "0 58" "$first 42" "$second 62" "$first 38"; do
     read -r x c <<<"$state"
     if [ "$x" -ne 0 ]; then
       "$b" send motion --text "$(printf '\033[<0;%d;11M\033[<0;%d;11m' "$x" "$x")" || return 1
@@ -86,7 +93,7 @@ print(1 + min((i for i,x in enumerate(sys.stdin.readline()) if x in "│┃"), k
   "$b" layout save keep4 || return 1
   [ "$(grep -c '^split ' "$dir/keep4")" = 4 ] || { cat "$dir/keep4" >&2; return 1; }
   "$b" layout load start4 && "$b" layout load keep4 || return 1
-  for state in '0 18/18/62/62' '48 28/28/20/21' '32 41/41/28/29' '48 61/61/38/38' '32 18/18/62/62'; do
+  for state in "0 18/18/62/62" "$second 28/28/20/21" "$first 41/41/28/29" "$second 61/61/38/38" "$first 18/18/62/62"; do
     read -r x widths <<<"$state"
     if [ "$x" -ne 0 ]; then
       "$b" send motion --text "$(printf '\033[<0;%d;11M\033[<0;%d;11m' "$x" "$x")" || return 1

@@ -46,7 +46,7 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
         /* Collect run records and screen chunks together. */
         bool recording = backmux_recording_suffix(ext);
         bool log_gap = !strcmp(ext, ".log.gap");
-        bool rec_gap = !strcmp(ext, ".runs.gap") || !strcmp(ext, ".th6.gap");
+        bool rec_gap = !strcmp(ext, ".runs.gap") || !strcmp(ext, ".th6.gap") || !strcmp(ext, ".pinot.gap");
         bool metadata = !strcmp(ext, ".history");
         if (!log && !recording && !metadata && !log_gap && !rec_gap) continue;
         char id[ID_STR_LEN];
@@ -72,13 +72,17 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
             }
             bool remove = ((log || log_gap) && !h.log_protected) || ((recording || rec_gap) && !h.recording_protected);
             if (remove) {
-                if (unlinkat(fd, name, 0) == 0) (*removed)++;
+                int rc = unlinkat(fd, name, 0);
+                if (rc && !strcmp(ext, ".pinot") && (errno == EISDIR || errno == EPERM))
+                    rc = backmux_remove_pinot(fd, name);
+                if (rc == 0) (*removed)++;
                 else if (errno != ENOENT) result = -1;
             }
             /* The directory can return the metadata before the last file. */
             if ((metadata || remove) &&
                 !backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output") &&
                 !backmux_recording_exists(store, id) && !backmux_media_exists(store, id, ".log.gap") &&
+                !backmux_media_exists(store, id, ".pinot.gap") &&
                 !backmux_media_exists(store, id, ".runs.gap") && !backmux_media_exists(store, id, ".th6.gap")) {
                 char meta[ID_STR_LEN + 10];
                 snprintf(meta, sizeof(meta), "%s.history", id);

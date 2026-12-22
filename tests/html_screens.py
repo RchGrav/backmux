@@ -24,7 +24,10 @@ const [file, tests, web, mode, a, b] = process.argv.slice(1);
 const page = require(path.join(tests, 'html_page.js'))(file, web, mode === 'last' ? a : undefined);
 const glyph = ({f, glyphs}, r, c) => glyphs[f.s[f.active][0][r * f.cols + c]] || ' ';
 if (mode === 'spans') {
-    for (const start of page.recording.starts) console.log('screen ' + (start / 1e6).toFixed(3));
+    const starts = page.head.format === 'pinot002'
+        ? page.recording.arch.blocks.map(b => b.index * 240 * 62500000)
+        : page.recording.starts;
+    for (const start of starts) console.log('screen ' + (start / 1e6).toFixed(3));
 } else if (mode === 'last') {
     const shown = page.show(page.head.to, false);
     for (let r = 0; r < shown.f.rows; r++) {

@@ -289,11 +289,6 @@ void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_strea
 /* A program on pipes writes bare "\n": a PTY would have turned it into
  * "\r\n" (onlcr), so the headless screen gets the same - its lines then read
  * as they do on a terminal, and screenshot and wait work for it too. */
-struct pipe_emit_ctx {
-    struct backmux_recorder **rec;
-    struct backmux_screen *screen;
-};
-
 static void feed_pipe_screen(void *ctx, const char *buf, size_t n) {
     struct backmux_screen *screen = ctx;
     size_t from = 0;
@@ -312,29 +307,26 @@ void backmux_broker_feed_screen(struct backmux_screen *screen, bool pty, const c
 }
 
 static void pipe_emit_cb(void *ctx, unsigned ch, const uint8_t *d, size_t n) {
-    struct pipe_emit_ctx *p = ctx;
-    backmux_recorder_output(p->rec, p->screen, feed_pipe_screen, p->screen, ch, (const char *)d, n);
+    (void)ch;
+    feed_pipe_screen(ctx, (const char *)d, n);
 }
 
-void backmux_broker_pipe_push(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+void backmux_broker_pipe_push(struct bm_pipe_lines **pl,
                               struct backmux_screen *screen, unsigned channel, const char *buf, size_t n) {
     if (!*pl) *pl = bm_pipe_lines_new();
-    struct pipe_emit_ctx ctx = {.rec = rec, .screen = screen};
-    bm_pipe_lines_push(*pl, channel, (const uint8_t *)buf, n, pipe_emit_cb, &ctx);
+    bm_pipe_lines_push(*pl, channel, (const uint8_t *)buf, n, pipe_emit_cb, screen);
 }
 
-void backmux_broker_pipe_flush(struct bm_pipe_lines *pl, struct backmux_recorder **rec,
+void backmux_broker_pipe_flush(struct bm_pipe_lines *pl,
                                struct backmux_screen *screen, unsigned channel) {
     if (!pl) return;
-    struct pipe_emit_ctx ctx = {.rec = rec, .screen = screen};
-    bm_pipe_lines_flush(pl, channel, pipe_emit_cb, &ctx);
+    bm_pipe_lines_flush(pl, channel, pipe_emit_cb, screen);
 }
 
-void backmux_broker_pipe_close(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+void backmux_broker_pipe_close(struct bm_pipe_lines **pl,
                                struct backmux_screen *screen) {
     if (!*pl) return;
-    struct pipe_emit_ctx ctx = {.rec = rec, .screen = screen};
-    bm_pipe_lines_flush_all(*pl, pipe_emit_cb, &ctx);
+    bm_pipe_lines_flush_all(*pl, pipe_emit_cb, screen);
     bm_pipe_lines_free(*pl);
     *pl = NULL;
 }

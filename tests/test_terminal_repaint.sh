@@ -58,9 +58,9 @@ for width in 84 100; do
     bm wait host --match "prompt-$width" --timeout 5000
     # Hide only the disposable test recordings before opening history.
     if [ "$width" = 84 ]; then
-        test -n "$(find "$tmp" -name '*.th6' -print -quit)" || fail "missing test recording"
+        test -n "$(find "$tmp" \( -name '*.pinot' -o -name '*.th6' \) -print -quit)" || fail "missing test recording"
     fi
-    find "$tmp" -name '*.th6' -exec mv '{}' '{}.hidden' \;
+    find "$tmp" \( -name '*.pinot' -o -name '*.th6' \) -prune -exec mv '{}' '{}.hidden' \;
     bm send host --mouse scroll-up,10,4
     bm wait host --match "width$width-row10952" --timeout 2000 || { bm screenshot host --ruler; exit 1; }
     bm screenshot host | sed -n "2p"

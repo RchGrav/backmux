@@ -32,7 +32,8 @@ struct backmux_screen {
     VTermScreenCallbacks hooks_callbacks;
     void *hooks_ctx;
     struct backmux_cell *pushrow; /* the row scrolling off, for the hook: kept, as rows go by thousands a second */
-    int pushcap;
+    int pushcap, pushed_rows;
+    bool row_continues;
     struct backmux_links *links; /* OSC 8 addresses by id (links.c) */
 };
 

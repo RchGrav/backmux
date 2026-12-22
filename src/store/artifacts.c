@@ -19,20 +19,68 @@ bool backmux_owns_console(const struct backmux_store *store, const char *id, pid
     return same;
 }
 
+/* Only descend through launch directories. Neither accounting nor removal
+ * follows a symlink, or treats unrelated children as capture files. */
+static int pinot_tree(int parent, const char *name, bool launch, bool remove, uint64_t *total) {
+    int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return -1; }
+    int error = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) { error = errno; break; }
+        const char *n = ent->d_name;
+        if (!strcmp(n, ".") || !strcmp(n, "..")) continue;
+        struct stat st;
+        if (fstatat(fd, n, &st, AT_SYMLINK_NOFOLLOW)) {
+            if (errno == ENOENT) continue;
+            error = errno;
+            break;
+        }
+        if (!launch && S_ISDIR(st.st_mode) && strlen(n) == 16 && strspn(n, "0123456789abcdef") == 16) {
+            if (pinot_tree(fd, n, true, remove, total) != 0) { error = errno; break; }
+            continue;
+        }
+        size_t split = strspn(n, "0123456789");
+        if (!S_ISREG(st.st_mode) || !split || n[split] != '_' || !n[split + 1] ||
+            n[split + 1 + strspn(n + split + 1, "0123456789abcdef")]) continue;
+        if (remove && unlinkat(fd, n, 0) && errno != ENOENT) { error = errno; break; }
+        if ((uint64_t)st.st_blocks > (UINT64_MAX - *total) / 512) { error = EOVERFLOW; break; }
+        *total += (uint64_t)st.st_blocks * 512;
+    }
+    closedir(dir);
+    if (error) { errno = error; return -1; }
+    return remove ? unlinkat(parent, name, AT_REMOVEDIR) : 0;
+}
+
+uint64_t backmux_pinot_allocated(int dir, const char *name) {
+    uint64_t bytes = 0;
+    return pinot_tree(dir, name, false, false, &bytes) ? UINT64_MAX : bytes;
+}
+
+int backmux_remove_pinot(int dir, const char *name) {
+    uint64_t bytes = 0;
+    return pinot_tree(dir, name, false, true, &bytes);
+}
+
 void backmux_unlink_log_artifacts(const char *log_path) {
     static const char *const suffixes[] = {
-        ".log.gap", ".runs.gap", ".th6.gap", ".log", ".screen", ".altscreen", ".msgs", ".runs", ".th6", ".th6.tail",
+        ".log.gap", ".runs.gap", ".pinot.gap", ".th6.gap", ".log", ".screen", ".altscreen", ".msgs", ".runs", ".th6", ".th6.tail",
         ".th6.closing", ".output", ".history", ".acp.queue", ".acp.queue.lock", ".acp.name"
     };
     size_t len = strlen(log_path);
     if (len < 5 || strcmp(log_path + len - 4, ".log")) return;
     char path[BACKMUX_PATH_MAX];
+    if (!backmux_checked_snprintf(path, sizeof(path), "%.*s.pinot", (int)(len - 4), log_path))
+        (void)backmux_remove_pinot(AT_FDCWD, path);
     for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++)
         if (backmux_checked_snprintf(path, sizeof(path), "%.*s%s", (int)(len - 4), log_path, suffixes[i]) == 0)
             unlink(path);
 }
 
-static const char *const recording_parts[] = {".runs", ".th6", ".th6.tail", ".th6.closing"};
+static const char *const recording_parts[] = {".runs", ".pinot", ".th6", ".th6.tail", ".th6.closing"};
 
 bool backmux_recording_suffix(const char *suffix) {
     for (size_t i = 0; i < sizeof(recording_parts) / sizeof(*recording_parts); i++)
@@ -72,6 +120,12 @@ uint64_t backmux_recording_allocated_at(int dir, const char *id) {
             if (errno == ENOENT) continue;
             return UINT64_MAX;
         }
+        if (S_ISDIR(st.st_mode) && !strcmp(name + ID_HEX_LEN, ".pinot")) {
+            uint64_t bytes = backmux_pinot_allocated(dir, name);
+            if (bytes == UINT64_MAX || bytes > UINT64_MAX - total) return UINT64_MAX;
+            total += bytes;
+            continue;
+        }
         if (!S_ISREG(st.st_mode) || backmux_recording_duplicate(dir, name, &st)) continue;
         if ((uint64_t)st.st_blocks > (UINT64_MAX - total) / 512) return UINT64_MAX;
         total += (uint64_t)st.st_blocks * 512;
@@ -100,6 +154,12 @@ int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *by
         if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
             if (errno == ENOENT) continue;
             break;
+        }
+        if (S_ISDIR(st.st_mode) && !strcmp(name + ID_HEX_LEN, ".pinot")) {
+            uint64_t bytes = backmux_pinot_allocated(fd, name);
+            if (bytes == UINT64_MAX || bytes > UINT64_MAX - total) { if (!errno) errno = EOVERFLOW; break; }
+            total += bytes;
+            continue;
         }
         if (!S_ISREG(st.st_mode) || st.st_blocks <= 0 || backmux_recording_duplicate(fd, name, &st)) continue;
         uint64_t blocks = (uint64_t)st.st_blocks;

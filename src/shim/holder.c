@@ -1,5 +1,5 @@
 #include "shim.h"
-#include "backmux/screen.h"
+#include "th_rec.h"
 #include "backmux/term.h"
 #include "backmux/console_internal.h"
 #include "backmux/output.h"
@@ -17,24 +17,20 @@
 
 struct holder {
     struct spool log;
-    struct th6_spool th6;
-    struct backmux_screen *screen;
+    th_capture *capture;
     struct backmux_recorder *rec;
     pid_t pid;
     int pty; /* bidirectional socket for a stream, terminal master otherwise */
     int diagnostics;
-    bool stream;
+    bool stream, login;
     bool exited, finished;
     int status;
     int64_t exited_ms;
     int listen_fd, client;
     struct remote_link link;
     struct shim_tunnel tunnel;
-    uint64_t session; /* of the relay whose replay the recording's calls are for */
     uint64_t run;     /* this holder's: a relay's place in the log names it */
     bool greeted, lost;
-    int runs;            /* recording runs started after the first */
-    char th6_path[32];   /* the screens' spool file of the current recording run */
     uint64_t input; /* input bytes taken, in all (SHIM_INPUT_ACK) */
     bool live;      /* the relay said hello on this connection */
     uint64_t sent; /* the next log byte for the relay */
@@ -77,20 +73,37 @@ static int log_calls(void *ctx, const void *data, size_t len) {
     return spool_append(&h->log, SHIM_REC_CALLS, NULL, 0, data, len);
 }
 
-static void feed_screen(void *ctx, const char *buf, size_t n) {
-    backmux_screen_feed(((struct holder *)ctx)->screen, buf, n);
+static int log_picture(void *ctx, const void *data, size_t len) {
+    struct holder *h = ctx;
+    return spool_append(&h->log, SHIM_REC_PINOT, NULL, 0, data, len);
+}
+
+static void open_recording(struct holder *h, uint64_t after, unsigned short rows, unsigned short cols) {
+    uint64_t origin = 0;
+    h->rec = backmux_recorder_open_spool(log_calls, h, &origin, NULL, after);
+    if (h->rec) h->capture = th_capture_new(rows, cols, origin, h, log_picture);
+}
+
+static void close_recording(struct holder *h) {
+    if (h->capture && !th_capture_finish(h->capture)) perror("cannot seal terminal recording");
+    h->capture = NULL;
+}
+
+static void queue_input(struct holder *h, const unsigned char *p, size_t n);
+static int query_reply(void *ctx, const void *bytes, size_t len) {
+    queue_input(ctx, bytes, len);
+    return 0;
 }
 
 static void output(struct holder *h, const char *buf, size_t n) {
-    (void)spool_append(&h->log, SHIM_REC_OUTPUT, NULL, 0, buf, n);
-    if (h->stream) return;
-    backmux_recorder_foreground(&h->rec, h->pty, h->pid, NULL);
-    backmux_recorder_output(&h->rec, h->screen, feed_screen, h, BACKMUX_OUTPUT_TERMINAL, buf, n);
-    /* The program's queries are answered by the broker on the relay's
-     * machine, which shows the terminal; an answer from here too would
-     * reach the program twice. */
-    backmux_screen_discard_output(h->screen);
-    th6_spool_collect(&h->th6, &h->log, false);
+    if (h->stream || h->login) {
+        (void)spool_append(&h->log, SHIM_REC_OUTPUT, NULL, 0, buf, n);
+        return;
+    }
+    if (h->capture && n) {
+        th_capture_output(h->capture, buf, n, 0, 0);
+        th_capture_replies(h->capture, query_reply, h);
+    }
 }
 
 static void drop_client(struct holder *h) {
@@ -148,25 +161,7 @@ static void resize(struct holder *h, unsigned short cols, unsigned short rows) {
     if (h->stream || !cols || !rows) return;
     struct winsize ws = {.ws_row = rows, .ws_col = cols};
     if (h->pty >= 0) (void)ioctl(h->pty, TIOCSWINSZ, &ws);
-    backmux_screen_resize(h->screen, rows, cols);
-    backmux_recorder_read(&h->rec, h->screen); /* a resize is recorded when it happens */
-    th6_spool_collect(&h->th6, &h->log, false);
-}
-
-/* A relay of another session has no replay of the calls made so far (the
- * ids the call log gave live in the old relay's memory): the recording
- * ends its run and starts another here. The screens and the output go on
- * whole; the archive's text has no lines from where the old relay stopped
- * to here. */
-static void restart_recording(struct holder *h) {
-    if (h->exited || !h->rec) return;
-    uint64_t reached = backmux_recorder_close(&h->rec, h->screen, false, 0);
-    th6_spool_collect(&h->th6, &h->log, true);
-    (void)spool_append(&h->log, SHIM_REC_RUN, NULL, 0, NULL, 0);
-    snprintf(h->th6_path, sizeof(h->th6_path), "rec.%d.th6", ++h->runs);
-    h->th6 = (struct th6_spool){.path = h->th6_path};
-    h->rec = backmux_recorder_open_spool(log_calls, h, h->th6.path, h->screen, reached);
-    th6_spool_collect(&h->th6, &h->log, false);
+    if (h->capture) th_capture_output(h->capture, NULL, 0, rows, cols);
 }
 
 /* The relay's hello: its place in the log, and the state it is answered
@@ -180,7 +175,6 @@ static void hello(struct holder *h, const unsigned char *p, uint32_t len) {
     if (!h->greeted) st[16] |= SHIM_STATE_STARTED | (h->lost ? SHIM_STATE_LOST : 0);
     if (h->exited) st[16] |= SHIM_STATE_ENDED;
     h->greeted = true;
-    if (remote_get_u64(p + 1) != h->session) h->session = remote_get_u64(p + 1), restart_recording(h);
     if (remote_get_u64(p + 9) == h->run) spool_ack(&h->log, remote_get_u64(p + 17));
     remote_put_u64(st, h->run), remote_put_u64(st + 8, h->log.start);
     (void)remote_link_send(&h->link, SHIM_STATE, 0, st, sizeof(st), NULL, 0);
@@ -265,9 +259,9 @@ static void read_output(struct holder *h, int *fd) {
 /* The process ended and its terminal was read: the recording ends with
  * its status, and the log with the status itself. */
 static void finish(struct holder *h) {
-    if (!h->stream) {
-        backmux_recorder_close(&h->rec, h->screen, true, h->status);
-        th6_spool_collect(&h->th6, &h->log, true);
+    if (!h->stream && !h->login) {
+        backmux_recorder_close(&h->rec, NULL, true, h->status);
+        close_recording(h);
     }
     unsigned char st[4];
     remote_put_u32(st, (uint32_t)h->status);
@@ -379,19 +373,23 @@ static void start(struct holder *h, const struct shim_start *s, int ready) {
     sigaction(SIGCHLD, &sa, NULL);
     h->pty = h->diagnostics = h->listen_fd = h->client = -1;
     h->stream = !s->rows && !s->cols;
+    for (int i = 0; i < s->envc; i++)
+        if (!strcmp(s->env[i], "BACKMUX_SHIM_AUTH=1")) h->login = true;
     shim_tunnel_init(&h->tunnel);
     spool_open(&h->log);
-    snprintf(h->th6_path, sizeof(h->th6_path), "rec.th6");
-    h->th6.path = h->th6_path;
-    if (!h->stream) h->screen = backmux_screen_new(s->rows, s->cols);
-    if ((!h->stream && !h->screen) || (h->listen_fd = listen_here()) < 0) {
+    if ((h->listen_fd = listen_here()) < 0) {
         snprintf(why, sizeof(why), "the shim could not start: %s", strerror(errno));
     } else if ((h->stream ? spawn_stream(h, s, ready) : spawn(h, s)) != 0) {
         snprintf(why, sizeof(why), "cannot start %s there: %s", s->argv[0], strerror(errno));
     } else {
-        if (!h->stream) {
-            h->rec = backmux_recorder_open_spool(log_calls, h, h->th6.path, h->screen, s->not_before_ns);
-            th6_spool_collect(&h->th6, &h->log, false);
+        if (!h->stream && !h->login) {
+            open_recording(h, s->not_before_ns, s->rows, s->cols);
+            if (!h->capture) {
+                const char msg[] = "cannot create terminal spool";
+                (void)backmux_write_all(ready, msg, sizeof(msg) - 1);
+                (void)kill(-h->pid, SIGHUP);
+                _exit(1);
+            }
         }
         (void)backmux_write_all(ready, "", 1);
         close(ready);
@@ -404,7 +402,7 @@ static void start(struct holder *h, const struct shim_start *s, int ready) {
 _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
     static struct holder holder;
     struct holder *h = &holder;
-    h->session = s->session, h->lost = s->lost;
+    h->lost = s->lost;
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0 || read(fd, &h->run, sizeof(h->run)) != (ssize_t)sizeof(h->run)) h->run = (uint64_t)getpid() << 32 ^ (uint64_t)time(NULL);
     if (fd >= 0) close(fd);
@@ -431,10 +429,10 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
         int64_t timeout = h->finished ? 60000 : -1;
         /* Fallback poll cap only when SIGCHLD self-pipe creation failed (EMFILE). */
         if (g_child_pipe[0] < 0 && !h->exited) cap_timeout(&timeout, 250);
-        if (h->rec) {
-            int64_t rec_due = backmux_recorder_tick(&h->rec, h->screen, INT_MAX);
-            if (h->rec && rec_due < INT_MAX) cap_timeout(&timeout, rec_due);
-            th6_spool_collect(&h->th6, &h->log, false);
+        if (h->capture) {
+            int due = th_capture_poll(h->capture);
+            if (due >= 0) cap_timeout(&timeout, due);
+            else if (due == -2) close_recording(h);
         }
         if (h->exited && !h->finished) cap_timeout(&timeout, h->exited_ms + DRAIN_MS - mono_ms());
         if (h->oauth_watch && h->client >= 0 && h->live && !h->exited && h->pid > 0) {

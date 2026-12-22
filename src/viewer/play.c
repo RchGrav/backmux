@@ -219,7 +219,7 @@ static void set_playhead(struct viewer_state *state, uint64_t us) {
     state->play_us = us < first ? first : (us > last ? last : us);
     state->play_pos = revealed_at(state, state->play_us);
     state->play_wall_us = viewer_now_us();
-    state->play_carry = 0.0;
+    state->play_carry = 0;
     viewer_playback_anchor(state);
 }
 
@@ -265,10 +265,8 @@ void viewer_playback_leave(struct viewer_state *state, bool to_tail) {
 int viewer_playback_tick(struct viewer_state *state) {
     if (state->vcr.mode != VCR_PLAYING || !state->idx_loaded || state->idx_map.count == 0) return VIEWER_TICK_NONE;
     uint64_t now = viewer_now_us();
-    double move = (double)(now - state->play_wall_us) * state->vcr.v + state->play_carry;
+    uint64_t whole = vcr_elapsed(&state->vcr, now - state->play_wall_us, &state->play_carry);
     state->play_wall_us = now;
-    uint64_t whole = (uint64_t)move;
-    state->play_carry = move - (double)whole;
     if (state->vcr.dir > 0) {
         if (state->play_us >= last_us(state)) {
             viewer_reload_idx(state); /* a live log may have grown */
@@ -301,7 +299,6 @@ int viewer_playback_tick(struct viewer_state *state) {
 /* The playhead starts moving from now: time spent stopped is not played. */
 static void start_moving(struct viewer_state *state) {
     state->play_wall_us = viewer_now_us();
-    state->play_carry = 0.0;
 }
 
 /* Space pauses playback. From the live tail it freezes the recorded edge. */

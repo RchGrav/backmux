@@ -7,6 +7,7 @@
 
 pub mod broker_tap;
 mod broker_tap_queue;
+mod pointer;
 pub mod cli;
 pub mod client;
 pub mod hooks;

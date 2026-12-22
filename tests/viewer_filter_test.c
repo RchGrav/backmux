@@ -349,15 +349,19 @@ static void test_similar_and_exclude_together(void) {
 /* The playback transport (include/backmux/vcr.h): its numbers are what the
  * formulas in its comment give, and its keys do what the comment says. */
 static void test_transport_rules(void) {
-    bool gas_ok = true, brake_ok = true;
-    for (double v = 0.001; v < 200.0; v *= 1.7) {
-        gas_ok = gas_ok && fabs(vcr_gas(v) - fmin(sinh(asinh(v) + VCR_DU), VCR_VMAX)) < 1e-9 * (1.0 + v);
-        brake_ok = brake_ok && fabs(vcr_brake(v) - fmax(v * exp(-VCR_LAMBDA), VCR_VMIN)) < 1e-12;
+    for (int direction = -1; direction <= 1; direction += 2) {
+        vcr_transport rate = {VCR_PLAYING, direction, 1.0 / 128};
+        for (int shift = -7; shift <= 10; shift++) {
+            EXPECT_TRUE("every increasing rate is binary", rate.v == ldexp(1, shift));
+            vcr_on_dir_key(&rate, direction);
+        }
+        EXPECT_TRUE("both directions stop at 1024", rate.v == 1024);
+        for (int shift = 10; shift >= -7; shift--) {
+            EXPECT_TRUE("every decreasing rate is binary", rate.v == ldexp(1, shift));
+            vcr_on_dir_key(&rate, -direction);
+        }
+        EXPECT_TRUE("the slowest speed is 1/128", rate.v == 1.0 / 128);
     }
-    EXPECT_TRUE("the gas is one step along the hyperbola", gas_ok);
-    EXPECT_TRUE("the brake takes a fixed share", brake_ok);
-    EXPECT_TRUE("the gas stops at the top", vcr_gas(250.0) == VCR_VMAX);
-    EXPECT_TRUE("the brake stops at the bottom", vcr_brake(VCR_VMIN) == VCR_VMIN);
 
     vcr_transport t = {VCR_LIVE, 0, 0.0};
     vcr_on_dir_key(&t, +1);
@@ -366,7 +370,7 @@ static void test_transport_rules(void) {
     EXPECT_TRUE("from the live edge, backward at real time", t.mode == VCR_PLAYING && t.dir == -1 && t.v == VCR_V0);
     int presses = 0;
     while (t.v < VCR_VMAX && presses < 100) vcr_on_dir_key(&t, -1), presses++;
-    EXPECT_TRUE("the top is 16 presses from real time", presses == 16);
+    EXPECT_TRUE("the top is 10 presses from real time", presses == 10);
     for (int i = 0; i < 100; i++) vcr_on_dir_key(&t, +1);
     EXPECT_TRUE("the brake slows to the bottom and never turns round", t.dir == -1 && t.v == VCR_VMIN && vcr_signed_rate(&t) == -VCR_VMIN);
     vcr_on_space(&t);
@@ -383,16 +387,16 @@ static void test_transport_rules(void) {
 static void test_pane_transport_rules(void) {
     vcr_transport t;
     vcr_stop(&t);
-    vcr_scale_speed(&t, 1.10);
+    vcr_shift(&t, 1);
     EXPECT_TRUE("Scaling leaves playback paused", vcr_signed_rate(&t) == 0.0);
     vcr_step_direction(&t, -1);
     EXPECT_TRUE("Left starts at minimum reverse speed", vcr_signed_rate(&t) == -VCR_VMIN);
-    vcr_scale_speed(&t, 0.90);
+    vcr_shift(&t, -1);
     EXPECT_TRUE("Scaling down preserves minimum reverse speed", vcr_signed_rate(&t) == -VCR_VMIN);
-    vcr_scale_speed(&t, 1.10);
-    EXPECT_TRUE("Scaling increases reverse speed by ten percent", fabs(t.v - 1.10 / 128.0) < 1e-12 && t.dir == -1);
+    vcr_shift(&t, 1);
+    EXPECT_TRUE("Scaling doubles reverse speed", t.v == 1.0 / 64.0 && t.dir == -1);
     vcr_step_direction(&t, -1);
-    EXPECT_TRUE("Left multiplies the current speed", fabs(t.v - 2.0 * 1.10 / 128.0) < 1e-12);
+    EXPECT_TRUE("Left multiplies the current speed", t.v == 1.0 / 32.0);
     vcr_step_direction(&t, +1);
     vcr_step_direction(&t, +1);
     EXPECT_TRUE("Right slows reverse playback to the minimum", vcr_signed_rate(&t) == -VCR_VMIN);
@@ -406,7 +410,7 @@ static void test_pane_transport_rules(void) {
     vcr_shuttle(&t, +1);
     vcr_shuttle(&t, +1);
     EXPECT_TRUE("Period takes the next speed up", vcr_signed_rate(&t) == 4.0);
-    vcr_scale_speed(&t, 1.10);
+    vcr_shift(&t, 1);
     vcr_shuttle(&t, -1);
     EXPECT_TRUE("Comma goes down to the nearest shuttle speed", vcr_signed_rate(&t) == 4.0);
     for (int i = 0; i < 5; i++) vcr_shuttle(&t, -1);

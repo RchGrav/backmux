@@ -159,8 +159,9 @@ test_remote_recording() {
   "$BACKMUX_TEST_BIN" send rrec -k Enter || return 1
   "$BACKMUX_TEST_BIN" end rrec >/dev/null || return 1
   wait_status rrec 'Exited' || return 1
-  size=$(wc -c <"${f%.runs}.th6")
-  [ "$size" -gt 40 ] || { echo "no screen came into ${f%.runs}.th6 ($size bytes)" >&2; return 1; }
+  [ ! -e "${f%.runs}.th6" ] || { echo "parallel Format 6 recording" >&2; return 1; }
+  size=$(find "${f%.runs}.pinot" -type f -exec cat {} + | wc -c)
+  [ "$size" -gt 40 ] || { echo "no screen came into ${f%.runs}.pinot ($size bytes)" >&2; return 1; }
   # started again: the same files go on
   "$BACKMUX_TEST_BIN" start rrec >/dev/null || return 1
   wait_status rrec 'Up' || return 1
@@ -170,7 +171,7 @@ test_remote_recording() {
   wait_status rrec 'Exited' || return 1
   c=$("$TH6_TEXT" "$f" --size 60x10 --when third-line) || { echo "the relaunch is not in the archive" >&2; return 1; }
   awk -v b="$b" -v c="$c" 'BEGIN { exit !(c > b) }' || { echo "third-line at $c s is not after second-line at $b s" >&2; return 1; }
-  [ "$(wc -c <"${f%.runs}.th6")" -ge "$size" ] || { echo "the relaunch lost the screens" >&2; return 1; }
+  [ "$(find "${f%.runs}.pinot" -type f -exec cat {} + | wc -c)" -ge "$size" ] || { echo "the relaunch lost the screens" >&2; return 1; }
 }
 
 # Waits up to $3 tenths of a second until ps -a shows $2 for process $1.
@@ -196,6 +197,8 @@ test_remote_reconnect_after_lost_relay() {
   "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --host here --name lost -- sh -c 'echo "RUN $$"; i=0; while :; do i=$((i+1)); echo "N $i"; sleep 0.1; done' >/dev/null || return 1
   wait_screen lost 'N 5' || return 1
+  local source="$(remote_folder lost).pinot"
+  [ "$(find "$source" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 ] || return 1
   first=$("$BACKMUX_TEST_BIN" logs lost | grep -o 'RUN [0-9]*')
   kill -9 "$(record_field lost pid)"
   wait_status lost Lost || return 1
@@ -208,12 +211,14 @@ test_remote_reconnect_after_lost_relay() {
   last=$(tail -1 "$TEST_ROOT/lines")
   [ "$last" -gt 25 ] && seq 1 "$last" | cmp -s - "$TEST_ROOT/lines" ||
     { echo "the output is not whole and once (to N $last):" >&2; tr '\n' ' ' <"$TEST_ROOT/lines" >&2; echo >&2; return 1; }
+  [ "$(find "$source" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 ] || return 1
   "$BACKMUX_TEST_BIN" info lost --json | python3 -c '
 import json, sys
 record = json.load(sys.stdin)
 assert record["local_launch_uid"] == record["uid"]
 assert record["store"] in ("user", "system")
-assert record["runs_incomplete"] and not record["log_incomplete"] and not record["screens_incomplete"]
+# Replacing a relay no longer ends the lifetime or forces a resnapshot.
+assert not record["runs_incomplete"] and not record["log_incomplete"] and not record["screens_incomplete"]
 ' || return 1
   "$BACKMUX_TEST_BIN" end lost >/dev/null || return 1
   wait_status lost 'Exited (129)' || return 1

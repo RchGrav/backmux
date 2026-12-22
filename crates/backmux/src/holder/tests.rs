@@ -267,6 +267,7 @@ fn bomgar_wss_holder_auth_disconnect_spool_ack_and_tombstone_reap() {
         }),
     );
     let wcfg = WssHolderConfig {
+        out_path: None,
         url: bad_url.clone(),
         token: tok.clone(),
         ca_cert: Some(ca_path.clone()),
@@ -418,6 +419,7 @@ fn bomgar_wss_disconnect_spools_locally_and_flushes_on_reconnect_ack() {
     let spool_dir = dir.join("holder_spool");
     let url = format!("wss://127.0.0.1:{port}/ws/cord/remote-reconn?role=holder");
     let wcfg = WssHolderConfig {
+        out_path: None,
         url: url.clone(),
         token: tok.clone(),
         ca_cert: Some(ca_path.clone()),

@@ -194,7 +194,14 @@ impl Index {
             .reader
             .run_window(run, screens_end)
             .map_err(unreadable)?;
-        let (start_ns, end) = (window.start_ns, window.end_ns);
+        let (start_ns, mut end) = (window.start_ns, window.end_ns);
+        if current.end_ns == th::gop::STILL_OPEN {
+            if let Ok(Some((origin, a))) = self.archive.pinot(start_ns) {
+                if origin == start_ns {
+                    end = end.max(origin.saturating_add(a.total_beats.saturating_mul(th::BEAT_NS)));
+                }
+            }
+        }
         let reference = RunRef {
             process: self.archive.process.clone(),
             run,
@@ -273,6 +280,20 @@ impl Runner<'_> {
 }
 
 impl Source for Archive {
+    fn pinot(&self, at: u64) -> th::Result<Option<(u64, th::pinot::archive::PinotArchive)>> {
+        let root = match open_at(&self.dir, &format!("{}.pinot", self.process.id()), true) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(th::Error::Io),
+        };
+        #[cfg(target_os = "linux")]
+        let base = "/proc/self/fd";
+        #[cfg(not(target_os = "linux"))]
+        let base = "/dev/fd";
+        let path = std::path::Path::new(base).join(root.as_raw_fd().to_string());
+        th::pinot::chunks::at_time(&path, at)
+    }
+
     fn archive(&self) -> th::Result<File> {
         self.file.try_clone().map_err(|_| th::Error::Io)
     }
@@ -288,6 +309,9 @@ impl Source for Archive {
 
 pub(super) struct SearchSource(pub Archive, pub Arc<crate::vault::mask::SecretMasker>);
 impl Source for SearchSource {
+    fn pinot(&self, at: u64) -> th::Result<Option<(u64, th::pinot::archive::PinotArchive)>> {
+        self.0.pinot(at)
+    }
     fn archive(&self) -> th::Result<File> {
         self.0.archive()
     }

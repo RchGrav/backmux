@@ -50,6 +50,7 @@ static const struct backmux_big_font *clock_font(const struct mux_play *pl, int 
 /* The run directory has no idle ticks. Read the screen at the actual
  * playhead, including the last published beat of a live run. */
 static bool take_frame(struct mux_play *pl) {
+    if (pl->moves.play) (void)th_play_set_shift(pl->moves.play, pl->vcr.mode == VCR_PLAYING ? ilogb(pl->vcr.v) : 0);
     const th_state *s = backmux_moves_state(&pl->moves, pl->at_ns, pl->at_ns < pl->through_ns,
                                             pl->pane->rows, pl->pane->cols);
     if (!s) return false;

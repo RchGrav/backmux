@@ -218,7 +218,11 @@ def snapshot():
         for f in archive.parent.glob(archive.stem + '.*'):
             st = f.stat()
             result[f] = (st.st_size, st.st_mtime_ns)
-        assert archive in result and archive.with_suffix('.th6') in result
+        chunks = list(archive.with_suffix('.pinot').glob('*/*_*'))
+        assert archive in result and chunks and not archive.with_suffix('.th6').exists()
+        for chunk in chunks:
+            st = chunk.stat()
+            result[chunk] = (st.st_size, st.st_mtime_ns)
     return result
 
 before = snapshot()

@@ -5,7 +5,10 @@
 //! be drained away leaving pending input stranded until another event arrives.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Mutex,
+};
 
 pub(crate) const MAX_TAP_EVENTS: usize = 4096;
 pub(crate) const MAX_TAP_ACTIONS: usize = 512;
@@ -14,7 +17,9 @@ pub(crate) const MAX_TAP_ACTION_BYTES: usize = 16 * 1024 * 1024;
 pub enum TapEvent {
     Output(Vec<u8>),
     Resize(u16, u16),
-    Exit(i32),
+    Pointer(Vec<th::pinot::mouse::MouseEvent>),
+    Record(Box<th::pinot::chunks::ChunkWriter>),
+    Exit(i32, std::sync::mpsc::Sender<bool>),
     Stop,
 }
 
@@ -37,6 +42,7 @@ pub(crate) struct ActionQueue {
 
 pub(crate) struct TapShared {
     pub(crate) events: Mutex<VecDeque<TapEvent>>,
+    pub(crate) pending: AtomicUsize,
     pub(crate) actions: Mutex<ActionQueue>,
     pub(crate) to_tap_wr: i32,
     pub(crate) to_broker_wr: i32,
@@ -44,9 +50,7 @@ pub(crate) struct TapShared {
 
 pub(crate) fn drain_pipe(fd: i32) {
     let mut drain = [0u8; 64];
-    unsafe {
-        while libc::read(fd, drain.as_mut_ptr().cast(), drain.len()) > 0 {}
-    }
+    unsafe { while libc::read(fd, drain.as_mut_ptr().cast(), drain.len()) > 0 {} }
 }
 
 impl TapShared {
@@ -64,14 +68,25 @@ impl TapShared {
         }
     }
 
+    // Backpressure stops PTY reads in poll, never the broker input loop.
+    pub(crate) fn backpressured(&self) -> bool {
+        self.pending.load(Ordering::Acquire) >= MAX_TAP_EVENTS
+    }
+    pub(crate) fn consumed(&self) {
+        if self.pending.fetch_sub(1, Ordering::AcqRel) == MAX_TAP_EVENTS {
+            self.wake_broker();
+        }
+    }
     pub(crate) fn push_event(&self, ev: TapEvent) {
         let mut q = self.events.lock().unwrap_or_else(|p| p.into_inner());
-        if q.len() >= MAX_TAP_EVENTS && matches!(ev, TapEvent::Output(_)) {
-            q.pop_front();
-        }
+        let wake = q.is_empty();
+        self.pending.fetch_add(1, Ordering::AcqRel);
         q.push_back(ev);
-        drop(q);
-        self.wake_tap();
+        if wake { self.wake_tap(); }
+    }
+    pub(crate) fn take_events(&self) -> VecDeque<TapEvent> {
+        let mut q = self.events.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::take(&mut *q)
     }
 
     /// Atomically enqueue an action all-or-nothing (never truncating `?2004h` brackets).

@@ -173,7 +173,13 @@ def main() -> int:
         assert res.returncode == 0, res.stderr
         ins = subprocess.run([BIN, "holder", "inspect", pinot_out], env=env, capture_output=True, text=True)
         assert ins.returncode == 0 and "PINOT002" in ins.stdout, ins.stdout + ins.stderr
-        assert secret_val.encode() not in open(pinot_out, "rb").read(), "secret leaked into .pinot file!"
+        chunks = os.listdir(pinot_out)
+        assert len(chunks) == 1 and chunks[0].startswith("0_"), chunks
+        for name in chunks:
+            with open(os.path.join(pinot_out, name), "rb") as chunk:
+                data = chunk.read()
+                assert data.startswith(b"PNCH005") and data.endswith(b"PNBM")
+                assert secret_val.encode() not in data, "secret leaked into recording!"
 
         print("test_bm30_pinot_holder: PASS")
         return 0

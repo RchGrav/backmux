@@ -132,6 +132,11 @@ static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
         s->pushcap = cols;
     }
     for (int c = 0; c < cols; c++) backmux_screen_cell_of(s, &cells[c], &s->pushrow[c]);
+    if (s->row_continues) s->pushrow[0].flags |= BACKMUX_CELL_WRAPPED;
+    int i = s->pushed_rows++;
+    uint64_t bits = i < 64 ? s->state->displaced_first :
+        s->state->displaced_more ? s->state->displaced_more[i / 64 - 1] : 0;
+    s->row_continues = (bits >> (i % 64)) & 1;
     s->hooks->pushline(s->hooks_ctx, cols, s->pushrow);
     return 1;
 }
@@ -140,6 +145,7 @@ static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
  * A partial-width scroll also needs the destination cells in the stream. */
 static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     struct backmux_screen *s = user;
+    s->pushed_rows = 0;
     struct backmux_screen_move move = {.dest_top = dest.start_row, .src_top = src.start_row,
                                        .count = dest.end_row - dest.start_row};
     vterm_get_size(s->vt, &move.rows, &move.cols);
@@ -159,6 +165,11 @@ static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
  * the whole of a region that moved or was erased. */
 static int damage_cb(VTermRect rect, void *user) {
     struct backmux_screen *s = user;
+    if (s->hooks && s->hooks->clear_view && !rect.start_row && !rect.start_col &&
+        rect.end_row == s->state->rows && rect.end_col == s->state->cols && !s->state->mode.alt_screen) {
+        s->row_continues = false;
+        s->hooks->clear_view(s->hooks_ctx);
+    }
     int count = rect.end_col - rect.start_col;
     if (!s->hooks || !s->hooks->cells || count <= 0) return 0;
     if (count > s->pushcap) {
@@ -200,8 +211,12 @@ void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_scr
     s->hooks_callbacks.movecursor = hooks && hooks->cursor ? cursor_cb : NULL;
     s->hooks_callbacks.sb_clear = hooks && hooks->clear_history ? clear_history_cb : NULL;
     s->hooks_callbacks.sb_pushline = hooks && hooks->pushline ? pushline_cb : NULL;
-    s->hooks_callbacks.moverect = hooks && hooks->moverows ? moverect_cb : NULL;
-    s->hooks_callbacks.damage = hooks && hooks->cells ? damage_cb : NULL;
+    s->hooks_callbacks.moverect = hooks && (hooks->moverows || hooks->pushline) ? moverect_cb : NULL;
+    s->hooks_callbacks.damage = hooks && (hooks->cells || hooks->clear_view) ? damage_cb : NULL;
+    if (hooks && hooks->pushline) {
+        s->pushed_rows = 0;
+        s->row_continues = backmux_screen_row_continues(s, 0);
+    }
     s->hooks = hooks;
     s->hooks_ctx = ctx;
     vterm_screen_set_callbacks(s->vs, hooks ? &s->hooks_callbacks : &backmux_screen_callbacks, s);

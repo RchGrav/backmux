@@ -121,7 +121,7 @@ impl ResolvedTarget {
     pub fn has_recording(&self) -> bool {
         match self {
             Self::PinotSpool { dir, .. } => dir.join("meta.bin").is_file(),
-            Self::PinotFile { path, .. } => path.is_file(),
+            Self::PinotFile { path, .. } => path.is_file() || path.is_dir(),
             Self::Process { th6_path, th6_tail_path, runs_path, .. } => {
                 th6_path.is_file() || th6_tail_path.is_file() || runs_path.is_file()
             }
@@ -271,7 +271,7 @@ pub fn resolve_target(store: &Path, token: &str) -> Result<ResolvedTarget, Strin
     // 2. Exact .pinot file beside record or legacy logs/
     for dir in [&data_dir, &store.join("logs")] {
         let p = dir.join(format!("{token}.pinot"));
-        if p.is_file() {
+        if p.is_file() || p.is_dir() {
             return Ok(ResolvedTarget::PinotFile {
                 id: token.to_owned(),
                 path: p,
@@ -312,7 +312,7 @@ pub fn resolve_target(store: &Path, token: &str) -> Result<ResolvedTarget, Strin
     if matches.len() == 1 {
         let (id, name) = matches.remove(0);
         let pinot_file = data_dir.join(format!("{id}.pinot"));
-        if pinot_file.is_file() {
+        if pinot_file.is_file() || pinot_file.is_dir() {
             return Ok(ResolvedTarget::PinotFile {
                 id: id.clone(),
                 path: pinot_file,
@@ -343,8 +343,7 @@ pub fn load_pinot_archive(target: &ResolvedTarget) -> Result<PinotArchive, Strin
             sp.assemble_archive().map_err(|e| format!("Failed to assemble Pinot spool: {e:?}"))
         }
         ResolvedTarget::PinotFile { path, .. } => {
-            let bytes = fs::read(path).map_err(|e| e.to_string())?;
-            PinotArchive::decode(&bytes).map_err(|e| format!("Failed to decode .pinot archive: {e:?}"))
+            th::pinot::chunks::open(path).map(|(a,_)|a).map_err(|e| format!("Failed to read recording {e}"))
         }
         ResolvedTarget::Process { .. } => {
             Err("Target uses Format 6 (.th6), not Pinot (.pinot); use --format archive, log, text, html, or video.".into())
@@ -428,7 +427,14 @@ pub fn export_bytes(
             }
             ResolvedTarget::PinotSpool { log_path, .. } | ResolvedTarget::PinotFile { log_path, .. } => {
                 if let Some(lp) = log_path.as_ref().filter(|p| p.is_file()) {
-                    Ok((id, "log", th6::read_plain_log_or_reject_zstd(lp)?))
+                    let (record_dir, _) = store_dirs(store);
+                    let bytes = th6::export_process_log(
+                        &id,
+                        &record_dir,
+                        lp,
+                        |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
+                    )?;
+                    Ok((id, "log", bytes))
                 } else {
                     Err("Target has no raw output log; use --format text for rendered transcript.".into())
                 }

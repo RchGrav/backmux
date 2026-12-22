@@ -27,6 +27,11 @@ pub unsafe extern "C" fn bm_broker_tap_open(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_backpressured(tap:*const BrokerTap)->bool{
+    tap.as_ref().is_some_and(BrokerTap::backpressured)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn bm_broker_tap_fd(tap: *const BrokerTap) -> c_int {
     tap.as_ref().map_or(-1, BrokerTap::action_fd)
 }
@@ -45,6 +50,13 @@ pub unsafe extern "C" fn bm_broker_tap_push_output(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_reports(tap: *mut BrokerTap, data: *const u8, len:usize) {
+    if let Some(t)=tap.as_ref() {
+        if !data.is_null() && len>=6 { t.observe_reports(std::slice::from_raw_parts(data,len)); }
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn bm_broker_tap_push_resize(tap: *mut BrokerTap, rows: u16, cols: u16) {
     if let Some(t) = tap.as_ref() {
         t.push_resize(rows, cols);
@@ -52,10 +64,16 @@ pub unsafe extern "C" fn bm_broker_tap_push_resize(tap: *mut BrokerTap, rows: u1
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_broker_tap_push_exit(tap: *mut BrokerTap, exit_code: i32) {
-    if let Some(t) = tap.as_ref() {
-        t.push_exit(exit_code);
-    }
+pub unsafe extern "C" fn bm_broker_tap_record(tap:*mut BrokerTap,log:*const c_char,origin:u64)->bool{
+    use std::{ffi::OsStr,os::unix::ffi::OsStrExt};
+    if log.is_null(){return false}
+    let path=Path::new(OsStr::from_bytes(CStr::from_ptr(log).to_bytes())).with_extension("pinot");
+    tap.as_ref().is_some_and(|t|t.start_recording(&path,origin).is_ok())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_push_exit(tap: *mut BrokerTap, exit_code: i32)->bool {
+    tap.as_ref().is_some_and(|t|t.push_exit(exit_code))
 }
 
 #[no_mangle]
