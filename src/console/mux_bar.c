@@ -22,6 +22,14 @@ static const struct pane *pane_by_id(const struct mux *m, const char *id) {
     return NULL;
 }
 
+static bool has_agent(const struct mux *m) {
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        const struct pane *p = m->base[i];
+        if (p && !p->ended && !p->detach_ms && *mux_pane_harness(p)) return true;
+    }
+    return false;
+}
+
 static void draw_bar(struct mux *m, bool try_drain) {
     int row = m->trows - 1;
     comp_fill(m->comp, row, 0, m->tcols, &ST_BAR);
@@ -51,15 +59,19 @@ static void draw_bar(struct mux *m, bool try_drain) {
     snprintf(b->full, sizeof(b->full), "[%d]", m->n_ended);
 
     /* Optional Chat handle (right-click renameable via PROMPT_CHAT; BM-40 cancelled). */
+    bool automatic = bm_bar_auto_chat(m->bar);
     if (m->chat && m->me[0] && m->prompt == PROMPT_CHAT) {
-        ITEM(BM_BTN_CHAT, 0, 12, m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT, BA_CHAT, 0);
+        ITEM(BM_BTN_CHAT, 0, 12, m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT, BA_CHAT, 1);
         snprintf(b->full, sizeof(b->full), " %-12s ", m->in);
-    } else if (m->chat && m->me[0]) {
+    } else if (m->chat && m->me[0] && (!automatic || has_agent(m) || chat_visible(m->chat) || chat_unread(m->chat))) {
         bool open = chat_visible(m->chat);
         int unread = open ? 0 : chat_unread(m->chat);
-        ITEM(BM_BTN_CHAT, 0, 10, open ? &ST_BTN_CHAT : unread ? &ST_BTN_UNREAD : &ST_BTN_OFF, BA_CHAT, 0);
+        ITEM(BM_BTN_CHAT, 0, 10, open ? &ST_BTN_CHAT : unread ? &ST_BTN_UNREAD : &ST_BTN_OFF, BA_CHAT, 1);
         b->brief_rank = strlen(m->me) > 9 ? 5 : 9;
-        if (unread) {
+        if (automatic) {
+            if (unread) snprintf(b->full, sizeof(b->full), " Chat %d ", unread);
+            else strcpy(b->full, " Chat ");
+        } else if (unread) {
             snprintf(b->full, sizeof(b->full), " %s \xe2\x97\x8f%d ", m->me, unread);
             snprintf(b->brief, sizeof(b->brief), " %.8s \xe2\x97\x8f%d ", m->me, unread);
         } else {
@@ -144,15 +156,16 @@ static void draw_bar(struct mux *m, bool try_drain) {
     int drain_idx = -1;
     if (try_drain) {
         drain_idx = n;
-        ITEM(BM_BTN_NONE, 0, 7, &ST_BAR, BA_DRAIN, 1);
+        ITEM(BM_BTN_DRAIN, 0, 7, &ST_BAR, BA_DRAIN, 1);
         strcpy(b->full, FX_DRAIN_LABEL);
     }
     enum bm_weather_button_state weather = m->fx
         ? bm_weather_button(&m->fx->details, m->fx->fx_enabled && m->fx->fx_weather, m->now) : BM_WX_HIDDEN;
-    if (weather != BM_WX_HIDDEN) {
+    if (weather != BM_WX_HIDDEN || (m->fx && bm_bar_btn_visible(m->bar, BM_BTN_WEATHER))) {
         const struct bm_weather_details *d = &m->fx->details;
         static const struct comp_style red = {BACKMUX_ATTR_BOLD, 231, 124};
-        ITEM(BM_BTN_NONE, 0, 12, weather == BM_WX_PULSE ? &red : m->fl == FL_WEATHER ? &ST_BTN_ON : &ST_BTN_OFF, BA_WEATHER, 1);
+        uint8_t id = d->emergency && !bm_bar_btn_visible(m->bar, BM_BTN_WEATHER) ? BM_BTN_NONE : BM_BTN_WEATHER;
+        ITEM(id, 0, 12, weather == BM_WX_PULSE ? &red : m->fl == FL_WEATHER ? &ST_BTN_ON : &ST_BTN_OFF, BA_WEATHER, 1);
         b->brief_rank = 8;
         strcpy(b->full, d->unread ? " ! ALERT " : d->emergency ? " Alert * " : " Weather ");
         strcpy(b->brief, d->unread ? "!WX" : d->emergency ? "WX*" : " WX");
@@ -296,7 +309,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
 }
 
 void mux_draw_bar(struct mux *m, bool effects) {
-    draw_bar(m, effects && mux_fx_has_water_scene(m, false));
+    draw_bar(m, effects && bm_bar_btn_visible(m->bar, BM_BTN_DRAIN) && mux_fx_has_water_scene(m, false));
 }
 
 static int hit_x0(const struct mux *m, enum bar_act act) {

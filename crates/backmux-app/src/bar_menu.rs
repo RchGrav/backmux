@@ -23,13 +23,14 @@ pub enum MenuAction {
     PrefixKey = 12,
     RecoverLost = 13,
     Export = 14,
+    Weather = 15,
 }
 
 const _: () = {
     assert!(core::mem::size_of::<MenuAction>() == 1);
 };
 
-const MENU_ITEMS: [(&CStr, MenuAction, u8); 14] = [
+const MENU_ITEMS: [(&CStr, MenuAction, u8); 15] = [
     (c"Chat", MenuAction::Chat, b'c'),
     (c"Records", MenuAction::Records, b'r'),
     (c"Export...", MenuAction::Export, b'x'),
@@ -41,6 +42,7 @@ const MENU_ITEMS: [(&CStr, MenuAction, u8); 14] = [
     (c"Agents", MenuAction::Agents, b'a'),
     (c"Launch Agent", MenuAction::Launcher, b'/'),
     (c"Effects", MenuAction::Effects, b'e'),
+    (c"Weather", MenuAction::Weather, b'w'),
     (c"Vault", MenuAction::Vault, b'v'),
     (c"Server", MenuAction::Server, b's'),
     (c"Help", MenuAction::Help, b'?'),
@@ -50,7 +52,7 @@ fn item_enabled(act: MenuAction) -> bool {
     let f = compiled_features();
     match act {
         MenuAction::Todo | MenuAction::Agents | MenuAction::Launcher => (f & BM_FEAT_AI) != 0,
-        MenuAction::Effects => (f & BM_FEAT_FX) != 0,
+        MenuAction::Effects | MenuAction::Weather => (f & BM_FEAT_FX) != 0,
         MenuAction::Server => (f & BM_FEAT_WEB) != 0,
         _ => true,
     }
@@ -290,6 +292,11 @@ pub unsafe extern "C" fn bm_btns_set_selected(bar: *mut BmBar, sel: u8) {
             b.btns_sel = sel;
         }
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_bar_auto_chat(bar: *const BmBar) -> bool {
+    bar.as_ref().is_some_and(|b| b.auto_chat)
 }
 
 #[no_mangle]

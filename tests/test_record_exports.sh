@@ -46,7 +46,7 @@ PYTEST
     ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$dest/editor.mp4" | grep -qx h264 ||
       return 1
   fi
-  "$BACKMUX_TEST_BIN" detach --name holder -- sh -c 'echo HOLDER; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name exporthost -- sh -c 'echo HOLDER; exec cat' >/dev/null || return 1
   mkfifo "$dest/release" || return 1
   cat >"$dest/ffmpeg" <<'SH'
 #!/usr/bin/env python3
@@ -61,7 +61,7 @@ with Path(__file__).with_name("release").open() as gate:
 Path(sys.argv[-1]).write_bytes(b"video")
 SH
   chmod +x "$dest/ffmpeg" || return 1
-  PATH="$dest:$PATH" start_term term holder 96 23 || return 1
+  PATH="$dest:$PATH" start_term term exporthost 96 23 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   out_has '1 recorded run' "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
@@ -108,7 +108,7 @@ with open(sys.argv[1], "w") as gate:
 PYTEST
   "$BACKMUX_TEST_BIN" wait term --match 'Export saved.' --timeout 5000 >/dev/null || return 1
   [ "$(cat "$dest/slow.mp4")" = video ] || return 1
-  "$BACKMUX_TEST_BIN" end term holder >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" end term exporthost >/dev/null || return 1
 
   "$BACKMUX_TEST_BIN" manager unprotect editor recording || return 1
   "$BACKMUX_TEST_BIN" purge >/dev/null || return 1

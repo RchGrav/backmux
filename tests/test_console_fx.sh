@@ -81,6 +81,8 @@ done
 # Keep the console test independent of external services.
 "$BM" config set fx-location off >/dev/null
 
+# These scenes exercise the optional bar controls and their hit targets.
+"$BM" config set bar-layout 'L:windows,zones,drain;R:records' >/dev/null || fail "set bar controls"
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard skipped failed"
 
 if "$BM" config set fx-speed medium >/dev/null 2>&1; then fail "fx-speed accepted medium"; fi

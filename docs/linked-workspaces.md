@@ -102,15 +102,13 @@ Step 3 (linking machines) is partly built:
   each line of each one (`src/runtime/linked_layouts.c`).
 - The Record Manager (section 8, rules 7 and 9; section 11, rule 4): the
   Running, Ended, and Saved tabs list the other machine's processes, with
-  the machine's name in the State column and the command in the details
+  the process state or pane location in the State column and the command in the details
   line (`src/console/mux_links.c`). Enter attaches a running terminal; on
   an ended one it says to launch it there, and that `p` plays its
   recording. The keys that change a record do not act on those rows. The
   filter matches `name@machine`.
-- Names and colors (section 11, rules 1, 2, and 6): the name bar and the
-  Record Manager show `name@machine`, with the machine's name in its color
-  beside it. The color comes from the machine's place in the list of
-  remote machines, from a palette of eight (`mux_links_style`).
+- The name bar and Record Manager show `name@machine` in a single style.
+  The Remotes tab shows a color marker next to the machine name.
 - Targets (section 11, rule 2; section 12, rule 7): a command whose target
   is `name@machine` runs on that machine, over its command
   (`src/runtime/remote_forward.c`), so `backmux screenshot build@pi` and
@@ -563,11 +561,8 @@ when they are built.
    and remove, are made on that machine.
 8. When a process is attached on another machine, its own machine's
    Record Manager shows that machine's host name or IP address, or both.
-9. **(filled in)** The State column shows the name of the machine, cut to
-   fit. The status line shows, for the row at the cursor, the name given
-   with `backmux remote add` when there is one, and the host name and the
-   IP address from `SSH_CONNECTION`, for example `attached on desktop
-   (rich-desktop, 192.168.72.10)`.
+9. Show the machine once in `name@machine`. State shows the pane label
+   when attached here or the process state from the linked list.
 10. Between machines, the bus's main job is the notice "your process is
     attached here now". The other machine then removes its pane at once.
     **(filled in)** The notice is the announcement of the process's own
@@ -652,11 +647,8 @@ when they are built.
    `@pi` shows the Pi's processes.
 5. A Remotes tab manages the machines: add, check, link, unlink, and set
    the color.
-6. Each machine has a color, picked from a palette, stored with the
-   machine, and changeable in the Remotes tab. It shows on the name bar of
-   the machine's processes and on its Record Manager rows. The color
-   always appears beside the name, because some people cannot tell colors
-   apart and a color cannot be typed.
+6. The Remotes tab shows a color marker beside each machine's name.
+   The color is stored with the machine and can be changed in that tab.
 
 ## 12. Chat and screenshot
 

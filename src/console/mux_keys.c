@@ -309,7 +309,7 @@ static void open_floater(struct mux *m, enum floater f, const struct pane *here)
     mux_todo_hide(m);
     mux_web_hide(m);
     mux_launcher_hide(m);
-    /* The Record Manager takes the whole screen, and attaching from it adds
+    /* Attaching from the Record Manager adds
      * a pane: inline, the terminal goes to the alternate screen before the
      * manager draws, so the person's own screen - their lines above the
      * launch, which no pane holds - is never drawn over and comes back as it

@@ -144,7 +144,8 @@ struct mux {
     struct bm_todo *todo;
     struct float_win todo_win;
     struct bm_web *web;
-    struct float_win web_win;
+    struct float_win web_win, records_win;
+    bool records_background; /* Retain the list while shelved or the pane has focus. */
     struct bm_launcher *launcher;
     struct float_win launcher_win;
     bool todo_top, todo_saved_valid;
@@ -461,6 +462,7 @@ void mux_manager_close(struct mux *m);
 bool mux_manager_moving(const struct mux *m);
 void mux_manager_draw(struct mux *m, struct comp_want *want);
 void mux_manager_key(struct mux *m, const unsigned char *key, size_t len);
+bool mux_records_pointer(struct mux *m, int b, int row, int col, bool release);
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release);
 void mux_manager_export_active(struct mux *m);
 void mux_panes_fit(struct mux *m);

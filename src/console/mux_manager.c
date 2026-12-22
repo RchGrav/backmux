@@ -176,6 +176,7 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     for (size_t j = 0; j < nlinked; j++, count++) {
         struct listed *l = &list[count];
         *l = (struct listed){.kind = linked[j].kind, .acp = linked[j].acp, .order = count};
+        l->item.recording_bytes = linked[j].recording_bytes;
         l->item.saved = linked[j].saved;
         snprintf(l->item.id, sizeof(l->item.id), "%s", linked[j].id);
         snprintf(l->item.name, sizeof(l->item.name), "%s", linked[j].name);
@@ -271,6 +272,18 @@ void mux_manager_open(struct mux *m, const struct pane *here) {
         m->fl = FL_NONE;
         return;
     }
+    if (!m->panel && m->records_win.mgr) {
+        struct float_win *f = &m->records_win;
+        int w = (m->tcols * 3 + 2) / 4, h = (m->arows * 3 + 2) / 5;
+        if (w > 100) w = 100;
+        if (w < 24) w = 24;
+        if (h > 22) h = 22;
+        if (h < 10) h = 10;
+        f->min_w = 24;
+        f->min_h = 10;
+        float_open(f, (m->tcols - w) / 2, (m->arows - h) / 2, w, h);
+        float_fit(f, w, h, m->arows, m->tcols);
+    }
     m->manager->target_slot = -1;
     if (here) {
         struct mux_manager *g = m->manager;
@@ -337,6 +350,8 @@ bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run) {
 
 void mux_manager_close(struct mux *m) {
     if (!m->manager) return;
+    float_close(&m->records_win);
+    m->records_background = false;
     folder_browser_close(&m->manager->export_dlg.browser);
     folder_browser_close(&m->manager->form_browser);
     recording_player_close(m->manager->player);

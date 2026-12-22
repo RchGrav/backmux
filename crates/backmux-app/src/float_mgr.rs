@@ -3,7 +3,7 @@
 use crate::fixed_id::FixedId;
 use std::ffi::CStr;
 
-pub const FLOAT_COUNT: usize = 8;
+pub const FLOAT_COUNT: usize = 9;
 pub const FLOAT_NONE: u8 = 0xFF;
 
 pub(crate) const F_OPEN: u8 = 1 << 0;
@@ -23,6 +23,7 @@ pub(crate) const FLOAT_LABELS: [&CStr; FLOAT_COUNT] = [
     c"Agents",
     c"Server",
     c"Launch Agent",
+    c"Records",
 ];
 
 #[repr(u8)]

@@ -137,3 +137,28 @@ fn shortens_low_rank_controls_before_dropping_saved_label() {
     }
     assert_eq!(out.iter().find(|o| o.slot_index == 4).unwrap().flags & BAR_F_BRIEF, 0, "Records stays full");
 }
+
+#[test]
+fn chat_auto_pin_hide_and_restore_preserve_saved_buttons() {
+    let mut bar = BmBar::new();
+    bar.load("L:windows,zones;R:server,records,stats");
+    let chat = mk(CHAT, 0, 10, 6, 1, 0);
+    assert!(bar.auto_chat);
+    assert_eq!(bar.layout(&[chat], 80).len(), 1);
+    assert!(bar.layout(&[], 80).is_empty());
+    bar.toggle(CHAT);
+    assert!(bar.is_visible(CHAT) && !bar.auto_chat);
+    bar.toggle(CHAT);
+    let saved = bar.save();
+    bar.load(&saved);
+    assert!(!bar.auto_chat && bar.layout(&[chat], 80).is_empty());
+    bar.toggle(CHAT);
+    assert!(bar.auto_chat);
+    assert!(bar.is_visible(3) && bar.is_visible(9));
+    for id in [18, 19] {
+        assert!(!bar.is_visible(id));
+        bar.toggle(id);
+        bar.load(&bar.save());
+        assert_eq!(bar.is_visible(id), cfg!(feature = "fx"));
+    }
+}

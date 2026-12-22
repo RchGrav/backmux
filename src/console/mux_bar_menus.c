@@ -19,6 +19,7 @@ void mux_ui_managers_open(struct mux *m) {
     float_bind(&m->pn.f[PANEL_ZOOM], m->floats, BM_FLOAT_ZOOM);
     float_bind(&m->todo_win, m->floats, BM_FLOAT_TODO);
     float_bind(&m->changes_win, m->floats, BM_FLOAT_AGENTS);
+    float_bind(&m->records_win, m->floats, BM_FLOAT_RECORDS);
     float_bind(&m->web_win, m->floats, BM_FLOAT_WEB);
     float_bind(&m->launcher_win, m->floats, BM_FLOAT_LAUNCHER);
     if (m->chat) chat_set_float_mgr(m->chat, m->floats);
@@ -45,6 +46,7 @@ void mux_floats_sync(struct mux *m) {
     float_sync(&m->todo_win);
     float_sync(&m->changes_win);
     float_sync(&m->web_win);
+    float_sync(&m->records_win);
     float_sync(&m->launcher_win);
     if (m->chat) {
         if (bm_float_is_shelved(m->floats, BM_FLOAT_CHAT)) {
@@ -64,6 +66,7 @@ void mux_floats_sync(struct mux *m) {
 }
 
 static uint8_t active_float_id(const struct mux *m) {
+    if (m->fl == FL_MANAGER) return BM_FLOAT_RECORDS;
     switch (m->pn.keys) {
     case PANEL_WINDOWS:  return BM_FLOAT_WINDOWS;
     case PANEL_ZONES:    return BM_FLOAT_ZONES;
@@ -128,7 +131,12 @@ void mux_floats_unshelve(struct mux *m, int id, bool pin) {
     }
     bm_float_unshelve(m->floats, fid, m->now);
     mux_floats_sync(m);
-    if (id == BM_FLOAT_WINDOWS) m->pn.keys = m->pn.top = PANEL_WINDOWS, m->pn.chat_top = false;
+    if (id == BM_FLOAT_RECORDS && m->manager) {
+        m->records_background = false;
+        m->fl = FL_MANAGER;
+        m->pn.keys = PANEL_NONE;
+    }
+    else if (id == BM_FLOAT_WINDOWS) m->pn.keys = m->pn.top = PANEL_WINDOWS, m->pn.chat_top = false;
     else if (id == BM_FLOAT_ZONES) m->pn.keys = m->pn.top = PANEL_ZONES, m->pn.chat_top = false;
     else if (id == BM_FLOAT_ZOOM) m->pn.keys = m->pn.top = PANEL_ZOOM, m->pn.chat_top = false;
     else if (id == BM_FLOAT_TODO) m->pn.keys = PANEL_TODO, m->todo_top = true, m->pn.chat_top = false;
@@ -183,6 +191,7 @@ static void dispatch_menu_action(struct mux *m, int act) {
             mux_notice(m, "Agent Launcher is not enabled in this build.");
         }
         break;
+    case BM_MENU_WEATHER: mux_weather_open(m); break;
     case BM_MENU_EFFECTS:
         if (bm_has_feature(BM_FEAT_FX)) {
             mux_fx_menu_open(m, false);
@@ -295,16 +304,17 @@ void mux_buttons_draw(struct mux *m) {
         if (id == BM_BTN_NONE) {
             continue;
         }
+        bool automatic = id == BM_BTN_CHAT && bm_bar_auto_chat(m->bar);
         bool vis = bm_bar_btn_visible(m->bar, id);
         uint8_t side = bm_bar_btn_side(m->bar, id);
         const struct comp_style *st = row_idx == sel ? &ST_SEL : &ST_BOX;
         char line[96];
-        snprintf(line, sizeof(line), " [%c] %-5s  %s", vis ? 'x' : ' ', side == 0 ? "Left" : "Right",
-                 bm_btns_label(id));
+        snprintf(line, sizeof(line), " [%c] %-5s  %s", automatic ? 'A' : vis ? 'x' : ' ', side == 0 ? "Left" : "Right",
+                 automatic ? "Chat (auto with agents)" : bm_btns_label(id));
         comp_fill(m->comp, y + 1 + i, x + 1, w - 2, st);
         mux_put(m, y + 1 + i, x + 1, w - 2, line, st);
     }
-    mux_put(m, y + h - 2, x + 2, w - 4, "Fixed: [≡] Menu left (alerts & pins auto-show)", &ST_BOX_DIM);
+    mux_put(m, y + h - 2, x + 2, w - 4, "[A] Auto   [x] Always   [ ] Hidden", &ST_BOX_DIM);
 }
 
 void mux_buttons_key(struct mux *m, const unsigned char *k, size_t n) {

@@ -220,13 +220,18 @@ void mux_manager_cell_text(const struct mux *m, char *text, size_t size) {
         char runs[64], stamp[40] = "", created[32] = "", tags[32] = "";
         char frees[sizeof(" · Estimated purge size ") + sizeof(bytes) - 1] = "";
         size_t tagged = mux_manager_tag_count(g);
-        run_summary(g, runs, sizeof(runs));
+        if (item->machine[0]) strcpy(runs, "Last linked snapshot");
+        else run_summary(g, runs, sizeof(runs));
         if (item->created_ns > 0) backmux_format_rfc3339_utc_from_ns(item->created_ns, stamp, sizeof(stamp));
         if (strlen(stamp) >= 19) snprintf(created, sizeof(created), ", created %.10s", stamp);
         if (tagged) snprintf(tags, sizeof(tags), " · %zu tagged", tagged);
         mux_human_bytes(g->purge_frees, bytes, sizeof(bytes));
         if (g->purge_frees) snprintf(frees, sizeof(frees), " · Estimated purge size %s", bytes);
-        snprintf(text, size, "%s%s%s%s", runs, created, tags, frees);
+        char disk[64] = "";
+        if (item->recording_bytes == UINT64_MAX) strcpy(disk, "Size unknown · ");
+        else if (item->recording || item->machine[0])
+            snprintf(disk, sizeof(disk), "Rec %" PRIu64 " B · ", item->recording_bytes);
+        snprintf(text, size, "%s%s%s%s%s", disk, runs, tags, created, frees);
         return;
     }
     if (!mux_manager_cell(g, g->selected, column, &kept)) {

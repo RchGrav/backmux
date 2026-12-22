@@ -185,7 +185,8 @@ link_recordings_steps() {
   "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k r || return 1
   wait_screen lrcws 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send lrcws --text /farsh -k Enter || return 1
-  wait_screen lrcws 'On there: sh -c' || return 1
+  wait_screen lrcws 'farsh@there' || return 1
+  wait_screen lrcws 'sh -c' || return 1
   "$BACKMUX_TEST_BIN" send lrcws -k Enter || return 1
   wait_screen lrcws 'FAR-LINE-150' || return 1
   "$BACKMUX_TEST_BIN" send lrcws -k S-PageUp -k Home || return 1

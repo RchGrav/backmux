@@ -61,6 +61,24 @@ bool backmux_recording_exists(const struct backmux_store *store, const char *id)
     return false;
 }
 
+uint64_t backmux_recording_allocated_at(int dir, const char *id) {
+    if (dir < 0 || !backmux_valid_id(id)) return UINT64_MAX;
+    uint64_t total = 0;
+    for (size_t i = 0; i < sizeof(recording_parts) / sizeof(*recording_parts); ++i) {
+        struct stat st;
+        char name[ID_STR_LEN + 16];
+        snprintf(name, sizeof(name), "%s%s", id, recording_parts[i]);
+        if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno == ENOENT) continue;
+            return UINT64_MAX;
+        }
+        if (!S_ISREG(st.st_mode) || backmux_recording_duplicate(dir, name, &st)) continue;
+        if ((uint64_t)st.st_blocks > (UINT64_MAX - total) / 512) return UINT64_MAX;
+        total += (uint64_t)st.st_blocks * 512;
+    }
+    return total;
+}
+
 /* st_blocks reports allocated space in 512-byte units. */
 int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *bytes) {
     DIR *dir = opendir(store->log_dir);

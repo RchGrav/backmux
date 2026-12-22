@@ -4,7 +4,8 @@ use libc::c_char;
 use std::ffi::CStr;
 use std::slice;
 
-pub const BTN_COUNT: usize = 18;
+pub const BTN_COUNT: usize = 20;
+const CHAT: u8 = 1;
 pub const BTN_WINDOWS: u8 = 16;
 pub const BTN_ZONES: u8 = 17;
 pub const BTN_NONE: u8 = 0xFF;
@@ -17,7 +18,7 @@ pub(crate) const F_PREFIX_OPEN: u8 = 1 << 2;
 const BTN_NAMES: [&str; BTN_COUNT] = [
     "counters", "chat", "info", "records", "move", "lock", "slide", "equal",
     "help", "stats", "clock", "todo", "agents", "effects", "vault", "server",
-    "windows", "zones",
+    "windows", "zones", "weather", "drain",
 ];
 
 const BTN_LABELS: [&CStr; BTN_COUNT] = [
@@ -39,6 +40,8 @@ const BTN_LABELS: [&CStr; BTN_COUNT] = [
     c"Server",
     c"Windows panel (Braille)",
     c"Zone panel (Braille)",
+    c"Weather",
+    c"Drain (water scenes)",
 ];
 
 /// Minimal default bottom bar: Menu anchor plus hideable Windows/Zone Braille maps.
@@ -80,6 +83,7 @@ const _: () = {
 };
 
 pub struct BmBar {
+    pub(crate) auto_chat: bool,
     left_order: Vec<u8>,
     right_order: Vec<u8>,
     preferred_side: [u8; BTN_COUNT], // 0 = left, 2 = right
@@ -95,7 +99,7 @@ pub(crate) fn btn_enabled(id: u8) -> bool {
     let f = crate::features::compiled_features();
     match id {
         11 | 12 => (f & crate::features::BM_FEAT_AI) != 0,
-        13 => (f & crate::features::BM_FEAT_FX) != 0,
+        13 | 18 | 19 => (f & crate::features::BM_FEAT_FX) != 0,
         15 => (f & crate::features::BM_FEAT_WEB) != 0,
         _ => (id as usize) < BTN_COUNT,
     }
@@ -104,6 +108,7 @@ pub(crate) fn btn_enabled(id: u8) -> bool {
 impl BmBar {
     fn new() -> Self {
         let mut bar = Self {
+            auto_chat: true,
             left_order: Vec::new(),
             right_order: Vec::new(),
             preferred_side: [2; BTN_COUNT],
@@ -133,6 +138,7 @@ impl BmBar {
     }
 
     pub(crate) fn reset(&mut self) {
+        self.auto_chat = true;
         self.left_order = DEFAULT_LEFT.to_vec();
         self.right_order = DEFAULT_RIGHT.to_vec();
         self.preferred_side = [2; BTN_COUNT];
@@ -185,6 +191,8 @@ impl BmBar {
         for &id in &right {
             self.preferred_side[id as usize] = 2;
         }
+        self.auto_chat = !seen[CHAT as usize] && !value.split(';').any(|p| p.trim() == "chat:off");
+        if self.auto_chat { self.preferred_side[CHAT as usize] = 0; }
         self.left_order = left;
         self.right_order = right;
     }
@@ -193,7 +201,8 @@ impl BmBar {
         let fmt = |v: &[u8]| -> String {
             v.iter().map(|&id| BTN_NAMES[id as usize]).collect::<Vec<_>>().join(",")
         };
-        format!("L:{};R:{}", fmt(&self.left_order), fmt(&self.right_order))
+        let hidden = if !self.auto_chat && !self.is_visible(CHAT) { ";chat:off" } else { "" };
+        format!("L:{};R:{}{}", fmt(&self.left_order), fmt(&self.right_order), hidden)
     }
 
     pub(crate) fn is_visible(&self, id: u8) -> bool {
@@ -246,6 +255,15 @@ impl BmBar {
         if !btn_enabled(id) {
             return;
         }
+        // Chat cycles through automatic, always shown and hidden.
+        if id == CHAT {
+            if !self.auto_chat && !self.is_visible(id) {
+                self.auto_chat = true;
+                self.preferred_side[id as usize] = 0;
+                return;
+            }
+            self.auto_chat = false;
+        }
         if let Some(pos) = self.left_order.iter().position(|&x| x == id) {
             self.preferred_side[id as usize] = 0;
             self.left_order.remove(pos);
@@ -276,6 +294,7 @@ impl BmBar {
             self.preferred_side[id as usize] = 0;
             self.insert_left(id);
         } else {
+            if id == CHAT && self.auto_chat { self.toggle(id); self.switch_side(id); return; }
             self.preferred_side[id as usize] = if self.preferred_side[id as usize] == 0 { 2 } else { 0 };
         }
     }
@@ -301,10 +320,13 @@ impl BmBar {
                     .position(|&x| x == bid)
                     .map(|p| (0u8, p))
                     .or_else(|| self.right_order.iter().position(|&x| x == bid).map(|p| (2u8, p)))
+                    .or_else(|| (bid == CHAT && self.auto_chat && item.payload == 1).then_some((0, 0)))
                 else {
                     continue;
                 };
-                let tier = if pos.0 == 0 && (bid == BTN_WINDOWS || bid == BTN_ZONES) {
+                let tier = if pos.0 == 0 && bid == 19 {
+                    3 // Keep the drain outlet beyond the maps.
+                } else if pos.0 == 0 && (bid == BTN_WINDOWS || bid == BTN_ZONES) {
                     2
                 } else {
                     1

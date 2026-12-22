@@ -50,6 +50,7 @@ link_attach_steps() {
   # Run farsh in /tmp so the Record Manager's "in <cwd>" detail line leaves room for "attached on <machine>".
   (cd /tmp && link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat') >/dev/null || return 1
   id=$(link_there inspect --format '{{.Id}}' farsh) || return 1
+  link_there wait farsh --match FAR-UP --timeout 5000 >/dev/null || return 1
   # a machine where backmux is not installed cannot be linked
   "$BACKMUX_TEST_BIN" remote add bare -- env PATH=/usr/bin:/bin HOME=/nonexistent sh -c >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" remote link bare 2>"$TEST_ROOT/err"; then echo "a machine without backmux was linked" >&2; return 1; fi
@@ -68,8 +69,19 @@ link_attach_steps() {
   "$BACKMUX_TEST_BIN" send lkws -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send lkws --text /farsh -k Enter || return 1
-  wait_screen lkws 'On there: sh -c' || return 1
-  "$BACKMUX_TEST_BIN" screenshot lkws | grep -Eq 'farsh@there .* there  ' || { echo "the State column does not say there" >&2; return 1; }
+  wait_screen lkws 'farsh@there' || return 1
+  wait_screen lkws 'sh -c' || return 1
+  local bytes
+  bytes=$(python3 - "$TEST_ROOT/there/.local/state/backmux" "$id" <<'PYBYTES'
+import pathlib, sys
+root, ident = pathlib.Path(sys.argv[1]), sys.argv[2]
+parts = [root / (ident + ext) for ext in ('.runs', '.th6', '.th6.tail', '.th6.closing')]
+stats = [p.stat() for p in parts if p.is_file()]
+print(sum({(s.st_dev, s.st_ino): s.st_blocks * 512 for s in stats}.values()))
+PYBYTES
+  ) || return 1
+  [ "$bytes" -gt 0 ] && wait_screen lkws "Rec $bytes B" || { "$BACKMUX_TEST_BIN" screenshot lkws >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lkws | awk '/farsh@there .* Running / && gsub(/there/, "&") == 1 {ok=1} END {exit !ok}' || { echo "expected one machine name and Running in State" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lkws -k Enter || return 1
   wait_screen lkws 'FAR-UP' || return 1
   wait_screen lkws '┥ farsh@there ┝' || return 1
@@ -453,7 +465,8 @@ link_connecting_steps() {
   "$BACKMUX_TEST_BIN" send lcws -k C-Space -k r || return 1
   wait_screen lcws 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send lcws --text /farsh -k Enter || return 1
-  wait_screen lcws 'On there: sh -c' || return 1
+  wait_screen lcws 'farsh@there' || return 1
+  wait_screen lcws 'sh -c' || return 1
   "$BACKMUX_TEST_BIN" send lcws -k Enter || return 1
   wait_screen lcws 'Connecting to farsh@there.' || return 1
   printf '\n' >"$there/attach.ready" || return 1
@@ -465,7 +478,8 @@ link_connecting_steps() {
   "$BACKMUX_TEST_BIN" send lcws -k C-Space -k r || return 1
   wait_screen lcws 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send lcws --text /farsh -k Enter || return 1
-  wait_screen lcws 'On there: sh -c' || return 1
+  wait_screen lcws 'farsh@there' || return 1
+  wait_screen lcws 'sh -c' || return 1
   "$BACKMUX_TEST_BIN" send lcws -k Enter || return 1
   wait_screen lcws 'Connecting to farsh@there.' || return 1
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || { echo "the shell ended before the stream was up" >&2; return 1; }

@@ -76,7 +76,11 @@ static void open_web_win(struct mux *m) {
 }
 
 void mux_web_toggle(struct mux *m) {
-    if (!m || !m->web) return;
+    if (!m) return;
+    if (!m->web) {
+        mux_notice(m, "Server panel unavailable. Check backmux web status.");
+        return;
+    }
     char cwd[BACKMUX_PATH_MAX] = "";
     mux_active_cwd(m, cwd, sizeof(cwd));
     m->fl = FL_NONE;

@@ -162,7 +162,16 @@ See backmux help layout.
 
 THE RECORD MANAGER, NAME BARS AND THE BAR
 The Record Manager (Ctrl-Space r, or a counter on the bar) lists every
-process record, log, and recording, on its Running, Ended and Saved tabs;
+process record, log and recording on its Running, Ended and Saved tabs.
+In the console, drag the title to move Records or drag the bottom-right
+corner to resize it. Your size stays the same across tabs and when you
+reopen Records in this console. Click a pane to move Records aside or
+send it to the Shelf if there is no room. Pin it to keep it in place.
+Use the wheel or arrow keys to scroll through the list.
+Rec size shows disk space allocated to the recording across all runs,
+excluding the text log. Select the name for exact bytes. A dash means
+no local recording. A question mark means the linked machine gave no
+size. Linked sizes reflect the latest process list from that machine.
 Tab and Shift-Tab switch tabs. Enter attaches a running terminal in the
 active position, or opens a running process without a terminal (a
 server, a pipe-input process) in a viewer pane that leaves no record. r
@@ -178,8 +187,12 @@ process. An idle shell exits immediately.
 For running programs, Enter confirms and
 Esc cancels.
 
-The bar shows the size box, the counters, your chat name, Info, the pane and
-zone maps, Records, Move, Lock, Slide, =, ?, system load and the clock.
+Open the ≡ menu and choose Buttons... to show, hide or move buttons.
+Chat cycles between automatic, always visible and hidden. Automatic shows
+Chat when an agent pane is attached, chat is open or messages are unread.
+Always visible shows your chat name. Click Server to open its settings.
+The Windows and Zone maps start on the left. Press r in Button Manager
+to restore the defaults.
 On narrow terminals, Backmux shortens labels and hides some items.
 
 PROCESS RETENTION, LOCK, AND DETACH
@@ -306,7 +319,8 @@ After a report expires, the sky uses daylight alone. Local weather
 labels the last report as expired.
 Without coordinates, daylight follows the system clock.
 
-Click Weather (WX) on the bottom bar or press Ctrl-Space e, then w.
+Choose Weather in the ≡ menu or press Ctrl-Space e, then w.
+To keep Weather on the bar, enable it in Buttons...
 Press L to edit the location for all zones. Clear the field with Ctrl-U.
 Enter a US city such as Cambridge, MA or a ZIP code such as 02139.
 Press Enter to save. Check the matching place in Local weather.
@@ -319,7 +333,7 @@ warning makes ALERT (!WX) alternate red on the bar.
 Press A in Local weather to acknowledge the displayed alert.
 The star marks an acknowledged alert. Esc closes without acknowledging.
 A new alert can restart the pulse. When the emergency ends, the button
-returns to Weather or disappears if Weather is off.
+returns to Weather or disappears if the button is hidden.
 Use weather.gov for official warnings and instructions.
 
 Use backmux config set fx-location LAT,LON to override the estimate.
@@ -346,12 +360,11 @@ punctuation. Through text starts seepage immediately.
 Weather report follows the reported rain intensity and wind.
 A west wind carries drops to the right.
 
-Click Effects (FX in a narrow console) on the bottom bar to open
-the Effects menu. Ctrl-Space e opens it from the keyboard.
+Choose Effects in the ≡ menu or press Ctrl-Space e.
 
 Drizzle and Light leave damp dots on a dry floor. Moderate and heavier
-rain can fill the console. Manual keeps standing water until you open DRAIN
-beside the two maps on the bottom bar. Click anywhere in that seven-column
+rain can fill the console. For manual control, enable Drain in Buttons...
+It appears in water scenes. Click DRAIN to open the outlet. Click the
 opening marked OPEN to keep the remaining water. Auto-level drains
 water above 28% of basin height (at least two rows). Open
 drains standing water continuously. Backmux places an outlet at the

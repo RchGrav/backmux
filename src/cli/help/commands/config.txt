@@ -15,7 +15,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
           fx-drain manual|overflow|open|soil, fx-life on|off,
           fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,
-          prefix-key <key>, todo-key <c>
+          prefix-key <key>, todo-key <c>, bar-layout <layout>
 
 Change your defaults
 
@@ -32,6 +32,13 @@ with status 1 and describes the default.
     Precedence: --size, detach-size, invoking terminal size, then 80 24.
     Foreground launches ignore this setting. Existing processes retain
     their size; use backmux resize to change it.
+
+  bar-layout <layout>
+    Choose Buttons... in the ≡ menu to edit and save the bar.
+    Example: backmux config set bar-layout 'L:windows,zones;R:server,records'
+    Add chat on either side to always show your chat name. Omit it to
+    show Chat automatically with agents. Append ;chat:off to hide it.
+    Weather and Drain are optional. Emergency alerts still appear.
 
   chat-name <name>
     Your chat name, shared by your terminals. Setting it renames your chat

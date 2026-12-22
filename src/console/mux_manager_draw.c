@@ -15,7 +15,7 @@ static const char *const narrow_heads[COL_COUNT] = {"Name", "Recipe", "Log", "Re
 struct grid {
     const char *const *heads;
     int name, command, state; /* widths; command 0: no Command column */
-    int command_x, state_x;
+    int command_x, state_x, size_x;
     bool letter; /* the state as one letter */
 };
 
@@ -59,13 +59,14 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
     }
     static const struct { bool wide, letter, keep, command; int min_name; } forms[] = {
         {true, false, true, true, SPLIT_MIN}, {false, false, true, true, SPLIT_MIN},
-        {false, false, true, false, 10},      {false, true, true, false, 8}, {false, true, false, false, 0},
+        {false, false, true, false, 8},      {false, true, true, false, 8}, {false, true, false, false, 0},
     };
     struct grid out = {0};
     for (size_t f = 0; f < sizeof(forms) / sizeof(*forms); f++) {
         const char *const *heads = forms[f].wide ? wide_heads : narrow_heads;
         int state = forms[f].letter ? 1 : g->tab == TAB_REMOTES ? 11 : 9;
-        int fixed = 2 + 2 + state;
+        bool size = g->tab != TAB_REMOTES && width >= 28;
+        int fixed = 2 + 2 + state + (size ? 10 : 0);
         int limit = forms[f].keep ? COL_COUNT : COL_RUNNING;
         for (int c = COL_RECIPE; c < limit; c++) fixed += 2 + (int)strlen(heads[c]);
         /* At the narrowest size only offer cells whose boxes fit. */
@@ -80,12 +81,14 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
         if (out.command) out.command_x = at, at += out.command + 2;
         out.state_x = at;
         at += state;
+        if (size) { out.size_x = at + 2; at += 10; }
         for (int c = COL_RECIPE; c < COL_COUNT; c++) {
             bool on = c < limit;
             g->col_x[c] = at + 2, g->col_w[c] = on ? (int)strlen(heads[c]) : 0;
             if (on) at += 2 + (int)strlen(heads[c]);
         }
-        if (width - fixed >= forms[f].min_name) break;
+        if (width - fixed >= forms[f].min_name &&
+            (!forms[f].wide || out.name >= longest_name(g))) break;
     }
     if (!mux_manager_column_shown(g, g->column)) g->column = COL_NAME;
     return out;
@@ -94,10 +97,10 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
 /* Where the pane that shows this process here is, by its label: "Pane 1A"
  * in the zone in view, "Pane 1Az3" in zone 3; "" when no pane shows it.
  * Return whether that pane is visible in this terminal. */
-static bool pane_place(const struct mux *m, const char *id, char out[16]) {
+static bool pane_place(const struct mux *m, const struct backmux_session_item *item, char out[16]) {
     out[0] = '\0';
-    struct pane *p = mux_pane_for_record(m, id);
-    if (!p) return false;
+    struct pane *p = mux_pane_for_record(m, item->id);
+    if (!p || strcmp(p->machine, item->machine)) return false;
     char at[BACKMUX_LABEL_MAX];
     mux_pane_where(m, p, at, sizeof(at));
     snprintf(out, 16, "Pane %s", at);
@@ -108,9 +111,8 @@ static void state_text(const struct mux *m, size_t row, bool letter, char *out, 
     const struct mux_manager *g = m->manager;
     int kind = g->kinds[row];
     char place[16];
-    pane_place(m, g->items[row].id, place);
-    const char *word = g->items[row].machine[0] ? g->items[row].machine /* a linked machine's: where it runs */
-                       : kind == PK_TTY || kind == PK_SCROLL ? "Running"
+    pane_place(m, &g->items[row], place);
+    const char *word = kind == PK_TTY || kind == PK_SCROLL ? "Running"
                        : kind == PK_ENDED ? (g->items[row].lost ? "Lost" : "Ended")
                        : kind == MUX_MANAGER_LAYOUT ? "Layout"
                        : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(m, g->items[row].name)
@@ -129,18 +131,24 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
     bool layout = g->kinds[row] <= MUX_MANAGER_LAYOUT, remote = g->kinds[row] == MUX_MANAGER_REMOTE;
     mux_put(m, y, x, 2, layout ? " " : mux_manager_tagged(g, item->id) ? "\u25a0" : "\u25a1", style);
     const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
-    struct comp_style own = remote ? mux_links_style(item->name) : *style; /* a machine: in its color */
-    if (remote) own.bg = style->bg;
-    const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : remote ? &own : style;
+    if (remote) {
+        struct comp_style swatch = mux_links_style(item->name);
+        swatch.bg = style->bg;
+        mux_put(m, y, x, 1, "●", &swatch);
+    }
+    const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : style;
     if (cursor != style) comp_fill(m->comp, y, g->col_x[COL_NAME], grid->name, cursor);
-    int named = mux_put(m, y, g->col_x[COL_NAME], grid->name, name, cursor);
-    struct comp_style machine = item->machine[0] ? mux_links_style(item->machine) : *style;
-    if (item->machine[0]) machine.bg = style->bg;
-    if (item->machine[0] && named < grid->name) { /* name@machine, the machine in its color (section 11) */
+    int start = g->col_x[COL_NAME], room = grid->name;
+    if (item->machine[0]) {
         char at[ALIAS_MAX_LEN + 2];
         snprintf(at, sizeof(at), "@%s", item->machine);
-        mux_put(m, y, g->col_x[COL_NAME] + named, grid->name - named, at, &machine);
-    }
+        int suffix = mux_text_cols(at);
+        int available = room > suffix ? room - suffix : 1;
+        bool cut = mux_text_cols(name) > available && available > 1;
+        int named = mux_put(m, y, start, available - cut, name, cursor);
+        if (cut) named += mux_put(m, y, start + named, 1, "…", cursor);
+        if (room > named) mux_put(m, y, start + named, room - named, at, cursor);
+    } else mux_put(m, y, start, room, name, cursor);
     if (g->tab == TAB_LAYOUTS) {
         int z = item->machine[0] ? 0 : mux_layout_autoload_zone(m, item->name);
         if (z) snprintf(state, sizeof(state), "Zone %d", z);
@@ -157,9 +165,16 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
         mux_put(m, y, grid->command_x, grid->command - cut, command, plain);
         if (cut) mux_put(m, y, grid->command_x + grid->command - 1, 1, "\u2026", plain);
     }
-    char place[16];
-    pane_place(m, item->id, place); /* the machine's name, in its color, unless it is a pane here */
-    mux_put(m, y, grid->state_x, grid->state, state, item->machine[0] && !place[0] ? &machine : plain);
+    mux_put(m, y, grid->state_x, grid->state, state, plain);
+    if (grid->size_x) {
+        char size[24];
+        uint64_t bytes = item->recording_bytes;
+        if (bytes == UINT64_MAX) strcpy(size, "?");
+        else if (!item->machine[0] && !item->recording) strcpy(size, "—");
+        else if (bytes < 1024) snprintf(size, sizeof(size), "%uB", (unsigned)bytes);
+        else mux_human_bytes(bytes, size, sizeof(size));
+        mux_put(m, y, grid->size_x, 8, size, plain);
+    }
     for (int c = COL_RECIPE; c < COL_COUNT; c++) {
         if (!g->col_w[c]) continue;
         bool kept, exists = mux_manager_cell(g, row, c, &kept);
@@ -209,7 +224,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         int kind = g->kinds[g->selected];
         char place[16];
         bool kept;
-        bool visible = pane_place(m, item->id, place);
+        bool visible = pane_place(m, item, place);
         const char *enter = g->attach_here && g->tab == TAB_RUNNING
                             ? (kind == PK_TTY || !item->machine[0] ? "Attach here" : NULL)
                             : mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
@@ -260,7 +275,7 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
         return;
     }
     if (item->machine[0]) {
-        snprintf(text, size, "On %s: %.200s", item->machine, g->command ? g->command[g->selected] : "");
+        snprintf(text, size, "%.200s", g->command ? g->command[g->selected] : "");
         return;
     }
     const struct backmux_coverage *c = &item->coverage;
@@ -455,15 +470,23 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
         mux_manager_form_draw(m, want);
         return;
     }
-    /* the frame: title; tabs; headings; rows; command; status; keys. As tall
-     * as the fullest tab needs, so the window keeps its size across tabs. */
+    struct float_win *f = &m->records_win;
     int w = m->tcols > 102 ? 100 : m->tcols - 2, h = m->arows - 2, chrome = 7;
-    if (w < 22 || h < chrome + 1) return; /* playback closed during this redraw */
-    size_t most = 0;
-    for (int t = 0; t < mux_manager_tabs(m); t++)
-        if (g->tab_rows[t] > most) most = g->tab_rows[t];
-    if ((size_t)h > most + (size_t)chrome) h = (int)most + chrome + (most ? 0 : 1);
-    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, inner = w - 4;
+    int x = (m->tcols - w) / 2, y = 1;
+    if (f->mgr) {
+        float_fit(f, f->w, f->h, m->arows, m->tcols);
+        if (!f->open) return;
+        x = f->x; y = f->y; w = f->w; h = f->h;
+    } else {
+        /* Standalone backmux manager has no underlying panes or float manager. */
+        size_t most = 1;
+        for (int t = 0; t < mux_manager_tabs(m); t++)
+            if (g->tab_rows[t] > most) most = g->tab_rows[t];
+        if (h > 0 && (size_t)h > most + (size_t)chrome) h = (int)most + chrome;
+        y = (m->arows - h) / 2;
+    }
+    if (w < 22 || h < chrome + 1) return;
+    int inner = w - 4;
     char title[ALIAS_MAX_LEN + 40], text[560];
     if (g->filter[0] || g->filtering) snprintf(title, sizeof(title), "Record Manager \u00b7 filter %s", g->filter);
     else if (g->attach_here && g->tab == TAB_RUNNING)
@@ -474,19 +497,21 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
         snprintf(title, sizeof(title), "Record Manager · R Capture %s", state);
     } else snprintf(title, sizeof(title), "Record Manager");
     mux_draw_frame(m, y, x, h, w, title, NULL);
+    if (f->mgr) {
+        float_draw_title(f, m->comp, title, !m->records_background);
+        comp_put(m->comp, y + h - 1, x + w - 1, 0x25e2, &ST_BOX_DIM);
+    }
     g->box_x = x, g->box_y = y, g->box_w = w, g->box_h = h;
     struct grid grid = grid_of(g, x + 2, inner);
     mux_manager_draw_tabs(m, y + 1, x + 2, inner);
     if (g->count) {
-        int at = 0;
-        char head[256];
-        at = snprintf(head, sizeof(head), "  %-*.*s", grid.name, grid.name, grid.heads[COL_NAME]);
-        if (grid.command) at += snprintf(head + at, sizeof(head) - (size_t)at, "  %-*.*s", grid.command, grid.command, "Command");
+        g->size_x = grid.size_x;
         const char *state = g->tab == TAB_LAYOUTS ? "Default" : grid.letter ? "S" : "State";
-        at += snprintf(head + at, sizeof(head) - (size_t)at, "  %-*.*s", grid.state, grid.state, state);
-        for (int c = COL_RECIPE; c < COL_COUNT && at < (int)sizeof(head) - 20; c++)
-            if (g->col_w[c]) at += snprintf(head + at, sizeof(head) - (size_t)at, "  %s", grid.heads[c]);
-        mux_put(m, y + 2, x + 2, inner, head, &ST_HEAD);
+        if (grid.command) mux_put(m, y + 2, grid.command_x, grid.command, "Command", &ST_HEAD);
+        mux_put(m, y + 2, grid.state_x, grid.state, state, &ST_HEAD);
+        if (grid.size_x) mux_put(m, y + 2, grid.size_x, 8, "Rec size", &ST_HEAD);
+        for (int c = COL_NAME; c < COL_COUNT; c++)
+            if (g->col_w[c]) mux_put(m, y + 2, g->col_x[c], g->col_w[c], grid.heads[c], &ST_HEAD);
         int rows = h - chrome;
         size_t first = g->selected >= (size_t)rows ? g->selected + 1 - (size_t)rows : 0;
         g->list_x = x + 2, g->list_w = inner, g->list_top = y + 3, g->list_rows = rows, g->list_first = first;

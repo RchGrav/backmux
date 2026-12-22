@@ -268,6 +268,41 @@ static int column_at(const struct mux_manager *manager, int col) {
     return -1;
 }
 
+/* The grid shares the floating controls. Forms and playback own their input. */
+bool mux_records_pointer(struct mux *m, int b, int row, int col, bool release) {
+    struct mux_manager *g = m->manager;
+    struct float_win *f = &m->records_win;
+    if (!g || !f->open || (m->fl != FL_MANAGER && !(m->fl == FL_NONE && m->records_background)) ||
+        g->player || g->export_step || g->editing || g->naming || g->renaming || g->linking ||
+        g->filtering || g->removing || mux_manager_resize_hint(m)) return false;
+    bool press = !release && !(b & 96);
+    if (f->grab == FW_NONE && float_part_at(f, row, col) == FP_NONE) {
+        if (press && m->fl == FL_MANAGER) {
+            m->records_background = true;
+            m->fl = FL_NONE;
+            m->dirty = true;
+        }
+        return false;
+    }
+    bool refocus = m->records_background;
+    if (refocus) {
+        if (!press && !(b & 64)) return false;
+        m->records_background = false;
+        m->fl = FL_MANAGER;
+        m->pn.keys = PANEL_NONE;
+        m->dirty = true;
+    }
+    enum float_event ev = float_pointer(f, b, row, col, release, m->arows, m->tcols);
+    if (ev == FE_NONE) {
+        if (!refocus || !press) mux_manager_mouse(m, b, col, row, release);
+    } else if (ev == FE_CLOSED || ev == FE_SHELVED) {
+        m->records_background = ev == FE_SHELVED;
+        m->fl = FL_NONE;
+    }
+    m->dirty = true;
+    return true;
+}
+
 /* A click on a tab opens it. A click selects a row and the cell under it.
  * A second click on the selected name does what Enter does; on the selected
  * cell, it toggles the cell. Ctrl-click tags or untags the row. In
@@ -344,7 +379,8 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
             mux_manager_tag(manager, id, !mux_manager_tagged(manager, id));
             return;
         }
-        if (at == manager->selected && column == manager->column) {
+        bool size = manager->size_x && col >= manager->size_x && col < manager->size_x + 8;
+        if (!size && at == manager->selected && column == manager->column) {
             if (column == COL_NAME) mux_manager_key(m, (const unsigned char *)"\r", 1);
             else mux_manager_toggle(m);
             return;

@@ -108,6 +108,7 @@ struct mux_manager {
     /* the grid as last drawn: a click picks a row and a cell */
     int list_x, list_w, list_top, list_rows;
     size_t list_first;
+    int size_x; /* display only, clicking selects without opening */
     int col_x[COL_COUNT], col_w[COL_COUNT]; /* col_w 0: the column does not fit */
     int layout_default_x; /* first column of the startup default on the Layouts tab */
 };

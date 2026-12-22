@@ -106,12 +106,30 @@ static unsigned preview_width(const struct listing *l) {
     return COMMAND_BYTES;
 }
 
-static size_t emit_rows(const struct listing *l, char *out) {
+static size_t emit_rows(const struct listing *l, char *out, int dir) {
     unsigned width = preview_width(l);
+    /* A separate optional line leaves the process row readable by old peers.
+     * Never displace a process or shorten a command to send a size. */
+    size_t spare = l->available;
+    for (size_t i = 0; i < l->n; i++) {
+        const struct row *r = &l->rows[i];
+        if (r->line) spare -= r->command < width ? r->command : width;
+    }
     size_t pos = 0;
     for (size_t i = 0; i < l->n; i++) {
         const struct row *r = &l->rows[i];
         if (!r->line) continue;
+        if (spare >= 40 && dir >= 0) {
+            char id[ID_STR_LEN];
+            memcpy(id, r->line + 2, ID_HEX_LEN);
+            id[ID_HEX_LEN] = 0;
+            uint64_t bytes = backmux_recording_allocated_at(dir, id);
+            if (bytes != UINT64_MAX) {
+                int n = snprintf(out + pos, 40, "b %s %llu\n", id, (unsigned long long)bytes);
+                pos += (size_t)n;
+                spare -= (size_t)n;
+            }
+        }
         bool clip = r->command > width;
         unsigned dots = clip && width >= 3 ? 3 : 0;
         unsigned len = r->prefix + (clip ? width - dots : r->command);
@@ -165,7 +183,9 @@ size_t linked_list_build(const struct backmux_store *store, const char *home, ch
         size_t layouts = linked_layouts_list(home, text + len, l.available);
         len += layouts;
         l.available -= layouts;
-        len += emit_rows(&l, text + len);
+        int dir = open(store->log_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        len += emit_rows(&l, text + len, dir);
+        if (dir >= 0) close(dir);
         memcpy(text + len, "end\n", 5);
     }
     for (size_t i = 0; i < l.n; i++) free(l.rows[i].line);

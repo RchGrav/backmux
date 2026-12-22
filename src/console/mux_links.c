@@ -36,6 +36,7 @@ static bool as_row(const struct link_row *l, void *v) {
     memcpy(row.command, l->command, sizeof(row.command));
     row.acp = l->kind == LINK_ACP;
     row.kind = row.acp || l->kind == LINK_TERMINAL ? PK_TTY : l->kind == LINK_RUNNING ? PK_SCROLL : PK_ENDED;
+    row.recording_bytes = l->recording_bytes;
     row.saved = l->saved;
     return a->fn(&row, a->ctx);
 }

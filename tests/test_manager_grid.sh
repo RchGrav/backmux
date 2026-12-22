@@ -104,6 +104,7 @@ test_manager_tabs() {
 # anywhere. It once reached the Record Manager as x, which opened an export
 # of the selected recording on a paused playback bar.
 test_manager_prefix_leaves() {
+  "$BACKMUX_TEST_BIN" config set bar-layout "L:windows,zones;R:records" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name mgrx -- "$BACKMUX_TEST_REAL_BIN" shell --name mgrsh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait mgrx --match 'Records' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send mgrx -k C-Space -k r || return 1
@@ -145,6 +146,7 @@ test_manager_delete() {
 }
 
 test_manager_delete_own_shell_exits_quietly() {
+  "$BACKMUX_TEST_BIN" config set bar-layout "L:windows,zones;R:records" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name delhost -- sh -c '"$1" shell --name delself /bin/sh; echo "EXIT=$?"' _ "$BACKMUX_TEST_REAL_BIN" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait delhost --match 'Records' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot delhost >&2; return 1; }
   "$BACKMUX_TEST_BIN" send delhost -k C-Space -k r || return 1

@@ -60,6 +60,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     /* the map panels (mux_panels.c): a press on one, and what follows it
      * wherever the pointer goes, over the bar too (a drag to the zone map) */
     if (m->prompt == PROMPT_NONE && mux_panels_mouse(m, b, row, col, release)) return;
+    if (m->prompt == PROMPT_NONE && mux_records_pointer(m, b, row, col, release)) return;
     if (m->fl == FL_NONE && m->prompt == PROMPT_NONE &&
         (mux_play_mouse(m, b, row, col, release) || mux_scroll_mouse(m, b, row, col, release))) return;
     /* the bar: a press on a button does what its key does, whatever else is up */

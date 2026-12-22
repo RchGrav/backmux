@@ -144,7 +144,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
     bool editing = (m->prompt == PROMPT_RENAME || m->prompt == PROMPT_SAVE) && m->prompt_pane == p;
     char shown[2 * ALIAS_MAX_LEN + 16];
     snprintf(shown, sizeof(shown), "%s", editing ? m->in : p->name);
-    bool other = !editing && p->machine[0]; /* name@machine, the machine in its color */
+    bool other = !editing && p->machine[0];
     if (other) mux_links_label(p->name, p->machine, shown, sizeof(shown));
     int nl = mux_text_cols(shown), bw = nl + 4;
     if (editing && bw < 14) bw = 14; /* room to type */
@@ -186,12 +186,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
         comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
         /* typing: a text field, its cursor allowed the cell before ├ */
         if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
-        else if (other) {
-            int used = mux_put(m, row, bx + 2, bw - 4, p->name, nst);
-            struct comp_style ms = mux_links_style(p->machine);
-            ms.attrs = focus ? BACKMUX_ATTR_BOLD : 0;
-            mux_put(m, row, bx + 2 + used, bw - 4 - used, shown + strlen(p->name), &ms);
-        } else mux_put(m, row, bx + 2, bw - 4, shown, nst);
+        else mux_put(m, row, bx + 2, bw - 4, shown, nst);
         comp_put(m->comp, row, bx + bw - 1, right ? 0x251d : 0x251c, line);
     }
     int lx = col + 1, lend = bx - 1;
@@ -403,6 +398,10 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         if (width > p->cols) width = p->cols;
         mux_put(m, p->row + p->rows - 1, p->col + (p->cols - width) / 2, width, m->notice, &ST_NOTE);
     }
+    if (m->records_background && m->records_win.open && m->manager && m->fl == FL_NONE) {
+        struct comp_want background = *want;
+        mux_manager_draw(m, &background);
+    }
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
     if (m->fl == FL_NONE) {
@@ -548,7 +547,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
 
 void mux_render(struct mux *m) {
     mux_advertise(m);
-    if (m->fl != FL_MANAGER && m->manager) mux_manager_close(m);
+    if (m->fl != FL_MANAGER && !m->records_background && m->manager) mux_manager_close(m);
     if (mux_manager_moving(m) || mux_fx_needs_frame(m)) m->dirty = true;
     if (!m->dirty) return;
     m->dirty = false;

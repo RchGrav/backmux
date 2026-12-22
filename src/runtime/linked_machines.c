@@ -206,7 +206,7 @@ static bool read_lines(struct reader *rd, const struct side *s) {
                     *s->ever = true;
                 }
             }
-        } else if (rd->in_list && (!strncmp(rd->buf, "p ", 2) || !strncmp(rd->buf, "y ", 2) || !strncmp(rd->buf, "machine ", 8)) &&
+        } else if (rd->in_list && (!strncmp(rd->buf, "p ", 2) || !strncmp(rd->buf, "b ", 2) || !strncmp(rd->buf, "y ", 2) || !strncmp(rd->buf, "machine ", 8)) &&
                    rd->list_len + used < sizeof(rd->list)) {
             if (!strncmp(rd->buf, "machine ", 8) && linked_valid_token(rd->buf + 8))
                 snprintf(rd->peer_id, sizeof(rd->peer_id), "%s", rd->buf + 8);

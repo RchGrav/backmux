@@ -15,6 +15,7 @@ enum link_kind { LINK_TERMINAL, LINK_ACP, LINK_RUNNING, LINK_ENDED };
 /* One process of a linked machine: "p ID KIND SAVED NAME AGENT COMMAND". */
 struct link_row {
     char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1], machine[ALIAS_MAX_LEN + 1];
+    uint64_t recording_bytes; /* UINT64_MAX for older peers */
     char agent[AGENT_NAME_MAX]; /* "" when no agent harness runs in it */
     char command[LINK_COMMAND_MAX];
     enum link_kind kind;

@@ -131,11 +131,10 @@ backmux restart ends it there first, then starts it again.
 
 LINKED MACHINES
 After backmux remote link <name>, the Record Manager lists the machine's
-processes in its Running, Ended, and Saved tabs as name@machine, with the
-machine's name in the State column. The machine's color is beside its
-name, there and on the name bar; until a color is set, the machine's
-place in the list picks it. A filter of @<name> shows only that machine's
-processes.
+processes in Running, Ended and Saved as name@machine. The State column
+shows the process state or pane location. A filter of @<name> shows
+only that machine's processes. The Remotes tab shows a color marker
+beside the machine name.
 
 Enter on a linked terminal process starts its connection. When the
 stream opens, Backmux uses the first free home in your window or,

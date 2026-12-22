@@ -70,6 +70,11 @@ Layouts and Remotes (the remote machines). Tab and Shift-Tab switch tabs.
 On the Layouts tab, Enter loads the selected layout. Press a to set or
 clear a local layout's startup default. Space changes the zone. Enter saves.
 
+In the console, drag the title to move Records or the lower-right corner
+to resize it. Rec size shows disk space allocated to recordings, excluding
+logs. Select a name for bytes. Linked sizes come from the last process
+list. A question mark means the size is unavailable.
+
 On process tabs, Left and Right select a cell. Space toggles it.
 Space on the name tags the row, and a toggle on a tagged row applies to
 every tagged row. A toggle deletes nothing.

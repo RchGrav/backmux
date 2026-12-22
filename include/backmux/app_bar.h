@@ -32,7 +32,9 @@ enum bm_bar_btn {
     BM_BTN_SERVER = 15,
     BM_BTN_WINDOWS = 16,
     BM_BTN_ZONES = 17,
-    BM_BTN_COUNT = 18
+    BM_BTN_WEATHER = 18,
+    BM_BTN_DRAIN = 19,
+    BM_BTN_COUNT = 20
 };
 
 /* Menu actions dispatched when the user selects an item from ' ☰ ' Menu. */
@@ -51,7 +53,8 @@ enum bm_menu_act {
     BM_MENU_LAUNCHER = 11,
     BM_MENU_PREFIX = 12,
     BM_MENU_RECOVER_LOST = 13,
-    BM_MENU_EXPORT = 14
+    BM_MENU_EXPORT = 14,
+    BM_MENU_WEATHER = 15
 };
 
 /* Candidate bar item passed from C runtime into bm_bar_layout(). */
@@ -86,6 +89,7 @@ size_t bm_bar_save(const struct bm_bar *bar, char *out, size_t cap);
 void bm_bar_reset(struct bm_bar *bar);
 
 /* Query & edit Button Manager configuration. */
+bool bm_bar_auto_chat(const struct bm_bar *bar);
 bool bm_bar_btn_visible(const struct bm_bar *bar, uint8_t btn_id);
 /* 0 = Left, 2 = Right. */
 uint8_t bm_bar_btn_side(const struct bm_bar *bar, uint8_t btn_id);

@@ -35,8 +35,14 @@ static bool each_listed(const char *path, const char *machine, void *v) {
     char *text = read_list(path);
     if (!text) return false;
     bool stop = false;
-    char *save = NULL;
+    char *save = NULL, size_id[ID_STR_LEN] = "";
+    unsigned long long bytes = 0;
     for (char *line = strtok_r(text, "\n", &save); line && !stop; line = strtok_r(NULL, "\n", &save)) {
+        if (!strncmp(line, "b ", 2)) {
+            char extra;
+            if (sscanf(line, "b %12s %llu%c", size_id, &bytes, &extra) != 2) size_id[0] = 0;
+            continue;
+        }
         if (strncmp(line, "p ", 2) != 0) continue; /* "pid", "machine", "y" */
         struct link_row row = {0};
         char kind[8];
@@ -45,6 +51,8 @@ static bool each_listed(const char *path, const char *machine, void *v) {
             !backmux_valid_id(row.id))
             continue;
         row.kind = !strcmp(kind, "acp") ? LINK_ACP : !strcmp(kind, "tty") ? LINK_TERMINAL : !strcmp(kind, "run") ? LINK_RUNNING : LINK_ENDED;
+        row.recording_bytes = !strcmp(size_id, row.id) ? (uint64_t)bytes : UINT64_MAX;
+        size_id[0] = 0;
         row.saved = saved == 1;
         if (!strcmp(row.name, "-")) row.name[0] = '\0';
         if (!strcmp(row.agent, "-")) row.agent[0] = '\0';
