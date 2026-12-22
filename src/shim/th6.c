@@ -2,7 +2,7 @@
 
 /* Send Format 6 chunks through the spool log. NAME.tail holds the
  * open chunk and grows; each chunk that closes is a file of its own,
- * NAME.chunk-<start>, whole once it has that name; finishing writes
+ * NAME.chunk-<elapsed_ns>-<index>, whole once it has that name; finishing writes
  * NAME.end. Once a chunk is in the log its file goes: the log is the copy
  * kept until the relay has it. */
 

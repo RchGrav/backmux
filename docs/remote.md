@@ -110,7 +110,7 @@ The files on the machine:
 | `~/.cache/backmux/remote/<hash>/backmux-shim` | The shim. `<hash>` is the first 12 hex digits of the SHA-256 of its compressed bytes, so a machine runs only the shim that this build speaks with. A copy removes the other hash folders. |
 | `~/.cache/backmux/remote/spool/<ID>/sock` | The holder's socket. `<ID>` is the Backmux ID. |
 | `~/.cache/backmux/remote/spool/<ID>/log.<offset>` | Spool log segments of whole records, about 4 MiB each, named by the offset of their first byte in 16 hex digits. |
-| `~/.cache/backmux/remote/spool/<ID>/rec.th6*`, `rec.<n>.th6*` | The screens, recorded in libth's spool mode: the header, the open chunk (`.tail`), closed chunks (`.chunk-<start>`), and the end time (`.end`). Each new recording run (below) has a file of its own. |
+| `~/.cache/backmux/remote/spool/<ID>/rec.th6*`, `rec.<n>.th6*` | The screens, recorded in libth's spool mode: the header, the open chunk (`.tail`), closed chunks (`.chunk-<elapsed_ns>-<index>`, with 16 hexadecimal digits for elapsed nanoseconds and a decimal index starting at zero per recording), and the end time (`.end`). Each new recording run (below) has a file of its own. |
 
 The holder deletes the folder after the relay acknowledges the whole log,
 including the exit status. It deletes the folder before it closes the
