@@ -83,6 +83,9 @@ def main():
         links.mkdir(parents=True, exist_ok=True)
         (links / "remotebox.list").write_text(
             f"pid {os.getpid()}\nmachine rem123\np 112233445566 tty 0 rustic_hatch codex codex\n"
+            "p 223344556677 ended 1 retired codex codex\n"
+            "p 334455667788 end 0 legacy - sh\n"
+            "p 445566778899 run 0 worker - worker\n"
         )
 
         port = free_port()
@@ -101,7 +104,7 @@ def main():
             op_hdr = {"Authorization": f"Bearer {op_tok}"}
 
             # 1. Web UI exposes Chat & Agents wired directly to native actions (zero A2A).
-            st, _, html = http_req(f"{base}/")
+            st, _, html = http_req(f"{base}/board")
             assert st == 200 and b'data-view="chat"' in html and b"Chat &amp; Agents" in html
             st, _, js = http_req(f"{base}/app.js")
             assert st == 200 and b"BM_CHAT" in js and b"chat.peers" in js and b"message.send" in js
@@ -185,6 +188,13 @@ def main():
             data = json.loads(raw)["data"]
             assert any(p["address"] == "rustic_hatch@remotebox" for p in data["peers"]), data
             assert "remotebox" in data["machines"], data
+            peers = {p["address"]: p for p in data["peers"]}
+            for name in ("retired", "legacy"):
+                peer = peers[name + "@remotebox"]
+                assert peer["status"] == "ended" and peer["messaging"] is False, peer
+            for name in ("rustic_hatch", "worker"):
+                peer = peers[name + "@remotebox"]
+                assert peer["status"] == "running" and peer["messaging"] is True, peer
 
             # 4. Native chat.history reads store/chat_log.c hex-encoded log lines.
             chat_dir = store / "chat"

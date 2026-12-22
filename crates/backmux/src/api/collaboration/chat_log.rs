@@ -175,6 +175,9 @@ pub fn linked_peers(store: &Path) -> Vec<Value> {
             ) else {
                 continue;
             };
+            // The link protocol publishes tty, run, and ended. Only live kinds
+            // may become message targets, even with older or unknown senders.
+            let running = matches!(kind, "tty" | "run");
             let cmd = parts.next().unwrap_or("");
             let name = if name_raw == "-" { id } else { name_raw };
             let harness = if agent_raw == "-" { "" } else { agent_raw };
@@ -187,9 +190,9 @@ pub fn linked_peers(store: &Path) -> Vec<Value> {
                 "harness": (!harness.is_empty()).then_some(harness),
                 "kind": kind,
                 "cwd": Value::Null,
-                "status": if kind == "end" { "ended" } else { "running" },
+                "status": if running { "running" } else { "ended" },
                 "command": cmd,
-                "messaging": kind != "end",
+                "messaging": running,
             }));
         }
     }

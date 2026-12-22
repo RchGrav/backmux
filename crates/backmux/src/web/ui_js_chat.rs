@@ -12,11 +12,20 @@ const chatState = {
   machines: [],
   messages: [],
   selectedAddr: "",
+  recipient: "",
   machineFilter: "",
   channel: "",
   draft: "",
   loading: false,
 };
+
+function reachable(p) {
+  return p.status === "running" && p.messaging === true;
+}
+
+function available(addr) {
+  return addr === ":user" || chatState.peers.some((p) => p.address === addr && reachable(p));
+}
 
 async function refreshChat(applyDom = true) {
   if (!state.authenticated || chatState.loading) return;
@@ -31,14 +40,14 @@ async function refreshChat(applyDom = true) {
     chatState.messages = (hi.data && hi.data.messages) || [];
     const badge = document.getElementById("nav-agents-count");
     if (badge) {
-      const live = chatState.peers.filter((p) => p.status === "running").length;
+      const live = chatState.peers.filter(reachable).length;
       badge.textContent = String(live);
       badge.classList.toggle("hidden", live === 0);
     }
     if (applyDom && state.view === "chat") {
       renderChatList(document.getElementById("list-toolbar"), document.getElementById("list-body"));
       const composer = document.getElementById("chat-compose-text");
-      if (!composer || document.activeElement !== composer) {
+      if (!composer || document.activeElement !== composer || !available(chatState.recipient)) {
         renderChatDetail(document.getElementById("detail-body"));
       } else {
         updateChatFeed();
@@ -52,7 +61,7 @@ async function refreshChat(applyDom = true) {
 }
 
 function filteredPeers() {
-  return chatState.peers.filter((p) => !chatState.machineFilter || p.machine === chatState.machineFilter);
+  return chatState.peers.filter((p) => reachable(p) && (!chatState.machineFilter || p.machine === chatState.machineFilter));
 }
 
 function filteredMessages() {
@@ -80,7 +89,7 @@ function renderChatList(tb, body) {
 
   const peers = filteredPeers();
   let html = `<div class="row ${chatState.selectedAddr === "" ? "selected" : ""}" data-chat-addr="">
-    <div class="row-top"><span class="row-id">All Peers</span><span class="status-pill pill-info">${chatState.peers.length}</span></div>
+    <div class="row-top"><span class="row-id">All Peers</span><span class="status-pill pill-info">${peers.length}</span></div>
     <div class="row-title">Native Backmux messaging across local &amp; linked machines</div>
   </div>`;
   html += peers.map((p) => {
@@ -101,6 +110,7 @@ function renderChatList(tb, body) {
   body.querySelectorAll("[data-chat-addr]").forEach((el) => {
     el.onclick = () => {
       chatState.selectedAddr = el.getAttribute("data-chat-addr") || "";
+      chatState.recipient = chatState.selectedAddr;
       renderChatList(tb, body);
       renderChatDetail(document.getElementById("detail-body"));
     };
@@ -126,8 +136,10 @@ function updateChatFeed() {
 
 function renderChatDetail(root) {
   if (!root) return;
-  const targetOptions = [":user"].concat(chatState.peers.filter((p) => p.status !== "ended").map((p) => p.address));
-  const selectedTarget = chatState.selectedAddr && targetOptions.includes(chatState.selectedAddr) ? chatState.selectedAddr : (targetOptions[1] || ":user");
+  const targetOptions = [":user", ...chatState.peers.filter(reachable).map((p) => p.address)];
+  if (!chatState.recipient) chatState.recipient = chatState.selectedAddr || targetOptions[1] || ":user";
+  const selectedTarget = chatState.recipient;
+  const offline = !available(selectedTarget);
   root.innerHTML = `<div class="detail-header">
     <h2 class="detail-title">${chatState.selectedAddr ? `Chat · ${esc(chatState.selectedAddr)}` : "Unified Chat &amp; Agents"}</h2>
     <div class="detail-meta muted"><span>Direct native backmux msg across local and linked @machine peers</span></div>
@@ -137,20 +149,26 @@ function renderChatDetail(root) {
   <div class="action-bar">
     <div class="row-actions">
       <select id="chat-target" aria-label="Recipient">
+        ${offline ? '<option value="" disabled selected>Recipient unavailable</option>' : ""}
         ${targetOptions.map((t) => `<option value="${esc(t)}" ${t === selectedTarget ? "selected" : ""}>${esc(t)}</option>`).join("")}
       </select>
       <input id="chat-channel" class="mono" placeholder="channel (opt)" value="${esc(chatState.channel)}" style="width:150px">
     </div>
     <textarea id="chat-compose-text" rows="2" placeholder="Send a message via backmux msg…">${esc(chatState.draft)}</textarea>
     <div class="row-actions">
-      <button id="btn-chat-send" type="button" class="btn btn-primary" ${!canWrite() ? "disabled" : ""}>Send</button>
+      <button id="btn-chat-send" type="button" class="btn btn-primary" ${offline || !canWrite() ? "disabled" : ""}>Send</button>
     </div>
   </div>`;
   const textEl = document.getElementById("chat-compose-text");
+  document.getElementById("chat-target").onchange = (e) => {
+    chatState.recipient = e.target.value;
+    document.getElementById("btn-chat-send").disabled = !canWrite() || !available(chatState.recipient);
+  };
   textEl.oninput = () => { chatState.draft = textEl.value; };
   document.getElementById("chat-channel").oninput = (e) => { chatState.channel = e.target.value.trim(); };
   document.getElementById("btn-chat-send").onclick = async () => {
     const target = document.getElementById("chat-target").value;
+    if (!available(target)) return toast("Select an available recipient.", true);
     const text = (textEl.value || "").trim();
     if (!text) return toast("Enter a message first.", true);
     try {
