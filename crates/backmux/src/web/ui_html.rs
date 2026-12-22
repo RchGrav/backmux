@@ -13,6 +13,7 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
   <form id="auth-form" class="auth-card">
     <h1 id="auth-title">Backmux</h1>
     <p class="muted">Enter your operator or read-only viewer token to inspect this project.</p>
+    <p class="muted" style="font-size:12px">Run "backmux web open" (or "backmux web link" / "backmux web token" over SSH) to sign in.</p>
     <p id="auth-project" class="mono muted"></p>
     <label for="auth-token">Access token</label>
     <input id="auth-token" type="password" autocomplete="current-password" required placeholder="Paste token">
@@ -93,6 +94,7 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
   <form id="auth-form" class="auth-card">
     <h1 id="auth-title">Backmux</h1>
     <p class="muted">Enter your operator or read-only viewer token to inspect terminals and recordings.</p>
+    <p class="muted" style="font-size:12px">Run "backmux web open" (or "backmux web link" / "backmux web token" over SSH) to sign in.</p>
     <p id="auth-project" class="mono muted"></p>
     <label for="auth-token">Access token</label>
     <input id="auth-token" type="password" autocomplete="current-password" required placeholder="Paste token">

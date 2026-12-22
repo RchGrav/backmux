@@ -96,13 +96,15 @@ def ws_connect(host: str, port: int, path: str, cookie: str) -> socket.socket:
         f"Cookie: {cookie}\r\n\r\n"
     )
     sock.sendall(req.encode("ascii"))
-    buf = b""
-    while b"\r\n\r\n" not in buf:
-        chunk = sock.recv(4096)
+    buf = bytearray()
+    while not buf.endswith(b"\r\n\r\n"):
+        if len(buf) > 16384:
+            raise RuntimeError("WS handshake header too large")
+        chunk = sock.recv(1)
         if not chunk:
             raise RuntimeError("WS handshake EOF")
-        buf += chunk
-    head = buf.split(b"\r\n\r\n", 1)[0].decode("latin1")
+        buf.extend(chunk)
+    head = bytes(buf[:-4]).decode("latin1")
     assert "101 " in head.splitlines()[0], f"WS upgrade failed: {head}"
     expected = base64.b64encode(
         hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
@@ -170,6 +172,17 @@ def recv_frames(sock: socket.socket, buf: bytearray, timeout: float):
         buf.extend(pkt)
         out.extend(decode_wire_packets(buf))
     return out
+
+
+def recv_until_welcome(sock: socket.socket, buf: bytearray, timeout: float = 3.0):
+    dl = time.monotonic() + timeout
+    all_frames = []
+    while time.monotonic() < dl:
+        frames = recv_frames(sock, buf, max(0.05, dl - time.monotonic()))
+        all_frames.extend(frames)
+        if any(t == 0x01 for t, _ in all_frames):
+            return all_frames
+    return all_frames
 
 
 def wait_for_timed_kind(sock: socket.socket, buf: bytearray, want_kind: int, timeout: float = 5.0):
@@ -303,8 +316,8 @@ def test_local_and_cord_gates(bm_bin: str, label: str, expect_board: bool, expec
         ws_vw = ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", vw_cookie)
         op_buf, vw_buf = bytearray(), bytearray()
         try:
-            op_boot = recv_frames(ws_op, op_buf, 3.0)
-            vw_boot = recv_frames(ws_vw, vw_buf, 3.0)
+            op_boot = recv_until_welcome(ws_op, op_buf, 3.0)
+            vw_boot = recv_until_welcome(ws_vw, vw_buf, 3.0)
             assert any(t == 0x01 for t, _ in op_boot), f"{label}: op missing DN_WELCOME"
             assert any(t == 0x01 for t, _ in vw_boot), f"{label}: vw missing DN_WELCOME"
             op_resync = next((parse_timed_frame(p) for t, p in op_boot if t == 0x08), None) or wait_for_timed_kind(ws_op, op_buf, 2)
@@ -407,11 +420,11 @@ def test_local_and_cord_gates(bm_bin: str, label: str, expect_board: bool, expec
             if h_proc.poll() is None:
                 h_proc.kill()
 
-        subprocess.run([bm_bin, "kill", sid], env=env, check=False)
-        subprocess.run([bm_bin, "wait", sid, "--exit", "--timeout", "5000"], env=env, check=False)
-        subprocess.run([bm_bin, "purge", "all"], env=env, check=False)
         print(f"PASS web_local_and_cord_gates ({label})")
     finally:
+        subprocess.run([bm_bin, "kill", sid], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([bm_bin, "wait", sid, "--exit", "--timeout", "3000"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([bm_bin, "purge", "all"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         proc.terminate()
         try:
             proc.wait(timeout=5)
@@ -463,6 +476,10 @@ def test_thin_tui_menu(thin_bin: str, tmp: str):
 
 def main():
     full_bin = os.environ.get("BACKMUX_FULL_BIN") or os.environ.get("BACKMUX_TEST_BIN") or "./backmux"
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import test_wave10_regressions
+    test_wave10_regressions.run_all(sys.modules[__name__], full_bin, "full")
     with tempfile.TemporaryDirectory(prefix="bm-wave10-") as tmp:
         test_local_and_cord_gates(full_bin, "full", expect_board=True, expect_player=True, tmp=tmp)
         med = os.environ.get("BACKMUX_MEDIUM_BIN")

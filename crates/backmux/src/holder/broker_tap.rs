@@ -20,7 +20,7 @@ use th::pinot::holder::HolderCore;
 use th::pinot::input_encode::MouseDragState;
 use th::pinot::live_seek::seek_recorder_tick;
 use th::pinot::pty_unix::set_nonblocking;
-use th::pinot::wire::{decode_handshake, caps, DnEvent, TimedFrameKind, WireFrame};
+use th::pinot::wire::{caps, decode_handshake, DnEvent, TimedFrameKind, WireFrame};
 use th::pinot::wire_frag::WireReassembler;
 use th::pinot::{Codec, Tick, BEAT_NS};
 
@@ -28,6 +28,7 @@ const MAX_TAP_CLIENTS: usize = 32;
 const MAX_CLIENT_TX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TAP_EVENTS: usize = 4096;
 const MAX_TAP_ACTIONS: usize = 512;
+const MAX_TAP_ACTION_BYTES: usize = 16 * 1024 * 1024;
 
 pub enum TapEvent {
     Output(Vec<u8>),
@@ -37,14 +38,25 @@ pub enum TapEvent {
 }
 
 pub enum TapAction {
+    Input { data: Vec<u8>, offset: usize },
+    Resize { rows: u16, cols: u16 },
+    Signal(u8),
+}
+
+pub enum TapPeek {
     Input(Vec<u8>),
     Resize { rows: u16, cols: u16 },
     Signal(u8),
 }
 
+struct ActionQueue {
+    items: VecDeque<TapAction>,
+    queued_bytes: usize,
+}
+
 struct TapShared {
     events: Mutex<VecDeque<TapEvent>>,
-    actions: Mutex<VecDeque<TapAction>>,
+    actions: Mutex<ActionQueue>,
     to_tap_wr: i32,
     to_broker_wr: i32,
 }
@@ -76,10 +88,34 @@ impl TapShared {
 
     fn push_action(&self, act: TapAction) {
         let mut q = self.actions.lock().unwrap_or_else(|p| p.into_inner());
-        if q.len() >= MAX_TAP_ACTIONS {
-            return;
+        match act {
+            TapAction::Input { data, .. } => {
+                if data.is_empty() {
+                    return;
+                }
+                let room = MAX_TAP_ACTION_BYTES.saturating_sub(q.queued_bytes);
+                if room == 0 {
+                    return;
+                }
+                let take = data.len().min(room);
+                q.queued_bytes += take;
+                if let Some(TapAction::Input { data: tail, .. }) = q.items.back_mut() {
+                    tail.extend_from_slice(&data[..take]);
+                } else {
+                    if q.items.len() >= MAX_TAP_ACTIONS {
+                        q.queued_bytes = q.queued_bytes.saturating_sub(take);
+                        return;
+                    }
+                    q.items.push_back(TapAction::Input { data: data[..take].to_vec(), offset: 0 });
+                }
+            }
+            other => {
+                if q.items.len() >= MAX_TAP_ACTIONS {
+                    return;
+                }
+                q.items.push_back(other);
+            }
         }
-        q.push_back(act);
         drop(q);
         self.wake_broker();
     }
@@ -146,7 +182,7 @@ impl BrokerTap {
         let (to_broker_rd, to_broker_wr) = make_wake_pipe()?;
         let shared = Arc::new(TapShared {
             events: Mutex::new(VecDeque::new()),
-            actions: Mutex::new(VecDeque::new()),
+            actions: Mutex::new(ActionQueue { items: VecDeque::new(), queued_bytes: 0 }),
             to_tap_wr,
             to_broker_wr,
         });
@@ -187,16 +223,59 @@ impl BrokerTap {
         self.shared.push_event(TapEvent::Exit(exit_code));
     }
 
-    pub fn pop_action(&self) -> Option<TapAction> {
+    pub fn peek_action(&self, cap: usize) -> Option<TapPeek> {
+        let q = self.shared.actions.lock().unwrap_or_else(|p| p.into_inner());
+        match q.items.front() {
+            None => {
+                drop(q);
+                let mut drain = [0u8; 64];
+                unsafe {
+                    while libc::read(self.to_broker_rd, drain.as_mut_ptr().cast(), drain.len()) > 0 {}
+                }
+                None
+            }
+            Some(TapAction::Input { data, offset }) => {
+                let end = (*offset).saturating_add(cap).min(data.len());
+                Some(TapPeek::Input(data[*offset..end].to_vec()))
+            }
+            Some(TapAction::Resize { rows, cols }) => Some(TapPeek::Resize { rows: *rows, cols: *cols }),
+            Some(TapAction::Signal(sig)) => Some(TapPeek::Signal(*sig)),
+        }
+    }
+
+    pub fn consume_action(&self, consumed: usize) {
         let mut q = self.shared.actions.lock().unwrap_or_else(|p| p.into_inner());
-        let act = q.pop_front();
-        if q.is_empty() {
+        let mut sub_bytes = 0usize;
+        let mut pop_front = false;
+        match q.items.front_mut() {
+            Some(TapAction::Input { data, offset }) => {
+                let avail = data.len().saturating_sub(*offset);
+                let take = consumed.min(avail);
+                *offset += take;
+                sub_bytes = take;
+                if *offset >= data.len() {
+                    pop_front = true;
+                }
+            }
+            Some(TapAction::Resize { .. } | TapAction::Signal(_)) => {
+                pop_front = true;
+            }
+            None => {}
+        }
+        q.queued_bytes = q.queued_bytes.saturating_sub(sub_bytes);
+        if pop_front {
+            q.items.pop_front();
+        }
+        let empty = q.items.is_empty();
+        drop(q);
+        if empty {
             let mut drain = [0u8; 64];
             unsafe {
                 while libc::read(self.to_broker_rd, drain.as_mut_ptr().cast(), drain.len()) > 0 {}
             }
+        } else {
+            self.shared.wake_broker();
         }
-        act
     }
 }
 
@@ -268,6 +347,7 @@ fn run_tap_loop(
                 TapEvent::Resize(r, c) => {
                     if th::pinot::valid_terminal_size(r, c) {
                         core.vt.on_resize(&mut core.rec, r, c);
+                        core.snapshot_gen = core.snapshot_gen.saturating_add(1);
                         core.beat_dirty = true;
                         if beat_deadline.is_none() {
                             beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
@@ -430,6 +510,13 @@ fn run_tap_loop(
                     }
                 };
                 let c_caps = clients[i].client_caps.unwrap_or(0);
+                // #44: Arbitrate resize through broker.c before mutating observer state.
+                if let WireFrame::CtrlResize { rows, cols, .. } = frame {
+                    if (c_caps & caps::ROLE_CONTROL) != 0 && th::pinot::valid_terminal_size(rows, cols) {
+                        shared.push_action(TapAction::Resize { rows, cols });
+                    }
+                    continue;
+                }
                 let mut scroll_up = clients[i].scroll_up;
                 let mut drag = clients[i].drag;
                 let res = core.handle_client_frame_with_drag(c_caps, &mut scroll_up, &mut drag, frame);
@@ -444,10 +531,7 @@ fn run_tap_loop(
                     chunk.len() as isize
                 });
                 if !drained.is_empty() {
-                    shared.push_action(TapAction::Input(drained));
-                }
-                if let Some((r, c, _, _)) = res.resize {
-                    shared.push_action(TapAction::Resize { rows: r, cols: c });
+                    shared.push_action(TapAction::Input { data: drained, offset: 0 });
                 }
                 if let Some(sig) = res.signal {
                     shared.push_action(TapAction::Signal(sig));

@@ -22,16 +22,18 @@ use std::sync::{Arc, Mutex};
 use th::pinot::archive::PinotArchive;
 use th::pinot::block::{BeatRecord, PinotBlock};
 use th::pinot::search_pinot::{cat_archive, search_archive};
-use th::pinot::wire::{caps, decode_history_slice, encode_handshake, TimedFrameKind, WireFrame};
+use th::pinot::wire::{caps, decode_history_slice, encode_handshake, DnEvent, TimedFrameKind, WireFrame};
 use th::pinot::wire_frag::WireReassembler;
 use th::pinot::Codec;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
+type OperatorList = Vec<(u64, tokio::sync::mpsc::UnboundedSender<Vec<u8>>)>;
+
 pub struct TermHub {
     store_dir: PathBuf,
-    // Tracks one active operator resize_owner per local broker tap socket.
-    resize_owners: Mutex<std::collections::HashMap<String, u64>>,
+    // Ordered list of operator viewers per local broker tap; index 0 is active resize owner.
+    operators: Mutex<std::collections::HashMap<String, OperatorList>>,
     next_cid: std::sync::atomic::AtomicU64,
 }
 
@@ -39,7 +41,7 @@ impl TermHub {
     pub fn new(store_dir: &std::path::Path) -> Arc<Self> {
         Arc::new(Self {
             store_dir: store_dir.to_path_buf(),
-            resize_owners: Mutex::new(std::collections::HashMap::new()),
+            operators: Mutex::new(std::collections::HashMap::new()),
             next_cid: std::sync::atomic::AtomicU64::new(1),
         })
     }
@@ -48,30 +50,42 @@ impl TermHub {
         &self.store_dir
     }
 
-    fn claim_resize_owner(&self, target: &str, is_operator: bool) -> (u64, bool) {
+    fn register_viewer(
+        &self,
+        target: &str,
+        is_operator: bool,
+        evt_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    ) -> (u64, bool) {
         let cid = self.next_cid.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if !is_operator {
             return (cid, false);
         }
-        let mut map = self.resize_owners.lock().unwrap_or_else(|p| p.into_inner());
-        if let std::collections::hash_map::Entry::Vacant(e) = map.entry(target.to_owned()) {
-            e.insert(cid);
-            (cid, true)
-        } else {
-            (cid, false)
-        }
+        let mut map = self.operators.lock().unwrap_or_else(|p| p.into_inner());
+        let list = map.entry(target.to_owned()).or_default();
+        list.push((cid, evt_tx));
+        (cid, list.len() == 1)
     }
 
-    fn release_resize_owner(&self, target: &str, cid: u64) {
-        let mut map = self.resize_owners.lock().unwrap_or_else(|p| p.into_inner());
-        if map.get(target) == Some(&cid) {
+    fn is_resize_owner(&self, target: &str, cid: u64) -> bool {
+        let map = self.operators.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(target).and_then(|v| v.first()).is_some_and(|(id, _)| *id == cid)
+    }
+
+    fn unregister_viewer(&self, target: &str, cid: u64) {
+        let mut map = self.operators.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(list) = map.get_mut(target) else { return };
+        let was_owner = list.first().is_some_and(|(id, _)| *id == cid);
+        list.retain(|(id, _)| *id != cid);
+        if list.is_empty() {
             map.remove(target);
+        } else if was_owner {
+            let _ = list[0].1.send(WireFrame::Event(DnEvent::ResizeOwner(true)).encode());
         }
     }
 
     pub fn has_resize_owner(&self, target: &str) -> bool {
-        let map = self.resize_owners.lock().unwrap_or_else(|p| p.into_inner());
-        map.contains_key(target)
+        let map = self.operators.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(target).is_some_and(|v| !v.is_empty())
     }
 }
 
@@ -188,19 +202,33 @@ async fn proxy_unix_pinot(
         let _ = socket.close().await;
         return;
     }
-    let (cid, is_resize_owner) = state.terms.claim_resize_owner(&target_key, is_operator);
+    let (evt_tx, mut evt_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let (cid, is_initial_owner) = state.terms.register_viewer(&target_key, is_operator, evt_tx);
     let (mut ws_tx, mut ws_rx) = socket.split();
+    let mut sent_owner = false;
     let (mut u_rd, mut u_wr) = unix.split();
     let mut u_buf = vec![0u8; 64 * 1024];
     let mut c_rx = Vec::<u8>::new();
     let mut reasm = WireReassembler::new();
     loop {
         tokio::select! {
+            Some(ev_bytes) = evt_rx.recv() => {
+                if ws_tx.send(Message::Binary(ev_bytes.into())).await.is_err() {
+                    break;
+                }
+            }
             got = u_rd.read(&mut u_buf) => match got {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if ws_tx.send(Message::Binary(u_buf[..n].to_vec().into())).await.is_err() {
                         break;
+                    }
+                    if !sent_owner {
+                        sent_owner = true;
+                        let ev = WireFrame::Event(DnEvent::ResizeOwner(is_initial_owner)).encode();
+                        if ws_tx.send(Message::Binary(ev.into())).await.is_err() {
+                            break;
+                        }
                     }
                 }
             },
@@ -210,9 +238,13 @@ async fn proxy_unix_pinot(
                     while let Ok(Some(frame)) = reasm.decode_next(&mut c_rx) {
                         if is_spool_frame(&frame) { continue; }
                         if frame.requires_control() && !is_operator { continue; }
-                        if matches!(frame, WireFrame::CtrlResize { .. }) && !is_resize_owner { continue; }
+                        if matches!(frame, WireFrame::CtrlResize { .. })
+                            && !state.terms.is_resize_owner(&target_key, cid)
+                        {
+                            continue;
+                        }
                         if u_wr.write_all(&frame.encode()).await.is_err() {
-                            state.terms.release_resize_owner(&target_key, cid);
+                            state.terms.unregister_viewer(&target_key, cid);
                             return;
                         }
                     }
@@ -225,7 +257,7 @@ async fn proxy_unix_pinot(
             }
         }
     }
-    state.terms.release_resize_owner(&target_key, cid);
+    state.terms.unregister_viewer(&target_key, cid);
 }
 
 #[derive(Deserialize)]

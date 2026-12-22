@@ -8,7 +8,8 @@
 //!   - Bounded per-client queues & single active operator resize owner
 use super::api::WebState;
 use super::auth::{check_same_origin, Role};
-use super::cord_registry::{CordClientSlot, CordEntry};
+use super::cord_history::materialized_logical;
+use super::cord_registry::CordClientSlot;
 pub use super::cord_registry::CordRegistry;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
@@ -18,15 +19,13 @@ use axum::Json;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use std::path::Path as FsPath;
 use std::sync::Arc;
 use th::pinot::archive::PinotArchive;
 use th::pinot::holder::HolderCore;
 use th::pinot::player::PinotPlayer;
-use th::pinot::spool::SpoolDir;
-use th::pinot::wire::{TimedFrameKind, WireFrame};
+use th::pinot::wire::{DnEvent, TimedFrameKind, WireFrame};
 use th::pinot::wire_frag::WireReassembler;
-use th::pinot::{Codec, Tick};
+use th::pinot::Tick;
 use tokio::sync::mpsc;
 
 const CLIENT_QUEUE_CAP: usize = 256;
@@ -188,7 +187,9 @@ async fn handle_controller_ws(
             if is_operator && entry.resize_owner.is_none() {
                 entry.resize_owner = Some(cid);
             }
-            let boot = entry.bootstrap_packets(want_timed);
+            let is_owner = entry.resize_owner == Some(cid);
+            let mut boot = entry.bootstrap_packets(want_timed);
+            boot.push(WireFrame::Event(DnEvent::ResizeOwner(is_owner)).encode());
             entry.clients.insert(
                 cid,
                 CordClientSlot { tx, needs_resync: false, is_operator, detached: false, want_timed },
@@ -331,33 +332,19 @@ fn remove_client(state: &WebState, session_id: &str, cid: u64) {
     if let Some(e) = map.get_mut(session_id) {
         e.clients.remove(&cid);
         if e.resize_owner == Some(cid) {
-            e.resize_owner = e.clients.iter().find(|(_, s)| s.is_operator).map(|(id, _)| *id);
+            e.promote_next_resize_owner();
         }
     }
 }
 
-fn seek_cord(cords: &CordRegistry, session_id: &str, tick: u64) -> Option<(Vec<u8>, Vec<u8>, u64)> {
-    let (spool_dir, snap_gen, live_pair) = {
+pub(crate) fn seek_cord(cords: &CordRegistry, session_id: &str, tick: u64) -> Option<(Vec<u8>, Vec<u8>, u64)> {
+    let snap_gen = {
         let map = cords.entries.lock().unwrap_or_else(|p| p.into_inner());
-        let e: &CordEntry = map.get(session_id)?;
-        (e.spool_dir.clone(), e.snapshot_gen(), e.current_keyframe_pair())
+        map.get(session_id)?.snapshot_gen()
     };
-    if spool_dir.join("meta.bin").is_file() {
-        if let Some((d, f)) = seek_archive_pair(&spool_dir, tick) {
-            return Some((d, f, snap_gen));
-        }
-    }
     let arch = cords.snapshot_archive(session_id)?;
-    if let Some((d, f)) = seek_from_archive(arch, tick) {
-        return Some((d, f, snap_gen));
-    }
-    Some((live_pair.0, live_pair.1, snap_gen))
-}
-
-fn seek_archive_pair(spool_dir: &FsPath, tick: u64) -> Option<(Vec<u8>, Vec<u8>)> {
-    let sp = SpoolDir::open_or_create(spool_dir, 24, 80, Codec::Zstd).ok()?;
-    let arch = sp.assemble_archive().ok()?;
-    seek_from_archive(arch, tick)
+    let (d, f) = seek_from_archive(arch, tick)?;
+    Some((d, f, snap_gen))
 }
 
 fn seek_from_archive(arch: PinotArchive, tick: u64) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -365,12 +352,20 @@ fn seek_from_archive(arch: PinotArchive, tick: u64) -> Option<(Vec<u8>, Vec<u8>)
     player.step_to(Tick(tick)).ok()?;
     let mut dict = Vec::new();
     player.glyphs.snapshot().encode(&mut dict);
-    let logical_ref = CordEntry::materialized_logical(&player);
-    let safe_head = player.logical_head.min(logical_ref.lines.len() as u64);
+    let mut logical_arena = materialized_logical(&player).into_owned();
+    let safe_head = player.logical_head.min(logical_arena.lines.len() as u64);
+    if safe_head > 0 {
+        let last = &mut logical_arena.lines[safe_head as usize - 1];
+        let tb = player.logical_tail_bytes as usize;
+        if tb < last.text.len() && last.text.is_char_boundary(tb) {
+            last.text.truncate(tb);
+            last.hard_newline = false;
+        }
+    }
     let frame = HolderCore::<()>::build_frame_keyframe_bytes(
         &player.spatial,
         &player.glyphs,
-        &logical_ref,
+        &logical_arena,
         safe_head,
         player.logical_tail_bytes,
         player.mouse_mode,
@@ -428,7 +423,9 @@ pub async fn list_cords_handler(State(state): State<WebState>, headers: HeaderMa
 }
 
 #[cfg(feature = "player")]
-pub(crate) fn try_export_cord_html(store: &FsPath, target: &str, run: u64) -> Option<Result<String, String>> {
+pub(crate) fn try_export_cord_html(store: &std::path::Path, target: &str, run: u64) -> Option<Result<String, String>> {
+    use th::pinot::spool::SpoolDir;
+    use th::pinot::Codec;
     let cord_dir = store.join("cords").join(target);
     if !cord_dir.is_dir() || !cord_dir.join("meta.bin").is_file() {
         return None;

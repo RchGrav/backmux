@@ -33,9 +33,11 @@ void bm_broker_tap_push_output(struct bm_broker_tap *tap, const uint8_t *masked_
 void bm_broker_tap_push_resize(struct bm_broker_tap *tap, uint16_t rows, uint16_t cols);
 void bm_broker_tap_push_exit(struct bm_broker_tap *tap, int32_t exit_code);
 
-/* Pop one queued action into caller-owned buffers. Returns 1 if popped, 0 if empty. */
-int bm_broker_tap_pop_action(struct bm_broker_tap *tap, uint8_t *kind, uint16_t *a, uint16_t *b,
-                             uint8_t *buf, size_t cap, size_t *out_len);
+/* Peek the front queued action without dropping remaining input bytes.
+ * Returns 1 if an action is ready, 0 if empty. Call consume with accepted bytes. */
+int bm_broker_tap_peek_action(struct bm_broker_tap *tap, uint8_t *kind, uint16_t *a, uint16_t *b,
+                              uint8_t *buf, size_t cap, size_t *out_len);
+void bm_broker_tap_consume_action(struct bm_broker_tap *tap, size_t consumed_bytes);
 
 /* Stops the observer thread, unlinks sock_path, and frees tap. Safe on NULL. */
 void bm_broker_tap_close(struct bm_broker_tap *tap);

@@ -1,24 +1,25 @@
 //! Bounded registry of active and tombstoned remote/local `PNSTRM01` cords.
 //!
-//! Tracks each cord's live `PinotPlayer` snapshot so late-joining viewers receive
-//! a true full keyframe (`LiveResync` or `[Dict, Frame]`) rather than a stale delta,
-//! and unsealed `<240`-beat cords support immediate `/search`, `/export`, and `CTRL_SEEK`.
+//! Tracks each cord's live `PinotPlayer` snapshot and timed `open_blocks` so
+//! late-joining viewers receive true full keyframes (`LiveResync` or `[Dict, Frame]`),
+//! unsealed `<240`-beat cords support seek/search/export, and surviving operators
+//! receive `DnEvent::ResizeOwner(true)` on ownership transfer.
 
+use super::cord_history::{materialized_logical, merge_archives, OpenBlock};
 use rand::RngCore;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
 use th::pinot::archive::PinotArchive;
-use th::pinot::block::{BeatRecord, PinotBlock};
+use th::pinot::block::BeatRecord;
 use th::pinot::glyphs::GlyphSnapshot;
 use th::pinot::holder::HolderCore;
 use th::pinot::player::PinotPlayer;
 use th::pinot::spool::{SpoolDir, SpoolKind};
-use th::pinot::wire::{TimedFrameKind, Welcome, WireFrame};
-use th::pinot::{Codec, Tick};
+use th::pinot::wire::{DnEvent, TimedFrameKind, Welcome, WireFrame};
+use th::pinot::{Codec, Tick, BLOCK_BEATS};
 use tokio::sync::mpsc;
 
 const MAX_CORDS: usize = 256;
@@ -45,6 +46,9 @@ pub(super) struct CordEntry {
     live_beat: u64,
     snapshot_gen: u64,
     boot_frag_id: u32,
+    open_blocks: BTreeMap<u32, OpenBlock>,
+    resync_anchor: Option<(u64, BeatRecord)>,
+    spool_has_blocks: bool,
 }
 
 impl CordEntry {
@@ -63,6 +67,9 @@ impl CordEntry {
             live_beat: 0,
             snapshot_gen: 1,
             boot_frag_id: 1,
+            open_blocks: BTreeMap::new(),
+            resync_anchor: None,
+            spool_has_blocks: false,
         }
     }
 
@@ -70,26 +77,10 @@ impl CordEntry {
         self.snapshot_gen
     }
 
-    pub(super) fn materialized_logical(player: &PinotPlayer) -> Cow<'_, th::pinot::logical::LogicalArena> {
-        if player.line_overlay.is_empty() {
-            return Cow::Borrowed(&player.archive.logical);
-        }
-        let mut arena = player.archive.logical.clone();
-        if let Some(&max_id) = player.line_overlay.keys().max() {
-            if arena.lines.len() <= max_id {
-                arena.lines.resize_with(max_id + 1, Default::default);
-            }
-        }
-        for (&id, line) in &player.line_overlay {
-            arena.lines[id] = line.clone();
-        }
-        Cow::Owned(arena)
-    }
-
     pub(super) fn current_keyframe_pair(&self) -> (Vec<u8>, Vec<u8>) {
         let mut dict = Vec::new();
         self.live_player.glyphs.snapshot().encode(&mut dict);
-        let logical_ref = Self::materialized_logical(&self.live_player);
+        let logical_ref = materialized_logical(&self.live_player);
         let safe_head = self.live_player.logical_head.min(logical_ref.lines.len() as u64);
         let frame = HolderCore::<()>::build_frame_keyframe_bytes(
             &self.live_player.spatial,
@@ -100,22 +91,6 @@ impl CordEntry {
             self.live_player.mouse_mode,
         );
         (dict, frame)
-    }
-
-    pub(super) fn live_snapshot_archive(&self) -> PinotArchive {
-        let rows = self.live_player.spatial.term_rows.max(1);
-        let cols = self.live_player.spatial.term_cols.max(1);
-        let mut arch = PinotArchive::new(rows, cols, Codec::Stored);
-        arch.logical = Self::materialized_logical(&self.live_player).into_owned();
-        let (_, frame_bytes) = self.current_keyframe_pair();
-        if let Ok((mut rec, _)) = BeatRecord::decode(&frame_bytes, 0) {
-            rec.beat_in_block = 0;
-            let mut blk = PinotBlock::new(0, cols, self.live_player.spatial.h_spatial, 0);
-            blk.push(rec);
-            arch.blocks.push(blk);
-            arch.total_beats = self.live_beat.saturating_add(1);
-        }
-        arch
     }
 
     pub(super) fn bootstrap_packets(&mut self, want_timed: bool) -> Vec<Vec<u8>> {
@@ -140,10 +115,16 @@ impl CordEntry {
         boot
     }
 
-    fn apply_frame_to_live(&mut self, raw: &[u8]) {
-        if let Ok((rec, _)) = BeatRecord::decode(raw, 0) {
-            let _ = self.live_player.apply_forward(&rec);
-        }
+    fn record_open(&mut self, beat: u64, pre_w: u16, pre_h: u16, pre_head: u64, rec: &BeatRecord) {
+        let bidx = (beat / u64::from(BLOCK_BEATS)) as u32;
+        let bib = (beat % u64::from(BLOCK_BEATS)) as u16;
+        let mut archived = rec.archived_copy();
+        archived.beat_in_block = bib;
+        self.open_blocks
+            .entry(bidx)
+            .or_insert_with(|| OpenBlock::new(pre_w, pre_h, pre_head))
+            .records
+            .insert(bib, archived);
     }
 
     pub(super) fn fanout_downstream(&mut self, decoded: &WireFrame, out_fid: &mut u32) {
@@ -153,10 +134,13 @@ impl CordEntry {
 
         match decoded {
             WireFrame::Welcome(w) => {
+                if self.welcome.is_none() {
+                    self.open_blocks.clear();
+                    self.resync_anchor = None;
+                    self.live_beat = 0;
+                }
                 self.welcome = Some(*w);
-                self.live_player =
-                    PinotPlayer::from_archive(PinotArchive::new(w.rows, w.cols, Codec::Stored));
-                self.live_beat = 0;
+                self.live_player.spatial.resize_spatial(w.cols, w.h_spatial, w.rows, 0);
                 self.snapshot_gen = self.snapshot_gen.saturating_add(1);
                 let pkts = decoded.encode_packets(out_fid);
                 timed_pkts = Some(pkts.clone());
@@ -172,7 +156,15 @@ impl CordEntry {
             WireFrame::Frame(b) => {
                 is_frame = true;
                 self.live_beat = self.live_beat.saturating_add(1);
-                self.apply_frame_to_live(b);
+                let (pre_w, pre_h, pre_head) = (
+                    self.live_player.spatial.term_cols.max(1),
+                    self.live_player.spatial.h_spatial,
+                    self.live_player.logical_head,
+                );
+                if let Ok((rec, _)) = BeatRecord::decode(b, 0) {
+                    let _ = self.live_player.apply_forward(&rec);
+                    self.record_open(self.live_beat, pre_w, pre_h, pre_head, &rec);
+                }
                 let tf = WireFrame::TimedFrame {
                     kind: TimedFrameKind::Live,
                     abs_tick: Tick::from_beat(self.live_beat).0,
@@ -183,23 +175,37 @@ impl CordEntry {
                 timed_pkts = Some(tf.encode_packets(out_fid));
                 legacy_pkts = Some(decoded.encode_packets(out_fid));
             }
-            WireFrame::TimedFrame {
-                kind,
-                abs_tick,
-                snapshot_gen,
-                dict_bytes,
-                frame_bytes,
-            } => {
+            WireFrame::TimedFrame { kind, abs_tick, snapshot_gen, dict_bytes, frame_bytes } => {
+                let beat = Tick(*abs_tick).beat();
+                let bib = (beat % u64::from(BLOCK_BEATS)) as u16;
                 if *kind != TimedFrameKind::SeekPreview {
                     is_frame = *kind == TimedFrameKind::Live;
-                    self.live_beat = Tick(*abs_tick).beat();
+                    let (pre_w, pre_h, pre_head) = (
+                        self.live_player.spatial.term_cols.max(1),
+                        self.live_player.spatial.h_spatial,
+                        self.live_player.logical_head,
+                    );
+                    self.live_beat = self.live_beat.max(beat);
                     self.snapshot_gen = (*snapshot_gen).max(self.snapshot_gen);
                     if !dict_bytes.is_empty() {
                         if let Some((snap, _)) = GlyphSnapshot::decode(dict_bytes) {
                             self.live_player.glyphs.restore_snapshot(&snap);
                         }
                     }
-                    self.apply_frame_to_live(frame_bytes);
+                    if let Ok((rec, _)) = BeatRecord::decode(frame_bytes, bib) {
+                        if *kind == TimedFrameKind::LiveResync {
+                            let _ = self.live_player.apply_forward(&rec);
+                            self.resync_anchor = Some((beat, rec));
+                        } else {
+                            if !rec.is_keyframe() && self.open_blocks.is_empty() && !self.spool_has_blocks {
+                                if let Some((ab, arec)) = self.resync_anchor.take() {
+                                    self.record_open(ab, pre_w, pre_h, 0, &arec);
+                                }
+                            }
+                            let _ = self.live_player.apply_forward(&rec);
+                            self.record_open(beat, pre_w, pre_h, pre_head, &rec);
+                        }
+                    }
                 }
                 timed_pkts = Some(decoded.encode_packets(out_fid));
                 if !dict_bytes.is_empty() {
@@ -239,7 +245,6 @@ impl CordEntry {
         }
     }
 
-    /// Forward persisted `SpoolChunk` strictly to non-browser (`!want_timed`) controller links.
     pub(super) fn fanout_spool(&mut self, frame: &WireFrame, out_fid: &mut u32) {
         let pkts = frame.encode_packets(out_fid);
         for slot in self.clients.values_mut() {
@@ -254,6 +259,16 @@ impl CordEntry {
             }
         }
     }
+
+    pub(super) fn promote_next_resize_owner(&mut self) {
+        let next = self.clients.iter().filter(|(_, s)| s.is_operator).map(|(id, _)| *id).min();
+        self.resize_owner = next;
+        if let Some(nid) = next {
+            if let Some(slot) = self.clients.get_mut(&nid) {
+                let _ = slot.tx.try_send(WireFrame::Event(DnEvent::ResizeOwner(true)).encode());
+            }
+        }
+    }
 }
 
 /// Bounded registry of active and tombstoned remote/local `PNSTRM01` cords.
@@ -264,20 +279,13 @@ pub struct CordRegistry {
 
 impl CordRegistry {
     pub fn new(store_dir: &FsPath) -> Arc<Self> {
-        Arc::new(Self {
-            base_dir: store_dir.join("cords"),
-            entries: Mutex::new(HashMap::new()),
-        })
+        Arc::new(Self { base_dir: store_dir.join("cords"), entries: Mutex::new(HashMap::new()) })
     }
 
-    pub fn base_dir(&self) -> &FsPath {
-        &self.base_dir
-    }
+    pub fn base_dir(&self) -> &FsPath { &self.base_dir }
 
     pub fn valid_session_id(id: &str) -> bool {
-        !id.is_empty()
-            && id.len() <= 64
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
     }
 
     pub fn register(&self, session_id: &str, token: Option<&str>) -> Result<(String, PathBuf), String> {
@@ -303,25 +311,20 @@ impl CordRegistry {
 
     pub fn verify_token(&self, session_id: &str, candidate: &str) -> bool {
         let digest = sha256_bytes(candidate.trim().as_bytes());
-        let map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        map.get(session_id).is_some_and(|e| ct_eq(&e.token_hash, &digest))
+        self.entries.lock().unwrap_or_else(|p| p.into_inner()).get(session_id).is_some_and(|e| ct_eq(&e.token_hash, &digest))
     }
 
     pub fn is_tombstoned(&self, session_id: &str) -> bool {
-        let map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        map.get(session_id).is_some_and(|e| e.tombstoned)
+        self.entries.lock().unwrap_or_else(|p| p.into_inner()).get(session_id).is_some_and(|e| e.tombstoned)
     }
 
     pub fn has_resize_owner(&self, session_id: &str) -> bool {
-        let map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        map.get(session_id).is_some_and(|e| e.resize_owner.is_some())
+        self.entries.lock().unwrap_or_else(|p| p.into_inner()).get(session_id).is_some_and(|e| e.resize_owner.is_some())
     }
 
     pub fn tombstone(&self, session_id: &str) -> Result<bool, String> {
         let mut map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        let entry = map
-            .get_mut(session_id)
-            .ok_or_else(|| format!("Unknown cord session '{session_id}'."))?;
+        let entry = map.get_mut(session_id).ok_or_else(|| format!("Unknown cord session '{session_id}'."))?;
         entry.tombstoned = true;
         Ok(if let Some(tx) = &entry.holder_tx {
             let _ = tx.send(WireFrame::CtrlTombstoneReap(1).encode());
@@ -337,19 +340,9 @@ impl CordRegistry {
             .iter()
             .map(|(id, e)| {
                 let chunks = if e.spool_dir.join("meta.bin").is_file() {
-                    SpoolDir::open_or_create(&e.spool_dir, 24, 80, Codec::Zstd)
-                        .map(|s| s.chunk_count())
-                        .unwrap_or(0)
-                } else {
-                    0
-                };
-                json!({
-                    "session_id": id,
-                    "connected": e.holder_tx.is_some(),
-                    "tombstoned": e.tombstoned,
-                    "confirmed_offset": e.confirmed_offset,
-                    "spool_chunks": chunks,
-                })
+                    SpoolDir::open_or_create(&e.spool_dir, 24, 80, Codec::Zstd).map(|s| s.chunk_count()).unwrap_or(0)
+                } else { 0 };
+                json!({ "session_id": id, "connected": e.holder_tx.is_some(), "tombstoned": e.tombstoned, "confirmed_offset": e.confirmed_offset, "spool_chunks": chunks })
             })
             .collect();
         out.sort_by(|a, b| a["session_id"].as_str().cmp(&b["session_id"].as_str()));
@@ -357,49 +350,59 @@ impl CordRegistry {
     }
 
     pub(crate) fn spool_dir_for(&self, session_id: &str) -> Option<PathBuf> {
-        let map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        map.get(session_id).map(|e| e.spool_dir.clone())
+        self.entries.lock().unwrap_or_else(|p| p.into_inner()).get(session_id).map(|e| e.spool_dir.clone())
     }
 
-    /// Assemble a searchable/exportable archive from `SpoolDir` when sealed/spooled,
-    /// falling back to (or preferring when newer) the live in-memory `PinotPlayer` snapshot
-    /// for `<240`-beat unsealed cords before their first `SpoolChunk`.
+    /// Combine sealed `SpoolDir` blocks with timed `open_blocks` and live logical lines (`#43`).
     pub fn snapshot_archive(&self, session_id: &str) -> Option<PinotArchive> {
-        let (spool_dir, live_arch, live_beat) = {
-            let map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-            let e = map.get(session_id)?;
-            (e.spool_dir.clone(), e.live_snapshot_archive(), e.live_beat)
+        let spool_dir = self.spool_dir_for(session_id)?;
+        let sp_arch = if spool_dir.join("meta.bin").is_file() {
+            SpoolDir::open_or_create(&spool_dir, 24, 80, Codec::Zstd)
+                .ok()
+                .and_then(|sp| sp.assemble_archive().ok())
+        } else {
+            None
         };
-        if spool_dir.join("meta.bin").is_file() {
-            if let Ok(sp) = SpoolDir::open_or_create(&spool_dir, 24, 80, Codec::Zstd) {
-                if let Ok(arch) = sp.assemble_archive() {
-                    let has_data = !arch.blocks.is_empty() || !arch.logical.lines.is_empty();
-                    if has_data && arch.total_beats > live_beat {
-                        return Some(arch);
-                    }
-                    if has_data && live_arch.blocks.is_empty() {
-                        return Some(arch);
-                    }
-                }
-            }
-        }
-        (!live_arch.blocks.is_empty() || !live_arch.logical.lines.is_empty()).then_some(live_arch)
+        let map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let e = map.get(session_id)?;
+        let fallback_kf = {
+            let (_, fb) = e.current_keyframe_pair();
+            BeatRecord::decode(&fb, 0).ok().map(|(r, _)| (e.live_beat, r))
+        };
+        merge_archives(
+            sp_arch,
+            e.live_player.spatial.term_rows,
+            e.live_player.spatial.term_cols,
+            &e.open_blocks,
+            e.resync_anchor.as_ref(),
+            &e.live_player,
+            fallback_kf,
+        )
     }
 
     pub(crate) fn record_spool_chunk(&self, session_id: &str, offset: u64, kind: u8, data: &[u8]) -> Option<u64> {
         let sk = SpoolKind::from_u8(kind)?;
         SpoolDir::validate_chunk(sk, data).ok()?;
+        let has_blk = sk == SpoolKind::BlockPnk2
+            || (sk == SpoolKind::SealGroup && data.first().is_some_and(|f| (f & 1) != 0));
         let spool_dir = self.spool_dir_for(session_id)?;
         let mut sp = SpoolDir::open_or_create(&spool_dir, 24, 80, Codec::Zstd).ok()?;
         let confirmed = sp.store_contiguous(offset, sk, data).ok()?;
         let mut map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(e) = map.get_mut(session_id) {
-            if confirmed > e.confirmed_offset {
-                e.confirmed_offset = confirmed;
-            }
+            if has_blk { e.spool_has_blocks = true; }
+            if confirmed > e.confirmed_offset { e.confirmed_offset = confirmed; }
             return Some(e.confirmed_offset);
         }
         Some(confirmed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ingest_for_test(&self, session_id: &str, frame: &WireFrame) {
+        let mut fid = 1u32;
+        if let Some(e) = self.entries.lock().unwrap_or_else(|p| p.into_inner()).get_mut(session_id) {
+            e.fanout_downstream(frame, &mut fid);
+        }
     }
 }
 
@@ -414,8 +417,6 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
 
 fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     let mut diff = 0u8;
-    for i in 0..32 {
-        diff |= a[i] ^ b[i];
-    }
+    for i in 0..32 { diff |= a[i] ^ b[i]; }
     diff == 0
 }

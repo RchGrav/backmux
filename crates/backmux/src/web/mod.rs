@@ -5,6 +5,8 @@ pub mod api;
 mod api_extra;
 pub mod auth;
 mod browser;
+mod cli;
+mod cord_history;
 mod cord_registry;
 pub mod cord_ws;
 pub mod events;
@@ -29,3 +31,14 @@ mod ui_js_today_review;
 pub mod ws;
 
 pub use server::{parse_args, run_cli, run_server, ServerConfig};
+
+pub fn run_cli_with_default(
+    args: &[String],
+    store_dir: std::path::PathBuf,
+    default_board: bool,
+) -> Result<i32, String> {
+    if let Some(res) = cli::try_run_subcommand(args, store_dir.as_path(), default_board) {
+        return res;
+    }
+    server::run_cli(args, store_dir)
+}

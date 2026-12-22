@@ -1,0 +1,147 @@
+//! Targeted regression tests for Wave 10 blockers `#41` and `#43`.
+
+use crate::holder::broker_tap::{BrokerTap, TapPeek};
+use crate::web::cord_ws::{seek_cord, CordRegistry};
+use std::time::{SystemTime, UNIX_EPOCH};
+use th::pinot::block::BeatRecord;
+use th::pinot::holder::HolderCore;
+use th::pinot::player::PinotPlayer;
+use th::pinot::search_pinot::{cat_archive, dump_screen_text, search_archive};
+use th::pinot::spool::SpoolDir;
+use th::pinot::wire::{TimedFrameKind, WireFrame};
+use th::pinot::{Codec, Tick};
+
+fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let ns = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("bm-w10-{tag}-{}-{ns}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn broker_tap_peek_consume_preserves_large_paste_and_ordering_under_backpressure() {
+    let dir = temp_dir("tap41");
+    let sock = dir.join("tap.sock");
+    let tap = BrokerTap::open(&sock, 24, 80, true).unwrap();
+
+    // Connect an operator PNSTRM01 client and send 8192B UpPaste + UpText("!").
+    let mut sock_c = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    use std::io::Write;
+    sock_c.write_all(&th::pinot::wire::encode_handshake(th::pinot::wire::caps::ROLE_CONTROL)).unwrap();
+    let paste = vec![b'a'; 8192];
+    sock_c.write_all(&WireFrame::UpPaste(paste.clone()).encode()).unwrap();
+    sock_c.write_all(&WireFrame::UpText(b"!".to_vec()).encode()).unwrap();
+    sock_c.flush().unwrap();
+
+    let want: Vec<u8> = {
+        let mut v = paste;
+        v.push(b'!');
+        v
+    };
+    let mut got = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut simulated_retry = false;
+    while got.len() < want.len() && std::time::Instant::now() < deadline {
+        match tap.peek_action(4096) {
+            Some(TapPeek::Input(chunk)) => {
+                // Simulate broker backpressure: reject first peek without consuming!
+                if !simulated_retry {
+                    simulated_retry = true;
+                    assert_eq!(chunk.len(), 4096);
+                    continue;
+                }
+                got.extend_from_slice(&chunk);
+                tap.consume_action(chunk.len());
+            }
+            Some(_) => tap.consume_action(0),
+            None => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+    assert!(simulated_retry, "expected backpressure retry");
+    assert_eq!(got.len(), want.len(), "input truncated or lost under 4096B slices");
+    assert_eq!(got, want, "input bytes reordered or corrupted");
+
+    drop(sock_c);
+    drop(tap);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cord_registry_preserves_timed_open_and_sealed_blocks_across_beat_240() {
+    let dir = temp_dir("cord43");
+    let cords = CordRegistry::new(&dir);
+    let (_tok, spool_dir) = cords.register("c43", Some("secret-tok")).unwrap();
+    let mut holder = HolderCore::new(6, 40, Codec::Stored, ());
+
+    // Initial empty resync + commit beat 10 ("ALPHA_10"), beat 128 ("CORD_LIVE_888"), beat 250 ("OMEGA_250").
+    cords.ingest_for_test("c43", &WireFrame::Welcome(holder.welcome()));
+    cords.ingest_for_test("c43", &holder.timed_resync_frame(TimedFrameKind::LiveResync));
+
+    // Seed an empty spool (meta.bin only) to prove empty spool never hides open history.
+    let mut spool = SpoolDir::open_or_create(&spool_dir, 6, 40, Codec::Stored).unwrap();
+
+    holder.on_pty_output(b"ALPHA_10\r\n");
+    let rec10 = holder.try_commit_beat_at(10 * th::pinot::BEAT_NS).unwrap();
+    let mut enc10 = Vec::new();
+    rec10.encode(&mut enc10);
+    cords.ingest_for_test("c43", &holder.timed_live_frame(10, enc10));
+
+    holder.on_pty_output(b"CORD_LIVE_888\r\n");
+    let rec128 = holder.try_commit_beat_at(128 * th::pinot::BEAT_NS).unwrap();
+    let mut enc128 = Vec::new();
+    rec128.encode(&mut enc128);
+    cords.ingest_for_test("c43", &holder.timed_live_frame(128, enc128));
+
+    // Before sealing beat 240: seek 128 must contain CORD_LIVE_888 (not empty 21B kf!).
+    let (_d128, f128, _) = seek_cord(&cords, "c43", Tick::from_beat(128).0).expect("seek 128");
+    assert!(f128.len() > 30, "expected real keyframe at beat 128, got {}B", f128.len());
+    let (r128, _) = BeatRecord::decode(&f128, 0).unwrap();
+    let t128 = render_single_kf(&r128, 6, 40);
+    assert!(t128.contains("CORD_LIVE_888"), "beat 128 missing CORD_LIVE_888: {t128:?}");
+
+    // Cross beat 240 (seals block 0 into spool), keep block 1 open at beat 250!
+    holder.on_pty_output(b"OMEGA_250\r\n");
+    let rec250 = holder.try_commit_beat_at(250 * th::pinot::BEAT_NS).unwrap();
+    let mut enc250 = Vec::new();
+    rec250.encode(&mut enc250);
+    if let Some(blk0) = holder.rec.sealed_block(0) {
+        let ch = spool.append_seal(Some(blk0), &holder.rec.logical, &holder.rec.undo).unwrap();
+        cords.record_spool_chunk("c43", ch.offset, ch.kind as u8, &ch.data).unwrap();
+    }
+    cords.ingest_for_test("c43", &holder.timed_live_frame(250, enc250));
+
+    // Verify A (10), B (128), C (250) independently and combined archive across beat 240.
+    let (_d10, f10, _) = seek_cord(&cords, "c43", Tick::from_beat(10).0).expect("seek 10");
+    let (r10, _) = BeatRecord::decode(&f10, 0).unwrap();
+    let t10 = render_single_kf(&r10, 6, 40);
+    assert!(t10.contains("ALPHA_10") && !t10.contains("CORD_LIVE_888") && !t10.contains("OMEGA_250"), "beat 10: {t10:?}");
+
+    let (_d250, f250, _) = seek_cord(&cords, "c43", Tick::from_beat(250).0).expect("seek 250");
+    let (r250, _) = BeatRecord::decode(&f250, 0).unwrap();
+    let t250 = render_single_kf(&r250, 6, 40);
+    assert!(t250.contains("OMEGA_250") && t250.contains("CORD_LIVE_888") && t250.contains("ALPHA_10"), "beat 250: {t250:?}");
+
+    let arch = cords.snapshot_archive("c43").expect("merged archive");
+    assert_eq!(arch.blocks.len(), 2, "expected sealed block 0 + open block 1");
+    assert_eq!(arch.blocks[0].block_index, 0);
+    assert_eq!(arch.blocks[1].block_index, 1);
+    assert_eq!(arch.total_beats, 251);
+    let txt = cat_archive(&arch).unwrap();
+    assert!(txt.contains("ALPHA_10") && txt.contains("CORD_LIVE_888") && txt.contains("OMEGA_250"));
+    assert!(!search_archive(&arch, "CORD_LIVE_888").unwrap().is_empty());
+    assert!(!search_archive(&arch, "OMEGA_250").unwrap().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn render_single_kf(rec: &BeatRecord, rows: u16, cols: u16) -> String {
+    let mut p = PinotPlayer::from_archive(th::pinot::archive::PinotArchive::new(rows, cols, Codec::Stored));
+    p.apply_forward(rec).unwrap();
+    let view = p.compose_native();
+    let mut out = dump_screen_text(&view.screen, &p.glyphs);
+    for l in p.line_overlay.values() {
+        out.push('\n');
+        out.push_str(&l.text);
+    }
+    out
+}

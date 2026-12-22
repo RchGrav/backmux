@@ -1421,7 +1421,7 @@ static void broker_serve(struct broker *b) {
         int tap_fd = bm_broker_tap_fd(b->capture.tap);
         if (tap_fd >= 0) {
             tap_idx = (int)nfds;
-            pfds[nfds++] = (struct pollfd){.fd = tap_fd, .events = POLLIN};
+            pfds[nfds++] = (struct pollfd){.fd = tap_fd, .events = b->inq_len >= BROKER_INQ_HIGH ? 0 : POLLIN};
         }
         int64_t now = now_ms();
         /* Wait for an event. Time limits only these: output after the exit
@@ -1610,14 +1610,16 @@ static void broker_serve(struct broker *b) {
             uint8_t ak = 0, abuf[4096];
             uint16_t aa = 0, ab = 0;
             size_t alen = 0;
-            while (bm_broker_tap_pop_action(b->capture.tap, &ak, &aa, &ab, abuf, sizeof(abuf), &alen) == 1) {
-                if (ak == BM_TAP_INPUT && alen > 0) {
-                    if (b->typing) bm_pty_typing_on_input(b->typing, abuf, alen, now_ms());
-                    (void)attach_input(b, abuf, alen);
-                } else if (ak == BM_TAP_RESIZE && cl.fd < 0) {
-                    (void)apply_size(b, (int)aa, (int)ab, false);
-                } else if (ak == BM_TAP_SIGNAL && !b->target_done && b->target > 0) {
-                    (void)kill(-b->target, (int)aa);
+            while (b->inq_len < BROKER_INQ_HIGH &&
+                   bm_broker_tap_peek_action(b->capture.tap, &ak, &aa, &ab, abuf, sizeof(abuf), &alen) == 1) {
+                if (ak == BM_TAP_INPUT) {
+                    if (alen > 0 && attach_input(b, abuf, alen) != 0) break;
+                    if (alen > 0 && b->typing) bm_pty_typing_on_input(b->typing, abuf, alen, now_ms());
+                    bm_broker_tap_consume_action(b->capture.tap, alen);
+                } else {
+                    if (ak == BM_TAP_RESIZE && cl.fd < 0) (void)apply_size(b, (int)aa, (int)ab, false);
+                    else if (ak == BM_TAP_SIGNAL && !b->target_done && b->target > 0) (void)kill(-b->target, (int)aa);
+                    bm_broker_tap_consume_action(b->capture.tap, 0);
                 }
             }
         }

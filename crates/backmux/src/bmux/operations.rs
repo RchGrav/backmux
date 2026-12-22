@@ -81,13 +81,13 @@ pub fn cli(args: &[String]) -> Result<i32> {
     }?;
     if command == "web" {
         #[cfg(feature = "web")]
-        return crate::web::run_cli(&args[1..], store);
+        return crate::web::run_cli_with_default(&args[1..], store, false);
         #[cfg(not(feature = "web"))]
         return Err("Web server is not enabled in this build (FEAT_WEB=0).".into());
     }
     if command == "todo" && args.get(1).is_some_and(|x| x == "web" || x == "serve") {
         #[cfg(feature = "web")]
-        return crate::web::run_cli(&args[2..], store);
+        return crate::web::run_cli_with_default(&args[2..], store, true);
         #[cfg(not(feature = "web"))]
         return Err("Web server is not enabled in this build (FEAT_WEB=0).".into());
     }

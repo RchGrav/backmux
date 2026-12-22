@@ -1,10 +1,21 @@
-usage: backmux web [options]
-       backmux todo web [options]
+usage: backmux web [open|link|token|status|start|stop|restart]
+       backmux web [options]
+       backmux todo web [open|link|token|status|start|stop|restart] [options]
 
 Serve web terminal and UI
 
 Serves the full-screen two-way browser terminal at / (with live rewind,
 search, and export) and, when built with FEAT_AI=1, the Todo board at /board.
+Sessions persist across restarts for 30 days (sliding on use).
+
+SUBCOMMANDS
+  open [--board|--terminal] [--no-start]
+                              Open browser via one-time link (or print OSC 52)
+  link [--board|--terminal] [--no-start]
+                              Print a fresh 5-minute single-use sign-in link
+  token [--viewer]            Print operator (or --viewer) token + copy OSC 52
+  status                      Show running state, PID, URL, and token file path
+  start | stop | restart      Manage the detached backmux web service
 
 LISTENER OPTIONS
   --http-addr <addr>          HTTP-01 and redirect bind (default 0.0.0.0:80)

@@ -314,14 +314,15 @@ pub fn trigger_renew(store_dir: &Path) -> Result<Value, String> {
     }))
 }
 
-/// Concierge auto-login: optionally start `backmux web`, mint a 60s single-use code
-/// internally (never returned or logged), and launch the browser via `open_browser_url`.
-pub fn open_authenticated(
+/// Mint a single-use fragment sign-in URL and optionally launch the browser.
+/// Returns `(clean_url, login_url, launched, started)`.
+pub fn mint_login_url(
     store_dir: &Path,
     project_root: Option<&Path>,
     start_if_stopped: bool,
     launch_browser: bool,
-) -> Result<Value, String> {
+    board: bool,
+) -> Result<(String, String, bool, bool), String> {
     let mut st = read_live_status(store_dir);
     let mut started = false;
     if !st.running {
@@ -352,14 +353,29 @@ pub fn open_authenticated(
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "Server did not return a sign-in code.".to_string())?;
+    let path_part = if board && cfg!(feature = "ai") { "/board" } else { "/" };
+    let login_url = format!("{clean_url}{path_part}#login={code}");
     let launched = if launch_browser {
-        let login_url = format!("{clean_url}/#login={code}");
         open_browser_url(&login_url).is_ok()
     } else {
         false
     };
+    Ok((format!("{clean_url}{path_part}"), login_url, launched, started))
+}
+
+/// Concierge auto-login: optionally start `backmux web`, mint a single-use code
+/// internally (never returned or logged), and launch the browser via `open_browser_url`.
+pub fn open_authenticated(
+    store_dir: &Path,
+    project_root: Option<&Path>,
+    start_if_stopped: bool,
+    launch_browser: bool,
+) -> Result<Value, String> {
+    let (clean_url, _login_url, launched, started) =
+        mint_login_url(store_dir, project_root, start_if_stopped, launch_browser, false)?;
+    let url = clean_url.trim_end_matches('/').to_string();
     Ok(json!({
-        "url": clean_url,
+        "url": url,
         "launched": launched,
         "started": started,
     }))

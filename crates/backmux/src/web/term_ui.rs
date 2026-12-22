@@ -116,6 +116,7 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
   <form id="auth-form" class="auth-card">
     <h1 id="auth-title">Backmux Terminal</h1>
     <p>Enter your operator or viewer token to connect to live terminals.</p>
+    <p style="font-size:11px;color:#7f92ab">Run "backmux web open" (or "backmux web link" / "backmux web token" over SSH) to sign in.</p>
     <input id="auth-token" type="password" autocomplete="current-password" required placeholder="Access token">
     <div id="auth-error" class="err"></div>
     <button type="submit">Connect</button>
@@ -146,7 +147,13 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
     fetch('/api/auth/exchange', {{
       method: 'POST', headers: {{ 'Content-Type': 'application/json' }},
       body: JSON.stringify({{ code: decodeURIComponent(m[1]) }}),
-    }}).then(() => location.reload()).catch(() => {{}});
+    }}).then(async (r) => {{
+      if (r.ok) {{ location.reload(); return; }}
+      const d = await r.json().catch(() => ({{}}));
+      errEl.textContent = d.error || 'Sign-in link expired. Run "backmux web open" or paste token.';
+    }}).catch(() => {{
+      errEl.textContent = 'Cannot reach Backmux web server.';
+    }});
     return;
   }}
 

@@ -16,7 +16,7 @@ use th::pinot::input_encode::MouseDragState;
 use th::pinot::live_seek::seek_recorder_tick;
 use th::pinot::pty_unix::PtyChild;
 use th::pinot::spool::{SpoolChunk, SpoolDir};
-use th::pinot::wire::{caps, DnEvent, WireFrame};
+use th::pinot::wire::{caps, DnEvent, TimedFrameKind, WireFrame};
 use th::pinot::wire_frag::WireReassembler;
 use th::pinot::{Codec, Tick, BEAT_NS};
 
@@ -54,7 +54,6 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
     let mut buf = [0u8; 8192];
     let mut exit_code = 0i32;
     let mut tombstoned = false;
-    let mut detached = false;
     let mut scroll_up = 0usize;
     let mut drag = MouseDragState::default();
     let mut next_frag_id = 1u32;
@@ -73,8 +72,12 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                 Ok(mut conn) => {
                     let _ = conn.set_nonblocking(true);
                     let mut ok = true;
-                    for bf in core.bootstrap_frames() {
-                        if send_wire(&mut conn, &bf, &mut next_frag_id).is_err() {
+                    let boot = [
+                        WireFrame::Welcome(core.welcome()),
+                        core.timed_resync_frame(TimedFrameKind::LiveResync),
+                    ];
+                    for bf in &boot {
+                        if send_wire(&mut conn, bf, &mut next_frag_id).is_err() {
                             ok = false;
                             break;
                         }
@@ -139,13 +142,11 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                             }
                             if let Some(tick) = res.seek {
                                 if let Ok(sf) = seek_recorder_tick(&core.rec, Tick(tick)) {
-                                    detached = true;
                                     let _ = send_wire(conn, &WireFrame::Dict(sf.dict_bytes), &mut next_frag_id);
                                     let _ = send_wire(conn, &WireFrame::Frame(sf.frame_bytes), &mut next_frag_id);
                                 }
                             }
                             if res.live {
-                                detached = false;
                                 let [_, d, kf] = core.bootstrap_frames();
                                 let _ = send_wire(conn, &d, &mut next_frag_id);
                                 let _ = send_wire(conn, &kf, &mut next_frag_id);
@@ -242,8 +243,9 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
             if let Some(rec) = core.try_commit_beat() {
                 let mut enc = Vec::new();
                 rec.encode(&mut enc);
+                let tf = core.timed_live_frame(core.rec.beat, enc);
                 if let Some(conn) = ws.as_mut() {
-                    if !detached && send_wire(conn, &WireFrame::Frame(enc), &mut next_frag_id).is_err() {
+                    if send_wire(conn, &tf, &mut next_frag_id).is_err() {
                         ws = None;
                         ws_rx.clear();
                         reasm.reset();
@@ -274,8 +276,9 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
     if let Some(rec) = core.try_commit_beat() {
         let mut enc = Vec::new();
         rec.encode(&mut enc);
+        let tf = core.timed_live_frame(core.rec.beat, enc);
         if let Some(conn) = ws.as_mut() {
-            let _ = send_wire(conn, &WireFrame::Frame(enc), &mut next_frag_id);
+            let _ = send_wire(conn, &tf, &mut next_frag_id);
         }
     }
     if tombstoned {
@@ -365,7 +368,7 @@ fn spool_sync(
     let cur_changed = cur_blk.block_index != *st.last_cur_block_idx || cur_recs > *st.last_cur_records;
     let has_cur = include_current && cur_recs > 0 && (cur_changed || arenas_dirty);
     if has_cur || arenas_dirty {
-        let blk = (include_current && cur_recs > 0).then_some(cur_blk);
+        let blk = (cur_recs > 0).then_some(cur_blk);
         if let Ok(ch) = spool.append_seal(blk, &core.rec.logical, &core.rec.undo) {
             frames.push(spool_wire(ch));
             *st.last_lg_gen = cur_lg;

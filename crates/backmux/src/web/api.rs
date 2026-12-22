@@ -1,6 +1,9 @@
 //! HTTP routes for Backmux Todo web UI, authentication, API dispatch, git diff, and player.
 use super::api_extra::{handle_git_diff, handle_recording_player};
-use super::auth::{action_allowed, check_same_origin, extract_cookie, open_role_host, AuthStore, Role, SESSION_COOKIE};
+use super::auth::{
+    action_allowed, check_same_origin, extract_cookie, open_role_host, AuthStore, Role,
+    SESSION_COOKIE, SESSION_TTL_SECS,
+};
 use super::events::EventHub;
 #[cfg(feature = "ai")]
 use super::ui_html;
@@ -253,7 +256,9 @@ struct ExchangeReq {
 fn session_cookie_response(state: &WebState, role: Role) -> Response {
     let sid = state.auth.create_session(role);
     let secure = if state.secure_cookies { "; Secure" } else { "" };
-    let cookie = format!("{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict{secure}");
+    let cookie = format!(
+        "{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL_SECS}{secure}"
+    );
     (
         StatusCode::OK,
         [(header::SET_COOKIE, cookie)],

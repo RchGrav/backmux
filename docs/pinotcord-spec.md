@@ -193,7 +193,7 @@ Full-duplex framing across Unix sockets (`0600`), raw SSH `--stdio`, and RFC 645
 | Down | `0x02` | `DN_FRAME` | Legacy live Beat / Sub-Beat Split-Plane delta packet (`0x01..0x15`) |
 | Down | `0x03` | `DN_DICT` | Epoch glyph dictionary snapshot or intra-epoch additions |
 | Down | `0x04` | `DN_HISTORY` | `LOGICAL_ARENA` unwrapped line slice response |
-| Down | `0x05` | `DN_EVENT` | `bell`, `title`, `osc52`, `child_exit(code)`, `input_backpressure(queued)`, `export_ready` |
+| Down | `0x05` | `DN_EVENT` | `bell`, `title`, `osc52`, `child_exit(code)`, `input_backpressure(queued)`, `export_ready`, `resize_owner(u8)` (sub-kind `6`, `1`=owner / `0`=non-owner) |
 | Down | `0x06` | `DN_SPOOL_CHUNK` | `(offset: u64, kind: u8, data)` durable block/arena chunk (holder/hub only, never browser WS) |
 | Down | `0x07` | `DN_FRAG` | `(orig_tag: u8, transfer_id: u32, total_len: u32, offset: u32, data)` fragment for `> 1 MiB` payloads (`32 MiB` reassembly bound) |
 | Down | `0x08` | `DN_TIMED_FRAME` | Negotiated (`WANT_TIMED_FRAMES`): `(kind: u8 [Live=0, SeekPreview=1, LiveResync=2], abs_tick: u64, snapshot_gen: u64, dict_len: varint, dict_bytes, frame_bytes)` preserving exact silent-gap timing and isolating per-viewer seek previews |

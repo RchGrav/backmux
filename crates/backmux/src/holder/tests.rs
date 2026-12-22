@@ -2,6 +2,8 @@
 
 #[path = "tests_package_d.rs"]
 mod tests_package_d;
+#[path = "tests_wave10.rs"]
+mod tests_wave10;
 
 use super::client::CordClient;
 use super::hooks::{build_masker_from_pairs, make_wake_pipe, BackmuxHolderHooks, MetaStampConfig};

@@ -1,7 +1,7 @@
 //! C-ABI adapter for `backmux::holder::broker_tap::BrokerTap`.
 #![cfg(unix)]
 
-use backmux::holder::broker_tap::{BrokerTap, TapAction};
+use backmux::holder::broker_tap::{BrokerTap, TapPeek};
 use libc::{c_char, c_int};
 use std::ffi::CStr;
 use std::path::Path;
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn bm_broker_tap_push_exit(tap: *mut BrokerTap, exit_code:
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_broker_tap_pop_action(
+pub unsafe extern "C" fn bm_broker_tap_peek_action(
     tap: *mut BrokerTap,
     kind: *mut u8,
     a: *mut u16,
@@ -71,14 +71,14 @@ pub unsafe extern "C" fn bm_broker_tap_pop_action(
     let Some(t) = tap.as_ref() else {
         return 0;
     };
-    let Some(act) = t.pop_action() else {
+    let Some(act) = t.peek_action(cap) else {
         return 0;
     };
     if !out_len.is_null() {
         *out_len = 0;
     }
     match act {
-        TapAction::Input(bytes) => {
+        TapPeek::Input(bytes) => {
             let n = bytes.len().min(cap);
             if !kind.is_null() {
                 *kind = 1;
@@ -90,7 +90,7 @@ pub unsafe extern "C" fn bm_broker_tap_pop_action(
                 *out_len = n;
             }
         }
-        TapAction::Resize { rows, cols } => {
+        TapPeek::Resize { rows, cols } => {
             if !kind.is_null() {
                 *kind = 2;
             }
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn bm_broker_tap_pop_action(
                 *b = cols;
             }
         }
-        TapAction::Signal(sig) => {
+        TapPeek::Signal(sig) => {
             if !kind.is_null() {
                 *kind = 3;
             }
@@ -111,6 +111,13 @@ pub unsafe extern "C" fn bm_broker_tap_pop_action(
         }
     }
     1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_consume_action(tap: *mut BrokerTap, consumed_bytes: usize) {
+    if let Some(t) = tap.as_ref() {
+        t.consume_action(consumed_bytes);
+    }
 }
 
 #[no_mangle]
