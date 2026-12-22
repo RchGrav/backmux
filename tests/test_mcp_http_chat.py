@@ -86,6 +86,8 @@ def main():
             "p 223344556677 ended 1 retired codex codex\n"
             "p 334455667788 end 0 legacy - sh\n"
             "p 445566778899 run 0 worker - worker\n"
+            "p 556677889900 tty 0 square_ozone - bash\n"
+            "p 667788990011 tty 0 violet_boron codex codex\n"
         )
 
         port = free_port()
@@ -195,6 +197,15 @@ def main():
             for name in ("rustic_hatch", "worker"):
                 peer = peers[name + "@remotebox"]
                 assert peer["status"] == "running" and peer["messaging"] is True, peer
+
+            assert b'apiAction("chat.peers", { agents_only: true })' in js
+            st, _, raw = http_req(
+                f"{base}/api/action", method="POST", headers=op_hdr,
+                body={"action": "chat.peers", "arguments": {"agents_only": True}},
+            )
+            assert st == 200, (st, raw)
+            agents = json.loads(raw)["data"]["peers"]
+            assert sorted(p["address"] for p in agents) == ["rustic_hatch@remotebox", "violet_boron@remotebox"], agents
 
             # 4. Native chat.history reads store/chat_log.c hex-encoded log lines.
             chat_dir = store / "chat"

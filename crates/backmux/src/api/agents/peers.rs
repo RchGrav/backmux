@@ -25,8 +25,13 @@ fn detect_terminal_harness<'a>(matcher: &'a AgentMatcher, row: &ProcessSummary) 
     matcher.identify(&argv)
 }
 
-pub(super) fn collect_peers(store: &Path, runner: &Runner<'_>) -> Vec<Value> {
+pub(in crate::api) fn collect_peers(store: &Path, runner: &Runner<'_>) -> Vec<Value> {
     let mut peers = linked_peers(store);
+    peers.retain(|p| {
+        matches!(p["kind"].as_str(), Some("tty" | "acp"))
+            && p["harness"].as_str().is_some_and(|h| !h.is_empty())
+            && p["messaging"] == true
+    });
     let Some(source) = runner.local_processes("") else {
         return peers;
     };
@@ -48,6 +53,11 @@ pub(super) fn collect_peers(store: &Path, runner: &Runner<'_>) -> Vec<Value> {
         };
         peers.push(serde_json::json!({
             "kind": "terminal",
+            "address": row.name.as_deref().filter(|n| !n.is_empty()).unwrap_or(&row.id),
+            "machine": "local",
+            "local": true,
+            "messaging": true,
+            "status": "running",
             "endpoint": "terminal_pty",
             "detection": "executable_name",
             "inferred": true,

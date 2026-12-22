@@ -32,7 +32,7 @@ async function refreshChat(applyDom = true) {
   chatState.loading = true;
   try {
     const [pr, hi] = await Promise.all([
-      apiAction("chat.peers", {}),
+      apiAction("chat.peers", { agents_only: true }),
       apiAction("chat.history", { limit: 100 }),
     ]);
     chatState.peers = (pr.data && pr.data.peers) || [];
@@ -77,7 +77,7 @@ function filteredMessages() {
 function renderChatList(tb, body) {
   if (!tb || !body) return;
   const machines = ["", "local"].concat(chatState.machines);
-  tb.innerHTML = `<select id="chat-machine-flt" aria-label="Filter peers by machine">
+  tb.innerHTML = `<select id="chat-machine-flt" aria-label="Filter agents by machine">
     ${machines.map((m) => `<option value="${esc(m)}" ${chatState.machineFilter === m ? "selected" : ""}>${esc(m || "All machines")}</option>`).join("")}
   </select>
   <button id="btn-chat-refresh" type="button" class="btn btn-sm btn-ghost">Refresh</button>`;
@@ -89,7 +89,7 @@ function renderChatList(tb, body) {
 
   const peers = filteredPeers();
   let html = `<div class="row ${chatState.selectedAddr === "" ? "selected" : ""}" data-chat-addr="">
-    <div class="row-top"><span class="row-id">All Peers</span><span class="status-pill pill-info">${peers.length}</span></div>
+    <div class="row-top"><span class="row-id">All agents</span><span class="status-pill pill-info">${peers.length}</span></div>
     <div class="row-title">Native Backmux messaging across local &amp; linked machines</div>
   </div>`;
   html += peers.map((p) => {
@@ -104,7 +104,7 @@ function renderChatList(tb, body) {
     </div>`;
   }).join("");
   if (!peers.length) {
-    html += `<div class="row muted">No live agents or processes discovered yet. Press Ctrl-Space / in Backmux to launch a native agent.</div>`;
+    html += `<div class="row muted">No live agents found. Press Ctrl-Space / in Backmux to launch a native agent.</div>`;
   }
   body.innerHTML = html;
   body.querySelectorAll("[data-chat-addr]").forEach((el) => {

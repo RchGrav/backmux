@@ -177,7 +177,7 @@ pub fn linked_peers(store: &Path) -> Vec<Value> {
             };
             // The link protocol publishes tty, run, and ended. Only live kinds
             // may become message targets, even with older or unknown senders.
-            let running = matches!(kind, "tty" | "run");
+            let running = matches!(kind, "tty" | "run" | "acp");
             let cmd = parts.next().unwrap_or("");
             let name = if name_raw == "-" { id } else { name_raw };
             let harness = if agent_raw == "-" { "" } else { agent_raw };
@@ -274,35 +274,43 @@ impl Runner<'_> {
         let harness_filter = args["harness"].as_str().map(str::to_ascii_lowercase);
         let query = args["query"].as_str().map(str::to_ascii_lowercase);
 
-        let mut peers = Vec::new();
-        if let Some(source) = self.local_processes("") {
-            if let Ok(rows) = source.list(store, ProcessScope::User, false, None, None) {
-                for p in rows {
-                    let name = p
-                        .name
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(&p.id);
-                    let running = matches!(
-                        p.state.as_str(),
-                        "running" | "starting" | "stopping"
-                    );
-                    peers.push(json!({
-                        "id": p.id,
-                        "name": name,
-                        "address": name,
-                        "machine": "local",
-                        "local": true,
-                        "harness": p.r#type.as_deref().unwrap_or(""),
-                        "kind": p.r#type.as_deref().unwrap_or(""),
-                        "cwd": "",
-                        "status": if running { "running" } else { "ended" },
-                        "messaging": running,
-                    }));
+        let mut peers = if args["agents_only"].as_bool().unwrap_or(false) {
+            #[cfg(feature = "ai")]
+            { crate::api::agents::peers::collect_peers(store, self) }
+            #[cfg(not(feature = "ai"))]
+            { Vec::new() }
+        } else {
+            let mut peers = Vec::new();
+            if let Some(source) = self.local_processes("") {
+                if let Ok(rows) = source.list(store, ProcessScope::User, false, None, None) {
+                    for p in rows {
+                        let name = p
+                            .name
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&p.id);
+                        let running = matches!(
+                            p.state.as_str(),
+                            "running" | "starting" | "stopping"
+                        );
+                        peers.push(json!({
+                            "id": p.id,
+                            "name": name,
+                            "address": name,
+                            "machine": "local",
+                            "local": true,
+                            "harness": p.r#type.as_deref().unwrap_or(""),
+                            "kind": p.r#type.as_deref().unwrap_or(""),
+                            "cwd": "",
+                            "status": if running { "running" } else { "ended" },
+                            "messaging": running,
+                        }));
+                    }
                 }
             }
-        }
-        peers.extend(linked_peers(store));
+            peers.extend(linked_peers(store));
+            peers
+        };
         peers.retain(|v| {
             if let Some(h) = &host_filter {
                 if v["machine"].as_str().unwrap_or("").to_ascii_lowercase() != *h {
