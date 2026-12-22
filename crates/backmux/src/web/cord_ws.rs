@@ -240,7 +240,16 @@ async fn handle_controller_ws(
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Binary(bin))) => {
                     rx_buf.extend_from_slice(&bin);
-                    while let Ok(Some(frame)) = reasm.decode_next(&mut rx_buf) {
+                    loop {
+                        let frame = match reasm.decode_next(&mut rx_buf) {
+                            Ok(Some(f)) => f,
+                            Ok(None) => break,
+                            Err(_) => {
+                                rx_buf.clear();
+                                reasm.reset();
+                                break;
+                            }
+                        };
                         if is_spool_frame(&frame) {
                             continue;
                         }
@@ -312,7 +321,9 @@ async fn handle_controller_ws(
                                     map.get(&session_id).and_then(|e| e.holder_tx.clone())
                                 };
                                 if let Some(tx) = htx {
-                                    let _ = tx.send(other.encode());
+                                    for pkt in other.encode_packets(&mut local_fid) {
+                                        let _ = tx.send(pkt);
+                                    }
                                 }
                             }
                         }

@@ -124,7 +124,15 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                 match conn.try_recv_binary() {
                     Ok(Some(raw)) => {
                         ws_rx.extend_from_slice(&raw);
-                        while let Ok(Some(frame)) = reasm.decode_next(&mut ws_rx) {
+                        loop {
+                            let frame = match reasm.decode_next(&mut ws_rx) {
+                                Ok(Some(f)) => f,
+                                Ok(None) => break,
+                                Err(_) => {
+                                    dropped = true;
+                                    break;
+                                }
+                            };
                             let res = core.handle_client_frame_with_drag(ctrl_caps, &mut scroll_up, &mut drag, frame);
                             if let Some((r, c, x, y)) = res.resize {
                                 child.resize(r, c, x, y);

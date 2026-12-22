@@ -1,0 +1,110 @@
+//! Thread-safe bounded event & action queues for `BrokerTap`.
+//!
+//! Invariant: `wake_broker()` and `drain_pipe(to_broker_rd)` are ALWAYS executed
+//! while holding the `actions` mutex so a concurrent enqueue + wake byte can never
+//! be drained away leaving pending input stranded until another event arrives.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+pub(crate) const MAX_TAP_EVENTS: usize = 4096;
+pub(crate) const MAX_TAP_ACTIONS: usize = 512;
+pub(crate) const MAX_TAP_ACTION_BYTES: usize = 16 * 1024 * 1024;
+
+pub enum TapEvent {
+    Output(Vec<u8>),
+    Resize(u16, u16),
+    Exit(i32),
+    Stop,
+}
+
+pub enum TapAction {
+    Input { data: Vec<u8>, offset: usize },
+    Resize { rows: u16, cols: u16 },
+    Signal(u8),
+}
+
+pub enum TapPeek {
+    Input(Vec<u8>),
+    Resize { rows: u16, cols: u16 },
+    Signal(u8),
+}
+
+pub(crate) struct ActionQueue {
+    pub(crate) items: VecDeque<TapAction>,
+    pub(crate) queued_bytes: usize,
+}
+
+pub(crate) struct TapShared {
+    pub(crate) events: Mutex<VecDeque<TapEvent>>,
+    pub(crate) actions: Mutex<ActionQueue>,
+    pub(crate) to_tap_wr: i32,
+    pub(crate) to_broker_wr: i32,
+}
+
+pub(crate) fn drain_pipe(fd: i32) {
+    let mut drain = [0u8; 64];
+    unsafe {
+        while libc::read(fd, drain.as_mut_ptr().cast(), drain.len()) > 0 {}
+    }
+}
+
+impl TapShared {
+    pub(crate) fn wake_tap(&self) {
+        let b = [1u8];
+        unsafe {
+            let _ = libc::write(self.to_tap_wr, b.as_ptr().cast(), 1);
+        }
+    }
+
+    pub(crate) fn wake_broker(&self) {
+        let b = [1u8];
+        unsafe {
+            let _ = libc::write(self.to_broker_wr, b.as_ptr().cast(), 1);
+        }
+    }
+
+    pub(crate) fn push_event(&self, ev: TapEvent) {
+        let mut q = self.events.lock().unwrap_or_else(|p| p.into_inner());
+        if q.len() >= MAX_TAP_EVENTS && matches!(ev, TapEvent::Output(_)) {
+            q.pop_front();
+        }
+        q.push_back(ev);
+        drop(q);
+        self.wake_tap();
+    }
+
+    /// Atomically enqueue an action all-or-nothing (never truncating `?2004h` brackets).
+    /// Wakes the broker pipe while holding `actions` so no wake byte can be lost.
+    pub(crate) fn push_action(&self, act: TapAction) -> bool {
+        let mut q = self.actions.lock().unwrap_or_else(|p| p.into_inner());
+        match act {
+            TapAction::Input { data, .. } => {
+                if data.is_empty() {
+                    return true;
+                }
+                if data.len() > MAX_TAP_ACTION_BYTES.saturating_sub(q.queued_bytes) {
+                    return false;
+                }
+                if let Some(TapAction::Input { data: tail, .. }) = q.items.back_mut() {
+                    tail.extend_from_slice(&data);
+                    q.queued_bytes += data.len();
+                } else {
+                    if q.items.len() >= MAX_TAP_ACTIONS {
+                        return false;
+                    }
+                    q.queued_bytes += data.len();
+                    q.items.push_back(TapAction::Input { data, offset: 0 });
+                }
+            }
+            other => {
+                if q.items.len() >= MAX_TAP_ACTIONS {
+                    return false;
+                }
+                q.items.push_back(other);
+            }
+        }
+        self.wake_broker();
+        true
+    }
+}

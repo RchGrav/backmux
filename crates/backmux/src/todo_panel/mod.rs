@@ -323,13 +323,12 @@ impl TodoPanel {
         if self.open {
             let mut lw = DirWatcher::new();
             let mut dirs = BTreeSet::new();
-            if self.store_dir.is_dir() {
-                dirs.insert(self.store_dir.clone());
-            }
             let logs_dir = self.store_dir.join("logs");
-            if logs_dir.is_dir() {
-                dirs.insert(logs_dir);
-            }
+            let runs_dir = self.store_dir.join("runs");
+            ensure_private_dir(&logs_dir);
+            ensure_private_dir(&runs_dir);
+            dirs.insert(logs_dir);
+            dirs.insert(runs_dir);
             lw.sync_dirs(&dirs);
             self.log_watch = (lw.fd() >= 0).then_some(lw);
         } else {

@@ -281,7 +281,11 @@ pub(super) fn cwd(r: &Runner<'_>, p: &Project) -> PathBuf {
 }
 pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
     let branch = Project::integration_branch(root).map_err(invalid)?;
-    let name = x["workflow"].as_str().unwrap_or("WORKFLOW.md");
+    let name = match x["workflow"].as_str() {
+        Some(explicit) => explicit,
+        None if cwd.join(".backmux/workflow.md").is_file() => ".backmux/workflow.md",
+        None => "WORKFLOW.md",
+    };
     if name == "builtin" {
         return parse(DEFAULT, "builtin", root, x, branch);
     }
@@ -447,7 +451,11 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>
         worker: cfg.worker,
         remote_root,
         watch_dir: dir.into(),
-        watch_file: (source != "builtin").then(|| dir.join(source)),
+        watch_file: (source != "builtin").then(|| {
+            Path::new(source)
+                .file_name()
+                .map_or_else(|| dir.join(source), |f| dir.join(f))
+        }),
         interval_ms: cfg.polling.interval_ms,
         acp: cfg.acp,
         runner: cfg.runner.unwrap_or(pool::RunnerKind::Native),

@@ -203,16 +203,18 @@ async fn proxy_unix_pinot(
         return;
     }
     let (evt_tx, mut evt_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-    let (cid, is_initial_owner) = state.terms.register_viewer(&target_key, is_operator, evt_tx);
+    let (cid, _is_initial_owner) = state.terms.register_viewer(&target_key, is_operator, evt_tx);
     let (mut ws_tx, mut ws_rx) = socket.split();
-    let mut sent_owner = false;
+    let mut seen_welcome = false;
+    let mut u_rx = Vec::<u8>::new();
+    let mut u_frag_id = 1u32;
     let (mut u_rd, mut u_wr) = unix.split();
     let mut u_buf = vec![0u8; 64 * 1024];
     let mut c_rx = Vec::<u8>::new();
     let mut reasm = WireReassembler::new();
     loop {
         tokio::select! {
-            Some(ev_bytes) = evt_rx.recv() => {
+            Some(ev_bytes) = evt_rx.recv(), if seen_welcome => {
                 if ws_tx.send(Message::Binary(ev_bytes.into())).await.is_err() {
                     break;
                 }
@@ -220,32 +222,65 @@ async fn proxy_unix_pinot(
             got = u_rd.read(&mut u_buf) => match got {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if ws_tx.send(Message::Binary(u_buf[..n].to_vec().into())).await.is_err() {
-                        break;
-                    }
-                    if !sent_owner {
-                        sent_owner = true;
-                        let ev = WireFrame::Event(DnEvent::ResizeOwner(is_initial_owner)).encode();
-                        if ws_tx.send(Message::Binary(ev.into())).await.is_err() {
+                    u_rx.extend_from_slice(&u_buf[..n]);
+                    let mut consumed = 0usize;
+                    let mut send_err = false;
+                    let mut decode_err = false;
+                    while let Ok(opt) = WireFrame::peek_packet_header(&u_rx[consumed..]) {
+                        let Some((pkt_tag, total)) = opt else { break };
+                        let pkt = u_rx[consumed..consumed + total].to_vec();
+                        consumed += total;
+                        if ws_tx.send(Message::Binary(pkt.into())).await.is_err() {
+                            send_err = true;
                             break;
                         }
+                        if !seen_welcome && pkt_tag == th::pinot::wire::tag::DN_WELCOME {
+                            seen_welcome = true;
+                            while evt_rx.try_recv().is_ok() {}
+                            let cur_owner = state.terms.is_resize_owner(&target_key, cid);
+                            let ev = WireFrame::Event(DnEvent::ResizeOwner(cur_owner)).encode();
+                            if ws_tx.send(Message::Binary(ev.into())).await.is_err() {
+                                send_err = true;
+                                break;
+                            }
+                        }
+                    }
+                    if consumed > 0 {
+                        u_rx.drain(..consumed);
+                    } else if WireFrame::peek_packet_header(&u_rx).is_err() {
+                        decode_err = true;
+                    }
+                    if send_err || decode_err {
+                        break;
                     }
                 }
             },
             incoming = ws_rx.next() => match incoming {
                 Some(Ok(Message::Binary(bin))) => {
                     c_rx.extend_from_slice(&bin);
-                    while let Ok(Some(frame)) = reasm.decode_next(&mut c_rx) {
-                        if is_spool_frame(&frame) { continue; }
-                        if frame.requires_control() && !is_operator { continue; }
-                        if matches!(frame, WireFrame::CtrlResize { .. })
-                            && !state.terms.is_resize_owner(&target_key, cid)
-                        {
-                            continue;
-                        }
-                        if u_wr.write_all(&frame.encode()).await.is_err() {
-                            state.terms.unregister_viewer(&target_key, cid);
-                            return;
+                    loop {
+                        match reasm.decode_next(&mut c_rx) {
+                            Ok(Some(frame)) => {
+                                if is_spool_frame(&frame) { continue; }
+                                if frame.requires_control() && !is_operator { continue; }
+                                if matches!(frame, WireFrame::CtrlResize { .. })
+                                    && !state.terms.is_resize_owner(&target_key, cid)
+                                {
+                                    continue;
+                                }
+                                for pkt in frame.encode_packets(&mut u_frag_id) {
+                                    if u_wr.write_all(&pkt).await.is_err() {
+                                        state.terms.unregister_viewer(&target_key, cid);
+                                        return;
+                                    }
+                                }
+                            }
+                            Ok(None) => break,
+                            Err(_) => {
+                                c_rx.clear();
+                                reasm.reset();
+                                break;
+                            }
                         }
                     }
                 }

@@ -15,6 +15,8 @@ use std::process::Command;
 
 #[path = "export_cli.rs"]
 mod cli;
+#[path = "export_th6.rs"]
+mod th6;
 pub use cli::run_cli;
 use th::pinot::archive::PinotArchive;
 use th::pinot::search_pinot::cat_archive;
@@ -130,6 +132,13 @@ impl ResolvedTarget {
         matches!(self, Self::PinotSpool { .. } | Self::PinotFile { .. })
     }
 
+    pub fn has_th6_runs(&self) -> bool {
+        match self {
+            Self::Process { th6_path, runs_path, .. } => th6_path.is_file() && runs_path.is_file(),
+            _ => false,
+        }
+    }
+
     pub fn has_log(&self) -> bool {
         match self {
             Self::PinotSpool { log_path, .. } | Self::PinotFile { log_path, .. } => {
@@ -161,13 +170,14 @@ pub fn export_capabilities(target: &ResolvedTarget, is_operator: bool) -> Value 
     let has_rec = target.has_recording();
     let has_pinot = target.has_pinot();
     let has_log = target.has_log();
+    let has_th6_runs = target.has_th6_runs();
     let can_mp4 = has_player && is_operator && has_rec && ffmpeg_available();
     json!({
         "pinot": is_operator && has_pinot,
         "archive": is_operator && has_rec,
         "archive_ext": target.archive_ext(),
         "log": has_log,
-        "text": has_log || has_pinot,
+        "text": has_log || has_pinot || has_th6_runs,
         "html": has_player && is_operator && has_rec,
         "video": can_mp4,
     })
@@ -373,31 +383,6 @@ pub fn strip_ansi_text(raw: &[u8]) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn read_plain_log_bytes(log_path: &Path) -> Result<Vec<u8>, String> {
-    if !log_path.is_file() {
-        return Err(format!("Log file not found: {}", log_path.display()));
-    }
-    fs::read(log_path).map_err(|e| format!("Failed to read log: {e}"))
-}
-
-fn read_th6_consistent(th6_path: &Path, tail_path: &Path) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    if th6_path.is_file() {
-        out = fs::read(th6_path).map_err(|e| format!("Failed to read .th6: {e}"))?;
-    }
-    if tail_path.is_file() {
-        let tail = fs::read(tail_path).map_err(|e| format!("Failed to read .th6.tail: {e}"))?;
-        if out.is_empty() {
-            return Ok(tail);
-        }
-        out.extend_from_slice(&tail);
-    }
-    if out.is_empty() {
-        return Err("Recording file is empty or missing.".into());
-    }
-    Ok(out)
-}
-
 /// Produce export bytes + canonical extension for web/stdout downloads.
 pub fn export_bytes(
     store: &Path,
@@ -407,6 +392,7 @@ pub fn export_bytes(
     let target = resolve_target(store, target_token)?;
     let id = target.id().to_owned();
     let arch_ext = target.archive_ext();
+    let _ = arch_ext;
     match kind {
         ExportKind::Pinot => {
             let arch = load_pinot_archive(&target)?;
@@ -420,22 +406,29 @@ pub fn export_bytes(
                 Ok((id, "pinot", bytes))
             }
             ResolvedTarget::Process { th6_path, th6_tail_path, runs_path, .. } => {
-                if th6_path.is_file() || th6_tail_path.is_file() {
-                    Ok((id, "th6", read_th6_consistent(th6_path, th6_tail_path)?))
-                } else if runs_path.is_file() {
-                    Ok((id, arch_ext, fs::read(runs_path).map_err(|e| e.to_string())?))
-                } else {
-                    Err("Target has no screen recording archive; use --format log or --format text.".into())
-                }
+                let (ext, bytes) = th6::export_process_archive(
+                    &id,
+                    th6_path,
+                    th6_tail_path,
+                    runs_path,
+                    |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
+                )?;
+                Ok((id, ext, bytes))
             }
         },
         ExportKind::Log => match &target {
-            ResolvedTarget::Process { log_path, .. } => {
-                Ok((id, "log", read_plain_log_bytes(log_path)?))
+            ResolvedTarget::Process { record_dir, log_path, .. } => {
+                let bytes = th6::export_process_log(
+                    &id,
+                    record_dir,
+                    log_path,
+                    |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
+                )?;
+                Ok((id, "log", bytes))
             }
             ResolvedTarget::PinotSpool { log_path, .. } | ResolvedTarget::PinotFile { log_path, .. } => {
                 if let Some(lp) = log_path.as_ref().filter(|p| p.is_file()) {
-                    Ok((id, "log", read_plain_log_bytes(lp)?))
+                    Ok((id, "log", th6::read_plain_log_or_reject_zstd(lp)?))
                 } else {
                     Err("Target has no raw output log; use --format text for rendered transcript.".into())
                 }
@@ -446,9 +439,18 @@ pub fn export_bytes(
                 let arch = load_pinot_archive(&target)?;
                 Ok((id, "txt", cat_archive(&arch).map_err(|e| format!("{e:?}"))?.into_bytes()))
             }
-            ResolvedTarget::Process { log_path, .. } => {
-                let raw = read_plain_log_bytes(log_path)?;
-                Ok((id, "txt", strip_ansi_text(&raw).into_bytes()))
+            ResolvedTarget::Process { record_dir, log_path, th6_path, runs_path, .. } => {
+                if th6_path.is_file() && runs_path.is_file() {
+                    Ok((id, "txt", th6::render_th6_text(store, th6_path, runs_path)?.into_bytes()))
+                } else {
+                    let raw = th6::export_process_log(
+                        &id,
+                        record_dir,
+                        log_path,
+                        |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
+                    )?;
+                    Ok((id, "txt", strip_ansi_text(&raw).into_bytes()))
+                }
             }
         },
         ExportKind::Html => {

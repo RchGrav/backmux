@@ -157,7 +157,7 @@ async function refreshData(applyImmediately = true) {
   }
   try {
     const [st, ls] = await Promise.all([
-      apiAction("todo.status", {}),
+      apiAction("todo.status", { limit: 50 }),
       apiAction("todo.list", {
         state: state.filters.state || "open",
         query: state.filters.query || undefined,
@@ -230,9 +230,19 @@ function updateChrome() {
   notifyProposalsOnce(props);
 }
 
+function allKnownIssues() {
+  const seen = new Set();
+  const out = [];
+  for (const src of [(state.status && state.status.issues) || [], state.issues || []]) {
+    for (const i of src) {
+      if (i && !seen.has(i.id)) { seen.add(i.id); out.push(i); }
+    }
+  }
+  return out;
+}
+
 function proposalItems() {
-  const list = (state.status && state.status.issues) || [];
-  return list.filter((i) => i.state === "proposed");
+  return allKnownIssues().filter((i) => i.state === "proposed");
 }
 
 function openProposalReview(item) {
@@ -266,8 +276,11 @@ function notifyProposalsOnce(props) {
 }
 
 function reviewItems() {
-  const list = (state.status && state.status.issues) || [];
-  return list.filter((i) => i.state === "proposed" || i.state === "Human Review");
+  return allKnownIssues().filter((i) => i.state === "proposed" || i.state === "Human Review");
+}
+
+function agentReviewItems() {
+  return allKnownIssues().filter((i) => i.state === "Agent Review");
 }
 
 function ensureDefaultSelection() {
@@ -368,7 +381,7 @@ async function selectIssue(id, tab) {
 window.BM = {
   state, TZ, BASELINE_KEY, VIEW_KEY, esc, safeUrl, fmtTime, fmtElapsed, fmtStateBadge,
   renderDiff, toast, canWrite, readonlyHint, apiAction, refreshData, updateNewUpdatesBar,
-  reviewItems, proposalItems, selectIssue, setConn, showApp, showAuthGate,
+  allKnownIssues, reviewItems, agentReviewItems, proposalItems, selectIssue, setConn, showApp, showAuthGate,
 };
 })();
 "##;

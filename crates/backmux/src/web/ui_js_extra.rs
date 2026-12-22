@@ -26,105 +26,41 @@ function renderPinnedGrid() {
     </div>`).join("")}</div>`;
 }
 
-async function populateAgentChanges(runs) {
-  const box = document.getElementById("agent-changes-box");
-  if (!box) return;
-  const prevScroll = box.scrollTop;
-  try {
-    const ls = await apiAction("agent.list", {});
-    const brokers = (ls.data && ls.data.brokers) || [];
-    const lastRun = runs && runs.length ? runs[runs.length - 1] : null;
-    const broker = (lastRun && lastRun.broker) || brokers[0];
-    if (!broker) {
-      box.innerHTML = `<div class="muted">No ACP broker sessions available for reported patch data.</div>`;
-      return;
-    }
-    const ch = await apiAction("agent.changes", { broker, diff: true });
-    const files = (ch.data && (ch.data.changes || ch.data.files)) || [];
-    if (!files.length) {
-      box.innerHTML = `<div class="muted">No file edits reported by broker <span class="mono">${esc(broker)}</span>. An empty list does not prove the working tree is unchanged.</div>`;
-      return;
-    }
-    box.innerHTML = files.map((f) => {
-      const patch = f.diff || f.patch;
-      return `<div class="prose-block" style="margin-bottom:8px">
-        <div class="mono"><b>${esc(f.path || f.file || "unknown")}</b> · ${esc(f.kind || f.op || "edit")}</div>
-        ${patch ? renderDiff(patch) : `<div class="muted">Patch hunks unavailable for this entry.</div>`}
-      </div>`;
-    }).join("");
-    box.scrollTop = prevScroll;
-  } catch (e) {
-    box.innerHTML = `<div class="inline-err">${esc(e.message)}</div>`;
-  }
-}
-
 function renderConversationTab(runs) {
   const last = runs && runs.length ? runs[runs.length - 1] : null;
-  const broker = (last && last.broker) || "";
+  const target = (last && (last.session_id || last.broker)) || ":user";
   const host = (last && last.worker_host) || "local";
-  return `<h3>Conversation &amp; Agent Controls</h3>
+  return `<h3>Conversation &amp; Native Messaging</h3>
     ${BM.readonlyHint()}
     <dl class="kv-grid">
-      <dt>Broker / Target</dt><dd class="mono">${esc(broker || "none attached")}</dd>
+      <dt>Target</dt><dd class="mono">${esc(target)}</dd>
       <dt>Host</dt><dd class="mono">${esc(host)}</dd>
-      <dt>Session</dt><dd class="mono">${esc((last && last.session_id) || "unknown")}</dd>
-      <dt>Controller</dt><dd id="conv-status" class="mono">Checking without taking control…</dd>
+      <dt>Session</dt><dd class="mono">${esc((last && last.session_id) || "none")}</dd>
     </dl>
     <div class="field">
-      <label for="conv-msg">Message or steering update (does not hijack controller)</label>
-      <textarea id="conv-msg" rows="2" placeholder="Write a message or steering note"></textarea>
+      <label for="conv-target">Recipient (native backmux msg target)</label>
+      <input id="conv-target" class="mono" value="${esc(target)}" placeholder="name, id, or :user">
+    </div>
+    <div class="field">
+      <label for="conv-msg">Message</label>
+      <textarea id="conv-msg" rows="2" placeholder="Write a message to deliver via backmux msg"></textarea>
     </div>
     <div class="row-actions">
       <button id="btn-conv-send" type="button" class="btn btn-primary" ${!canWrite() ? "disabled" : ""}>Send message</button>
-      <button id="btn-conv-steer" type="button" class="btn" ${!canWrite() || !broker ? "disabled" : ""}>Steer turn</button>
-      <button id="btn-conv-cancel" type="button" class="btn btn-danger" ${!canWrite() || !broker ? "disabled" : ""}>Cancel turn</button>
     </div>`;
 }
 
-async function bindConversationTab(runs) {
-  const last = runs && runs.length ? runs[runs.length - 1] : null;
-  const statusEl = document.getElementById("conv-status");
-  let broker = (last && last.broker) || "";
-  if (!broker) {
-    try {
-      const ls = await apiAction("agent.list", {});
-      broker = ((ls.data && ls.data.brokers) || [])[0] || "";
-    } catch (_) {}
-  }
-  if (statusEl) {
-    if (!broker) statusEl.textContent = "No active ACP broker";
-    else {
-      try {
-        const st = await apiAction("agent.status", { broker });
-        statusEl.textContent = `${st.data.controller || "observer"} · session ${st.data.session || "active"}`;
-      } catch (e) { statusEl.textContent = `Unavailable (${e.message})`; }
-    }
-  }
+async function bindConversationTab() {
   const sendBtn = document.getElementById("btn-conv-send");
   if (sendBtn) sendBtn.onclick = async () => {
+    const target = (document.getElementById("conv-target").value || "").trim();
     const text = (document.getElementById("conv-msg").value || "").trim();
+    if (!target) return toast("Enter a recipient first.", true);
     if (!text) return toast("Enter a message first.", true);
     try {
-      await apiAction("message.send", { target: broker || ":user", text });
+      await apiAction("message.send", { target, text });
       document.getElementById("conv-msg").value = "";
-      toast("Message queued.");
-    } catch (e) { toast(e.message, true); }
-  };
-  const steerBtn = document.getElementById("btn-conv-steer");
-  if (steerBtn && broker) steerBtn.onclick = async () => {
-    const text = (document.getElementById("conv-msg").value || "").trim();
-    if (!text) return toast("Enter steering text first.", true);
-    try {
-      await apiAction("agent.steer", { broker, text });
-      document.getElementById("conv-msg").value = "";
-      toast("Steering update delivered.");
-    } catch (e) { toast(e.message, true); }
-  };
-  const cancelBtn = document.getElementById("btn-conv-cancel");
-  if (cancelBtn && broker) cancelBtn.onclick = async () => {
-    try {
-      await apiAction("agent.cancel", { broker });
-      toast("Cancellation requested for current turn.");
+      toast(`Message sent to ${target}.`);
     } catch (e) { toast(e.message, true); }
   };
 }
@@ -186,7 +122,7 @@ function renderSearchResults(data, out) {
 }
 
 window.BM_EXTRA = {
-  loadSavedViews, saveViews, renderPinnedGrid, populateAgentChanges,
+  loadSavedViews, saveViews, renderPinnedGrid,
   renderConversationTab, bindConversationTab, renderReplayTab, renderSearchResults,
 };
 })();

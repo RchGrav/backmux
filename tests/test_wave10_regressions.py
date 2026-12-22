@@ -290,6 +290,104 @@ def run_46_persistent_sessions_and_web_cli(w, bm_bin, tmp):
     print("PASS regression_46_persistent_sessions_and_web_cli")
 
 
+def run_41_js_1mib_plus_1_and_bad_envelope_recovery(w, bm_bin, env, port, op_cookie, tmp):
+    """#41: Actual web/pinot_wire.js encodeUpPaste(1048577) + '!' -> exact 1048590 B, then bad >1MiB frame does not wedge '?'."""
+    nbytes = 1048577
+    want_len = 6 + nbytes + 6 + 1 + 1  # brackets + body + '!' + '?'
+    out_path = os.path.join(tmp, "paste-1m1.bin")
+    done_path = os.path.join(tmp, "paste-1m1.done")
+    wire_js = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crates", "libth", "web", "pinot_wire.js")
+    pkt_path = os.path.join(tmp, "paste-1m1.pkt")
+    subprocess.check_call(
+        [
+            "node", "-e",
+            "const fs=require('fs'),w=require(process.argv[1]);"
+            "const p=w.encodeUpPaste('a'.repeat(Number(process.argv[2])));"
+            "if(!p)process.exit(2);fs.writeFileSync(process.argv[3],p);",
+            wire_js, str(nbytes), pkt_path,
+        ]
+    )
+    js_pkt = open(pkt_path, "rb").read()
+    reader = (
+        "import os,sys,termios,tty,time,select\n"
+        f"out,done,want={out_path!r},{done_path!r},{want_len}\n"
+        "fd=sys.stdin.fileno()\n"
+        "old=termios.tcgetattr(fd); tty.setraw(fd)\n"
+        "sys.stdout.write('\\x1b[?2004hREADY_1M1\\r\\n'); sys.stdout.flush()\n"
+        "time.sleep(0.2)\n"
+        "buf=bytearray()\n"
+        "dl=time.monotonic()+20.0\n"
+        "while len(buf)<want and time.monotonic()<dl:\n"
+        "  r,_,_=select.select([fd],[],[],0.1)\n"
+        "  if r:\n"
+        "    c=os.read(fd, 65536)\n"
+        "    if not c: break\n"
+        "    buf.extend(c)\n"
+        "termios.tcsetattr(fd, termios.TCSADRAIN, old)\n"
+        "open(out,'wb').write(buf)\n"
+        "open(done,'w').write(str(len(buf)))\n"
+    )
+    st, _, raw = w.http_req(
+        port, "POST", "/api/terminals",
+        {"name": "paste-1m1", "rows": 24, "cols": 80, "command": ["python3", "-c", reader]},
+        op_cookie,
+    )
+    assert st == 200, f"#41 1m1 create failed: {st} {raw}"
+    sid = json.loads(raw)["session_id"]
+    try:
+        w.wait_for_text(bm_bin, env, sid, "READY_1M1", 5.0)
+        ws = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", op_cookie)
+        try:
+            w.ws_send_bin(ws, js_pkt)
+            w.ws_send_bin(ws, w.pack_wire(0x20, b"!"))
+            # Intentionally invalid single unfragmented >1 MiB UP_PASTE MUST NOT wedge subsequent '?'
+            w.ws_send_bin(ws, w.pack_wire(0x22, b"z" * (1024 * 1024 + 1)))
+            w.ws_send_bin(ws, w.pack_wire(0x20, b"?"))
+            got_len = int(wait_for_file(done_path, 22.0).decode())
+            got = open(out_path, "rb").read()
+            want = b"\x1b[200~" + (b"a" * nbytes) + b"\x1b[201~!?"
+            assert got_len == want_len, f"#41 1m1: got {got_len} B, want {want_len} B"
+            assert got == want, f"#41 1m1: mismatch (head={got[:16]!r}, tail={got[-16:]!r})"
+        finally:
+            ws.close()
+    finally:
+        subprocess.run([bm_bin, "kill", sid], env=env, check=False)
+        subprocess.run([bm_bin, "wait", sid, "--exit", "--timeout", "4000"], env=env, check=False)
+    print("PASS regression_41_js_1mib_plus_1_and_bad_envelope_recovery (1048590 B + '?')")
+
+
+def run_44_large_bootstrap_packet_boundary(w, bm_bin, env, port, op_cookie):
+    """#44: Late operator WS attaching after 90KB output gets intact Welcome -> ResizeOwner -> TimedFrame."""
+    script = "import sys; sys.stdout.write('A'*90000 + '\\nBOOT_READY\\n'); sys.stdout.flush(); sys.stdin.read()"
+    st, _, raw = w.http_req(
+        port, "POST", "/api/terminals",
+        {"name": "boot-90k", "rows": 24, "cols": 80, "command": ["python3", "-c", script]},
+        op_cookie,
+    )
+    assert st == 200, f"#44 boot-90k create failed: {st} {raw}"
+    sid = json.loads(raw)["session_id"]
+    try:
+        w.wait_for_text(bm_bin, env, sid, "BOOT_READY", 6.0)
+        ws = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", op_cookie)
+        buf = bytearray()
+        try:
+            frames = []
+            dl = time.monotonic() + 5.0
+            while time.monotonic() < dl and len(frames) < 3:
+                frames.extend(w.recv_frames(ws, buf, max(0.05, dl - time.monotonic())))
+            assert len(frames) >= 3, f"#44 boot-90k: expected >=3 frames, got {len(frames)}"
+            assert frames[0][0] == 0x01, f"#44 boot-90k: first frame tag={frames[0][0]}, want 0x01"
+            assert frames[1][0] == 0x05 and frames[1][1] == b"\x06\x01", f"#44 boot-90k: second frame={frames[1]!r}"
+            assert frames[2][0] == 0x08, f"#44 boot-90k: third frame tag={frames[2][0]}, want 0x08"
+            assert b"BOOT_READY" in frames[2][1], "#44 boot-90k: TimedFrame missing BOOT_READY"
+        finally:
+            ws.close()
+    finally:
+        subprocess.run([bm_bin, "kill", sid], env=env, check=False)
+        subprocess.run([bm_bin, "wait", sid, "--exit", "--timeout", "4000"], env=env, check=False)
+    print("PASS regression_44_large_bootstrap_packet_boundary (90KB -> Welcome, ResizeOwner, TimedFrame)")
+
+
 def run_all(w, bm_bin, label):
     with tempfile.TemporaryDirectory(prefix=f"bm-w10reg-{label}-") as tmp:
         state_dir = os.path.join(tmp, "state")
@@ -305,8 +403,10 @@ def run_all(w, bm_bin, label):
             op_cookie = w.login(port, w.find_token(state_dir, "operator.token"))
             vw_cookie = w.login(port, w.find_token(state_dir, "viewer.token"))
             run_41_paste_ordering(w, bm_bin, env, port, op_cookie, tmp)
+            run_41_js_1mib_plus_1_and_bad_envelope_recovery(w, bm_bin, env, port, op_cookie, tmp)
             run_43_cord_rewind(w, bm_bin, env, port, op_cookie, vw_cookie, tmp)
             run_44_resize_veto_and_handoff(w, bm_bin, env, port, op_cookie, tmp)
+            run_44_large_bootstrap_packet_boundary(w, bm_bin, env, port, op_cookie)
         finally:
             proc.terminate()
             try:

@@ -13,6 +13,7 @@ const chatState = {
   messages: [],
   selectedAddr: "",
   machineFilter: "",
+  showEnded: false,
   channel: "",
   draft: "",
   loading: false,
@@ -52,7 +53,11 @@ async function refreshChat(applyDom = true) {
 }
 
 function filteredPeers() {
-  return chatState.peers.filter((p) => !chatState.machineFilter || p.machine === chatState.machineFilter);
+  return chatState.peers.filter((p) => {
+    if (!chatState.showEnded && p.status === "ended") return false;
+    if (chatState.machineFilter && p.machine !== chatState.machineFilter) return false;
+    return true;
+  });
 }
 
 function filteredMessages() {
@@ -71,16 +76,22 @@ function renderChatList(tb, body) {
   tb.innerHTML = `<select id="chat-machine-flt" aria-label="Filter peers by machine">
     ${machines.map((m) => `<option value="${esc(m)}" ${chatState.machineFilter === m ? "selected" : ""}>${esc(m || "All machines")}</option>`).join("")}
   </select>
+  <label class="muted" style="font-size:12px"><input id="chat-show-ended" type="checkbox" ${chatState.showEnded ? "checked" : ""}> Show ended</label>
   <button id="btn-chat-refresh" type="button" class="btn btn-sm btn-ghost">Refresh</button>`;
   document.getElementById("chat-machine-flt").onchange = (e) => {
     chatState.machineFilter = e.target.value;
     renderChatList(tb, body);
   };
+  document.getElementById("chat-show-ended").onchange = (e) => {
+    chatState.showEnded = e.target.checked;
+    renderChatList(tb, body);
+  };
   document.getElementById("btn-chat-refresh").onclick = () => refreshChat(true);
 
   const peers = filteredPeers();
+  const liveCount = chatState.peers.filter((p) => p.status !== "ended").length;
   let html = `<div class="row ${chatState.selectedAddr === "" ? "selected" : ""}" data-chat-addr="">
-    <div class="row-top"><span class="row-id">All Peers</span><span class="status-pill pill-info">${chatState.peers.length}</span></div>
+    <div class="row-top"><span class="row-id">All Peers</span><span class="status-pill pill-info">${liveCount} live</span></div>
     <div class="row-title">Native Backmux messaging across local &amp; linked machines</div>
   </div>`;
   html += peers.map((p) => {
@@ -127,7 +138,12 @@ function updateChatFeed() {
 function renderChatDetail(root) {
   if (!root) return;
   const targetOptions = [":user"].concat(chatState.peers.filter((p) => p.status !== "ended").map((p) => p.address));
-  const selectedTarget = chatState.selectedAddr && targetOptions.includes(chatState.selectedAddr) ? chatState.selectedAddr : (targetOptions[1] || ":user");
+  const unavailable = Boolean(chatState.selectedAddr && !targetOptions.includes(chatState.selectedAddr));
+  const selectedTarget = unavailable ? "" : (chatState.selectedAddr || targetOptions[1] || ":user");
+  const endedOpt = unavailable ? `<option value="" selected disabled>${esc(chatState.selectedAddr)} (ended)</option>` : "";
+  const endedWarn = unavailable
+    ? `<div class="inline-warn">Selected peer ${esc(chatState.selectedAddr)} has ended. Choose an active recipient below before sending.</div>`
+    : "";
   root.innerHTML = `<div class="detail-header">
     <h2 class="detail-title">${chatState.selectedAddr ? `Chat · ${esc(chatState.selectedAddr)}` : "Unified Chat &amp; Agents"}</h2>
     <div class="detail-meta muted"><span>Direct native backmux msg across local and linked @machine peers</span></div>
@@ -135,22 +151,27 @@ function renderChatDetail(root) {
   ${readonlyHint()}
   <div id="chat-feed-box" style="margin-bottom:12px">${renderFeedHtml()}</div>
   <div class="action-bar">
+    ${endedWarn}
     <div class="row-actions">
       <select id="chat-target" aria-label="Recipient">
-        ${targetOptions.map((t) => `<option value="${esc(t)}" ${t === selectedTarget ? "selected" : ""}>${esc(t)}</option>`).join("")}
+        ${endedOpt}${targetOptions.map((t) => `<option value="${esc(t)}" ${t === selectedTarget ? "selected" : ""}>${esc(t)}</option>`).join("")}
       </select>
       <input id="chat-channel" class="mono" placeholder="channel (opt)" value="${esc(chatState.channel)}" style="width:150px">
     </div>
     <textarea id="chat-compose-text" rows="2" placeholder="Send a message via backmux msg…">${esc(chatState.draft)}</textarea>
     <div class="row-actions">
-      <button id="btn-chat-send" type="button" class="btn btn-primary" ${!canWrite() ? "disabled" : ""}>Send</button>
+      <button id="btn-chat-send" type="button" class="btn btn-primary" ${!canWrite() || !selectedTarget ? "disabled" : ""}>Send</button>
     </div>
   </div>`;
   const textEl = document.getElementById("chat-compose-text");
+  const targetEl = document.getElementById("chat-target");
+  const sendBtn = document.getElementById("btn-chat-send");
   textEl.oninput = () => { chatState.draft = textEl.value; };
+  targetEl.onchange = () => { sendBtn.disabled = !canWrite() || !targetEl.value; };
   document.getElementById("chat-channel").oninput = (e) => { chatState.channel = e.target.value.trim(); };
-  document.getElementById("btn-chat-send").onclick = async () => {
-    const target = document.getElementById("chat-target").value;
+  sendBtn.onclick = async () => {
+    const target = targetEl.value;
+    if (!target) return toast("Select an active recipient first.", true);
     const text = (textEl.value || "").trim();
     if (!text) return toast("Enter a message first.", true);
     try {

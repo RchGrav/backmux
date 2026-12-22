@@ -6,6 +6,8 @@
 //! Each attached socket client keeps independent `(detached, scroll_up, drag,
 //! frag_id)` state and bounded TX backpressure.
 
+use crate::holder::broker_tap_queue::{drain_pipe, ActionQueue, TapShared};
+pub use crate::holder::broker_tap_queue::{TapAction, TapEvent, TapPeek};
 use crate::holder::hooks::make_wake_pipe;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -26,100 +28,6 @@ use th::pinot::{Codec, Tick, BEAT_NS};
 
 const MAX_TAP_CLIENTS: usize = 32;
 const MAX_CLIENT_TX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_TAP_EVENTS: usize = 4096;
-const MAX_TAP_ACTIONS: usize = 512;
-const MAX_TAP_ACTION_BYTES: usize = 16 * 1024 * 1024;
-
-pub enum TapEvent {
-    Output(Vec<u8>),
-    Resize(u16, u16),
-    Exit(i32),
-    Stop,
-}
-
-pub enum TapAction {
-    Input { data: Vec<u8>, offset: usize },
-    Resize { rows: u16, cols: u16 },
-    Signal(u8),
-}
-
-pub enum TapPeek {
-    Input(Vec<u8>),
-    Resize { rows: u16, cols: u16 },
-    Signal(u8),
-}
-
-struct ActionQueue {
-    items: VecDeque<TapAction>,
-    queued_bytes: usize,
-}
-
-struct TapShared {
-    events: Mutex<VecDeque<TapEvent>>,
-    actions: Mutex<ActionQueue>,
-    to_tap_wr: i32,
-    to_broker_wr: i32,
-}
-
-impl TapShared {
-    fn wake_tap(&self) {
-        let b = [1u8];
-        unsafe {
-            let _ = libc::write(self.to_tap_wr, b.as_ptr().cast(), 1);
-        }
-    }
-
-    fn wake_broker(&self) {
-        let b = [1u8];
-        unsafe {
-            let _ = libc::write(self.to_broker_wr, b.as_ptr().cast(), 1);
-        }
-    }
-
-    fn push_event(&self, ev: TapEvent) {
-        let mut q = self.events.lock().unwrap_or_else(|p| p.into_inner());
-        if q.len() >= MAX_TAP_EVENTS && matches!(ev, TapEvent::Output(_)) {
-            q.pop_front();
-        }
-        q.push_back(ev);
-        drop(q);
-        self.wake_tap();
-    }
-
-    fn push_action(&self, act: TapAction) {
-        let mut q = self.actions.lock().unwrap_or_else(|p| p.into_inner());
-        match act {
-            TapAction::Input { data, .. } => {
-                if data.is_empty() {
-                    return;
-                }
-                let room = MAX_TAP_ACTION_BYTES.saturating_sub(q.queued_bytes);
-                if room == 0 {
-                    return;
-                }
-                let take = data.len().min(room);
-                q.queued_bytes += take;
-                if let Some(TapAction::Input { data: tail, .. }) = q.items.back_mut() {
-                    tail.extend_from_slice(&data[..take]);
-                } else {
-                    if q.items.len() >= MAX_TAP_ACTIONS {
-                        q.queued_bytes = q.queued_bytes.saturating_sub(take);
-                        return;
-                    }
-                    q.items.push_back(TapAction::Input { data: data[..take].to_vec(), offset: 0 });
-                }
-            }
-            other => {
-                if q.items.len() >= MAX_TAP_ACTIONS {
-                    return;
-                }
-                q.items.push_back(other);
-            }
-        }
-        drop(q);
-        self.wake_broker();
-    }
-}
 
 struct TapClient {
     stream: UnixStream,
@@ -223,15 +131,17 @@ impl BrokerTap {
         self.shared.push_event(TapEvent::Exit(exit_code));
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_push_raw_input(&self, data: Vec<u8>) -> bool {
+        self.shared.push_action(TapAction::Input { data, offset: 0 })
+    }
+
     pub fn peek_action(&self, cap: usize) -> Option<TapPeek> {
         let q = self.shared.actions.lock().unwrap_or_else(|p| p.into_inner());
         match q.items.front() {
             None => {
-                drop(q);
-                let mut drain = [0u8; 64];
-                unsafe {
-                    while libc::read(self.to_broker_rd, drain.as_mut_ptr().cast(), drain.len()) > 0 {}
-                }
+                // Drain wake pipe while holding `actions` so no concurrent push_action wake is lost.
+                drain_pipe(self.to_broker_rd);
                 None
             }
             Some(TapAction::Input { data, offset }) => {
@@ -266,13 +176,8 @@ impl BrokerTap {
         if pop_front {
             q.items.pop_front();
         }
-        let empty = q.items.is_empty();
-        drop(q);
-        if empty {
-            let mut drain = [0u8; 64];
-            unsafe {
-                while libc::read(self.to_broker_rd, drain.as_mut_ptr().cast(), drain.len()) > 0 {}
-            }
+        if q.items.is_empty() {
+            drain_pipe(self.to_broker_rd);
         } else {
             self.shared.wake_broker();
         }
@@ -513,7 +418,7 @@ fn run_tap_loop(
                 // #44: Arbitrate resize through broker.c before mutating observer state.
                 if let WireFrame::CtrlResize { rows, cols, .. } = frame {
                     if (c_caps & caps::ROLE_CONTROL) != 0 && th::pinot::valid_terminal_size(rows, cols) {
-                        shared.push_action(TapAction::Resize { rows, cols });
+                        let _ = shared.push_action(TapAction::Resize { rows, cols });
                     }
                     continue;
                 }
@@ -530,11 +435,11 @@ fn run_tap_loop(
                     drained.extend_from_slice(chunk);
                     chunk.len() as isize
                 });
-                if !drained.is_empty() {
-                    shared.push_action(TapAction::Input { data: drained, offset: 0 });
+                if !drained.is_empty() && !shared.push_action(TapAction::Input { data: drained, offset: 0 }) {
+                    clients[i].queue_frame(&WireFrame::Event(DnEvent::InputBackpressure(u16::MAX)));
                 }
                 if let Some(sig) = res.signal {
-                    shared.push_action(TapAction::Signal(sig));
+                    let _ = shared.push_action(TapAction::Signal(sig));
                 }
                 if let Some(tick) = res.seek {
                     if (c_caps & caps::WANT_TIMED_FRAMES) != 0 {

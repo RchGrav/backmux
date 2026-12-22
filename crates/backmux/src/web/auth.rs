@@ -44,8 +44,10 @@ pub const VIEWER_ALLOWED_ACTIONS: &[&str] = &[
     "todo.show",
     "todo.runs",
     "todo.preview",
+    "todo.replay",
     "todo.skills",
     "todo.asset",
+    "console.search",
     "issue.list",
     "issue.show",
     "task.activity",
@@ -82,6 +84,7 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
                 | "todo.update"
                 | "todo.runs"
                 | "todo.preview"
+                | "todo.replay"
                 | "todo.skills"
                 | "todo.asset"
                 | "todo.init"
@@ -90,6 +93,8 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
                 | "todo.stop"
                 | "todo.export"
                 | "todo.import"
+                | "todo.sync"
+                | "console.search"
                 | "issue.list"
                 | "issue.show"
                 | "issue.create"

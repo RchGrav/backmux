@@ -134,6 +134,93 @@ fn cord_registry_preserves_timed_open_and_sealed_blocks_across_beat_240() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn broker_tap_queue_limit_never_truncates_brackets_and_emits_backpressure() {
+    use std::io::{Read, Write};
+    let dir = temp_dir("tap41cap");
+    let sock = dir.join("tap.sock");
+    let tap = BrokerTap::open(&sock, 24, 80, true).unwrap();
+    // Leave only 32 bytes free inside the 16 MiB BrokerTap action queue.
+    assert!(tap.test_push_raw_input(vec![b'Q'; 16 * 1024 * 1024 - 32]));
+
+    let mut sock_c = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    sock_c.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+    sock_c.write_all(&th::pinot::wire::encode_handshake(th::pinot::wire::caps::ROLE_CONTROL)).unwrap();
+    sock_c.write_all(&WireFrame::UpPaste(vec![b'p'; 100]).encode()).unwrap();
+    sock_c.flush().unwrap();
+
+    // Expect DnEvent::InputBackpressure(u16::MAX) and zero partial paste bytes enqueued.
+    let mut rx = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let mut saw_bp = false;
+    let dl = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !saw_bp && std::time::Instant::now() < dl {
+        match sock_c.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => {
+                rx.extend_from_slice(&tmp[..n]);
+                while let Ok(Some((wf, used))) = WireFrame::decode(&rx) {
+                    rx.drain(..used);
+                    if matches!(wf, WireFrame::Event(th::pinot::wire::DnEvent::InputBackpressure(_))) {
+                        saw_bp = true;
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw_bp, "expected InputBackpressure event when queue full");
+    let mut total = 0usize;
+    while let Some(TapPeek::Input(chunk)) = tap.peek_action(1024 * 1024) {
+        total += chunk.len();
+        tap.consume_action(chunk.len());
+    }
+    assert_eq!(total, 16 * 1024 * 1024 - 32, "partial paste bytes leaked at queue cliff");
+
+    drop(sock_c);
+    drop(tap);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn broker_tap_wake_pipe_never_strands_concurrent_enqueues() {
+    let dir = temp_dir("tap41wake");
+    let sock = dir.join("tap.sock");
+    let tap = std::sync::Arc::new(BrokerTap::open(&sock, 24, 80, true).unwrap());
+    let prod_tap = std::sync::Arc::clone(&tap);
+    let n = 1500usize;
+    let prod = std::thread::spawn(move || {
+        for i in 0..n {
+            let b = (i & 0xff) as u8;
+            while !prod_tap.test_push_raw_input(vec![b]) {
+                std::thread::yield_now();
+            }
+            if i % 7 == 0 {
+                std::thread::yield_now();
+            }
+        }
+    });
+
+    let mut got = Vec::with_capacity(n);
+    while got.len() < n {
+        while let Some(TapPeek::Input(chunk)) = tap.peek_action(256) {
+            got.extend_from_slice(&chunk);
+            tap.consume_action(chunk.len());
+        }
+        if got.len() >= n {
+            break;
+        }
+        let mut pfd = libc::pollfd { fd: tap.action_fd(), events: libc::POLLIN, revents: 0 };
+        let pr = unsafe { libc::poll(&mut pfd, 1, 500) };
+        assert!(pr > 0, "wake pipe missed wakeup with {}/{n} bytes drained", got.len());
+    }
+    prod.join().unwrap();
+    let want: Vec<u8> = (0..n).map(|i| (i & 0xff) as u8).collect();
+    assert_eq!(got, want);
+    drop(tap);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn render_single_kf(rec: &BeatRecord, rows: u16, cols: u16) -> String {
     let mut p = PinotPlayer::from_archive(th::pinot::archive::PinotArchive::new(rows, cols, Codec::Stored));
     p.apply_forward(rec).unwrap();

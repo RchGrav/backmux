@@ -187,9 +187,9 @@ pub fn linked_peers(store: &Path) -> Vec<Value> {
                 "harness": (!harness.is_empty()).then_some(harness),
                 "kind": kind,
                 "cwd": Value::Null,
-                "status": if kind == "end" { "ended" } else { "running" },
+                "status": if matches!(kind, "end" | "ended") { "ended" } else { "running" },
                 "command": cmd,
-                "messaging": kind != "end",
+                "messaging": !matches!(kind, "end" | "ended"),
             }));
         }
     }

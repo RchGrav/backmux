@@ -2,7 +2,7 @@
 pub(super) const JS_TODAY_REVIEW: &str = r###"(() => {
 "use strict";
 const BM = window.BM;
-const { state, esc, safeUrl, fmtTime, fmtElapsed, fmtStateBadge, renderDiff, toast, canWrite, readonlyHint, apiAction, refreshData, reviewItems, selectIssue } = BM;
+const { state, esc, safeUrl, fmtTime, fmtElapsed, fmtStateBadge, renderDiff, toast, canWrite, readonlyHint, apiAction, refreshData, allKnownIssues, reviewItems, agentReviewItems, selectIssue } = BM;
 
 function renderTodayList(tb, body) {
   const baseline = state.timeRangeMs > 0 ? Date.now() - state.timeRangeMs : state.baselineMs;
@@ -28,6 +28,7 @@ function renderTodayList(tb, body) {
   };
 
   const revs = reviewItems();
+  const agentRevs = agentReviewItems();
   const running = (state.status && state.status.running) || [];
   const retrying = (state.status && state.status.retrying) || [];
   const allChanges = (state.status && state.status.changes) || [];
@@ -38,6 +39,10 @@ function renderTodayList(tb, body) {
   let html = "";
   html += `<div class="section-hdr"><span>Needs you</span><span class="mono">${revs.length}</span></div>`;
   html += revs.length ? revs.map(renderIssueRow).join("") : `<div class="row muted">No proposals or fixes waiting for review.</div>`;
+  if (agentRevs.length) {
+    html += `<div class="section-hdr"><span>Agent review</span><span class="mono">${agentRevs.length}</span></div>`;
+    html += agentRevs.map(renderIssueRow).join("");
+  }
 
   html += `<div class="section-hdr"><span>Working</span><span class="mono">${running.length}</span></div>`;
   html += running.length ? running.map((r) => `
@@ -90,9 +95,10 @@ function renderReviewList(tb, body) {
   const revs = reviewItems();
   const proposals = revs.filter((i) => i.state === "proposed");
   const fixes = revs.filter((i) => i.state === "Human Review");
-  const supRevs = ((state.status && state.status.issues) || []).filter((i) => i.state === "Supervisor Review");
+  const agentRevs = agentReviewItems();
+  const supRevs = allKnownIssues().filter((i) => i.state === "Supervisor Review");
   tb.innerHTML = `
-    <span class="mono muted">${proposals.length} proposals · ${fixes.length} fixes${supRevs.length ? ` · ${supRevs.length} supervisor` : ""}</span>
+    <span class="mono muted">${proposals.length} proposals · ${fixes.length} fixes${agentRevs.length ? ` · ${agentRevs.length} agent` : ""}${supRevs.length ? ` · ${supRevs.length} supervisor` : ""}</span>
     <label class="muted" style="font-size:12px"><input id="chk-auto-adv" type="checkbox" ${state.autoAdvance ? "checked" : ""}> Auto-advance</label>`;
   document.getElementById("chk-auto-adv").onchange = (e) => { state.autoAdvance = e.target.checked; };
   let html = "";
@@ -100,10 +106,10 @@ function renderReviewList(tb, body) {
   html += proposals.length ? proposals.map(renderIssueRow).join("") : `<div class="row muted">No manual proposals awaiting approval.</div>`;
   html += `<div class="section-hdr"><span>Review fix (Human Review)</span><span class="mono">${fixes.length}</span></div>`;
   html += fixes.length ? fixes.map(renderIssueRow).join("") : `<div class="row muted">No fixes waiting in Human Review.</div>`;
+  html += `<div class="section-hdr"><span>Agent review</span><span class="mono">${agentRevs.length}</span></div>`;
+  html += agentRevs.length ? agentRevs.map(renderIssueRow).join("") : `<div class="row muted">No items waiting in Agent Review.</div>`;
   html += `<div class="section-hdr"><span>Supervisor review</span><span class="mono">${supRevs.length}</span></div>`;
   html += supRevs.length ? supRevs.map(renderIssueRow).join("") : `<div class="row muted">No items waiting in Supervisor Review.</div>`;
-  html += `<div class="section-hdr"><span>Agent requests</span><span class="mono">0</span></div>`;
-  html += `<div class="row muted">No pending tool permission requests exposed by this project feed.</div>`;
   body.innerHTML = html;
 }
 

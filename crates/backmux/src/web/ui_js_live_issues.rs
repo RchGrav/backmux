@@ -214,10 +214,7 @@ function renderDetail() {
 
   if (state.selectedTab === "overview") html += window.BM_TODAY_REVIEW.renderDetailOverview(show, runs);
   else if (state.selectedTab === "changes") {
-    html += `<div class="evidence-split">
-      <div><h3>Verified repository diff</h3>${diffObj ? `<div class="muted mono">${esc(diffObj.source)} · ${esc(diffObj.branch || "")} @ ${esc(diffObj.head || "")}</div>${renderDiff(diffObj.diff || diffObj.stat)}` : `<div class="muted">No workspace git diff available for this ticket yet.</div>`}</div>
-      <div><h3>Agent-reported patch</h3><div class="muted">Reported through ACP session logs (distinct from verified git diff).</div><div id="agent-changes-box" class="prose-block">Loading…</div></div>
-    </div>`;
+    html += `<div><h3>Verified repository diff</h3>${diffObj ? `<div class="muted mono">${esc(diffObj.source)} · ${esc(diffObj.branch || "")} @ ${esc(diffObj.head || "")}</div>${renderDiff(diffObj.diff || diffObj.stat)}` : `<div class="muted">No workspace git diff available for this ticket yet.</div>`}</div>`;
   } else if (state.selectedTab === "activity") {
     const events = show.events || [];
     html += `<h3>Attempt history</h3>${runs.length ? runs.map((r) => `<div class="prose-block"><div class="row-actions" style="justify-content:space-between"><div class="mono">Attempt #${esc(r.attempt || 1)} · ${esc(r.status)} · ${esc(r.worker_host || "local")} · ${esc(r.session_id || "no session")}</div><button type="button" class="btn btn-sm" data-replay-run="${esc(r.run || "")}" data-replay-ms="${esc(r.finished_ms || r.started_ms || "")}">Replay @ time</button></div>${esc(r.final_message || r.reason || "")}</div>`).join("") : `<div class="muted">No attempts recorded yet.</div>`}`;
@@ -258,7 +255,6 @@ function renderDetail() {
     } catch (e) { toast(e.message, true); }
   };
   if (state.selectedTab === "overview") window.BM_TODAY_REVIEW.bindDecisionHandlers(show);
-  if (state.selectedTab === "changes") window.BM_EXTRA.populateAgentChanges(runs);
   if (state.selectedTab === "conversation") window.BM_EXTRA.bindConversationTab(runs);
   if (state.selectedTab === "activity") bindActivityReplay(id);
   if (state.selectedTab === "replay") bindReplaySearch();

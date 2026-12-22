@@ -24,7 +24,7 @@ impl TodoPanel {
     }
 
     pub fn refresh(&mut self) {
-        if let Ok(st) = self.call_api("todo.status", json!({}), false) {
+        if let Ok(st) = self.call_api("todo.status", json!({ "limit": 50 }), false) {
             self.status = st;
         }
         let mut args = json!({ "state": "open", "limit": 50 });
@@ -74,23 +74,42 @@ impl TodoPanel {
         }
     }
 
+    fn all_known_issues(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for src in [
+            self.status["issues"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+            self.issues.as_slice(),
+        ] {
+            for i in src {
+                if let Some(id) = i["id"].as_i64() {
+                    if seen.insert(id) {
+                        out.push(i.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub(super) fn review_items(&self) -> Vec<Value> {
-        self.status["issues"]
-            .as_array()
+        self.all_known_issues()
             .into_iter()
-            .flatten()
             .filter(|i| matches!(i["state"].as_str(), Some("proposed" | "Human Review")))
-            .cloned()
+            .collect()
+    }
+
+    pub(super) fn agent_review_items(&self) -> Vec<Value> {
+        self.all_known_issues()
+            .into_iter()
+            .filter(|i| i["state"].as_str() == Some("Agent Review"))
             .collect()
     }
 
     pub(super) fn supervisor_review_items(&self) -> Vec<Value> {
-        self.status["issues"]
-            .as_array()
+        self.all_known_issues()
             .into_iter()
-            .flatten()
             .filter(|i| i["state"].as_str() == Some("Supervisor Review"))
-            .cloned()
             .collect()
     }
 
@@ -122,6 +141,7 @@ impl TodoPanel {
             }
             ViewTab::Review => {
                 let mut out = self.review_items();
+                out.extend(self.agent_review_items());
                 out.extend(self.supervisor_review_items());
                 out
             }
