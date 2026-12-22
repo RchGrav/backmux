@@ -231,6 +231,16 @@ def main():
             linked = links / "chat-abc.log"
             linked.write_bytes(b"123 < second 6869\n")
             before = user.read_bytes()
+            with user.open("ab") as out:
+                out.write(b"789 > someone 6262\n")
+            target = {"message": "user-789000-1", "source": "chat_log"}
+            st, _, raw = http_req(manage, "POST", target, op_hdr)
+            single = json.loads(raw)["all"]
+            assert st == 200 and single["count"] == 1
+            st, _, raw = http_req(manage, "POST", dict(target, confirm=single["revision"]), op_hdr)
+            assert st == 200 and json.loads(raw)["deleted"] == 1
+            assert user.read_bytes() == before + b"-" * len(b"789 > someone 6262") + b"\n"
+            before = user.read_bytes()
             st, _, _ = http_req(manage, "POST", {}, {"Authorization": f"Bearer {viewer}"})
             assert st == 403
             st, _, raw = http_req(manage, "POST", {}, op_hdr)
@@ -247,7 +257,7 @@ def main():
             assert st == 403 and user.read_bytes().startswith(before)
             st, _, raw = http_req(manage, "POST", request, op_hdr)
             assert st == 200 and json.loads(raw)["deleted"] == 1, raw
-            assert user.read_bytes() == b"-" * (len(before) - 1) + b"\n456 > third 6262\n"
+            assert user.read_bytes() == b"".join(b"-" * len(line) + b"\n" for line in before.splitlines()) + b"456 > third 6262\n"
             assert linked.read_bytes() == b"123 < second 6869\n"
             st, _, raw = http_req(manage, "POST", {}, op_hdr)
             confirm = json.loads(raw)["all"]["revision"]

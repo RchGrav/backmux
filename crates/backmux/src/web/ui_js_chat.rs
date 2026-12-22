@@ -158,16 +158,21 @@ function renderFeedHtml() {
     return `<div class="prose-block" style="margin-bottom:8px">
       <div class="row-top"><span class="mono"><b>${esc(m.from || "?")}</b> → ${esc(to || ":user")}</span><span class="muted mono">${esc(fmtTime(m.ts_ms))}</span></div>
       <div style="white-space:pre-wrap">${esc(m.text || "")}</div>
+      ${canWrite() ? `<button type="button" class="btn btn-sm btn-ghost" data-delete-chat="${esc(m.id)}" data-source="${esc(m.source)}">Delete message…</button>` : ""}
     </div>`;
   }).join("");
 }
 
 function updateChatFeed() {
   const box = document.getElementById("chat-feed-box");
-  if (box) box.innerHTML = renderFeedHtml();
+  if (!box) return;
+  box.innerHTML = renderFeedHtml();
+  box.querySelectorAll("[data-delete-chat]").forEach((button) => {
+    button.onclick = () => manageHistory({message: button.dataset.deleteChat, source: button.dataset.source});
+  });
 }
 
-async function manageHistory() {
+async function manageHistory(single) {
   async function request(args) {
     const res = await fetch("/api/chat/history/manage", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args),
@@ -177,7 +182,15 @@ async function manageHistory() {
     return body;
   }
   try {
-    const { all, peers } = await request({});
+    const { all, peers } = await request(single || {});
+    if (single) {
+      if (all.count !== 1) return toast("Message unavailable. Refresh Chat.", true);
+      if (!window.confirm("Delete this message from Chat history on " + location.host +
+        "? This cannot be undone. Other machines, inboxes and recordings are unchanged.")) return;
+      await request({ ...single, confirm: all.revision });
+      await refreshChat(true);
+      return;
+    }
     if (!all.count) return toast("No saved Chat history.");
     const dialog = document.createElement("dialog");
     dialog.className = "auth-card";
@@ -225,7 +238,7 @@ function renderChatDetail(root) {
   const offline = !available(selectedTarget);
   root.innerHTML = `<div class="detail-header">
     <h2 class="detail-title">${chatState.selectedAddr ? `Chat · ${esc(chatState.selectedAddr)}` : "Unified Chat &amp; Agents"}</h2>
-    <div class="detail-meta muted"><span>Direct native backmux msg across local and linked @machine peers</span></div>
+    <div class="detail-meta muted"><span>Chat history on this server spans projects and includes linked machines.</span></div>
   </div>
   ${readonlyHint()}
   <div class="row-actions">
@@ -248,7 +261,7 @@ function renderChatDetail(root) {
       <button id="btn-chat-send" type="button" class="btn btn-primary" ${offline || !canWrite() ? "disabled" : ""}>Send</button>
     </div>
   </div>`;
-  document.getElementById("chat-manage")?.addEventListener("click", manageHistory);
+  document.getElementById("chat-manage")?.addEventListener("click", () => manageHistory());
   document.getElementById("chat-hide").onclick = () => setHidden(true);
   document.getElementById("chat-restore").onclick = () => setHidden(false);
   updateChatFeed();

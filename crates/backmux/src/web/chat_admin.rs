@@ -26,6 +26,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     peer: Option<String>,
+    message: Option<String>,
+    source: Option<String>,
     confirm: Option<String>,
 }
 
@@ -87,7 +89,7 @@ fn manage(root: &Path, req: Request) -> io::Result<Value> {
             let mut reader = BufReader::new(&file);
             let mut offset = 0;
             let mut line = Vec::new();
-            loop {
+            for index in 0_u64.. {
                 line.clear();
                 let n = reader.read_until(b'\n', &mut line)?;
                 if n == 0 || line.last() != Some(&b'\n') {
@@ -104,7 +106,21 @@ fn manage(root: &Path, req: Request) -> io::Result<Value> {
                 else {
                     continue;
                 };
-                if ts.parse::<i64>().is_err() || name.is_empty() {
+                let Some(ms) = ts.parse::<i64>().ok().and_then(|n| n.checked_mul(1000)) else {
+                    continue;
+                };
+                let source = if dir == "links" {
+                    "link_chat_log"
+                } else {
+                    "chat_log"
+                };
+                if req.message.is_some() || req.source.is_some() {
+                    let id = format!("{owner}-{ms}-{index}");
+                    if req.message.as_ref() != Some(&id) || req.source.as_deref() != Some(source) {
+                        continue;
+                    }
+                }
+                if name.is_empty() {
                     continue;
                 }
                 let peer = if dir == "links" && !name.contains('@') {
@@ -137,7 +153,10 @@ fn manage(root: &Path, req: Request) -> io::Result<Value> {
             .collect::<Vec<_>>();
         return Ok(json!({"all": summary, "peers":peers}));
     };
-    if summary["revision"] != revision || edits.is_empty() {
+    if summary["revision"] != revision
+        || edits.is_empty()
+        || (req.message.is_some() && summary["count"] != 1)
+    {
         return Ok(json!({"error":"History changed. Review the message count again."}));
     }
     for (file, ranges) in edits {
