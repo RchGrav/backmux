@@ -1,15 +1,57 @@
 //! Embedded HTML shell for the Backmux web application.
-#[cfg(feature = "ai")]
-pub(super) const INDEX_HTML: &str = r##"<!doctype html>
+// Show progress even while the external stylesheet or script is in flight.
+// Start ordinary session checks alongside those downloads. A sign-in link
+// must exchange its code first so the request includes the new cookie.
+macro_rules! dashboard {
+    ($body:literal) => {
+        concat!(r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Backmux</title>
-<link rel="stylesheet" href="/app.css">
+<style>
+body { margin:0; background:#121417; color:#e6ebf2 }
+.hidden { display:none !important }
+#startup { display:grid; min-height:100vh; place-content:center; gap:12px; font:16px system-ui }
+#startup a { color:#39bfd6 }
+</style>
 </head>
 <body>
-<div id="auth-gate" class="auth-gate hidden" role="dialog" aria-labelledby="auth-title">
+<div id="startup">
+  <strong>Backmux</strong>
+  <span id="startup-status" role="status">Opening dashboard…</span>
+  <a href="" id="startup-retry" hidden>Try again</a>
+  <noscript>Enable JavaScript to open the dashboard.</noscript>
+</div>
+<script>
+const startupStatus = document.getElementById("startup-status");
+const startupRetry = document.getElementById("startup-retry");
+const slowStartup = setTimeout(() => {
+  startupStatus.textContent = "Still waiting for " + location.host + "…";
+  startupRetry.hidden = false;
+}, 3000);
+window.dashboardStartup = {
+  session: location.hash.startsWith("#login=") ? null :
+    fetch("/api/auth/session").catch(() => null),
+  finish(error) {
+    clearTimeout(slowStartup);
+    if (error) {
+      startupStatus.textContent = "Could not load the dashboard from " + location.host + ".";
+      startupRetry.hidden = false;
+    } else {
+      document.getElementById("startup").remove();
+    }
+  }
+};
+</script>
+<link rel="stylesheet" href="/app.css">
+"##, $body)
+    };
+}
+
+#[cfg(feature = "ai")]
+pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="auth-gate hidden" role="dialog" aria-labelledby="auth-title">
   <form id="auth-form" class="auth-card">
     <h1 id="auth-title">Backmux</h1>
     <p class="muted">Enter your operator or read-only viewer token to inspect this project.</p>
@@ -78,19 +120,10 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
 <script src="/app.js"></script>
 </body>
 </html>
-"##;
+"##);
 
 #[cfg(not(feature = "ai"))]
-pub(super) const INDEX_HTML: &str = r##"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Backmux</title>
-<link rel="stylesheet" href="/app.css">
-</head>
-<body>
-<div id="auth-gate" class="auth-gate hidden" role="dialog" aria-labelledby="auth-title">
+pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="auth-gate hidden" role="dialog" aria-labelledby="auth-title">
   <form id="auth-form" class="auth-card">
     <h1 id="auth-title">Backmux</h1>
     <p class="muted">Enter your operator or read-only viewer token to inspect terminals and recordings.</p>
@@ -151,4 +184,4 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
 <script src="/app.js"></script>
 </body>
 </html>
-"##;
+"##);
