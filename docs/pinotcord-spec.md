@@ -105,7 +105,7 @@ Verified against live **`agy` (Go `charmbracelet/bubbletea/v2`)** session traces
 2. **Primary-Screen Boundary Detection (Zero Process-Name Hardcoding):**
    - **Pure Spatial (`?1049h`/`?47h`/`?1047h`):** Freeze `LOGICAL_ARENA` pointers, emit `0x10 SPATIAL_RESIZE(W_rec, H_rec, flags = ALT_SCREEN)`. On `?1049l`, emit `0x10` restoring primary `(W_rec, saved_H_spatial, flags)`.
    - **Explicit `DECSTBM` (`CSI 1 ; H r`, `H < H_rec`):** Emit `0x10` with `H_spatial = H_rec - H`, `pinned_bottom = 1`.
-   - **Relative Upward Cursor Jump (`CUU` `CSI <N> A`, `CPL`, `RI`, `CUP` to `r < max_touched_row`):** Track inline widget ceiling `spatial_top_row` across the `?2026h..l` frame. When lines print/wrap above `spatial_top_row` or roll off row `0` (confirmed via zero-heap 64-bit FNV-1a row-hash shift check), **graduate** those rows (joining autowrapped rows into unwrapped `LineRecord`s) into `LOGICAL_APPEND` (`0x01`) / `LOGICAL_EXTEND` (`0x02`) and diff only `[spatial_top_row ..= max_touched_row]` inside `SPATIAL_ARENA` with `pinned_bottom = 0`.
+   - **Relative upward movement (`CUU`, `CPL`, `RI`)** measures the greatest upward reach from the active end of the console during the redraw. Include the current row in the spatial extent. Keep the preceding text as unwrapped logical lines immediately, including visible lines that have never scrolled off the pane. A subsequent redraw can change the extent. Absolute positioning is separate from relative movement.
 3. **Reflow-Safe Cursor Domain:** Each beat cursor record carries a 1-bit domain tag:
    - `0` = Logical tail cursor `(byte_offset: varint, flags: u8)` — reflows automatically with `W_play`.
    - `1` = Spatial cursor `(spatial_row: varint, spatial_col: varint, flags: u8)` inside `R_spatial`.
@@ -156,7 +156,7 @@ Each active beat `t` carries only active domain mutations:
 
 ### 5.1 Width Reconciliation, Soft-Wrap & Top-Down Composition
 
-1. **Spatial Width (`W_play != W_rec`):** Exact match copies `W_rec`; narrower clips `[W_play .. W_rec)` (optional `X_pan` offset) keeping exact `H_spatial`; wider left-aligns and pads default spaces.
+1. **Playback dimensions.** Hybrid playback uses the recorded columns for both the grid and soft wrapping. The browser scales the font to those columns and uses the available height to determine how many rows to show. Alternate-screen playback uses the recorded rows and columns. Pure console playback wraps at the viewing width. The low-level fixed-cell viewport supports horizontal clipping and panning.
 2. **Logical Soft-Wrap:** Active (`TRUNCATED == 0`) `LineRecord`s wrap by Unicode grapheme display width `D` into `max(1, ceil(D / W_play))` rows; width-2 CJK/emoji that cannot fit in 1 remaining column wrap cleanly leaving 1 padding cell; `StyleSpan`s split seamlessly by UTF-8 byte offset.
 3. **Top-Down Placement (`S_scroll >= 0`):**
    - `H_logical = max(0, H_play - H_spatial)`.
