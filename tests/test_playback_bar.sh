@@ -69,6 +69,14 @@ check_playback_tools() {
   "$b" wait "$term" --match '1/128× to 1024×' --timeout 5000 >/dev/null || return 1
   "$b" screenshot "$term" | grep -Eq '─{10}┼─{7}◆─{7}┼─{10}$' || return 1
   read -r x y < <(screen_pos "$term" 'Pause') || return 1
+  local idle_x idle_y label
+  idle_x=$((x+2))
+  idle_y=$((y-3))
+  for label in 1/16s 1/8s 1/4s 1/2s 1s 2s 4s 8s 15s Off; do
+    "$b" send "$term" --mouse "click,$idle_x,$idle_y" || return 1
+    "$b" wait "$term" --match "IdleSkip $label" --timeout 2000 >/dev/null || return 1
+    idle_x=$((idle_x+2))
+  done
   x=$((x+2))
   y=$((y-1))
   "$b" send "$term" --mouse "press,$((x-1)),$y" || return 1

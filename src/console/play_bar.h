@@ -42,6 +42,8 @@ double play_bar_fraction(const struct play_bar_hit *hit, int col);
 struct play_jog {
     bool open, sliding, visible;
     int left, right, top;
+    bool idle_visible, idle_drag;
+    uint16_t idle_beats;
 };
 
 void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int col, int rows, int cols, const vcr_transport *t);

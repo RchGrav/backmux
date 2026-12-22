@@ -162,7 +162,7 @@ void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want
     int rows = content_rows(p);
     if (pl->search.open || pl->search.landed || !pl->have_frame || !cursor->visible || rows <= 0 || cursor->row >= (uint32_t)rows ||
         cursor->column >= (uint32_t)p->cols) return;
-    if (pl->jog.open && (int)cursor->row >= p->rows - 4 && (int)cursor->column + p->col >= pl->jog.left) return;
+    if (pl->jog.open && (int)cursor->row >= p->rows - 4 - pl->jog.idle_visible && (int)cursor->column + p->col >= pl->jog.left) return;
     if (pl->big_clock) {
         char text[16];
         int top = (p->rows - 1 - BACKMUX_BIG_ROWS) / 2;
@@ -236,7 +236,7 @@ static void find(struct mux *m, int row, int col) {
     char path[BACKMUX_PATH_MAX] = "";
     if (!p->src.link && backmux_checked_snprintf(path, sizeof(path), "%s/%s.runs", m->store->log_dir, p->pane->id) != 0)
         return;
-    p->jog = (struct play_jog){0};
+    p->jog = (struct play_jog){.idle_beats = p->jog.idle_beats};
     play_search_open(&p->search, path, (th_scope){p->first_ns, p->through_ns, p->at_ns, row, col});
     m->dirty = true;
 }
@@ -492,6 +492,8 @@ void mux_play_tick(struct mux *m) {
         if (delta >= (pl->through_ns - target)) (void)refresh_range(pl);
         target += delta >= (pl->through_ns - target) ? pl->through_ns - target : delta;
     }
+    if (pl->jog.idle_beats)
+        target = th_play_idle_target(pl->moves.play, pl->at_ns, target, pl->first_ns, pl->through_ns, pl->jog.idle_beats);
     bool moved = pl->at_ns != target;
     set_playhead(pl, target);
     if (pl->vcr.dir < 0 && pl->at_ns == pl->first_ns) {

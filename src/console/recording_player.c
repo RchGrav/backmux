@@ -114,7 +114,7 @@ uint64_t recording_player_run(const struct recording_player *p) { return p->run;
 
 void recording_player_range_begin(struct recording_player *p) {
     vcr_stop(&p->transport);
-    p->jog = (struct play_jog){0};
+    p->jog = (struct play_jog){.idle_beats = p->jog.idle_beats};
     p->ranging = true;
     p->end_moving = false;
     p->resume = p->at;
@@ -184,7 +184,7 @@ int recording_player_search_fd(struct recording_player *p) {
 }
 
 void recording_player_find(struct recording_player *p, int row, int col) {
-    p->jog = (struct play_jog){0};
+    p->jog = (struct play_jog){.idle_beats = p->jog.idle_beats};
     play_search_open(&p->search, p->path, (th_scope){p->start, p->end, p->at, row, col});
 }
 
@@ -302,8 +302,11 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
         uint64_t step = vcr_elapsed(&p->transport, (uint64_t)(now - p->painted) * 1000000, &p->fraction);
         uint64_t left = p->transport.dir > 0 ? high(p) - p->at : p->at - low(p);
         uint64_t move = step < left ? step : left;
-        p->at = p->transport.dir > 0 ? p->at + move : p->at - move;
-        if (move == left) vcr_stop(&p->transport);
+        uint64_t target = p->transport.dir > 0 ? p->at + move : p->at - move;
+        if (p->jog.idle_beats)
+            target = th_play_idle_target(p->recording.moves.play, p->at, target, low(p), high(p), p->jog.idle_beats);
+        p->at = target;
+        if (p->at == (p->transport.dir > 0 ? high(p) : low(p))) vcr_stop(&p->transport);
         follow(p);
     }
     p->painted = now;
@@ -327,7 +330,7 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
                            .from_ns = p->from - p->start, .to_ns = p->to - p->start};
     play_bar_draw(comp, rows - 1, 0, cols, &bar, &p->hit);
     play_jog_draw(&p->jog, comp, rows - 1, 0, rows, cols, &p->transport);
-    if (p->jog.open && want->cursor_row >= rows - 4 && want->cursor_col >= p->jog.left)
+    if (p->jog.open && want->cursor_row >= rows - 4 - p->jog.idle_visible && want->cursor_col >= p->jog.left)
         want->cursor_visible = false;
     play_search_draw(&p->search, comp, 0, 0, rows, cols, p->at, p->end);
     if (p->search.open) want->cursor_visible = false;

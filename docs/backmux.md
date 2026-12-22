@@ -220,6 +220,15 @@ position on either side plays at 1/128×. Jog uses exactly 37 columns. The
 18 positions on either side double up to 1024×. Each 1× mark sits eight
 columns from the center. Use the keys in narrower panes. Press Esc to close Jog.
 
+IdleSkip starts Off. Open Jog and drag the IdleSkip slider or use `-` and
+`+` to choose 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8 or 15 seconds. Drag to the
+right end to turn it off. In the HTML player, open Settings and use the
+IdleSkip slider under Jog. If the time between recorded updates exceeds
+the setting, playback skips all intervening empty beats in either direction.
+At 2s a two-second gap plays in full. A longer gap jumps directly to the
+next update after the active beat. At 1/16s every empty beat is skipped.
+Seeking and the timecode still use the original timeline.
+
 The bottom row shows playback controls, the direction and speed or
 `PAUSED`, the timecode, the progress bar, Jog and Search. Record Manager
 also shows the run number when there are several runs. The progress bar
@@ -233,7 +242,7 @@ the remaining time use the same end. Why: a pane that goes on printing
 makes its recording longer during playback, and a bar measured against the
 whole recording jumped back each time playback read the recording again.
 Narrow panes omit some controls. The keyboard shortcuts still work.
-Jog needs at least 23 columns and four rows.
+Jog needs 37 columns and four rows. The IdleSkip slider uses a fifth row.
 Home pauses at the start of the recording, and End at its latest moment.
 Playing forward pauses when it reaches the latest moment, as does a drag
 to the right end of the progress bar; playback stays open until Enter,

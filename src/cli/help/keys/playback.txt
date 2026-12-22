@@ -9,6 +9,8 @@ Playback
   t           Toggle elapsed / remaining time
   /           Toggle large timecode
   j or Jog    37 columns. Drag for speed, center to pause, Esc to close
+  IdleSkip    Jog -/+ or drag: 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 15s, Off.
+              Gaps longer than the setting skip all empty beats.
   f or Search  Search the recording or return to results
   Right-click  Filter history in the selected region
   Search      Type a phrase. Insert or click hides similar rows.

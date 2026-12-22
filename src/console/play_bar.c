@@ -164,15 +164,41 @@ void play_scrollbar(struct compositor *comp, int row, int col, int height, uint6
     for (int i = 0; i < size; i++) comp_scroll_thumb(comp, row + start + i, col);
 }
 
+static const uint16_t idle_stops[] = {1, 2, 4, 8, 16, 32, 64, 128, 240, 0};
+static int idle_position(const struct play_jog *j) {
+    for (int i = 0; i < 9; i++) if (idle_stops[i] == j->idle_beats) return i;
+    return 9;
+}
+
 bool play_jog_key(struct play_jog *j, unsigned char key) {
+    if (j->open && (key == '-' || key == '+' || key == '=')) {
+        int next = idle_position(j) + (key == '-' ? -1 : 1);
+        if (next >= 0 && next <= 9) j->idle_beats = idle_stops[next];
+        return true;
+    }
     if (key != 'j' && !(key == 27 && j->open)) return false;
-    *j = (struct play_jog){.open = !j->open};
+    *j = (struct play_jog){.open = !j->open, .idle_beats = j->idle_beats};
     return true;
+}
+
+static void draw_idle(const struct play_jog *j, struct compositor *comp) {
+    int y = j->top - 1, thumb = idle_position(j) * 2;
+    char label[32] = " IdleSkip Off";
+    if (j->idle_beats && j->idle_beats < 16)
+        snprintf(label, sizeof(label), " IdleSkip 1/%ds", 16 / j->idle_beats);
+    else if (j->idle_beats) snprintf(label, sizeof(label), " IdleSkip %ds", j->idle_beats / 16);
+    comp_fill(comp, y, j->left, VCR_WIDTH, &ST_BAR);
+    put(comp, y, j->left, 17, label, &ST_CODE);
+    for (int i = 0; i <= 18; i++)
+        comp_put(comp, y, j->right - 18 + i, i == thumb ? 0x25c6 : i % 2 ? 0x2500 : 0x253c,
+                 i == thumb ? &ST_STOP : &ST_BAR);
 }
 
 void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int col, int rows, int cols, const vcr_transport *t) {
     if (!j->open) return;
     j->visible = rows >= 4 && cols >= VCR_WIDTH;
+    j->idle_visible = j->visible && rows >= 5;
+    if (!j->idle_visible) j->idle_drag = false;
     if (!j->visible) {
         j->sliding = false;
         j->left = col;
@@ -182,6 +208,7 @@ void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int 
     j->right = col + cols - 1;
     j->left = j->right + 1 - VCR_WIDTH;
     j->top = bottom - 3;
+    if (j->idle_visible) draw_idle(j, comp);
     int mid = j->left + VCR_RADIUS;
     int thumb = vcr_jog_position(t);
     for (int y = 0; y < 3; y++) comp_fill(comp, j->top + y, j->left, VCR_WIDTH, &ST_BAR);
@@ -202,6 +229,13 @@ void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int 
 
 bool play_jog_mouse(struct play_jog *j, vcr_transport *t, int b, int row, int col, bool release) {
     if (!j->open || !j->visible || (b & 64)) return false;
+    if (j->idle_drag || (j->idle_visible && !j->sliding && !release && !(b & 35) &&
+                         row == j->top - 1 && col >= j->left && col <= j->right)) {
+        int x = (col - (j->right - 18) + 1) / 2;
+        j->idle_beats = idle_stops[x < 0 ? 0 : x > 9 ? 9 : x];
+        j->idle_drag = !release;
+        return true;
+    }
     if (!j->sliding) {
         if (release || (b & 35) || row < j->top || row > j->top + 2 || col < j->left || col > j->right)
             return false;
