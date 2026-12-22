@@ -129,9 +129,9 @@ test_pane_playback_shows_a_beat_across_the_beat() {
     start_term "$name-view" "$name" 40 8 || return 1
     "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
-    # The first Right starts at .001x. Eight more multiply by 1.5
-    # each (.0256x). At .438x a step can pass between wait and send.
-    "$BACKMUX_TEST_BIN" send "$name-view" -k Home $(printf -- '-k Right %.0s' $(seq 1 9)) || return 1
+    # The first Right starts at 1/1024x. Four more double the rate
+    # to 1/64x so a step remains visible between wait and send.
+    "$BACKMUX_TEST_BIN" send "$name-view" -k Home $(printf -- '-k Right %.0s' $(seq 1 5)) || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠹' --timeout 20000 >/dev/null || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠸' --timeout 20000 >/dev/null || {
       echo "$mode: playback did not show the spinner's fourth step" >&2
@@ -287,9 +287,9 @@ os.write(1, b"\033[5;1Habc\033[1;1Hx\033[3;1H" + b"\r".join(bytes([c]) for c in 
   "$BACKMUX_TEST_BIN" wait ordered --exit --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --name ordered-view --size 80 10 -- "$BACKMUX_TEST_REAL_BIN" manager play ordered >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  # At 0.001x a single beat of Python startup takes 62.5 seconds.
-  # Six presses allow startup while keeping each edit visible for a pause.
-  "$BACKMUX_TEST_BIN" send ordered-view -k Home -k Right -k Right -k Right -k Right -k Right -k Right || return 1
+  # At 1/1024x a single beat of Python startup takes 64 seconds.
+  # Four presses allow startup while keeping each edit visible for a pause.
+  "$BACKMUX_TEST_BIN" send ordered-view -k Home -k Right -k Right -k Right -k Right || return 1
   "$BACKMUX_TEST_BIN" wait ordered-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send ordered-view ' ' || return 1
   "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1

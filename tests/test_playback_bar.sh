@@ -95,3 +95,55 @@ check_playback_tools() {
     "$b" send "$term" j || return 1
   fi
 }
+
+# The chat prompt is repainted in place on the last line. A wheel offset
+# in the paused frame must not hide the prompt when the playhead moves.
+test_rewind_prompt() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" detach --size 96 22 --name prompt -- python3 -c '
+import os, tty
+tty.setraw(0)
+os.write(1, b"".join(b"history %03d\r\n" % i for i in range(100)))
+for text in (b"a", b"ab", b"abc"):
+    os.write(1, b"\033[22;1H\033[2KCHAT> " + text)
+    os.read(0, 1)
+' >/dev/null || return 1
+  "$b" wait prompt --regex '^CHAT> a *$' --timeout 5000 || return 1
+  start_term chatview prompt 96 22 || return 1
+  local text
+  for text in ab abc; do
+    wait_ms prompt 500
+    "$b" send prompt --text x || return 1
+    "$b" wait prompt --regex "^CHAT> $text *$" --timeout 5000 || return 1
+  done
+  wait_ms prompt 500
+  "$b" send chatview -k C-Space -k ',' || return 1
+  "$b" wait chatview --match PAUSED --timeout 5000 || return 1
+  "$b" wait chatview --match 'CHAT> abc' --timeout 5000 || return 1
+  "$b" send chatview --mouse scroll-up,4,4 || return 1
+  wait_gone chatview 'CHAT> abc' || return 1
+  "$b" send chatview ',' || return 1
+  "$b" wait chatview --regex '^CHAT> ab *▐?$' --timeout 5000 || return 1
+  "$b" wait chatview --regex '^CHAT> a *▐?$' --timeout 5000 || return 1
+  "$b" send chatview -k End || return 1
+  "$b" wait chatview --match 'CHAT> abc' --timeout 5000 || return 1
+  "$b" end chatview prompt >/dev/null 2>&1 || true
+}
+
+# A divider drag keeps ownership as the pointer crosses into history.
+test_drag_into_history() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" detach --size 100 30 --name left -- /bin/sh >/dev/null || return 1
+  start_term split left 100 30 || return 1
+  "$b" send split -k C-Space -k Enter || return 1
+  "$b" wait split --idle 300 --timeout 5000 || return 1
+  "$b" send split 'seq -f HIST%03g 100' --enter || return 1
+  "$b" wait split --regex 'HIST100' --timeout 5000 || return 1
+  "$b" send split -k S-PageUp -k Home || return 1
+  "$b" wait split --match HIST001 --timeout 5000 || return 1
+  "$b" send split --mouse press,49,5 --mouse drag,60,5 --mouse drag,70,5 --mouse release,70,5 || return 1
+  "$b" wait split --idle 300 --timeout 5000 || return 1
+  "$b" screenshot left --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["cols"] == 70' || return 1
+  "$b" wait split --match HIST001 --timeout 5000 || return 1
+  "$b" end split left >/dev/null 2>&1 || true
+}

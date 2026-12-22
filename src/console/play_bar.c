@@ -189,11 +189,11 @@ void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int 
     int thumb = vcr_jog_position(t, radius);
     for (int y = 0; y < 3; y++) comp_fill(comp, j->top + y, j->left, width, &ST_BAR);
     put(comp, j->top, j->left, 3, " ↔ ", &ST_BUTTON);
-    put(comp, j->top, j->left + 3, width - 6, width >= 47 ? " Jog   Drag ↔ to resize   .001× to 1000×" : " Jog", &ST_CODE);
+    put(comp, j->top, j->left + 3, width - 6, width >= 47 ? " Jog   Drag ↔ to resize   .001× to 1024×" : " Jog", &ST_CODE);
     put(comp, j->top, j->right - 2, 3, "[x]", &ST_BUTTON);
     int label = j->top + 2;
-    put(comp, label, j->left, 5, "1000×", &ST_REV);
-    put(comp, label, j->right - 4, 5, "1000×", &ST_FWD);
+    put(comp, label, j->left, 5, "1024×", &ST_REV);
+    put(comp, label, j->right - 4, 5, "1024×", &ST_FWD);
     put(comp, label, mid - 2, 5, "Pause", &ST_STOP);
     if (width >= 39) {
         put(comp, label, mid - 10, 7, "Reverse", &ST_REV);

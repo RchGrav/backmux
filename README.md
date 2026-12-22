@@ -125,7 +125,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Feature | Details |
 | --- | --- |
 | Screen recording (`.th6`) | libth records changes in 62.5 ms beats. Each chunk covers up to four minutes. The `.runs` file records process starts and exits. |
-| Instant forward and reverse playback | Scrub forward or backward in the terminal (`Ctrl-Space ,`) from `0.001x` to `1000x` with optional big-clock overlay (`/`). |
+| Instant forward and reverse playback | Scrub forward or backward in the terminal (`Ctrl-Space ,`) from `1/1024x` to `1024x` with optional big-clock overlay (`/`). |
 | Self-contained HTML export | Exports a single offline HTML file with a player, font-size reflow, trimmed range export, and Agent split-screen scrollback mode for AI coding harnesses. |
 | MP4 export | Encodes video at 16 frames per second through FFmpeg with `libx264`. |
 

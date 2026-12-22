@@ -390,9 +390,9 @@ static void test_pane_transport_rules(void) {
     vcr_scale_speed(&t, 0.90);
     EXPECT_TRUE("Scaling down preserves minimum reverse speed", vcr_signed_rate(&t) == -VCR_VMIN);
     vcr_scale_speed(&t, 1.10);
-    EXPECT_TRUE("Scaling increases reverse speed by ten percent", fabs(t.v - 0.0011) < 1e-12 && t.dir == -1);
+    EXPECT_TRUE("Scaling increases reverse speed by ten percent", fabs(t.v - 1.10 / 1024.0) < 1e-12 && t.dir == -1);
     vcr_step_direction(&t, -1);
-    EXPECT_TRUE("Left multiplies the current speed", fabs(t.v - 0.0011 * VCR_EXP_STEP) < 1e-12);
+    EXPECT_TRUE("Left multiplies the current speed", fabs(t.v - 2.0 * 1.10 / 1024.0) < 1e-12);
     vcr_step_direction(&t, +1);
     vcr_step_direction(&t, +1);
     EXPECT_TRUE("Right slows reverse playback to the minimum", vcr_signed_rate(&t) == -VCR_VMIN);
@@ -415,19 +415,22 @@ static void test_pane_transport_rules(void) {
     EXPECT_TRUE("The next comma pauses playback", t.mode == VCR_PAUSED);
     vcr_shuttle(&t, -1);
     EXPECT_TRUE("Comma plays in reverse at 1x from a stop", vcr_signed_rate(&t) == -1.0);
-    for (int i = 0; i < 12; i++) vcr_shuttle(&t, -1);
-    EXPECT_TRUE("The shuttle stops at 1000x", vcr_signed_rate(&t) == -1000.0);
+    for (int i = 1; i <= 12; i++) {
+        vcr_shuttle(&t, -1);
+        EXPECT_TRUE("Each rewind step doubles up to the cap", vcr_signed_rate(&t) == -exp2(i < 10 ? i : 10));
+    }
+    EXPECT_TRUE("The shuttle stops at 1024x", vcr_signed_rate(&t) == -1024.0);
     for (int x = -25; x <= 25; x++) {
         vcr_jog(&t, x, 25);
         EXPECT_TRUE("Jog tracks the selected column", vcr_jog_position(&t, 25) == x);
         if (!x) EXPECT_TRUE("Jog stops at the center", t.mode == VCR_PAUSED);
         else {
-            double want = pow(10.0, (abs(x) - 13) / 4.0);
-            EXPECT_TRUE("Jog covers six decades each way", fabs(vcr_signed_rate(&t) - copysign(want, x)) < 1e-9);
+            double want = exp2((abs(x) - 13) * 10.0 / 12.0);
+            EXPECT_TRUE("Jog covers twenty doublings each way", fabs(vcr_signed_rate(&t) - copysign(want, x)) < 1e-9);
         }
     }
     vcr_jog(&t, 30, 25);
-    EXPECT_TRUE("Dragging past the end keeps the maximum", vcr_signed_rate(&t) == 1000.0);
+    EXPECT_TRUE("Dragging past the end keeps the maximum", vcr_signed_rate(&t) == 1024.0);
 }
 
 /* Timecodes use 60 frames per second. The log viewer shows three significant digits for the rate. */

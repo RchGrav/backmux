@@ -48,6 +48,7 @@ bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (wheel) return false;
     if (release || (motion && (b & 3) != 0)) {
         bool was = m->adj_drag != 0;
+        if (was) m->dirty = true;
         m->adj_drag = 0;
         return was && release;
     }

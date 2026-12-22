@@ -1,7 +1,7 @@
 Playback
   Space       Pause, or play at 1x
-  , .         Rewind / forward: 1/8x to 1000x
-  Left Right  Adjust speed from 0.001x to 1000x
+  , .         Rewind / forward: 1/8x to 1024x
+  Left Right  Double or halve speed between 1/1024x and 1024x
   Up Down     Pause one bar column earlier or later
   ?           Rewind at 8x
   Home        Pause at the start of the recording
@@ -15,7 +15,7 @@ Playback
               Delete or Ctrl-Z undo, Ctrl-R reset, Enter seek, Ctrl-C close
               Backspace removes a character or undoes a hide when empty.
               Ctrl-H search controls, Ctrl-F whole recording
-  Wheel       Scroll the terminal or region under the pointer
+  Wheel       Scroll the recorded screen. Seeking returns to the prompt.
   Click       Use a button, or seek on the bar
   h           Show playback controls
   Enter Esc   Return to the live pane (also q)

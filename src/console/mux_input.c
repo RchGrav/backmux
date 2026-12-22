@@ -49,6 +49,9 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         struct mux_fx_slot *s = p ? mux_fx_slot_for_pane(m->fx, p->id) : NULL;
         if (s && s->role == MUX_FX_PANE && s->kind == FX_SAND) fx_key(s->fx, row - p->row, col - p->col);
     }
+    /* A divider owns its drag even when the pointer crosses a history
+     * view, playback controls or a floating panel. */
+    if (m->adj_drag && (motion || release) && mux_adjust_mouse(m, b, row, col, release)) return;
     if (m->copying.pane && (motion || release) && mux_copy_mouse(m, NULL, b, row, col, release)) return;
     if (press) mux_copy_cancel(m);
     /* a press ends the arrows selecting panes, as any key but an arrow does:
@@ -59,8 +62,6 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     if (m->prompt == PROMPT_NONE && mux_panels_mouse(m, b, row, col, release)) return;
     if (m->fl == FL_NONE && m->prompt == PROMPT_NONE &&
         (mux_play_mouse(m, b, row, col, release) || mux_scroll_mouse(m, b, row, col, release))) return;
-    /* Keep a divider drag through its release, even over the status bar. */
-    if (m->adj_drag && (motion || release) && mux_adjust_mouse(m, b, row, col, release)) return;
     /* the bar: a press on a button does what its key does, whatever else is up */
     if (mux_bar_on(m) && row == m->trows - 1) {
         const struct bar_hit *hit = press ? bar_item_at(m, row, col) : NULL;

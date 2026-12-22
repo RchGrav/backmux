@@ -43,7 +43,10 @@ static void scroll_by(struct mux *m, int n) {
         s->initial_step += n;
         return;
     }
-    (void)refresh(s);
+    /* Keep the same archive while reading older rows. A changing tail
+     * invalidates the entire reflow index. Reconcile displaced rows only
+     * when this step would otherwise leave history for the live screen. */
+    if (n > 0 && (uint64_t)n >= s->spatial_up) (void)refresh(s);
     if (n < 0) {
         uint64_t step = (uint64_t)(-n);
         s->spatial_up = s->spatial_up + step > s->spatial_max ? s->spatial_max : s->spatial_up + step;
@@ -242,7 +245,6 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
     } else if (!s->ready && (seq_is(k, n, "\x1b[H") || seq_is(k, n, "\x1bOH") || seq_is(k, n, "\x1b[1~"))) {
         s->initial_home = true;
     } else if (seq_is(k, n, "\x1b[H") || seq_is(k, n, "\x1bOH") || seq_is(k, n, "\x1b[1~")) {
-        (void)refresh(s);
         s->spatial_up = s->spatial_max;
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
@@ -325,6 +327,11 @@ static void draw_bar(struct mux *m, const struct mux_scroll *s, const struct pan
 bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     struct mux_scroll *s = m->scroll;
     if (!s || s->pane != p || !s->ready) return false;
+    /* Each intermediate width would reflow the entire recording. */
+    if (m->adj_drag > 0 && s->drawn && s->frame.cells) {
+        comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);
+        return true;
+    }
     if (p->cols != s->cols || p->rows != s->rows) {
         if (s->sp_sel) {
             s->sp_sel = s->dragging = false;
