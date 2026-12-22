@@ -168,27 +168,14 @@ pub fn extract_pinot_archive(
     masker: &SecretMasker,
 ) -> Result<Vec<ExtractedLine>, String> {
     let mut out = Vec::new();
-    let skip = usize::from(archive.logical.inherited_rows).min(archive.logical.lines.len());
-    for (idx, line) in archive.logical.lines[skip..].iter().enumerate() {
-        if line.truncated || line.text.is_empty() {
-            continue;
-        }
-        let text = sanitize_and_mask(&line.text, masker);
-        if !text.is_empty() {
-            out.push(ExtractedLine {
-                kind: SourceKind::Logical,
-                line_no: (skip + idx) as u64,
-                text,
-            });
-        }
-    }
+    let mut spatial_out = Vec::new();
     let mut player = PinotPlayer::from_archive(archive.clone());
     let mut seen_spatial: HashSet<String> = HashSet::new();
     for blk in &archive.blocks {
         let base = u64::from(blk.block_index) * u64::from(BLOCK_BEATS);
         for rec in &blk.records {
             if seen_spatial.len() >= MAX_SPATIAL_LINES {
-                return Ok(out);
+                break;
             }
             if player.apply_forward(rec).is_err() {
                 continue;
@@ -208,7 +195,7 @@ pub fn extract_pinot_archive(
                     && seen_spatial.len() < MAX_SPATIAL_LINES
                     && seen_spatial.insert(text.clone())
                 {
-                    out.push(ExtractedLine {
+                    spatial_out.push(ExtractedLine {
                         kind: SourceKind::Spatial,
                         line_no: abs_beat,
                         text,
@@ -217,6 +204,23 @@ pub fn extract_pinot_archive(
             }
         }
     }
+    let total = (player.logical_head as usize).max(archive.logical.lines.len());
+    let skip = usize::from(archive.logical.inherited_rows).min(total);
+    for id in skip..total {
+        let Some(line) = player.get_line(id) else { continue };
+        if line.truncated || line.text.is_empty() {
+            continue;
+        }
+        let text = sanitize_and_mask(&line.text, masker);
+        if !text.is_empty() {
+            out.push(ExtractedLine {
+                kind: SourceKind::Logical,
+                line_no: id as u64,
+                text,
+            });
+        }
+    }
+    out.extend(spatial_out);
     Ok(out)
 }
 
