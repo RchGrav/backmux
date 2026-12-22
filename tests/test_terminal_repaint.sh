@@ -61,6 +61,11 @@ for width in 84 100; do
         test -n "$(find "$tmp" -name '*.th6' -print -quit)" || fail "missing test recording"
     fi
     find "$tmp" -name '*.th6' -exec mv '{}' '{}.hidden' \;
+    bm send host --mouse scroll-up,10,4
+    bm wait host --match "width$width-row10952" --timeout 2000 || { bm screenshot host --ruler; exit 1; }
+    bm screenshot host | sed -n "2p"
+    bm send host -k End
+    bm wait host --match "prompt-$width" --timeout 3000
     bm send host -k S-PageUp -k Home
     bm wait host --match "width$width-row000" --timeout 3000 || { bm screenshot host --ruler; exit 1; }
     bm screenshot host | sed -n "1,4p"
