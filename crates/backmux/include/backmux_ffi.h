@@ -63,6 +63,10 @@ int bm_vault_get(const bm_vault_t *vault,
  * or NULL on failure. Release the string with bm_secret_free. */
 char *bm_vault_confirmation(const bm_vault_t *vault, const char *name);
 
+/* Borrows vault and name for the call. Returns an owned masked list preview
+ * or NULL on failure. Release the string with bm_secret_free. */
+char *bm_vault_list_preview(const bm_vault_t *vault, const char *name);
+
 /* Sets or updates the secret named `name` to `value` and atomically writes the
  * encrypted vault file with mode 0600. */
 int bm_vault_set(bm_vault_t *vault,
@@ -94,7 +98,7 @@ int bm_vault_list(const bm_vault_t *vault,
 /* Frees a list returned by `bm_vault_list`. */
 void bm_vault_list_free(char **names, size_t count);
 
-/* Zeroes and frees a string returned by bm_vault_get or bm_vault_confirmation. */
+/* Zeroes and frees a string returned by bm_vault_get, bm_vault_confirmation or bm_vault_list_preview. */
 void bm_secret_free(char *secret);
 
 /* Frees a byte buffer returned by `bm_masker_apply` or `bm_mask_stream_*`. */

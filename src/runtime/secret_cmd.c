@@ -240,22 +240,31 @@ static int cmd_ls(const char *path, int argc) {
     char **names = NULL;
     size_t count = 0;
     int rc = bm_vault_list(v, &names, &count, err, sizeof(err));
-    bm_vault_close(v);
     if (rc != BM_OK) {
+        bm_vault_close(v);
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to list secrets");
         return 1;
     }
     bool hidden = false;
     for (size_t i = 0; i < count; i++) {
-        if (bm_vault_validate_name(names[i], NULL, 0) == BM_OK)
-            puts(names[i]);
-        else
+        if (bm_vault_validate_name(names[i], NULL, 0) != BM_OK) {
             hidden = true;
+            continue;
+        }
+        char *preview = bm_vault_list_preview(v, names[i]);
+        if (!preview) {
+            fputs("backmux: failed to mask a vault entry\n", stderr);
+            rc = 1;
+            break;
+        }
+        printf("%s\t%s\n", names[i], preview);
+        bm_secret_free(preview);
     }
     if (hidden)
         fputs("backmux: A secret name was hidden. Revoke any API key used as a name.\n", stderr);
     bm_vault_list_free(names, count);
-    return 0;
+    bm_vault_close(v);
+    return rc;
 }
 
 static int cmd_rm(const char *path, int argc, char **argv) {

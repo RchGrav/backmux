@@ -45,8 +45,12 @@ tokens, and gives them to the programs that use them.
    Piped input produces no preview. The value is never taken
    from the command line, where it would be kept in the shell's history and
    shown in the process list.
-2. `backmux vault list` lists names and hides older labels that match
-   known API key patterns. It never shows a value.
+2. `backmux vault list` prints each name and a masked value separated by a tab,
+   sorted by name. Dashes stay in place and asterisks hide all but the last
+   five characters. Short values (five characters or fewer) and unsafe
+   suffixes stay masked. If the preview would reveal the whole value,
+   Backmux hides the suffix too or prints `[hidden]`. Older labels that
+   match known API key patterns remain hidden.
 3. `backmux vault delete NAME` deletes a secret.
 4. `backmux vault update NAME` replaces a saved value. Create fails when
    the name already exists. Update fails when the name is missing. The CLI

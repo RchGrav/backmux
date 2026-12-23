@@ -11,7 +11,7 @@ pub mod dotenv;
 pub mod machine_id;
 pub mod mask;
 mod preview;
-pub(crate) use preview::preview;
+pub(crate) use preview::{list_preview, preview};
 
 use std::collections::BTreeMap;
 use std::fmt;

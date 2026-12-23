@@ -83,10 +83,10 @@ vault="$XDG_STATE_HOME/backmux/vault"
 mode="$(stat -c '%a' "$vault" 2>/dev/null || stat -f '%Lp' "$vault")"
 [ "$mode" = "600" ] || fail "expected vault mode 600, got $mode"
 
-# 6. ls prints sorted names and never values.
+# 6. List prints sorted names with masked previews and never full values.
 ls_out="$("$BM" vault list)"
-expected_ls="$(printf 'alpha-token\nzebra-key')"
-[ "$ls_out" = "$expected_ls" ] || fail "unexpected ls output: $ls_out"
+expected_ls="$(printf 'alpha-token\t**********9&x=1\nzebra-key\t**-****-12345')"
+[ "$ls_out" = "$expected_ls" ] || fail "unexpected masked list output"
 case "$ls_out" in
   *sk-live-12345*|*tok_abc*) fail "vault list leaked a value" ;;
 esac
@@ -108,9 +108,11 @@ cmp "$vault" "$TMP/before"
 printf 'updated-secret-value\n' | "$BM" vault update zebra-key || fail "vault update failed"
 if cmp -s "$vault" "$TMP/before"; then fail "unchanged vault"; fi
 
+[ "$("$BM" vault list)" = $'alpha-token\t**********9&x=1\nzebra-key\t*******-******-value' ] || fail "unexpected preview after update"
+
 # 9. Delete removes the name.
 "$BM" vault delete zebra-key || fail "vault delete failed"
-[ "$("$BM" vault list)" = "alpha-token" ] || fail "unexpected names after delete"
+[ "$("$BM" vault list)" = $'alpha-token\t**********9&x=1' ] || fail "unexpected names after delete"
 if "$BM" vault delete zebra-key >/dev/null 2>&1; then fail "deleted missing key"; fi
 
 # 10. --secret ENV=NAME injects decrypted secret into child while record stores only reference,
