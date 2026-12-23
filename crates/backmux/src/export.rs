@@ -394,13 +394,15 @@ pub fn export_bytes(
     let _ = arch_ext;
     match kind {
         ExportKind::Pinot => {
-            let arch = load_pinot_archive(&target)?;
+            let mut arch = load_pinot_archive(&target)?;
+            arch.codec = th::pinot::Codec::Zstd;
             let bytes = arch.encode().map_err(|e| format!("Encode failed: {e:?}"))?;
             Ok((id, "pinot", bytes))
         }
         ExportKind::Archive => match &target {
             ResolvedTarget::PinotSpool { .. } | ResolvedTarget::PinotFile { .. } => {
-                let arch = load_pinot_archive(&target)?;
+                let mut arch = load_pinot_archive(&target)?;
+                arch.codec = th::pinot::Codec::Zstd;
                 let bytes = arch.encode().map_err(|e| format!("Encode failed: {e:?}"))?;
                 Ok((id, "pinot", bytes))
             }

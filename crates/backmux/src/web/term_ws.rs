@@ -153,10 +153,17 @@ pub async fn create_terminal_handler(
     }
 }
 
+#[derive(Deserialize, Default)]
+pub struct TermWsQuery {
+    #[serde(default)]
+    catchup: Option<u8>,
+}
+
 pub async fn terminal_ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<WebState>,
     Path(target): Path<String>,
+    Query(q): Query<TermWsQuery>,
     headers: HeaderMap,
 ) -> Response {
     if !check_same_origin(&headers) {
@@ -166,18 +173,19 @@ pub async fn terminal_ws_handler(
         return (StatusCode::UNAUTHORIZED, "Sign in required.").into_response();
     };
     let is_operator = role == Role::Operator;
+    let want_catchup = q.catchup == Some(1);
     if let Some(sess) = find_local_session(&state.store_dir, &target) {
         if sess.has_pinot_sock {
             let sock = sess.pinot_sock.clone();
             let key = sess.id.clone();
-            return ws.on_upgrade(move |socket| proxy_unix_pinot(socket, state, key, sock, is_operator)).into_response();
+            return ws.on_upgrade(move |socket| proxy_unix_pinot(socket, state, key, sock, is_operator, want_catchup)).into_response();
         }
         return (
             StatusCode::CONFLICT,
             "This session uses a pre-upgrade broker without a live Pinot observer socket (rewind unavailable).",
         ).into_response();
     }
-    ws.on_upgrade(move |socket| handle_controller_ws_with_role(socket, state, target, is_operator, true)).into_response()
+    ws.on_upgrade(move |socket| handle_controller_ws_with_role(socket, state, target, is_operator, true, want_catchup)).into_response()
 }
 
 /// Transparent per-viewer proxy to a broker's `<console_dir>/<id>.pinot.sock`.
@@ -188,12 +196,14 @@ async fn proxy_unix_pinot(
     target_key: String,
     sock_path: PathBuf,
     is_operator: bool,
+    want_catchup: bool,
 ) {
     let Ok(mut unix) = UnixStream::connect(&sock_path).await else {
         let _ = socket.close().await;
         return;
     };
-    let c_caps = if is_operator {
+    let extra = if want_catchup { caps::WANT_CATCHUP } else { 0 };
+    let c_caps = extra | if is_operator {
         caps::ROLE_CONTROL | caps::WANT_SUBBEAT | caps::WANT_MOUSE_OVERLAY | caps::WANT_TIMED_FRAMES
     } else {
         caps::WANT_SUBBEAT | caps::WANT_TIMED_FRAMES
@@ -542,11 +552,11 @@ fn export_live_cord_bytes(
     kind: ExportKind,
 ) -> Result<(String, &'static str, Vec<u8>), String> {
     match kind {
-        ExportKind::Pinot | ExportKind::Archive => Ok((
-            id.to_owned(),
-            "pinot",
-            arch.encode().map_err(|e| format!("Encode failed: {e:?}"))?,
-        )),
+        ExportKind::Pinot | ExportKind::Archive => {
+            let mut zarch = arch.clone();
+            if zarch.codec == Codec::Stored { zarch.codec = Codec::Zstd; }
+            Ok((id.to_owned(), "pinot", zarch.encode().map_err(|e| format!("Encode failed: {e:?}"))?))
+        }
         ExportKind::Text => Ok((
             id.to_owned(),
             "txt",

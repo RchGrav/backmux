@@ -63,6 +63,7 @@ pub(super) fn merge_archives(
         arch.initial_cols = sp.initial_cols.max(cols).max(1);
         arch.logical = sp.logical;
         arch.undo = sp.undo;
+        arch.kf_newcomers = sp.kf_newcomers;
         for blk in sp.blocks {
             blocks_by_idx.insert(blk.block_index, blk);
         }
@@ -152,5 +153,6 @@ pub(super) fn merge_archives(
         arch.blocks.push(blk);
     }
     arch.total_beats = if arch.blocks.is_empty() { 0 } else { max_beat.saturating_add(1) };
+    arch.rebuild_kf_newcomers();
     (!arch.blocks.is_empty() || !arch.logical.lines.is_empty()).then_some(arch)
 }

@@ -232,3 +232,58 @@ fn render_single_kf(rec: &BeatRecord, rows: u16, cols: u16) -> String {
     }
     out
 }
+
+#[test]
+fn cord_registry_serves_history_slices_catchup_stream_and_kf_newcomers() {
+    use th::pinot::wire::decode_history_slice;
+    use th::pinot::wire_frag::WireReassembler;
+
+    let dir = temp_dir("cord_catchup");
+    let cords = CordRegistry::new(&dir);
+    let (_tok, _spool_dir) = cords.register("c_sync", Some("tok-sync")).unwrap();
+    let mut holder = HolderCore::new(6, 40, Codec::Stored, ());
+
+    cords.ingest_for_test("c_sync", &WireFrame::Welcome(holder.welcome()));
+    holder.on_pty_output("scroll_1\r\nscroll_2\r\n\x1b[?1049h★".as_bytes());
+    let r0 = holder.try_commit_beat_at(0).unwrap();
+    let mut b0 = Vec::new();
+    r0.encode(&mut b0);
+    cords.ingest_for_test("c_sync", &holder.timed_live_frame(0, b0));
+
+    holder.on_pty_output("\x1b[1;2H⚡".as_bytes());
+    let r1 = holder.try_commit_beat_at(80 * th::pinot::BEAT_NS).unwrap();
+    let mut b1 = Vec::new();
+    r1.encode(&mut b1);
+    cords.ingest_for_test("c_sync", &holder.timed_live_frame(80, b1));
+
+    // Verify local history_slice serves full scrollback lines.
+    let (has_lines, hbytes) = cords.history_slice("c_sync", 0, 512).expect("history slice");
+    assert!(has_lines);
+    let (start, _osc8, lines) = decode_history_slice(&hbytes).unwrap();
+    assert_eq!(start, 0);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].text, "scroll_1");
+    assert_eq!(lines[1].text, "scroll_2");
+
+    // Verify merged archive rebuilds kf_newcomers and Zstd round-trips cleanly.
+    let mut arch = cords.snapshot_archive("c_sync").expect("snapshot");
+    assert_eq!(arch.kf_newcomers, vec![vec!["⚡".to_string()]]);
+    arch.codec = Codec::Zstd;
+    let zbytes = arch.encode().unwrap();
+    let decoded = th::pinot::archive::PinotArchive::decode(&zbytes).unwrap();
+    assert_eq!(decoded.codec, Codec::Zstd);
+    assert_eq!(decoded.kf_newcomers, vec![vec!["⚡".to_string()]]);
+
+    // Verify catchup_packets emits Welcome + historical TimedFrames + LiveResync.
+    let pkts = cords.catchup_packets("c_sync").expect("catchup packets");
+    let mut raw: Vec<u8> = pkts.into_iter().flatten().collect();
+    let mut reasm = WireReassembler::new();
+    let mut frames = Vec::new();
+    while let Some(wf) = reasm.decode_next(&mut raw).unwrap() {
+        frames.push(wf);
+    }
+    assert!(frames.iter().filter(|f| matches!(f, WireFrame::TimedFrame { kind: TimedFrameKind::Live, .. })).count() >= 2);
+    assert!(matches!(frames.last(), Some(WireFrame::TimedFrame { kind: TimedFrameKind::LiveResync, .. })));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

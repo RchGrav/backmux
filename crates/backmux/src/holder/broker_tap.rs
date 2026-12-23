@@ -430,7 +430,14 @@ fn run_tap_loop(
                 };
                 clients[i].rx.drain(..9);
                 clients[i].client_caps = Some(c_caps);
-                if (c_caps & caps::WANT_TIMED_FRAMES) != 0 {
+                if (c_caps & (caps::WANT_TIMED_FRAMES | caps::WANT_CATCHUP))
+                    == (caps::WANT_TIMED_FRAMES | caps::WANT_CATCHUP)
+                {
+                    for cf in core.catchup_frames() {
+                        clients[i].enqueue(&cf);
+                        clients[i].flush_tx(&core);
+                    }
+                } else if (c_caps & caps::WANT_TIMED_FRAMES) != 0 {
                     clients[i].queue_frame(&WireFrame::Welcome(core.welcome()));
                     clients[i].queue_frame(&core.timed_resync_frame(TimedFrameKind::LiveResync));
                 } else {

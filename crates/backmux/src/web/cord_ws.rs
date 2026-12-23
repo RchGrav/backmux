@@ -36,6 +36,8 @@ pub struct CordWsQuery {
     pub role: Option<String>,
     #[serde(default)]
     pub token: Option<String>,
+    #[serde(default)]
+    pub catchup: Option<u8>,
 }
 
 fn extract_cord_token(headers: &HeaderMap, q: &CordWsQuery) -> Option<String> {
@@ -83,7 +85,8 @@ pub async fn cord_ws_handler(
         return (StatusCode::FORBIDDEN, "Invalid controller cord auth.").into_response();
     }
     let is_operator = token_ok || role == Some(Role::Operator);
-    ws.on_upgrade(move |s| handle_controller_ws(s, state, session_id, is_operator, false)).into_response()
+    let want_catchup = q.catchup == Some(1);
+    ws.on_upgrade(move |s| handle_controller_ws(s, state, session_id, is_operator, want_catchup, want_catchup)).into_response()
 }
 
 async fn handle_holder_ws(mut socket: WebSocket, state: WebState, session_id: String) {
@@ -121,6 +124,7 @@ async fn handle_holder_ws(mut socket: WebSocket, state: WebState, session_id: St
                             WireFrame::Welcome(_)
                             | WireFrame::Dict(_)
                             | WireFrame::Frame(_)
+                            | WireFrame::History(_)
                             | WireFrame::TimedFrame { .. }
                             | WireFrame::Event(_) => {
                                 let mut map = state.cords.entries.lock().unwrap_or_else(|p| p.into_inner());
@@ -167,8 +171,9 @@ pub(super) async fn handle_controller_ws_with_role(
     session_id: String,
     is_operator: bool,
     want_timed: bool,
+    want_catchup: bool,
 ) {
-    handle_controller_ws(socket, state, session_id, is_operator, want_timed).await;
+    handle_controller_ws(socket, state, session_id, is_operator, want_timed, want_catchup).await;
 }
 
 async fn handle_controller_ws(
@@ -177,7 +182,15 @@ async fn handle_controller_ws(
     session_id: String,
     is_operator: bool,
     want_timed: bool,
+    want_catchup: bool,
 ) {
+    let catchup_boot = if want_timed && want_catchup {
+        let cords = Arc::clone(&state.cords);
+        let sid = session_id.clone();
+        tokio::task::spawn_blocking(move || cords.catchup_packets(&sid)).await.ok().flatten()
+    } else {
+        None
+    };
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(CLIENT_QUEUE_CAP);
     let init = {
         let mut map = state.cords.entries.lock().unwrap_or_else(|p| p.into_inner());
@@ -188,7 +201,7 @@ async fn handle_controller_ws(
                 entry.resize_owner = Some(cid);
             }
             let is_owner = entry.resize_owner == Some(cid);
-            let mut boot = entry.bootstrap_packets(want_timed);
+            let mut boot = catchup_boot.unwrap_or_else(|| entry.bootstrap_packets(want_timed));
             boot.push(WireFrame::Event(DnEvent::ResizeOwner(is_owner)).encode());
             entry.clients.insert(
                 cid,
@@ -302,6 +315,29 @@ async fn handle_controller_ws(
                                 };
                                 for pkt in boot {
                                     if socket.send(Message::Binary(pkt.into())).await.is_err() { break; }
+                                }
+                            }
+                            WireFrame::CtrlHistory { before_line, count } => {
+                                let cords = Arc::clone(&state.cords);
+                                let sid = session_id.clone();
+                                let local = tokio::task::spawn_blocking(move || cords.history_slice(&sid, before_line, count))
+                                    .await.ok().flatten();
+                                let htx = {
+                                    let map = state.cords.entries.lock().unwrap_or_else(|p| p.into_inner());
+                                    map.get(&session_id).and_then(|e| e.holder_tx.clone())
+                                };
+                                match (local, htx) {
+                                    (Some((true, hbytes)), _) | (Some((false, hbytes)), None) => {
+                                        for pkt in WireFrame::History(hbytes).encode_packets(&mut local_fid) {
+                                            if socket.send(Message::Binary(pkt.into())).await.is_err() { break; }
+                                        }
+                                    }
+                                    (_, Some(tx)) => {
+                                        for pkt in frame.encode_packets(&mut local_fid) {
+                                            let _ = tx.send(pkt);
+                                        }
+                                    }
+                                    _ => {}
                                 }
                             }
                             WireFrame::CtrlResize { .. } => {

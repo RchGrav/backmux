@@ -216,6 +216,20 @@ impl CordEntry {
                     legacy_pkts = Some(WireFrame::Frame(frame_bytes.clone()).encode_packets(out_fid));
                 }
             }
+            WireFrame::History(hbytes) => {
+                if let Ok((start_line, osc8, lines)) = th::pinot::wire::decode_history_slice(hbytes) {
+                    if osc8.len() > self.live_player.archive.logical.osc8.len() {
+                        self.live_player.archive.logical.osc8 = osc8;
+                    }
+                    for (i, line) in lines.into_iter().enumerate() {
+                        let id = start_line as usize + i;
+                        self.live_player.line_overlay.entry(id).or_insert(line);
+                    }
+                }
+                let pkts = decoded.encode_packets(out_fid);
+                timed_pkts = Some(pkts.clone());
+                legacy_pkts = Some(pkts);
+            }
             WireFrame::Event(_) => {
                 let pkts = decoded.encode_packets(out_fid);
                 timed_pkts = Some(pkts.clone());
@@ -378,6 +392,52 @@ impl CordRegistry {
             &e.live_player,
             fallback_kf,
         )
+    }
+
+    /// Build a `DN_HISTORY` slice (`(has_lines, encoded_history_bytes)`) from the merged spool + live arena.
+    pub(crate) fn history_slice(&self, session_id: &str, before_line: u64, count: u16) -> Option<(bool, Vec<u8>)> {
+        let arch = self.snapshot_archive(session_id)?;
+        let total = arch.logical.lines.len();
+        let end = if before_line == 0 { total } else { (before_line as usize).min(total) };
+        let take = usize::from(count.clamp(1, 4096)).min(end);
+        let start = end.saturating_sub(take);
+        let slice = &arch.logical.lines[start..end];
+        let has_non_empty = slice.iter().any(|l| !l.text.is_empty() || l.hard_newline);
+        let bytes = th::pinot::wire::encode_history_slice(start as u64, &arch.logical.osc8, slice);
+        Some((has_non_empty, bytes))
+    }
+
+    /// Build the full recorded catch-up packet stream (`Welcome` + historical `TimedFrame`s + `LiveResync`)
+    /// so attaching clients transfer existing history and fast-forward at `1024×` + `1/16s` `IdleSkip`.
+    pub(crate) fn catchup_packets(&self, session_id: &str) -> Option<Vec<Vec<u8>>> {
+        let arch = self.snapshot_archive(session_id);
+        let mut map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let e = map.get_mut(session_id)?;
+        let Some(arch) = arch else {
+            return Some(e.bootstrap_packets(true));
+        };
+        let welcome = e.welcome.unwrap_or(Welcome {
+            rows: e.live_player.spatial.term_rows.max(1),
+            cols: e.live_player.spatial.term_cols.max(1),
+            term_modes: u16::from(e.live_player.mouse_mode),
+            h_spatial: e.live_player.spatial.h_spatial,
+            logical_lines: e.live_player.logical_head,
+            epoch: e.live_player.glyphs.epoch,
+        });
+        let (dict_bytes, frame_bytes) = e.current_keyframe_pair();
+        let resync = WireFrame::TimedFrame {
+            kind: TimedFrameKind::LiveResync,
+            abs_tick: Tick::from_beat(e.live_beat).0,
+            snapshot_gen: e.snapshot_gen,
+            dict_bytes,
+            frame_bytes,
+        };
+        let frames = th::pinot::catchup::build_catchup_wire_frames(&arch, welcome, e.snapshot_gen, resync);
+        let mut pkts = Vec::with_capacity(frames.len());
+        for wf in frames {
+            pkts.extend(wf.encode_packets(&mut e.boot_frag_id));
+        }
+        Some(pkts)
     }
 
     pub(crate) fn record_spool_chunk(&self, session_id: &str, offset: u64, kind: u8, data: &[u8]) -> Option<u64> {
