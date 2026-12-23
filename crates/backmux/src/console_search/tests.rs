@@ -256,3 +256,118 @@ fn fts5_indexes_pinot_v3_spatial_rotate_inline_frames() {
         .unwrap();
     assert!(hits.total_hits >= 1, "expected FTS5 hit across SpatialRotate (0xf4)");
 }
+
+#[test]
+fn console_search_deduplicates_pinot_alt_spinners_and_log_cr_updates() {
+    use super::extract::strip_ansi;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let store = dir.path().join("store");
+    fs::create_dir_all(repo.join(".backmux/recordings")).unwrap();
+    fs::create_dir_all(&store).unwrap();
+    fs::write(repo.join(".backmux/project.toml"), "id = \"proj-spin\"\n").unwrap();
+
+    // 1. Alt-screen .pinot with 50 spinner/timer beats and shifting SGR colors.
+    let frames = ['⠋', '⠙', '⠹', '⠸', '⠼'];
+    let mut rec = PinotRecorder::new(6, 80, Codec::Zstd);
+    let mut vt = PinotVt::new(6, 80);
+    vt.feed(&mut rec, b"\x1b[?1049h\x1b[2J");
+    for beat in 0..50u64 {
+        let sp = frames[(beat as usize) % frames.len()];
+        let secs = beat / 10;
+        let s = format!(
+            "\x1b[1;1H\x1b[3{}m{sp} Dyn\x1b[3{}mamic UI text replacement... {secs}s\x1b[0m\x1b[K",
+            1 + (beat % 6),
+            2 + (beat % 5)
+        );
+        vt.feed(&mut rec, s.as_bytes());
+        if vt.on_beat_boundary(&mut rec) {
+            rec.commit_beat(beat);
+        }
+    }
+    fs::write(
+        repo.join(".backmux/recordings/spinner.pinot"),
+        rec.finish().encode().unwrap(),
+    )
+    .unwrap();
+
+    // 2. Fallback .log with \r overwrites, mid-word SGR, \n progress ticks, and numbered lines.
+    let log_id = "0123456789abcdef";
+    let log_body = concat!(
+        "|\x1b[31m Build\x1b[32ming\x1b[0m crate...\r/ Building crate...\r✓ Built crate!\x1b[K\r\n",
+        "⠋ Linking binary target... 1s\n",
+        "⠙ Linking binary target... 2s\n",
+        "⠹ Linking binary target... 3s\n",
+        "needle alpha line 1\n",
+        "needle alpha line 2\n",
+    );
+    fs::write(store.join(format!("{log_id}.log")), log_body).unwrap();
+    fs::write(
+        store.join(format!("{log_id}.json")),
+        serde_json::json!({ "id": log_id, "working": repo.to_string_lossy() }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        strip_ansi("spin1\rspin2\rFINAL\n"),
+        "FINAL"
+    );
+
+    let project = Project::resolve(&repo).unwrap();
+    let sources = discover_sources(&project, &store);
+    assert_eq!(sources.len(), 2);
+
+    let mut idx = ConsoleSearchStore::open_for_project(&project).unwrap();
+    idx.sync(&sources, &SecretMasker::default(), false).unwrap();
+
+    let sp_hits = idx
+        .search(&SearchQuery {
+            query: "DYNAMIC UI".into(),
+            source: Some(SourceKind::Spatial),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(sp_hits.total_hits, 1, "expected 1 spatial hit, got {:?}", sp_hits.matches);
+    assert!(sp_hits.matches[0].line.contains("4s"));
+
+    let built = idx
+        .search(&SearchQuery {
+            query: "BUILT CRATE".into(),
+            source: Some(SourceKind::Log),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(built.total_hits, 1);
+
+    let linking = idx
+        .search(&SearchQuery {
+            query: "linking binary".into(),
+            source: Some(SourceKind::Log),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(linking.total_hits, 1);
+    assert!(linking.matches[0].line.contains("3s"));
+
+    let numbered = idx
+        .search(&SearchQuery {
+            query: "needle alpha line".into(),
+            source: Some(SourceKind::Log),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(numbered.total_hits, 2);
+
+    // Older PRAGMA user_version triggers full reindex automatically.
+    drop(idx);
+    let raw_db = Connection::open(repo.join(".backmux").join(DB_FILENAME)).unwrap();
+    raw_db.execute_batch("PRAGMA user_version = 1;").unwrap();
+    drop(raw_db);
+    let mut reopened = ConsoleSearchStore::open_for_project(&project).unwrap();
+    let sum = reopened.sync(&sources, &SecretMasker::default(), false).unwrap();
+    assert_eq!(sum.files_updated, 2);
+}

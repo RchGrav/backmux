@@ -8,7 +8,7 @@ use super::api::WebState;
 use super::auth::{check_same_origin, Role};
 use super::cord_ws::{handle_controller_ws_with_role, is_spool_frame};
 use super::sessions::{find_local_session, list_session_json, spawn_managed_shell};
-use crate::export::{export_bytes, export_capabilities, resolve_target, strip_ansi_text, ExportKind, ResolvedTarget};
+use crate::export::{export_bytes, export_capabilities, resolve_target, ExportKind, ResolvedTarget};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -368,12 +368,19 @@ fn snapshot_local_pinot_or_log(
         }
     }
     let raw = std::fs::read(log_path).map_err(|e| format!("Log not available for search: {e}"))?;
-    let text = strip_ansi_text(&raw);
-    let needle = query.to_ascii_lowercase();
-    let hits: Vec<Value> = text
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| !line.is_empty() && line.to_ascii_lowercase().contains(&needle))
+    let text = th::pinot::clean_log::clean_vt_bytes(&raw, 50, 200, false);
+    let mut dedup = th::search::SlidingDedup::<usize>::new(3);
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim_end();
+        if !trimmed.is_empty() {
+            dedup.push(idx, trimmed.to_owned(), None);
+        }
+    }
+    let needle = query.to_lowercase();
+    let hits: Vec<Value> = dedup
+        .into_items()
+        .into_iter()
+        .filter(|(_, line)| line.to_lowercase().contains(&needle))
         .take(50)
         .map(|(idx, line)| json!({ "source": "logical", "beat_or_row": idx as u64, "line": line }))
         .collect();
