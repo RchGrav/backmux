@@ -1,6 +1,7 @@
 //! `.backmux/` SQLite FTS5 console search index over `.pinot` `LOGICAL_ARENA`,
 //! unique `SPATIAL_ARENA` lines, and fallback Backmux process logs (`BM-31`).
 
+pub mod discover;
 pub mod extract;
 
 #[cfg(test)]
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const DB_FILENAME: &str = "console_search.sqlite";
+const INDEX_SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -244,6 +246,15 @@ impl ConsoleSearchStore {
         .map_err(|e| format!("cannot configure sqlite WAL: {e}"))?;
         db.execute_batch(SCHEMA)
             .map_err(|e| format!("cannot initialize console search FTS5 schema: {e}"))?;
+        let user_version: i64 = db
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|e| format!("cannot read console search schema version: {e}"))?;
+        if user_version < INDEX_SCHEMA_VERSION {
+            db.execute_batch(&format!(
+                "DELETE FROM lines_fts; DELETE FROM sessions; PRAGMA user_version = {INDEX_SCHEMA_VERSION};"
+            ))
+            .map_err(|e| format!("cannot reset stale console search index: {e}"))?;
+        }
         Ok(Self {
             path: db_path,
             db,

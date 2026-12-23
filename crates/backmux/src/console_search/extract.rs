@@ -1,27 +1,27 @@
-//! Source discovery and redacted text extraction for `.backmux/` FTS5 console search.
+//! Redacted, spinner-deduplicated text extraction for `.backmux/` FTS5 console search.
 
-use crate::agent_registry::AgentMatcher;
-use crate::project::Project;
-use crate::util::sys::resolve_home_dir;
+pub use super::discover::DiscoveredSource;
+pub(crate) use super::discover::discover_sources;
+use super::discover::file_stats;
 use crate::vault::mask::SecretMasker;
-use serde_json::Value;
-use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::path::Path;
 use th::pinot::archive::PinotArchive;
+use th::pinot::clean_log::clean_vt_bytes;
+use th::pinot::layers::spatial_flags;
 use th::pinot::player::PinotPlayer;
 use th::pinot::search_pinot::dump_screen_text;
 use th::pinot::spool::SpoolDir;
 use th::pinot::{Codec, BLOCK_BEATS};
+use th::search::SlidingDedup;
 
 const MAX_PINOT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_LOG_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_META_BYTES: u64 = 256 * 1024;
 const MAX_LINE_BYTES: usize = 4096;
 const MAX_SPATIAL_LINES: usize = 50_000;
+const DEDUP_WINDOW: usize = 3;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,21 +75,6 @@ pub struct ExtractedLine {
     pub text: String,
 }
 
-#[derive(Clone, Debug)]
-pub struct DiscoveredSource {
-    pub session_id: String,
-    pub path: PathBuf,
-    pub format: SourceFormat,
-    pub record_id: Option<String>,
-    pub handle: Option<String>,
-    pub harness: Option<String>,
-    pub command: Option<String>,
-    pub cwd: Option<String>,
-    pub peer_target: Option<String>,
-    pub file_size: i64,
-    pub mtime_ms: i64,
-}
-
 fn clamp_utf8(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {
         return s;
@@ -107,7 +92,7 @@ fn sanitize_and_mask(raw: &str, masker: &SecretMasker) -> String {
     clamp_utf8(trimmed, MAX_LINE_BYTES).to_owned()
 }
 
-fn read_regular_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_regular_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -129,105 +114,132 @@ fn read_regular_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-fn file_stats(path: &Path) -> Option<(i64, i64)> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if meta.is_file() {
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as i64);
-        return Some((meta.len() as i64, mtime));
-    }
-    if meta.is_dir() {
-        let mut total = 0i64;
-        let mut latest = 0i64;
-        for entry in fs::read_dir(path).ok()?.flatten() {
-            if let Ok(m) = entry.metadata() {
-                if m.is_file() {
-                    total = total.saturating_add(m.len() as i64);
-                    let mt = m
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_millis() as i64);
-                    if mt > latest {
-                        latest = mt;
-                    }
-                }
-            }
+fn flush_inline_rows(inline: &mut [Option<(u64, String)>], dedup: &mut SlidingDedup<u64>) {
+    for slot in inline.iter_mut() {
+        if let Some((beat, text)) = slot.take() {
+            dedup.push(beat, text, None);
         }
-        return Some((total, latest));
     }
-    None
 }
 
-/// Extract redacted `LOGICAL_ARENA` lines and unique `SPATIAL_ARENA` lines from a `PinotArchive`.
+/// Extract redacted `LOGICAL_ARENA` lines and spinner-coalesced `SPATIAL_ARENA`
+/// lines from a `PinotArchive`.
 pub fn extract_pinot_archive(
     archive: &PinotArchive,
     masker: &SecretMasker,
 ) -> Result<Vec<ExtractedLine>, String> {
-    let mut out = Vec::new();
-    let mut spatial_out = Vec::new();
     let mut player = PinotPlayer::from_archive(archive.clone());
-    let mut seen_spatial: HashSet<String> = HashSet::new();
+    let mut spatial_dedup = SlidingDedup::<u64>::new(DEDUP_WINDOW);
+    let mut spatial_prev: Vec<String> = Vec::new();
+    let mut inline_latest: Vec<Option<(u64, String)>> = Vec::new();
+
     for blk in &archive.blocks {
         let base = u64::from(blk.block_index) * u64::from(BLOCK_BEATS);
         for rec in &blk.records {
-            if seen_spatial.len() >= MAX_SPATIAL_LINES {
-                break;
-            }
             if player.apply_forward(rec).is_err() {
                 continue;
             }
+            let alt = (player.spatial.flags & spatial_flags::ALT_SCREEN) != 0;
             if player.spatial.h_spatial == 0 {
+                if !alt {
+                    inline_latest.clear();
+                }
+                spatial_dedup.clear_all_rows();
+                spatial_prev.clear();
                 continue;
+            }
+            if alt {
+                flush_inline_rows(&mut inline_latest, &mut spatial_dedup);
             }
             let abs_beat = base + u64::from(rec.beat_in_block);
             let frame = dump_screen_text(&player.spatial.grid, &player.glyphs);
-            for raw in frame.lines() {
+            let rows = player.spatial.grid.rows as usize;
+            if spatial_prev.len() != rows {
+                spatial_prev.resize_with(rows, String::new);
+            }
+            if !alt && inline_latest.len() > rows {
+                inline_latest.truncate(rows);
+            }
+            for (r, raw) in frame.lines().enumerate() {
+                if r >= spatial_prev.len() {
+                    break;
+                }
                 let trimmed = raw.trim_end();
+                if spatial_prev[r] == trimmed {
+                    continue;
+                }
+                spatial_prev[r].clear();
+                spatial_prev[r].push_str(trimmed);
                 if trimmed.is_empty() {
+                    if alt {
+                        spatial_dedup.clear_row(r as u32);
+                    } else if let Some(slot) = inline_latest.get_mut(r) {
+                        *slot = None;
+                    }
                     continue;
                 }
                 let text = sanitize_and_mask(trimmed, masker);
-                if !text.is_empty()
-                    && seen_spatial.len() < MAX_SPATIAL_LINES
-                    && seen_spatial.insert(text.clone())
-                {
-                    spatial_out.push(ExtractedLine {
-                        kind: SourceKind::Spatial,
-                        line_no: abs_beat,
-                        text,
-                    });
+                if text.is_empty() {
+                    continue;
+                }
+                if alt {
+                    spatial_dedup.push(abs_beat, text, Some(r as u32));
+                } else {
+                    if inline_latest.len() <= r {
+                        inline_latest.resize(r + 1, None);
+                    }
+                    inline_latest[r] = Some((abs_beat, text));
                 }
             }
         }
     }
+    flush_inline_rows(&mut inline_latest, &mut spatial_dedup);
+
+    let mut logical_dedup = SlidingDedup::<u64>::new(DEDUP_WINDOW);
     let total = (player.logical_head as usize).max(archive.logical.lines.len());
     let skip = usize::from(archive.logical.inherited_rows).min(total);
     for id in skip..total {
-        let Some(line) = player.get_line(id) else { continue };
+        let Some(line) = player.get_line(id) else {
+            continue;
+        };
         if line.truncated || line.text.is_empty() {
             continue;
         }
         let text = sanitize_and_mask(&line.text, masker);
         if !text.is_empty() {
-            out.push(ExtractedLine {
-                kind: SourceKind::Logical,
-                line_no: id as u64,
-                text,
-            });
+            logical_dedup.push(id as u64, text, None);
         }
     }
-    out.extend(spatial_out);
+
+    let mut out: Vec<ExtractedLine> = logical_dedup
+        .into_items()
+        .into_iter()
+        .map(|(line_no, text)| ExtractedLine {
+            kind: SourceKind::Logical,
+            line_no,
+            text,
+        })
+        .collect();
+    out.extend(
+        spatial_dedup
+            .into_items()
+            .into_iter()
+            .take(MAX_SPATIAL_LINES)
+            .map(|(line_no, text)| ExtractedLine {
+                kind: SourceKind::Spatial,
+                line_no,
+                text,
+            }),
+    );
     Ok(out)
 }
 
 pub fn extract_pinot_file(path: &Path, masker: &SecretMasker) -> Result<Vec<ExtractedLine>, String> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
-        let (size,_) = file_stats(path).ok_or_else(|| "Cannot measure the recording.".to_string())?;
-        if size as u64 > MAX_PINOT_BYTES { return Err("Recording exceeds the search size limit.".into()); }
+        let (size, _) = file_stats(path).ok_or_else(|| "Cannot measure the recording.".to_string())?;
+        if size as u64 > MAX_PINOT_BYTES {
+            return Err("Recording exceeds the search size limit.".into());
+        }
         let archive = th::pinot::chunks::read_chunks(path)
             .map_err(|e| format!("Cannot read recording {} ({e})", path.display()))?;
         return extract_pinot_archive(&archive, masker);
@@ -250,78 +262,67 @@ pub fn extract_spool_dir(dir: &Path, masker: &SecretMasker) -> Result<Vec<Extrac
     extract_pinot_archive(&archive, masker)
 }
 
-/// Strip ANSI CSI/OSC/ESC control sequences while preserving UTF-8 text.
+/// Strip ANSI CSI/OSC/ESC control sequences and resolve bare `\r` in-place
+/// spinner overwrites while preserving UTF-8 text.
 pub fn strip_ansi(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == 0x1b {
-            i += 1;
-            if i >= bytes.len() {
-                break;
-            }
-            match bytes[i] {
-                b'[' => {
-                    i += 1;
-                    while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
-                        i += 1;
-                    }
-                    if i < bytes.len() {
-                        i += 1;
-                    }
-                }
-                b']' | b'P' | b'^' | b'_' => {
-                    i += 1;
-                    while i < bytes.len() {
-                        if bytes[i] == 0x07 {
-                            i += 1;
-                            break;
-                        }
-                        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
-                            i += 2;
-                            break;
-                        }
-                        i += 1;
-                    }
-                }
-                _ => {
-                    i += 1;
+    let clean = th::search::dedup::strip_ansi_inline(input);
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur: Vec<char> = Vec::new();
+    let mut col = 0usize;
+    let mut chars = clean.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() != Some(&'\n') {
+                    col = 0;
                 }
             }
-            continue;
+            '\n' => {
+                lines.push(cur.drain(..).collect());
+                col = 0;
+            }
+            '\x08' => {
+                col = col.saturating_sub(1);
+            }
+            ch if ch == '\t' || !ch.is_control() => {
+                if col < cur.len() {
+                    cur[col] = ch;
+                } else {
+                    cur.push(ch);
+                }
+                col += 1;
+            }
+            _ => {}
         }
-        if bytes[i] == b'\r' {
-            i += 1;
-            continue;
-        }
-        if bytes[i] >= 0x20 || bytes[i] == b'\n' || bytes[i] == b'\t' {
-            out.push(bytes[i]);
-        }
-        i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    if !cur.is_empty() {
+        lines.push(cur.into_iter().collect());
+    }
+    lines.join("\n")
 }
 
 pub fn extract_log_file(path: &Path, masker: &SecretMasker) -> Result<Vec<ExtractedLine>, String> {
     let bytes = read_regular_bounded(path, MAX_LOG_BYTES)?;
-    let raw = String::from_utf8_lossy(&bytes);
-    let clean = strip_ansi(&raw);
-    let mut out = Vec::new();
+    let clean = clean_vt_bytes(&bytes, 50, 200, false);
+    let mut dedup = SlidingDedup::<u64>::new(DEDUP_WINDOW);
     for (idx, line) in clean.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
         let text = sanitize_and_mask(line, masker);
         if !text.is_empty() {
-            out.push(ExtractedLine {
-                kind: SourceKind::Log,
-                line_no: (idx + 1) as u64,
-                text,
-            });
+            dedup.push((idx + 1) as u64, text, None);
         }
     }
-    Ok(out)
+    Ok(dedup
+        .into_items()
+        .into_iter()
+        .map(|(line_no, text)| ExtractedLine {
+            kind: SourceKind::Log,
+            line_no,
+            text,
+        })
+        .collect())
 }
 
 pub fn extract_source(src: &DiscoveredSource, masker: &SecretMasker) -> Result<Vec<ExtractedLine>, String> {
@@ -330,241 +331,4 @@ pub fn extract_source(src: &DiscoveredSource, masker: &SecretMasker) -> Result<V
         SourceFormat::Spool => extract_spool_dir(&src.path, masker),
         SourceFormat::Log => extract_log_file(&src.path, masker),
     }
-}
-
-fn read_json_opt(path: &Path) -> Option<Value> {
-    let bytes = read_regular_bounded(path, MAX_META_BYTES).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn json_str<'a>(val: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    keys.iter()
-        .find_map(|k| val.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
-}
-
-fn format_argv(val: &Value) -> Option<String> {
-    for ptr in [
-        "/command",
-        "/terminal/workload/argv",
-        "/terminal/argv",
-        "/argv",
-        "/initial_launch/argv",
-    ] {
-        match val.pointer(ptr) {
-            Some(Value::String(s)) if !s.is_empty() => return Some(s.clone()),
-            Some(Value::Array(arr)) if !arr.is_empty() => {
-                let parts: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
-                if !parts.is_empty() {
-                    return Some(parts.join(" "));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn record_cwd(rec: &Value) -> Option<&str> {
-    [
-        rec["working"].as_str(),
-        rec.pointer("/initial_launch/cwd").and_then(Value::as_str),
-        rec.pointer("/observed/cwd").and_then(Value::as_str),
-        rec.pointer("/terminal/workload/cwd").and_then(Value::as_str),
-        rec.pointer("/terminal/cwd").and_then(Value::as_str),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|s| !s.is_empty())
-}
-
-fn infer_harness(rec: &Value, matcher: &AgentMatcher) -> Option<String> {
-    if let Some(h) = json_str(rec, &["harness"]) {
-        return Some(h.to_owned());
-    }
-    for ptr in [
-        "/terminal/workload/argv",
-        "/terminal/argv",
-        "/argv",
-        "/initial_launch/argv",
-    ] {
-        if let Some(arr) = rec.pointer(ptr).and_then(Value::as_array) {
-            let argv: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
-            if let Some(name) = matcher.identify(&argv) {
-                return Some(name.to_owned());
-            }
-        }
-    }
-    None
-}
-
-fn matches_project(project: &Project, cwd: Option<&str>, rec: &Value) -> bool {
-    if let Some(scope) = rec["project_scope"].as_str().filter(|s| !s.is_empty()) {
-        return scope == project.scope;
-    }
-    let Some(dir) = cwd else {
-        return false;
-    };
-    Project::resolve(Path::new(dir)).is_some_and(|p| p.scope == project.scope)
-}
-
-fn find_store_media(store_dir: &Path, id: &str) -> Option<(PathBuf, SourceFormat)> {
-    let dirs = [
-        store_dir.to_path_buf(),
-        store_dir.join("logs"),
-        store_dir.join("recordings"),
-    ];
-    for dir in &dirs {
-        let p = dir.join(format!("{id}.pinot"));
-        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir() || (m.is_file() && m.len() > 0)) {
-            return Some((p, SourceFormat::Pinot));
-        }
-    }
-    for dir in &dirs {
-        let p = dir.join(format!("{id}.spool"));
-        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) && p.join("meta.bin").is_file() {
-            return Some((p, SourceFormat::Spool));
-        }
-    }
-    for dir in &dirs {
-        let p = dir.join(format!("{id}.log"));
-        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 0) {
-            return Some((p, SourceFormat::Log));
-        }
-    }
-    None
-}
-
-/// Discover project `.pinot` archives, spool directories, and Backmux process logs.
-pub(crate) fn discover_sources(project: &Project, store_dir: &Path) -> Vec<DiscoveredSource> {
-    let home = resolve_home_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let matcher = AgentMatcher::cached(&home);
-    let mut out = Vec::new();
-    let mut seen_paths: HashSet<PathBuf> = HashSet::new();
-    let mut seen_ids: HashSet<String> = HashSet::new();
-
-    // 1. Project-local `.backmux/recordings/*.pinot` and `.backmux/*.pinot`.
-    for dir in [
-        project.root.join(".backmux").join("recordings"),
-        project.root.join(".backmux"),
-    ] {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("pinot") {
-                continue;
-            }
-            let Some((file_size, mtime_ms)) = file_stats(&path) else {
-                continue;
-            };
-            let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if !seen_paths.insert(canon) {
-                continue;
-            }
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("recording");
-            let meta_path = dir.join(format!("{stem}.meta.json"));
-            let meta = read_json_opt(&meta_path);
-            let session_id = meta
-                .as_ref()
-                .and_then(|m| json_str(m, &["session_id"]))
-                .unwrap_or(stem)
-                .to_owned();
-            if !seen_ids.insert(session_id.clone()) {
-                continue;
-            }
-            let record_id = meta
-                .as_ref()
-                .and_then(|m| json_str(m, &["record_id"]))
-                .map(str::to_owned);
-            let handle = meta
-                .as_ref()
-                .and_then(|m| json_str(m, &["handle", "name"]))
-                .map(str::to_owned);
-            let harness = meta.as_ref().and_then(|m| infer_harness(m, &matcher));
-            let command = meta.as_ref().and_then(format_argv);
-            let cwd = meta
-                .as_ref()
-                .and_then(record_cwd)
-                .map(str::to_owned)
-                .or_else(|| Some(project.root.display().to_string()));
-            let peer_target = meta
-                .as_ref()
-                .and_then(|m| json_str(m, &["peer_target"]))
-                .map(str::to_owned)
-                .or_else(|| handle.clone())
-                .or_else(|| record_id.clone());
-            out.push(DiscoveredSource {
-                session_id,
-                path,
-                format: SourceFormat::Pinot,
-                record_id,
-                handle,
-                harness,
-                command,
-                cwd,
-                peer_target,
-                file_size,
-                mtime_ms,
-            });
-        }
-    }
-
-    // 2. Store-managed process records matching this project.
-    for dir in [store_dir.join("runs"), store_dir.to_path_buf()] {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            let Some(rec) = read_json_opt(&path) else {
-                continue;
-            };
-            let Some(id) = rec["id"].as_str() else {
-                continue;
-            };
-            if path.file_stem().and_then(|s| s.to_str()) != Some(id)
-                || !(12..=32).contains(&id.len())
-                || !id.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                continue;
-            }
-            let cwd = record_cwd(&rec);
-            if !matches_project(project, cwd, &rec) {
-                continue;
-            }
-            let Some((media_path, format)) = find_store_media(store_dir, id) else {
-                continue;
-            };
-            let Some((file_size, mtime_ms)) = file_stats(&media_path) else {
-                continue;
-            };
-            let canon = fs::canonicalize(&media_path).unwrap_or_else(|_| media_path.clone());
-            if !seen_paths.insert(canon) || !seen_ids.insert(id.to_owned()) {
-                continue;
-            }
-            let handle = json_str(&rec, &["name"]).map(str::to_owned);
-            let peer_target = handle.clone().or_else(|| Some(id.to_owned()));
-            out.push(DiscoveredSource {
-                session_id: id.to_owned(),
-                path: media_path,
-                format,
-                record_id: Some(id.to_owned()),
-                handle,
-                harness: infer_harness(&rec, &matcher),
-                command: format_argv(&rec),
-                cwd: cwd.map(str::to_owned),
-                peer_target,
-                file_size,
-                mtime_ms,
-            });
-        }
-    }
-    out
 }
