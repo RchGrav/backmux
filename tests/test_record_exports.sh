@@ -25,6 +25,28 @@ PYTEST
   run_mcp_script tests/retained_recording.py "$id" || return 1
   "$BACKMUX_TEST_BIN" manager export editor archive "$archive" || return 1
   "$BACKMUX_TEST_BIN" manager export editor log "$log" || return 1
+  "$BACKMUX_TEST_BIN" manager export editor raw "$dest/editor.raw" || return 1
+  python3 - "$log" "$dest/editor.raw" <<'PYTEST' || return 1
+import pathlib, sys
+clean = pathlib.Path(sys.argv[1]).read_bytes()
+raw = pathlib.Path(sys.argv[2]).read_bytes()
+assert b"Editor run" in clean and b"Second run" in clean, clean
+assert b"\x1b[" not in clean, clean
+assert b"\x1b[32;44mEditor run\x1b[0m" in raw, raw
+PYTEST
+  local sid
+  sid=$("$BACKMUX_TEST_BIN" detach --name cleanlog -- sh -c 'printf "spin-1\rspin-2\rFINAL-CLEAN\r\nabc\b\bXY\r\n"') || return 1
+  "$BACKMUX_TEST_BIN" wait "$sid" --exit --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" export "$sid" "$dest/cleanlog.log" || return 1
+  "$BACKMUX_TEST_BIN" export "$sid" --format raw -o "$dest/cleanlog.raw" || return 1
+  python3 - "$dest/cleanlog.log" "$dest/cleanlog.raw" <<'PYTEST' || return 1
+import pathlib, sys
+clean = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+raw = pathlib.Path(sys.argv[2]).read_bytes()
+assert "FINAL-CLEAN" in clean and "aXY" in clean, repr(clean)
+assert "spin-1" not in clean and "\x08" not in clean and "\x1b" not in clean, repr(clean)
+assert b"spin-1\rspin-2\r" in raw and b"\x08" in raw, raw
+PYTEST
   "$BACKMUX_TEST_BIN" manager export editor html "$html" 1 --progress >"$TEST_ROOT/progress" || return 1
   awk 'NR == 1 && $1 != "000" {exit 1} $1 < previous {exit 1} {previous = $1} END {if (NR < 3 || previous != "100") exit 1}' "$TEST_ROOT/progress" || return 1
   python3 tests/assert_html_recording.py "$html" 'Editor run' 'Second run' || return 1
@@ -172,7 +194,7 @@ for f in pathlib.Path(sys.argv[2]).iterdir():
 assert archive.read_bytes()[:8] == b'THRUN006'
 assert not archive.with_suffix('.th6').exists()
 chunks = list(archive.with_suffix('.pinot').glob('*/*_*'))
-assert chunks and all(f.read_bytes().startswith(b'PNCH005') for f in chunks)
+assert chunks and all(f.read_bytes().startswith(b'PNCH006') for f in chunks)
 PY
   "$b" manager runs separate --json | python3 -c 'import json,sys; assert [r["run"] for r in json.load(sys.stdin)] == [1]' || return 1
   "$TH6_TEXT" "$file" --when 'new screen' >/dev/null || return 1

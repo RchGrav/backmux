@@ -39,7 +39,7 @@ enum manager_form_field {
 enum manager_page { PAGE_PROCESS, PAGE_REMOTE, PAGE_LAYOUT };
 
 struct export_chapter {
-    char id[ID_STR_LEN], run[32], from[32], to[32], name[128], path[BACKMUX_PATH_MAX];
+    char id[ID_STR_LEN + ALIAS_MAX_LEN + 2], run[32], from[32], to[32], name[128], path[BACKMUX_PATH_MAX];
 };
 
 struct mux_manager {
@@ -72,6 +72,7 @@ struct mux_manager {
     struct link_files *linking;
     int64_t linking_until;
     char linking_machine[ALIAS_MAX_LEN + 1];
+    bool linking_for_export;
     bool dragging, playback_only, runs_known;
     bool editing; /* an editor page is open (mux_page.h) */
     enum manager_page page;
@@ -182,3 +183,4 @@ const char *mux_manager_remote_state(const struct mux *m, const char *name);
 void mux_manager_remote_text(const struct mux *m, char *text, size_t size);
 bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_export_active(struct mux *m);
+void mux_manager_linked_export_ready(struct mux *m, bool has_recording);

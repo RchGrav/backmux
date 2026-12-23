@@ -26,7 +26,7 @@ if head.get("format") == "pinot002":
     blobs = re.findall(r'data-pinot-archive=[^>]*>([^<]+)</script>', html)
     assert len(blobs) == 1
     payload = base64.b64decode(blobs[0], validate=True)
-    assert payload[:9] == b"PINOT002\x05" and payload[-4:] == b"PNIX"
+    assert payload[:9] == b"PINOT002\x06" and payload[-4:] == b"PNIX"
 else:
     assert chunks, "the page holds no recording chunks"
     assert ' data-th-lines="' not in html, "the page contains a duplicate line recording"

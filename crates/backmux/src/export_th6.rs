@@ -33,21 +33,23 @@ pub(super) fn read_plain_log_or_reject_zstd(log_path: &Path) -> Result<Vec<u8>, 
     Ok(bytes)
 }
 
-pub(super) fn export_process_log(
+pub(super) fn export_process_log_kind(
     id: &str,
     record_dir: &Path,
     log_path: &Path,
+    kind: &str,
     run_mgr: impl FnOnce(&str, &str, &str) -> Result<i32, String>,
 ) -> Result<Vec<u8>, String> {
     let rec_path = record_dir.join(format!("{id}.json"));
-    if rec_path.is_file() {
+    let idx_path = log_path.with_extension("log.idx");
+    if rec_path.is_file() || idx_path.is_file() {
         let dir = tempfile::Builder::new()
             .prefix("bm-exp-log-")
             .tempdir()
             .map_err(|e| e.to_string())?;
         let out = dir.path().join("out.log");
         let out_s = out.to_str().ok_or("Invalid temp path.")?;
-        let rc = run_mgr(id, "log", out_s)?;
+        let rc = run_mgr(id, kind, out_s)?;
         if rc != 0 {
             return Err(format!("Log export failed (exit {rc})."));
         }

@@ -241,10 +241,10 @@ fn wss_holder_releases_bare_clear_hold_mid_session_and_flushes_unclosed_sync_at_
     reader.seek_beat(reader.archive.total_beats - 1).unwrap();
     assert!(dump_screen_text(&reader.spatial.grid, &reader.glyphs).contains("SYNC_EOF"));
 
-    // #40: assembled archive reports version 5 and retains SYNC_EOF.
+    // #40: assembled archive reports version 6 and retains SYNC_EOF.
     let hub_sp = SpoolDir::open_or_create(&hub_spool_dir, 6, 24, Codec::Stored).unwrap();
     let arch = hub_sp.assemble_archive().expect("assemble hub wss archive");
-    assert_eq!(arch.version, 5);
+    assert_eq!(arch.version, 6);
     assert!(!arch.blocks.is_empty());
     let mut p = PinotPlayer::from_archive(arch);
     let mut saw_sync_eof = false;

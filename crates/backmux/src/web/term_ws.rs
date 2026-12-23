@@ -480,6 +480,9 @@ pub async fn export_terminal_handler(
         }
         let store = state.store_dir.clone();
         let res = tokio::task::spawn_blocking(move || {
+            if crate::export::split_remote_target(&target).is_some() {
+                return crate::export::export_remote_capabilities(&store, &target, is_operator);
+            }
             let t = resolve_target(&store, &target)?;
             Ok::<_, String>(export_capabilities(&t, is_operator))
         }).await;
@@ -496,8 +499,8 @@ pub async fn export_terminal_handler(
             None => return (StatusCode::BAD_REQUEST, format!("Unknown export format '{raw}'.")).into_response(),
         },
     };
-    if matches!(kind, ExportKind::Pinot | ExportKind::Html | ExportKind::Archive | ExportKind::Video) && !is_operator {
-        return (StatusCode::FORBIDDEN, "Operator role required for archive/HTML/video export.").into_response();
+    if matches!(kind, ExportKind::Pinot | ExportKind::Html | ExportKind::Archive | ExportKind::Video | ExportKind::Raw) && !is_operator {
+        return (StatusCode::FORBIDDEN, "Operator role required for archive/raw/HTML/video export.").into_response();
     }
     if matches!(kind, ExportKind::Html | ExportKind::Video) && !cfg!(feature = "player") {
         return (StatusCode::BAD_REQUEST, "Player export is not enabled in this build (FEAT_PLAYER=0).").into_response();
@@ -567,7 +570,12 @@ fn export_live_cord_bytes(
                 .map_err(|e| format!("HTML export failed: {e:?}"))?;
             Ok((id.to_owned(), "html", html.into_bytes()))
         }
-        ExportKind::Log => Err("Target has no raw output log yet; use --format text.".into()),
+        ExportKind::Log => Ok((
+            id.to_owned(),
+            "log",
+            cat_archive(arch).map_err(|e| format!("{e:?}"))?.into_bytes(),
+        )),
+        ExportKind::Raw => Err("Live cord has no raw VT byte capture; use --format pinot or log.".into()),
         ExportKind::Video => Err("Video export requires sealed spool data.".into()),
     }
 }

@@ -241,7 +241,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (!item->machine[0]) KEY("Del", "Delete");
         if (item->has_record) KEY("e", "Edit");
         if (bm_has_feature(BM_FEAT_PLAYER) && (item->recording || item->machine[0]) && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
-        if (item->recording || item->log) KEY("x", "Export");
+        if (item->recording || item->log || item->machine[0]) KEY("x", "Export");
     }
     KEY("Tab", "Next tab");
     if (!g->filtering && !g->naming && !g->renaming) KEY("/", "Filter");
@@ -365,13 +365,15 @@ static void draw_export(struct mux *m, struct comp_want *want) {
         mux_put(m, y + 1, x + 2, width, "Choose a file type", &ST_HEAD);
         int row = y + 2;
         bool has_player = bm_has_feature(BM_FEAT_PLAYER);
-        int first = !item->recording ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
-        for (int i = first; i <= (item->log ? EXPORT_LOG : EXPORT_ARCHIVE); i++) {
+        bool has_rec = item->machine[0] ? manager->player != NULL : item->recording;
+        bool has_log = item->log || item->machine[0];
+        int first = !has_rec ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
+        for (int i = first; i <= (has_log ? EXPORT_LOG : EXPORT_ARCHIVE); i++) {
             const struct comp_style *style = i == (int)kind ? &ST_SEL : &ST_BOX;
             comp_fill(m->comp, row, x + 2, width, style);
             mux_put(m, row++, x + 2, width, export_choices[i].label, style);
         }
-        if (item->recording && has_player) mux_put(m, y + 6, x + 2, width, run, &ST_BOX_DIM);
+        if (has_rec && has_player) mux_put(m, y + 6, x + 2, width, run, &ST_BOX_DIM);
         return;
     }
     if (manager->export_step == EXPORT_FILENAME) {

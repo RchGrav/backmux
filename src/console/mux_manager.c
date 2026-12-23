@@ -250,7 +250,8 @@ void mux_manager_look(struct mux *m) {
         if (ready > 0) manager->player = recording_player_open_link(manager->linking, 0, m->now);
         else link_files_close(manager->linking);
         manager->linking = NULL;
-        if (manager->player) manager->status[0] = '\0';
+        if (manager->linking_for_export) mux_manager_linked_export_ready(m, manager->player != NULL);
+        else if (manager->player) manager->status[0] = '\0';
         else snprintf(manager->status, sizeof(manager->status), "No recording of it on %s.", manager->linking_machine);
         m->dirty = true;
         return;

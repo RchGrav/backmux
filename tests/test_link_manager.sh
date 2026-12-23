@@ -201,6 +201,40 @@ link_recordings_steps() {
   "$BACKMUX_TEST_BIN" send lrcws -k End || return 1
   wait_screen lrcws FAR-LINE-150 || { "$BACKMUX_TEST_BIN" screenshot lrcws >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws q || return 1
+  # CLI and TUI remote-pane export on linked machines (farsh@there, farsvc@there).
+  "$BACKMUX_TEST_BIN" export farsh@there "$TEST_ROOT/farsh.html" || return 1
+  "$BACKMUX_TEST_BIN" export farsh@there "$TEST_ROOT/farsh.pinot" || return 1
+  "$BACKMUX_TEST_BIN" export farsh@there "$TEST_ROOT/farsh.log" || return 1
+  "$BACKMUX_TEST_BIN" export farsvc@there "$TEST_ROOT/farsvc.log" || return 1
+  "$BACKMUX_TEST_BIN" manager export farsh@there html "$TEST_ROOT/mgr-farsh.html" || return 1
+  python3 "$(dirname "${BASH_SOURCE[0]}")/assert_html_recording.py" "$TEST_ROOT/mgr-farsh.html" 'FAR-LINE-150' || return 1
+  python3 - "$TEST_ROOT/farsh.html" "$TEST_ROOT/farsh.pinot" <<'PYTEST' || return 1
+import base64, pathlib, re, sys
+html = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+m = re.search(r'data-pinot-archive=[^>]*>([^<]+)</script>', html)
+assert m, "farsh.html missing Pinot archive payload"
+payload = base64.b64decode(m.group(1), validate=True)
+assert payload[:9] == b"PINOT002\x06" and payload[-4:] == b"PNIX"
+pinot = pathlib.Path(sys.argv[2]).read_bytes()
+assert pinot[:9] == b"PINOT002\x06" and pinot[-4:] == b"PNIX"
+PYTEST
+  grep -q 'FAR-LINE-150' "$TEST_ROOT/farsh.log" || { echo "farsh.log missing FAR-LINE-150" >&2; return 1; }
+  grep -q 'SERVICE' "$TEST_ROOT/farsvc.log" || { echo "farsvc.log missing SERVICE" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k r || return 1
+  wait_screen lrcws 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws / -k C-u --text farsh -k Enter || return 1
+  wait_screen lrcws 'farsh@there' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws x || return 1
+  wait_screen lrcws 'Clip Selection' || { "$BACKMUX_TEST_BIN" screenshot lrcws >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrcws -k Enter -k Enter || return 1
+  wait_screen lrcws 'Save Export' || { "$BACKMUX_TEST_BIN" screenshot lrcws >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrcws -k C-u --text "$TEST_ROOT/tui-farsh.html" -k Enter || return 1
+  wait_screen lrcws 'Export complete' || { "$BACKMUX_TEST_BIN" screenshot lrcws >&2; return 1; }
+  python3 "$(dirname "${BASH_SOURCE[0]}")/assert_html_recording.py" "$TEST_ROOT/tui-farsh.html" 'FAR-LINE-150' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k Enter || return 1
+  wait_screen lrcws 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k Escape -k Escape || return 1
+  wait_gone lrcws 'filter farsh' || return 1
   # p plays an ended process's recording there
   "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k r || return 1
   wait_screen lrcws 'Record Manager' || return 1

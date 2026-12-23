@@ -12,13 +12,32 @@ static void open_export(struct mux *m, const struct backmux_session_item *item) 
     struct mux_manager *manager = m->manager;
     const char *home = backmux_console_home();
     bool has_player = bm_has_feature(BM_FEAT_PLAYER);
-    manager->export_kind = !item->recording ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
     manager->use_chapters = false;
     manager->export_part = false;
+    manager->linking_for_export = false;
     mux_export_dialog_init(&manager->export_dlg, home);
     manager->export_run = 0;
     manager->status[0] = '\0';
     manager->dragging = false;
+    if (item->machine[0]) {
+        if (manager->player) {
+            manager->export_kind = has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
+            recording_player_range_begin(manager->player);
+            manager->export_step = EXPORT_RANGE;
+            manager->export_help = true;
+            return;
+        }
+        if (has_player && item->recording_bytes != 0) {
+            manager->linking_for_export = true;
+            mux_manager_play(m);
+            if (manager->linking) return;
+            manager->linking_for_export = false;
+        }
+        manager->export_kind = (item->recording_bytes > 0 && item->recording_bytes != UINT64_MAX) ? EXPORT_ARCHIVE : EXPORT_LOG;
+        manager->export_step = EXPORT_FORMAT;
+        return;
+    }
+    manager->export_kind = !item->recording ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
     manager->export_step = EXPORT_FORMAT;
     if (!item->recording || !has_player) return;
     if (!manager->player) {
@@ -30,6 +49,25 @@ static void open_export(struct mux *m, const struct backmux_session_item *item) 
     manager->status[0] = '\0';
     manager->export_step = EXPORT_RANGE;
     manager->export_help = true;
+}
+
+void mux_manager_linked_export_ready(struct mux *m, bool has_recording) {
+    struct mux_manager *manager = m->manager;
+    manager->linking_for_export = false;
+    manager->status[0] = '\0';
+    mux_export_dialog_init(&manager->export_dlg, backmux_console_home());
+    manager->export_run = 0;
+    manager->dragging = false;
+    if (has_recording && manager->player) {
+        manager->export_player = true;
+        manager->export_kind = bm_has_feature(BM_FEAT_PLAYER) ? EXPORT_HTML : EXPORT_ARCHIVE;
+        recording_player_range_begin(manager->player);
+        manager->export_step = EXPORT_RANGE;
+        manager->export_help = true;
+    } else {
+        manager->export_kind = EXPORT_LOG;
+        manager->export_step = EXPORT_FORMAT;
+    }
 }
 
 /* The export is over or cancelled: the player is as it was before x. */
@@ -93,7 +131,7 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
         mux_export_dialog_key(m, item, key, len);
     } else if (len == 1 && key[0] == 27) {
         manager->status[0] = '\0';
-        if (manager->export_step == EXPORT_FORMAT && item && item->recording && manager->player) manager->export_step = EXPORT_RANGE;
+        if (manager->export_step == EXPORT_FORMAT && item && (item->recording || item->machine[0]) && manager->player) manager->export_step = EXPORT_RANGE;
         else close_export(manager);
     } else if (manager->export_step == EXPORT_SAVING) {
         return;
@@ -103,8 +141,10 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
         int modifier;
         char arrow = mux_arrow_of(key, len, &modifier, false);
         bool has_player = bm_has_feature(BM_FEAT_PLAYER);
-        enum export_kind first = !item->recording ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
-        enum export_kind last = item->log ? EXPORT_LOG : EXPORT_ARCHIVE;
+        bool has_rec = item->machine[0] ? manager->player != NULL : item->recording;
+        bool has_log = item->log || item->machine[0];
+        enum export_kind first = !has_rec ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
+        enum export_kind last = has_log ? EXPORT_LOG : EXPORT_ARCHIVE;
         if (arrow == 'A' && manager->export_kind > first) manager->export_kind--;
         if (arrow == 'B' && manager->export_kind < last) manager->export_kind++;
         if (enter) mux_export_dialog_enter_save(m);
@@ -157,7 +197,6 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     }
     if (manager->player) {
         if (!recording_player_searching(manager->player) && !manager->playback_only && len == 1 && key[0] == 'x') {
-            if (manager->items[manager->selected].machine[0]) return; /* exported on its machine */
             if (recording_player_moving(manager->player))
                 (void)recording_player_key(manager->player, (const unsigned char *)" ", 1, m->now);
             open_export(m, &manager->items[manager->selected]);
@@ -252,7 +291,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
             return;
         }
         mux_manager_play(m);
-    } else if (key[0] == 'x' && (item->recording || item->log)) {
+    } else if (key[0] == 'x' && (item->recording || item->log || item->machine[0])) {
         open_export(m, item);
     } else if (key[0] == 'e' && item->has_record) {
         mux_manager_form_open(m);
@@ -405,11 +444,6 @@ void mux_manager_export_active(struct mux *m) {
         mux_notice(m, "Focus a pane with a record before exporting.");
         return;
     }
-    if (m->active->machine[0]) {
-        mux_notice(m, "Export linked-machine pane '%s' on %s.",
-                   m->active->name[0] ? m->active->name : m->active->id, m->active->machine);
-        return;
-    }
     char target_id[ID_STR_LEN], target_machine[ALIAS_MAX_LEN + 1];
     snprintf(target_id, sizeof(target_id), "%s", m->active->id);
     snprintf(target_machine, sizeof(target_machine), "%s", m->active->machine);
@@ -432,6 +466,6 @@ void mux_manager_export_active(struct mux *m) {
     manager->selected = found;
     mux_manager_selected(m);
     const struct backmux_session_item *item = &manager->items[found];
-    if (item->recording || item->log) open_export(m, item);
+    if (item->recording || item->log || item->machine[0]) open_export(m, item);
     else snprintf(manager->status, sizeof(manager->status), "Nothing to export for this pane.");
 }

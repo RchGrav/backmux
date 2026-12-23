@@ -178,7 +178,7 @@ def main() -> int:
         for name in chunks:
             with open(os.path.join(pinot_out, name), "rb") as chunk:
                 data = chunk.read()
-                assert data.startswith(b"PNCH005") and data.endswith(b"PNBM")
+                assert data.startswith(b"PNCH006") and data.endswith(b"PNBM")
                 assert secret_val.encode() not in data, "secret leaked into recording!"
 
         print("test_bm30_pinot_holder: PASS")

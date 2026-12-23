@@ -2,14 +2,16 @@ usage: backmux export [<target>] [<format>] <output> [options]
 
 Export recording or log
 
-Exports a Pinot cord, local process recording, or output log from the CLI or
-from inside a managed shell pane (where <target> defaults to $BACKMUX_ID).
+Exports a Pinot cord, local process recording, linked-machine pane
+(<target>@<machine>), or output log from the CLI or from inside a managed
+shell pane (where <target> defaults to $BACKMUX_ID).
 
 FORMATS (inferred from extension or --format)
   pinot    PINOT002 compressed terminal archive (.pinot)
   archive  Copy .pinot or legacy .th6/.runs recording
-  log      Raw masked output log (.log)
-  text     Plain UTF-8 transcript with ANSI stripped (.txt)
+  log      Cleaned human-readable UTF-8 output log (.log)
+  text     Plain UTF-8 transcript (.txt)
+  raw      Raw uncleaned VT byte stream for debugging (.raw)
   html     Standalone interactive HTML player (requires FEAT_PLAYER=1)
   video    MP4 video via ffmpeg (requires FEAT_PLAYER=1)
 
@@ -20,5 +22,7 @@ OPTIONS
 
 EXAMPLES
   backmux export session.pinot             (inside a Backmux pane)
+  backmux export mypane@mac session.html   (export linked-machine pane locally)
   backmux export mypane session.html       (standalone WebGL player)
   backmux export mypane - --format text    (stream transcript to stdout)
+  backmux export mypane -f raw -o dbg.raw  (raw VT bytes for debugging)

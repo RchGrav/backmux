@@ -4,6 +4,7 @@
 #include "backmux/store.h"
 #include "backmux/platform.h"
 #include "backmux/remote.h"
+#include "indexed_log.h"
 #include "remote_internal.h"
 #include "th_rec.h"
 
@@ -60,6 +61,36 @@ static int open_kind(const struct backmux_store *store, const char *id, int k, s
     return fd;
 }
 
+/* Materialize the decompressed logical output log of process ID into an
+ * unlinked temporary descriptor for byte-range serving. */
+static int open_decompressed_log(const struct backmux_store *store, const char *id, off_t *size_out,
+                                 unsigned long long *ino_out) {
+    char path[BACKMUX_PATH_MAX];
+    struct stat orig;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.log", store->log_dir, id) != 0) return -1;
+    if (stat(path, &orig) != 0 || !S_ISREG(orig.st_mode)) return -1;
+    FILE *tmp = tmpfile();
+    if (!tmp) return -1;
+    int rc = backmux_indexed_log_copy(path, fileno(tmp));
+    if (rc > 0) {
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        rc = fd >= 0 ? 0 : -1;
+        unsigned char raw[65536];
+        for (off_t left = rc == 0 ? orig.st_size : 0; left > 0;) {
+            ssize_t r = read(fd, raw, (uint64_t)left < sizeof(raw) ? (size_t)left : sizeof(raw));
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0 || fwrite(raw, 1, (size_t)r, tmp) != (size_t)r) { rc = -1; break; }
+            left -= r;
+        }
+        if (fd >= 0) close(fd);
+    }
+    struct stat ts;
+    int dup_fd = (rc == 0 && fflush(tmp) == 0 && fstat(fileno(tmp), &ts) == 0) ? dup(fileno(tmp)) : -1;
+    fclose(tmp);
+    if (dup_fd >= 0) { *size_out = ts.st_size; *ino_out = (unsigned long long)orig.st_ino; }
+    return dup_fd;
+}
+
 int linked_files_serve(const struct backmux_store *store, const char *id, int in, int out) {
     if (!backmux_valid_id(id)) return BACKMUX_EXIT_USAGE;
     (void)signal(SIGPIPE, SIG_IGN);
@@ -67,6 +98,9 @@ int linked_files_serve(const struct backmux_store *store, const char *id, int in
     (void)fcntl(in, F_SETFL, fcntl(in, F_GETFL) & ~O_NONBLOCK);
     (void)fcntl(out, F_SETFL, fcntl(out, F_GETFL) & ~O_NONBLOCK);
     th_chunk_list *chunks = NULL;
+    int log_fd = -1;
+    off_t log_size = 0;
+    unsigned long long log_ino = 0;
     char line[128], *buf = malloc(LINKED_FILES_READ_MAX);
     while (buf && read_line(in, line, sizeof(line)) == 0) {
         char kind[16] = "", head[64];
@@ -92,6 +126,15 @@ int linked_files_serve(const struct backmux_store *store, const char *id, int in
                    th_chunks_read(chunks, off, buf, (size_t)len)) {
             hn = snprintf(head, sizeof(head), "d %llu\n", len);
             data = true;
+        } else if (!strcmp(kind, "log") && size_ask) {
+            if (log_fd >= 0) close(log_fd);
+            log_fd = open_decompressed_log(store, id, &log_size, &log_ino);
+            if (log_fd >= 0) hn = snprintf(head, sizeof(head), "o %lld %llu\n", (long long)log_size, log_ino);
+        } else if (!strcmp(kind, "log") && read_ask && log_fd >= 0 && len <= LINKED_FILES_READ_MAX &&
+                   off <= (unsigned long long)log_size && len <= (unsigned long long)log_size - off &&
+                   pread_all(log_fd, buf, (size_t)len, (off_t)off) == 0) {
+            hn = snprintf(head, sizeof(head), "d %llu\n", len);
+            data = true;
         } else if (fd >= 0 && size_ask) {
             hn = snprintf(head, sizeof(head), "o %lld %llu\n", (long long)st.st_size, (unsigned long long)st.st_ino);
         } else if (fd >= 0 && len <= LINKED_FILES_READ_MAX && off <= (unsigned long long)st.st_size &&
@@ -102,6 +145,7 @@ int linked_files_serve(const struct backmux_store *store, const char *id, int in
         if (fd >= 0) close(fd);
         if (backmux_write_all(out, head, (size_t)hn) != 0 || (data && backmux_write_all(out, buf, (size_t)len) != 0)) break;
     }
+    if (log_fd >= 0) close(log_fd);
     th_chunks_close(chunks);
     free(buf);
     return 0;

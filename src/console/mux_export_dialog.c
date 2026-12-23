@@ -210,9 +210,10 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     else if (dlg->dest[0] && resolve_dest(dlg->dest, resolved_dest, sizeof(resolved_dest)))
         snprintf(prefs.dest, sizeof(prefs.dest), "%s", resolved_dest);
 
-    char run[32], from[32], to[32], id[ID_STR_LEN];
+    char run[32], from[32], to[32], id[ID_STR_LEN + ALIAS_MAX_LEN + 2];
     char speed_arg[32], font_arg[16], ctrl_arg[16];
-    snprintf(id, sizeof(id), "%s", item->id);
+    if (item->machine[0]) snprintf(id, sizeof(id), "%s@%s", item->id, item->machine);
+    else snprintf(id, sizeof(id), "%s", item->id);
     snprintf(run, sizeof(run), "%" PRIu64, g->export_run);
     part_text(g, from, to);
     backmux_export_speed_format(speed_arg, sizeof(speed_arg), speed);
@@ -444,7 +445,9 @@ void mux_chapters_open(struct mux *m, unsigned char action) {
         }
     } else {
         g->export_part = recording_player_range_part(g->player, &g->export_from, &g->export_to);
-        snprintf(c->id, sizeof(c->id), "%s", g->items[g->selected].id);
+        const struct backmux_session_item *sel = &g->items[g->selected];
+        if (sel->machine[0]) snprintf(c->id, sizeof(c->id), "%s@%s", sel->id, sel->machine);
+        else snprintf(c->id, sizeof(c->id), "%s", sel->id);
         snprintf(c->run, sizeof(c->run), "%" PRIu64, recording_player_run(g->player));
         if (g->export_part) part_text(g, c->from, c->to);
     }

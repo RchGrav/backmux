@@ -331,6 +331,17 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
         free(items);
         return ferror(stdout) ? 1 : 0;
     }
+    if (argc > 1 && (!strcmp(argv[0], "runs") || !strcmp(argv[0], "export"))) {
+        bool has_remote = strchr(argv[1], '@') != NULL;
+        for (int i = 2; !has_remote && i < argc; i++)
+            if (!strcmp(argv[i], "--clip") && i + 1 < argc && strchr(argv[i + 1], '@')) has_remote = true;
+        if (has_remote) {
+            free(items);
+            char home_buf[BACKMUX_PATH_MAX];
+            const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
+            return bm_manager_remote_recording(store->base, home, argv[1], argc, (const char *const *)argv, json);
+        }
+    }
     int rc = argc > 1 ? find_session(store, items, count, argv[1], &selection, true) : usage();
     struct backmux_session_item source;
     if (!rc && argc == 3 && (!strcmp(argv[0], "relaunch") || !strcmp(argv[0], "launch")))

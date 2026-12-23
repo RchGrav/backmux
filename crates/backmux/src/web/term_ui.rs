@@ -49,7 +49,8 @@ pub(super) async fn serve_terminal_index(
     let legacy_broker = active
         .and_then(|t| t["legacy_broker"].as_bool())
         .unwrap_or(false);
-    let ws_url = if authed && !active_id.is_empty() && !legacy_broker {
+    let linked_remote = active.and_then(|t| t["kind"].as_str()) == Some("linked-remote");
+    let ws_url = if authed && !active_id.is_empty() && !legacy_broker && !linked_remote {
         format!("/ws/terminal/{active_id}")
     } else {
         String::new()
@@ -200,7 +201,7 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
       .then((r) => r.ok ? r.json() : null)
       .then((caps) => {{
         if (!caps) return;
-        for (const [k, label] of [['pinot','Pinot (.pinot)'],['archive','Archive'],['log','Raw Log'],['text','Plain Text'],['html','HTML Player'],['video','Video (MP4)']]) {{
+        for (const [k, label] of [['pinot','Pinot (.pinot)'],['archive','Archive'],['log','Output Log (.log)'],['text','Plain Text (.txt)'],['html','HTML Player'],['video','Video (MP4)']]) {{
           if (caps[k]) {{
             const o = document.createElement('option');
             o.value = k; o.textContent = label;

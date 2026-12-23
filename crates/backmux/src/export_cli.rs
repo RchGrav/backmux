@@ -86,40 +86,54 @@ pub fn run_cli(args: &[String]) -> Result<i32, String> {
         }
     }
     let store = default_store_dir()?;
-    let target = resolve_target(&store, &target_tok)?;
-    let kind = pre_kind
-        .unwrap_or_else(|| if target.has_pinot() { ExportKind::Pinot } else { ExportKind::Archive });
+    let is_remote = super::remote::split_remote_target(&target_tok).is_some();
+    let (resolved_tok, kind) = if is_remote {
+        let k = match pre_kind {
+            Some(k) => k,
+            None => {
+                let caps = super::remote::export_remote_capabilities(&store, &target_tok, true)?;
+                if caps["pinot"].as_bool() == Some(true) {
+                    ExportKind::Pinot
+                } else if caps["archive"].as_bool() == Some(true) {
+                    ExportKind::Archive
+                } else {
+                    ExportKind::Log
+                }
+            }
+        };
+        (target_tok.clone(), k)
+    } else {
+        let target = resolve_target(&store, &target_tok)?;
+        let k = pre_kind
+            .unwrap_or_else(|| if target.has_pinot() { ExportKind::Pinot } else { ExportKind::Archive });
+        if k == ExportKind::Video && !to_stdout {
+            if !cfg!(feature = "player") {
+                return Err("video export is not enabled in this build (FEAT_PLAYER=0).".into());
+            }
+            let dst = PathBuf::from(&out_arg);
+            if dst.exists() && !overwrite {
+                return Err(format!("Refusing to overwrite {} (pass --overwrite).", dst.display()));
+            }
+            let work = tempfile::Builder::new().prefix("bm-vid-").tempdir().map_err(|e| e.to_string())?;
+            let gen_mp4 = work.path().join("out.mp4");
+            export_video_to_path(&store, &target, &gen_mp4)?;
+            let parent = dst.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let mut src = fs::File::open(&gen_mp4).map_err(|e| e.to_string())?;
+            let mut tmp = tempfile::Builder::new().prefix(".bm-export-").suffix(".mp4").tempfile_in(parent).map_err(|e| e.to_string())?;
+            std::io::copy(&mut src, tmp.as_file_mut()).map_err(|e| e.to_string())?;
+            tmp.flush().map_err(|e| e.to_string())?;
+            let _ = fs::File::sync_all(tmp.as_file());
+            tmp.persist(&dst).map_err(|e| e.error.to_string())?;
+            return Ok(0);
+        }
+        (target.id().to_owned(), k)
+    };
 
     if matches!(kind, ExportKind::Html | ExportKind::Video) && !cfg!(feature = "player") {
         return Err(format!("{} export is not enabled in this build (FEAT_PLAYER=0).", kind.as_str()));
     }
-    if kind == ExportKind::Video && !to_stdout {
-        let dst = PathBuf::from(&out_arg);
-        if dst.exists() && !overwrite {
-            return Err(format!("Refusing to overwrite {} (pass --overwrite).", dst.display()));
-        }
-        let work = tempfile::Builder::new()
-            .prefix("bm-vid-")
-            .tempdir()
-            .map_err(|e| e.to_string())?;
-        let gen_mp4 = work.path().join("out.mp4");
-        export_video_to_path(&target, &gen_mp4)?;
-        let parent = dst.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let mut src = fs::File::open(&gen_mp4).map_err(|e| e.to_string())?;
-        let mut tmp = tempfile::Builder::new()
-            .prefix(".bm-export-")
-            .suffix(".mp4")
-            .tempfile_in(parent)
-            .map_err(|e| e.to_string())?;
-        std::io::copy(&mut src, tmp.as_file_mut()).map_err(|e| e.to_string())?;
-        tmp.flush().map_err(|e| e.to_string())?;
-        let _ = fs::File::sync_all(tmp.as_file());
-        tmp.persist(&dst).map_err(|e| e.error.to_string())?;
-        return Ok(0);
-    }
-
-    let (_id, _ext, bytes) = export_bytes(&store, target.id(), kind)?;
+    let (_id, _ext, bytes) = export_bytes(&store, &resolved_tok, kind)?;
     if to_stdout {
         let mut out = std::io::stdout().lock();
         out.write_all(&bytes).map_err(|e| e.to_string())?;

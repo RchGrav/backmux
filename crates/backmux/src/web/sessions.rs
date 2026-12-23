@@ -95,6 +95,50 @@ pub fn list_session_json(store: &Path, cords: &[Value]) -> Vec<Value> {
             }
         }
     }
+    let links_dir = store.join("links");
+    if let Ok(rd) = fs::read_dir(&links_dir) {
+        let mut lists: Vec<_> = rd.flatten().collect();
+        lists.sort_by_key(|e| e.file_name());
+        for ent in lists {
+            let fname = ent.file_name();
+            let Some(name) = fname.to_str() else { continue };
+            let Some(machine) = name.strip_suffix(".list") else { continue };
+            let Ok(text) = fs::read_to_string(ent.path()) else { continue };
+            let keeper = text
+                .lines()
+                .next()
+                .and_then(|l| l.strip_prefix("pid "))
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .unwrap_or(0);
+            if !pid_alive(keeper) {
+                continue;
+            }
+            for line in text.lines() {
+                let Some(rest) = line.strip_prefix("p ") else { continue };
+                let mut it = rest.split_whitespace();
+                let (Some(id), Some(kind), Some(_saved), Some(rname)) =
+                    (it.next(), it.next(), it.next(), it.next())
+                else {
+                    continue;
+                };
+                if id.len() != 12 {
+                    continue;
+                }
+                let display = if rname == "-" { id } else { rname };
+                let full_id = format!("{id}@{machine}");
+                if !out.iter().any(|t| t["id"].as_str() == Some(full_id.as_str())) {
+                    out.push(json!({
+                        "id": full_id,
+                        "name": format!("{display}@{machine}"),
+                        "kind": "linked-remote",
+                        "live": kind != "ended",
+                        "rewind": false,
+                        "legacy_broker": false,
+                    }));
+                }
+            }
+        }
+    }
     out
 }
 

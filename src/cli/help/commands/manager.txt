@@ -24,7 +24,8 @@ reports inventory and flags.
                                         Let purge remove one item
   runs <target>                         List numbered runs
   play <target> [<run>]                  Open recording playback
-  export <target> archive|log <path>      Copy a recording or raw log
+  export <target> archive|log|raw <path>  Copy archive, clean log, or raw VT
+  export <target>@<machine> ...           Export a linked-machine pane locally
   export <target> html <path> [--crt|--no-crt] [--speed <n>]
                               [--views all|<list>] [--filter|--no-filter]
                               [--no-pointer] [--stream]

@@ -13,11 +13,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "export_clean.rs"]
+pub mod clean;
 #[path = "export_cli.rs"]
 mod cli;
+#[path = "export_remote.rs"]
+pub mod remote;
 #[path = "export_th6.rs"]
 mod th6;
+pub use clean::{clean_and_mask_vt_bytes, mask_transcript, record_term_meta};
 pub use cli::run_cli;
+pub use remote::{export_remote_capabilities, run_remote_manager_recording, split_remote_target};
 use th::pinot::archive::PinotArchive;
 use th::pinot::search_pinot::cat_archive;
 use th::pinot::spool::SpoolDir;
@@ -29,6 +35,7 @@ pub enum ExportKind {
     Pinot,
     Archive,
     Log,
+    Raw,
     Text,
     Html,
     Video,
@@ -40,6 +47,7 @@ impl ExportKind {
             "pinot" => Some(Self::Pinot),
             "archive" | "th6" | "runs" => Some(Self::Archive),
             "log" => Some(Self::Log),
+            "raw" | "raw-log" | "rawlog" => Some(Self::Raw),
             "text" | "txt" => Some(Self::Text),
             "html" => Some(Self::Html),
             "video" | "mp4" => Some(Self::Video),
@@ -59,6 +67,8 @@ impl ExportKind {
             Some(Self::Video)
         } else if lower.ends_with(".log") {
             Some(Self::Log)
+        } else if lower.ends_with(".raw") {
+            Some(Self::Raw)
         } else if lower.ends_with(".txt") {
             Some(Self::Text)
         } else {
@@ -71,6 +81,7 @@ impl ExportKind {
             Self::Pinot => "pinot",
             Self::Archive => "archive",
             Self::Log => "log",
+            Self::Raw => "raw",
             Self::Text => "text",
             Self::Html => "html",
             Self::Video => "video",
@@ -79,7 +90,7 @@ impl ExportKind {
 
     pub fn content_type(self) -> &'static str {
         match self {
-            Self::Pinot | Self::Archive => "application/octet-stream",
+            Self::Pinot | Self::Archive | Self::Raw => "application/octet-stream",
             Self::Log | Self::Text => "text/plain; charset=utf-8",
             Self::Html => "text/html; charset=utf-8",
             Self::Video => "video/mp4",
@@ -176,7 +187,8 @@ pub fn export_capabilities(target: &ResolvedTarget, is_operator: bool) -> Value 
         "pinot": is_operator && has_pinot,
         "archive": is_operator && has_rec,
         "archive_ext": target.archive_ext(),
-        "log": has_log,
+        "log": has_log || has_pinot,
+        "raw": is_operator && has_log,
         "text": has_log || has_pinot || has_th6_runs,
         "html": has_player && is_operator && has_rec,
         "video": can_mp4,
@@ -388,10 +400,11 @@ pub fn export_bytes(
     target_token: &str,
     kind: ExportKind,
 ) -> Result<(String, &'static str, Vec<u8>), String> {
+    if remote::split_remote_target(target_token).is_some() {
+        return remote::export_remote_bytes(store, target_token, kind);
+    }
     let target = resolve_target(store, target_token)?;
     let id = target.id().to_owned();
-    let arch_ext = target.archive_ext();
-    let _ = arch_ext;
     match kind {
         ExportKind::Pinot => {
             let mut arch = load_pinot_archive(&target)?;
@@ -408,59 +421,30 @@ pub fn export_bytes(
             }
             ResolvedTarget::Process { th6_path, th6_tail_path, runs_path, .. } => {
                 let (ext, bytes) = th6::export_process_archive(
-                    &id,
-                    th6_path,
-                    th6_tail_path,
-                    runs_path,
-                    |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
+                    &id, th6_path, th6_tail_path, runs_path,
+                    |tid, fmt, out| run_manager_export(store, tid, fmt, out, &[]),
                 )?;
                 Ok((id, ext, bytes))
             }
         },
-        ExportKind::Log => match &target {
-            ResolvedTarget::Process { record_dir, log_path, .. } => {
-                let bytes = th6::export_process_log(
-                    &id,
-                    record_dir,
-                    log_path,
-                    |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
-                )?;
-                Ok((id, "log", bytes))
-            }
-            ResolvedTarget::PinotSpool { log_path, .. } | ResolvedTarget::PinotFile { log_path, .. } => {
-                if let Some(lp) = log_path.as_ref().filter(|p| p.is_file()) {
-                    let (record_dir, _) = store_dirs(store);
-                    let bytes = th6::export_process_log(
-                        &id,
-                        &record_dir,
-                        lp,
-                        |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
-                    )?;
-                    Ok((id, "log", bytes))
-                } else {
-                    Err("Target has no raw output log; use --format text for rendered transcript.".into())
+        ExportKind::Raw => {
+            let (record_dir, lp) = match &target {
+                ResolvedTarget::Process { record_dir, log_path, .. } => (record_dir.clone(), Some(log_path.clone())),
+                ResolvedTarget::PinotSpool { log_path, .. } | ResolvedTarget::PinotFile { log_path, .. } => {
+                    (store_dirs(store).0, log_path.clone())
                 }
-            }
-        },
-        ExportKind::Text => match &target {
-            ResolvedTarget::PinotSpool { .. } | ResolvedTarget::PinotFile { .. } => {
-                let arch = load_pinot_archive(&target)?;
-                Ok((id, "txt", cat_archive(&arch).map_err(|e| format!("{e:?}"))?.into_bytes()))
-            }
-            ResolvedTarget::Process { record_dir, log_path, th6_path, runs_path, .. } => {
-                if th6_path.is_file() && runs_path.is_file() {
-                    Ok((id, "txt", th6::render_th6_text(store, th6_path, runs_path)?.into_bytes()))
-                } else {
-                    let raw = th6::export_process_log(
-                        &id,
-                        record_dir,
-                        log_path,
-                        |tid, fmt, out| run_manager_export(tid, fmt, out, &[]),
-                    )?;
-                    Ok((id, "txt", strip_ansi_text(&raw).into_bytes()))
-                }
-            }
-        },
+            };
+            let lp = lp.filter(|p| p.is_file()).ok_or("Target has no raw VT output log.")?;
+            let bytes = th6::export_process_log_kind(
+                &id, &record_dir, &lp, "raw",
+                |tid, fmt, out| run_manager_export(store, tid, fmt, out, &[]),
+            )?;
+            Ok((id, "raw", bytes))
+        }
+        ExportKind::Log | ExportKind::Text => {
+            let ext = if kind == ExportKind::Log { "log" } else { "txt" };
+            export_readable_text(store, &target, &id, ext)
+        }
         ExportKind::Html => {
             if !cfg!(feature = "player") {
                 return Err("HTML player export is not enabled in this build (FEAT_PLAYER=0).".into());
@@ -477,7 +461,7 @@ pub fn export_bytes(
                         .map_err(|e| e.to_string())?;
                     let path = dir.path().join("out.html");
                     let path_s = path.to_str().ok_or("Invalid temp path.")?.to_owned();
-                    let rc = run_manager_export(&id, "html", &path_s, &[])?;
+                    let rc = run_manager_export(store, &id, "html", &path_s, &[])?;
                     if rc != 0 {
                         return Err(format!("HTML export failed (exit {rc})."));
                     }
@@ -493,14 +477,58 @@ pub fn export_bytes(
             let dir = tempfile::Builder::new().prefix("bm-exp-").tempdir()
                 .map_err(|e| e.to_string())?;
             let path = dir.path().join("out.mp4");
-            export_video_to_path(&target, &path)?;
+            export_video_to_path(store, &target, &path)?;
             let bytes = fs::read(&path).map_err(|e| e.to_string())?;
             Ok((id, "mp4", bytes))
         }
     }
 }
 
-fn export_video_to_path(target: &ResolvedTarget, out_path: &Path) -> Result<(), String> {
+fn export_readable_text(
+    store: &Path,
+    target: &ResolvedTarget,
+    id: &str,
+    ext: &'static str,
+) -> Result<(String, &'static str, Vec<u8>), String> {
+    let clean_file = |record_dir: &Path, log_path: &Path| -> Result<Vec<u8>, String> {
+        let rec_path = record_dir.join(format!("{id}.json"));
+        let idx_path = log_path.with_extension("log.idx");
+        if rec_path.is_file() || idx_path.is_file() {
+            return th6::export_process_log_kind(
+                id, record_dir, log_path, "log",
+                |tid, fmt, out| run_manager_export(store, tid, fmt, out, &[]),
+            );
+        }
+        let raw = th6::read_plain_log_or_reject_zstd(log_path)?;
+        let (rows, cols, is_pty) = clean::record_term_meta(record_dir, id);
+        Ok(clean::clean_and_mask_vt_bytes(Some(store), &raw, rows, cols, is_pty).into_bytes())
+    };
+    match target {
+        ResolvedTarget::PinotSpool { log_path, .. } | ResolvedTarget::PinotFile { log_path, .. } => {
+            if ext == "log" {
+                if let Some(lp) = log_path.as_ref().filter(|p| p.is_file()) {
+                    return Ok((id.to_owned(), ext, clean_file(&store_dirs(store).0, lp)?));
+                }
+            }
+            let arch = load_pinot_archive(target)?;
+            let text = cat_archive(&arch).map_err(|e| format!("{e:?}"))?;
+            if text.trim().is_empty() {
+                if let Some(lp) = log_path.as_ref().filter(|p| p.is_file()) {
+                    return Ok((id.to_owned(), ext, clean_file(&store_dirs(store).0, lp)?));
+                }
+            }
+            Ok((id.to_owned(), ext, clean::mask_transcript(Some(store), &text).into_bytes()))
+        }
+        ResolvedTarget::Process { record_dir, log_path, th6_path, runs_path, .. } => {
+            if ext == "txt" && th6_path.is_file() && runs_path.is_file() {
+                return Ok((id.to_owned(), ext, th6::render_th6_text(store, th6_path, runs_path)?.into_bytes()));
+            }
+            Ok((id.to_owned(), ext, clean_file(record_dir, log_path)?))
+        }
+    }
+}
+
+fn export_video_to_path(store: &Path, target: &ResolvedTarget, out_path: &Path) -> Result<(), String> {
     if !cfg!(feature = "player") {
         return Err("Video export is not enabled in this build (FEAT_PLAYER=0).".into());
     }
@@ -511,7 +539,7 @@ fn export_video_to_path(target: &ResolvedTarget, out_path: &Path) -> Result<(), 
         }
         ResolvedTarget::Process { id, .. } => {
             let path_s = out_path.to_str().ok_or("Invalid output path.")?;
-            let rc = run_manager_export(id, "video", path_s, &[])?;
+            let rc = run_manager_export(store, id, "video", path_s, &[])?;
             if rc != 0 {
                 return Err(format!("Video export failed (exit {rc})."));
             }
@@ -535,9 +563,26 @@ fn write_output_atomic(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(),
     Ok(())
 }
 
-fn run_manager_export(target: &str, kind: &str, out: &str, extra: &[String]) -> Result<i32, String> {
+pub(crate) fn apply_store_env(cmd: &mut Command, store: &Path) {
+    cmd.env("BACKMUX_STORE", store);
+    let default_store = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|h| std::path::PathBuf::from(h).join(".local/state/backmux"));
+    if default_store.as_deref() == Some(store) {
+        return;
+    }
+    if store.file_name().and_then(|n| n.to_str()) == Some("backmux") {
+        if let Some(parent) = store.parent() {
+            cmd.env("XDG_STATE_HOME", parent);
+        }
+    }
+}
+
+fn run_manager_export(store: &Path, target: &str, kind: &str, out: &str, extra: &[String]) -> Result<i32, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let status = Command::new(exe)
+    let mut cmd = Command::new(exe);
+    apply_store_env(&mut cmd, store);
+    let status = cmd
         .args(["manager", "export", target, kind, out])
         .args(extra)
         .status()
