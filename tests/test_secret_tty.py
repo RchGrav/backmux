@@ -84,9 +84,9 @@ with tempfile.TemporaryDirectory() as root:
         assert result.returncode != 0
         assert label.encode() not in result.stdout + result.stderr
         assert b"backmux vault create openrouter" in result.stderr
-    assert subprocess.check_output([bm, "vault", "list"]) == b"mask-test\n"
+    assert subprocess.check_output([bm, "vault", "list"]) == b"mask-test\t********-value\n"
     check_prompt(False, "openrouter", empty=True)
-    assert subprocess.check_output([bm, "vault", "list"]) == b"mask-test\n"
+    assert subprocess.check_output([bm, "vault", "list"]) == b"mask-test\t********-value\n"
     check_prompt(False, "openrouter")
     saved = vault.read_bytes()
     check_prompt(False, "openrouter", empty=True, operation="update")
