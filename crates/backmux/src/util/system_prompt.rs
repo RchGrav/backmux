@@ -10,6 +10,7 @@ const VAULT_RULES: &str = concat!(
 );
 
 pub(crate) const PROJECT_RULES: &str = concat!(
+    "Before planning or modifying code in a repository, read and follow its AGENTS.md (plus any directory-scoped AGENTS.md such as crates/libth/AGENTS.md) and every specification it links, and run its lint checks (such as make lint) before committing. ",
     "Record every issue you discover. Search the project with todo.list first. ",
     "Record each confirmed defect directly with todo.create (backmux todo create). ",
     "Include the location, evidence, expected behavior and verification steps in note. ",
@@ -35,5 +36,16 @@ pub(crate) fn mcp_prefix(default: &str) -> &str {
         VAULT_RULES
     } else {
         default
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_enforces_agents_md_and_make_lint() {
+        assert!(BACKMUX_SYSTEM_PREFIX.contains("AGENTS.md"));
+        assert!(BACKMUX_SYSTEM_PREFIX.contains("make lint"));
     }
 }

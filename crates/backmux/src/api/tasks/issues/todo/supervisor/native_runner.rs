@@ -173,6 +173,31 @@ pub(super) fn build_argv(
     build_argv_with_mcp(plan, harness, issue_id, role, workspace, prompt_file, None)
 }
 
+pub(super) fn compose_role_prompt(
+    role: &str,
+    id: i64,
+    review_target: Option<&str>,
+    base_prompt: &str,
+) -> String {
+    match role {
+        "supervisor_review" => {
+            let target = review_target.unwrap_or("previous implementation");
+            format!(
+                "[Supervisor Review]\nReview the diff, verification evidence, and architectural alignment for BM-{id} (implemented by {target}).\nVerify compliance with `AGENTS.md`, every specification linked under `# Authoritative specifications`, and `make lint`; send rule or spec violations to Rework.\nAdvance passing work to Merging, send findings to Rework, or escalate to Human Review.\n\n{base_prompt}"
+            )
+        }
+        "review" => {
+            let target = review_target.unwrap_or("previous implementation");
+            format!(
+                "[Autonomous Agent Review]\nReview the diff, tests, and Feature-Retention Checklist for BM-{id} (implemented by {target}).\nVerify compliance with `AGENTS.md`, every specification linked under `# Authoritative specifications`, and `make lint`; send rule or spec violations to Rework.\nAdvance passing work to Merging or send findings to Rework.\n\n{base_prompt}"
+            )
+        }
+        _ => format!(
+            "[Repository Rules & Specifications]\nBefore planning or modifying code, read and follow `AGENTS.md` (plus any directory-scoped `AGENTS.md` such as `crates/libth/AGENTS.md`) and every specification linked under `# Authoritative specifications`, and pass `make lint` (when present) before leaving In Progress.\n\n{base_prompt}"
+        ),
+    }
+}
+
 /// Launch a native CLI process in a managed Backmux PTY, link its `.th6`
 /// recording identity onto `todo_runs.session`, and arm an event-driven exit wait.
 pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Result<()> {
@@ -184,25 +209,12 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         .host
         .masker
         .mask_str(rendered["prompt"].as_str().unwrap_or(""));
-    let prompt = if live.claim.role == "supervisor_review" {
-        let target = live.claim.plan["review_target"]
-            .as_str()
-            .unwrap_or("previous implementation");
-        format!(
-            "[Supervisor Review]\nReview the diff, verification evidence, and architectural alignment for BM-{} (implemented by {target}).\nAdvance passing work to Merging, send findings to Rework, or escalate to Human Review.\n\n{base_prompt}",
-            live.claim.id
-        )
-    } else if live.claim.role == "review" {
-        let target = live.claim.plan["review_target"]
-            .as_str()
-            .unwrap_or("previous implementation");
-        format!(
-            "[Autonomous Agent Review]\nReview the diff, tests, and Feature-Retention Checklist for BM-{} (implemented by {target}).\nAdvance passing work to Merging or send findings to Rework.\n\n{base_prompt}",
-            live.claim.id
-        )
-    } else {
-        base_prompt
-    };
+    let prompt = compose_role_prompt(
+        &live.claim.role,
+        live.claim.id,
+        live.claim.plan["review_target"].as_str(),
+        &base_prompt,
+    );
 
     let agent_name = live.claim.plan["agent_name"]
         .as_str()
@@ -532,5 +544,21 @@ mod tests {
         assert!(!env.contains_key("OPENCODE_CONFIG"));
         assert!(argv.iter().any(|a| a.contains("mcp_servers.backmux.command=\"backmux\"")));
         assert!(!argv.iter().any(|a| a.contains("--mcp-config")));
+    }
+
+    #[test]
+    fn role_prompts_enforce_agents_md_specs_and_lint() {
+        for (role, tag) in [
+            ("implementation", "[Repository Rules & Specifications]"),
+            ("review", "[Autonomous Agent Review]"),
+            ("supervisor_review", "[Supervisor Review]"),
+        ] {
+            let p = compose_role_prompt(role, 7, Some("worker"), "Do task.");
+            assert!(p.contains(tag), "{role}: {p}");
+            assert!(p.contains("AGENTS.md"), "{role}: {p}");
+            assert!(p.contains("# Authoritative specifications"), "{role}: {p}");
+            assert!(p.contains("make lint"), "{role}: {p}");
+            assert!(p.ends_with("Do task."), "{role}: {p}");
+        }
     }
 }

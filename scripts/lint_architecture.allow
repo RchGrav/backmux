@@ -1,0 +1,16 @@
+# Shrink-only legacy exemptions for scripts/lint_architecture.sh (2026-12-24).
+# Format: <category> <max_count> <path>
+# Entries may only shrink or be removed once migrated to event-driven / bounded primitives.
+unbounded_channel 1 crates/backmux/src/web/cord_ws.rs
+unbounded_channel 1 crates/backmux/src/web/term_ws.rs
+rust_sleep 1 crates/backmux/src/holder/wss_client.rs
+rust_sleep 1 crates/backmux/src/web/browser.rs
+rust_sleep 1 crates/backmux/src/util/pid_wait.rs
+rust_sleep 1 crates/libth/src/pinot/holder_io.rs
+rust_sleep 2 crates/libth/src/pinot/stdio_cord.rs
+c_sleep 1 src/platform/event_wait.c
+c_sleep 1 src/runtime/wait_record.c
+c_sleep 1 src/console/chat_send.c
+c_sleep 1 src/runtime/stats.c
+c_sleep 1 src/console/socket.c
+c_sleep 1 src/runtime/shell_run.c

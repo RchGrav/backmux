@@ -442,8 +442,10 @@ ci:
 
 # Layer dependency-direction lint, shared verbatim with the GitHub CI job.
 lint:
+	@git rev-parse --git-dir >/dev/null 2>&1 && [ -z "$$(git config --local --get core.hooksPath || true)" ] && git config --local core.hooksPath .githooks || true
 	@bash scripts/lint_layers.sh
 	@bash scripts/lint_lines.sh
+	@bash scripts/lint_architecture.sh
 
 -include $(wildcard $(OBJ)/*.d $(OBJ)/*/*.d $(TEST_OBJ)/*.d $(TEST_OBJ)/*/*.d)
 

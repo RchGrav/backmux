@@ -93,6 +93,10 @@ step "file size lint (500 lines)"
 must bash scripts/lint_lines.sh
 mark_ok "line-lint"
 
+step "architecture and spec invariants lint"
+must bash scripts/lint_architecture.sh
+mark_ok "arch-lint"
+
 # The Rust workspace (Cargo.toml): libth, the terminal history library. Its
 # tests are its conformance suite (crates/libth/SPEC.md).
 step "libth (cargo test, clippy, slim)"
