@@ -24,7 +24,7 @@ struct mux_play {
     int fraction; /* signed 1/128 ns carried between wall-clock intervals */
     int64_t wall_ms;      /* when the playhead last moved */
     bool big_clock, remaining;
-    bool have_frame, dragging;
+    bool have_frame, dragging, scroll_drag;
     struct play_bar_hit hit; /* the bar as last drawn */
     int frame_cols, frame_rows;
     struct backmux_snapshot frame; /* the screen at the playhead */
@@ -161,7 +161,7 @@ void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want
     const struct mux_play *pl = m->play;
     const th_cursor *cursor = &pl->cursor;
     int rows = content_rows(p);
-    if (pl->search.open || pl->search.landed || !pl->have_frame || !cursor->visible || rows <= 0 || cursor->row >= (uint32_t)rows ||
+    if (pl->moves.history_up || pl->search.open || pl->search.landed || !pl->have_frame || !cursor->visible || rows <= 0 || cursor->row >= (uint32_t)rows ||
         cursor->column >= (uint32_t)p->cols) return;
     if (pl->jog.open && (int)cursor->row >= p->rows - 4 - pl->jog.idle_visible && (int)cursor->column + p->col >= pl->jog.left) return;
     if (pl->big_clock) {
@@ -182,22 +182,41 @@ bool mux_play_moving(const struct mux *m) {
     return m->play && (m->play->pending.deadline || m->play->vcr.mode == VCR_PLAYING);
 }
 
-static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
-    pl->search.landed = false;
-    /* A wheel offset belongs to the paused picture. Following it across
-     * time hides changes to the prompt while the history shrinks. */
-    if (time_ns != pl->at_ns && pl->moves.history_up && pl->moves.play) {
+static void reset_scroll(struct mux_play *pl) {
+    if (pl->moves.history_up && pl->moves.play) {
         bool changed;
         (void)th_play_wheel(pl->moves.play, 0, 0, -INT32_MAX, &changed);
     }
+}
+
+static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
+    pl->search.landed = false;
     pl->at_ns = time_ns;
     if (pl->bar_end_ns < time_ns) pl->bar_end_ns = time_ns;
 }
 
 static void jump_to(struct mux_play *pl, uint64_t time_ns) {
     vcr_stop(&pl->vcr);
+    if (time_ns != pl->at_ns) reset_scroll(pl);
     set_playhead(pl, time_ns);
     (void)take_frame(pl);
+}
+
+static int play_page_key(const unsigned char *k, size_t n) {
+    if (n < 4 || k[0] != 0x1b || k[1] != '[' || (k[2] != '5' && k[2] != '6') || k[n - 1] != '~') return 0;
+    if (n != 4 && !(n == 6 && k[3] == ';')) return 0;
+    return k[2] == '5' ? 1 : -1;
+}
+
+void mux_play_scroll(struct mux *m, int delta) {
+    struct mux_play *pl = m->play;
+    if (!pl || pl->pending.deadline || !pl->moves.play || !delta) return;
+    bool changed = false;
+    if (th_play_wheel(pl->moves.play, 0, 0, delta, &changed) == TH_OK && changed) {
+        pl->search.landed = false;
+        (void)take_frame(pl);
+        m->dirty = true;
+    }
 }
 
 static bool key_is(const unsigned char *k, size_t n, const char *key) {
@@ -258,6 +277,8 @@ static void show_search_hit(struct mux_play *pl) {
     if (play_search_frame(&pl->search, pl->r, pl->moves.play, &pl->frame, pl->pane->cols, content_rows(pl->pane))) {
         pl->frame_cols = pl->pane->cols;
         pl->frame_rows = pl->pane->rows;
+        if (pl->moves.play)
+            (void)th_play_scrollbar(pl->moves.play, &pl->moves.history_rows, &pl->moves.history_up);
     }
 }
 
@@ -276,7 +297,10 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     if (pl->search.open && !pl->search.help && n == 1 && (k[0] == 16 || k[0] == 2 || k[0] == 14)) {
         pl->search.pending_enter = pl->search.landed = false;
         if (k[0] == 16) toggle_play(m, pl);
-        else vcr_shuttle(&pl->vcr, k[0] == 2 ? -1 : 1);
+        else {
+            if (pl->vcr.mode != VCR_PLAYING) reset_scroll(pl);
+            vcr_shuttle(&pl->vcr, k[0] == 2 ? -1 : 1);
+        }
         pl->wall_ms = m->now;
         return true;
     }
@@ -307,14 +331,22 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     if (n == 1 && play_jog_key(&pl->jog, k[0])) return true;
     if (n == 1 && k[0] == '?') {
         if (pl->pending.deadline) pl->start_at_first = false;
-        else if (pl->at_ns == pl->first_ns) jump_to(pl, pl->bar_end_ns);
+        else {
+            if (pl->vcr.mode != VCR_PLAYING) reset_scroll(pl);
+            if (pl->at_ns == pl->first_ns) jump_to(pl, pl->bar_end_ns);
+        }
         pl->vcr = (vcr_transport){VCR_PLAYING, -1, 8};
         pl->wall_ms = m->now;
         return true;
     }
     if (n != 1) {
-        int mod;
+        int mod, pdir = play_page_key(k, n);
         char arrow = mux_arrow_of(k, n, &mod, false);
+        if (pdir && !pl->pending.deadline) {
+            int page = content_rows(pl->pane) > 1 ? content_rows(pl->pane) - 1 : 1;
+            mux_play_scroll(m, pdir > 0 ? page : -page);
+            return true;
+        }
         if (arrow && mod == 1) {
             if (arrow == 'C' || arrow == 'D')
                 vcr_step_direction(&pl->vcr, arrow == 'C' ? 1 : -1);
@@ -348,6 +380,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     switch (k[0]) {
     case ',':
     case '.':
+        if (pl->vcr.mode != VCR_PLAYING) reset_scroll(pl);
         vcr_shuttle(&pl->vcr, k[0] == '.' ? 1 : -1);
         pl->wall_ms = m->now;
         break;
@@ -403,9 +436,23 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
         if (!inside || release) return inside;
         if (row < p->row + content_rows(p) &&
             backmux_moves_wheel(&pl->moves, pl->r, row - p->row, col - p->col, !(b & 1))) {
+            pl->search.landed = false;
             (void)take_frame(pl);
             m->dirty = true;
         }
+        return true;
+    }
+    if (!pl->dragging && !pl->search.open && pl->moves.history_rows > 0 &&
+        (pl->scroll_drag || (!release && (b & 35) == 0 && col == p->col + p->cols - 1 &&
+                             row >= p->row && row < p->row + content_rows(p)))) {
+        int h = content_rows(p) - 1, y = row - p->row;
+        y = y < 0 ? 0 : y > h ? h : y;
+        uint64_t span = pl->moves.history_rows;
+        uint64_t off = h ? span / (uint64_t)h * (uint64_t)y + span % (uint64_t)h * (uint64_t)y / (uint64_t)h : 0;
+        int64_t diff = (int64_t)(span - off) - (int64_t)pl->moves.history_up;
+        int delta = diff > INT32_MAX ? INT32_MAX : diff < -INT32_MAX ? -INT32_MAX : (int)diff;
+        mux_play_scroll(m, delta);
+        pl->scroll_drag = !release;
         return true;
     }
     if (!pl->dragging) {

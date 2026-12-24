@@ -126,7 +126,12 @@ static void opened(struct mux *m) {
 /* rows_up < 0 is a page. */
 void mux_scroll_enter(struct mux *m, int rows_up) {
     struct pane *p = m->active;
-    if (!p || mux_scroll_on(m, p) || mux_play_on(m, p)) return;
+    if (!p || mux_scroll_on(m, p)) return;
+    if (mux_play_on(m, p)) {
+        int page = p->rows > 2 ? p->rows - 2 : 1;
+        mux_play_scroll(m, rows_up < 0 ? page : rows_up);
+        return;
+    }
     if (p->interface) {
         mux_pane_send(p, "\033[5~", 4);
         return;

@@ -46,10 +46,24 @@ static void follow(struct recording_player *p) {
     else p->from = p->at;
 }
 
+static void reset_scroll(struct recording_player *p) {
+    if (p->recording.moves.history_up && p->recording.moves.play) {
+        bool changed;
+        (void)th_play_wheel(p->recording.moves.play, 0, 0, -INT32_MAX, &changed);
+    }
+}
+
+static int play_page_key(const unsigned char *k, size_t n) {
+    if (n < 4 || k[0] != 0x1b || k[1] != '[' || (k[2] != '5' && k[2] != '6') || k[n - 1] != '~') return 0;
+    if (n != 4 && !(n == 6 && k[3] == ';')) return 0;
+    return k[2] == '5' ? 1 : -1;
+}
+
 static bool select_run(struct recording_player *p, uint64_t run, int64_t now) {
     uint64_t start, end;
     if (!run || th_play_select_run(p->recording.reader, p->recording.moves.play, run, &start, &end) != TH_OK)
         return false;
+    reset_scroll(p);
     play_search_close(&p->search);
     p->run = run;
     p->start = p->at = start;
@@ -140,6 +154,7 @@ void recording_player_range_toggle(struct recording_player *p) { recording_playe
 /* One block is a column of the bar: the step a press on the bar can make. */
 void recording_player_range_block(struct recording_player *p, int dir) {
     vcr_stop(&p->transport);
+    reset_scroll(p);
     uint64_t block = play_bar_block(&p->hit, p->end - p->start);
     if (dir < 0) p->at = p->at - low(p) > block ? p->at - block : low(p);
     else p->at = high(p) - p->at > block ? p->at + block : high(p);
@@ -197,7 +212,10 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
     if (p->search.open && !p->search.help && len == 1 && (key[0] == 16 || key[0] == 2 || key[0] == 14)) {
         p->search.pending_enter = false;
         p->search.landed = false;
-        if (key[0] != 16) vcr_shuttle(&p->transport, key[0] == 2 ? -1 : 1);
+        if (key[0] != 16) {
+            if (!recording_player_moving(p)) reset_scroll(p);
+            vcr_shuttle(&p->transport, key[0] == 2 ? -1 : 1);
+        }
         else if (recording_player_moving(p)) vcr_stop(&p->transport);
         else {
             if (p->at == high(p)) p->at = low(p);
@@ -216,18 +234,30 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
         return true;
     }
     p->search.landed = false;
+    int pdir = play_page_key(key, len);
+    if (pdir && p->recording.moves.play) {
+        int page = p->frame.rows > 1 ? (int)p->frame.rows - 1 : 20;
+        bool changed = false;
+        (void)th_play_wheel(p->recording.moves.play, 0, 0, pdir > 0 ? page : -page, &changed);
+        p->painted = now;
+        return true;
+    }
     if (len >= 3 && key[0] == 27 && (key[1] == '[' || key[1] == 'O')) {
         unsigned char last = key[len - 1];
         if (last == 'D' || last == 'C') vcr_step_direction(&p->transport, last == 'C' ? 1 : -1);
         else if (last == 'A' || last == 'B') recording_player_range_block(p, last == 'A' ? -1 : 1);
         else if (last == 'H' || last == 'F') {
+            reset_scroll(p);
             p->at = last == 'H' ? low(p) : high(p);
             vcr_stop(&p->transport);
         }
     } else if (len == 1) {
         if (key[0] == 27 || key[0] == '\r' || key[0] == '\n' || key[0] == 'q' || key[0] == 3) return false;
-        if (key[0] == ',' || key[0] == '.') vcr_shuttle(&p->transport, key[0] == '.' ? 1 : -1);
-        else if (!p->ranging && key[0] == '?') {
+        if (key[0] == ',' || key[0] == '.') {
+            if (!recording_player_moving(p)) reset_scroll(p);
+            vcr_shuttle(&p->transport, key[0] == '.' ? 1 : -1);
+        } else if (!p->ranging && key[0] == '?') {
+            if (!recording_player_moving(p)) reset_scroll(p);
             if (p->at == p->start) p->at = p->end;
             p->transport = (vcr_transport){VCR_PLAYING, -1, 8};
         }
@@ -287,6 +317,7 @@ bool recording_player_press(struct recording_player *p, int row, int col, int64_
 }
 
 void recording_player_seek(struct recording_player *p, int col) {
+    reset_scroll(p);
     p->at = p->start + (uint64_t)((double)(p->end - p->start) * play_bar_fraction(&p->hit, col));
     vcr_stop(&p->transport);
     follow(p);
@@ -323,7 +354,7 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     want->cursor_row = cursor.row;
     want->cursor_col = cursor.column;
     uint64_t done = p->at - p->start;
-    want->cursor_visible = cursor.visible && cursor.row < (unsigned)(rows - 1) && cursor.column < (unsigned)cols &&
+    want->cursor_visible = !p->recording.moves.history_up && cursor.visible && cursor.row < (unsigned)(rows - 1) && cursor.column < (unsigned)cols &&
                            (!cursor.blink || done % TH_SECOND_NS < TH_SECOND_NS / 2);
     struct play_bar bar = {.playing = recording_player_moving(p), .dir = p->transport.dir, .speed = p->transport.v,
                            .done_ns = done, .total_ns = p->end - p->start, .remaining = p->remaining,

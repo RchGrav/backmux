@@ -18,6 +18,7 @@ Playback
               Backspace removes a character or undoes a hide when empty.
               Ctrl-H search controls, Ctrl-F whole recording
   Wheel       Scroll the recorded screen. Seeking returns to the prompt.
+  PgUp PgDn   Scroll the recorded screen by a page
   Click       Use a button, or seek on the bar
   h           Show playback controls
   Enter Esc   Return to the live pane (also q)

@@ -370,6 +370,7 @@ int mux_manager_watch_fd(struct mux *m);
 void mux_manager_growth(struct mux *m);
 void mux_play_growth(struct mux *m);
 void mux_play_leave(struct mux *m);
+void mux_play_scroll(struct mux *m, int delta);
 bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release);
 int mux_play_search_fd(struct mux *m);
 int mux_manager_search_fd(struct mux *m);
