@@ -130,9 +130,10 @@ void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n) 
 
 void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
     if (!s) return;
-    backmux_screen_clear_sync(s);
+    int r = clamp_dim(rows, SCREEN_LIMIT), c = clamp_dim(cols, SCREEN_LIMIT);
+    backmux_screen_resize_sync(s, r, c);
     s->pub_gen++;
-    vterm_set_size(s->vt, clamp_dim(rows, SCREEN_LIMIT), clamp_dim(cols, SCREEN_LIMIT));
+    vterm_set_size(s->vt, r, c);
 }
 
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row) {

@@ -121,15 +121,28 @@ static void test_synchronized_update_2026(void) {
     feed(s, "\033c");
     CHECK(!backmux_screen_sync_active(s) && backmux_screen_pub_gen(s) > g1, "RIS clears sync");
 
-    /* Resize barrier releases sync. */
+    /* Resize keeps active sync latched and resizes held snapshot. */
     uint64_t g2 = backmux_screen_pub_gen(s);
-    feed(s, "\033[?2026h\033[HWAIT");
+    feed(s, "\033[?2026h\033[2J\033[HWAIT");
     backmux_screen_resize(s, 5, 24);
-    CHECK(!backmux_screen_sync_active(s) && backmux_screen_pub_gen(s) > g2, "resize clears sync");
+    uint64_t g2_after_resize = backmux_screen_pub_gen(s);
+    CHECK(backmux_screen_sync_active(s) && g2_after_resize > g2,
+          "resize keeps sync active and updates geometry gen");
+    CHECK(backmux_screen_snapshot(s, &snap) == 0 && snap.rows == 5 && snap.cols == 24,
+          "resized held snapshot matches new dimensions");
+    backmux_snapshot_free(&snap);
+    feed(s, " MORE");
+    CHECK(backmux_screen_pub_gen(s) == g2_after_resize,
+          "pub_gen stays frozen across writes after resize during sync");
+    feed(s, "\033[?2026l");
+    CHECK(!backmux_screen_sync_active(s) && backmux_screen_pub_gen(s) > g2_after_resize,
+          "sync closes on ?2026l after resize");
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "WAIT MORE"), "post-resize frame released atomically: %s", line);
 
     /* Explicit end_sync (EOF/detach) releases sync. */
     uint64_t g3 = backmux_screen_pub_gen(s);
-    feed(s, "\033[?2026h\033[HFINAL");
+    feed(s, "\033[?2026h\033[2J\033[HFINAL");
     backmux_screen_end_sync(s);
     CHECK(!backmux_screen_sync_active(s) && backmux_screen_pub_gen(s) > g3, "end_sync clears sync");
     row_text(s, 0, line, sizeof(line));

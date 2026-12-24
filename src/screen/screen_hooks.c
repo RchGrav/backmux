@@ -264,6 +264,37 @@ void backmux_screen_clear_sync(struct backmux_screen *s) {
     if (was_active) s->pub_gen++;
 }
 
+void backmux_screen_resize_sync(struct backmux_screen *s, int rows, int cols) {
+    if (!s || !s->sync_active || !s->sync_snap_valid) return;
+    if (s->sync_snap.rows == rows && s->sync_snap.cols == cols) return;
+    size_t count = (size_t)rows * (size_t)cols;
+    struct backmux_cell *cells = calloc(count, sizeof(*cells));
+    if (!cells) {
+        backmux_screen_clear_sync(s);
+        return;
+    }
+    const struct backmux_cell blank = {
+        .width = 1,
+        .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT,
+    };
+    for (size_t i = 0; i < count; i++) cells[i] = blank;
+    int copy_r = s->sync_snap.rows < rows ? s->sync_snap.rows : rows;
+    int copy_c = s->sync_snap.cols < cols ? s->sync_snap.cols : cols;
+    for (int r = 0; r < copy_r; r++) {
+        memcpy(cells + (size_t)r * (size_t)cols,
+               s->sync_snap.cells + (size_t)r * (size_t)s->sync_snap.cols,
+               (size_t)copy_c * sizeof(*cells));
+        if (copy_c > 0 && cells[(size_t)r * (size_t)cols + (size_t)(copy_c - 1)].width == 2 && copy_c == cols)
+            cells[(size_t)r * (size_t)cols + (size_t)(copy_c - 1)] = blank;
+    }
+    free(s->sync_snap.cells);
+    s->sync_snap.cells = cells;
+    s->sync_snap.rows = rows;
+    s->sync_snap.cols = cols;
+    if (s->sync_snap.cursor_row >= rows) s->sync_snap.cursor_row = rows - 1;
+    if (s->sync_snap.cursor_col >= cols) s->sync_snap.cursor_col = cols - 1;
+}
+
 bool backmux_screen_sync_active(const struct backmux_screen *s) {
     return s && s->sync_active;
 }

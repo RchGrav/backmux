@@ -246,6 +246,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     struct mux *m = &console->mux;
     struct winsize ws;
     m->now = mux_mono_ms();
+    bool was_dirty = m->dirty;
     bool pace_output = m->dirty && m->output_only_dirty;
     m->dirty = false;
     m->output_only_dirty = false;
@@ -311,9 +312,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
     if (!mux_selecting(m)) mux_fx_weather_tick(m);
     int hold = 0;
-    if (!m->dirty && pace_output) {
+    if (!m->dirty && was_dirty) {
         m->dirty = true;
-        if (m->last_render_ms > 0 && m->now - m->last_render_ms < MUX_FRAME_MS) {
+        if (pace_output && m->last_render_ms > 0 && m->now - m->last_render_ms < MUX_FRAME_MS) {
             hold = (int)(MUX_FRAME_MS - (m->now - m->last_render_ms));
             m->output_only_dirty = true;
         }

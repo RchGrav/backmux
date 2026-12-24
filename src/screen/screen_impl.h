@@ -49,6 +49,7 @@ void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCel
 int backmux_screen_capture_live(const struct backmux_screen *s, struct backmux_snapshot *out);
 void backmux_screen_feed_synced(struct backmux_screen *s, const char *bytes, size_t n);
 void backmux_screen_clear_sync(struct backmux_screen *s);
+void backmux_screen_resize_sync(struct backmux_screen *s, int rows, int cols);
 /* libvterm's callbacks for every screen (screen.c); screen_hooks.c adds the
  * two for rows that move and leave, only to a screen that has hooks. */
 extern const VTermScreenCallbacks backmux_screen_callbacks;
