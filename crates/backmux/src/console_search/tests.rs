@@ -371,3 +371,70 @@ fn console_search_deduplicates_pinot_alt_spinners_and_log_cr_updates() {
     let sum = reopened.sync(&sources, &SecretMasker::default(), false).unwrap();
     assert_eq!(sum.files_updated, 2);
 }
+
+#[test]
+fn extract_pinot_indexes_canonical_tails_and_inactive_thalt_slots() {
+    use th::pinot::{recorder::PinotRecorder, vt::PinotVt, Codec};
+
+    let mut rec = PinotRecorder::new(24, 120, Codec::Stored);
+    let mut vt = PinotVt::new(24, 120);
+    let ed3_frame = |cols: usize, lines: &[String]| -> Vec<u8> {
+        let rule = "─".repeat(cols);
+        let mut b = Vec::from(b"\x1b[2J\x1b[3J\x1b[H\x1b[?2026h".as_slice());
+        for l in lines {
+            b.extend_from_slice(format!("{l}\r\n").as_bytes());
+        }
+        b.extend_from_slice(
+            format!("Status\r\n{rule}\r\n> \r\n{rule}\r\nesc\x1b[2A\r\x1b[2C\x1b[?2026l")
+                .as_bytes(),
+        );
+        b
+    };
+    let mut wide: Vec<String> = (0..25)
+        .map(|i| format!("conv message {i:02} anchors session state"))
+        .collect();
+    wide.push("The rain in Spain falls mainly on the plain".to_owned());
+    let mut narrow = wide.clone();
+    *narrow.last_mut().unwrap() = "The rain in Spain ...".to_owned();
+    let mut verbose = Vec::new();
+    for (i, l) in wide.iter().enumerate() {
+        verbose.push(l.clone());
+        verbose.push(format!("  VERBOSE_CONSOLE_SEARCH_77 line {i:02}"));
+    }
+    let init = format!(
+        "{}\r\nStatus\r\n{}\r\n> \r\n{}\r\nesc\x1b[2A\r\x1b[2C",
+        wide.join("\r\n"),
+        "─".repeat(120),
+        "─".repeat(120)
+    );
+    let mut beat = 0u64;
+    let mut step = |bytes: &[u8], resize: Option<(u16, u16)>| {
+        if let Some((r, c)) = resize {
+            vt.on_resize(&mut rec, r, c);
+        }
+        vt.feed(&mut rec, bytes);
+        if vt.on_beat_boundary(&mut rec) {
+            rec.commit_beat(beat);
+            beat += 1;
+        }
+    };
+    step(init.as_bytes(), None);
+    step(&ed3_frame(40, &narrow), Some((24, 40)));
+    step(&ed3_frame(120, &verbose), Some((24, 120)));
+    step(&ed3_frame(40, &narrow), Some((24, 40)));
+    let arch = rec.finish();
+
+    let extracted = super::extract::extract_pinot_archive(&arch, &SecretMasker::default()).unwrap();
+    assert!(
+        extracted
+            .iter()
+            .any(|l| l.kind == SourceKind::Logical && l.text.contains("falls mainly on the plain")),
+        "expected concealed canonical tail in extracted lines"
+    );
+    assert!(
+        extracted
+            .iter()
+            .any(|l| l.kind == SourceKind::Logical && l.text.contains("VERBOSE_CONSOLE_SEARCH_77")),
+        "expected inactive thalt line in extracted lines"
+    );
+}

@@ -196,18 +196,28 @@ pub fn extract_pinot_archive(
     flush_inline_rows(&mut inline_latest, &mut spatial_dedup);
 
     let mut logical_dedup = SlidingDedup::<u64>::new(DEDUP_WINDOW);
-    let total = (player.logical_head as usize).max(archive.logical.lines.len());
-    let skip = usize::from(archive.logical.inherited_rows).min(total);
-    for id in skip..total {
-        let Some(line) = player.get_line(id) else {
-            continue;
+    for slot in (0..player.thalt_slot_count()).rev() {
+        let total = player.thalt_slot_len(slot);
+        let skip = if slot == 0 {
+            usize::from(archive.logical.inherited_rows).min(total)
+        } else {
+            0
         };
-        if line.truncated || line.text.is_empty() {
-            continue;
-        }
-        let text = sanitize_and_mask(&line.text, masker);
-        if !text.is_empty() {
-            logical_dedup.push(id as u64, text, None);
+        for id in skip..total {
+            let Some(line) = player.get_thalt_line(slot, id) else {
+                continue;
+            };
+            if line.truncated {
+                continue;
+            }
+            let canon = line.canonical_text();
+            if canon.is_empty() {
+                continue;
+            }
+            let text = sanitize_and_mask(canon.as_ref(), masker);
+            if !text.is_empty() {
+                logical_dedup.push(id as u64, text, None);
+            }
         }
     }
 

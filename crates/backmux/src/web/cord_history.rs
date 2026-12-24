@@ -118,6 +118,9 @@ pub(super) fn merge_archives(
                     if *undo_off == arch.undo.byte_len() + 1 {
                         arch.undo.push(&th::pinot::undo::UndoEntry::LogicalReflow(rop.inverted()));
                     }
+                } else if let th::pinot::block::BeatOp::ThaltSwitch { delta } = op {
+                    has_open_reflow = true;
+                    arch.undo.push(&th::pinot::undo::UndoEntry::ThaltSwitch { delta: *delta });
                 }
             }
         }
