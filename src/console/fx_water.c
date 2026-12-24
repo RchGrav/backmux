@@ -9,6 +9,9 @@ static const struct fx_rgb SHALLOW = {30, 84, 124}, DEEP = {22, 55, 89}, ABYSS =
                            CREST = {86, 192, 222}, FOAM = {218, 238, 255}, WHITE = {216, 228, 255},
                            MINNOW = {184, 222, 235}, FOWL = {228, 204, 158}, ICE = {206, 242, 255};
 
+/* Columns beside the drain where letters give way with it. */
+#define DRAIN_ROOM 2
+
 static uint8_t classify_cell(const struct backmux_cell *c) {
     if (c->attrs & BACKMUX_ATTR_REVERSE) return 4;
     if (!c->width) return 1;
@@ -22,6 +25,12 @@ static uint8_t classify_cell(const struct backmux_cell *c) {
     if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
     if (ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u') return 5;
     return 1;
+}
+
+/* The open drain pulls straight down through what stands over its button. */
+static bool over_drain(const struct fx *f, size_t i) {
+    int from = f->outlet.left - DRAIN_ROOM, col = (int)(i % (size_t)f->cols);
+    return f->outlet.left > 0 && col >= from && col < from + BM_DRAIN_WIDTH + 2 * DRAIN_ROOM;
 }
 
 /* Independent of the obstacle mask. These directions only steer bubbles. */
@@ -63,10 +72,10 @@ void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *so
     for (size_t i = 0; i < (size_t)f->rows * f->cols; i++) {
         const struct backmux_cell *cell = &in->cells[i];
         paths[i] = bubble_path(cell->ch);
-        // Once submerged, keep the rule open as the vortex draws in
+        // Once submerged, keep the way open as the vortex draws in
         // air. Reclosing it over the funnel would cut off the discharge.
         bypass[i] = draining && water->cover && i + 2 * f->cols < n &&
-                    fx_horizontal_rule(cell->ch) && (water->cover[i + 2 * f->cols] > 192 ||
+                    (fx_horizontal_rule(cell->ch) || (fx_has_text(cell) && over_drain(f, i))) && (water->cover[i + 2 * f->cols] > 192 ||
                     (bypass[i] && (water->cover[i] || water->cover[i + f->cols] || f->outlet.head > 0)));
         if (f->borders && f->borders[i])
             solid[i] = f->flow_mode == BM_FLOW_PANE ? 2 : 0;

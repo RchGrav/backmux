@@ -243,8 +243,8 @@ static void outlet(struct backmux_snapshot in) {
     assert(fx_drain(f, 17, true, &d)); /* toggle closes */
     assert(d.left == 0);
 
-    /* Even with text above button column 17 ('X' at col 24), smart drain placement
-     * automatically picks the unobstructed floor basin and develops a funnel! */
+    /* Text stands above the button at column 17 ('X' at col 24). The drain
+     * pulls straight down through it, and the funnel opens over the button. */
     assert(fx_drain(f, 17, true, &d));
     for (int i = 3; i < 65; i++) free(draw(f, in, i).cells);
     assert(fx_drain(f, 17, false, &d) && d.flow > 0 && d.head > 0);
