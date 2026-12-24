@@ -19,25 +19,33 @@ The user sets project goals, scope, and policy. Agents implement changes, verify
 
 - Implement new application features, orchestration, and long-lived state in Rust by default, starting in `crates/backmux-app` for control flow and keeping reusable services in their owning Rust crates.
 - Limit C changes to existing subsystem maintenance, platform operations, and adapters. Explain any new C code in the change description.
-- Declare the application boundary in `include/backmux/app.h`, separate from library interfaces. Pass batches of events and opaque handles, and document buffer ownership and borrow lifetimes.
+- Declare the application boundary in `include/backmux/app.h`, separate from library interfaces. Pass batches of events and opaque handles, document buffer ownership and borrow lifetimes, and never cross the FFI boundary while holding Rust locks.
 - Give each piece of state a single owner. When migrating a responsibility from C to Rust, delete the C implementation and test behavior across the boundary. Keep the executable entry point and compositor wait loop in Rust.
 
-# Events, not polling
+## Event-driven execution and concurrency
 
-Code that waits for a state change must block on an event rather than sleeping and retrying or waking on a periodic polling timer:
+- **Zero busy-waiting:** Never use `loop` with `sleep`, retry loops, or periodic polling timers to check for state changes, readiness, or external updates. Block on an event via `tokio::select!`, bounded channels, `Notify`, or OS event primitives:
+  - Pipe or socket readiness / closure
+  - Process exit (`pidfd` on Linux, `EVFILT_PROC` on macOS)
+  - File or directory change (`inotify` on Linux, `EVFILT_VNODE` on macOS; watch the parent directory when files are replaced atomically)
+  - A message on the Backmux bus
+- **Eliminate races via ordering:** Always register the watch or subscribe to the channel *before* checking current state so transitions between check and wait are never missed. Poll only where the OS provides no event mechanism (such as filesystems without change notifications) and document why at the call site. Deadlines/timeouts (`--timeout`) that bound an event wait are permitted.
+- **Commands vs. events:** Model imperative requests as **Commands** (sent over bounded `mpsc` or `oneshot` channels) and past-tense state facts as **Events** (published via bounded `broadcast` or `watch` channels). Always use bounded channels (`channel(capacity)`) with an explicit, justified capacity; never introduce unbounded channels.
+- **Actor-style state ownership:** Keep mutable subsystem state owned exclusively by a single task or actor. Interact with state via message passing rather than sharing `Arc<Mutex<T>>` across crate or module boundaries.
+- **Async and compositor hygiene:** Never block the compositor wait loop or hold a `std::sync::Mutex` across an `.await` point. Offload blocking I/O or CPU-heavy work to `tokio::task::spawn_blocking`.
+- **Lifecycle and shutdown:** Every spawned background task must accept a cancellation mechanism (such as `CancellationToken` or channel closure) and drain/exit cleanly when triggered. Never leave detached tasks unmonitored.
 
-- Pipe or socket readiness / closure
-- Process exit (`pidfd` on Linux, `EVFILT_PROC` on macOS)
-- File or directory change (`inotify` on Linux, `EVFILT_VNODE` on macOS; watch the parent directory when files are replaced atomically)
-- A message on the Backmux bus
+## Modularity and boundaries
 
-Register the watch *before* checking current state so transitions between check and wait are not missed, and eliminate races through step ordering rather than retries. Poll only where the OS provides no event mechanism (for example, filesystems without change notifications) and document why at the call site. Deadlines/timeouts (`--timeout`) that bound an event wait are fine.
+- **Domain-driven layout:** Organize modules by vertical domain feature, keeping each domain's events, state transitions, and handlers cohesive.
+- **Strict visibility:** Default to private items and `pub(crate)`. Expose `pub` interfaces only at clean module and crate boundaries.
+- **Pure core, imperative shell:** Keep state transition logic in synchronous, deterministic functions (`(State, Event) -> (State, Vec<Action>)`) separated from async and OS I/O loops so domain logic remains unit-testable without a runtime.
 
 # File size
 
 **Target ~500 lines (hard ceiling: 600 lines, enforced by `scripts/lint_lines.sh` in `make lint` and `scripts/ci.sh`).**
 
-- Start looking to split by responsibility around 400 lines so every first-party source, header, script, and test file stays readable as a unit and holds a single concern in its layer.
+- Start looking to split by responsibility around 400 lines (for example, separating pure state transition logic from async/OS I/O loops) so every first-party source, header, script, and test file stays readable as a unit and holds a single concern in its layer.
 - Split by responsibility—not mechanically at a line number—and do not delete test coverage or needed comments just to fit under 600 lines (move growing unit test suites into dedicated test modules/files instead).
 - Generated files marked `"Do not edit"` (`src/screen/font_data.h`, `gen/`) and vendored code (`third_party/`) are excluded. Legacy exceptions in `scripts/lint_lines.allow` may only shrink or be removed, not grow or gain new entries.
 
@@ -53,3 +61,11 @@ Follow [docs/glossary.md](docs/glossary.md) for project terminology and [docs/he
 # Terminal verification
 
 Verify rendered help and UI changes at supported terminal sizes inside an isolated test session (or a nested `backmux` instance) rather than disturbing active user panes. Exercise TUI changes directly through Backmux's own terminal control (`backmux send`, `backmux wait`, `backmux screenshot`, `backmux open`), so verification dogfoods both the new UI feature and Backmux's terminal-control path at the same time—and report any control or rendering friction you hit as a Backmux defect. Keep the default coordinate ruler for `backmux screenshot <target> --image <file>`, use `--ruler` on text captures when checking pointer coordinates, and follow [DESIGN.md](DESIGN.md) for pane controls, line weights, map colors, and motion.
+
+# Authoritative specifications
+
+Read and follow the applicable repository specification before modifying the subsystem it governs:
+
+- **[docs/general-spec.md](docs/general-spec.md):** Overall Backmux architecture, process-first holder model, `9×9×4` Homes, 4 binary personalities (`backmux-shim`, `pinotcord`, `slim`/`mux`, `full`), 3-tier verified TLS and outbound `wss://` cords, `SPAKE2+` + `BMV1` vault + streaming Aho-Corasick masking, multi-node links, and compositor-isolated NWS weather physics (`0 B` recording impact; never overwrite or shift foreground glyphs or clipboard selection).
+- **[docs/pinotcord-spec.md](docs/pinotcord-spec.md) & [crates/libth/PINOT5.md](crates/libth/PINOT5.md):** Reversible terminal transport, recording, and playback invariants — zero-cost silence (`0 B`), event-driven Clear Hold & Mode `?2026h` resize sync, strict `50%` two-buffer (`spatial_kf` + `spatial_curr`) promotion, independent `2–4 B` resting cursor, 1-bit adaptive `Cell-XOR | 6-Layer Byte-Plane XOR` (`varint((payload.len() << 1) | mode)`), 1-byte `Rank -> Select -> Decay -> Pack` glyph management, Dual-Primary `ED 3` 1D Carry-EOL 1:1 no-wrap scrollback, dynamic `>= 5`-row bottom chatbox protection, and **never mutating or reinterpreting PTY output emitted to the live terminal**.
+- **[docs/harness-intelligence-spec.md](docs/harness-intelligence-spec.md):** Ingest the 47-harness registry strictly for discovery, zero-install/install distribution, and SVG-derived console watermarks; execute full native harness CLIs/TUIs directly (do not build new ACP runtime wrappers), relay remote `$BROWSER` launches and localhost OAuth callbacks, stream structured full logs into `.traj.zst`, intercept `detail_toggle_key` (e.g. `Ctrl-O`) into the filtered trajectory viewer, and expose uniform Monty Python bindings. Use [docs/harness-deep-research-prompt.md](docs/harness-deep-research-prompt.md) when populating or verifying `HarnessIntelligenceRecord` entries.

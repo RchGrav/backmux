@@ -47,6 +47,10 @@ is available without a network connection or separate documentation files.
 
 ## Understand the design
 
+- [System overview and architecture](general-spec.md): authoritative present-tense design covering process-first lifetime, `9×9×4` Homes, Pinot v3.0, 47-harness intelligence, binary personalities, 3-tier TLS and outbound `wss://` cords, `SPAKE2+` and `BMV1` vault, multi-node links, and NWS weather physics.
+- [Pinot unified transport and recording specification (v3.0)](pinotcord-spec.md): full byte-accurate master contract for two-buffer `50%` promotion, 1-bit adaptive `Cell-XOR | 6-Layer Byte-Plane XOR`, independent resting cursor, 1-byte glyph scoring, Dual-Primary `ED 3` 1D Carry-EOL scrollback, and `PNSTRM01`.
+- [Harness intelligence and 47-harness specification](harness-intelligence-spec.md): native CLI/TUI execution, SVG console watermarks, `Ctrl-O` -> `.traj.zst` interception, remote `$BROWSER` OAuth relay, `HarnessIntelligenceRecord` JSON schema, and Monty Python orchestration.
+- [47-harness deep research prompt and schema](harness-deep-research-prompt.md): roster, 4-tier evidence standard, and extraction checklist for populating verified `HarnessIntelligenceRecord` entries.
 - [Rex and Backmux](rex-comparison.md) compares recovery, remote work, agent activity and scripting, with proposals for further testing.
 - [Agents panel proposal](agents-panel-spec.md) covers background activity, file review, permissions and session management.
 - [Agent verification](agent-verification-20261219.md) records local checks for messaging, file review, selection and account access.

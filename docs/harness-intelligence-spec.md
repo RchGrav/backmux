@@ -1,7 +1,7 @@
 # Backmux Harness Intelligence & Enhanced 47-Harness JSON Specification
 
 **Status:** Authoritative design specification for native harness discovery, `Ctrl-O` full-log interception, Zstd trajectory indexing, and Monty Python orchestration across all 47 AI coding agent CLI harnesses.  
-**Related specs:** [pinotcord-spec.md](pinotcord-spec.md) (v3.0 unified visual + `.traj.zst` durable trajectory model).
+**Related specs:** [general-spec.md](general-spec.md) · [pinotcord-spec.md](pinotcord-spec.md) (v3.0 unified visual + `.traj.zst` durable trajectory model) · [harness-deep-research-prompt.md](harness-deep-research-prompt.md).
 
 ---
 
