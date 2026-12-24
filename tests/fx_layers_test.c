@@ -199,68 +199,6 @@ static void rain_on_soil(void) {
     fx_free(f);
 }
 
-/* A foreground prompt must neither dam Ocean nor knock wildlife out of
- * alignment. Compare every half-column during the cast and first tug. */
-static void ocean_behind_prompt(void) {
-    struct backmux_cell clear[W*H], busy[W*H];
-    struct backmux_snapshot blank = {.rows = H, .cols = W, .cells = clear}, text = blank;
-    text.cells = busy;
-    struct fx *a = start(FX_OCEAN), *b = start(FX_OCEAN);
-    for (int i = 0; i < W * H; i++)
-        clear[i] = busy[i] = (struct backmux_cell){.ch = ' ', .width = 1, .fg = {220,220,220}};
-    fx_set_water_prefs(a, BM_FLOW_ZONE, BM_DRAIN_SOIL, true);
-    fx_set_water_prefs(b, BM_FLOW_ZONE, BM_DRAIN_OPEN, true);
-    bool purple = false;
-    for (int t=0; t<=340; t+=2) {
-        int row = (t/4)%H;
-        for (int i=0; i<W*H; i++) busy[i].ch = i/W == row ? 'x' : ' ';
-        struct backmux_snapshot out_a, out_b;
-        assert(!fx_draw(a, &blank, NULL, &out_a, t*FX_STEP_MS));
-        assert(!fx_draw(b, &text, NULL, &out_b, t*FX_STEP_MS));
-        if (t) {
-            const float *da = fx_storm_depth(a,H,W), *db = fx_storm_depth(b,H,W);
-            assert(da && db && !memcmp(da, db, W*H*2*sizeof(float)));
-        }
-        for (int i=0; i<W*H; i++) {
-            struct backmux_cell c = out_a.cells[i];
-            if (i/W == row) assert(out_b.cells[i].ch == 'x');
-            else assert(c.ch == out_b.cells[i].ch);
-            purple |= c.ch > 0x2800 && c.fg[2] > c.fg[0] && c.fg[0] > c.fg[1]+30;
-        }
-        free(out_a.cells);
-        free(out_b.cells);
-    }
-    assert(purple && fx_cursor_shown(a) && !fx_test_emitted(a));
-    const float *sea = fx_storm_depth(a, H, W);
-    double initial = 0;
-    for (int i = 0; i < H * W * 2; i++) initial += sea[i];
-    assert(fabs(initial - H*W*8./3.) < 0.02);
-    // Inhabitants drive a squall only after the fishing and beach routine.
-    fx_set_water_prefs(b, BM_FLOW_ZONE, BM_DRAIN_MANUAL, false);
-    for (int t = 344; t <= 3660; t += 4) {
-        struct backmux_snapshot out_a, out_b;
-        assert(!fx_draw(a, &blank, NULL, &out_a, t*FX_STEP_MS));
-        assert(!fx_draw(b, &text, NULL, &out_b, t*FX_STEP_MS));
-        free(out_a.cells);
-        free(out_b.cells);
-    }
-    assert(fx_test_emitted(a) > 100 && !fx_test_emitted(b));
-    // Include the droplets still in flight, then check the settled sea.
-    assert(fabs(fx_test_volume(a) - initial) < 0.04);
-    fx_set_water_prefs(a, BM_FLOW_ZONE, BM_DRAIN_MANUAL, false);
-    for (int t = 3664; t <= 4020; t += 4) {
-        struct backmux_snapshot out;
-        assert(!fx_draw(a, &blank, NULL, &out, t*FX_STEP_MS));
-        free(out.cells);
-    }
-    sea = fx_storm_depth(a, H, W);
-    double after = 0;
-    for (int i = 0; i < H * W * 2; i++) after += sea[i];
-    assert(fabs(after - initial) < 0.04);
-    fx_free(a);
-    fx_free(b);
-}
-
 static void steady_drain_button(void) {
     struct backmux_cell cells[W * H] = {0}, bar[BM_DRAIN_WIDTH];
     struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out;
@@ -273,52 +211,6 @@ static void steady_drain_button(void) {
         assert(bar[2].ch == (t ? 'O' : 'R'));
         free(out.cells);
     }
-    fx_free(f);
-}
-
-static void pan_behind_text(void) {
-    struct backmux_cell cells[W*H];
-    struct backmux_snapshot in = {.rows=H, .cols=W, .cells=cells}, out;
-    struct fx *f = start(FX_OCEAN);
-    for (int i=0;i<W*H;i++)
-        cells[i]=(struct backmux_cell){.width=1,.ch=i%13 ? ' ' : 'M'};
-    int first=-1;
-    for (int t=0;t<80;t++) {
-        if (t==4) fx_pan(f,1,1);
-        assert(!fx_ocean_view(f,&in,&out,t*FX_STEP_MS));
-        assert(out.rows==H && out.cols==W);
-        for (int i=0;i<W*H;i+=13) assert(out.cells[i].ch=='M');
-        free(out.cells);
-        const float *d=fx_view_depth(f,H,W);
-        if (!t) continue;
-        assert(d);
-        int r=0;
-        while (r<H && d[2*r*W]<0.1f) r++;
-        if (t==2) first=r;
-        if (t==79) assert(r<first);
-    }
-    // Compress the same volume into a narrower view. The original
-    // solver still generates a moving wave, with sky above the island.
-    in.cols=W/2;
-    in.rows=14;
-    for(int i=0;i<W*H;i++) cells[i].ch=' ';
-    float min=1000, max=0;
-    bool palm=false;
-    for(int t=80;t<230;t++) {
-        assert(!fx_ocean_view(f,&in,&out,t*FX_STEP_MS));
-        const float *d=fx_view_depth(f,in.rows,in.cols);
-        assert(d);
-        float height=0;
-        for(int r=0;r<in.rows;r++) height+=d[2*r*in.cols+6];
-        if(height<min) min=height;
-        if(height>max) max=height;
-        for(int i=0;i<in.rows*in.cols;i++) {
-            struct backmux_cell c=out.cells[i];
-            if(t>180 && c.ch>0x2800 && c.fg[1]>c.fg[0]+50 && c.fg[1]>c.fg[2]+40) palm=true;
-        }
-        free(out.cells);
-    }
-    assert(palm && max-min>0.15f);
     fx_free(f);
 }
 
@@ -397,40 +289,6 @@ static void rain_on_tree_branches(void) {
     fx_free(f);
 }
 
-static void shared_storm_and_ocean(void) {
-    struct backmux_cell cells[W*H];
-    for (int i=0; i<W*H; i++) cells[i]=(struct backmux_cell){.width=1, .ch=' '};
-    struct backmux_snapshot in = {.rows=H, .cols=W, .cells=cells}, out;
-    struct fx *sea = start(FX_OCEAN), *sky = start(FX_STORM);
-    struct fx_rain_area right = {0, W/2, H, W/2, NULL};
-    fx_rain_areas(sea, &right, 1, false);
-    fx_set_rain(sea, bm_rain_index("heavy"));
-    for (int t=0; t<=360; t+=2) {
-        assert(!fx_ocean_view(sea, &in, &out, t*FX_STEP_MS));
-        free(out.cells);
-    }
-    // The emitter covers a half-pane, independent of camera padding.
-    assert(fx_test_emitted(sea) > 300 && fx_test_emitted(sea) < 370);
-    double volume = fx_test_volume(sea);
-    fx_rain_areas(sea, NULL, 0, true);
-    struct fx_rain_area all = {0, 0, H, W, sea};
-    fx_rain_areas(sky, &all, 1, false);
-    fx_set_rain(sky, bm_rain_index("heavy"));
-    uint64_t before = fx_test_emitted(sea);
-    for (int t=362; t<=720; t+=2) {
-        assert(!fx_draw(sky, &in, NULL, &out, t*FX_STEP_MS));
-        free(out.cells);
-        assert(!fx_ocean_view(sea, &in, &out, t*FX_STEP_MS));
-        free(out.cells);
-    }
-    assert(fx_test_emitted(sea) > before + 500);
-    assert(!fx_storm_depth(sky,H,W));
-    assert(fabs(fx_test_balance(sky)) < 0.001);
-    assert(fabs(fx_test_volume(sea)-volume) < 0.02);
-    fx_free(sky);
-    fx_free(sea);
-}
-
 /* A mouse-aware program can keep a selection after button release.
  * Weather must preserve it even while the mux has no drag of its own. */
 static void submerged_selection(void) {
@@ -467,13 +325,10 @@ static void submerged_selection(void) {
 
 void test_effect_layers(void) {
     submerged_selection();
-    shared_storm_and_ocean();
     rain_on_tree_branches();
     thin_water_on_letters();
     drop_accelerates_and_responds_to_wind();
-    pan_behind_text();
     steady_drain_button();
-    ocean_behind_prompt();
     rainfall_on_dry_ground();
     rain_on_soil();
     reported_rainfall();

@@ -24,7 +24,6 @@
  *   vortex   switching views: a black hole swallows the frame; after
  *            fx_stop the frame it is given bursts out of it.
  *   ripple   while typing: each fx_key drops a pebble in water.
- *   ocean    a standing sea with swells, an island and aquatic life.
  *   storm    drifting clouds, lightning and rain that collects on text.
  *   snow and sand settle on text and fall through gaps.
  *   sun and flock animate birds across the screen.
@@ -45,9 +44,9 @@
 #define FX_STEP_MS 16
 
 enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA,
-               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_FOG, FX_BREEZE, FX_OCEAN, FX_KINDS };
+               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_FOG, FX_BREEZE, FX_KINDS };
 
-static inline bool fx_is_water(int kind) { return kind == FX_STORM || kind == FX_OCEAN; }
+static inline bool fx_is_water(int kind) { return kind == FX_STORM; }
 
 enum fx_phase {
     FX_OFF,     /* not running: fx_draw copies the frame unchanged */
@@ -57,15 +56,6 @@ enum fx_phase {
 };
 
 struct fx;
-
-/* Pane coordinates in the workspace. Screen Ocean takes rain from these
- * panes. Screen Storm hands entering drops to their independent seas. */
-struct fx_rain_area {
-    int row, col, rows, cols;
-    struct fx *sea;
-};
-/* The caller owns the area array and clears it immediately after drawing. */
-void fx_rain_areas(struct fx *, const struct fx_rain_area *, size_t count, bool receiving);
 
 /* An effect of kind, stopped. seed 0 takes a seed from the clock; any
  * other seed repeats the same animation. NULL on allocation failure. */
@@ -134,9 +124,6 @@ int64_t fx_due_in(const struct fx *f, int64_t now);
 bool fx_cursor_shown(const struct fx *f);
 
 /* Borrow until the next storm update. A resize can precede that update. */
-int fx_ocean_view(struct fx *, const struct backmux_snapshot *, struct backmux_snapshot *, int64_t now);
-const float *fx_view_depth(struct fx *, int rows, int cols);
-void fx_pan(struct fx *, int dx, int dy);
 const float *fx_storm_depth(const struct fx *f, int rows, int cols);
 /* Restore terminal and pane controls after painting a same-size layer.
  * The optional border mask has one byte per cell. A hidden cursor has row -1. */

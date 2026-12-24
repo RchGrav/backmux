@@ -348,12 +348,11 @@ void mux_fx_start_scene(struct mux *m, int kind) {
             f->sky_at = 0;
         }
     }
-    /* One simulation per screen effect. A second Ocean would replace
-     * its part of the shared sea with a different water level. */
+    /* One simulation per screen effect. A second one would replace its
+     * part of the shared water with a different level. */
     for (int i = 0; kind >= 0 && i < MUX_FX_SLOTS; i++) {
         struct mux_fx_slot *s = &f->slots[i];
         if (s->role == MUX_FX_PANE && (int)s->kind == kind) mux_fx_slot_clear(s);
-        else if (mux_fx_rain_on_sea(f, s)) fx_start(s->fx, m->now);
     }
     m->dirty = true;
 }
@@ -416,11 +415,10 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save) {
     m->dirty = true;
 }
 
-bool mux_fx_has_water_scene(const struct mux *m, bool rain_only) {
+bool mux_fx_has_water_scene(const struct mux *m) {
     if (!m || !m->fx) return false;
     for (int i = 0; i < MUX_FX_TOTAL; i++)
-        if (m->fx->slots[i].fx && !m->fx->slots[i].hidden && (m->fx->slots[i].kind == FX_STORM ||
-                                  (!rain_only && m->fx->slots[i].kind == FX_OCEAN))) return true;
+        if (m->fx->slots[i].fx && !m->fx->slots[i].hidden && fx_is_water(m->fx->slots[i].kind)) return true;
     return false;
 }
 
@@ -428,7 +426,6 @@ bool mux_fx_has_water_scene(const struct mux *m, bool rain_only) {
 static struct fx *drain_target(struct mux *m, int *left) {
     struct pane *p = m->active;
     if (p && p->visible && fx_is_water(mux_fx_active_pane_kind(m))) {
-        if (mux_fx_scene_kind(m) == FX_OCEAN) return m->fx->world->fx;
         if (left && *left > 0) {
             *left -= p->col;
             if (*left < 1 || *left + BM_DRAIN_WIDTH > p->cols)
@@ -515,7 +512,6 @@ static int64_t frames_due(const struct mux *m) {
     int64_t best = slot_due(&f->screen, m->now);
     bool hold = mux_sliding(m) || mux_selecting(m);
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
-        if (mux_fx_rain_on_sea(f, &f->slots[i])) continue;
         if (hold && i < MUX_FX_WORLD_SLOT && f->slots[i].role != MUX_FX_PANE) continue;
         if (i == MUX_FX_SCENE_SLOT && mux_fx_shared_sun(f)) continue;
         int64_t d = slot_due(&f->slots[i], m->now);

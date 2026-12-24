@@ -309,7 +309,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
 }
 
 void mux_draw_bar(struct mux *m, bool effects) {
-    draw_bar(m, effects && bm_bar_btn_visible(m->bar, BM_BTN_DRAIN) && mux_fx_has_water_scene(m, false));
+    draw_bar(m, effects && bm_bar_btn_visible(m->bar, BM_BTN_DRAIN) && mux_fx_has_water_scene(m));
 }
 
 static int hit_x0(const struct mux *m, enum bar_act act) {

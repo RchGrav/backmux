@@ -73,9 +73,6 @@ mod fx_stubs {
         pub depth: *const f32, pub cover: *const u8, pub foam: *const u8,
         pub sub_depth: *const u8, pub fx_dots: *const u8, pub fx_kind: *const u8, pub fx_tone: *const u8,
     }
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    pub struct View { pub x: i32, pub y: i32, pub width: i32, pub height: i32, pub anchor: i32 }
 
     #[no_mangle] pub extern "C" fn bm_rain_index(_: *const c_char) -> i32 { -1 }
     #[no_mangle] pub extern "C" fn bm_rain_count() -> i32 { 0 }
@@ -88,26 +85,18 @@ mod fx_stubs {
     #[no_mangle] pub extern "C" fn bm_weather_ack(_: *const c_char) {}
     #[no_mangle] pub extern "C" fn bm_pool_create() -> *mut c_void { ptr::null_mut() }
     #[no_mangle] pub extern "C" fn bm_pool_free(_: *mut c_void) {}
-    #[no_mangle] pub extern "C" fn bm_pool_ocean(_: *mut c_void) {}
-    #[no_mangle] pub extern "C" fn bm_pool_anchor(_: *mut c_void, _: i32, _: i32, _: i32) {}
-    #[no_mangle] pub extern "C" fn bm_pool_squall(_: *const c_void) -> f32 { 0.0 }
     #[no_mangle] pub extern "C" fn bm_pool_volume(_: *const c_void) -> f64 { 0.0 }
     #[no_mangle] pub extern "C" fn bm_pool_has_water(_: *const c_void) -> bool { false }
     #[no_mangle] pub extern "C" fn bm_pool_absorbed(_: *const c_void) -> f64 { 0.0 }
     #[no_mangle] pub extern "C" fn bm_pool_discharge(_: *mut c_void, _: *const u8, o: Outlet, _: *const c_void, _: usize) -> Outlet { o }
     #[no_mangle] pub extern "C" fn bm_pool_configure(_: *mut c_void, _: i32, _: i32, _: bool, _: f32, _: i32, _: f32, _: f32) {}
-    #[no_mangle] pub extern "C" fn bm_pool_dividers(_: *mut c_void, _: *mut u8, _: i32, _: i32, _: *const c_void, _: usize, _: i32, _: i32) {}
+    #[no_mangle] pub extern "C" fn bm_pool_dividers(_: *mut c_void, _: *mut u8, _: i32, _: i32, _: *const c_void, _: usize) {}
     #[no_mangle] pub extern "C" fn bm_pool_step(_: *mut c_void, _: i32, _: i32, _: *const u8, _: *const u8) -> Water {
         Water { depth: ptr::null(), cover: ptr::null(), foam: ptr::null(), sub_depth: ptr::null(), fx_dots: ptr::null(), fx_kind: ptr::null(), fx_tone: ptr::null() }
     }
     #[no_mangle] pub extern "C" fn bm_pool_add(_: *mut c_void, _: i32, _: i32, _: f32) {}
     #[no_mangle] pub extern "C" fn bm_pool_impact(_: *mut c_void, _: i32, _: i32, _: f32, _: f32) {}
     #[no_mangle] pub extern "C" fn bm_pool_disturb(_: *mut c_void, _: i32, _: i32, _: f32, _: bool) {}
-    #[no_mangle] pub extern "C" fn bm_camera_create() -> *mut c_void { ptr::null_mut() }
-    #[no_mangle] pub extern "C" fn bm_camera_free(_: *mut c_void) {}
-    #[no_mangle] pub extern "C" fn bm_camera_track(_: *mut c_void, _: *const c_void) {}
-    #[no_mangle] pub extern "C" fn bm_camera_pan(_: *mut c_void, _: i32, _: i32) {}
-    #[no_mangle] pub extern "C" fn bm_camera_frame(_: *mut c_void, _: i32, _: i32, _: i64, _: *const u8, _: bool) -> View { View::default() }
     #[no_mangle] pub extern "C" fn bm_scene_create(_: i32, _: u32) -> *mut c_void { ptr::null_mut() }
     #[no_mangle] pub extern "C" fn bm_scene_free(_: *mut c_void) {}
     #[no_mangle] pub extern "C" fn bm_scene_set_sky(_: *mut c_void, _: Sky) {}

@@ -16,7 +16,6 @@ mod ground;
 mod local;
 mod location;
 mod nws;
-mod ocean;
 mod octopus;
 mod outlet;
 mod pressure;
@@ -75,8 +74,6 @@ pub struct Pool {
     remainder: f64,
     spilled: f64,
     ground: ground::Ground,
-    ocean: Option<ocean::Island>,
-    actor: Option<(i32,i32)>,
     octopus: Option<octopus::Octopus>,
     cover: Vec<u8>,
     foam: Vec<u8>,
@@ -123,8 +120,6 @@ impl Default for Pool {
             remainder: 0.,
             spilled: 0.,
             ground: ground::Ground::default(),
-            ocean: None,
-            actor: None,
             octopus: None,
             cover: Vec::new(),
             foam: Vec::new(),
@@ -236,13 +231,6 @@ impl Pool {
             self.spilled += budget;
             return;
         }
-        if self.ocean.is_some() {
-            if self.tick == 0 {
-                self.fill_sea(solid);
-                budget = self.volume();
-            }
-            self.swell();
-        }
         self.tick = self.tick.wrapping_add(1);
         self.visited.resize(w * h, 0);
         self.fall_speed.resize(w * h, 0.);
@@ -288,7 +276,7 @@ impl Pool {
 
                 // A thin bead losing its support falls from its actual
                 // height. Bulk water still compacts into the basin below.
-                if amount <= 1. && amount > 0.01 && !self.draining && self.ocean.is_none()
+                if amount <= 1. && amount > 0.01 && !self.draining
                     && y + 2 < h && solid[(i + w) / 2] == 0 && self.depth[i + w] == 0.
                     && (y == 0 || self.depth[i - w] == 0.)
                     && self.spawn_parcel(x as f32 + 0.5, (4 * y + 4) as f32 - amount,

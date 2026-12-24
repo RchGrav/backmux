@@ -43,27 +43,6 @@ static uint8_t bubble_path(uint32_t ch) {
     return ch <= 'm' ? 1 : 2;
 }
 
-static void ocean_ledges(const struct fx *f, const struct bm_water *water, uint8_t *solid,
-                         const struct backmux_snapshot *in) {
-    // Only Storm can catch rain on dry text above the sea. A submerged
-    // prompt or a moving pane divider must never become an underwater wall.
-    for (int x = 0; x < f->cols; x++) {
-        int top = f->rows;
-        while (top && water->cover[(size_t)(top-1)*f->cols+x] > 32) top--;
-        for (int y = 0; y + 1 < top; y++) {
-            size_t i = (size_t)y*f->cols+x;
-            if ((f->borders && f->borders[i]) || !fx_has_text(&in->cells[i])) continue;
-            bool exposed = f->receiving;
-            for (size_t k=0; !exposed && k<f->rain_count; k++) {
-                const struct fx_rain_area *a = &f->rain_areas[k];
-                int r = y - f->view.y - a->row, c = x - f->view.x - a->col;
-                exposed = r >= 0 && r < a->rows && c >= 0 && c < a->cols;
-            }
-            if (exposed) solid[i] = classify_cell(&in->cells[i]);
-        }
-    }
-}
-
 void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *solid,
                    const struct backmux_snapshot *in) {
     size_t n = (size_t)f->rows * f->cols;
@@ -79,13 +58,8 @@ void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *so
                     (bypass[i] && (water->cover[i] || water->cover[i + f->cols] || f->outlet.head > 0)));
         if (f->borders && f->borders[i])
             solid[i] = f->flow_mode == BM_FLOW_PANE ? 2 : 0;
-        else if (f->ops == &fx_ocean_ops) solid[i] = 0;
         else if (bypass[i]) solid[i] = 0;
         else solid[i] = classify_cell(cell);
-    }
-    if (f->ops == &fx_ocean_ops) {
-        if (!water->cover || (!f->rain_count && !f->receiving)) return;
-        ocean_ledges(f, water, solid, in);
     }
     // The solver stops at the top edge of a blocked row. Place that
     // edge at the bottom of the glyph. Pane walls stay in place.
@@ -170,25 +144,13 @@ static struct fx_rgb wfx_color(uint8_t kind) {
     case BM_WFX_ICE:    return ICE;
     case BM_WFX_GRASS:  return (struct fx_rgb){132, 182, 91};
     case BM_WFX_OCTOPUS: return (struct fx_rgb){188, 112, 255};
-    case BM_WFX_GLASS:   return (struct fx_rgb){71, 238, 202};
-    case BM_WFX_FIRE:    return (struct fx_rgb){255, 123, 39};
-    case BM_WFX_SMOKE:   return (struct fx_rgb){181, 190, 201};
-    case BM_WFX_BALL:    return (struct fx_rgb){254, 244, 219};
-    case BM_WFX_TRUNK:   return (struct fx_rgb){188, 122, 67};
-    case BM_WFX_ROD:     return (struct fx_rgb){212, 196, 156};
-    case BM_WFX_LINE:    return (struct fx_rgb){189, 218, 225};
-    case BM_WFX_SAND:    return (struct fx_rgb){235, 175, 96};
-    case BM_WFX_PALM:    return (struct fx_rgb){100, 211, 132};
-    case BM_WFX_ANGLER:  return (struct fx_rgb){246, 225, 187};
-    case BM_WFX_LURE:    return (struct fx_rgb){255, 116, 81};
     case BM_WFX_CRICKET:return (struct fx_rgb){255, 201, 104};
     default:            return CREST;
     }
 }
 
 void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots, const uint8_t *solid,
-                    const struct backmux_snapshot *in, struct backmux_snapshot *out,
-                    const float *glow, float flash, float fade) {
+                    struct backmux_snapshot *out, const float *glow, float flash, float fade) {
     if (!water->cover || fade <= 0) return;
     static const uint8_t wet[2][5] = {{0, 64, 68, 70, 71}, {0, 128, 160, 176, 184}};
     int pw = (f->cols + 1) / 2;
@@ -199,17 +161,6 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             size_t i = (size_t)y * f->cols + c;
             uint8_t cov = water->cover[i];
             if (!cov) remainder = 0;
-            // Clear the sky layer's stray dots behind the island. The
-            // original program glyph and the cursor remain in front.
-            if (f->ops == &fx_ocean_ops && water->fx_dots[i] && !fx_has_text(&in->cells[i]) &&
-                in->cells[i].width == 1 && !(in->cells[i].attrs & BACKMUX_ATTR_REVERSE))
-            {
-                out->cells[i].ch = in->cells[i].ch;
-                // Rain falls behind the castaway and his props.
-                dots->bits[i] = 0;
-                dots->level[i] = 0;
-            }
-
             /* Render airborne waterfall arcs and paddling waterfowl even in cells above `cover`. */
             if (!cov) {
                 if (water->fx_dots && water->fx_dots[i] && !fx_has_text(&out->cells[i])) {
@@ -244,7 +195,7 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
 
             bool ledge = y + 1 < f->rows && solid[i + f->cols] && solid[i + f->cols] != 2;
             bool film = !under && y + 1 < f->rows &&
-                        (ledge || (f->ops != &fx_ocean_ops && water->cover[i + f->cols] < 32));
+                        (ledge || water->cover[i + f->cols] < 32);
             if (!film) remainder = 0;
             if (film) {
                 float shallow = fminf(depth[0], depth[1]);

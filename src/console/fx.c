@@ -11,7 +11,6 @@
 
 static const struct fx_ops *const kinds[FX_KINDS] = {
     [FX_RIPPLE] = &fx_ripple_ops,
-    [FX_OCEAN] = &fx_ocean_ops,
     [FX_STORM] = &fx_storm_ops,
     [FX_BURN] = &fx_burn_ops,
     [FX_VORTEX] = &fx_vortex_ops,
@@ -56,10 +55,6 @@ void fx_set_level(struct fx *f, float level) {
 }
 
 void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines, size_t count) {
-    if (f->ops == &fx_ocean_ops && !f->rain_count) {
-        sky.rain = sky.snow = sky.thunder = 0;
-        sky.air = BM_NORMAL;
-    }
     f->sky = sky;
     f->lines = lines;
     f->line_count = count;
@@ -68,8 +63,8 @@ void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines,
 
 void fx_set_water_prefs(struct fx *f, int flow_mode, int drain_mode, bool life) {
     if (!f) return;
-    f->flow_mode = f->ops == &fx_ocean_ops ? BM_FLOW_ZONE : flow_mode;
-    f->drain_mode = f->ops == &fx_ocean_ops ? BM_DRAIN_MANUAL : drain_mode;
+    f->flow_mode = flow_mode;
+    f->drain_mode = drain_mode;
     f->life_on = life;
 }
 
@@ -107,7 +102,6 @@ void fx_guess_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
 void fx_free(struct fx *f) {
     if (!f) return;
     fx_set_phase(f, FX_OFF);
-    fx_camera_free(f);
     free(f);
 }
 
@@ -155,8 +149,6 @@ void fx_stop(struct fx *f, int64_t now) {
 }
 
 void fx_key(struct fx *f, int row, int col) {
-    row += f->view.y;
-    col += f->view.x;
     if (f->phase == FX_RUNNING && f->begun && f->ops->key) f->ops->key(f, row, col);
     if (f->background && f->background->phase == FX_RUNNING && f->background->begun && f->background->ops->key)
         f->background->ops->key(f->background, row, col);
@@ -289,7 +281,7 @@ static void paint(struct fx *f, const struct backmux_snapshot *in, const struct 
     advance(f, in, now);
     f->fraction = fx_clamp01((now - f->clock) / (float)FX_STEP_MS);
     if (f->phase == FX_OFF) return;
-    if ((f->ops == &fx_storm_ops && f->weather) || f->ops == &fx_ocean_ops) {
+    if (f->ops == &fx_storm_ops && f->weather) {
         weather_background(f, in, out, now);
     } else if (f->sky.daylight < 1 && (f->ops == &fx_storm_ops || f->ops == &fx_snow_ops)) {
         for (size_t i = 0; i < (size_t)in->rows * in->cols; i++)

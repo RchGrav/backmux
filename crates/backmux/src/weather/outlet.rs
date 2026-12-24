@@ -333,7 +333,6 @@ impl Pool {
                         + hysteresis
                         + 0.35 * center_bias
                         + button_bias
-                        - self.ocean.as_ref().map_or(0., |o| o.outlet_penalty(axis, v_reach.max(MIN_REACH)))
                         - if visible(axis) { 0. } else { 1000. };
 
                     if best.is_none_or(|b| score > b.score) {
@@ -408,7 +407,7 @@ impl Pool {
         } else {
             (self.w / 4).saturating_sub(3)
         };
-        let button = if d.left >= 1 && self.ocean.is_none() { self.under_button(solid, pref_left) } else { None };
+        let button = if d.left >= 1 { self.under_button(solid, pref_left) } else { None };
         let mut sites = self.select_drain_sites(solid, pref_left, button, lines);
         // Puddles that cannot reach the button drain where they stand.
         for s in sites.iter_mut().filter(|s| button.is_some_and(|b| s.left_col != b)) {

@@ -35,7 +35,7 @@ fn seed(i: usize) -> u32 {
 
 impl Pool {
     fn light_rain(&self) -> bool {
-        self.ocean.is_none() && self.ground.rain > 0. && self.ground.rain <= super::rain::LIGHT
+        self.ground.rain > 0. && self.ground.rain <= super::rain::LIGHT
     }
 
     /// On a dry floor, drizzle leaves a damp spot. Only newly arrived

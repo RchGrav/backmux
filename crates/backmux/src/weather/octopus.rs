@@ -12,10 +12,8 @@ enum Action {
     Chase,
     Flip,
     Catch,
-    Tug,
     Burp,
     Escape,
-    Follow,
 }
 
 #[derive(Default)]
@@ -27,7 +25,6 @@ pub(super) struct Octopus {
     heading: i32,
     action: Action,
     age: u32,
-    lure: bool,
     rest: u32,
 }
 
@@ -63,10 +60,9 @@ impl Pool {
             if self.draining {
                 return;
             }
-            let sea = self.ocean.is_some();
-            // Storm visits are rare and require deeper water than Ocean.
-            // Use the scene clock so spawning never changes the rain RNG.
-            if sea && self.tick % 90 != 24 || !sea && (!self.tick.is_multiple_of(911) || !self.rng.is_multiple_of(4)) {
+            // Visits are rare and require deep water. Use the scene
+            // clock so spawning never changes the rain RNG.
+            if !self.tick.is_multiple_of(911) || !self.rng.is_multiple_of(4) {
                 return;
             }
             let mut found = None;
@@ -75,7 +71,7 @@ impl Pool {
                 if let Some((sy, col)) = self.surface_dot_y(solid, ix) {
                     let x = ix as f32;
                     let y = sy + col * 0.57;
-                    if col >= if sea { 17. } else { 36. } && self.open_water(solid, x, y) {
+                    if col >= 36. && self.open_water(solid, x, y) {
                         found = Some(Octopus {
                             x,
                             y,
@@ -125,44 +121,21 @@ impl Octopus {
                     .total_cmp(&(b.x - self.x).hypot(b.y - self.y))
             })
             .map(|(i, f)| (i, f.x, f.y));
-        let lure = p.fishing_spot();
         let axis = p.vortex.axis();
         if (p.draining || axis != 0) && self.action != Action::Escape {
             self.act(Action::Escape);
-        }
-        let swimmer = p.ocean.as_mut().and_then(|island| {
-            let (x, surface) = island.rescue.pursuit?;
-            if (x - self.x).abs() < 13. && self.y - surface < 12. {
-                island.rescue.startled = true;
-            }
-            Some((x, surface))
-        });
-        if self.action != Action::Escape {
-            if swimmer.is_some() && self.action != Action::Follow {
-                self.act(Action::Follow);
-            } else if swimmer.is_none() && self.action == Action::Follow {
-                self.act(Action::Watch);
-            }
         }
         self.vx *= 0.948;
         self.vy *= 0.948;
         match self.action {
             Action::Watch => {
                 self.face(0);
-                if self.age >= 60 && self.rest == 0 {
-                    self.lure = lure.is_some() && p.ocean.as_ref().is_some_and(|o| !o.visitor);
-                    if self.lure || nearest.is_some() {
-                        self.act(Action::Chase);
-                    }
+                if self.age >= 60 && self.rest == 0 && nearest.is_some() {
+                    self.act(Action::Chase);
                 }
             }
             Action::Chase | Action::Flip => {
-                let target = if self.lure {
-                    lure
-                } else {
-                    nearest.map(|(_, x, y)| (x, y))
-                };
-                let Some((tx, ty)) = target else {
+                let Some((idx, tx, ty)) = nearest else {
                     self.act(Action::Watch);
                     return;
                 };
@@ -188,15 +161,8 @@ impl Octopus {
                 } else if flip && self.age >= 22 && dist <= 4.6 {
                     let direction = self.heading as f32 * std::f32::consts::PI / 12.;
                     if -dx * direction.sin() + dy * direction.cos() > 0. {
-                        if self.lure {
-                            if let Some(o) = p.ocean.as_mut() {
-                                o.tug();
-                            }
-                            self.act(Action::Tug);
-                        } else if let Some((idx, _, _)) = nearest {
-                            p.fish.remove(idx);
-                            self.act(Action::Catch);
-                        }
+                        p.fish.remove(idx);
+                        self.act(Action::Catch);
                         self.vx = 0.;
                         self.vy = 0.;
                     }
@@ -205,15 +171,10 @@ impl Octopus {
                     self.act(Action::Watch);
                 }
             }
-            Action::Tug | Action::Catch => {
+            Action::Catch => {
                 self.face(0);
                 if self.age >= 60 {
-                    if self.action == Action::Catch {
-                        self.act(Action::Burp);
-                    } else {
-                        self.rest = 96;
-                        self.act(Action::Watch);
-                    }
+                    self.act(Action::Burp);
                 }
             }
             Action::Burp => {
@@ -222,19 +183,8 @@ impl Octopus {
                 }
                 if self.age > 48 {
                     self.rest = 205;
-                    if let Some(o) = p.ocean.as_mut() {
-                        o.visitor = false;
-                    }
                     self.act(Action::Watch);
                 }
-            }
-            Action::Follow => {
-                let (tx, sy) = swimmer.unwrap_or((self.x, self.y));
-                let dx = tx - self.x;
-                let dy = sy + 7. + 1.5 * (self.age as f32 * 0.09).sin() - self.y;
-                self.face((dx.atan2(-dy) * 12. / std::f32::consts::PI).round() as i32);
-                self.vx += (dx * 0.004).clamp(-0.03, 0.03);
-                self.vy += (dy * 0.005).clamp(-0.036, 0.036);
             }
             Action::Escape => {
                 if !p.draining && axis == 0 {
@@ -265,14 +215,7 @@ impl Octopus {
         let i = (self.age / 5) as usize % 6;
         let h = self.heading as usize;
         let (frame, turns) = match self.action {
-            Action::Tug | Action::Catch if self.age >= 12 => {
-                let phase = ((self.age - 12) / 6) as usize;
-                if self.action == Action::Tug {
-                    (RAISE[phase.min(5)], 0)
-                } else {
-                    (CAPTURE[phase], h / 6)
-                }
-            }
+            Action::Catch if self.age >= 12 => (CAPTURE[((self.age - 12) / 6) as usize], h / 6),
             Action::Burp => (BURP[0], 0),
             Action::Watch if h == 0 => (
                 match (self.age / 30) % 5 {
@@ -283,7 +226,7 @@ impl Octopus {
                 },
                 0,
             ),
-            Action::Chase | Action::Follow | Action::Escape if h.is_multiple_of(6) => {
+            Action::Chase | Action::Escape if h.is_multiple_of(6) => {
                 if h == 12 {
                     (DIVE[i], 0)
                 } else {
@@ -310,41 +253,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cast_tug_recast_then_hunt_and_release_bubbles() {
+    fn a_visitor_hunts_a_fish_turns_its_arms_and_releases_bubbles() {
         let mut p = Pool::default();
-        super::super::ocean::bm_pool_ocean(&mut p);
         let mask = [0; 78 * 25];
-        let mut tug = false;
-        let mut recast = false;
-        let mut caught = false;
-        let mut bubbles = 0;
-        let mut volume = 0.;
-        for tick in 0..1450 {
+        p.step(156, 25, &mask);
+        p.depth[7 * 156..].fill(4.);
+        p.first = 7;
+        p.tick = 910;
+        p.rng = 4;
+        let (mut turned, mut caught, mut bubbles) = (false, false, 0);
+        let volume = p.volume();
+        for _ in 0..1450 {
             p.step(156, 25, &mask);
-            if tick == 0 {
-                volume = p.volume();
-            }
             assert!((volume - p.volume()).abs() < 0.001);
             if let Some(o) = &p.octopus {
                 assert!(p.open_water(&mask, o.x, o.y));
-                tug |= o.action == Action::Tug;
-                recast |= tug && o.action == Action::Watch && p.fishing_spot().is_some();
+                turned |= o.action == Action::Flip;
                 caught |= o.action == Action::Catch;
                 if o.action == Action::Burp {
                     bubbles = bubbles.max(p.bubbles.len());
                 }
             }
-            if recast && caught && bubbles >= 2 {
+            if turned && caught && bubbles >= 2 {
                 break;
             }
         }
         assert!(
-            tug && recast && caught && bubbles >= 2,
-            "tug={tug} recast={recast} caught={caught} bubbles={bubbles}"
+            turned && caught && bubbles >= 2,
+            "turned={turned} caught={caught} bubbles={bubbles}"
         );
         p.life_enabled = false;
         p.step(156, 25, &mask);
-        assert!(p.octopus.is_none() && p.fishing_spot().is_none() && !p.fx_kind.contains(&VIOLET));
+        assert!(p.octopus.is_none() && !p.fx_kind.contains(&VIOLET));
     }
 
     #[test]

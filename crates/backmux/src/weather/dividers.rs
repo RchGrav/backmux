@@ -117,24 +117,12 @@ pub(super) fn drain(
     }
 }
 
-// Compare divider positions in terminal coordinates. An Ocean camera pan
-// moves the whole scene under the divider without pushing water.
-fn wake(pool: &mut Pool, lines: &[Divider], view_x: i32, view_y: i32) {
+fn wake(pool: &mut Pool, lines: &[Divider]) {
     if lines.len() != pool.splits.len() {
         pool.splits.clear();
     }
     for (i, line) in lines.iter().enumerate() {
-        let (axis, along) = if line.vertical != 0 {
-            (view_x, view_y)
-        } else {
-            (view_y, view_x)
-        };
-        let current = Divider {
-            at: line.at - axis,
-            from: line.from - along,
-            to: line.to - along,
-            vertical: line.vertical,
-        };
+        let current = *line;
         if i == pool.splits.len() {
             pool.splits.push(current);
             continue;
@@ -157,8 +145,8 @@ fn wake(pool: &mut Pool, lines: &[Divider], view_x: i32, view_y: i32) {
         } else {
             (
                 (line.from + line.to) / 2,
-                line.at.min(old.at + axis),
-                line.at.max(old.at + axis) + 1,
+                line.at.min(old.at),
+                line.at.max(old.at) + 1,
             )
         };
         let x = 2 * col;
@@ -194,8 +182,6 @@ unsafe extern "C" fn bm_pool_dividers(
     rows: i32,
     lines: *const Divider,
     n: usize,
-    view_x: i32,
-    view_y: i32,
 ) {
     if n == 0 {
         pool.splits.clear();
@@ -204,12 +190,7 @@ unsafe extern "C" fn bm_pool_dividers(
     let (w, h) = (cols as usize, rows as usize);
     let lines = std::slice::from_raw_parts(lines, n);
     if pool.w == 2 * w && pool.h == h {
-        wake(pool, lines, view_x, view_y);
-    }
-    // Ocean has no ledges. A stationary horizontal divider must not
-    // transfer water as the camera moves past the surface.
-    if pool.ocean.is_some() {
-        return;
+        wake(pool, lines);
     }
     drain(
         pool,
@@ -224,12 +205,21 @@ unsafe extern "C" fn bm_pool_dividers(
 mod tests {
     use super::*;
 
+    // Open water in the bottom third.
+    fn fill_sea(p: &mut Pool) {
+        let rows = p.h as f32 / 3.;
+        p.first = p.h - rows.ceil() as usize;
+        let (first, below) = (p.first * p.w, (p.first + 1) * p.w);
+        p.depth[first..below].fill(rows.fract() * super::super::FULL);
+        p.depth[below..].fill(super::super::FULL);
+    }
+
     #[test]
     fn divider_wake_travels_both_ways_only_when_the_split_moves() {
         let mut p = Pool::default();
         let solid = vec![0; 40 * 16];
         p.resize(80, 16);
-        p.fill_sea(&solid);
+        fill_sea(&mut p);
         let initial = p.volume();
         let mut line = Divider {
             at: 14,
@@ -237,12 +227,11 @@ mod tests {
             to: 16,
             vertical: 1,
         };
-        wake(&mut p, &[line], 0, 0);
-        line.at += 2;
-        wake(&mut p, &[line], 2, 0);
-        assert!(p.impulse.iter().all(|v| *v == 0.), "camera pan");
+        wake(&mut p, &[line]);
+        wake(&mut p, &[line]);
+        assert!(p.impulse.iter().all(|v| *v == 0.), "stationary split");
         line.at = 20;
-        wake(&mut p, &[line], 2, 0);
+        wake(&mut p, &[line]);
         assert!(p.impulse[40] > 0.);
         let mut left = 0_f32;
         let mut right = 0_f32;
@@ -256,9 +245,9 @@ mod tests {
         }
         assert!(left > 0.12 && right > 0.12, "{left}, {right}");
         assert!((p.volume() - initial).abs() < 0.01);
-        wake(&mut p, &[line], 2, 0);
+        wake(&mut p, &[line]);
         assert!(p.impulse.iter().all(|v| *v == 0.), "stationary split");
-        wake(&mut p, &[], 0, 0);
+        wake(&mut p, &[]);
         assert!(p.splits.is_empty());
     }
 
@@ -266,19 +255,19 @@ mod tests {
     fn horizontal_split_only_displaces_water_when_submerged() {
         let mut p = Pool::default();
         p.resize(80, 16);
-        p.fill_sea(&[0; 40 * 16]);
+        fill_sea(&mut p);
         let mut line = Divider {
             at: 3,
             from: 0,
             to: 40,
             vertical: 0,
         };
-        wake(&mut p, &[line], 0, 0);
+        wake(&mut p, &[line]);
         line.at = 6;
-        wake(&mut p, &[line], 0, 0);
+        wake(&mut p, &[line]);
         assert!(p.impulse.iter().all(|v| *v == 0.));
         line.at = 12;
-        wake(&mut p, &[line], 0, 0);
+        wake(&mut p, &[line]);
         assert!(p.impulse[37] < 0. && p.impulse[43] > 0.);
     }
 
