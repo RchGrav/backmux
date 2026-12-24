@@ -1,5 +1,8 @@
 //! One-step CLI subcommands for re-entering and managing `backmux web`.
 use super::auth::AuthStore;
+use super::auth_config::WebAuthConfig;
+use super::cli_auth;
+use super::lan_ca::ca_fingerprint_sha256;
 use super::manage;
 use super::state::{read_live_status, WebConfigFile};
 use base64::Engine;
@@ -19,6 +22,10 @@ pub fn try_run_subcommand(
         "open" => Some(cmd_open_or_link(rest, store_dir, default_board, true)),
         "link" => Some(cmd_open_or_link(rest, store_dir, default_board, false)),
         "token" => Some(cmd_token(rest, store_dir)),
+        "password" => Some(cli_auth::cmd_password(rest, store_dir)),
+        "ca-export" => Some(cli_auth::cmd_ca_export(rest, store_dir)),
+        "oauth" => Some(cli_auth::cmd_oauth(rest, store_dir)),
+        "passkey" => Some(cli_auth::cmd_passkey(rest, store_dir)),
         "status" | "--status" => Some(cmd_status(store_dir)),
         "start" => Some(cmd_start(store_dir)),
         "stop" => Some(cmd_stop(store_dir)),
@@ -100,6 +107,17 @@ fn cmd_status(store_dir: &Path) -> Result<i32, String> {
         println!("stopped url={} mode={} tls=false", url, cfg.mode.as_str());
     }
     println!("operator_token_file={tok_path}");
+    let auth_cfg = WebAuthConfig::load(store_dir);
+    println!(
+        "auth password={} oidc={} passkeys={} fido2_mode={}",
+        auth_cfg.spake2.is_some(),
+        auth_cfg.oidc_configured(),
+        auth_cfg.webauthn_creds.len(),
+        auth_cfg.fido2_mode.as_str()
+    );
+    if let Some(fp) = ca_fingerprint_sha256(store_dir) {
+        println!("lan_ca_sha256={fp}");
+    }
     Ok(0)
 }
 

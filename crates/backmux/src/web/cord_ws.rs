@@ -77,7 +77,7 @@ pub async fn cord_ws_handler(
         }
         return ws.on_upgrade(move |s| handle_holder_ws(s, state, session_id)).into_response();
     }
-    if !check_same_origin(&headers) {
+    if !check_same_origin(&headers) || !state.is_allowed_listener_host(&headers) {
         return (StatusCode::FORBIDDEN, "Cross-origin WebSocket rejected.").into_response();
     }
     let role = state.auth.session_role(&headers);
@@ -435,6 +435,9 @@ pub async fn register_cord_handler(
     if state.auth.session_role(&headers) != Some(Role::Operator) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Operator role required."}))).into_response();
     }
+    if let Err(msg) = state.auth.verify_mutation_csrf(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": msg}))).into_response();
+    }
     match state.cords.register(&req.session_id, req.token.as_deref()) {
         Ok((token, _)) => (StatusCode::OK, Json(json!({
             "session_id": req.session_id,
@@ -452,6 +455,9 @@ pub async fn tombstone_cord_handler(
 ) -> Response {
     if state.auth.session_role(&headers) != Some(Role::Operator) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Operator role required."}))).into_response();
+    }
+    if let Err(msg) = state.auth.verify_mutation_csrf(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": msg}))).into_response();
     }
     match state.cords.tombstone(&session_id) {
         Ok(was_connected) => (StatusCode::OK, Json(json!({

@@ -173,7 +173,10 @@ pub(super) async fn handle(
     headers: HeaderMap,
     Json(req): Json<Request>,
 ) -> Response {
-    if !check_same_origin(&headers) || state.auth.session_role(&headers) != Some(Role::Operator) {
+    if !check_same_origin(&headers)
+        || state.auth.session_role(&headers) != Some(Role::Operator)
+        || state.auth.verify_mutation_csrf(&headers).is_err()
+    {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"error":"Operator access required."})),

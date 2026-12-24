@@ -174,8 +174,10 @@ function updateChatFeed() {
 
 async function manageHistory(single) {
   async function request(args) {
+    const hdrs = { "Content-Type": "application/json" };
+    if (state.csrfToken) hdrs["X-Backmux-Csrf"] = state.csrfToken;
     const res = await fetch("/api/chat/history/manage", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args),
+      method: "POST", headers: hdrs, body: JSON.stringify(args),
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || "Could not manage Chat history.");

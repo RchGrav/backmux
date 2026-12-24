@@ -24,7 +24,7 @@ const BACKOFF_INITIAL: Duration = Duration::from_secs(30);
 const BACKOFF_MAX: Duration = Duration::from_secs(3600);
 
 /// Configuration for independent IP (shortlived) and FQDN certificate management.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AcmeConfig {
     pub directory_url: String,
     pub cache_dir: PathBuf,
@@ -34,6 +34,7 @@ pub struct AcmeConfig {
     pub domains: Vec<String>,
     pub disable_ip_cert: bool,
     pub challenge_poll_timeout: Duration,
+    pub tls_provenance: Option<super::auth_config::TlsProvenanceCell>,
 }
 
 impl Default for AcmeConfig {
@@ -47,6 +48,7 @@ impl Default for AcmeConfig {
             domains: Vec::new(),
             disable_ip_cert: false,
             challenge_poll_timeout: Duration::from_secs(120),
+            tls_provenance: None,
         }
     }
 }
@@ -513,6 +515,9 @@ async fn run_loop(
                             eprintln!("backmux web: installed FQDN certificate for {} (expires in {}d)", names.join(", "), loaded.remaining_validity(SystemTime::now()).as_secs() / 86_400);
                             names
                         };
+                        if let Some(cell) = &cfg.tls_provenance {
+                            cell.set(super::auth_config::TlsProvenance::VerifiedAcmeOrManual);
+                        }
                         tracker.update_cert(slot, |s| {
                             s.enabled = true;
                             s.subjects = subjects;
@@ -525,6 +530,9 @@ async fn run_loop(
                     }
                     Err(e) => {
                         eprintln!("backmux web: issued {slot} certificate failed to parse: {e}");
+                        if let Some(cell) = &cfg.tls_provenance {
+                            cell.set(super::auth_config::TlsProvenance::VerifiedAcmeOrManual);
+                        }
                         tracker.update_cert(slot, |s| {
                             s.last_attempt_unix = Some(super::state::now_unix());
                             s.last_result = Some(format!("parse error: {e}"));

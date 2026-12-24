@@ -455,12 +455,15 @@ async function boot() {
   document.getElementById("btn-apply-updates").onclick = () => refreshData(true);
   document.getElementById("global-search").oninput = (e) => { state.filters.query = e.target.value; refreshData(true); };
   document.getElementById("btn-logout").onclick = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    const hdrs = state.csrfToken ? { "X-Backmux-Csrf": state.csrfToken } : {};
+    await fetch("/api/auth/logout", { method: "POST", headers: hdrs });
     state.authenticated = false;
     state.role = null;
+    state.csrfToken = "";
     if (state.ws) state.ws.close();
     BM.showAuthGate("");
   };
+  if (window.BM_AUTH) window.BM_AUTH.wireAuthGate(BM);
   document.getElementById("auth-form").onsubmit = async (e) => {
     e.preventDefault();
     const token = document.getElementById("auth-token").value;
@@ -526,6 +529,8 @@ async function boot() {
     state.project = s.project || "project";
     state.integrationBranch = s.integration_branch || "dev";
     state.storeScope = s.store_scope || "";
+    state.csrfToken = s.csrf_token || "";
+    state.authOrigin = s.auth_origin || null;
     state.seq = s.seq || 0;
     if (s.authenticated) {
       state.authenticated = true;

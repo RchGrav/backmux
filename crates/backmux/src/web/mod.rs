@@ -4,20 +4,30 @@ pub mod acme_http01;
 pub mod api;
 mod api_extra;
 pub mod auth;
+pub mod auth_config;
+mod auth_guards;
+pub mod auth_handlers;
 mod browser;
 #[cfg(feature = "ai")]
 mod chat_admin;
 mod cli;
+mod cli_auth;
 mod cord_history;
 mod cord_registry;
 pub mod cord_ws;
 pub mod events;
+pub mod lan_ca;
 pub mod manage;
 #[cfg(feature = "ai")]
 pub mod mcp_http;
+pub mod oauth_oidc;
 pub mod proxy_proto;
 pub mod server;
+mod server_loops;
 pub mod sessions;
+pub mod spake2p;
+mod spake2p_field;
+pub mod spake2p_js;
 pub mod state;
 mod term_ui;
 pub mod term_ws;
@@ -25,11 +35,13 @@ pub mod tls_resolver;
 mod ui_css;
 #[cfg(feature = "ai")]
 mod ui_html;
+mod ui_js_auth;
 mod ui_js_chat;
 mod ui_js_core;
 mod ui_js_extra;
 mod ui_js_live_issues;
 mod ui_js_today_review;
+pub mod webauthn;
 pub mod ws;
 
 pub use server::{parse_args, run_cli, run_server, ServerConfig};

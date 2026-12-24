@@ -140,6 +140,9 @@ pub async fn create_terminal_handler(
     if state.auth.session_role(&headers) != Some(Role::Operator) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Operator role required."}))).into_response();
     }
+    if let Err(msg) = state.auth.verify_mutation_csrf(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": msg}))).into_response();
+    }
     let store = state.store_dir.clone();
     let cwd = req.cwd.map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| state.project_root.clone());
     let res = tokio::task::spawn_blocking(move || {
@@ -166,7 +169,7 @@ pub async fn terminal_ws_handler(
     Query(q): Query<TermWsQuery>,
     headers: HeaderMap,
 ) -> Response {
-    if !check_same_origin(&headers) {
+    if !check_same_origin(&headers) || !state.is_allowed_listener_host(&headers) {
         return (StatusCode::FORBIDDEN, "Cross-origin WebSocket rejected.").into_response();
     }
     let Some(role) = state.auth.session_role(&headers) else {

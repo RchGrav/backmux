@@ -1,6 +1,6 @@
-usage: backmux web [open|link|token|status|start|stop|restart]
-       backmux web [options]
-       backmux todo web [open|link|token|status|start|stop|restart] [options]
+usage: backmux web [open|link|token|password|ca-export|oauth|passkey|status]
+       backmux web [start|stop|restart] | [options]
+       backmux todo web [subcommand] [options]
 
 Serve web terminal and UI
 
@@ -23,6 +23,10 @@ SUBCOMMANDS
   link [--board|--terminal] [--no-start]
                               Print a fresh 5-minute single-use sign-in link
   token [--viewer]            Print operator (or --viewer) token + copy OSC 52
+  password [--status|--clear] Set, inspect, or clear SPAKE2+ login password
+  ca-export [-o <path>]       Export local LAN Root CA PEM certificate
+  oauth set|status|clear      Configure OIDC sign-in with PKCE and allowlist
+  passkey list|remove|mode    Manage registered FIDO2/WebAuthn passkeys
   status                      Show running state, PID, URL, and token file path
   start | stop | restart      Manage the detached backmux web service
 

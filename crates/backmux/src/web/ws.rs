@@ -15,6 +15,9 @@ pub async fn ws_handler(
     if !check_same_origin(&headers) {
         return (StatusCode::FORBIDDEN, "Cross-origin WebSocket rejected.").into_response();
     }
+    if !state.is_allowed_listener_host(&headers) {
+        return (StatusCode::FORBIDDEN, "Invalid Host header on loopback WebSocket.").into_response();
+    }
     let role = state.auth.session_role(&headers);
     ws.on_upgrade(move |socket| handle_socket(socket, state, role))
         .into_response()

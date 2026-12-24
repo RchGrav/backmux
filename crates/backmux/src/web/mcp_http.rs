@@ -179,6 +179,13 @@ pub async fn mint_mcp_key_handler(
         )
             .into_response();
     }
+    if let Err(msg) = state.auth.verify_mutation_csrf(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": msg})),
+        )
+            .into_response();
+    }
     let session_id = body
         .and_then(|b| b.session_id.clone())
         .filter(|s| !s.trim().is_empty())

@@ -1,15 +1,19 @@
 //! HTTP routes for Backmux Todo web UI, authentication, API dispatch, git diff, and player.
 use super::api_extra::{handle_git_diff, handle_recording_player};
 use super::auth::{
-    action_allowed, check_same_origin, extract_cookie, open_role_host, AuthStore, Role,
-    SESSION_COOKIE, SESSION_TTL_SECS,
+    action_allowed, can_auto_bootstrap_loopback, check_same_origin, extract_cookie,
+    is_agent_approval_blocked, is_step_up_action, is_valid_loopback_host, open_role_host,
+    AuthOrigin, AuthStore, Role, SESSION_COOKIE, SESSION_TTL_SECS,
 };
+use super::auth_config::{AuthConfigHandle, TlsProvenance, TlsProvenanceCell};
+use super::auth_handlers::AuthHandlersState;
 use super::events::EventHub;
+use super::proxy_proto::ClientAddr;
 #[cfg(feature = "ai")]
 use super::ui_html;
 use crate::api;
 use crate::project::Project;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 #[cfg(feature = "ai")]
@@ -31,12 +35,19 @@ pub struct WebState {
     pub integration_branch: String,
     pub store_scope: String,
     pub auth: Arc<AuthStore>,
+    pub auth_config: AuthConfigHandle,
+    pub auth_rt: Arc<AuthHandlersState>,
     pub events: Arc<EventHub>,
     pub operator_host: Arc<Mutex<Option<api::Host>>>,
     pub viewer_host: Arc<Mutex<Option<api::Host>>>,
     pub secure_cookies: bool,
     pub trusted_proxies: Vec<std::net::IpAddr>,
     pub tls_active: bool,
+    pub listener_is_loopback: bool,
+    pub proxy_protocol: bool,
+    pub allowed_domains: Vec<String>,
+    pub tls_provenance: TlsProvenanceCell,
+    pub acme_ca_cert: Option<PathBuf>,
     pub status: Arc<super::state::StatusTracker>,
     pub acme_renew: Arc<tokio::sync::Notify>,
     pub cords: Arc<super::cord_ws::CordRegistry>,
@@ -73,6 +84,12 @@ impl WebState {
             .to_string();
         let cords = super::cord_ws::CordRegistry::new(&store_dir);
         let terms = super::term_ws::TermHub::new(&store_dir);
+        let auth_config = AuthConfigHandle::load(&store_dir);
+        let tls_provenance = TlsProvenanceCell::new(if tls_active {
+            TlsProvenance::VerifiedAcmeOrManual
+        } else {
+            TlsProvenance::PlainHttp
+        });
         Self {
             store_dir,
             project_root,
@@ -80,12 +97,19 @@ impl WebState {
             integration_branch,
             store_scope,
             auth,
+            auth_config,
+            auth_rt: AuthHandlersState::new(),
             events,
             operator_host: Arc::new(Mutex::new(None)),
             viewer_host: Arc::new(Mutex::new(None)),
             secure_cookies,
             trusted_proxies,
             tls_active,
+            listener_is_loopback: false,
+            proxy_protocol: false,
+            allowed_domains: Vec::new(),
+            tls_provenance,
+            acme_ca_cert: None,
             status,
             acme_renew,
             cords,
@@ -93,6 +117,36 @@ impl WebState {
             #[cfg(feature = "ai")]
             mcp_hub: super::mcp_http::McpHttpHub::new(),
         }
+    }
+
+    pub fn with_listener_policy(
+        mut self,
+        listener_is_loopback: bool,
+        proxy_protocol: bool,
+        allowed_domains: Vec<String>,
+        tls_provenance: TlsProvenanceCell,
+        acme_ca_cert: Option<PathBuf>,
+    ) -> Self {
+        self.listener_is_loopback = listener_is_loopback;
+        self.proxy_protocol = proxy_protocol;
+        self.allowed_domains = allowed_domains;
+        self.tls_provenance = tls_provenance;
+        self.acme_ca_cert = acme_ca_cert;
+        self
+    }
+
+    pub fn is_allowed_listener_host(&self, headers: &HeaderMap) -> bool {
+        if !self.listener_is_loopback || self.proxy_protocol {
+            return true;
+        }
+        if is_valid_loopback_host(headers) {
+            return true;
+        }
+        let Some(raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+            return false;
+        };
+        let host = super::auth::extract_host_only(raw);
+        self.allowed_domains.iter().any(|d| d.eq_ignore_ascii_case(host))
     }
 
     pub fn call_action(&self, role: Role, action: &str, args: Value, background: Option<bool>) -> ActionCallResult {
@@ -133,10 +187,21 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/", get(super::term_ui::serve_terminal_index))
         .route("/app.css", get(serve_css))
         .route("/app.js", get(serve_js))
+        .route("/spake2.js", get(super::auth_handlers::serve_spake2_js))
+        .route("/ca.pem", get(super::auth_handlers::serve_lan_ca_pem))
         .route("/assets/mono.ttf", get(serve_mono_font))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route("/healthz", get(serve_healthz))
         .route("/api/auth/session", get(auth_session))
+        .route("/api/auth/methods", get(super::auth_handlers::auth_methods_handler))
+        .route("/api/auth/spake2/start", post(super::auth_handlers::spake2_start_handler))
+        .route("/api/auth/spake2/finish", post(super::auth_handlers::spake2_finish_handler))
+        .route("/api/auth/oauth/start", get(super::auth_handlers::oauth_start_handler))
+        .route("/api/auth/oauth/callback", get(super::auth_handlers::oauth_callback_handler))
+        .route("/api/auth/webauthn/register/start", post(super::auth_handlers::webauthn_reg_start_handler))
+        .route("/api/auth/webauthn/register/finish", post(super::auth_handlers::webauthn_reg_finish_handler))
+        .route("/api/auth/webauthn/login/start", post(super::auth_handlers::webauthn_login_start_handler))
+        .route("/api/auth/webauthn/login/finish", post(super::auth_handlers::webauthn_login_finish_handler))
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/exchange", post(auth_exchange))
         .route("/api/auth/mint-code", post(super::manage::mint_code_handler))
@@ -170,8 +235,30 @@ pub fn build_app_router(state: WebState) -> Router {
 }
 
 #[cfg(feature = "ai")]
-async fn serve_index() -> impl IntoResponse {
-    (
+async fn serve_index(
+    State(state): State<WebState>,
+    client_ext: Option<Extension<ClientAddr>>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.is_allowed_listener_host(&headers) {
+        return (StatusCode::FORBIDDEN, "Invalid Host header on loopback listener.").into_response();
+    }
+    let mut set_cookie: Option<String> = None;
+    if state.auth.session_role(&headers).is_none()
+        && can_auto_bootstrap_loopback(
+            state.listener_is_loopback,
+            state.proxy_protocol,
+            client_ext.map(|e| e.0 .0.ip()),
+            &headers,
+        )
+    {
+        let (sid, _csrf) = state.auth.create_session_with_origin(Role::Operator, AuthOrigin::LoopbackAuto);
+        let secure = if state.secure_cookies { "; Secure" } else { "" };
+        set_cookie = Some(format!(
+            "{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECS}{secure}"
+        ));
+    }
+    let mut resp = (
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
@@ -179,6 +266,13 @@ async fn serve_index() -> impl IntoResponse {
         ],
         Html(ui_html::INDEX_HTML),
     )
+        .into_response();
+    if let Some(c) = set_cookie {
+        if let Ok(hv) = header::HeaderValue::from_str(&c) {
+            resp.headers_mut().append(header::SET_COOKIE, hv);
+        }
+    }
+    resp
 }
 
 async fn serve_css() -> impl IntoResponse {
@@ -205,8 +299,9 @@ async fn serve_mono_font() -> impl IntoResponse {
 
 async fn serve_js() -> impl IntoResponse {
     let body = format!(
-        "{}\n{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\n{}\n{}\n{}\n",
         super::ui_js_core::JS_CORE,
+        super::ui_js_auth::JS_AUTH,
         super::ui_js_extra::JS_EXTRA,
         super::ui_js_today_review::JS_TODAY_REVIEW,
         super::ui_js_chat::JS_CHAT,
@@ -232,10 +327,12 @@ async fn serve_healthz(State(state): State<WebState>) -> impl IntoResponse {
 }
 
 async fn auth_session(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = state.auth.session_role(&headers);
+    let details = state.auth.session_details(&headers);
     Json(json!({
-        "authenticated": role.is_some(),
-        "role": role.map(Role::as_str),
+        "authenticated": details.is_some(),
+        "role": details.as_ref().map(|d| d.0.as_str()),
+        "auth_origin": details.as_ref().map(|d| d.1.as_str()),
+        "csrf_token": details.as_ref().map(|d| d.2.as_str()).filter(|s| !s.is_empty()),
         "project": state.project_name,
         "project_root": state.project_root.display().to_string(),
         "integration_branch": state.integration_branch,
@@ -351,18 +448,39 @@ async fn handle_action(
         )
             .into_response();
     }
-    let Some(role) = state.auth.session_role(&headers) else {
+    let Some((role, origin, _)) = state.auth.session_details(&headers) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"status": "error", "error": "Sign in required."})),
         )
             .into_response();
     };
+    if let Err(msg) = state.auth.verify_mutation_csrf(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"status": "error", "error": msg})),
+        )
+            .into_response();
+    }
     let args = if req.arguments.is_null() {
         json!({})
     } else {
         req.arguments
     };
+    if origin == AuthOrigin::LoopbackAuto && is_step_up_action(&req.action, &args) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"status": "error", "error": "Step-up authentication required (sign in with password or run via local CLI)."})),
+        )
+            .into_response();
+    }
+    if is_agent_approval_blocked(&headers, &req.action, &args) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"status": "error", "error": "Agent callers cannot approve Human Review items."})),
+        )
+            .into_response();
+    }
     let action_name = req.action.clone();
     let st = state.clone();
     let res = tokio::task::spawn_blocking(move || st.call_action(role, &action_name, args, req.background)).await;

@@ -3,18 +3,17 @@ use super::acme::{preload_cached_certs, spawn_acme_loops, AcmeConfig};
 use super::acme_http01::{build_http01_router, new_challenge_tokens, HttpsRedirectConfig};
 use super::api::{build_app_router, WebState};
 use super::auth::AuthStore;
+use super::auth_config::{
+    is_loopback_ip, validate_bind_policy, TlsProvenance, TlsProvenanceCell, WebAuthConfig,
+};
 use super::browser::launch_browser_with_code;
 use super::events::{spawn_watchers, EventHub};
-use super::proxy_proto::{read_proxy_protocol, ClientAddr};
+use super::lan_ca::issue_lan_server_pem;
+use super::server_loops::{serve_plain_loop, serve_tls_loop, LoopGate};
 use super::state::{CertSlotStatus, StatusTracker, WebMode, WebStatusFile};
 use super::tls_resolver::{
-    build_server_config, ensure_ring_provider, generate_self_signed_pem,
-    load_certified_key_from_pem, DynamicCertResolver,
+    build_server_config, ensure_ring_provider, load_certified_key_from_pem, DynamicCertResolver,
 };
-use hyper::Request as HyperRequest;
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as AutoBuilder;
-use hyper_util::service::TowerToHyperService;
 use instant_acme::LetsEncrypt;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -172,6 +171,8 @@ pub fn run_cli(args: &[String], store_dir: PathBuf) -> Result<i32, String> {
 
 pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), String> {
     ensure_ring_provider();
+    let auth_cfg_snapshot = WebAuthConfig::load(&store_dir);
+    validate_bind_policy(&cfg, &auth_cfg_snapshot)?;
     let project_root = cfg
         .project_root
         .clone()
@@ -213,6 +214,21 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
 
     let tls_active = cfg.http_only.is_none();
+    let listener_is_loopback = if let Some(plain) = cfg.http_only {
+        is_loopback_ip(plain.ip())
+    } else {
+        is_loopback_ip(cfg.https_addr.ip())
+    };
+    let tls_provenance = TlsProvenanceCell::new(if !tls_active {
+        TlsProvenance::PlainHttp
+    } else {
+        TlsProvenance::LanCaOrSelfSigned
+    });
+    let loop_gate = LoopGate {
+        proxy_protocol: cfg.proxy_protocol,
+        trusted_proxies: Arc::from(cfg.trusted_proxies.clone()),
+        tls_provenance: tls_provenance.clone(),
+    };
     let mode = if !tls_active {
         WebMode::HttpOnly
     } else if cfg.proxy_protocol || !cfg.trusted_proxies.is_empty() {
@@ -256,6 +272,16 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         tls_active,
         Arc::clone(&tracker),
         Arc::clone(&acme_renew),
+    )
+    .with_listener_policy(
+        listener_is_loopback,
+        cfg.proxy_protocol,
+        cfg.domains
+            .iter()
+            .map(|d| DynamicCertResolver::normalize_sni(d))
+            .collect(),
+        tls_provenance.clone(),
+        cfg.acme_ca_cert.clone(),
     );
     let app = build_app_router(state);
 
@@ -282,7 +308,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         if cfg.open_browser {
             launch_browser_with_code(&auth, "http", bound, cfg.domains.first().map(String::as_str));
         }
-        let res = serve_plain_loop(listener, app, cfg.proxy_protocol, shutdown_rx).await;
+        let res = serve_plain_loop(listener, app, loop_gate, shutdown_rx).await;
         tracker.update(|st| st.running = false);
         let _ = shutdown_tx.send(true);
         for h in bg_tasks {
@@ -304,6 +330,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
                 resolver.set_fqdn_certs(&cfg.domains, Arc::clone(&loaded.key));
             }
             resolver.set_ip_fallback(Some(Arc::clone(&loaded.key)));
+            tls_provenance.set(TlsProvenance::VerifiedAcmeOrManual);
             true
         }
         (None, None) if cfg.self_signed => {
@@ -312,12 +339,13 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
                 sans.push(ip.to_string());
             }
             sans.extend(cfg.domains.clone());
-            let (cert_pem, key_pem) = generate_self_signed_pem(&sans)?;
+            let (cert_pem, key_pem) = issue_lan_server_pem(&store_dir, &sans)?;
             let loaded = load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes())?;
             if !loaded.dns_names.is_empty() {
                 resolver.set_fqdn_certs(&loaded.dns_names, Arc::clone(&loaded.key));
             }
             resolver.set_ip_fallback(Some(Arc::clone(&loaded.key)));
+            tls_provenance.set(TlsProvenance::LanCaOrSelfSigned);
             true
         }
         (Some(_), None) | (None, Some(_)) => {
@@ -367,8 +395,23 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             domains: cfg.domains.clone(),
             disable_ip_cert: cfg.no_ip_cert,
             challenge_poll_timeout: Duration::from_secs(cfg.acme_timeout_secs),
+            tls_provenance: Some(tls_provenance.clone()),
         };
         let (cached_ip, cached_fqdn) = preload_cached_certs(&acme_cfg, &resolver);
+        if cached_ip.is_some() || cached_fqdn.is_some() {
+            tls_provenance.set(TlsProvenance::VerifiedAcmeOrManual);
+        }
+        if cached_ip.is_none() && cfg.domains.is_empty() {
+            let mut sans = vec!["127.0.0.1".to_string(), "::1".to_string(), "localhost".to_string()];
+            if let Some(ip) = cfg.public_ip {
+                sans.push(ip.to_string());
+            }
+            if let Ok((cert_pem, key_pem)) = issue_lan_server_pem(&store_dir, &sans) {
+                if let Ok(loaded) = load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes()) {
+                    resolver.set_ip_fallback(Some(Arc::clone(&loaded.key)));
+                }
+            }
+        }
         if let Some(c) = &cached_ip {
             tracker.update_cert("ip", |s| {
                 s.enabled = true;
@@ -428,7 +471,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
     let tls_cfg = build_server_config(resolver);
     let acceptor = TlsAcceptor::from(tls_cfg);
-    let res = serve_tls_loop(https_listener, acceptor, app, cfg.proxy_protocol, shutdown_rx).await;
+    let res = serve_tls_loop(https_listener, acceptor, app, loop_gate, shutdown_rx).await;
     tracker.update(|st| st.running = false);
     let _ = shutdown_tx.send(true);
     for h in bg_tasks {
@@ -451,85 +494,4 @@ fn write_status_file(
         "pid": std::process::id(),
     });
     let _ = super::acme::write_atomic_private(path, val.to_string().as_bytes());
-}
-
-async fn serve_plain_loop(
-    listener: TcpListener,
-    app: axum::Router,
-    proxy_protocol: bool,
-    mut shutdown: watch::Receiver<bool>,
-) -> Result<(), String> {
-    loop {
-        tokio::select! {
-            _ = shutdown.changed() => break,
-            accepted = listener.accept() => {
-                let (mut stream, peer) = accepted.map_err(|e| e.to_string())?;
-                let svc_app = app.clone();
-                tokio::spawn(async move {
-                    let client_ip = if proxy_protocol {
-                        match read_proxy_protocol(&mut stream, peer).await {
-                            Ok(addr) => addr,
-                            Err(_) => return,
-                        }
-                    } else {
-                        peer
-                    };
-                    let io = TokioIo::new(stream);
-                    let service = TowerToHyperService::new(svc_app);
-                    let hyper_svc = hyper::service::service_fn(move |mut req: HyperRequest<hyper::body::Incoming>| {
-                        req.extensions_mut().insert(ClientAddr(client_ip));
-                        let s = service.clone();
-                        async move { hyper::service::Service::call(&s, req).await }
-                    });
-                    let _ = AutoBuilder::new(TokioExecutor::new())
-                        .serve_connection_with_upgrades(io, hyper_svc)
-                        .await;
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
-async fn serve_tls_loop(
-    listener: TcpListener,
-    acceptor: TlsAcceptor,
-    app: axum::Router,
-    proxy_protocol: bool,
-    mut shutdown: watch::Receiver<bool>,
-) -> Result<(), String> {
-    loop {
-        tokio::select! {
-            _ = shutdown.changed() => break,
-            accepted = listener.accept() => {
-                let (mut tcp, peer) = accepted.map_err(|e| e.to_string())?;
-                let acc = acceptor.clone();
-                let svc_app = app.clone();
-                tokio::spawn(async move {
-                    let client_ip = if proxy_protocol {
-                        match read_proxy_protocol(&mut tcp, peer).await {
-                            Ok(addr) => addr,
-                            Err(_) => return,
-                        }
-                    } else {
-                        peer
-                    };
-                    let Ok(tls_stream) = acc.accept(tcp).await else {
-                        return;
-                    };
-                    let io = TokioIo::new(tls_stream);
-                    let service = TowerToHyperService::new(svc_app);
-                    let hyper_svc = hyper::service::service_fn(move |mut req: HyperRequest<hyper::body::Incoming>| {
-                        req.extensions_mut().insert(ClientAddr(client_ip));
-                        let s = service.clone();
-                        async move { hyper::service::Service::call(&s, req).await }
-                    });
-                    let _ = AutoBuilder::new(TokioExecutor::new())
-                        .serve_connection_with_upgrades(io, hyper_svc)
-                        .await;
-                });
-            }
-        }
-    }
-    Ok(())
 }

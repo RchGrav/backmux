@@ -5,11 +5,14 @@
 //! `PLAYER=0` builds, wrapped in a thin Backmux auth/session/export host shell.
 
 use super::api::WebState;
-use super::auth::Role;
+use super::auth::{
+    can_auto_bootstrap_loopback, AuthOrigin, Role, SESSION_COOKIE, SESSION_TTL_SECS,
+};
+use super::proxy_proto::ClientAddr;
 use super::sessions::list_session_json;
-use axum::extract::{Query, State};
-use axum::http::{header, HeaderMap};
-use axum::response::{Html, IntoResponse};
+use axum::extract::{Extension, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -23,10 +26,33 @@ pub(super) struct TermIndexQuery {
 /// Side-effect-free: never spawns a PTY during `GET`.
 pub(super) async fn serve_terminal_index(
     State(state): State<WebState>,
+    client_ext: Option<Extension<ClientAddr>>,
     headers: HeaderMap,
     Query(q): Query<TermIndexQuery>,
-) -> impl IntoResponse {
-    let role = state.auth.session_role(&headers);
+) -> Response {
+    if !state.is_allowed_listener_host(&headers) {
+        return (StatusCode::FORBIDDEN, "Invalid Host header on loopback listener.").into_response();
+    }
+    let mut set_cookie: Option<String> = None;
+    let mut details = state.auth.session_details(&headers);
+    if details.is_none()
+        && can_auto_bootstrap_loopback(
+            state.listener_is_loopback,
+            state.proxy_protocol,
+            client_ext.map(|e| e.0 .0.ip()),
+            &headers,
+        )
+    {
+        let (sid, csrf) = state.auth.create_session_with_origin(Role::Operator, AuthOrigin::LoopbackAuto);
+        let secure = if state.secure_cookies { "; Secure" } else { "" };
+        set_cookie = Some(format!(
+            "{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECS}{secure}"
+        ));
+        details = Some((Role::Operator, AuthOrigin::LoopbackAuto, csrf));
+    }
+    let role = details.as_ref().map(|d| d.0);
+    let csrf_token = details.as_ref().map(|d| d.2.as_str()).unwrap_or("");
+    let csrf_json = serde_json::to_string(csrf_token).unwrap_or_else(|_| "\"\"".into());
     let authed = role.is_some();
     let is_control = role == Some(Role::Operator);
     let sessions: Vec<Value> = if authed {
@@ -114,14 +140,27 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
 </head>
 <body data-th-standalone>
 <div id="auth-gate" class="{auth_hidden}" role="dialog" aria-labelledby="auth-title">
-  <form id="auth-form" class="auth-card">
+  <div class="auth-card">
     <h1 id="auth-title">Backmux Terminal</h1>
-    <p>Enter your operator or viewer token to connect to live terminals.</p>
-    <p style="font-size:11px;color:#7f92ab">Run "backmux web open" (or "backmux web link" / "backmux web token" over SSH) to sign in.</p>
-    <input id="auth-token" type="password" autocomplete="current-password" required placeholder="Access token">
+    <form id="spake2-form" class="hidden">
+      <p>Sign in with your Backmux password (zero-knowledge SPAKE2+).</p>
+      <input id="auth-password" type="password" autocomplete="current-password" required placeholder="Password">
+      <button type="submit">Sign in</button>
+    </form>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">
+      <button id="btn-passkey-login" type="button" class="hidden">Sign in with Passkey</button>
+      <a id="btn-oidc-login" class="bm-pill-link hidden" style="padding:8px 14px;font-size:13px" href="/api/auth/oauth/start?return_to=/">Continue with SSO</a>
+    </div>
+    <details id="token-fallback">
+      <summary style="font-size:12px;color:#9fb0c6;cursor:pointer;margin-bottom:8px">Access token</summary>
+      <form id="auth-form">
+        <p style="font-size:11px;color:#7f92ab">Run "backmux web open" (or "backmux web link" / "backmux web token" over SSH).</p>
+        <input id="auth-token" type="password" autocomplete="current-password" required placeholder="Access token">
+        <button type="submit">Connect</button>
+      </form>
+    </details>
     <div id="auth-error" class="err"></div>
-    <button type="submit">Connect</button>
-  </form>
+  </div>
 </div>
 <div id="bm-host-bar" class="{bar_hidden}">
   <select id="bm-sessions" aria-label="Session"></select>
@@ -131,10 +170,12 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
 </div>
 <div id="legacy-banner" class="{legacy_hidden}">This session runs on a pre-upgrade broker without a live Pinot observer socket (rewind and browser attach unavailable). Start a new shell with + Shell.</div>
 {player_section}
+<script src="/spake2.js"></script>
 <script>
 (() => {{
   const authed = {authed};
   const isControl = {is_control};
+  const csrfToken = {csrf_json};
   const sessions = {sessions_json};
   const activeId = {active_id_json};
   const sel = document.getElementById('bm-sessions');
@@ -171,8 +212,40 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
       location.reload();
     }};
   }}
-
-  if (!authed) return;
+  if (!authed) {{
+    fetch('/api/auth/methods').then((r) => r.ok ? r.json() : {{}}).then((md) => {{
+      const pwForm = document.getElementById('spake2-form');
+      const pkBtn = document.getElementById('btn-passkey-login');
+      const sso = document.getElementById('btn-oidc-login');
+      const td = document.getElementById('token-fallback');
+      if (pwForm && md.password) {{
+        pwForm.classList.remove('hidden');
+        pwForm.onsubmit = async (e) => {{
+          e.preventDefault(); errEl.textContent = '';
+          try {{
+            await window.bmSpake2Client.login(document.getElementById('auth-password').value, csrfToken);
+            location.reload();
+          }} catch (err) {{ errEl.textContent = err.message || 'Invalid password.'; }}
+        }};
+      }}
+      if (pkBtn && md.passkey && navigator.credentials) {{
+        pkBtn.classList.remove('hidden');
+        pkBtn.onclick = async () => {{
+          errEl.textContent = '';
+          const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+          const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
+          const o = await fetch('/api/auth/webauthn/login/start', {{ method: 'POST' }}).then(r => r.json());
+          const a = await navigator.credentials.get({{ publicKey: {{ challenge: unb64u(o.challenge), rpId: o.rpId, allowCredentials: (o.allowCredentials||[]).map(c => ({{ type: c.type, id: unb64u(c.id) }})) }} }});
+          const f = await fetch('/api/auth/webauthn/login/finish', {{ method: 'POST', headers: {{ 'Content-Type': 'application/json' }}, body: JSON.stringify({{ challenge: o.challenge, credential_id: b64u(a.rawId), client_data_json: b64u(a.response.clientDataJSON), authenticator_data: b64u(a.response.authenticatorData), signature: b64u(a.response.signature) }}) }});
+          if (f.ok) location.reload(); else errEl.textContent = 'Passkey sign-in failed.';
+        }};
+      }}
+      if (sso && md.oidc) sso.classList.remove('hidden');
+      if (td && !md.password && !md.passkey && !md.oidc) td.open = true;
+      if (md.require_2fa && md.passkey) errEl.textContent = 'Second factor required: click Sign in with Passkey.';
+    }}).catch(() => {{}});
+    return;
+  }}
 
   for (const s of sessions) {{
     const opt = document.createElement('option');
@@ -186,8 +259,10 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
   }};
 
   async function spawnShell() {{
+    const hdrs = {{ 'Content-Type': 'application/json' }};
+    if (csrfToken) hdrs['X-Backmux-Csrf'] = csrfToken;
     const r = await fetch('/api/terminals', {{
-      method: 'POST', headers: {{ 'Content-Type': 'application/json' }},
+      method: 'POST', headers: hdrs,
       body: JSON.stringify({{ rows: 30, cols: 120 }}),
     }});
     const d = await r.json().catch(() => ({{}}));
@@ -220,7 +295,7 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
 </html>
 "##
     );
-    (
+    let mut resp = (
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
@@ -228,4 +303,11 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
         ],
         Html(html),
     )
+        .into_response();
+    if let Some(c) = set_cookie {
+        if let Ok(hv) = header::HeaderValue::from_str(&c) {
+            resp.headers_mut().append(header::SET_COOKIE, hv);
+        }
+    }
+    resp
 }

@@ -41,6 +41,13 @@ pub(super) async fn mint_code_handler(
         )
             .into_response();
     }
+    if let Err(msg) = state.auth.require_step_up(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": msg})),
+        )
+            .into_response();
+    }
     let code = state.auth.create_exchange_code(Role::Operator);
     (StatusCode::OK, Json(json!({"ok": true, "code": code}))).into_response()
 }
@@ -61,6 +68,13 @@ pub(super) async fn acme_renew_handler(
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"ok": false, "error": "Operator authentication required."})),
+        )
+            .into_response();
+    }
+    if let Err(msg) = state.auth.verify_mutation_csrf(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": msg})),
         )
             .into_response();
     }

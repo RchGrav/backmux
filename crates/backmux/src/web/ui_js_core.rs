@@ -10,6 +10,8 @@ const SEEN_PROPOSALS_KEY = "backmux_seen_proposals_v1";
 const state = {
   authenticated: false,
   role: null,
+  authOrigin: null,
+  csrfToken: "",
   project: "",
   integrationBranch: "dev",
   storeScope: "",
@@ -131,9 +133,11 @@ function setConn(kind) {
 }
 
 async function apiAction(action, args = {}, background = false) {
+  const hdrs = { "Content-Type": "application/json" };
+  if (state.csrfToken) hdrs["X-Backmux-Csrf"] = state.csrfToken;
   const res = await fetch("/api/action", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: hdrs,
     body: JSON.stringify({ action, arguments: args, background }),
   });
   const body = await res.json().catch(() => ({ status: "error", error: `HTTP ${res.status}` }));

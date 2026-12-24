@@ -52,18 +52,30 @@ window.dashboardStartup = {
 
 #[cfg(feature = "ai")]
 pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="auth-gate hidden" role="dialog" aria-labelledby="auth-title">
-  <form id="auth-form" class="auth-card">
+  <div class="auth-card">
     <h1 id="auth-title">Backmux</h1>
-    <p class="muted">Enter your operator or read-only viewer token to inspect this project.</p>
-    <p class="muted" style="font-size:12px">Run "backmux web open" (or "backmux web link" / "backmux web token" over SSH) to sign in.</p>
     <p id="auth-project" class="mono muted"></p>
-    <label for="auth-token">Access token</label>
-    <input id="auth-token" type="password" autocomplete="current-password" required placeholder="Paste token">
-    <div id="auth-error" class="inline-err hidden" role="alert"></div>
-    <div class="row-actions">
-      <button type="submit" class="btn btn-primary">Sign in</button>
+    <form id="spake2-form" class="hidden">
+      <p class="muted">Sign in with your Backmux password (zero-knowledge SPAKE2+).</p>
+      <label for="auth-password">Password</label>
+      <input id="auth-password" type="password" autocomplete="current-password" required placeholder="Password">
+      <div class="row-actions"><button type="submit" class="btn btn-primary">Sign in</button></div>
+    </form>
+    <div class="row-actions" style="margin:8px 0">
+      <button id="btn-passkey-login" type="button" class="btn btn-primary hidden">Sign in with Passkey</button>
+      <a id="btn-oidc-login" class="btn btn-ghost hidden" style="text-decoration:none" href="/api/auth/oauth/start?return_to=/board">Continue with SSO</a>
     </div>
-  </form>
+    <details id="token-fallback">
+      <summary class="muted" style="font-size:12px;cursor:pointer;margin-bottom:6px">Access token</summary>
+      <form id="auth-form">
+        <p class="muted" style="font-size:12px">Run "backmux web open" (or "backmux web link" / "backmux web token" over SSH) to sign in.</p>
+        <label for="auth-token">Access token</label>
+        <input id="auth-token" type="password" autocomplete="current-password" required placeholder="Paste token">
+        <div class="row-actions"><button type="submit" class="btn btn-primary">Sign in</button></div>
+      </form>
+    </details>
+    <div id="auth-error" class="inline-err hidden" role="alert"></div>
+  </div>
 </div>
 
 <div id="app" class="app-shell hidden">
@@ -80,6 +92,7 @@ pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="au
       <span id="role-badge" class="status-pill muted"></span>
       <input id="global-search" type="search" class="top-search" placeholder="Search issues…" aria-label="Search issues">
       <button id="btn-new-issue" type="button" class="btn btn-primary btn-sm">+ Issue</button>
+      <button id="btn-add-passkey" type="button" class="btn btn-ghost btn-sm" title="Register a FIDO2 passkey">+ Passkey</button>
       <button id="btn-logout" type="button" class="btn btn-ghost btn-sm" title="Sign out">Sign out</button>
     </div>
   </header>
@@ -117,6 +130,7 @@ pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="au
 
 <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
 <div id="toast-root" class="toast-root" aria-live="polite"></div>
+<script src="/spake2.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
