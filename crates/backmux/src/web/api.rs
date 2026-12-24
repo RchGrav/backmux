@@ -134,6 +134,7 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/app.css", get(serve_css))
         .route("/app.js", get(serve_js))
         .route("/assets/mono.ttf", get(serve_mono_font))
+        .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route("/healthz", get(serve_healthz))
         .route("/api/auth/session", get(auth_session))
         .route("/api/auth/login", post(auth_login))

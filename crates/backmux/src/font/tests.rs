@@ -55,4 +55,31 @@ fn mono_ttf_has_valid_post_table_and_checksum() {
     assert!(len >= 32, "post table too short: {len}");
     assert!(off + len <= ttf.len(), "post table out of bounds");
     assert_eq!(sfnt_checksum(ttf), 0xB1B0_AFBA, "invalid SFNT whole-font checksum");
+
+    // Verify no composite glyph carries WE_HAVE_INSTRUCTIONS (0x0100) past glyph EOF.
+    let mut tbl = std::collections::HashMap::new();
+    for i in 0..num_tables {
+        let rec = 12 + i * 16;
+        tbl.insert(&ttf[rec..rec + 4], (read_be_u32(ttf, rec + 8) as usize, read_be_u32(ttf, rec + 12) as usize));
+    }
+    let (loff, _) = tbl[&b"loca"[..]];
+    let (goff, _) = tbl[&b"glyf"[..]];
+    let (moff, _) = tbl[&b"maxp"[..]];
+    let ng = u16::from_be_bytes([ttf[moff + 4], ttf[moff + 5]]) as usize;
+    for gid in 0..ng {
+        let a = read_be_u32(ttf, loff + gid * 4) as usize;
+        let b = read_be_u32(ttf, loff + (gid + 1) * 4) as usize;
+        if b - a < 10 { continue; }
+        let g = &ttf[goff + a..goff + b];
+        if i16::from_be_bytes([g[0], g[1]]) >= 0 { continue; }
+        let (mut p, mut has_instr) = (10usize, false);
+        while p + 4 <= g.len() {
+            let fl = u16::from_be_bytes([g[p], g[p + 1]]);
+            if (fl & 0x0100) != 0 { has_instr = true; }
+            p += 4 + if (fl & 1) != 0 { 4 } else { 2 };
+            if (fl & 8) != 0 { p += 2; } else if (fl & 0x40) != 0 { p += 4; } else if (fl & 0x80) != 0 { p += 8; }
+            if (fl & 0x20) == 0 { break; }
+        }
+        assert!(!has_instr || p + 2 <= g.len(), "composite glyph {gid} has dangling WE_HAVE_INSTRUCTIONS");
+    }
 }

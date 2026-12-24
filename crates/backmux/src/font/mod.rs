@@ -99,7 +99,7 @@ impl FontPack {
         let emoji_mask = raw.get(pos..pos + emoji_bytes)?.to_vec();
         pos += emoji_bytes;
 
-        let ttf_bytes = fix_post_table(raw.get(pos..pos + ttf_len)?.to_vec());
+        let ttf_bytes = sanitize_ttf(raw.get(pos..pos + ttf_len)?.to_vec());
         pos += ttf_len;
         if pos != raw.len() {
             return None;
@@ -209,46 +209,109 @@ pub fn mono_ttf() -> &'static [u8] {
     &pack().ttf_bytes
 }
 
-/// Pad truncated Format 3.0 `post` tables (24 B -> 32 B) and recompute
-/// `head.checkSumAdjustment` so Chromium OTS accepts `/assets/mono.ttf`.
-fn fix_post_table(mut ttf: Vec<u8>) -> Vec<u8> {
+/// Pad truncated Format 3.0 `post` tables (24 B -> 32 B), clear dangling
+/// `WE_HAVE_INSTRUCTIONS` (`0x0100`) bits on composite glyphs whose hinting
+/// bytes were stripped, and recompute SFNT checksums so Chromium OTS accepts
+/// `/assets/mono.ttf`.
+fn sanitize_ttf(mut ttf: Vec<u8>) -> Vec<u8> {
     if ttf.len() < 12 {
         return ttf;
     }
     let num_tables = u16::from_be_bytes([ttf[4], ttf[5]]) as usize;
-    let (mut post_rec, mut post_off, mut post_len, mut head_off) = (None, 0usize, 0usize, None);
+    let (mut post, mut head, mut maxp, mut loca, mut glyf) = (None, None, None, None, None);
     for i in 0..num_tables {
         let rec = 12 + i * 16;
         if rec + 16 > ttf.len() {
             return ttf;
         }
-        let tag = &ttf[rec..rec + 4];
         let off = read_be_u32(&ttf, rec + 8) as usize;
         let len = read_be_u32(&ttf, rec + 12) as usize;
-        if tag == b"post" {
-            post_rec = Some(rec);
-            post_off = off;
-            post_len = len;
-        } else if tag == b"head" {
-            head_off = Some(off);
+        match &ttf[rec..rec + 4] {
+            b"post" => post = Some((rec, off, len)),
+            b"head" => head = Some((rec, off, len)),
+            b"maxp" => maxp = Some((rec, off, len)),
+            b"loca" => loca = Some((rec, off, len)),
+            b"glyf" => glyf = Some((rec, off, len)),
+            _ => {}
         }
     }
-    let Some(post_rec) = post_rec else { return ttf };
-    if post_len >= 32 || post_off + post_len != ttf.len() || post_len < 4 {
-        return ttf;
+    let mut modified = false;
+    if let Some((rec, off, len)) = post {
+        if (4..32).contains(&len) && off + len == ttf.len() && read_be_u32(&ttf, off) == 0x0003_0000 {
+            ttf.resize(off + 32, 0);
+            ttf[rec + 12..rec + 16].copy_from_slice(&32u32.to_be_bytes());
+            let sum = sfnt_checksum(&ttf[off..off + 32]);
+            ttf[rec + 4..rec + 8].copy_from_slice(&sum.to_be_bytes());
+            modified = true;
+        }
     }
-    if read_be_u32(&ttf, post_off) != 0x0003_0000 {
-        return ttf;
+    if let (Some((_, hoff, hlen)), Some((_, moff, mlen)), Some((_, loff, llen)), Some((grec, goff, glen))) =
+        (head, maxp, loca, glyf)
+    {
+        if hlen >= 52 && mlen >= 6 && hoff + 52 <= ttf.len() && moff + 6 <= ttf.len() && goff + glen <= ttf.len() {
+            let fmt = i16::from_be_bytes([ttf[hoff + 50], ttf[hoff + 51]]);
+            let ng = u16::from_be_bytes([ttf[moff + 4], ttf[moff + 5]]) as usize;
+            let mut glyf_changed = false;
+            let loc = |idx: usize, buf: &[u8]| -> Option<usize> {
+                if fmt == 1 {
+                    let p = loff + idx * 4;
+                    (p + 4 <= loff + llen && p + 4 <= buf.len()).then(|| read_be_u32(buf, p) as usize)
+                } else {
+                    let p = loff + idx * 2;
+                    (p + 2 <= loff + llen && p + 2 <= buf.len())
+                        .then(|| usize::from(u16::from_be_bytes([buf[p], buf[p + 1]])) * 2)
+                }
+            };
+            for gid in 0..ng {
+                let (Some(a), Some(b)) = (loc(gid, &ttf), loc(gid + 1, &ttf)) else { break };
+                if b <= a || b > glen || b - a < 10 {
+                    continue;
+                }
+                let gstart = goff + a;
+                let gend = goff + b;
+                if i16::from_be_bytes([ttf[gstart], ttf[gstart + 1]]) >= 0 {
+                    continue;
+                }
+                let mut p = gstart + 10;
+                let mut flagged = Vec::new();
+                while p + 4 <= gend {
+                    let fl = u16::from_be_bytes([ttf[p], ttf[p + 1]]);
+                    if (fl & 0x0100) != 0 {
+                        flagged.push(p);
+                    }
+                    p += 4 + if (fl & 1) != 0 { 4 } else { 2 };
+                    if (fl & 8) != 0 {
+                        p += 2;
+                    } else if (fl & 0x40) != 0 {
+                        p += 4;
+                    } else if (fl & 0x80) != 0 {
+                        p += 8;
+                    }
+                    if (fl & 0x20) == 0 {
+                        break;
+                    }
+                }
+                if !flagged.is_empty() && p + 2 > gend {
+                    for fp in flagged {
+                        let fl = u16::from_be_bytes([ttf[fp], ttf[fp + 1]]) & !0x0100;
+                        ttf[fp..fp + 2].copy_from_slice(&fl.to_be_bytes());
+                    }
+                    glyf_changed = true;
+                }
+            }
+            if glyf_changed {
+                let gsum = sfnt_checksum(&ttf[goff..goff + glen]);
+                ttf[grec + 4..grec + 8].copy_from_slice(&gsum.to_be_bytes());
+                modified = true;
+            }
+        }
     }
-    ttf.resize(post_off + 32, 0);
-    ttf[post_rec + 12..post_rec + 16].copy_from_slice(&32u32.to_be_bytes());
-    let post_sum = sfnt_checksum(&ttf[post_off..post_off + 32]);
-    ttf[post_rec + 4..post_rec + 8].copy_from_slice(&post_sum.to_be_bytes());
-    if let Some(hoff) = head_off.filter(|&o| o + 12 <= ttf.len()) {
-        ttf[hoff + 8..hoff + 12].fill(0);
-        let total = sfnt_checksum(&ttf);
-        let adj = 0xB1B0_AFBAu32.wrapping_sub(total);
-        ttf[hoff + 8..hoff + 12].copy_from_slice(&adj.to_be_bytes());
+    if modified {
+        if let Some((_, hoff, _)) = head.filter(|&(_, o, _)| o + 12 <= ttf.len()) {
+            ttf[hoff + 8..hoff + 12].fill(0);
+            let adj = 0xB1B0_AFBAu32.wrapping_sub(sfnt_checksum(&ttf));
+            ttf[hoff + 8..hoff + 12].copy_from_slice(&adj.to_be_bytes());
+        }
     }
     ttf
 }

@@ -96,7 +96,7 @@ pub(super) async fn serve_terminal_index(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Backmux Terminal</title>
 <style>
-@font-face{{font-family:BackmuxMono;src:url(/assets/mono.ttf) format("truetype");font-display:swap}}
+@font-face{{font-family:BackmuxMono;src:url(/assets/mono.ttf?v=2) format("truetype");font-display:swap}}
 html,body{{margin:0;padding:0;width:100vw;height:100dvh;overflow:hidden;background:#080a0c;color:#e6edf3;font-family:BackmuxMono,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}
 body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
 #auth-gate{{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#080a0c;z-index:40}}

@@ -1,7 +1,7 @@
 //! Embedded stylesheet for Backmux Todo (graphite theme, hairline separators, reduced motion).
 pub(super) const APP_CSS: &str = r##"@font-face {
   font-family: "BackmuxMono";
-  src: url("/assets/mono.ttf") format("truetype");
+  src: url("/assets/mono.ttf?v=2") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
