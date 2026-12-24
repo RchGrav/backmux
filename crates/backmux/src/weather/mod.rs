@@ -11,6 +11,7 @@ mod balance;
 mod basin;
 mod cover;
 mod dividers;
+mod dolphin;
 mod dust;
 mod ground;
 mod local;
@@ -75,6 +76,7 @@ pub struct Pool {
     spilled: f64,
     ground: ground::Ground,
     octopus: Option<octopus::Octopus>,
+    dolphin: Option<dolphin::Dolphin>,
     cover: Vec<u8>,
     foam: Vec<u8>,
     sub_depth: Vec<u8>,
@@ -121,6 +123,7 @@ impl Default for Pool {
             spilled: 0.,
             ground: ground::Ground::default(),
             octopus: None,
+            dolphin: None,
             cover: Vec::new(),
             foam: Vec::new(),
             sub_depth: Vec::new(),
@@ -238,6 +241,7 @@ impl Pool {
         if self.drain_mode == DrainMode::Soil && self.first == h && self.parcels.is_empty() {
             self.damp_spots(solid);
             self.soil(solid);
+            self.step_dolphin(solid);
             self.draining = false;
             return;
         }
@@ -470,6 +474,7 @@ impl Pool {
         self.draw_vortex(solid);
         self.advance_bubbles(solid, paths);
         self.advance_aquatic(solid);
+        self.step_dolphin(solid);
 
         self.vortex.decay();
         self.draining = false;

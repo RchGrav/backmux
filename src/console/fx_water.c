@@ -144,6 +144,7 @@ static struct fx_rgb wfx_color(uint8_t kind) {
     case BM_WFX_ICE:    return ICE;
     case BM_WFX_GRASS:  return (struct fx_rgb){132, 182, 91};
     case BM_WFX_OCTOPUS: return (struct fx_rgb){188, 112, 255};
+    case BM_WFX_DOLPHIN: return (struct fx_rgb){196, 212, 230};
     case BM_WFX_CRICKET:return (struct fx_rgb){255, 201, 104};
     default:            return CREST;
     }

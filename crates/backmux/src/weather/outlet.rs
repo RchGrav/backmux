@@ -561,7 +561,8 @@ impl Pool {
 
 #[no_mangle]
 extern "C" fn bm_pool_has_water(pool: &Pool) -> bool {
-    pool.has_water()
+    // A stranded dolphin keeps the pool moving until it has left.
+    pool.has_water() || pool.dolphin.is_some()
 }
 
 #[no_mangle]

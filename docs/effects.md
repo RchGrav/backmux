@@ -55,6 +55,11 @@ With Inhabitants on, fish school in deep water and ducks land on calm pools.
 An octopus can visit a pool at least nine cells deep with space to swim.
 It turns tentacles first to catch a fish. After a catch it releases two bubbles.
 
+A dolphin can swim in from the edge when the water is about eight rows deep. It breathes at
+the surface, dives and leaps. A leap goes as high as its speed carries it, and the water it
+throws up comes out of the pool. It passes behind text. When the pool drains it swims away
+from the funnel and out of the window. Without water it hops to the edge.
+
 ## Water budget
 
 One raindrop owns one Braille dot of water in every speed and brightness layer.

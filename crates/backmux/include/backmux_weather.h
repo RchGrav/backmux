@@ -62,6 +62,7 @@ enum bm_water_fx {
     BM_WFX_GRASS = 6,
     BM_WFX_CRICKET = 7,
     BM_WFX_OCTOPUS = 8,
+    BM_WFX_DOLPHIN = 9,
 };
 struct bm_water {
     const float *depth;
