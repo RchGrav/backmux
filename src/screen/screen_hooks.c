@@ -234,3 +234,129 @@ void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8
         color_rgb(s->vs, c, palette[i]);
     }
 }
+
+/* DEC Mode 2026 (?2026h..l) per-pane snapshot latch. Only CSI ? <params> h/l
+ * (with no extra intermediates or subparameters) and ESC c (RIS) drive state. */
+enum { SYNC_NORM = 0, SYNC_ESC, SYNC_CSI_START, SYNC_CSI_PARAMS, SYNC_CSI_IGNORE };
+
+uint64_t backmux_screen_pub_gen(const struct backmux_screen *s) {
+    return s ? s->pub_gen : 0;
+}
+
+int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out) {
+    if (s && s->sync_active && s->sync_snap_valid) {
+        *out = s->sync_snap;
+        size_t bytes = (size_t)out->rows * (size_t)out->cols * sizeof(*out->cells);
+        out->cells = malloc(bytes);
+        if (!out->cells) return -1;
+        memcpy(out->cells, s->sync_snap.cells, bytes);
+        return 0;
+    }
+    return backmux_screen_capture_live(s, out);
+}
+
+void backmux_screen_clear_sync(struct backmux_screen *s) {
+    if (!s) return;
+    bool was_active = s->sync_active;
+    backmux_snapshot_free(&s->sync_snap);
+    s->sync_active = false;
+    s->sync_snap_valid = false;
+    if (was_active) s->pub_gen++;
+}
+
+bool backmux_screen_sync_active(const struct backmux_screen *s) {
+    return s && s->sync_active;
+}
+
+void backmux_screen_end_sync(struct backmux_screen *s) {
+    if (!s) return;
+    backmux_screen_clear_sync(s);
+    s->sync_csi_state = SYNC_NORM;
+    s->sync_csi_num = 0;
+    s->sync_csi_has_2026 = false;
+}
+
+static void sync_begin(struct backmux_screen *s) {
+    if (s->sync_active) return;
+    backmux_snapshot_free(&s->sync_snap);
+    s->sync_snap_valid = backmux_screen_capture_live(s, &s->sync_snap) == 0;
+    s->sync_active = true;
+}
+
+void backmux_screen_feed_synced(struct backmux_screen *s, const char *bytes, size_t n) {
+    size_t seg = 0, esc_at = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)bytes[i];
+        switch (s->sync_csi_state) {
+        case SYNC_NORM:
+            if (c == 0x1b) {
+                esc_at = i;
+                s->sync_csi_state = SYNC_ESC;
+            }
+            break;
+        case SYNC_ESC:
+            if (c == '[') {
+                s->sync_csi_state = SYNC_CSI_START;
+                s->sync_csi_num = 0;
+                s->sync_csi_has_2026 = false;
+            } else if (c == 'c') {
+                vterm_input_write(s->vt, bytes + seg, i + 1 - seg);
+                seg = i + 1;
+                backmux_screen_clear_sync(s);
+                s->pub_gen++;
+                s->sync_csi_state = SYNC_NORM;
+            } else if (c == 0x1b) {
+                esc_at = i;
+            } else {
+                s->sync_csi_state = SYNC_NORM;
+            }
+            break;
+        case SYNC_CSI_START:
+            if (c == '?') s->sync_csi_state = SYNC_CSI_PARAMS;
+            else if (c >= 0x40 && c <= 0x7e) s->sync_csi_state = SYNC_NORM;
+            else if (c == 0x1b) {
+                esc_at = i;
+                s->sync_csi_state = SYNC_ESC;
+            } else s->sync_csi_state = SYNC_CSI_IGNORE;
+            break;
+        case SYNC_CSI_PARAMS:
+            if (c >= '0' && c <= '9') {
+                if (s->sync_csi_num < 100000u) s->sync_csi_num = s->sync_csi_num * 10u + (unsigned)(c - '0');
+            } else if (c == ';') {
+                if (s->sync_csi_num == 2026u) s->sync_csi_has_2026 = true;
+                s->sync_csi_num = 0;
+            } else if (c == 'h' || c == 'l') {
+                bool is_2026 = s->sync_csi_has_2026 || s->sync_csi_num == 2026u;
+                s->sync_csi_state = SYNC_NORM;
+                s->sync_csi_num = 0;
+                s->sync_csi_has_2026 = false;
+                if (is_2026) {
+                    vterm_input_write(s->vt, bytes + seg, i + 1 - seg);
+                    if (c == 'h' && !s->sync_active && esc_at > seg) s->pub_gen++;
+                    seg = i + 1;
+                    if (c == 'h') sync_begin(s);
+                    else backmux_screen_clear_sync(s);
+                }
+            } else if (c >= 0x40 && c <= 0x7e) {
+                s->sync_csi_state = SYNC_NORM;
+            } else if (c == 0x1b) {
+                esc_at = i;
+                s->sync_csi_state = SYNC_ESC;
+            } else {
+                s->sync_csi_state = SYNC_CSI_IGNORE;
+            }
+            break;
+        case SYNC_CSI_IGNORE:
+            if (c >= 0x40 && c <= 0x7e) s->sync_csi_state = SYNC_NORM;
+            else if (c == 0x1b) {
+                esc_at = i;
+                s->sync_csi_state = SYNC_ESC;
+            }
+            break;
+        }
+    }
+    if (seg < n) {
+        vterm_input_write(s->vt, bytes + seg, n - seg);
+        if (!s->sync_active && (s->sync_csi_state == SYNC_NORM || esc_at > seg)) s->pub_gen++;
+    }
+}

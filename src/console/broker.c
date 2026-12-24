@@ -405,9 +405,9 @@ static void drop_attach(struct broker *b, struct attach_client *c) {
         close(c->fd);
         if (b->chat) chat_detached(b->chat);
         if (b->typing) bm_pty_typing_on_detach(b->typing);
-        /* Nobody is looking at this terminal any more: an attach client
-         * running in it would hold its own process's console unseen, with no
-         * way for its keys to reach it. It lets go too. */
+        /* Wake attaches waiting on endpoint metadata for a free slot. */
+        if (b->sock_path[0]) (void)utimensat(AT_FDCWD, b->sock_path, NULL, AT_SYMLINK_NOFOLLOW);
+        /* Detach any inner attach client so it does not stay unseen. */
         (void)forward_detach(b);
     }
     memset(c, 0, sizeof(*c));
@@ -1698,10 +1698,8 @@ static void broker_serve(struct broker *b) {
         }
     }
 
-    /* No more output can come (the program exited, or closed its terminal and may
-     * run on). A request on its way in was read first, for at most BROKER_SNIFF_MS.
-     * The screen is saved at once. An exiting program is reaped on its exit event
-     * (at most 500 ms), and its exit is recorded before the console closes. */
+    /* No more output can come; save the screen and reap on exit event (<=500ms). */
+    backmux_screen_end_sync(b->screen);
     if (!b->target_done) write_final_screen(b);
     backmux_event_watch_close(&b->sender_watch);
     bool armed = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target); /* armed before the check */
@@ -1722,6 +1720,7 @@ static void broker_serve(struct broker *b) {
 
     reap_target(b, true);
     backmux_broker_pipe_close(&b->pipe_lines, b->screen);
+    backmux_screen_end_sync(b->screen);
     write_final_screen(b);
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
     if (b->capture.tap && !bm_broker_tap_push_exit(b->capture.tap, exit_code_of(b->target_status)))

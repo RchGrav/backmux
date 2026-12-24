@@ -294,7 +294,7 @@ struct comp_style mux_links_style(const char *machine) {
 
 void mux_links_follow(struct mux *m) {
     static int64_t next; /* one terminal in a process */
-    if (m->now < next) return;
+    if (!m->chat_dirty && m->now < next) return;
     next = m->now + 1000;
     char now[ALIAS_MAX_LEN + 1];
     bool any_linked = false;

@@ -107,6 +107,10 @@ struct backmux_screen;
 struct backmux_screen *backmux_screen_new(int rows, int cols);
 void backmux_screen_free(struct backmux_screen *s);
 void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n);
+/* Per-pane DEC Mode 2026 (synchronized output) state; releases on ?2026l, RIS, or end_sync. */
+bool backmux_screen_sync_active(const struct backmux_screen *s);
+void backmux_screen_end_sync(struct backmux_screen *s);
+uint64_t backmux_screen_pub_gen(const struct backmux_screen *s);
 /* Called synchronously before leaving the alternate grid. The caller keeps
  * ctx valid until the callback is replaced or the screen is freed. */
 void backmux_screen_before_alt_exit(struct backmux_screen *s, void (*callback)(void *), void *ctx);

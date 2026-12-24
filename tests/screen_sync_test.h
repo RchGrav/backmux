@@ -1,0 +1,139 @@
+/* Extracted reflow, bounds, UTF-8, and DEC Mode 2026 tests for screen_test.c. */
+
+static void test_resize_reflow(void) {
+    struct backmux_screen *s = backmux_screen_new(4, 12);
+    char line[128];
+    feed(s, "first\r\n\033[1;31mabc中e\xcc\x81" "fg\033[0m\r\nthird\r\n$ ");
+    backmux_screen_resize(s, 4, 4);
+    backmux_screen_resize(s, 2, 3);
+    backmux_screen_resize(s, 4, 12);
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "first"), "restore hidden row: %s", line);
+    row_text(s, 1, line, sizeof(line));
+    CHECK(!strcmp(line, "abc中e\xcc\x81" "fg"), "restore wide glyph and combining mark: %s", line);
+    struct backmux_snapshot snap;
+    backmux_screen_snapshot(s, &snap);
+    CHECK(snap.cells[15].width == 2 && snap.cells[16].width == 0 &&
+          (snap.cells[15].attrs & BACKMUX_ATTR_BOLD), "wide character and style after reflow");
+    backmux_snapshot_free(&snap);
+    feed(s, "ok");
+    row_text(s, 3, line, sizeof(line));
+    CHECK(!strcmp(line, "$ ok"), "cursor after reflow: %s", line);
+    backmux_screen_resize(s, 3, 4);
+    feed(s, "\033[2J\033[Hnew");
+    backmux_screen_resize(s, 4, 12);
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "new"), "clear must discard hidden rows: %s", line);
+    backmux_screen_free(s);
+
+    s = backmux_screen_new(5, 16);
+    feed(s, "12345678");
+    backmux_screen_resize(s, 5, 4);
+    feed(s, "9");
+    row_text(s, 2, line, sizeof(line));
+    CHECK(!strcmp(line, "9") && backmux_screen_row_continues(s, 2), "wrap at resized edge: %s", line);
+    feed(s, "\033[?1049h\033[Habcdefgh\r\nmenu");
+    backmux_screen_resize(s, 5, 12);
+    row_text(s, 1, line, sizeof(line));
+    CHECK(!strcmp(line, "efgh"), "alternate screen keeps its grid: %s", line);
+    feed(s, "\033[?1049l");
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "123456789"), "primary screen behind alternate: %s", line);
+    backmux_screen_free(s);
+}
+
+static void test_screen_dimension_bounds(void) {
+    struct backmux_screen *s = backmux_screen_new(2, 2);
+    int rows = 0, cols = 0;
+    backmux_screen_resize(s, 2000, 3000);
+    backmux_screen_size(s, &rows, &cols);
+    CHECK(rows == 1000 && cols == 1000, "screen dimensions are bounded: %dx%d", rows, cols);
+    struct backmux_snapshot snap;
+    CHECK(backmux_screen_snapshot(s, &snap) == 0, "bounded screen has a valid snapshot");
+    CHECK(snap.rows == 1000 && snap.cols == 1000, "snapshot dimensions are bounded");
+    backmux_snapshot_free(&snap);
+    backmux_screen_free(s);
+}
+
+static void test_utf8_boundaries(void) {
+    uint32_t cp;
+    CHECK(comp_utf8_next("\xf4\x8f\xbf\xbf", 4, &cp) == 4 && cp == 0x10ffff, "last Unicode scalar");
+    CHECK(comp_utf8_next("✓", 3, &cp) == 3 && cp == 0x2713, "UTF-8 check mark");
+    CHECK(comp_utf8_next("\xe2\x9c", 2, &cp) == 1 && cp == 0xfffd, "incomplete input");
+    CHECK(comp_utf8_next("\xe0\x80\x80", 3, &cp) == 1 && cp == 0xfffd, "overlong character");
+    CHECK(comp_utf8_next("\xed\xa0\x80", 3, &cp) == 1 && cp == 0xfffd, "UTF-16 surrogate");
+    CHECK(comp_utf8_next("\xf4\x90\x80\x80", 4, &cp) == 1 && cp == 0xfffd, "out of range");
+}
+
+static void snap_row_text(const struct backmux_snapshot *snap, int row, char *out, size_t n) {
+    size_t k = 0;
+    int end = snap->cols;
+    while (end > 0 && (snap->cells[(size_t)row * snap->cols + end - 1].ch == 0 ||
+                       snap->cells[(size_t)row * snap->cols + end - 1].ch == ' '))
+        end--;
+    for (int c = 0; c < end && k + 4 < n; c++) {
+        uint32_t ch = snap->cells[(size_t)row * snap->cols + c].ch;
+        out[k++] = (char)(ch ? ch : ' ');
+    }
+    out[k] = '\0';
+}
+
+static void test_synchronized_update_2026(void) {
+    struct backmux_screen *s = backmux_screen_new(4, 24);
+    struct backmux_snapshot snap;
+    char line[64], reply[64];
+    size_t rlen;
+
+    feed(s, "OLD");
+    feed(s, "\033[?2026$p");
+    rlen = backmux_screen_take_output(s, reply, sizeof(reply) - 1);
+    reply[rlen] = '\0';
+    CHECK(!strcmp(reply, "\033[?2026;2$y"), "DECRPM inactive reply: %s", reply);
+
+    /* Split ?2026h latches snapshot and freezes pub_gen across partial writes. */
+    uint64_t g0 = backmux_screen_pub_gen(s);
+    feed(s, "\033[?20");
+    feed(s, "26h\033[2J\033[HPART1");
+    CHECK(backmux_screen_sync_active(s), "sync active after split ?2026h");
+    CHECK(backmux_screen_pub_gen(s) == g0, "pub_gen unchanged while sync open");
+    CHECK(backmux_screen_snapshot(s, &snap) == 0, "snapshot valid during sync");
+    snap_row_text(&snap, 0, line, sizeof(line));
+    backmux_snapshot_free(&snap);
+    CHECK(!strcmp(line, "OLD"), "snapshot latched pre-sync frame: %s", line);
+
+    feed(s, "\033[?2026$p");
+    rlen = backmux_screen_take_output(s, reply, sizeof(reply) - 1);
+    reply[rlen] = '\0';
+    CHECK(!strcmp(reply, "\033[?2026;1$y"), "DECRPM active reply: %s", reply);
+
+    feed(s, " PART2");
+    CHECK(backmux_screen_pub_gen(s) == g0, "pub_gen still frozen on second chunk");
+    feed(s, "\033[?2026l");
+    CHECK(!backmux_screen_sync_active(s), "sync cleared on ?2026l");
+    CHECK(backmux_screen_pub_gen(s) > g0, "pub_gen advances on ?2026l");
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "PART1 PART2"), "released frame visible: %s", line);
+
+    /* Combined ?25;2026h opens sync; ESC c (RIS) releases it. */
+    uint64_t g1 = backmux_screen_pub_gen(s);
+    feed(s, "\033[?25;2026h\033[HHELD");
+    CHECK(backmux_screen_sync_active(s), "combined ?25;2026h activates sync");
+    feed(s, "\033c");
+    CHECK(!backmux_screen_sync_active(s) && backmux_screen_pub_gen(s) > g1, "RIS clears sync");
+
+    /* Resize barrier releases sync. */
+    uint64_t g2 = backmux_screen_pub_gen(s);
+    feed(s, "\033[?2026h\033[HWAIT");
+    backmux_screen_resize(s, 5, 24);
+    CHECK(!backmux_screen_sync_active(s) && backmux_screen_pub_gen(s) > g2, "resize clears sync");
+
+    /* Explicit end_sync (EOF/detach) releases sync. */
+    uint64_t g3 = backmux_screen_pub_gen(s);
+    feed(s, "\033[?2026h\033[HFINAL");
+    backmux_screen_end_sync(s);
+    CHECK(!backmux_screen_sync_active(s) && backmux_screen_pub_gen(s) > g3, "end_sync clears sync");
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "FINAL"), "end_sync exposes final frame: %s", line);
+
+    backmux_screen_free(s);
+}

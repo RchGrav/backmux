@@ -337,9 +337,31 @@ static void take_draft(struct mux *m) {
     free(buf);
 }
 
+void mux_arm_requests(struct mux *m) {
+    static const char *const subdirs[3] = {"chat", "inbox", "links"};
+    backmux_event_watch_close(&m->requests);
+    for (int i = 0; i < 3; i++) {
+        char dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", m->store->base, subdirs[i]) == 0) {
+            (void)backmux_mkdir_p_mode(dir, 0700);
+            (void)backmux_event_watch_add_dir_updates(&m->requests, dir);
+        }
+    }
+#ifdef __APPLE__
+    char msgs[BACKMUX_PATH_MAX];
+    if (m->me[0] && backmux_inbox_msgs_path(m->store, m->me, msgs, sizeof(msgs)) == 0)
+        (void)backmux_event_watch_add_file(&m->requests, -1, msgs);
+    for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++) {
+        if (m->was[i].name[0] && backmux_inbox_msgs_path(m->store, m->was[i].name, msgs, sizeof(msgs)) == 0)
+            (void)backmux_event_watch_add_file(&m->requests, -1, msgs);
+    }
+#endif
+}
+
 void mux_chat_look(struct mux *m) {
-    if (!m->me[0] || m->now < m->next_look) return;
-    m->next_look = m->now + MUX_LOOK_MS;
+    if (!m->me[0] || (!m->chat_dirty && m->now < m->next_look)) return;
+    m->next_look = m->now + (!m->requests.watching_path ? MUX_LOOK_MS
+                            : (m->was[0].name[0] ? 5000 : (int64_t)BACKMUX_INBOX_TTL_S * 500));
     follow_rename(m);
     read_inbox(m, m->me, &m->inbox_off);
     for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++)

@@ -38,6 +38,7 @@ bool mux_link_wait(struct mux *m, struct pane *p, bool pull, struct pane *replac
 bool mux_link_wait_at(struct mux *m, struct pane *p, bool pull, struct pane *replace, int target_slot);
 struct pane *mux_link_waiting(const struct mux *m, const char *id); /* its pane, or NULL */
 void mux_link_wait_tick(struct mux *m);
+int mux_link_wait_poll_fds(const struct mux *m, struct pollfd *pfds, int cap);
 int64_t mux_link_wait_due(const struct mux *m);
 void mux_link_wait_drop(struct mux *m);
 /* The style of a machine's name (section 11, rule 6): white on the

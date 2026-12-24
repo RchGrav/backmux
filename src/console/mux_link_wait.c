@@ -8,7 +8,6 @@
 
 #define WAIT_MS 20000  /* the machine's command connects first */
 #define NOTICE_MS 2500 /* the notice is said again before it expires */
-#define LOOK_MS 20
 #define WAITS 8
 
 struct mux_link_waits {
@@ -84,7 +83,6 @@ static const char *first_bytes(struct mux *m, struct pane *p) {
     static const char refused[] = "backmux: console already attached";
     if ((size_t)k >= sizeof(refused) - 1 && !memcmp(buf, refused, sizeof(refused) - 1)) return "console already attached";
     mux_scroll_feed(m, p, buf, (size_t)k);
-    mux_pane_sync_scan(p, buf, (size_t)k, m->now);
     backmux_screen_discard_output(p->scr); /* its broker answers queries */
     (void)backmux_screen_take_bells(p->scr);
     p->heard = true;
@@ -116,7 +114,26 @@ void mux_link_wait_tick(struct mux *m) {
     }
 }
 
-int64_t mux_link_wait_due(const struct mux *m) { return m->link_waits && m->link_waits->n ? LOOK_MS : -1; }
+int mux_link_wait_poll_fds(const struct mux *m, struct pollfd *pfds, int cap) {
+    struct mux_link_waits *ws = m->link_waits;
+    int n = 0;
+    for (int i = 0; ws && i < ws->n && n < cap; i++)
+        pfds[n++] = (struct pollfd){.fd = ws->w[i].p->rfd, .events = POLLIN};
+    return n;
+}
+
+int64_t mux_link_wait_due(const struct mux *m) {
+    struct mux_link_waits *ws = m->link_waits;
+    int64_t due = -1;
+    for (int i = 0; ws && i < ws->n; i++) {
+        int64_t left = ws->w[i].until - m->now;
+        int64_t note = ws->w[i].noticed + NOTICE_MS - m->now;
+        if (note < left) left = note;
+        if (left < 0) left = 0;
+        if (due < 0 || left < due) due = left;
+    }
+    return due;
+}
 
 void mux_link_wait_drop(struct mux *m) {
     for (int i = 0; m->link_waits && i < m->link_waits->n; i++) mux_pane_free(m->link_waits->w[i].p);

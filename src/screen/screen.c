@@ -10,11 +10,13 @@
  * reply sent in its place: known, and off. Why: the terminal a person sees
  * honors it (their own, or the terminal's compositor), and a program told
  * otherwise sends frames that are drawn part by part. */
-static const char sync_unknown[] = "\033[?2026;0$y", sync_known[] = "\033[?2026;2$y";
+static const char sync_unknown[] = "\033[?2026;0$y", sync_off[] = "\033[?2026;2$y",
+                  sync_on[] = "\033[?2026;1$y";
 
 static void screen_output_cb(const char *s, size_t len, void *user) {
     struct backmux_screen *scr = user;
-    if (len == sizeof(sync_unknown) - 1 && !memcmp(s, sync_unknown, len)) s = sync_known;
+    if (len == sizeof(sync_unknown) - 1 && !memcmp(s, sync_unknown, len))
+        s = scr->sync_active ? sync_on : sync_off;
     if (scr->out_len + len > scr->out_cap) {
         size_t cap = scr->out_cap ? scr->out_cap : 1024;
         while (cap < scr->out_len + len) cap *= 2;
@@ -112,6 +114,7 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
 
 void backmux_screen_free(struct backmux_screen *s) {
     if (!s) return;
+    backmux_screen_end_sync(s);
     vterm_free(s->vt);
     free(s->out);
     free(s->clip);
@@ -122,11 +125,14 @@ void backmux_screen_free(struct backmux_screen *s) {
 }
 
 void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n) {
-    if (s && n > 0) vterm_input_write(s->vt, bytes, n);
+    if (s && n > 0) backmux_screen_feed_synced(s, bytes, n);
 }
 
 void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
-    if (s) vterm_set_size(s->vt, clamp_dim(rows, SCREEN_LIMIT), clamp_dim(cols, SCREEN_LIMIT));
+    if (!s) return;
+    backmux_screen_clear_sync(s);
+    s->pub_gen++;
+    vterm_set_size(s->vt, clamp_dim(rows, SCREEN_LIMIT), clamp_dim(cols, SCREEN_LIMIT));
 }
 
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row) {
@@ -340,7 +346,7 @@ void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_eve
 
 /* ---- snapshots ----------------------------------------------------------- */
 
-int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out) {
+int backmux_screen_capture_live(const struct backmux_screen *s, struct backmux_snapshot *out) {
     memset(out, 0, sizeof(*out));
     int rows = 0, cols = 0;
     if (!s || !s->vt || !s->state || !s->vs) return -1;

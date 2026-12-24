@@ -84,9 +84,13 @@ static bool last_is_linked(const struct mux *m) {
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, changes_fd, web_fd, todo_start, todo_count, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, changes_fd, web_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons, image;
 };
+
+static void fold_due(int64_t *slot, int64_t due) {
+    if (due >= 0 && (*slot < 0 || due < *slot)) *slot = due;
+}
 
 int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t *fd_cap, size_t *pane_cap,
                     const struct backmux_store *store, const char *chat_name, const char *first_sock,
@@ -125,6 +129,8 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->arows = m->trows;
     comp_set_size(m->comp, m->trows, m->tcols);
     comp_invalidate(m->comp);
+    mux_arm_requests(m); /* watch chat/inbox/links before any initial read */
+    m->chat_dirty = true;
     if (m->me[0]) m->inbox_off = backmux_inbox_size(store, m->me);
     if (m->me[0]) {
         struct chat_host host = {
@@ -190,7 +196,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     m->watermarks = bm_watermarks_new();
-    *fd_cap = 17 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 17 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     char init_cwd[BACKMUX_PATH_MAX] = "";
@@ -228,9 +234,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     if (m->resident && m->chat) chat_put_away(m->chat);
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) return BM_DETACH;
     if (m->fx && m->fx->fx_enabled) mux_fx_ask_colors(m);
-    char requests[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(requests, sizeof(requests), "%s/chat", store->base) == 0)
-        (void)backmux_event_watch_add_dir_create(&m->requests, requests);
     if (m->resident || !cmd) mux_fx_on_attach(m, first->machine[0] != '\0');
     if ((m->resident || !cmd) && m->fl == FL_NONE) {
         mux_recovery_startup(m);
@@ -243,6 +246,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     struct mux *m = &console->mux;
     struct winsize ws;
     m->now = mux_mono_ms();
+    bool pace_output = m->dirty && m->output_only_dirty;
+    m->dirty = false;
+    m->output_only_dirty = false;
     int stop = backmux_term_stop_signal();
     if (stop) return 128 + stop;
     if (backmux_term_take_resized() && backmux_term_size(&ws) == 0 && ws.ws_row && ws.ws_col) {
@@ -296,11 +302,22 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         if (wait->requested_zone) wait->zone_deadline = m->now + 10000;
         wait->request_pending = false;
     }
+#ifdef __APPLE__
+    if (m->requests.paths_changed) mux_arm_requests(m);
+#endif
     mux_chat_look(m);
     mux_links_follow(m);
+    m->chat_dirty = false;
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
     if (!mux_selecting(m)) mux_fx_weather_tick(m);
-    int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
+    int hold = 0;
+    if (!m->dirty && pace_output) {
+        m->dirty = true;
+        if (m->last_render_ms > 0 && m->now - m->last_render_ms < MUX_FRAME_MS) {
+            hold = (int)(MUX_FRAME_MS - (m->now - m->last_render_ms));
+            m->output_only_dirty = true;
+        }
+    }
     mux_share_sync(m);
     if (wait->requested_zone) {
         int z = wait->requested_zone - 1;
@@ -350,6 +367,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     console->web_fd = -1;
     int wfd = m->web ? bm_web_watch_fd(m->web) : -1;
     if (wfd >= 0) { console->web_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = wfd, .events = POLLIN}; }
+    console->link_start = (int)nf;
+    console->link_count = mux_link_wait_poll_fds(m, pfds + nf, 8);
+    nf += console->link_count;
     wait->pane_count = 0;
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
@@ -369,15 +389,21 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         console->bus_count = 1;
     }
     wait->fd_count = nf + console->bus_count;
-    bool moving = m->dirty || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
-    wait->refresh = moving ? MUX_FRAME_MS : MUX_LOOK_MS;
-    if (m->todo) {
-        int64_t tdue = bm_todo_due_ms(m->todo);
-        if (tdue >= 0 && tdue < wait->refresh) wait->refresh = tdue;
+    bool moving = (!hold && m->dirty) || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
+    wait->refresh = moving ? MUX_FRAME_MS : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
+    if (m->todo) fold_due(&wait->refresh, bm_todo_due_ms(m->todo));
+    if (m->me[0]) fold_due(&wait->refresh, m->next_look > m->now ? m->next_look - m->now : 0);
+    if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m))
+        fold_due(&wait->refresh, m->next_stats > m->now ? m->next_stats - m->now : 0);
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        const struct pane *p = m->base[i];
+        if (p && p->ended && detaching(m, p))
+            fold_due(&wait->refresh, p->detach_ms + MUX_DETACH_MS - m->now);
     }
     wait->scroll = mux_scroll_due(m);
     wait->link = mux_link_wait_due(m);
     wait->flash = mux_zone_panel_due(m);
+    if (m->now < m->notice_until) fold_due(&wait->flash, m->notice_until - m->now);
     wait->chat = m->chat ? chat_due_in(m->chat, m->now) : -1;
     wait->hold = hold ? hold : -1;
     wait->bus = bus_due_in(m->bus, m->now);
@@ -414,6 +440,7 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     if (ready && console->requests >= 0 && pfds[console->requests].revents) {
         (void)backmux_event_watch_drain(&m->requests);
         wait->request_pending = true;
+        m->chat_dirty = true;
     }
     if (ready && console->changes_fd >= 0 && (pfds[console->changes_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
         if (m->changes && bm_changes_on_watch_ready(m->changes)) m->dirty = true;
@@ -438,7 +465,12 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         chat_tick(m->chat, m->now);
         if (chat_wants_frame(m->chat)) m->dirty = true;
     }
-    if (!ready && !mux_selecting(m)) m->dirty = true;
+    if (!ready && !mux_selecting(m)) {
+        m->dirty = true;
+        m->output_only_dirty = false;
+    }
+    bool ui_dirty = m->dirty && !m->output_only_dirty;
+    bool pane_dirty = false;
     for (size_t i = 0; i < wait->pane_count; i++) {
         const struct bm_pane_io *io = &panes[i];
         struct pane *p = m->base[io->slot];
@@ -446,35 +478,33 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         if (!p || io->read_fd != p->rfd) continue;
         if (io->writable && io->write_fd == p->wfd) mux_pane_flush(p);
         if (!io->readable && !(probe && p->rfd != p->wfd)) continue;
-        char buf[16384];
-        ssize_t k = read(p->rfd, buf, sizeof(buf));
-        if (k > 0) {
-            struct mux_fx_pre_feed pre;
-            mux_fx_before_feed(m, p, buf, (size_t)k, &pre);
-            mux_scroll_feed(m, p, buf, (size_t)k);
-            mux_fx_after_feed(m, p, &pre);
-            mux_pane_sync_scan(p, buf, (size_t)k, m->now);
-            backmux_screen_discard_output(p->scr); /* its broker answers queries */
-            (void)backmux_screen_take_bells(p->scr);
-            mux_pane_take_clipboard(m, p);
-            if (p->visible) m->dirty = true;
-        } else if (k == 0 || (errno != EAGAIN && errno != EINTR)) {
-            p->ended = true;
+        if (mux_pane_drain(m, p)) pane_dirty = true;
+        if (p->ended) ui_dirty = true;
+    }
+    if (ready) {
+        if (console->input >= 0 && (pfds[console->input].revents & (POLLIN | POLLHUP | POLLERR))) {
+            unsigned char buf[4096];
+            ssize_t k = read(STDIN_FILENO, buf, sizeof(buf));
+            if (k > 0) {
+                mux_motion_cancel(m);
+                ui_dirty = true;
+                if (mux_handle_input(m, buf, (size_t)k) == 1) return BM_DETACH;
+            } else if (k == 0) {
+                return BM_DETACH;
+            }
+        }
+        if (pfds[console->image].revents && pfds[console->image].fd == bm_image_fd(m->image)) {
+            mux_image_done(m, false);
+            ui_dirty = true;
         }
     }
-    if (!ready) return BM_WAIT;
-    if (console->input >= 0 && (pfds[console->input].revents & (POLLIN | POLLHUP | POLLERR))) {
-        unsigned char buf[4096];
-        ssize_t k = read(STDIN_FILENO, buf, sizeof(buf));
-        if (k > 0) {
-            mux_motion_cancel(m);
-            if (mux_handle_input(m, buf, (size_t)k) == 1) return BM_DETACH;
-        } else if (k == 0) {
-            return BM_DETACH;
-        }
+    if (ui_dirty) {
+        m->dirty = true;
+        m->output_only_dirty = false;
+    } else if (pane_dirty) {
+        m->dirty = true;
+        m->output_only_dirty = true;
     }
-    if (pfds[console->image].revents && pfds[console->image].fd == bm_image_fd(m->image))
-        mux_image_done(m, false);
     return BM_WAIT;
 }
 

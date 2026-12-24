@@ -35,10 +35,20 @@ struct backmux_screen {
     int pushcap, pushed_rows;
     bool row_continues;
     struct backmux_links *links; /* OSC 8 addresses by id (links.c) */
+    bool sync_active;            /* DEC mode 2026 currently open */
+    bool sync_snap_valid;        /* sync_snap holds pre-?2026h committed view */
+    struct backmux_snapshot sync_snap;
+    uint64_t pub_gen;            /* incremented when externally visible frame changes */
+    unsigned char sync_csi_state; /* ECMA-48 CSI ? parameter scanner state */
+    unsigned sync_csi_num;
+    bool sync_csi_has_2026;
 };
 
 /* libvterm's cell as backmux's. */
 void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCell *vc, struct backmux_cell *hc);
+int backmux_screen_capture_live(const struct backmux_screen *s, struct backmux_snapshot *out);
+void backmux_screen_feed_synced(struct backmux_screen *s, const char *bytes, size_t n);
+void backmux_screen_clear_sync(struct backmux_screen *s);
 /* libvterm's callbacks for every screen (screen.c); screen_hooks.c adds the
  * two for rows that move and leave, only to a screen that has hooks. */
 extern const VTermScreenCallbacks backmux_screen_callbacks;

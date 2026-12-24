@@ -551,6 +551,8 @@ void mux_render(struct mux *m) {
     if (mux_manager_moving(m) || mux_fx_needs_frame(m)) m->dirty = true;
     if (!m->dirty) return;
     m->dirty = false;
+    m->output_only_dirty = false;
+    m->last_render_ms = m->now;
     struct comp_want want;
     /* Only the destination layout sets program sizes. Motion clips the result. */
     mux_panes_fit(m);

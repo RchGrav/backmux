@@ -41,22 +41,23 @@ struct Wait {
 
 impl Wait {
     fn timeout(&self) -> c_int {
-        let mut delay = self.refresh;
+        let mut delay = (self.refresh >= 0).then_some(self.refresh);
         // These timers expire strictly after their final displayed millisecond.
         for due in [self.scroll, self.flash, self.bus, self.approval] {
-            if due >= 0 && due < delay {
-                delay = due + 1;
+            if due >= 0 && delay.is_none_or(|d| due < d) {
+                delay = Some(due + 1);
             }
         }
         for due in [self.link, self.chat, self.hold, self.effect, self.motion] {
             if due >= 0 {
-                delay = delay.min(due);
+                delay = Some(delay.map_or(due, |d| d.min(due)));
             }
         }
         if self.requested_zone > 0 {
-            delay = delay.min((self.zone_deadline - monotonic_ms()).max(0));
+            let z = (self.zone_deadline - monotonic_ms()).max(0);
+            delay = Some(delay.map_or(z, |d| d.min(z)));
         }
-        delay as c_int
+        delay.map_or(-1, |d| d.min(c_int::MAX as i64) as c_int)
     }
 }
 
@@ -208,12 +209,22 @@ impl Session {
             if ready > 0 {
                 collect(&self.fds[base..count], panes);
             }
-            // macOS poll can miss FIFO writer closure. Use existing wakeups
-            // to check for EOF without scheduling an additional timer.
-            let probe = now >= self.fifo_probe_at;
-            if probe {
-                self.fifo_probe_at = now + 250;
-            }
+            // macOS poll can miss FIFO writer closure. Probe only on macOS
+            // when a split-fd FIFO pane exists, without scheduling a timer.
+            #[cfg(target_os = "macos")]
+            let probe = {
+                let has_split = panes.iter().any(|p| p.read_fd >= 0 && p.write_fd != p.read_fd);
+                let due = has_split && now >= self.fifo_probe_at;
+                if due {
+                    self.fifo_probe_at = now + 250;
+                }
+                due
+            };
+            #[cfg(not(target_os = "macos"))]
+            let probe = {
+                let _ = &mut self.fifo_probe_at;
+                false
+            };
             self.result = bm_console_dispatch(
                 self.console.as_ptr(),
                 &mut self.wait,
@@ -321,6 +332,28 @@ mod tests {
         assert_eq!(wait.timeout(), 10);
         wait.motion = 0;
         assert_eq!(wait.timeout(), 0);
+    }
+
+    #[test]
+    fn idle_wait_blocks_without_timers_and_folds_active_deadlines() {
+        let disabled = Wait {
+            refresh: -1,
+            scroll: -1,
+            link: -1,
+            flash: -1,
+            chat: -1,
+            hold: -1,
+            bus: -1,
+            approval: -1,
+            effect: -1,
+            motion: -1,
+            ..Wait::default()
+        };
+        assert_eq!(disabled.timeout(), -1);
+        let display = Wait { flash: 12, ..disabled };
+        assert_eq!(display.timeout(), 13);
+        let exact = Wait { hold: 7, ..display };
+        assert_eq!(exact.timeout(), 7);
     }
 
     #[test]

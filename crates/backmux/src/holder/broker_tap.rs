@@ -288,21 +288,23 @@ fn run_tap_loop(
             match ev {
                 TapEvent::Output(bytes) => {
                     feed_observer_bytes(&mut core, &bytes, is_pty);
-                    if beat_deadline.is_none() {
+                    if core.needs_beat_timer() && beat_deadline.is_none() {
                         beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
                     }
                 }
                 TapEvent::Pointer(events) => {
                     for ev in events { core.rec.push_mouse(ev); }
                     core.beat_dirty=true;
-                    beat_deadline.get_or_insert_with(|| Instant::now()+Duration::from_nanos(BEAT_NS));
+                    if core.needs_beat_timer() {
+                        beat_deadline.get_or_insert_with(|| Instant::now()+Duration::from_nanos(BEAT_NS));
+                    }
                 }
                 TapEvent::Resize(r, c) => {
                     if th::pinot::valid_terminal_size(r, c) {
                         core.vt.on_resize(&mut core.rec, r, c);
                         core.snapshot_gen = core.snapshot_gen.saturating_add(1);
                         core.beat_dirty = true;
-                        if beat_deadline.is_none() {
+                        if core.needs_beat_timer() && beat_deadline.is_none() {
                             beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
                         }
                     }
@@ -473,7 +475,7 @@ fn run_tap_loop(
                 let res = core.handle_client_frame_with_drag(c_caps, &mut scroll_up, &mut drag, frame);
                 clients[i].scroll_up = scroll_up;
                 clients[i].drag = drag;
-                if core.beat_dirty && beat_deadline.is_none() {
+                if core.needs_beat_timer() && beat_deadline.is_none() {
                     beat_deadline=Some(Instant::now()+Duration::from_nanos(BEAT_NS));
                 }
                 if res.rejected_readonly {
@@ -522,7 +524,7 @@ fn run_tap_loop(
 
         if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
             failed |= !publish(&mut core,&mut clients,&mut writer);
-            beat_deadline = if core.beat_dirty {
+            beat_deadline = if core.needs_beat_timer() {
                 beat_deadline.map(|dl| dl + Duration::from_nanos(BEAT_NS))
             } else {
                 None

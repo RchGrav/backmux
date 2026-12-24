@@ -2,6 +2,7 @@
  * close), what its process is and how busy, and running backmux itself for
  * verbs the compositor borrows (rename, save, starting a process). */
 #include "mux.h"
+#include "mux_fx.h"
 #include "mux_self.h"
 #include "backmux/app.h"
 
@@ -210,24 +211,37 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
 
 struct pane *mux_pane_open(const char *id, const char *name, const char *sock, int rows, int cols, const char **why) {
     *why = NULL;
-    for (int tries = 0; tries < 20; tries++) {
+    struct backmux_event_watch watch;
+    backmux_event_watch_init(&watch);
+    bool watched = backmux_event_watch_add_endpoint(&watch, sock);
+    int64_t deadline = mux_mono_ms() + 400;
+    for (;;) {
         int w = -1;
         int fd = backmux_open_channel(sock, 'A', &w);
         if (fd < 0) {
-            if (errno == EBUSY) {
-                struct timespec sl = {0, 50 * 1000000L};
-                nanosleep(&sl, NULL);
-                continue;
+            if (errno != EBUSY) {
+                *why = errno == ENOENT || errno == ECONNREFUSED ? "console unavailable" : strerror(errno);
+                backmux_event_watch_close(&watch);
+                return NULL;
             }
-            *why = errno == ENOENT || errno == ECONNREFUSED ? "console unavailable" : strerror(errno);
-            return NULL;
+        } else {
+            bool busy = false;
+            struct pane *p = mux_pane_over(id, name, sock, fd, w, rows, cols, 40, why, &busy);
+            if (p || !busy) {
+                backmux_event_watch_close(&watch);
+                return p;
+            }
         }
-        bool busy;
-        struct pane *p = mux_pane_over(id, name, sock, fd, w, rows, cols, 150, why, &busy);
-        if (p || !busy) return p;
-        struct timespec sl = {0, 50 * 1000000L};
-        nanosleep(&sl, NULL);
+        int64_t left = deadline - mux_mono_ms();
+        if (!watched || left <= 0) break;
+        unsigned ev;
+        do {
+            left = deadline - mux_mono_ms();
+            ev = left <= 0 ? BACKMUX_EVENT_TIMEOUT : backmux_event_watch_wait(&watch, (int)left);
+        } while (ev == BACKMUX_EVENT_SIGNAL);
+        if (!(ev & BACKMUX_EVENT_PATH)) break;
     }
+    backmux_event_watch_close(&watch);
     if (!*why) *why = "console busy";
     return NULL;
 }
@@ -503,32 +517,28 @@ bool mux_start_terminal(const struct bm_terminal *q, bool system, char *id, size
     return rc == 0;
 }
 
-/* Follows the program's synchronized updates (CSI ? 2026 h ... l) in its
- * output. Why: a full-screen program sends one frame in several reads;
- * drawn as each read arrives, the frame appears from the top down. */
-void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now) {
-    static const char mode[] = "\033[?2026";
-    for (size_t i = 0; i < n; i++) {
-        char c = buf[i];
-        if (p->sync_at == (int)sizeof(mode) - 1) {
-            if (c == 'h' && !p->sync_since) p->sync_since = now ? now : 1;
-            if (c == 'l') p->sync_since = 0;
-            p->sync_at = 0;
+bool mux_pane_drain(struct mux *m, struct pane *p) {
+    char buf[65536];
+    size_t total = 0;
+    uint64_t gen0 = backmux_screen_pub_gen(p->scr);
+    while (total < 1024 * 1024) {
+        ssize_t k = read(p->rfd, buf, sizeof(buf));
+        if (k > 0) {
+            total += (size_t)k;
+            struct mux_fx_pre_feed pre;
+            mux_fx_before_feed(m, p, buf, (size_t)k, &pre);
+            mux_scroll_feed(m, p, buf, (size_t)k);
+            mux_fx_after_feed(m, p, &pre);
+            backmux_screen_discard_output(p->scr); /* its broker answers queries */
+            (void)backmux_screen_take_bells(p->scr);
+            mux_pane_take_clipboard(m, p);
+        } else if (k == 0 || (errno != EAGAIN && errno != EINTR)) {
+            backmux_screen_end_sync(p->scr);
+            p->ended = true;
+            break;
+        } else {
+            break;
         }
-        p->sync_at = c == mode[p->sync_at] ? p->sync_at + 1 : c == mode[0];
     }
-}
-
-/* How long (ms) to hold the screen for a visible pane's synchronized
- * update; 0 when none is open or the oldest has had MUX_SYNC_MS. */
-int mux_sync_wait(const struct mux *m) {
-    int64_t wait = 0;
-    for (int i = 0; i < MUX_SLOTS; i++) {
-        const struct pane *p = m->base[i];
-        if (!p || !p->visible || p->ended || !p->sync_since) continue;
-        int64_t left = p->sync_since + MUX_SYNC_MS - m->now;
-        if (left <= 0) return 0;
-        if (!wait || left < wait) wait = left;
-    }
-    return (int)wait;
+    return p->visible && backmux_screen_pub_gen(p->scr) != gen0;
 }

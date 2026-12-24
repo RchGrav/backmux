@@ -508,70 +508,7 @@ static void test_readline_resize(void) {
     backmux_screen_free(s);
 }
 
-static void test_resize_reflow(void) {
-    struct backmux_screen *s = backmux_screen_new(4, 12);
-    char line[128];
-    feed(s, "first\r\n\033[1;31mabc中e\xcc\x81" "fg\033[0m\r\nthird\r\n$ ");
-    backmux_screen_resize(s, 4, 4);
-    backmux_screen_resize(s, 2, 3);
-    backmux_screen_resize(s, 4, 12);
-    row_text(s, 0, line, sizeof(line));
-    CHECK(!strcmp(line, "first"), "restore hidden row: %s", line);
-    row_text(s, 1, line, sizeof(line));
-    CHECK(!strcmp(line, "abc中e\xcc\x81" "fg"), "restore wide glyph and combining mark: %s", line);
-    struct backmux_snapshot snap;
-    backmux_screen_snapshot(s, &snap);
-    CHECK(snap.cells[15].width == 2 && snap.cells[16].width == 0 &&
-          (snap.cells[15].attrs & BACKMUX_ATTR_BOLD), "wide character and style after reflow");
-    backmux_snapshot_free(&snap);
-    feed(s, "ok");
-    row_text(s, 3, line, sizeof(line));
-    CHECK(!strcmp(line, "$ ok"), "cursor after reflow: %s", line);
-    backmux_screen_resize(s, 3, 4);
-    feed(s, "\033[2J\033[Hnew");
-    backmux_screen_resize(s, 4, 12);
-    row_text(s, 0, line, sizeof(line));
-    CHECK(!strcmp(line, "new"), "clear must discard hidden rows: %s", line);
-    backmux_screen_free(s);
-
-    s = backmux_screen_new(5, 16);
-    feed(s, "12345678");
-    backmux_screen_resize(s, 5, 4);
-    feed(s, "9");
-    row_text(s, 2, line, sizeof(line));
-    CHECK(!strcmp(line, "9") && backmux_screen_row_continues(s, 2), "wrap at resized edge: %s", line);
-    feed(s, "\033[?1049h\033[Habcdefgh\r\nmenu");
-    backmux_screen_resize(s, 5, 12);
-    row_text(s, 1, line, sizeof(line));
-    CHECK(!strcmp(line, "efgh"), "alternate screen keeps its grid: %s", line);
-    feed(s, "\033[?1049l");
-    row_text(s, 0, line, sizeof(line));
-    CHECK(!strcmp(line, "123456789"), "primary screen behind alternate: %s", line);
-    backmux_screen_free(s);
-}
-
-static void test_screen_dimension_bounds(void) {
-    struct backmux_screen *s = backmux_screen_new(2, 2);
-    int rows = 0, cols = 0;
-    backmux_screen_resize(s, 2000, 3000);
-    backmux_screen_size(s, &rows, &cols);
-    CHECK(rows == 1000 && cols == 1000, "screen dimensions are bounded: %dx%d", rows, cols);
-    struct backmux_snapshot snap;
-    CHECK(backmux_screen_snapshot(s, &snap) == 0, "bounded screen has a valid snapshot");
-    CHECK(snap.rows == 1000 && snap.cols == 1000, "snapshot dimensions are bounded");
-    backmux_snapshot_free(&snap);
-    backmux_screen_free(s);
-}
-
-static void test_utf8_boundaries(void) {
-    uint32_t cp;
-    CHECK(comp_utf8_next("\xf4\x8f\xbf\xbf", 4, &cp) == 4 && cp == 0x10ffff, "last Unicode scalar");
-    CHECK(comp_utf8_next("✓", 3, &cp) == 3 && cp == 0x2713, "UTF-8 check mark");
-    CHECK(comp_utf8_next("\xe2\x9c", 2, &cp) == 1 && cp == 0xfffd, "incomplete input");
-    CHECK(comp_utf8_next("\xe0\x80\x80", 3, &cp) == 1 && cp == 0xfffd, "overlong character");
-    CHECK(comp_utf8_next("\xed\xa0\x80", 3, &cp) == 1 && cp == 0xfffd, "UTF-16 surrogate");
-    CHECK(comp_utf8_next("\xf4\x90\x80\x80", 4, &cp) == 1 && cp == 0xfffd, "out of range");
-}
+#include "screen_sync_test.h"
 
 int main(void) {
     test_utf8_boundaries();
@@ -585,6 +522,7 @@ int main(void) {
     test_resize_reflow();
     test_readline_resize();
     test_screen_dimension_bounds();
+    test_synchronized_update_2026();
     test_compositor_frames();
     test_compositor_cursor_visibility();
     test_line_editor();

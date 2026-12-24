@@ -165,7 +165,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                                 let _ = send_wire(conn, &core.history_frame(before, count), &mut next_frag_id);
                             }
                             core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
-                            if core.beat_dirty && beat_deadline.is_none() {
+                            if core.needs_beat_timer() && beat_deadline.is_none() {
                                 beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
                             }
                         }
@@ -235,7 +235,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                 Ok(Some(0)) => {}
                 Ok(Some(n)) => {
                     core.on_pty_output(&buf[..n]);
-                    if beat_deadline.is_none() {
+                    if core.needs_beat_timer() && beat_deadline.is_none() {
                         beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
                     }
                     core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
@@ -273,7 +273,7 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
             };
             let frames = spool_sync(&core, &mut spool, &mut sync_st, ws.is_none());
             flush_spool_ws(&mut ws, frames, &mut next_frag_id);
-            beat_deadline = if core.beat_dirty {
+            beat_deadline = if core.needs_beat_timer() {
                 beat_deadline.map(|dl| dl + Duration::from_nanos(BEAT_NS))
             } else {
                 None

@@ -29,8 +29,7 @@
 #include "mux_map.h"
 #include "mux_panel.h"
 #define MUX_FRAME_MS 16      /* output is drawn at most this often */
-#define MUX_SYNC_MS 100      /* the longest a program's synchronized update holds the screen */
-#define MUX_LOOK_MS 250      /* how often chat looks at the inbox and its owner */
+#define MUX_LOOK_MS 250      /* fallback chat/inbox refresh without OS dir watches */
 #define MUX_STATS_MS 1000 /* how often the counts, the load and the panes' stats are read */
 #define MUX_BAR_ITEMS 40
 
@@ -50,8 +49,6 @@ struct pane {
     struct bm_live_rows *live_rows;
     int live_cols; /* zero until a row scrolls off, negative on archive fallback */
     int row, col, rows, cols; /* where its program is drawn, on its window */
-    int sync_at;         /* how much of ESC [ ? 2026 its output has matched */
-    int64_t sync_since;  /* its program began a synchronized update then (ms); 0: none */
     bool ended;
     char held[96];            /* opening bytes that may be a refusal */
     size_t held_len;
@@ -249,15 +246,13 @@ struct mux {
     char view_session[13];
     bool local_grab; /* Distinguish the local controller from the shared broker. */
     struct backmux_event_watch requests;
-    bool dirty;
-    int64_t now;
+    bool dirty, output_only_dirty, chat_dirty;
+    int64_t now, last_render_ms;
     bool lead;
     /* the keys in force (--detach-keys, else Ctrl-Space then q): plain attach
      * and the compositor read the same ones, so a prefix given there is the
      * prefix here too */
     unsigned char prefix, detach_key;
-    int64_t window_note_until;
-    int64_t names_until;
     bool advertise; /* the panes changed: rewrite chat/mux.<pid> for backmux swap */
     /* the floating window that is not chat */
     enum floater fl;
@@ -402,6 +397,7 @@ void mux_copy_cancel(struct mux *m);
 bool mux_copy_blit(struct mux *m, const struct pane *p);
 bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release);
 void mux_pane_take_clipboard(struct mux *m, struct pane *p);
+bool mux_pane_drain(struct mux *m, struct pane *p);
 bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up);
 bool mux_scroll_blit(struct mux *m, const struct pane *p);
@@ -468,8 +464,6 @@ bool mux_records_pointer(struct mux *m, int b, int row, int col, bool release);
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release);
 void mux_manager_export_active(struct mux *m);
 void mux_panes_fit(struct mux *m);
-void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now);
-int mux_sync_wait(const struct mux *m);
 void mux_layouts_read(struct mux *m);
 void mux_manager_name_layout(struct mux *m);
 void mux_serve_requests(struct mux *m, int *requested_zone);
@@ -528,6 +522,7 @@ bool mux_write_small(const char *path, const char *text, size_t len); /* false: 
 size_t mux_read_small(const char *path, char *out, size_t cap);
 void mux_on_sent(void *app, const char *label, const char *text, size_t len);
 void mux_chat_look(struct mux *m);
+void mux_arm_requests(struct mux *m);
 void mux_chat_release(struct mux *m); /* at the end: the old chat names kept go */
 void mux_chat_to_app(void *app, const unsigned char *bytes, size_t n);
 void mux_chat_pointer(void *app, int b, int x, int y, bool release);
