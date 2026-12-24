@@ -102,11 +102,16 @@ Neither sidecar replaces file `12` or rewrites either neighbor; restoring file `
 
 ---
 
-## 5. Single-Pass Cell Encoding & Independent Resting Cursor
+## 5. Cell vs. Planar Delta Encoding & Independent Resting Cursor
 
-### 5.1 Design Decision: Single-Pass Cell Stream (No Separate Planar RLE Streams)
+### 5.1 1-Bit Adaptive Per-Payload Encoding (`Cell-XOR | 6-Layer Byte-Plane XOR`)
 
-Per Rich's Dec 22 correction ([Backmux-terminal-protocol-design.md](../../brain/Backmux-terminal-protocol-design.md) §3; Unified Spec Note A), spatial encoding compares cells **in one pass** across a cell's six properties `(glyph, fg, bg, attr, ul_color, link)` using **one private damage cursor** — eliminating separate planar damage streams. Unchanged cells are skipped with zero movement transmitted; a write advances the damage position by `1`.
+Rather than discarding planar streams, v3.0 packs **1 mode bit into the low bit of every spatial payload's existing length varint** (`len_and_mode = varint((payload.len() << 1) | mode)` — zero extra bytes for `< 64 B` and `< 8,192 B` payloads; independent per keyframe, differential, step, rotation residual, or sub-beat):
+
+- **`mode = 0` — Single-Pass Cell-XOR (`crates/libth/src/pinot/rle.rs`):** wins sparse coupled text edits and 1D Carry-EOL scrollback (`-82.3 KB` across the 3 sparse agent traces: `agy_build_demoscene`, `claude_build_player`, `codex_build_pong`).
+- **`mode = 1` — 6-Layer Lazy Byte-Plane XOR (`be02f26`):** `changed_planes_mask: varint` across `6 * MAX_PLANES = 24` bit-sliced byte planes (`L_GLYPH, L_FG, L_BG, L_ATTR, L_UL_COLOR, L_LINK`), each encoded with `0x00..=0x7E JUMP_SHORT` (`op + 1` zeros), `0x7F + V(z - 128) JUMP_LONG`, `0x80..=0xDF LIT_RUN` (`1..=96 B`), `0xE0..=0xFE REP_SHORT` (`3..=33`), `0xFF + V(r - 34) + byte REP_LONG`, and implicit trailing zero skip. Wins TrueColor/FX and orthogonal color-only sweeps (`L_GLYPH` emits `0 B`; `-334.3 KB` on `run_demoscene_80x23` and `-3.9 KB` on `run_pong_80x23`).
+
+Both modes operate on the identical 6-property `Screen` state and are 100% self-inverse XOR. Taking the better mode per payload yields **`~732.5 KB`** pre-Zstd on the 5-trace `PNRAW001` corpus (`-338.3 KB` / `~2.7M bits` vs. pure Cell; `-82.3 KB` / `~658k bits` vs. pure Planar).
 
 - **Colors:** `0` = terminal default; `1..=255` = indexed xterm `0..=254` (`255` `#eeeeee` folds to `254` `#e4e4e4`, with sparse exceptions where index `255` or mutable-palette distinctions matter); TrueColor = `256 + ((r << 16) | (g << 8) | b)` (retaining high bit so `#FFFF01` = `0x01000001`).
 - **Attributes:** bits `0..7` = bold, dim, italic, underline, blink, reverse, hidden, strike; bits `8..10` = underline style; bits `11..12` = wide lead/trail.
@@ -207,3 +212,4 @@ A saturated glyph (`127`) with no further use decays to `0` in `7` cycles (senio
 1. Exact cross-endpoint serialization of `960`-beat glyph permutations/additions alongside `Primary[0..=1]` generation IDs.
 2. Unifying the C/Rust holder boundary so one Rust process owns the PTY, `PinotVt`, and `PNSTRM01` across local mux, remote shim, and web cord.
 3. Retiring `src/term/output.c`'s isolated-16 KiB-frame `.log` duplication in favor of `.pinot` + continuous-window `.traj.zst`.
+4. Tuning and verifying the 1-bit adaptive selector (`mode = 0` Cell-XOR vs. `mode = 1` 6-Layer Byte-Plane XOR, §5.1) in `pinot_cost` (comparing `O(1)` heuristic selection vs. dual-trial crossover and checking coupled-skip planar as a secondary optimization).
