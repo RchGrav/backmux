@@ -71,6 +71,9 @@ struct mux_fx {
     int fx_rain;    /* Storm intensity for this zone. */
     int fx_flow;     /* fx-flow: BM_FLOW_ZONE|BM_FLOW_PANE|BM_FLOW_POROUS */
     int fx_drain;    /* fx-drain: enum bm_drain_mode */
+    int drain_at;    /* fx-drain-at: the column DRAIN was dragged to, or -1 */
+    int drain_grab;  /* while DRAIN is held: the pointer's column within it */
+    bool drain_held, drain_moved;
 
     int zone;
     struct mux_fx_zone zones[MUX_ZONES];

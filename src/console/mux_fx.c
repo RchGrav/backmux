@@ -106,6 +106,7 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
                       ? (!strcmp(v, "overflow") ? BM_DRAIN_OVERFLOW : !strcmp(v, "open") ? BM_DRAIN_OPEN :
                          !strcmp(v, "soil") ? BM_DRAIN_SOIL : BM_DRAIN_MANUAL)
                       : BM_DRAIN_MANUAL;
+    f->drain_at = preference(f, home, "fx-drain-at", v, sizeof(v)) && strcmp(v, "auto") ? atoi(v) : -1;
     f->slots = f->zones[f->zone].slots;
     f->world = &f->slots[MUX_FX_WORLD_SLOT];
     f->scene = &f->slots[MUX_FX_SCENE_SLOT];

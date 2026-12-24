@@ -562,6 +562,8 @@ bool mux_help_key(struct mux *m, const unsigned char *k, size_t n);
 /* mux_bar.c */
 void mux_draw_bar(struct mux *m, bool effects);
 void mux_bar_click(struct mux *m, enum bar_act act, int payload);
+void mux_drain_hold(struct mux *m, int col);
+bool mux_drain_mouse(struct mux *m, int b, int col, bool release);
 #include "mux_bar_menus.h"
 #include "mux_recovery.h"
 /* mux_keys.c */

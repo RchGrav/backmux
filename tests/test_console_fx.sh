@@ -64,6 +64,15 @@ for drain in manual overflow open soil; do
 done
 "$BM" config unset fx-drain >/dev/null
 
+for bad in -1 1000 left 12x; do
+  if "$BM" config set fx-drain-at "$bad" >/dev/null 2>&1; then fail "fx-drain-at accepted $bad"; fi
+done
+for at in 0 42 auto; do
+  "$BM" config set fx-drain-at "$at" >/dev/null || fail "fx-drain-at rejected $at"
+  [ "$("$BM" config get fx-drain-at)" = "$at" ] || fail "fx-drain-at readback $at"
+done
+"$BM" config unset fx-drain-at >/dev/null
+
 for life in off on; do
   "$BM" config set fx-life "$life" >/dev/null || fail "fx-life rejected $life"
   [ "$("$BM" config get fx-life)" = "$life" ] || fail "fx-life readback $life"
@@ -282,6 +291,18 @@ seq=$("$BM" send drainhost --seq --mouse "click,$left,29")
 if "$BM" screenshot drainhost | grep -q DRAIN; then fail "Drain stayed closed"; fi
 seq=$("$BM" send drainhost --seq --mouse "click,$((left + 6)),29")
 "$BM" wait drainhost --since "$seq" --match DRAIN --timeout 4000 || fail "Drain did not close"
+# Hold the closed button by its third letter and drag it 40 columns. It
+# moves without opening, and the zone remembers the place.
+"$BM" send drainhost --mouse "press,$((left + 3)),29"
+"$BM" wait drainhost --match '<DRAIN>' --timeout 4000 || fail "A held drain shows no handles"
+"$BM" send drainhost --mouse "drag,$((left + 43)),29" --mouse "release,$((left + 43)),29"
+"$BM" wait drainhost --match ' DRAIN ' --timeout 4000 || fail "Dragging opened the drain"
+bar=$("$BM" screenshot drainhost --ruler | tail -1)
+buttons=${bar#*|}
+before=${buttons%% DRAIN *}
+[ "${#before}" = "$((left + 40))" ] || fail "Drain is at ${#before}, not $((left + 40))"
+case $before in *"$maps"*) ;; *) fail "Dragging the drain moved other buttons" ;; esac
+[ "$("$BM" config get zone1-fx-drain-at)" = "$((left + 40))" ] || fail "The drain's place was not saved"
 # Switch Water flow to Per pane across split panes and confirm DRAIN remains operational.
 before_split=$("$BM" ps -q | sort)
 seq=$("$BM" send drainhost --seq -k C-Space -k Enter)

@@ -290,6 +290,33 @@ fn the_whirlpool_goes_where_the_button_goes() {
 }
 
 #[test]
+fn a_whirlpool_keeps_its_spin_while_its_button_is_dragged() {
+    let (w, h) = (160, 24);
+    let solid = vec![0; w * h / 2];
+    let mut p = Pool::default();
+    p.step(w, h, &solid);
+    for x in 0..w {
+        p.add(h - 1, x, 84.);
+    }
+    p.step(w, h, &solid);
+    let mut d = Outlet { left: 12, ..Default::default() };
+    let mut spin = 0.;
+    let mut open = 0;
+    for tick in 0..150 {
+        d.left += i32::from(tick >= 60 && d.left < 42 && tick % 2 == 0);
+        d = p.discharge(&solid, d);
+        p.step(w, h, &solid);
+        if tick == 59 {
+            spin = p.vortex.circulation;
+        }
+        assert!(tick < 60 || p.vortex.circulation > 0.9 * spin, "lost its spin at step {tick}");
+        open += usize::from(tick > 120 && p.column(&solid, 2 * 42 + 7) < 0.1);
+    }
+    assert!(spin > 2. && p.vortex.axis() == 2 * 42 + 7);
+    assert!(open > 5, "open to the floor again on {open} steps");
+}
+
+#[test]
 fn a_shallow_pool_drains_without_spinning_or_touching_a_higher_pool() {
     let (w, h) = (96, 16);
     let mut p = Pool::default();

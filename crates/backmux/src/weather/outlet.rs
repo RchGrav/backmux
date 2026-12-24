@@ -1,7 +1,7 @@
 //! Multi-basin free-position floor outlets and obstacle-resilient vortex funnels.
 //! Physical drains open automatically at the deepest, clearest positions in each
 //! enclosed floor basin while aggregating discharge into the seven-cell bar button.
-use super::waterfall::WFX_STREAM;
+mod funnel;
 use super::dividers::Divider;
 use super::{DrainMode, FlowMode, Pool, FULL};
 
@@ -10,6 +10,7 @@ const MAX_REACH: usize = 21;
 const MIN_REACH: usize = 7;
 const GRAVITY: f32 = 0.0065;
 const RADIUS: f32 = 3.0;
+const LEAN: f32 = 45.;
 const MAX_SPEED: f32 = 0.96;
 
 #[repr(C)]
@@ -28,8 +29,10 @@ pub(super) struct Vortex {
     axis: usize,
     reach: usize,
     head: f32,
-    circulation: f32,
+    pub(super) circulation: f32,
     phase: f32,
+    /// How much higher the water may stand on one side after a move.
+    lean: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -150,7 +153,7 @@ impl Pool {
             } else {
                 22_f32.max((floor_y + 1) as f32 * 0.72)
             };
-            if low < min_depth || high - low > 10. {
+            if low < min_depth || high - low > 10. + if running { self.vortex.lean } else { 0. } {
                 continue;
             }
             let top = (floor_y + 1).saturating_sub((high / FULL).ceil() as usize + 1);
@@ -250,7 +253,7 @@ impl Pool {
                 let wet = |c: &usize| (2 * c..2 * (c + 7)).any(|x| self.column_at(solid, floor_y, x).0 > 0.02);
                 if let Some(left_col) = button.filter(|b| !is_divider_floor && (span_l..span_r).contains(b) && wet(b)) {
                     let axis = 2 * left_col + width_cols;
-                    let running = self.vortex.axis == axis;
+                    let running = self.vortex.axis.abs_diff(axis) <= 2; // a dragged button moves a column a step
                     let (head, reach) = self.head_and_reach(solid, floor_y, axis, running).unwrap_or((0., 0));
                     sites.push(DrainSite { floor_y, left_col, width_cols, head, reach, score: f32::MAX });
                     continue;
@@ -508,48 +511,15 @@ impl Pool {
             }
         }
         if primary.head > 0. {
+            // Moving piles the water up on one side. Let the funnel lean until it settles.
+            let slid = self.vortex.axis != 0 && (1..=2).contains(&self.vortex.axis.abs_diff(primary_axis));
+            self.vortex.lean = if slid { LEAN } else { (self.vortex.lean - 1.).max(0.) };
             self.vortex.axis = primary_axis;
             self.vortex.reach = primary.reach;
             self.vortex.head = primary.head;
             self.vortex.circulation += 0.082 * primary_moment / LANES as f32;
         }
         d
-    }
-
-    /// Project the near side of a spiral onto the terminal. Each tracer
-    /// descends as the vortex turns. Its radius follows the measured air core.
-    pub(super) fn draw_vortex(&mut self, solid: &[u8]) {
-        let v = self.vortex;
-        if !self.draining || v.circulation < 0.15 || v.axis >= self.w {
-            return;
-        }
-        let turn = (v.circulation * 0.115).min(0.38);
-        self.vortex.phase = (v.phase + turn) % std::f32::consts::TAU;
-        let base = self.h * 4;
-        let depth = (v.head as usize).min(base);
-        for j in 0..depth / 3 {
-            let offset = (3. * j as f32 + v.phase * 3. / std::f32::consts::TAU) as usize;
-            let y = base - depth + offset;
-            let angle = offset as f32 * 0.44 - v.phase + (j % 2) as f32 * std::f32::consts::PI;
-            let dir = if angle.cos() > 0. { 1 } else { -1 };
-            let mut r = 0;
-            while r < v.reach {
-                let x = (v.axis as isize + dir * r as isize) as usize;
-                if x >= self.w || self.depth[y / 4 * self.w + x] > 0.5 {
-                    break;
-                }
-                r += 1;
-            }
-            if r >= v.reach {
-                continue;
-            }
-            let dx = angle.cos() * (r as f32 + 3.);
-            let x = (v.axis as f32 + dx) as usize;
-            if x < self.w && solid[(y / 4 * self.w + x) / 2] == 0 {
-                let tone = (140. + 105. * angle.sin()) as u8;
-                self.plot_wfx(x as i32, y as i32, WFX_STREAM, tone);
-            }
-        }
     }
 
     pub(super) fn has_water(&self) -> bool {

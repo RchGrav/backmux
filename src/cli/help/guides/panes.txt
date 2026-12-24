@@ -255,7 +255,8 @@ out of the way. Left and Right change the intensity. Esc returns to the
 menu. Varying changes automatically. Drizzle through Torrential hold a
 steady rate. Changing intensity keeps the water already collected.
 
-DRAIN opens a hole above the button and empties the pool.
+DRAIN opens a hole above the button and empties the pool. Drag it
+along the bar to put the whirlpool where you want it.
 Inhabitants adds fish, ducks and a visiting octopus to deep water.
 
 Use the wheel to select a row. Click a setting to change it.

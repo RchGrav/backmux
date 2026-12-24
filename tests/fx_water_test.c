@@ -249,14 +249,19 @@ static void outlet(struct backmux_snapshot in) {
     for (int i = 3; i < 65; i++) free(draw(f, in, i).cells);
     assert(fx_drain(f, 17, false, &d) && d.flow > 0 && d.head > 0);
 
-    /* Shifting the bar button column from 17 to 7 keeps the active drain running! */
-    assert(fx_drain(f, 7, false, &d) && d.left == 7 && d.flow > 0);
+    /* The active drain slides after the button from column 17 to 7,
+     * one column on every second step. */
+    assert(fx_drain(f, 7, false, &d) && d.left == 17 && d.flow > 0);
+    for (int i = 1; i <= 22; i++) {
+        free(draw(f, in, 64 + i).cells);
+        assert(fx_drain(f, 7, false, &d) && d.left == (i < 20 ? 17 - (i + 1) / 2 : 7) && d.flow > 0);
+    }
     fx_drain_cells(f, bar);
     assert(bar[0].ch > 0x2800 && bar[6].ch > 0x2800);
 
     /* Close the drain and verify the pool settles and shows DRAIN label again. */
     assert(fx_drain(f, 7, true, &d) && !d.left);
-    for (int tick = 66; tick <= 160; tick++) free(draw(f, in, tick).cells);
+    for (int tick = 87; tick <= 181; tick++) free(draw(f, in, tick).cells);
     assert(fx_drain(f, 7, false, &d) && !d.left);
     fx_drain_cells(f, bar);
     assert(bar[1].ch == 'D' && !memcmp(bar[3].bg, BAR_BLUE, 3));

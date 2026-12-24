@@ -262,8 +262,11 @@ static void draw_bar(struct mux *m, bool try_drain) {
 #undef ITEM
 
     struct bm_bar_item_in in[MUX_BAR_ITEMS];
+    bool dragged = drain_idx >= 0 && m->fx->drain_at >= 0;
+    size_t count = 0;
     for (int i = 0; i < n; i++) {
-        in[i] = (struct bm_bar_item_in){
+        if (dragged && i == drain_idx) continue;
+        in[count++] = (struct bm_bar_item_in){
             .btn_id = it[i].btn_id,
             .group = it[i].group,
             .rank = it[i].rank,
@@ -276,8 +279,14 @@ static void draw_bar(struct mux *m, bool try_drain) {
         };
     }
     struct bm_bar_item_out out[MUX_BAR_ITEMS];
-    size_t placed = bm_bar_layout(m->bar, in, (size_t)n, (uint16_t)(m->tcols > 0 ? m->tcols : 0),
+    size_t placed = bm_bar_layout(m->bar, in, count, (uint16_t)(m->tcols > 0 ? m->tcols : 0),
                                   out, MUX_BAR_ITEMS);
+    if (dragged && placed < MUX_BAR_ITEMS) {
+        int x = bm_bar_free_spot(out, placed, m->tcols, BM_DRAIN_WIDTH, m->fx->drain_at);
+        if (x >= 0)
+            out[placed++] = (struct bm_bar_item_out){.x0 = (uint16_t)x, .x1 = (uint16_t)(x + BM_DRAIN_WIDTH),
+                                                     .slot_index = (uint8_t)drain_idx};
+    }
 
     if (drain_idx >= 0) {
         for (size_t i = 0; i < placed; i++) {
@@ -297,6 +306,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         if (src->act == BA_DRAIN) {
             struct backmux_cell cells[BM_DRAIN_WIDTH];
             mux_fx_drain_cells(m, cells);
+            if (m->fx->drain_held) cells[0].ch = '<', cells[BM_DRAIN_WIDTH - 1].ch = '>';
             struct backmux_snapshot bar = {.rows = 1, .cols = BM_DRAIN_WIDTH, .cells = cells};
             comp_blit(m->comp, &bar, row, (int)out[i].x0, 1, w);
         } else {
@@ -316,6 +326,47 @@ static int hit_x0(const struct mux *m, enum bar_act act) {
     for (int i = 0; i < m->nhits; i++)
         if (m->hits[i].act == act) return m->hits[i].x0;
     return 1;
+}
+
+/* DRAIN can be dragged along the bar. A press waits for its release: only
+ * a click without a drag opens or closes the outlet. */
+void mux_drain_hold(struct mux *m, int col) {
+    m->help = false;
+    m->fx->drain_held = true;
+    m->fx->drain_moved = false;
+    m->fx->drain_grab = col - hit_x0(m, BA_DRAIN);
+    m->dirty = true;
+}
+
+/* True when the held button used this report. */
+bool mux_drain_mouse(struct mux *m, int b, int col, bool release) {
+    struct mux_fx *f = m->fx;
+    if (!f || !f->drain_held) return false;
+    bool wheel = (b & 64) != 0, drag = (b & 32) != 0 && (b & 3) != 3;
+    if (wheel) return true;
+    if (drag && !release) {
+        int left = col - f->drain_grab, last = m->tcols - BM_DRAIN_WIDTH;
+        left = left > last ? last : left;
+        left = left < 0 ? 0 : left;
+        if (left != hit_x0(m, BA_DRAIN)) {
+            f->drain_moved = true;
+            f->drain_at = left;
+        }
+        m->dirty = true;
+        return true;
+    }
+    /* Any other report ends the drag. A new press or a pointer moving
+     * without a button means that the terminal lost the release. */
+    f->drain_held = false;
+    m->dirty = true;
+    if (f->drain_moved) {
+        char at[16];
+        snprintf(at, sizeof(at), "%d", f->drain_at);
+        mux_fx_save_key(m, "fx-drain-at", at);
+    } else if (release) {
+        mux_bar_click(m, BA_DRAIN, 1);
+    }
+    return release;
 }
 
 void mux_bar_click(struct mux *m, enum bar_act act, int payload) {

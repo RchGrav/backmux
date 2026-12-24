@@ -53,6 +53,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
      * view, playback controls or a floating panel. */
     if (m->adj_drag && (motion || release) && mux_adjust_mouse(m, b, row, col, release)) return;
     if (m->copying.pane && (motion || release) && mux_copy_mouse(m, NULL, b, row, col, release)) return;
+    if (mux_drain_mouse(m, b, col, release)) return;
     if (press) mux_copy_cancel(m);
     /* a press ends the arrows selecting panes, as any key but an arrow does:
      * after a click, the arrows are the program's again */
@@ -74,7 +75,8 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         }
         if (hit) {
             m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
-            mux_bar_click(m, hit->act, hit->payload);
+            if (hit->act == BA_DRAIN && button == 0) mux_drain_hold(m, col);
+            else mux_bar_click(m, hit->act, hit->payload);
         }
         return;
     }

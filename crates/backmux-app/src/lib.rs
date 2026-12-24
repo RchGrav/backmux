@@ -5,6 +5,7 @@ extern crate backmux;
 
 mod agy;
 mod bar;
+mod bar_spot;
 mod bar_menu;
 #[cfg(unix)]
 mod broker_tap;

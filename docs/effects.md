@@ -119,7 +119,10 @@ The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
 Active pane adds a separate effect in one pane.
 DRAIN controls the water in the focused pane. The button shows OPEN while draining, even between drops.
-The hole and the funnel open above the button and follow it along the bar.
+The hole and the funnel open above the button. Drag DRAIN along the bar to put them
+under a clear path to the surface. The other buttons keep their places. An open whirlpool
+slides along the floor after the button and keeps its spin. Each zone remembers the place.
+Set fx-drain-at to auto to return the button to its row.
 Letters above the button let the water through. Puddles that cannot reach
 the button drain where they stand.
 A preview spans the workspace. Attach, detach, close and TUI transitions run once.
