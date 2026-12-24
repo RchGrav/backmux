@@ -125,6 +125,12 @@ Every one of the 47 harnesses carries a record conforming to the schema below. F
         "cache_read_tokens": "",
         "cache_write_tokens": "",
         "cost_usd": ""
+      },
+      "lineage_and_usage_provenance": {
+        "parent_session_id": "",
+        "subagent_id": "",
+        "git_revision_field": "",
+        "usage_aggregation": "per_turn_exclusive|cumulative_with_children|both|unknown"
       }
     }
   },
@@ -182,8 +188,10 @@ Every one of the 47 harnesses carries a record conforming to the schema below. F
 
 ---
 
-## 4. Field Semantics & Validation Rules
+## 4. Field Semantics, Evidence Standard & Validation Rules
 
+- **Evidence standard (`~/brain/acp research.md` & `deep_research_prompt.md`):** Tag material claims across populated harness records and research cards as **`[Verified]`** (traced to primary source URL/repo file + date), **`[Inferred]`** (derived design/risk analysis), **`[Unverified]`**, or **`[Unverified — source unavailable]`**. Never fabricate flags, ports, or schemas.
+- **Lineage & usage provenance:** `full_log_extraction.event_schema.lineage_and_usage_provenance` explicitly distinguishes `per_turn_exclusive` from `cumulative_with_children` cost/token reporting (per `~/brain/acp research.md` Finding #5) so Backmux never double-counts nested subagent spend, and links process records <-> `.pinot` beats <-> `.traj.zst` events <-> git revisions.
 - **No hardcoded ACP assumption:** `identity.registry_id` links back to the ACP registry entry for updates and icons, while `distribution.interactive_argv`, `structured_stdio_and_daemon`, and `full_log_extraction` always target the harness's full native capabilities.
 - **Deterministic key interception:** Backmux intercepts `tui_gestures.detail_toggle_key` only when the pane's detected foreground harness matches `identity.id` / `identity.aliases` / `distribution.native_bin` and the pane is not already inside Backmux's trajectory viewer or copy/scrollback overlay.
 - **Safe remote OAuth relay:** When launching `auth.login_argv` on a remote host, Backmux intercepts `$BROWSER <url>` via interop (WSL `wslview`/`cmd.exe /c start`, macOS `open`, Linux `xdg-open`), inspects `redirect_uri` against `oauth_callback_relay`, and opens a scoped reverse tunnel for the ephemeral or fixed localhost port so the OAuth callback returns cleanly to the remote harness.
