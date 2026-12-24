@@ -87,7 +87,7 @@ impl Runner<'_> {
         }
         let mut args = vec!["msg".to_owned()];
         let id = &self.config.session_id;
-        if !matches!(id.as_str(), "" | "default") {
+        if !matches!(id.as_str(), "" | "default" | "web-operator") {
             args.extend(["--as".into(), id.clone()]);
         }
         args.extend([target.into(), "--stdin".into()]);

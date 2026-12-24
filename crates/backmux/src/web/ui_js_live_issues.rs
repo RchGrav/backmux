@@ -121,11 +121,25 @@ function renderOpsDetail() {
 function bindOpsHandlers() {
   const start = document.getElementById("btn-sup-start");
   if (start) start.onclick = async () => {
+    const out = document.getElementById("ops-preview");
     try {
-      await apiAction("todo.run", {}, true);
+      const res = await apiAction("todo.run", {}, true);
       toast("Requested supervisor start for this project.");
+      if (res.data && res.data.id) {
+        const op = await apiAction("operation.read", { id: res.data.id, wait_ms: 600 }).catch((e) => ({ status: "error", error: e.message }));
+        const done = op && op.data && op.data.reply;
+        const errObj = done && done.status === "error" ? done.error : (op && op.status === "error" ? op.error : null);
+        if (errObj) {
+          const msg = (typeof errObj === "object" ? errObj.message : errObj) || "Supervisor failed to start.";
+          toast(msg, true);
+          if (out) out.innerHTML = `<div class="inline-err">${esc(msg)}</div>`;
+        }
+      }
       refreshData(true);
-    } catch (e) { toast(e.message, true); }
+    } catch (e) {
+      toast(e.message, true);
+      if (out) out.innerHTML = `<div class="inline-err">${esc(e.message)}</div>`;
+    }
   };
   const stop = document.getElementById("btn-sup-stop");
   if (stop) stop.onclick = async () => {

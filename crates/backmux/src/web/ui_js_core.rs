@@ -143,7 +143,8 @@ async function apiAction(action, args = {}, background = false) {
     throw new Error("Sign in required.");
   }
   if (!res.ok || body.status === "error") {
-    throw new Error(body.error || body.message || `Action ${action} failed`);
+    const errText = (body.error && typeof body.error === "object" ? body.error.message : body.error) || body.message || `Action ${action} failed`;
+    throw new Error(errText);
   }
   return body;
 }

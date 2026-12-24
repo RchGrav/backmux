@@ -88,7 +88,20 @@ impl Runner<'_> {
             let body = addressed_text(&to.join(", "), &cc.join(", "), channel, context, text);
             for target in list {
                 let mut result = match self.send_message(target, &body) {
-                    Ok(receipt) => receipt,
+                    Ok(receipt) => {
+                        if self.config.session_id == "web-operator"
+                            && !self.config.store_dir.as_os_str().is_empty()
+                        {
+                            let _ = super::chat_log::append_chat_log(
+                                &self.config.store_dir,
+                                "web",
+                                true,
+                                target,
+                                &body,
+                            );
+                        }
+                        receipt
+                    }
                     Err(reply) => {
                         failed += 1;
                         json!({"status":"failed", "error":reply.body["error"]})
