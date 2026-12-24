@@ -104,7 +104,7 @@ async function check() {
             assert.match(await page.locator('[data-time]').textContent(), /\.\d{6}$/);
             assert.equal(await page.locator('[data-jog-speed]').textContent(), (sign > 0 ? '+' : '−') + '1/128×');
             await dragTo(0, 0);
-            for (const pos of [.455, .5, .545]) {
+            for (const pos of [.41, .44, .47]) {
                 await dragTo((track.width - 16) / 2 * pos * sign, sign);
             }
             await dragTo(0, 0);
