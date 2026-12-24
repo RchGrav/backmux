@@ -26,7 +26,11 @@ fn pid_alive(pid: i64) -> bool {
     if pid <= 1 {
         return false;
     }
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 || *libc::__errno_location() == libc::EPERM }
+    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    if rc == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
