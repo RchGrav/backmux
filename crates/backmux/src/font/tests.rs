@@ -37,3 +37,22 @@ fn vector_rasterizer_anti_aliases_ascii_and_falls_back_on_cjk() {
     let mut cjk = vec![0u8; 32 * 32];
     assert!(!rasterize_vector(0x6F22, 2, 2, false, &mut cjk, 32, 32));
 }
+
+#[test]
+fn mono_ttf_has_valid_post_table_and_checksum() {
+    let ttf = mono_ttf();
+    let num_tables = u16::from_be_bytes([ttf[4], ttf[5]]) as usize;
+    let mut post = None;
+    for i in 0..num_tables {
+        let rec = 12 + i * 16;
+        if &ttf[rec..rec + 4] == b"post" {
+            let off = read_be_u32(ttf, rec + 8) as usize;
+            let len = read_be_u32(ttf, rec + 12) as usize;
+            post = Some((off, len));
+        }
+    }
+    let (off, len) = post.expect("missing post table");
+    assert!(len >= 32, "post table too short: {len}");
+    assert!(off + len <= ttf.len(), "post table out of bounds");
+    assert_eq!(sfnt_checksum(ttf), 0xB1B0_AFBA, "invalid SFNT whole-font checksum");
+}

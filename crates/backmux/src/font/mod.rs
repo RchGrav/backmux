@@ -99,7 +99,7 @@ impl FontPack {
         let emoji_mask = raw.get(pos..pos + emoji_bytes)?.to_vec();
         pos += emoji_bytes;
 
-        let ttf_bytes = raw.get(pos..pos + ttf_len)?.to_vec();
+        let ttf_bytes = fix_post_table(raw.get(pos..pos + ttf_len)?.to_vec());
         pos += ttf_len;
         if pos != raw.len() {
             return None;
@@ -207,6 +207,69 @@ pub fn emoji_mask(cp: u32) -> Option<&'static [u8]> {
 
 pub fn mono_ttf() -> &'static [u8] {
     &pack().ttf_bytes
+}
+
+/// Pad truncated Format 3.0 `post` tables (24 B -> 32 B) and recompute
+/// `head.checkSumAdjustment` so Chromium OTS accepts `/assets/mono.ttf`.
+fn fix_post_table(mut ttf: Vec<u8>) -> Vec<u8> {
+    if ttf.len() < 12 {
+        return ttf;
+    }
+    let num_tables = u16::from_be_bytes([ttf[4], ttf[5]]) as usize;
+    let (mut post_rec, mut post_off, mut post_len, mut head_off) = (None, 0usize, 0usize, None);
+    for i in 0..num_tables {
+        let rec = 12 + i * 16;
+        if rec + 16 > ttf.len() {
+            return ttf;
+        }
+        let tag = &ttf[rec..rec + 4];
+        let off = read_be_u32(&ttf, rec + 8) as usize;
+        let len = read_be_u32(&ttf, rec + 12) as usize;
+        if tag == b"post" {
+            post_rec = Some(rec);
+            post_off = off;
+            post_len = len;
+        } else if tag == b"head" {
+            head_off = Some(off);
+        }
+    }
+    let Some(post_rec) = post_rec else { return ttf };
+    if post_len >= 32 || post_off + post_len != ttf.len() || post_len < 4 {
+        return ttf;
+    }
+    if read_be_u32(&ttf, post_off) != 0x0003_0000 {
+        return ttf;
+    }
+    ttf.resize(post_off + 32, 0);
+    ttf[post_rec + 12..post_rec + 16].copy_from_slice(&32u32.to_be_bytes());
+    let post_sum = sfnt_checksum(&ttf[post_off..post_off + 32]);
+    ttf[post_rec + 4..post_rec + 8].copy_from_slice(&post_sum.to_be_bytes());
+    if let Some(hoff) = head_off.filter(|&o| o + 12 <= ttf.len()) {
+        ttf[hoff + 8..hoff + 12].fill(0);
+        let total = sfnt_checksum(&ttf);
+        let adj = 0xB1B0_AFBAu32.wrapping_sub(total);
+        ttf[hoff + 8..hoff + 12].copy_from_slice(&adj.to_be_bytes());
+    }
+    ttf
+}
+
+#[inline]
+fn read_be_u32(b: &[u8], off: usize) -> u32 {
+    u32::from_be_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+
+fn sfnt_checksum(data: &[u8]) -> u32 {
+    let mut sum = 0u32;
+    let (chunks, rem) = data.as_chunks::<4>();
+    for c in chunks {
+        sum = sum.wrapping_add(u32::from_be_bytes(*c));
+    }
+    if !rem.is_empty() {
+        let mut tail = [0u8; 4];
+        tail[..rem.len()].copy_from_slice(rem);
+        sum = sum.wrapping_add(u32::from_be_bytes(tail));
+    }
+    sum
 }
 
 pub fn rasterize_vector(
