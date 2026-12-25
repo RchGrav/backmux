@@ -394,8 +394,9 @@ left on its machine. `p` on another machine's row plays its recording,
 and the scrollback and playback of an attached pane read that machine's
 recording, only what is shown, through `backmux remote serve --files`; a
 copy of the bytes that no longer change is stored in
-`<store>/links/cache/NAME/`. `backmux msg name@NAME` names its sender as
-`sender@machine`, and while a linked machine cannot be reached, messages
+`<store>/links/cache/NAME/`. An image pasted into the pane is stored on the
+process's machine ([Copy and paste](backmux.md#copy-and-paste)).
+`backmux msg name@NAME` names its sender as `sender@machine`, and while a linked machine cannot be reached, messages
 to it are held and sent when the link is up again. Chat lists the agents
 of linked machines and merges their chat history by time. Linked machines
 are one person: the machine that links takes the other's chat name, a

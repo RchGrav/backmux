@@ -9,12 +9,24 @@
 #include "backmux/app_todo.h"
 #include "backmux/app_live_rows.h"
 
-/* Start copies target. Poll the borrowed fd for HUP. Finish consumes the
- * job, copying a matching path to caller-owned out or cancelling on NULL target. */
+/* Start reads this machine's clipboard image and puts it where the program
+ * reads files. It copies target and argv, a NULL-ended list. NULL: the job
+ * did not start, or argv names no host. Poll the borrowed fd for HUP. Finish
+ * consumes the job; READY copies a path to caller-owned out, and a NULL or
+ * different target cancels. */
+enum bm_image_carrier {
+    BM_IMAGE_HERE,  /* this machine's files; argv is not read */
+    BM_IMAGE_SHELL, /* argv runs one more word, a shell script, on the machine */
+    BM_IMAGE_SSH,   /* argv is a running ssh session */
+    BM_IMAGE_LINK,  /* argv is backmux remote _files MACHINE ID */
+};
+enum bm_image_result { BM_IMAGE_READY, BM_IMAGE_CANCELLED, BM_IMAGE_NONE, BM_IMAGE_FAILED };
 struct bm_image;
-struct bm_image *bm_image_start(const char *target);
+struct bm_image *bm_image_start(const char *target, int carrier, const char *const *argv);
 int bm_image_fd(const struct bm_image *job);
-bool bm_image_finish(struct bm_image *job, const char *target, char *out, size_t cap);
+int bm_image_finish(struct bm_image *job, const char *target, char *out, size_t cap);
+/* Stores a PNG that a linked machine sent; its path goes to out. */
+bool bm_image_store(const unsigned char *bytes, size_t len, char *out, size_t cap);
 
 struct backmux_store;
 struct backmux_help_view;

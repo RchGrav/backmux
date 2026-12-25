@@ -494,8 +494,8 @@ test_playback_adjacent_regions() {
 
 # Report the bytes delivered to a foreground program without reading the clipboard.
 test_codex_empty_paste() {
-  local b="$BACKMUX_TEST_BIN" name expected begin=$'\033[200~' end=$'\033[201~'
-  local empty=1b5b3230307e1b5b3230317e text=1b5b3230307e48691b5b3230317e
+  local b="$BACKMUX_TEST_BIN" name=codex expected=16 begin=$'\033[200~' end=$'\033[201~'
+  local text=1b5b3230307e48691b5b3230317e
   cat >"$HOME/readpaste.py" <<'PY'
 import os, tty
 tty.setraw(0)
@@ -511,34 +511,31 @@ while True:
     else:
         line.extend(byte)
 PY
-  for name in codex claude; do
-    "$b" -dt --name "view-$name" --size 100 24 -- "$BACKMUX_TEST_REAL_BIN" shell --name "app-$name" bash --norc || return 1
-    "$b" wait "view-$name" --match "app-$name" --timeout 5000 || return 1
-    "$b" send "app-$name" "exec -a $name python3 ~/readpaste.py" --enter || return 1
-    "$b" wait "view-$name" --match READY --timeout 5000 || return 1
-    expected=$empty
-    if [ "$name" = codex ]; then expected=16; fi
-    "$b" send "view-$name" --text "$begin$end" --enter || return 1
-    "$b" wait "app-$name" --match "DATA $expected END" --timeout 5000 || return 1
+  # Other programs get an image path: test_image_paste.sh.
+  "$b" -dt --name "view-$name" --size 100 24 -- "$BACKMUX_TEST_REAL_BIN" shell --name "app-$name" bash --norc || return 1
+  "$b" wait "view-$name" --match "app-$name" --timeout 5000 || return 1
+  "$b" send "app-$name" "exec -a $name python3 ~/readpaste.py" --enter || return 1
+  "$b" wait "view-$name" --match READY --timeout 5000 || return 1
+  "$b" send "view-$name" --text "$begin$end" --enter || return 1
+  "$b" wait "app-$name" --match "DATA $expected END" --timeout 5000 || return 1
+  "$b" send "view-$name" --text "$begin" || return 1
+  "$b" send "view-$name" --text "$end${begin}Hi$end" --enter || return 1
+  "$b" wait "app-$name" --match "DATA $expected$text END" --timeout 5000 || return 1
+  "$b" send "view-$name" --text "$begin" || return 1
+  "$b" send "view-$name" --text "Hi$end"$'\026' --enter || return 1
+  "$b" wait "app-$name" --match "DATA ${text}16 END" --timeout 5000 || return 1
+  # The first paste must return the keyboard to the pane. Check that
+  # the next digit reaches the program instead of selecting a window.
+  local key digit=0
+  for key in Up w t Z m; do
+    digit=$((digit + 1))
+    "$b" send "view-$name" -k C-Space -k "$key" || return 1
     "$b" send "view-$name" --text "$begin" || return 1
-    "$b" send "view-$name" --text "$end${begin}Hi$end" --enter || return 1
-    "$b" wait "app-$name" --match "DATA $expected$text END" --timeout 5000 || return 1
-    "$b" send "view-$name" --text "$begin" || return 1
-    "$b" send "view-$name" --text "Hi$end"$'\026' --enter || return 1
-    "$b" wait "app-$name" --match "DATA ${text}16 END" --timeout 5000 || return 1
-    # The first paste must return the keyboard to the pane. Check that
-    # the next digit reaches the program instead of selecting a window.
-    local key digit=0
-    for key in Up w t Z m; do
-      digit=$((digit + 1))
-      "$b" send "view-$name" -k C-Space -k "$key" || return 1
-      "$b" send "view-$name" --text "$begin" || return 1
-      "$b" send "view-$name" --text "$end$digit" --enter || return 1
-      "$b" wait "app-$name" --match "DATA ${expected}3$digit END" --timeout 5000 ||
-        { "$b" screenshot "app-$name" --ruler >&2; return 1; }
-    done
-    "$b" end "view-$name" "app-$name" >/dev/null 2>&1 || true
+    "$b" send "view-$name" --text "$end$digit" --enter || return 1
+    "$b" wait "app-$name" --match "DATA ${expected}3$digit END" --timeout 5000 ||
+      { "$b" screenshot "app-$name" --ruler >&2; return 1; }
   done
+  "$b" end "view-$name" "app-$name" >/dev/null 2>&1 || true
 }
 
 # A foreground job can return control to Bash without restoring terminal modes.

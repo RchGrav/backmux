@@ -6,7 +6,7 @@ Processes
   ]           Detach, keeps running
   h           Switch process in pane
   v           Send Ctrl-V to program
-  I           Paste image path locally
+  I           Paste image path
   k           End process
   n           Rename process
   x           Exit and keep processes
