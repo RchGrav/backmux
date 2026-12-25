@@ -113,7 +113,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->chat_hist = bm_chat_history_open();
     m->zoom_peek = bm_zoom_peek_open();
     mux_ui_managers_open(m);
-    mux_recovery_open(m);
     m->fx = mux_fx_new(m);
     m->now = mux_mono_ms();
     m->resident = backmux_console_is_resident();
@@ -184,7 +183,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         bm_chat_history_close(m->chat_hist);
         bm_zoom_peek_close(m->zoom_peek);
         mux_ui_managers_close(m);
-        mux_recovery_close(m);
         mux_fx_free(m->fx);
         comp_free(m->comp);
         bm_feedback_free(m->feedback);
@@ -235,9 +233,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) return BM_DETACH;
     if (m->fx && m->fx->fx_enabled) mux_fx_ask_colors(m);
     if (m->resident || !cmd) mux_fx_on_attach(m, first->machine[0] != '\0');
-    if ((m->resident || !cmd) && m->fl == FL_NONE) {
-        mux_recovery_startup(m);
-    }
     return BM_WAIT;
 }
 
@@ -265,7 +260,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
     drop_ended(m);
     if (mux_fx_detach_ready(m)) return BM_DETACH;
-    if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && m->fl != FL_RECOVERY && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
+    if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
     /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&
@@ -544,7 +539,6 @@ void bm_console_close(struct bm_console *console, int result) {
     bm_zoom_peek_close(m->zoom_peek);
     m->zoom_peek = NULL;
     mux_ui_managers_close(m);
-    mux_recovery_close(m);
     mux_approval_free(m);
     mux_fx_free(m->fx);
     backmux_event_watch_close(&m->requests);

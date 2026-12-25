@@ -440,9 +440,6 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     } else if (m->fl == FL_SHELF) {
         mux_shelf_draw(m);
         want->cursor_visible = false;
-    } else if (m->fl == FL_RECOVERY) {
-        mux_recovery_draw(m);
-        want->cursor_visible = false;
     }
     if (m->help) {
         mux_draw_help(m);

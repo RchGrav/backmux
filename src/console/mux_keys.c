@@ -275,10 +275,6 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_shelf_key(m, seq, n);
         return;
     }
-    if (m->fl == FL_RECOVERY) {
-        mux_recovery_key(m, seq, n);
-        return;
-    }
     if (esc) {
         m->fl = FL_NONE;
         return;

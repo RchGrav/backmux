@@ -21,20 +21,18 @@ pub enum MenuAction {
     Help = 10,
     Launcher = 11,
     PrefixKey = 12,
-    RecoverLost = 13,
-    Export = 14,
-    Weather = 15,
+    Export = 13,
+    Weather = 14,
 }
 
 const _: () = {
     assert!(core::mem::size_of::<MenuAction>() == 1);
 };
 
-const MENU_ITEMS: [(&CStr, MenuAction, u8); 15] = [
+const MENU_ITEMS: [(&CStr, MenuAction, u8); 14] = [
     (c"Chat", MenuAction::Chat, b'c'),
     (c"Records", MenuAction::Records, b'r'),
     (c"Export...", MenuAction::Export, b'x'),
-    (c"Recover Lost...", MenuAction::RecoverLost, b'l'),
     (c"View / Zoom", MenuAction::ZoomBar, b'z'),
     (c"Buttons...", MenuAction::Buttons, b'b'),
     (c"Prefix Key...", MenuAction::PrefixKey, b'p'),
@@ -165,7 +163,7 @@ pub unsafe extern "C" fn bm_menu_place(
         return;
     };
     let (_, n) = enabled_menu_indices();
-    let mw = 21u16.min(tcols.max(1));
+    let mw = 18u16.min(tcols.max(1));
     let mh = (n as u16 + 2).min(arows.max(1));
     let my = arows.saturating_sub(mh);
     let max_x = tcols.saturating_sub(mw) as i16;

@@ -116,10 +116,6 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         mux_shelf_mouse(m, b, row, col, release);
         return;
     }
-    if (m->fl == FL_RECOVERY) {
-        mux_recovery_mouse(m, b, row, col, release);
-        return;
-    }
     if (m->fl == FL_JUMP) {
         /* a click anywhere puts the list away */
         if (!motion && !release) {
