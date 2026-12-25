@@ -30,7 +30,7 @@ sending either byte to the program.
 | Task | Keys | Result |
 | --- | --- | --- |
 | Detach pane | Ctrl-Space ] | Detach the active pane and leave its process running. Detaching the last pane returns to the invoking terminal. |
-| Paste image path | Ctrl-Space I | Save a clipboard image as a private PNG and insert its path into the local program without pressing Enter. |
+| Paste image path | Ctrl-Space I | Save a clipboard image as a private PNG on the machine where the program runs and insert its path without pressing Enter. |
 | Send Ctrl-V | Ctrl-Space v | Send Ctrl-V to the active program when the terminal emulator intercepts that key. The program handles clipboard access. |
 | End process | Ctrl-Space k | Close the active pane and end its process. Click `[x]` for a specific pane. An idle shell exits immediately. For running programs, Enter confirms and Esc cancels. The process record stays. |
 | Leave the panes | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running. |
@@ -281,23 +281,37 @@ Paste with your terminal's paste shortcut. In Windows Terminal, use Ctrl-V
 if it is bound to Paste. For an image without text, Windows Terminal can
 [send an empty bracketed paste](https://github.com/microsoft/terminal/blob/main/src/cascadia/TerminalApp/TerminalPage.cpp).
 
-In a local `backmux shell` pane with bracketed paste enabled, an empty
-paste sends Ctrl-V to foreground Codex. Claude handles its own paste events.
-For Antigravity and Gemini CLI, Backmux reads the clipboard image and
-inserts a PNG path (`@path` for Gemini CLI). An empty clipboard can produce
-the same event. Text pastes keep their contents.
+Backmux then reads the clipboard image on this machine, saves it as a PNG
+where the pane's program runs, and pastes the path. Claude Code and Codex
+attach an image from its path. Gemini CLI gets `@path`. The program must have
+bracketed paste enabled. Codex on this machine gets Ctrl-V instead and reads
+the clipboard itself. Text pastes keep their contents.
 
-If the terminal sends no event, Ctrl-Space v sends Ctrl-V to the program.
-**Ctrl-Space I** (uppercase I) pastes a clipboard image path in a local pane,
-including a shell. Backmux does not press Enter. The program decides whether
-to attach the file and must have permission to read it. Changing focus or
-the foreground program can cancel a pending paste. Backmux does not send
-image paths to linked machines.
+The program can run:
+
+- on this machine
+- on a [linked machine](remote.md#linked-machines), or on a remote machine
+  after `--host`. Backmux copies the image with the machine's command, or over
+  the link when this machine has no command for it. The copy over a link needs
+  this version of Backmux on both machines.
+- on the host of an `ssh` session you typed in the pane. Backmux connects to
+  the same destination with the same connection options. The host must accept
+  a sign-in without a password prompt.
+
+A second `ssh` typed inside that session, and a container, are not reached:
+the path then names a file on the first host. A plain `backmux attach`
+outside a Backmux terminal passes pastes through unchanged.
+
+If the clipboard has no image, Backmux says so, and a program on this machine
+gets the empty paste. If the terminal sends no event, press **Ctrl-Space I**
+(uppercase I). It pastes an image path in any pane, including a shell.
+Ctrl-Space v sends Ctrl-V to the program. Backmux does not press Enter.
+Changing focus or the foreground program cancels a pending paste.
 
 On WSL, Backmux tries Windows PowerShell first. Linux clipboard readers
-require `wl-paste` or `xclip` with PNG data and `timeout`. Backmux stores
-images in a private directory under `/tmp` and removes images at least
-24 hours old on the next image read. Paths may appear in recordings.
+require `wl-paste` or `xclip` with PNG data and `timeout`. Images go to a
+private directory under `/tmp` on the program's machine. The next image paste
+there removes images at least 24 hours old. Paths may appear in recordings.
 
 ## Open links
 

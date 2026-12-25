@@ -373,17 +373,6 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
     }
 }
 
-/* Windows Terminal can report an image-only clipboard as an empty bracketed
- * paste. Leave native paste handling alone for all other programs. */
-static bool image_paste(struct mux *m, char agent[AGENT_NAME_MAX]) {
-    if (!mux_image_allowed(m)) return false;
-    struct pane *p = m->active;
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(p->scr, &modes);
-    return modes.bracketed_paste && backmux_agent_in_foreground(-1, p->pid, agent, AGENT_NAME_MAX) &&
-           (!strcmp(agent, "codex") || !strcmp(agent, "agy") || !strcmp(agent, "gemini"));
-}
-
 /* Returns 1 to detach. */
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     unsigned char all[4096 + 64];
@@ -500,8 +489,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             static const char empty[] = "\033[200~\033[201~";
             size_t available = total - i + k;
             size_t compare = available < sizeof(empty) - 1 ? available : sizeof(empty) - 1;
-            char agent[AGENT_NAME_MAX];
-            if (k == 6 && !memcmp(s, empty, compare) && image_paste(m, agent)) {
+            bool key = false;
+            if (k == 6 && !memcmp(s, empty, compare) && mux_image_event(m, &key)) {
                 /* Keep a possible closing delimiter across PTY reads. A
                  * nonempty paste goes through the normal parser unchanged. */
                 if (available < sizeof(empty) - 1) {
@@ -512,12 +501,12 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 i += sizeof(empty) - 1 - k;
                 /* Navigation and map panels hand the first ordinary key
                  * back to the pane. Route the paste through that handoff. */
-                if (!strcmp(agent, "codex")) key_in(m, (const unsigned char *)"\026", 1);
+                if (key) key_in(m, (const unsigned char *)"\026", 1);
                 else {
                     flush_keys(m);
                     if (m->mode != MODE_NONE) (void)mux_mode_key(m, s, k);
                     if (m->pn.keys != PANEL_NONE) (void)mux_panel_key(m, s, k);
-                    mux_image_start(m, agent);
+                    mux_image_start(m, true);
                 }
                 continue;
             }

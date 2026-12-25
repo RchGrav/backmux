@@ -136,7 +136,8 @@ struct mux_copy_buffer {
 };
 
 struct mux {
-    struct bm_image *image;
+    struct bm_image *image; /* mux_image.c */
+    struct mux_image_job { bool event, here; char where[ALIAS_MAX_LEN + 1]; } image_job;
     struct mux_manager *manager;
     struct bm_changes *changes;
     struct float_win changes_win;
@@ -389,8 +390,8 @@ void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t le
 void mux_scroll_enter(struct mux *m, int rows_up);
 void mux_scroll_leave(struct mux *m);
 bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release);
-bool mux_image_allowed(struct mux *m);
-void mux_image_start(struct mux *m, const char *expected);
+void mux_image_start(struct mux *m, bool event); /* mux_image.c: event, an empty paste */
+bool mux_image_event(struct mux *m, bool *key);
 void mux_image_done(struct mux *m, bool cancel);
 void mux_copy_draw(struct mux *m);
 void mux_copy_cancel(struct mux *m);

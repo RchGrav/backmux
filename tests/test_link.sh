@@ -511,24 +511,44 @@ test_link_updates() { link_exchange updates; }
 test_link_duplex() { link_exchange duplex; }
 test_link_backlog() { link_exchange backlog; }
 
+# An image pasted into a pane of the other machine's process is stored on that
+# machine: over its command, or over the link when it has none here.
 link_image_steps() {
-  local b="$BACKMUX_TEST_BIN"
-  link_there -dt --name farimg -- sh -c 'echo IMAGE-REMOTE; exec cat' >/dev/null || return 1
+  local b="$BACKMUX_TEST_BIN" there="$TEST_ROOT/there" empty=$'\033[200~\033[201~' nid list
+  fake_clipboard && image_reader "$HOME/reader.py" || return 1
+  cp "$HOME/input.png" "$HOME/reader.py" "$there/" || return 1
+  link_there -dt --name farimg -- python3 "$there/reader.py" "$there/input.png" >/dev/null || return 1
   "$b" remote link there >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" "tty 0 farimg " || return 1
-  "$b" -dt --size 120 30 --name imgws -- "$BACKMUX_TEST_REAL_BIN" shell --name imgsh /bin/sh >/dev/null || return 1
+  "$b" -dt --size 120 30 --name imgws -- env PATH="$HOME/bin:$PATH" "$BACKMUX_TEST_REAL_BIN" shell --name imgsh /bin/sh >/dev/null || return 1
   wait_screen imgws 'imgsh' || return 1
   "$b" send imgws -k C-Space -k r || return 1
   wait_screen imgws 'Record Manager' || return 1
   "$b" send imgws --text /farimg -k Enter || return 1
   wait_screen imgws 'farimg@there' || return 1
   "$b" send imgws -k Enter || return 1
-  wait_screen imgws 'IMAGE-REMOTE' || return 1
-  "$b" send imgws -k C-Space -k I || return 1
-  wait_screen imgws 'Image paste needs a local foreground program'
+  wait_screen imgws 'READY' || return 1
+  "$b" send imgws --text "$empty" || return 1
+  wait_screen imgws 'MATCHED' || return 1
+
+  # there, a pane shows this machine's process, and no command there reaches it
+  "$b" -dt --name nearimg -- python3 "$HOME/reader.py" "$HOME/input.png" >/dev/null || return 1
+  nid=$("$b" inspect --format '{{.Id}}' nearimg) || return 1
+  list=$(link_wait_path "$(link_store_there)/*.list" --contains "p $nid tty " --print-path) || return 1
+  [ -n "$list" ] || return 1
+  link_there -dt --size 120 30 --name tws -- env PATH="$HOME/bin:$PATH" "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
+  link_there wait tws --match 'tsh' --timeout 5000 >/dev/null || return 1
+  link_there send tws -k C-Space -k r || return 1
+  link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  link_there send tws --text /nearimg -k Enter -k Enter || return 1
+  link_there wait tws --match 'READY' --timeout 10000 >/dev/null || { link_there screenshot tws >&2; return 1; }
+  link_there send tws --text "$empty" || return 1
+  link_there wait tws --match 'MATCHED' --timeout 10000 >/dev/null || { link_there screenshot tws >&2; return 1; }
 }
 
 test_link_image_paste() {
+  unix_sockets_only || return $?
+  [ "$(uname -s)" = Linux ] || return 77
   link_setup || return 1
   local rc=0
   link_image_steps || rc=$?
@@ -537,7 +557,7 @@ test_link_image_paste() {
 }
 
 register_link_tests() {
-  run_test "Image path paste refuses a linked pane" test_link_image_paste
+  run_test "Paste a clipboard image into a linked pane, with a command and over the link" test_link_image_paste
   run_test "A link reads and writes large process lists concurrently" test_link_duplex
   run_test "Concurrent links reserve separate names and preserve held messages on reconnect" test_link_reservations
   run_test "A link follows chat renames, inbox messages and new layouts" test_link_updates

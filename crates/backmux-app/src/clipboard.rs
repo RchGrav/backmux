@@ -1,9 +1,15 @@
-//! One image capture per compositor. Only the compositor sees the destination.
+//! One image capture per compositor. The clipboard is always this machine's;
+//! the image goes to the machine where the destination program runs.
 //! Closing the worker's pipe endpoint signals completion, including on unwind.
-use std::ffi::{c_char, CStr};
+mod deliver;
+mod ssh;
+
+use deliver::Carrier;
+use std::ffi::{c_char, c_int, CStr, OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -150,6 +156,20 @@ fn prepare(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn folder() -> PathBuf {
+    PathBuf::from(format!("/tmp/backmux-clipboard-{}", unsafe {
+        libc::geteuid()
+    }))
+}
+
+fn name() -> String {
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("paste-{}-{stamp}.png", std::process::id())
+}
+
 // Unclaimed images (changed foreground, closed console, write error) are
 // removed immediately. Delivered paths must outlive the paste event.
 struct Image(PathBuf);
@@ -161,11 +181,7 @@ impl Drop for Image {
     }
 }
 fn stage(dir: &Path, bytes: &[u8]) -> io::Result<Image> {
-    let stamp = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let path = dir.join(format!("paste-{}-{stamp}.png", std::process::id()));
+    let path = dir.join(name());
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -176,24 +192,42 @@ fn stage(dir: &Path, bytes: &[u8]) -> io::Result<Image> {
     Ok(image)
 }
 
+/// What a finished capture has for the destination.
+enum Outcome {
+    Here(Image),
+    /// A path on another machine. One that is not claimed stays there until
+    /// a later paste removes images a day old.
+    There(String),
+    NoImage,
+    Failed,
+}
+
+fn work(carrier: &Carrier) -> Outcome {
+    let Some(bytes) = read_image() else {
+        return Outcome::NoImage;
+    };
+    if let Carrier::Here = carrier {
+        let dir = folder();
+        return prepare(&dir)
+            .and_then(|()| stage(&dir, &bytes))
+            .map_or(Outcome::Failed, Outcome::Here);
+    }
+    deliver::send(carrier, &name(), &bytes).map_or(Outcome::Failed, Outcome::There)
+}
+
 pub struct Paste {
     wake: io::PipeReader,
     target: Vec<u8>,
-    receiver: Receiver<Image>,
+    receiver: Receiver<Outcome>,
 }
 
-fn start(
-    target: Vec<u8>,
-    work: impl FnOnce() -> Option<Image> + Send + 'static,
-) -> io::Result<Paste> {
+fn start(target: Vec<u8>, work: impl FnOnce() -> Outcome + Send + 'static) -> io::Result<Paste> {
     let (wake, done) = io::pipe()?;
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(1); // one outcome per job
     std::thread::Builder::new()
         .name("image-paste".into())
         .spawn(move || {
-            if let Some(image) = work() {
-                let _ = sender.send(image);
-            }
+            let _ = sender.send(work());
             drop(done);
         })?;
     Ok(Paste {
@@ -203,47 +237,104 @@ fn start(
     })
 }
 
+unsafe fn words(mut argv: *const *const c_char) -> Vec<OsString> {
+    let mut out = Vec::new();
+    while !argv.is_null() && !(*argv).is_null() {
+        out.push(OsStr::from_bytes(CStr::from_ptr(*argv).to_bytes()).to_owned());
+        argv = argv.add(1);
+    }
+    out
+}
+
+/// kind is enum bm_image_carrier (include/backmux/app.h).
 #[no_mangle]
-pub unsafe extern "C" fn bm_image_start(target: *const c_char) -> *mut Paste {
-    let key = CStr::from_ptr(target).to_bytes().to_vec();
-    start(key, || {
-        let dir = PathBuf::from(format!("/tmp/backmux-clipboard-{}", libc::geteuid()));
-        prepare(&dir).ok()?;
-        stage(&dir, &read_image()?).ok()
+pub unsafe extern "C" fn bm_image_start(
+    target: *const c_char,
+    kind: c_int,
+    argv: *const *const c_char,
+) -> *mut Paste {
+    let argv = words(argv);
+    let carrier = match kind {
+        0 => Some(Carrier::Here),
+        1 => Some(Carrier::Shell(argv)),
+        2 => ssh::reach(&argv).map(Carrier::Shell),
+        3 => Some(Carrier::Link(argv)),
+        _ => None,
+    };
+    let Some(carrier) = carrier else {
+        return std::ptr::null_mut();
+    };
+    start(CStr::from_ptr(target).to_bytes().to_vec(), move || {
+        work(&carrier)
     })
     .map_or(std::ptr::null_mut(), |p| Box::into_raw(Box::new(p)))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bm_image_fd(job: *const Paste) -> i32 {
+pub unsafe extern "C" fn bm_image_fd(job: *const Paste) -> c_int {
     job.as_ref().map_or(-1, |p| p.wake.as_raw_fd())
 }
 
+unsafe fn put(path: &[u8], out: *mut c_char, cap: usize) -> bool {
+    if path.len() >= cap {
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(path.as_ptr(), out.cast(), path.len());
+    *out.add(path.len()) = 0;
+    true
+}
+
+/// Answers enum bm_image_result (include/backmux/app.h).
 #[no_mangle]
 pub unsafe extern "C" fn bm_image_finish(
     job: *mut Paste,
     target: *const c_char,
     out: *mut c_char,
     cap: usize,
-) -> bool {
+) -> c_int {
+    const READY: c_int = 0;
+    const CANCELLED: c_int = 1;
+    const NO_IMAGE: c_int = 2;
+    const FAILED: c_int = 3;
     if job.is_null() {
-        return false;
+        return CANCELLED;
     }
     let job = Box::from_raw(job);
     if target.is_null() || CStr::from_ptr(target).to_bytes() != job.target {
+        return CANCELLED;
+    }
+    match job.receiver.try_recv() {
+        Ok(Outcome::Here(mut image)) if put(image.0.as_os_str().as_bytes(), out, cap) => {
+            image.0.clear();
+            READY
+        }
+        Ok(Outcome::There(path)) if put(path.as_bytes(), out, cap) => READY,
+        Ok(Outcome::NoImage) => NO_IMAGE,
+        _ => FAILED,
+    }
+}
+
+/// Stores an image that a linked machine sent, for a program here.
+#[no_mangle]
+pub unsafe extern "C" fn bm_image_store(
+    bytes: *const u8,
+    len: usize,
+    out: *mut c_char,
+    cap: usize,
+) -> bool {
+    let bytes = std::slice::from_raw_parts(bytes, len);
+    let dir = folder();
+    if !valid(bytes) || prepare(&dir).is_err() {
         return false;
     }
-    let Ok(mut image) = job.receiver.try_recv() else {
+    let Ok(mut image) = stage(&dir, bytes) else {
         return false;
     };
-    let bytes = image.0.as_os_str().as_encoded_bytes();
-    if bytes.len() >= cap {
-        return false;
+    let ok = put(image.0.as_os_str().as_bytes(), out, cap);
+    if ok {
+        image.0.clear();
     }
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out.cast(), bytes.len());
-    *out.add(bytes.len()) = 0;
-    image.0.clear();
-    true
+    ok
 }
 
 #[cfg(test)]
@@ -305,7 +396,7 @@ mod tests {
             let image = stage(&d, b"image").unwrap();
             let path = image.0.clone();
             let job = Box::into_raw(Box::new(
-                start(b"pane1:agy".to_vec(), move || Some(image)).unwrap(),
+                start(b"pane1:agy".to_vec(), move || Outcome::Here(image)).unwrap(),
             ));
             let mut out = [0; 256];
             unsafe {
@@ -315,7 +406,7 @@ mod tests {
                     revents: 0,
                 };
                 assert_eq!(libc::poll(&mut fd, 1, 5000), 1);
-                let ok = bm_image_finish(job, target.as_ptr(), out.as_mut_ptr(), out.len());
+                let ok = bm_image_finish(job, target.as_ptr(), out.as_mut_ptr(), out.len()) == 0;
                 assert_eq!(ok, target == c"pane1:agy");
                 assert_eq!(ok, path.exists());
                 if ok {

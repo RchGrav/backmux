@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
@@ -15,6 +16,8 @@
  * one line each, about the files of process ID in the store's log folder:
  *   s FILE              "o SIZE INODE", or "n" when the file is not there
  *   r FILE OFFSET LEN   "d LEN" and the LEN bytes, or "n"
+ *   w LEN               and LEN bytes, a PNG image pasted into the process
+ *                       there: "p PATH", the file it was stored in, or "n"
  * FILE is runs (ID.runs), th6 (ID.th6), closing (ID.th6.closing), or tail
  * (ID.th6.tail). LEN is at most LINKED_FILES_READ_MAX. Each request opens
  * the file again: closing and tail are replaced while the recording runs.
@@ -91,6 +94,27 @@ static int open_decompressed_log(const struct backmux_store *store, const char *
     return dup_fd;
 }
 
+/* The most bytes of a pasted image: MAX in crates/backmux-app/src/clipboard.rs. */
+#define IMAGE_MAX (32u << 20)
+
+/* Stores the image that follows a w request and answers its path; -1 when
+ * the stream ended. */
+static int take_image(int in, int out, size_t len) {
+    char path[256], line[264] = "n\n";
+    unsigned char *png = len && len <= IMAGE_MAX ? malloc(len) : NULL;
+    if (!png) return -1; /* the bytes that follow are not requests */
+    size_t have = 0;
+    while (have < len) {
+        ssize_t r = read(in, png + have, len - have);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        have += (size_t)r;
+    }
+    if (have == len && bm_image_store(png, len, path, sizeof(path))) snprintf(line, sizeof(line), "p %s\n", path);
+    free(png);
+    return have == len ? backmux_write_all(out, line, strlen(line)) : -1;
+}
+
 int linked_files_serve(const struct backmux_store *store, const char *id, int in, int out) {
     if (!backmux_valid_id(id)) return BACKMUX_EXIT_USAGE;
     (void)signal(SIGPIPE, SIG_IGN);
@@ -105,6 +129,10 @@ int linked_files_serve(const struct backmux_store *store, const char *id, int in
     while (buf && read_line(in, line, sizeof(line)) == 0) {
         char kind[16] = "", head[64];
         unsigned long long off = 0, len = 0;
+        if (sscanf(line, "w %llu", &len) == 1) {
+            if (take_image(in, out, (size_t)len) != 0) break;
+            continue;
+        }
         bool size_ask = line[0] == 's' && sscanf(line, "s %15s", kind) == 1;
         bool read_ask = !size_ask && sscanf(line, "r %15s %llu %llu", kind, &off, &len) == 3;
         int k = -1, fd = -1;
