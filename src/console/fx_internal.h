@@ -76,7 +76,8 @@ struct fx {
     const float *pool_depth; /* borrowed only while drawing a second layer */
     bool weather, steady_rain, interpolate_rain;
     struct bm_outlet outlet;
-    int drain_at;    /* the column the open outlet moves toward, */
+    int drain_at;    /* column the bar's DRAIN button sits at (0 when none) */
+    bool drain_open; /* whether DRAIN was manually toggled open */
     bool drain_step; /* one column on every second step */
     const struct bm_divider *lines;
     size_t line_count;

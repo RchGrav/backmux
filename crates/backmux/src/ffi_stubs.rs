@@ -88,7 +88,7 @@ mod fx_stubs {
     #[no_mangle] pub extern "C" fn bm_pool_volume(_: *const c_void) -> f64 { 0.0 }
     #[no_mangle] pub extern "C" fn bm_pool_has_water(_: *const c_void) -> bool { false }
     #[no_mangle] pub extern "C" fn bm_pool_absorbed(_: *const c_void) -> f64 { 0.0 }
-    #[no_mangle] pub extern "C" fn bm_pool_discharge(_: *mut c_void, _: *const u8, o: Outlet, _: *const c_void, _: usize) -> Outlet { o }
+    #[no_mangle] pub extern "C" fn bm_pool_discharge(_: *mut c_void, _: *const u8, o: Outlet, _: bool, _: i32, _: *const c_void, _: usize) -> Outlet { o }
     #[no_mangle] pub extern "C" fn bm_pool_configure(_: *mut c_void, _: i32, _: i32, _: bool, _: f32, _: i32, _: f32, _: f32) {}
     #[no_mangle] pub extern "C" fn bm_pool_dividers(_: *mut c_void, _: *mut u8, _: i32, _: i32, _: *const c_void, _: usize) {}
     #[no_mangle] pub extern "C" fn bm_pool_step(_: *mut c_void, _: i32, _: i32, _: *const u8, _: *const u8) -> Water {

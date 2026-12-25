@@ -122,6 +122,8 @@ void fx_set_phase(struct fx *f, enum fx_phase phase) {
     fx_free(f->background);
     f->background = NULL;
     f->outlet = (struct bm_outlet){0};
+    f->drain_open = false;
+    f->drain_step = false;
     bm_scene_free(f->stars);
     f->stars = NULL;
     free(f->st);

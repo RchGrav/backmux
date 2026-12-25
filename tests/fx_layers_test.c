@@ -323,12 +323,62 @@ static void submerged_selection(void) {
     fx_free(f);
 }
 
+static void auto_drain_follows_button(void) {
+    enum { AW = 80, AH = 24 };
+    struct backmux_cell cells[AW * AH];
+    struct backmux_snapshot in = {.rows = AH, .cols = AW, .cells = cells}, out;
+    struct backmux_cell bar[BM_DRAIN_WIDTH];
+    for (int i = 0; i < AW * AH; i++)
+        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1};
+    cells[21 * AW + 52].ch = 'X';
+    struct fx *f = fx_new(FX_STORM, 77);
+    fx_start(f, 0);
+    fx_set_level(f, 0);
+    fx_set_water_prefs(f, BM_FLOW_ZONE, BM_DRAIN_OVERFLOW, false);
+    assert(!fx_draw(f, &in, NULL, &out, 0));
+    free(out.cells);
+    struct bm_outlet d;
+    fx_drain(f, 50, false, &d);
+
+    fx_test_fill(f, 6);
+    for (int t = 1; t <= 5; t++) {
+        assert(!fx_draw(f, &in, NULL, &out, t * FX_STEP_MS));
+        free(out.cells);
+    }
+    assert(fx_drain(f, 50, false, &d) && d.left == 0);
+    fx_drain_cells(f, bar);
+    assert(bar[1].ch == 'D');
+
+    fx_test_fill(f, 48);
+    assert(!fx_draw(f, &in, NULL, &out, 6 * FX_STEP_MS));
+    free(out.cells);
+    assert(fx_drain(f, 50, false, &d) && d.left == 50);
+    fx_drain_cells(f, bar);
+    assert(bar[2].ch == 'O');
+
+    for (int t = 7; t <= 66; t++) {
+        assert(!fx_draw(f, &in, NULL, &out, t * FX_STEP_MS));
+        free(out.cells);
+        assert(fx_drain(f, 50, false, &d));
+    }
+    assert(d.head > 0 && d.flow > 0);
+
+    assert(fx_drain(f, 30, false, &d) && d.left == 50 && d.flow > 0);
+    for (int i = 1; i <= 42; i++) {
+        assert(!fx_draw(f, &in, NULL, &out, (66 + i) * FX_STEP_MS));
+        free(out.cells);
+        assert(fx_drain(f, 30, false, &d) && d.left == (i < 40 ? 50 - (i + 1) / 2 : 30) && d.flow > 0);
+    }
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
     submerged_selection();
     rain_on_tree_branches();
     thin_water_on_letters();
     drop_accelerates_and_responds_to_wind();
     steady_drain_button();
+    auto_drain_follows_button();
     rainfall_on_dry_ground();
     rain_on_soil();
     reported_rainfall();

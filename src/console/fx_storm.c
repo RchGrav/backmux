@@ -244,10 +244,13 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
     fx_water_mask(f, &s->water, s->solid, in);
     if (!s->water.depth) s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid, s->solid + (size_t)f->rows * f->cols);
-    if (f->outlet.left && f->outlet.left != f->drain_at && (f->drain_step = !f->drain_step))
+    if (!f->drain_open && !f->drain_at) f->outlet.left = 0;
+    if (f->outlet.left && f->drain_at > 0 && f->outlet.left != f->drain_at && (f->drain_step = !f->drain_step))
         f->outlet.left += f->drain_at > f->outlet.left ? 1 : -1;
-    if (f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->drain_mode == BM_DRAIN_OVERFLOW)
-        f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet, f->lines, f->line_count);
+    if (f->drain_open || f->outlet.left || f->outlet.opening > 0 ||
+        f->drain_mode == BM_DRAIN_OPEN || f->drain_mode == BM_DRAIN_OVERFLOW)
+        f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet, f->drain_open, f->drain_at,
+                                      f->lines, f->line_count);
     bm_pool_dividers(s->pool, s->solid, f->cols, f->rows, f->lines, f->line_count);
 
     fx_rain_step(f, &s->rain, density, s->wind, s->pool, &s->water, s->solid);
@@ -425,18 +428,24 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
 bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
     if (!f || !f->begun || f->ops != &fx_storm_ops) return false;
     if (toggle && left < 1) left = 1;
+    if (!toggle) f->drain_at = left > 0 ? left : 0;
     struct storm *s = f->st;
     bool has = f->level > 0 || s->rain.live || bm_pool_has_water(s->pool);
-    if (!f->outlet.left && !has && (f->drain_mode == BM_DRAIN_MANUAL || f->drain_mode == BM_DRAIN_SOIL)) return false;
+    if (!f->drain_open && !has && (f->drain_mode == BM_DRAIN_MANUAL || f->drain_mode == BM_DRAIN_SOIL)) {
+        if (state) *state = f->outlet;
+        return false;
+    }
     if (toggle) {
-        if (f->outlet.left) f->outlet = (struct bm_outlet){0};
-        else f->outlet.left = f->drain_at = left;
-    } else if (left > 0 && f->outlet.left) {
-        /* Keep an active drain open when the button moves. The outlet slides
-         * after it, so the whirlpool keeps its spin. */
-        f->drain_at = left;
+        if (f->drain_open) {
+            f->drain_open = false;
+            f->outlet = (struct bm_outlet){0};
+        } else if (!f->outlet.left) {
+            f->drain_open = true;
+            f->outlet.left = f->drain_at = left;
+        }
     }
     if (!has && !f->outlet.flow && f->drain_mode == BM_DRAIN_MANUAL) {
+        f->drain_open = false;
         f->outlet = (struct bm_outlet){0};
         if (state) *state = f->outlet;
         return false;

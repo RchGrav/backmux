@@ -289,12 +289,18 @@ static void draw_bar(struct mux *m, bool try_drain) {
     }
 
     if (drain_idx >= 0) {
+        bool shown = false;
         for (size_t i = 0; i < placed; i++) {
-            if ((int)out[i].slot_index == drain_idx && !mux_fx_drain(m, (int)out[i].x0, false)) {
-                draw_bar(m, false);
-                return;
+            if ((int)out[i].slot_index == drain_idx) {
+                if (!mux_fx_drain(m, (int)out[i].x0, false)) {
+                    draw_bar(m, false);
+                    return;
+                }
+                shown = true;
+                break;
             }
         }
+        if (!shown) mux_fx_drain(m, 0, false);
     }
 
     m->nhits = 0;
@@ -319,7 +325,10 @@ static void draw_bar(struct mux *m, bool try_drain) {
 }
 
 void mux_draw_bar(struct mux *m, bool effects) {
-    draw_bar(m, effects && bm_bar_btn_visible(m->bar, BM_BTN_DRAIN) && mux_fx_has_water_scene(m));
+    bool water = effects && mux_fx_has_water_scene(m);
+    bool show = water && bm_bar_btn_visible(m->bar, BM_BTN_DRAIN);
+    if (water && !show) mux_fx_drain(m, 0, false);
+    draw_bar(m, show);
 }
 
 static int hit_x0(const struct mux *m, enum bar_act act) {

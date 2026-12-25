@@ -29,8 +29,9 @@ static uint8_t classify_cell(const struct backmux_cell *c) {
 
 /* The open drain pulls straight down through what stands over its button. */
 static bool over_drain(const struct fx *f, size_t i) {
-    int from = f->outlet.left - DRAIN_ROOM, col = (int)(i % (size_t)f->cols);
-    return f->outlet.left > 0 && col >= from && col < from + BM_DRAIN_WIDTH + 2 * DRAIN_ROOM;
+    int left = f->outlet.left ? f->outlet.left : f->drain_at;
+    int from = left - DRAIN_ROOM, col = (int)(i % (size_t)f->cols);
+    return left > 0 && col >= from && col < from + BM_DRAIN_WIDTH + 2 * DRAIN_ROOM;
 }
 
 /* Independent of the obstacle mask. These directions only steer bubbles. */

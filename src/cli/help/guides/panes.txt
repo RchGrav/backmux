@@ -356,9 +356,9 @@ rain can fill the console. For manual control, enable Drain in Buttons...
 It appears in water scenes. Click DRAIN to open the outlet. Click the
 opening marked OPEN to keep the remaining water. Auto-level drains
 water above 28% of basin height (at least two rows). Open
-drains standing water continuously. Backmux places an outlet at the
-deepest clear floor position in each enclosed basin without shifting items
-on the bottom bar.
+drains standing water continuously. When DRAIN is on the bottom bar,
+the outlet and its funnel open above it and follow it when dragged.
+Separate basins that cannot reach the button drain where they stand.
 
 Soil absorbs light rain. Heavy rain can fall faster than the ground
 absorbs it. Puddles recede when rain eases. Turn Inhabitants on to

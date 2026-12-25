@@ -1,7 +1,8 @@
-//! Multi-basin free-position floor outlets and obstacle-resilient vortex funnels.
-//! Physical drains open automatically at the deepest, clearest positions in each
-//! enclosed floor basin while aggregating discharge into the seven-cell bar button.
+//! Floor outlets and obstacle-resilient vortex funnels anchored to the bar's
+//! seven-cell DRAIN button, with fallback drainage for isolated floor basins.
 mod funnel;
+#[cfg(test)]
+mod tests;
 use super::dividers::Divider;
 use super::{DrainMode, FlowMode, Pool, FULL};
 
@@ -395,15 +396,25 @@ impl Pool {
 
     #[cfg(test)]
     pub(super) fn discharge(&mut self, solid: &[u8], d: Outlet) -> Outlet {
-        self.discharge_around(solid, d, &[])
+        self.discharge_around(solid, d, d.left >= 1, d.left, &[])
     }
 
-    fn discharge_around(&mut self, solid: &[u8], mut d: Outlet, lines: &[Divider]) -> Outlet {
+    pub(super) fn discharge_around(
+        &mut self,
+        solid: &[u8],
+        mut d: Outlet,
+        manual: bool,
+        button_at: i32,
+        lines: &[Divider],
+    ) -> Outlet {
         let auto = self.should_auto_drain(solid);
-        if (d.left < 1 && !auto) || self.w < 4 || self.h == 0 {
+        if (!manual && !auto) || self.w < 4 || self.h == 0 {
             self.vortex = Vortex::default();
             self.active_drains.clear();
             return Outlet::default();
+        }
+        if d.left < 1 && button_at >= 1 {
+            d.left = button_at;
         }
         let pref_left = if d.left >= 1 {
             (d.left as usize).min((self.w / 2).saturating_sub(1))
@@ -537,11 +548,17 @@ extern "C" fn bm_pool_has_water(pool: &Pool) -> bool {
 
 #[no_mangle]
 unsafe extern "C" fn bm_pool_discharge(
-    pool: &mut Pool, solid: *const u8, d: Outlet, lines: *const Divider, count: usize,
+    pool: &mut Pool,
+    solid: *const u8,
+    d: Outlet,
+    manual: bool,
+    button: i32,
+    lines: *const Divider,
+    count: usize,
 ) -> Outlet {
     let lines = if count == 0 { &[] } else { std::slice::from_raw_parts(lines, count) };
     let solid = std::slice::from_raw_parts(solid, pool.w / 2 * pool.h);
-    pool.discharge_around(solid, d, lines)
+    pool.discharge_around(solid, d, manual, button, lines)
 }
 
 #[test]
@@ -555,7 +572,7 @@ fn the_whirlpool_stays_under_the_button_behind_a_split() {
     let split = Divider { at: 32, vertical: 1, from: 0, to: 30 };
     let mut exposed = false;
     for _ in 0..95 {
-        d = p.discharge_around(&solid, d, &[split]);
+        d = p.discharge_around(&solid, d, true, d.left, &[split]);
         p.step(128, 30, &solid);
         let axis = p.vortex.axis();
         if axis > 0 {
