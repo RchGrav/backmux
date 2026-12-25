@@ -1,10 +1,8 @@
-# Backmux & Pinot Unified Protocol Specification (2026-12-24)
+# Backmux & Pinot Unified Protocol Specification (Format v7)
 
-- **Date:** 2026-12-24
+- **Date:** 2026-12-25
+- **Format:** `PINOT002` v7 · `PNCH007` · `PNSTRM02`
 - **Related specs:** [general-spec.md](general-spec.md) · [harness-intelligence-spec.md](harness-intelligence-spec.md) · [../crates/libth/PINOT5.md](../crates/libth/PINOT5.md)
-- **Code baseline:** Built on `backmux` `0.6.8-c2e1899f` (`dev`) + `crates/libth` `813a6af` (`feat/pinot-unified-transport`), updated with the four implemented §10.3 fixes.
-- **Documents consolidated:** `Backmux-Pinot-v3-Proposed.md`, `Pinot Unified Protocol Specification and Design Addendum.md`, `Backmux-Pinot-Unified-Specification.md`, `Backmux-terminal-protocol-design.md`, `libth_addendum.md`, `crates/libth/PINOT5.md`, `docs/pinotcord-spec.md`, and verified source files at `libth 813a6af`. Existing Dec 21–22 files and `Backmux-Pinot-v3-Proposed.md` under `/home/rich/brain/` remain untouched.
-- **Safety:** Both repositories are clean and committed. No code will be modified or reverted until Rich reviews this document. All future implementation happens in an isolated `feature/` git worktree.
 
 ---
 
@@ -19,23 +17,22 @@
 | Six foundational invariants & two-buffer (`spatial_kf` + `spatial_curr`) model | `[VERIFIED]` | `recorder.rs`, `recorder_commit.rs` |
 | Strict `> 50%` full-keyframe gate (`2 * direct_bytes > full_bytes`, no periodic/arbitrary keyframes) | `[VERIFIED]` | `recorder_commit.rs`, `recorder_grid.rs` |
 | `16 Hz` beat / `64` sub-beat integer clock + `SUBBEAT_RUN_FLAG = 0x80` | `[VERIFIED]` | `clock.rs`, `subbeat.rs`, `beat_op.rs` |
-| `PNLG` (`LOGICAL_ARENA`), `PNUN` (`UNDO_ARENA`), `PINOT002` v6 archive | `[VERIFIED]` | `logical.rs`, `undo.rs`, `archive.rs`, `block.rs` |
-| `48 B` `PNCH006` chunk header, `64/256/288 KiB` split/rotate, frame-ordinal `PNBM` | `[VERIFIED]` | `chunks.rs`, `chunks/writer.rs` |
+| `PNLG` (`LOGICAL_ARENA`), `PNUN` (`UNDO_ARENA`), `PINOT002` v7 archive | `[VERIFIED]` | `logical.rs`, `logical_arena.rs`, `undo.rs`, `archive.rs`, `block.rs` |
+| `48 B` `PNCH007` chunk header (`active_thalt`), `64/256/288 KiB` split/rotate, `PNBM` | `[VERIFIED]` | `chunks.rs`, `chunks/writer.rs` |
 | Simultaneous source & destination recording over `LIVE_STEP` | `[VERIFIED]` | `chunks/writer.rs`, `chunks/relay.rs` |
-| Neighbor-named `.ekey`/`.skey` gap sidecars + exclusive-`flock` tail repair | `[VERIFIED]` | `chunks/recover.rs`, `chunks.rs` |
-| Single-pass 4-tier Cell-XOR stream (`[u32; 6]` cells, no byte-plane layers) | `[VERIFIED]` | `rle.rs`, `rle_decode.rs`, `layers.rs` |
+| Neighbor-named `.ekey`/`.skey` gap sidecars + 1-hr Zstd recovery sidecar (`sidecar_<hour>.zst`) | `[VERIFIED]` | `chunks/recover.rs`, `chunks/sidecar.rs`, `chunks.rs` |
+| Single-pass 4-tier Cell-XOR stream (orthogonal `0xF2` `Up/Down/Left/Right`, fixed 16-slot style) | `[VERIFIED]` | `rle.rs`, `rle_decode.rs`, `layers.rs` |
 | Independent `1 + 2..4 B` packed resting cursor (never `CURSOR_XOR`) | `[VERIFIED]` | `cursor.rs` |
-| Keyframe-scoped `0xF5` inline UTF-8 glyph dictionary + sequential newcomers | `[VERIFIED]` | `glyphs.rs`, `rle.rs` |
-| Lost-chunk glyph resilience (Option 1 vs. Option 2) | `[PROPOSED — §6.2 / §12.2]` | `glyphs.rs`, `chunks.rs` |
+| Keyframe-scoped `0xF5` inline UTF-8 glyph dictionary + non-resetting sidecar snapshots | `[VERIFIED]` | `glyphs.rs`, `rle.rs`, `chunks/sidecar.rs` |
+| Exact palette color `255` (`1..=256`, `TRUECOLOR_BASE = 257`) | `[VERIFIED]` | `color.rs`, `web/pinot_codec.js` |
 | Clear Hold, `?2026h..l` sync latch across `SIGWINCH`, read-split invariance | `[VERIFIED]` | `vt.rs`, `vt_hold.rs`, `src/screen/screen_hooks.c` |
 | 1:1 no-wrap native scrollback (`LiveRows`) & playback scrollback anchoring | `[VERIFIED]` | `crates/backmux-app/src/live_rows.rs`, `src/console/mux_play.c`, `ffi_rec/native.rs` |
-| `PNSTRM01` bidirectional wire, `64 KiB` `POLLOUT` ring, `SpoolDir` contiguous ACK | `[VERIFIED]` | `wire.rs`, `wire_frag.rs`, `pty_ring.rs`, `spool.rs`, `mouse.rs` |
+| `PNSTRM02` bidirectional wire (`active_thalt`, `DN_SIDECAR`), `64 KiB` `POLLOUT` ring, `SpoolDir` | `[VERIFIED]` | `wire.rs`, `wire_history.rs`, `wire_frag.rs`, `pty_ring.rs`, `spool.rs`, `mouse.rs` |
 | 37-pos Jog (`19` = pause, shifts `-7..=+10`) + 10-stop `IdleSkip` (`1/16..15 s, Off`) | `[VERIFIED]` | `player_seek.rs`, `player_step.rs`, `live_seek.rs`, `include/backmux/vcr.h` |
-| Tight `h_spatial` + remove `band_above_chatbox` / `find_partial_old_end` / stale `depth` | `[IMPLEMENTED — §10.3.1]` | `vt_inline.rs`, `vt_repaint.rs`, `vt_seam.rs`, `logical_reflow_anchor.rs` |
-| Two-stage `ED 3` staging + resident `thalt1`, `thalt2`, ... (3-case `FNV-1a` routing) | `[IMPLEMENTED — §10.3.2]` | `thalt.rs`, `vt_repaint.rs`, `beat_op.rs`, `undo.rs`, `archive.rs`, `chunks/relay.rs` |
-| Canonical longest-line copy + `0xF3`/`0xF5` whiteout conceal/reveal + `0xF2` inline XOR | `[IMPLEMENTED — §10.3.3]` | `logical.rs`, `logical_reflow.rs`, `logical_reflow_diff.rs`, `logical_reflow_cut.rs`, `logical_reflow_cut_apply.rs`, `web/pinot_step.js` |
-| Multi-`thalt` Search indexing across `thalt1`, `thalt2`, ... | `[IMPLEMENTED — §10.3.4]` | `rec/regions/search/pinot.rs`, `web/pinot_reader.js` |
-| Payload-local stateless `0xE0..=0xEF` style table (remove move-to-front rotation) | `[PROPOSED — §12.1]` | `rle.rs` |
+| Tight `h_spatial` + remove `band_above_chatbox` / `find_partial_old_end` / stale `depth` | `[VERIFIED]` | `vt_inline.rs`, `vt_repaint.rs`, `vt_seam.rs`, `logical_reflow_anchor.rs` |
+| Uniform `CSI 3 J` track boundary, `DECSTBM`, 1D half-buffer accumulation, 16-history LRU | `[VERIFIED]` | `thalt.rs`, `thalt_fp.rs`, `vt_accum.rs`, `vt_csi.rs`, `beat_op.rs`, `undo.rs` |
+| Canonical longest-line `0xF3`/`0xF5` + `0xF6` `OP_TAIL_META` + `0xF2` XOR (`0xF0` removed) | `[VERIFIED]` | `logical.rs`, `logical_reflow.rs`, `logical_reflow_diff.rs`, `logical_reflow_cut_apply.rs`, `web/pinot_step.js` |
+| Multi-`thalt` Search indexing across resident tracks | `[VERIFIED]` | `rec/regions/search/pinot.rs`, `web/pinot_reader.js` |
 | Playback copy while rewound/paused; slow-start shuttle & `Prefix ,` `-8×` reverse | `[PROPOSED — §12.3–12.4]` | `src/console/mux_play.c`, `include/backmux/vcr.h` |
 | Single Rust PTY owner, `RUN_BOUNDARY` restarts, continuous `.traj.zst` | `[PROPOSED — §12.5]` | `src/term/output.c`, `crates/backmux-app` |
 
@@ -132,8 +129,8 @@ Terminal history and live interaction partition into four synchronized streams b
 4. Sparse `meta_overrides` — `count: varint`, emitted **only** for lines where `truncated == true` or `version > 0`: `(line_id: varint, truncated: u8, version: varint, [prev_undo_off: varint if version > 0])`.
 5. Sparse 64-line offset directory (`SPARSE_STRIDE = 64`) — `count: varint` followed by `u32 LE` byte offsets into the line body at every 64th line (bounding cold line lookup to scanning at most 63 records inside the group).
 6. Line body (`byte_len: varint` followed by concatenated compact `LineRecord` entries):
-   - 1-byte header: `(min(byte_len, 63) << 2) | (has_spans << 1) | hard_newline`.
-   - When `byte_len >= 63`: append `varint(byte_len - 63)`.
+   - 1-byte header: `(min(byte_len, 31) << 3) | (has_tail << 2) | (has_spans << 1) | hard_newline` (`LINE_HEAD_HAS_TAIL = 4`, `LINE_HEAD_LEN_ESC = 31`).
+   - When `byte_len >= 31`: append `varint(byte_len - 31)`.
    - Raw UTF-8 text (`byte_len` bytes).
    - If `has_spans == 1`: `span_count: varint` followed by delta-encoded, adjacent-coalesced `StyleSpan` entries (`offset`, `byte_len`, `fg`, `bg`, `attrs`, `ul_color`, `link_id`).
 
@@ -150,10 +147,10 @@ Append-only byte buffer storing tagged undo entries addressed by **1-based byte 
 | `0x05` | `LogicalReflow` | `[VERIFIED]` | `LogicalReflowOp` (§10.1) |
 | `0x06` | `ThaltSwitch` | `[PROPOSED — §10.3.2]` | `delta: varint` (`prev_thalt ^ next_thalt`; `2 B` local `PNUN` entry, `0 B` on the wire) |
 
-### 3.3 `PINOT002` v6 Offline Export Archive Layout (`archive.rs`) `[VERIFIED]`
+### 3.3 `PINOT002` v7 Offline Export Archive Layout (`archive.rs`) `[VERIFIED]`
 
-`ARCHIVE_VERSION = 6`; readers reject every other version. Layout:
-- `22 B` header: `"PINOT002"` (`8 B`) | `version = 6` (`1 B`) | `codec` (`1 B`: `Stored`/`Zstd`/`ZstdDict`) | `initial_rows: u16 LE` | `initial_cols: u16 LE` | `total_beats: u64 LE`.
+`ARCHIVE_VERSION = 7`; readers reject every other version. Layout:
+- `22 B` header: `"PINOT002"` (`8 B`) | `version = 7` (`1 B`) | `codec` (`1 B`: `Stored`/`Zstd`/`ZstdDict`) | `initial_rows: u16 LE` | `initial_cols: u16 LE` | `total_beats: u64 LE`.
 - Concatenated `240`-beat (`15 s`) `PNK2` blocks, each prefixed with `codec: u8 | raw_len: u32 LE | comp_len: u32 LE`.
 - `PNLG` section (`"PNLG" | codec | raw_len | comp_len | payload`).
 - `PNUN` section (`"PNUN" | codec | raw_len | comp_len | payload`).
@@ -207,18 +204,18 @@ Both source (`ChunkWriter`, `recorder_commit.rs`, `recorder_grid.rs`) and destin
 
 *(Note: `recorder_commit.rs` also maintains `last_direct_len` and `cells_since_direct` strictly as a fast lower/upper-bound cache to skip re-encoding `direct` on beats that cannot beat `stream_bytes` or cross `50%`; they do not change the two-step rule above.)*
 
-### 4.3 `PNCH006` 48-Byte Chunk Header, Naming & Split Rules (`[VERIFIED]`)
+### 4.3 `PNCH007` 48-Byte Chunk Header, Naming & Split Rules (`[VERIFIED]`)
 
-Each launch writes atomic `0600` files under `<id>.pinot/<start_ns_hex>/<ordinal>_<elapsed_ns_hex>`. `ordinal` is a dense `u32` starting at `0` (gaps in time never consume ordinals). `elapsed_ns_hex` gives the monotonic timestamp of the first changed beat relative to session origin. *(Historical note: older spool code named files `NAME.chunk-<elapsed_ns:016x>-<index>`; `PNCH006` places ordinal first.)*
+Each launch writes atomic `0600` files under `<id>.pinot/<start_ns_hex>/<ordinal>_<elapsed_ns_hex>`. `ordinal` is a dense `u32` starting at `0` (gaps in time never consume ordinals). `elapsed_ns_hex` gives the monotonic timestamp of the first changed beat relative to session origin. *(Historical note: older spool code named files `NAME.chunk-<elapsed_ns:016x>-<index>`; `PNCH007` places ordinal first.)*
 
 | Offset | Bytes | Field (`chunks.rs`, little-endian) |
 | ---: | ---: | --- |
-| `0` | `7` | Magic `"PNCH006"` |
+| `0` | `7` | Magic `"PNCH007"` |
 | `7` | `1` | Flags (`0x01 = FLAG_KF_NEWCOMERS`: length-prefixed newcomer glyph list follows header) |
 | `8` | `2` | Initial rows (`u16 LE`) |
 | `10` | `2` | Initial columns (`u16 LE`) |
 | `12` | `2` | Inherited rows (`u16 LE`) |
-| `14` | `2` | Reserved (`0`) |
+| `14` | `2` | Active `thalt` slot (`u16 LE`) |
 | `16` | `8` | Session start timestamp (`u64 LE` ns) |
 | `24` | `8` | First change relative to session start (`u64 LE` ns) |
 | `32` | `8` | Window number (`ns / BEAT_NS / 3840`, `u64 LE`) |
@@ -253,7 +250,7 @@ Each varint-length-prefixed frame encloses `(beat_offset, pn_un_add, link_adds, 
 Each spatial cell stores `[glyph, fg, bg, attr, ul_color, link]` in row-major order (`W_rec * H_spatial`; zero height allocates zero bytes):
 
 - **`wire(glyph)`:** `0` = blank or wide-trail, `1..=95` = printable ASCII `0x20..=0x7E`, `>= 96` = `id + 32` (`>= 128`).
-- **Colors:** `0` = terminal default; `1..=255` = indexed xterm `0..=254` (`255` `#eeeeee` folds to `254` `#e4e4e4` in the common encoding; sparse exceptions are noted in `libth_addendum.md` §7.2 where exact separation of index `255` or mutable palettes from literal RGB is needed); literal 24-bit TrueColor = `256 + ((r << 16) | (g << 8) | b)` retaining bit `24` so `#FFFF01` (`0x0100_0001`) never truncates.
+- **Colors:** `0` = terminal default; `1..=256` = exact indexed xterm `0..=255` (palette index `255` is never folded into `254`); literal 24-bit TrueColor = `257 + ((r << 16) | (g << 8) | b)` (`TRUECOLOR_BASE = 257`), retaining bit `24` so `#FFFF01` (`0x0100_0001`) never truncates.
 - **Attributes (`attr`):** bits `0..7` = `BOLD` (`1<<0`), `DIM` (`1<<1`), `ITALIC` (`1<<2`), `UNDERLINE` (`1<<3`), `BLINK` (`1<<4`), `REVERSE` (`1<<5`), `HIDDEN` (`1<<6`), `STRIKE` (`1<<7`); bits `8..10` = `UL_STYLE_MASK` (`0b111 << 8`); bit `11` = `WIDE_LEAD`; bit `12` = `WIDE_TRAIL`.
 
 ### 5.2 Independent Recoverable Resting Cursor (`cursor.rs`) `[VERIFIED]`
@@ -280,11 +277,11 @@ A branch-predictable `if byte < 0x80` fast path processes ASCII runs in a tight 
 | `0x00..=0x7F` | `0xxxxxxx` | Literal 7-bit ASCII XOR | XORs 7-bit ASCII glyph in active style; advances damage offset by `1` (`1 B`). |
 | `0x80..=0xBF` | `10xxxxxx` | Skip unchanged cells | `[move N]` skips `(op & 0x3F) + 1` (`1..=64`) unchanged cells (`1 B`). |
 | `0xC0..=0xDF` | `110xxxxx` | Repeat cell / blank XOR | Repeats previous cell or blank XOR `(op & 0x1F) + 1` (`1..=32`) times (`1 B`). |
-| `0xE0..=0xEF` | `1110xxxx` | Fast style select | Selects one of `16` styles from the **payload-local** table (`0..=15`, `1 B`). *(See §12.1.)* |
+| `0xE0..=0xEF` | `1110xxxx` | Fast style select | Selects one of `16` fixed round-robin style slots (`0..=15`, `slot 0 = default`, `next = 1`, no rotation on reuse, `1 B`). |
 | `0xF0` | `11110000` | Varint glyph XOR | `varint(id_xor - 128)`; first `128` custom glyphs on blank cost `1` index byte. |
-| `0xF1` | `11110001` | Extended skip | `[move N]` `u16 LE` count (`129..=65,535`, `3 B` total). |
-| `0xF2` | `11110010` | Absolute damage jump | Moves private write position to `(row: u16 LE, col: u16 LE)`. |
-| `0xF3` | `11110011` | Full style update | `5` low mask bits (`fg, bg, attr, ul_color, link`) + `3` high bits (`32, 64, 128`) for 3-B packed RGB (`16384..=0x10000FF`) + varints. |
+| `0xF1` | `11110001` | Extended skip | `[move N]` `u16 LE` count (`129..=65,535`, `3 B` total; chained when `> 65,535`). |
+| `0xF2` | `11110010` | Orthogonal relative move | `hdr = (dir << 6) \| lo` (`dir: 0=Up, 1=Down, 2=Left, 3=Right`; `lo = 0..62` -> `1..63`, `lo = 63` -> `u16 LE`). No row-start or absolute `(row, col)` jumps; `\r\n` is logical-only. |
+| `0xF3` | `11110011` | Full style update | `5` low mask bits (`fg, bg, attr, ul_color, link`) + `3` high bits (`32, 64, 128`) for 3-B packed RGB (`16384..=0x1000100`) + varints; writes next round-robin slot (`1..=15`, wrapping `0..=15`). |
 | `0xF4` | `11110100` | Reversible row rotation | Cyclic row rotation `P` inside band + sparse residual `D = P(before) ^ after`. |
 | `0xF5` | `11110101` | Inline glyph definition | Full-keyframe bit-packed UTF-8 (`0xC2..=0xF4` single codepoint = zero length byte; `0x01..=0xC1` len or `0x00 + varint` cluster). |
 | `0xFF` | `11111111` | End of stream | Terminates a nonempty cell stream. |
@@ -325,12 +322,9 @@ Each full keyframe defines its active non-ASCII glyphs inline with `0xF5`. Slots
 
 Between full keyframes, existing slots retain their meanings. Newly encountered glyphs append sequentially (`FLAG_KF_NEWCOMERS` chunk header prefix and archive `PNGL`). A chunk that continues from an earlier `base` keeps that dictionary and its additions. Live storage promotions set `REPACK_GLYPHS` (`0x40`) with `LIVE_STEP` (`0x80`).
 
-### 6.2 Open Gap — Glyph Table Dependency Across Lost Chunks
+### 6.2 1-Hour Zstd Recovery Sidecars (`chunks/sidecar.rs`, `SIDECAR_HOUR_BEATS = 57_600`) `[VERIFIED]`
 
-Differentials currently rely on the glyph array stored with their base full keyframe. Losing the chunk holding that base keyframe orphans glyph IDs referenced by later chunks. Two candidate options are open for selection:
-
-- **Option 1 — Chunk-start growing table:** Track the growing glyph table over the course of a chunk file and write it at the beginning of each chunk file so every chunk carries its own glyph definitions.
-- **Option 2 — Zstd append-only numbered-keyframe sidecar:** For chunk files that stayed below `50%` and did not emit their own keyframe, append numbered baseline keyframes (without resetting the glyph table) to a separate **Zstd-compressed sidecar file**. Live raw `PNCH006` chunks remain uncompressed (`Codec::Stored`), while the sidecar stays small under Zstd and preserves the baseline keyframe and glyph table across lost chunks.
+Whenever a 4-minute chunk (`index > 0`) opens on a differential (`< 50%`, no full keyframe), the writer appends a non-resetting recovery snapshot directly into a Zstd-compressed sidecar (`sidecar_<hour>.zst`) without resetting the running glyph array, rotating to a new file every 1 hour of monotonic time. On remote connect, the active sidecar is sent via `DN_SIDECAR = 0x09` (`SpoolKind::SidecarZst = 4`). Recovery snapshots never replace live chunk streams and never alter the `> 50%` keyframe gate.
 
 ---
 
@@ -389,21 +383,22 @@ Ten stops in order: `1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 15 s, Off`. When the gap b
 
 ---
 
-## 9. `PNSTRM01` Live Bidirectional Wire Protocol, Mouse & Durable `SpoolDir` (`[VERIFIED]`)
+## 9. `PNSTRM02` Live Bidirectional Wire Protocol, Mouse & Durable `SpoolDir` (`[VERIFIED]`)
 
-Handshake (`9 B`): `"PNSTRM01" | caps: u8` (`ROLE_CONTROL = 1`, `WANT_MOUSE_OVERLAY = 2`, `WANT_SUBBEAT = 4`, `WANT_TIMED_FRAMES = 8`, `WANT_CATCHUP = 16`).
+Handshake (`9 B`): `"PNSTRM02" | caps: u8` (`ROLE_CONTROL = 1`, `WANT_MOUSE_OVERLAY = 2`, `WANT_SUBBEAT = 4`, `WANT_TIMED_FRAMES = 8`, `WANT_CATCHUP = 16`).
 Envelope: `tag: u8 | len: varint | payload[len]` (`MAX_WIRE_PAYLOAD = 1 MiB`; oversized objects fragment via `DN_FRAG = 0x07`).
 
 | Direction | Tag | Message | Wire Contract & Fields (`wire.rs`, `mouse.rs`) |
 | --- | --- | --- | --- |
-| Down | `0x01` | `DN_WELCOME` | `20 B`: `rows: u16, cols: u16, term_modes: u16, h_spatial: u16, logical_lines: u64, epoch: u32` (all LE) |
-| Down | `0x02` | `DN_FRAME` | Canonical beat frame payload |
+| Down | `0x01` | `DN_WELCOME` | `24 B`: `rows: u16, cols: u16, term_modes: u16, h_spatial: u16, logical_lines: u64, epoch: u32, active_thalt: u32` (all LE) |
+| Down | `0x02` | `DN_FRAME` | Canonical beat frame payload (`KeyframeHeader` carries `active_thalt: varint`) |
 | Down | `0x03` | `DN_DICT` | Referenced glyph dictionary definitions |
-| Down | `0x04` | `DN_HISTORY` | `start_line: u64 LE`, `Osc8Table`, `count: varint`, `[LineRecord]` |
+| Down | `0x04` | `DN_HISTORY` | `thalt_slot: u32 LE`, `start_line: u64 LE`, `Osc8Table`, `count: varint`, `[LineRecord]` (pushed before track switches) |
 | Down | `0x05` | `DN_EVENT` | `kind: u8` (`0=Bell`, `1=Title`, `2=Osc52`, `3=ChildExit i32`, `4=Backpressure u16`, `5=ExportReady`, `6=ResizeOwner bool`) |
-| Down | `0x06` | `DN_SPOOL_CHUNK` | `offset: u64 LE \| kind: u8 \| data` (`<= 1,048,567 B` data per unfragmented packet) |
+| Down | `0x06` | `DN_SPOOL_CHUNK` | `offset: u64 LE \| kind: u8 \| data` (`kind = 4` is `SpoolKind::SidecarZst`, `<= 1,048,567 B` unfragmented) |
 | Down | `0x07` | `DN_FRAG` | `orig_tag: u8 \| transfer_id: u32 LE \| total_len: u32 LE \| offset: u32 LE \| data` |
 | Down | `0x08` | `DN_TIMED_FRAME` | `kind: u8 (0=Live, 1=SeekPreview, 2=LiveResync) \| abs_tick: u64 LE \| snapshot_gen: u64 LE \| dict_bytes \| frame_bytes` |
+| Down | `0x09` | `DN_SIDECAR` | Active `sidecar_<hour>.zst` (`hour_idx: u32 LE \| data`) transmitted on remote connect |
 | Up | `0x20` | `UP_TEXT` | Committed UTF-8 (IME sent once; duplicate key event suppressed) |
 | Up | `0x21` | `UP_KEY` | `4 B`: `code: u16 LE \| mods: u8 \| kind: u8 (0=Press, 1=Repeat, 2=Release)` |
 | Up | `0x22` | `UP_PASTE` | Paste body (holder sanitizes embedded `ESC[201~` and brackets once under `?2004h`) |
@@ -412,7 +407,7 @@ Envelope: `tag: u8 | len: varint | payload[len]` (`MAX_WIRE_PAYLOAD = 1 MiB`; ov
 | Ctrl | `0x41` | `CTRL_FOCUS` | `1 B`: `focused: u8` (`ESC[I` / `ESC[O` when `?1004h` active) |
 | Ctrl | `0x42` | `CTRL_SIGNAL` | `1 B`: signal identifier |
 | Ctrl | `0x43` | `CTRL_SEEK` | `8 B`: `tick: u64 LE` |
-| Ctrl | `0x44` | `CTRL_HISTORY` | `10 B`: `before_line: u64 LE \| count: u16 LE` |
+| Ctrl | `0x44` | `CTRL_HISTORY` | `14 B`: `thalt_slot: u32 LE \| before_line: u64 LE \| count: u16 LE` |
 | Ctrl | `0x45` | `CTRL_LIVE` | Empty body |
 | Ctrl | `0x46` | `CTRL_EXPORT` | `1 B`: `0=Html, 1=Raw, 2=Log` |
 | Ctrl | `0x47` | `CTRL_SPOOL_ACK` | `8 B`: monotonic contiguous `confirmed_offset: u64 LE` |
@@ -444,12 +439,13 @@ Golden `UP_MOUSE` vector (`wire.rs` + `mouse.rs`): centered left-press at `(col=
 | `0x40..=0x7F` | `[VERIFIED]` | Soft-wrap split (`' '` or empty -> `\n + indent`; inverse XORs `0x40`) |
 | `0x80..=0xBF` | `[VERIFIED]` | `[move N]` skip `1..=64` unchanged bytes + their `StyleSpan`s at `0 B` span overhead |
 | `0xC0..=0xDF` | `[VERIFIED]` | Insert/delete `1..=16` spaces (`0xC0..=0xCF` <-> `0xD0..=0xDF`; inverse XORs `0x10`) |
-| `0xF0` | `[LEGACY DECODE]` | Legacy double-stored `(old_bytes, new_bytes)` splice (kept for decoding existing `.pinot` files) |
+| `0xF0` | `[REMOVED — v7]` | Deleted redundant double-stored splice opcode; rejected with `Error::Corrupt`. |
 | `0xF1` | `[VERIFIED]` | `[move N]` extended skip (`u16 LE` count, `3 B` total) |
-| `0xF2` | `[IMPLEMENTED — §10.3.3]` | **`INLINE_XOR` (non-truncation edits only):** `0xF2 \| hdr \| da: varint \| db: varint \| (old_padded ^ new_padded)[max(da, db)]` (+ optional span delta); inverse swaps `da <-> db` and `hdr&1 <-> hdr&2` on identical XOR bytes |
-| `0xF3` | `[IMPLEMENTED — §10.3.3]` | **`CANONICAL_CUT` (`CONCEAL` / `REVEAL`, `0` text bytes sent):** `0xF3 \| hdr \| tail_len: varint \| [custom_ellipsis if code == 7]`. `bit 0`: `0 = CONCEAL` (locally white-out `tail_len` bytes of resident `canonical` and show marker in `bits 1..=3`: `0=""`, `1="..."`, `2="…"`, `3="...)"`, `4="…)"`, `7=custom`), `1 = REVEAL` (strip marker and locally unmask `tail_len` bytes + spans from resident `canonical`). Inverse flips `hdr ^= 1` |
+| `0xF2` | `[VERIFIED]` | **`INLINE_XOR` (non-truncation edits only):** `0xF2 \| hdr \| da: varint \| db: varint \| (old_padded ^ new_padded)[max(da, db)]` (+ optional span delta); inverse swaps `da <-> db` and `hdr&1 <-> hdr&2` on identical XOR bytes |
+| `0xF3` | `[VERIFIED]` | **`CANONICAL_CUT` (`CONCEAL` / `REVEAL`, `0` text bytes sent):** `0xF3 \| hdr \| tail_len: varint \| [custom_ellipsis if code == 7]`. `bit 0`: `0 = CONCEAL` (locally white-out `tail_len` bytes of resident `canonical` and show marker in `bits 1..=3`: `0=""`, `1="..."`, `2="…"`, `3="...)"`, `4="…)"`, `7=custom`), `1 = REVEAL` (strip marker and locally unmask `tail_len` bytes + spans from resident `canonical`). Inverse flips `hdr ^= 1` |
 | `0xF4` | `[VERIFIED]` | Repeated multi-byte run (`hdr`, `count`, `ch`, optional `StyleSpan`) for horizontal dividers |
-| `0xF5` | `[IMPLEMENTED — §10.3.3]` | **`CANONICAL_EXTEND` (first-ever widening past longest seen line):** `0xF5 \| hdr \| [old_custom_ellipsis] \| ext_len: varint \| new_tail_utf8[ext_len] \| [new_spans]`. Sends only newly seen suffix bytes **once** and appends them to resident `canonical` at both source and destination; inverts in local `PNUN` to `0xF3 CONCEAL(ext_len, old_ellipsis)` (`0` duplicated text bytes) |
+| `0xF5` | `[VERIFIED]` | **`CANONICAL_EXTEND` (first-ever widening past longest seen line):** `0xF5 \| hdr \| [old_custom_ellipsis] \| ext_len: varint \| new_tail_utf8[ext_len] \| [new_spans]`. Sends only newly seen suffix bytes **once** and appends them to resident `canonical` at both source and destination; rewinds via conceal retaining the longest learned suffix (`0` duplicated text bytes) |
+| `0xF6` | `[VERIFIED]` | **`OP_TAIL_META` (in-place rewrite tail drop/restore):** `0xF6 \| hdr` (`0 = drop`, `1 = restore`) preserving prior concealed ending in `PNUN` on non-`CSI 3 J` rewrites for exact rewind |
 | `0xFF` | `[VERIFIED]` | End of stream |
 
 ### 10.2 Verified Root Causes in `ab03d72c058a` (`quantum_anvil`, 40 resizes + `Ctrl-O`)
@@ -472,8 +468,8 @@ Keep `PNCH006` chunks, `Receiver` simultaneous recording, `PinotPlayer`, `rle.rs
 
 #### 10.3.2 Two-Stage `ED 3` (`CSI 3 J`) Staging and Resident `thalt` Buffers `[IMPLEMENTED]`
 
-1. **Stage 1 (Staging):** On `CSI 3 J`, leave active scrollback (`thalt_cur`) untouched. Buffer incoming scrollback and visible rows until `?2026l` closes. If `0` rows arrive (bare `clear`), leave history intact with a reversible scroll floor offset.
-2. **Stage 2 (Match in memory — 3-case routing, no Sørensen–Dice):** Compare the staged history against the resident `thalt` buffers (`thalt1`, `thalt2`, ...). Use `FNV-1a 32-bit` lookup on line prefixes before `...` to align candidate lines in order:
+1. **Stage 1 (Staging & 1D Accumulation):** Every `CSI 3 J` is a uniform reversible history-track boundary (no scroll floor), keeping display cells intact and supporting primary-buffer `DECSTBM` partial-region pushes above a reserved lower spatial area. Unbraced `CSI 3 J` reads (without `?2026h..l`) accumulate post-clear lines provisionally as a 1D normalized signature (controls/whitespace -> single `' '`, up to half the primary buffer cell capacity) across reads/beats before resolving. Live RAM caches up to `16` histories (`MAX_CACHED_HISTORIES = 16`) with LRU eviction of 1D fingerprints while the recording retains full lossless histories for rewind.
+2. **Stage 2 (Match in memory — 3-case routing, no Sørensen–Dice):** Compare the staged history against resident `thalt` buffers (`thalt1`, `thalt2`, ...). In-place rewrites without `CSI 3 J` stay on the active track, drop stale concealed endings forward (`0xF6`), and preserve prior line + hidden ending in `PNUN`. Use `FNV-1a 32-bit` lookup on line prefixes before `...` to align candidate lines in order:
    - **One match:** Reconcile the staged history with that buffer.
    - **Multiple matches:** Reconcile with the **matching** buffer that has the lowest sequential encoded differential cost. Differential cost compares only buffers that passed ordered sequence alignment; it never forces an unmatched view into an existing buffer.
    - **No match:** Create the next `thalt` buffer (`thalt2`, ...) from the staged history and retain existing buffers untouched.
@@ -550,12 +546,10 @@ Diagonal true-color rainbow + phone emoji everywhere except one typing line appe
 
 ---
 
-## 12. Known Implementation Discrepancies & Separate Follow-On Work
+## 12. Remaining Follow-On Work
 
-Tracked separately from the four minimal §10.3 fixes:
+Tracked separately from Format v7:
 
-1. **Legacy style rotation in `rle.rs`:** `Palette::select` currently rotates its `16` style slots move-to-front on hit (leftover from an older spec). Target design uses a deterministic payload-local style table with no inter-beat LRU state.
-2. **Lost-chunk glyph resilience (§6.2):** Differentials rely on the glyph dictionary stored with their base full keyframe. Selecting Option 1 (chunk-start growing table) vs. Option 2 (Zstd append-only numbered-keyframe sidecar) remains separate work.
-3. **Text selection & copy during rewind/pause:** Native TUI and web playback do not yet allow selecting and copying historical screen and scrollback text while rewound or paused.
-4. **Playback speed & rewind activation fixes:** `vcr_shuttle` (`include/backmux/vcr.h:90-95`) starts at `1×` instead of `1/128×` / `-1/128×`, and `Prefix ,` (`src/console/mux_play.c:156`) opens paused while displaying `8x` instead of reversing immediately at `-8×`. Existing test assertions checking the old entry behavior must be updated explicitly when implementing this change.
-5. **C/Rust process boundary, `RUN_BOUNDARY` & `.traj.zst`:** The native C broker still writes isolated `<= 16 KiB` Zstd frames in `src/term/output.c` alongside `<id>.pinot/`. Moving PTY ownership fully into Rust, appending restarts via `RUN_BOUNDARY` onto one continuous `<id>.pinot/` timeline, and introducing continuous-window `.traj.zst` remain separate follow-on work.
+1. **Text selection & copy during rewind/pause:** Native TUI and web playback do not yet allow selecting and copying historical screen and scrollback text while rewound or paused.
+2. **Playback speed & rewind activation fixes:** `vcr_shuttle` (`include/backmux/vcr.h:90-95`) starts at `1×` instead of `1/128×` / `-1/128×`, and `Prefix ,` (`src/console/mux_play.c:156`) opens paused while displaying `8x` instead of reversing immediately at `-8×`. Existing test assertions checking the old entry behavior must be updated explicitly when implementing this change.
+3. **C/Rust process boundary, `RUN_BOUNDARY` & `.traj.zst`:** The native C broker still writes isolated `<= 16 KiB` Zstd frames in `src/term/output.c` alongside `<id>.pinot/`. Moving PTY ownership fully into Rust, appending restarts via `RUN_BOUNDARY` onto one continuous `<id>.pinot/` timeline, and introducing continuous-window `.traj.zst` remain separate follow-on work.

@@ -3,6 +3,7 @@
 #include "mux_th.h"
 #include "play_search.h"
 #include "play_bar.h"
+#include "play_agent.h"
 #include "backmux/recording.h"
 #include "backmux/vcr.h"
 #include "backmux/timecode.h"
@@ -23,7 +24,7 @@ struct mux_play {
     vcr_transport vcr;
     int fraction; /* signed 1/128 ns carried between wall-clock intervals */
     int64_t wall_ms;      /* when the playhead last moved */
-    bool big_clock, remaining;
+    bool big_clock, agent_view, remaining;
     bool have_frame, dragging, scroll_drag;
     struct play_bar_hit hit; /* the bar as last drawn */
     int frame_cols, frame_rows;
@@ -36,30 +37,25 @@ struct mux_play {
     size_t initial_len;
 };
 
-static const struct comp_style ST_PLAY_BIG = {0, 231, -1};
-
 /* The pane's rows above the playback bar. */
 static int content_rows(const struct pane *p) { return p->rows - 1; }
-
-static const struct backmux_big_font *clock_font(const struct mux_play *pl, int rows, int cols, char text[16]) {
-    if (rows < BACKMUX_BIG_ROWS + 3) return NULL;
-    backmux_timecode((pl->at_ns - pl->first_ns) / 1000, text);
-    return backmux_big_fit(text, (size_t)cols);
-}
 
 /* The run directory has no idle ticks. Read the screen at the actual
  * playhead, including the last published beat of a live run. */
 static bool take_frame(struct mux_play *pl) {
     if (pl->moves.play) (void)th_play_set_shift(pl->moves.play, pl->vcr.mode == VCR_PLAYING ? ilogb(pl->vcr.v) : 0);
+    int ask_rows = pl->pane->rows, ask_cols = pl->pane->cols;
+    bool inset = pl->agent_view && play_agent_enabled(content_rows(pl->pane), pl->pane->cols);
+    if (inset) play_agent_content_size(true, content_rows(pl->pane), pl->pane->cols, &ask_rows, &ask_cols);
     const th_state *s = backmux_moves_state(&pl->moves, pl->at_ns, pl->at_ns < pl->through_ns,
-                                            pl->pane->rows, pl->pane->cols);
+                                            ask_rows, ask_cols);
     if (!s) return false;
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
     pl->cursor = (th_cursor){0};
     (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
     /* The transport occupies one row. At native size keep the actual
      * recorded grid, including an input line on the final row. */
-    if (!pl->moves.history_up && pl->frame.rows == pl->pane->rows && pl->frame.rows > 1 && pl->cursor.row > 0) {
+    if (!inset && !pl->moves.history_up && pl->frame.rows == pl->pane->rows && pl->frame.rows > 1 && pl->cursor.row > 0) {
         unsigned last = pl->frame.rows - 1, cols = pl->frame.cols;
         const struct backmux_cell *bottom = pl->frame.cells + last * cols;
         bool shift = pl->cursor.row >= last;
@@ -78,8 +74,14 @@ static bool take_frame(struct mux_play *pl) {
 }
 
 static bool refresh_range(struct mux_play *pl) {
-    if (!pl->r || !mux_th_refresh(&pl->src, pl->r, &pl->moves) ||
-        th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) != TH_OK) return false;
+    if (!pl->r || !mux_th_refresh(&pl->src, pl->r, &pl->moves)) return false;
+    uint64_t runs = 0;
+    if (pl->moves.play && th_reader_run_count(pl->r, &runs) == TH_OK && runs > 0 &&
+        th_play_select_run(pl->r, pl->moves.play, runs, &pl->first_ns, &pl->through_ns) == TH_OK) {
+        /* Scoped to the latest run opened by Native::open. */
+    } else if (th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) != TH_OK) {
+        return false;
+    }
     if (pl->through_ns < pl->bar_end_ns) pl->through_ns = pl->bar_end_ns;
     uint64_t end = backmux_moves_end(&pl->moves);
     if (end > pl->through_ns) pl->through_ns = end;
@@ -160,18 +162,24 @@ bool mux_play_on(const struct mux *m, const struct pane *p) { return m->play && 
 void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want *want) {
     const struct mux_play *pl = m->play;
     const th_cursor *cursor = &pl->cursor;
-    int rows = content_rows(p);
-    if (pl->moves.history_up || pl->search.open || pl->search.landed || !pl->have_frame || !cursor->visible || rows <= 0 || cursor->row >= (uint32_t)rows ||
-        cursor->column >= (uint32_t)p->cols) return;
-    if (pl->jog.open && (int)cursor->row >= p->rows - 4 - pl->jog.idle_visible && (int)cursor->column + p->col >= pl->jog.left) return;
+    int body = content_rows(p), r_off = 0, c_off = 0, vis_r = body, vis_c = p->cols;
+    if (pl->agent_view && play_agent_enabled(body, p->cols)) {
+        r_off = 1;
+        c_off = play_agent_left_w(body);
+        vis_r = body - 2;
+        vis_c = p->cols - c_off;
+    }
+    if (pl->moves.history_up || pl->search.open || pl->search.landed || !pl->have_frame || !cursor->visible || vis_r <= 0 || cursor->row >= (uint32_t)vis_r ||
+        cursor->column >= (uint32_t)vis_c) return;
+    if (pl->jog.open && r_off + (int)cursor->row >= p->rows - 4 - pl->jog.idle_visible && c_off + (int)cursor->column + p->col >= pl->jog.left) return;
     if (pl->big_clock) {
         char text[16];
         int top = (p->rows - 1 - BACKMUX_BIG_ROWS) / 2;
-        if ((int)cursor->row >= top - 1 && (int)cursor->row <= top + BACKMUX_BIG_ROWS &&
-            clock_font(pl, p->rows, p->cols, text)) return;
+        if (r_off + (int)cursor->row >= top - 1 && r_off + (int)cursor->row <= top + BACKMUX_BIG_ROWS &&
+            play_big_clock_font(p->rows, p->cols, pl->at_ns - pl->first_ns, text)) return;
     }
-    want->cursor_row = p->row + (int)cursor->row;
-    want->cursor_col = p->col + (int)cursor->column;
+    want->cursor_row = p->row + r_off + (int)cursor->row;
+    want->cursor_col = p->col + c_off + (int)cursor->column;
     want->cursor_style = 2 * (cursor->shape + 1);
     /* The playhead determines the phase, including during reverse and pause. */
     want->cursor_visible = !cursor->blink || (pl->at_ns - pl->first_ns) % TH_SECOND_NS < TH_SECOND_NS / 2;
@@ -274,7 +282,9 @@ void mux_play_find(struct mux *m) {
 }
 
 static void show_search_hit(struct mux_play *pl) {
-    if (play_search_frame(&pl->search, pl->r, pl->moves.play, &pl->frame, pl->pane->cols, content_rows(pl->pane))) {
+    int ask_r = content_rows(pl->pane), ask_c = pl->pane->cols;
+    play_agent_content_size(pl->agent_view, ask_r, ask_c, &ask_r, &ask_c);
+    if (play_search_frame(&pl->search, pl->r, pl->moves.play, &pl->frame, ask_c, ask_r)) {
         pl->frame_cols = pl->pane->cols;
         pl->frame_rows = pl->pane->rows;
         if (pl->moves.play)
@@ -389,6 +399,10 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         break;
     case '/':
         pl->big_clock = !pl->big_clock;
+        break;
+    case 'v':
+        pl->agent_view = !pl->agent_view;
+        (void)take_frame(pl);
         break;
     case 't':
         pl->remaining = !pl->remaining;
@@ -556,34 +570,17 @@ void mux_play_tick(struct mux *m) {
     m->dirty = true; /* the timecode rolls: the next frame is due */
 }
 
-/* The large timecode over the middle of the pane, on a cleared band. */
-static void draw_big_clock(struct mux *m, const struct mux_play *pl, int row, int col, int rows, int cols) {
-    char text[16];
-    const struct backmux_big_font *f = clock_font(pl, rows, cols, text);
-    if (!f) return;
-    int top = row + (rows - 1 - BACKMUX_BIG_ROWS) / 2;
-    int left = col + (cols - (int)backmux_big_width(f, text)) / 2;
-    for (int r = -1; r <= BACKMUX_BIG_ROWS; r++)
-        if (top + r >= row) comp_fill(m->comp, top + r, col, cols, &ST_PLAY_BIG);
-    int x = left;
-    for (size_t i = 0; text[i]; i++) {
-        const char *const *glyph = f->glyphs[text[i] == ':' ? 10 : text[i] - '0'];
-        for (int r = 0; r < BACKMUX_BIG_ROWS; r++)
-            for (int c = 0; glyph[r][c]; c++)
-                if (glyph[r][c] == '#') mux_put(m, top + r, x + c, 1, "\xe2\x96\x88", &ST_PLAY_BIG); /* U+2588 */
-        x += (int)((text[i] == ':' ? f->colon : f->digit) + f->gap);
-    }
-}
-
 /* Draws p as its recording when it is the pane playing back. False for a
  * live pane, which the caller draws. */
 bool mux_play_blit(struct mux *m, const struct pane *p) {
     struct mux_play *pl = m->play;
     if (!pl || pl->pane != p || !pl->have_frame) return false;
     if (play_search_update(&pl->search)) seek_search_hit(pl);
-    comp_blit(m->comp, &pl->frame, p->row, p->col, p->rows, p->cols);
-    play_scrollbar(m->comp, p->row, p->col + p->cols - 1, content_rows(p), pl->moves.history_rows, pl->moves.history_up);
-    if (pl->big_clock) draw_big_clock(m, pl, p->row, p->col, p->rows, p->cols);
+    int body = content_rows(p), r_off = 0, c_off = 0;
+    play_agent_blit(m->comp, &pl->frame, &pl->cursor, pl->moves.play, pl->at_ns,
+                    p->row, p->col, body, p->cols, pl->agent_view, &r_off, &c_off);
+    play_scrollbar(m->comp, p->row, p->col + p->cols - 1, body, pl->moves.history_rows, pl->moves.history_up);
+    if (pl->big_clock) play_big_clock_draw(m->comp, p->row, p->col, p->rows, p->cols, pl->at_ns - pl->first_ns);
     struct play_bar bar = {.pane = true, .playing = pl->vcr.mode == VCR_PLAYING, .dir = pl->vcr.dir, .speed = pl->vcr.v,
                            .done_ns = pl->at_ns - pl->first_ns, .total_ns = pl->bar_end_ns - pl->first_ns,
                            .remaining = pl->remaining};

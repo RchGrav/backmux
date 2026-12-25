@@ -161,8 +161,8 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                                 let _ = send_wire(conn, &d, &mut next_frag_id);
                                 let _ = send_wire(conn, &kf, &mut next_frag_id);
                             }
-                            if let Some((before, count)) = res.history {
-                                let _ = send_wire(conn, &core.history_frame(before, count), &mut next_frag_id);
+                            if let Some((slot, before, count)) = res.history {
+                                let _ = send_wire(conn, &core.history_frame(slot, before, count), &mut next_frag_id);
                             }
                             core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
                             if core.needs_beat_timer() && beat_deadline.is_none() {

@@ -217,7 +217,7 @@ impl CordEntry {
                 }
             }
             WireFrame::History(hbytes) => {
-                if let Ok((start_line, osc8, lines)) = th::pinot::wire::decode_history_slice(hbytes) {
+                if let Ok((_slot, start_line, osc8, lines)) = th::pinot::wire::decode_history_slice(hbytes) {
                     if osc8.len() > self.live_player.archive.logical.osc8.len() {
                         self.live_player.archive.logical.osc8 = osc8;
                     }
@@ -403,7 +403,12 @@ impl CordRegistry {
         let start = end.saturating_sub(take);
         let slice = &arch.logical.lines[start..end];
         let has_non_empty = slice.iter().any(|l| !l.text.is_empty() || l.hard_newline);
-        let bytes = th::pinot::wire::encode_history_slice(start as u64, &arch.logical.osc8, slice);
+        let bytes = th::pinot::wire::encode_history_slice(
+            arch.active_thalt,
+            start as u64,
+            &arch.logical.osc8,
+            slice,
+        );
         Some((has_non_empty, bytes))
     }
 
@@ -423,6 +428,7 @@ impl CordRegistry {
             h_spatial: e.live_player.spatial.h_spatial,
             logical_lines: e.live_player.logical_head,
             epoch: e.live_player.glyphs.epoch,
+            active_thalt: e.live_player.active_thalt,
         });
         let (dict_bytes, frame_bytes) = e.current_keyframe_pair();
         let resync = WireFrame::TimedFrame {

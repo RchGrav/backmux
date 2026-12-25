@@ -126,21 +126,47 @@ pub(super) fn merge_archives(
         }
     }
 
-    // Overlay open live logical lines onto spool logical arena without losing osc8/inherited_rows.
-    let live_lg = materialized_logical(live_player);
+    // Overlay open live logical/thalt slots without overwriting slot 0 with another slot.
+    let active_slot = live_player.active_thalt;
+    arch.active_thalt = active_slot;
+    let slot_count = live_player.thalt_slot_count().max(1);
     if has_open_reflow {
-        let target_len = (live_player.logical_head as usize).min(live_lg.lines.len());
-        arch.logical.lines = live_lg.lines[..target_len].to_vec();
+        for slot in 0..slot_count {
+            let len = live_player.thalt_slot_len(slot);
+            let lines: Vec<_> = (0..len)
+                .filter_map(|id| live_player.get_thalt_line(slot, id).cloned())
+                .collect();
+            if slot == 0 {
+                arch.logical.lines = lines;
+            } else {
+                let idx = (slot - 1) as usize;
+                if arch.alts.len() <= idx {
+                    arch.alts.resize_with(idx + 1, Default::default);
+                }
+                arch.alts[idx].lines = lines;
+            }
+        }
     } else {
-        if arch.logical.lines.len() < live_lg.lines.len() {
-            arch.logical.lines.resize_with(live_lg.lines.len(), Default::default);
+        let target_arena = if active_slot == 0 {
+            &mut arch.logical
+        } else {
+            let idx = (active_slot - 1) as usize;
+            if arch.alts.len() <= idx {
+                arch.alts.resize_with(idx + 1, Default::default);
+            }
+            &mut arch.alts[idx]
+        };
+        let target_len = live_player.logical_head as usize;
+        if target_arena.lines.len() < target_len {
+            target_arena.lines.resize_with(target_len, Default::default);
         }
         for (&id, line) in &live_player.line_overlay {
-            if id < arch.logical.lines.len() {
-                arch.logical.lines[id] = line.clone();
+            if id < target_arena.lines.len() {
+                target_arena.lines[id] = line.clone();
             }
         }
     }
+    let live_lg = materialized_logical(live_player);
     if arch.logical.osc8.is_empty() && !live_lg.osc8.is_empty() {
         arch.logical.osc8 = live_lg.osc8.clone();
     }

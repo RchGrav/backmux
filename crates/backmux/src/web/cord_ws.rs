@@ -317,7 +317,8 @@ async fn handle_controller_ws(
                                     if socket.send(Message::Binary(pkt.into())).await.is_err() { break; }
                                 }
                             }
-                            WireFrame::CtrlHistory { before_line, count } => {
+                            WireFrame::CtrlHistory { thalt_slot, before_line, count } => {
+                                let _ = thalt_slot;
                                 let cords = Arc::clone(&state.cords);
                                 let sid = session_id.clone();
                                 let local = tokio::task::spawn_blocking(move || cords.history_slice(&sid, before_line, count))

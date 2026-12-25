@@ -214,9 +214,9 @@ html = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 m = re.search(r'data-pinot-archive=[^>]*>([^<]+)</script>', html)
 assert m, "farsh.html missing Pinot archive payload"
 payload = base64.b64decode(m.group(1), validate=True)
-assert payload[:9] == b"PINOT002\x06" and payload[-4:] == b"PNIX"
+assert payload[:9] == b"PINOT002\x07" and payload[-4:] == b"PNIX"
 pinot = pathlib.Path(sys.argv[2]).read_bytes()
-assert pinot[:9] == b"PINOT002\x06" and pinot[-4:] == b"PNIX"
+assert pinot[:9] == b"PINOT002\x07" and pinot[-4:] == b"PNIX"
 PYTEST
   grep -q 'FAR-LINE-150' "$TEST_ROOT/farsh.log" || { echo "farsh.log missing FAR-LINE-150" >&2; return 1; }
   grep -q 'SERVICE' "$TEST_ROOT/farsvc.log" || { echo "farsvc.log missing SERVICE" >&2; return 1; }

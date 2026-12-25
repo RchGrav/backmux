@@ -514,8 +514,8 @@ fn run_tap_loop(
                         clients[i].queue_frame(&kf);
                     }
                 }
-                if let Some((before, count)) = res.history {
-                    clients[i].queue_frame(&core.history_frame(before, count));
+                if let Some((slot, before, count)) = res.history {
+                    clients[i].queue_frame(&core.history_frame(slot, before, count));
                 }
                 clients[i].flush_tx(&core);
             }

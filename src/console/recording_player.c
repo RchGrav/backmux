@@ -8,6 +8,7 @@
 #include "recording_player.h"
 #include "link_files.h"
 #include "play_bar.h"
+#include "play_agent.h"
 #include "th_rec.h"
 #include "mux.h"
 #include "play_search.h"
@@ -23,7 +24,7 @@ struct recording_player {
     vcr_transport transport;
     int fraction;
     int64_t painted;
-    bool remaining;
+    bool remaining, agent_view;
     struct play_bar_hit hit; /* the bar as last drawn */
     /* Choosing a part to export: from and to are its ends; the one being
      * moved (to when end_moving) is always the playhead. resume: the
@@ -82,7 +83,7 @@ struct recording_player *recording_player_open(const char *path, uint64_t run, i
     if (!p) return NULL;
     snprintf(p->path, sizeof(p->path), "%s", path);
     if (backmux_recording_open(&p->recording, path) != 0) { free(p); return NULL; }
-    if (th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
+    if (p->recording.moves.play && th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
         select_run(p, run ? run : p->run_count, now)) return p;
     recording_player_close(p);
     errno = ENOENT;
@@ -103,7 +104,7 @@ struct recording_player *recording_player_open_link(struct link_files *link, uin
         if (th_reader_committed_end(p->recording.reader, &stable) == TH_OK) link_files_stable(link, BACKMUX_RECORDING_RUNS, stable);
         if (p->recording.moves.play && th_play_kept_end(p->recording.moves.play, &stable) == TH_OK)
             link_files_stable(link, BACKMUX_RECORDING_TH6, stable);
-        if (th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
+        if (p->recording.moves.play && th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
             select_run(p, run ? run : p->run_count, now)) return p;
     }
     recording_player_close(p);
@@ -264,6 +265,7 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
         else if (key[0] == '[' && p->run > 1) (void)select_run(p, p->run - 1, now);
         else if (key[0] == ']' && p->run < p->run_count) (void)select_run(p, p->run + 1, now);
         else if (key[0] == 't') p->remaining = !p->remaining;
+        else if (!p->ranging && key[0] == 'v') p->agent_view = !p->agent_view;
         else if (key[0] == ' ') {
             if (recording_player_moving(p)) vcr_stop(&p->transport);
             else {
@@ -342,19 +344,23 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     }
     p->painted = now;
     th_cursor cursor;
+    int body = rows - 1, ask_r = body, ask_c = cols;
+    play_agent_content_size(p->agent_view, body, cols, &ask_r, &ask_c);
     if (p->recording.moves.play) (void)th_play_set_shift(p->recording.moves.play, p->transport.mode == VCR_PLAYING ? ilogb(p->transport.v) : 0);
-    if (play_search_frame(&p->search, p->recording.reader, p->recording.moves.play, &p->frame, cols, rows - 1))
+    if (play_search_frame(&p->search, p->recording.reader, p->recording.moves.play, &p->frame, ask_c, ask_r))
         cursor = (th_cursor){0};
-    else if (backmux_recording_frame(&p->recording, p->at, p->at < p->end, cols, rows - 1, &p->frame, &cursor) != 0)
+    else if (backmux_recording_frame(&p->recording, p->at, p->at < p->end, ask_c, ask_r, &p->frame, &cursor) != 0)
         return -1;
     comp_begin(comp, NULL);
-    comp_blit(comp, &p->frame, 0, 0, rows - 1, cols);
-    play_scrollbar(comp, 0, cols - 1, rows - 1, p->recording.moves.history_rows, p->recording.moves.history_up);
+    int r_off = 0, c_off = 0;
+    play_agent_blit(comp, &p->frame, &cursor, p->recording.moves.play, p->at,
+                    0, 0, body, cols, p->agent_view, &r_off, &c_off);
+    play_scrollbar(comp, 0, cols - 1, body, p->recording.moves.history_rows, p->recording.moves.history_up);
     want->cursor_style = (cursor.shape + 1) * 2;
-    want->cursor_row = cursor.row;
-    want->cursor_col = cursor.column;
+    want->cursor_row = r_off + cursor.row;
+    want->cursor_col = c_off + cursor.column;
     uint64_t done = p->at - p->start;
-    want->cursor_visible = !p->recording.moves.history_up && cursor.visible && cursor.row < (unsigned)(rows - 1) && cursor.column < (unsigned)cols &&
+    want->cursor_visible = !p->recording.moves.history_up && cursor.visible && cursor.row < (unsigned)ask_r && cursor.column < (unsigned)ask_c &&
                            (!cursor.blink || done % TH_SECOND_NS < TH_SECOND_NS / 2);
     struct play_bar bar = {.playing = recording_player_moving(p), .dir = p->transport.dir, .speed = p->transport.v,
                            .done_ns = done, .total_ns = p->end - p->start, .remaining = p->remaining,

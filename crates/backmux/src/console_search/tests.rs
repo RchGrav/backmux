@@ -239,7 +239,7 @@ fn fts5_indexes_pinot_v3_spatial_rotate_inline_frames() {
     }
     assert!(saw_rotate, "fixture must exercise PINOT002 v6 SpatialRotate (0xf4)");
     let bytes = rec.finish().encode().unwrap();
-    assert_eq!(PinotArchive::decode(&bytes).unwrap().version, 6);
+    assert_eq!(PinotArchive::decode(&bytes).unwrap().version, 7);
     fs::write(repo.join(".backmux/recordings/rotated.pinot"), bytes).unwrap();
 
     let project = Project::resolve(&repo).unwrap();

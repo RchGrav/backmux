@@ -422,6 +422,7 @@ fn search_live_pinot_sock(pinot_sock: &std::path::Path, query: &str) -> Result<V
                 WireFrame::Welcome(w) => {
                     arch.initial_rows = w.rows.max(1);
                     arch.initial_cols = w.cols.max(1);
+                    arch.active_thalt = w.active_thalt;
                 }
                 WireFrame::TimedFrame { kind: TimedFrameKind::LiveResync, frame_bytes, .. } => {
                     if let Ok((mut rec, _)) = BeatRecord::decode(&frame_bytes, 0) {
@@ -433,13 +434,13 @@ fn search_live_pinot_sock(pinot_sock: &std::path::Path, query: &str) -> Result<V
                     }
                     got_frame = true;
                     if !requested_hist {
-                        let req = WireFrame::CtrlHistory { before_line: 0, count: 4096 };
+                        let req = WireFrame::CtrlHistory { thalt_slot: arch.active_thalt, before_line: 0, count: 4096 };
                         let _ = sock.write_all(&req.encode());
                         requested_hist = true;
                     }
                 }
                 WireFrame::History(hbytes) => {
-                    if let Ok((_start, osc8, lines)) = decode_history_slice(&hbytes) {
+                    if let Ok((_slot, _start, osc8, lines)) = decode_history_slice(&hbytes) {
                         arch.logical.osc8 = osc8;
                         arch.logical.lines = lines;
                     }

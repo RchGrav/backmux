@@ -247,12 +247,12 @@ impl CordClient {
     }
 
     pub fn scrollback_slice(&mut self, before_line: u64, count: u16, timeout: Duration) -> io::Result<Vec<String>> {
-        self.send(&WireFrame::CtrlHistory { before_line, count })?;
+        self.send(&WireFrame::CtrlHistory { thalt_slot: 0, before_line, count })?;
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             let left = deadline.saturating_duration_since(Instant::now());
             if let Some(WireFrame::History(bytes)) = self.recv_frame(left)? {
-                if let Ok((_start, _osc8, lines)) = decode_history_slice(&bytes) {
+                if let Ok((_slot, _start, _osc8, lines)) = decode_history_slice(&bytes) {
                     return Ok(lines.into_iter().map(|l| l.text).collect());
                 }
             }

@@ -14,7 +14,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 const MAX_READ_PIECE: usize = 1024 * 1024;
-const PNCH_MAGIC: &[u8; 7] = b"PNCH006";
+const PNCH_MAGIC: &[u8; 7] = b"PNCH007";
 const PNCH_HEADER_LEN: usize = 48;
 
 fn valid_part(s: &str) -> bool {

@@ -259,7 +259,7 @@ fn cord_registry_serves_history_slices_catchup_stream_and_kf_newcomers() {
     // Verify local history_slice serves full scrollback lines.
     let (has_lines, hbytes) = cords.history_slice("c_sync", 0, 512).expect("history slice");
     assert!(has_lines);
-    let (start, _osc8, lines) = decode_history_slice(&hbytes).unwrap();
+    let (_slot, start, _osc8, lines) = decode_history_slice(&hbytes).unwrap();
     assert_eq!(start, 0);
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].text, "scroll_1");
