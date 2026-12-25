@@ -19,9 +19,9 @@ impl Pool {
             rng: self.rng,
             tick: self.tick,
             spilled: self.spilled,
-            ocean: self.ocean.take(),
             ground: std::mem::take(&mut self.ground),
             auto_draining: self.auto_draining,
+            dolphin: self.dolphin.take().map(|d| d.resized(self.w, self.h, w, h)),
             ..Self::default()
         };
         if w > 0 && h > 0 && self.w > 0 {

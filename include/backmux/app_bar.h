@@ -105,6 +105,9 @@ int8_t bm_bar_btn_order(const struct bm_bar *bar, uint8_t btn_id);
  * Returns number of placed items written to out (<= out_cap). */
 size_t bm_bar_layout(const struct bm_bar *bar, const struct bm_bar_item_in *items, size_t count,
                      uint16_t tcols, struct bm_bar_item_out *out, size_t out_cap);
+/* The left column nearest to want with width free columns among the placed
+ * items, or -1. For a button the user has dragged along the bar. */
+int bm_bar_free_spot(const struct bm_bar_item_out *placed, size_t count, int tcols, int width, int want);
 
 /* Unified ' ☰ ' Menu model. */
 void bm_menu_open(struct bm_bar *bar, int16_t anchor_x);

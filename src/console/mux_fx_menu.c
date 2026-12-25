@@ -26,7 +26,7 @@ enum fx_menu_row {
     FX_ROW_COUNT,
 };
 
-static const int scene_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_OCEAN};
+static const int scene_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
 static const int flow_opts[] = {BM_FLOW_ZONE, BM_FLOW_PANE, BM_FLOW_POROUS};
 static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN, BM_DRAIN_SOIL};
 static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF, FX_DUST};
@@ -190,7 +190,7 @@ void mux_fx_menu_open(struct mux *m, bool speed) {
         return;
     }
     if (m->fx) {
-        m->fx->camera_mode = m->fx->rain_mode = m->fx->preview_pressed = m->fx->speed_drag = false;
+        m->fx->rain_mode = m->fx->preview_pressed = m->fx->speed_drag = false;
         m->fx->menu_sel = speed ? FX_ROW_SPEED : FX_ROW_ENABLED;
     }
     mux_open_floater(m, FL_FX);
@@ -234,10 +234,6 @@ void mux_fx_menu_draw(struct mux *m) {
         mux_put(m, 0, 0, m->tcols, label, &ST_KEY);
         return;
     }
-    if (f->camera_mode) {
-        mux_put(m, 0, 0, m->tcols, "Ocean   Arrows pan   A auto   Esc return", &ST_KEY);
-        return;
-    }
     static const char *const help[] = {
         "Enter toggles effects for this zone.",
         "Local panes use crt-on. Remote panes use decrypt.",
@@ -277,7 +273,6 @@ void mux_fx_menu_draw(struct mux *m) {
                            ? "Rain spans the screen. Each pane holds its water."
                            : "Storm spans all panes. Move a split for waves.";
                 break;
-            case FX_OCEAN:  hint = "C pans the camera. DRAIN empties the sea."; break;
             case FX_FOG:    hint = "Valley mist drifts near the ground and over text."; break;
             case FX_BREEZE: hint = "Leaves ride gusts and rest briefly on ledges."; break;
             case FX_SNOW:   hint = "Snow settles on text and reversed spaces."; break;
@@ -285,8 +280,6 @@ void mux_fx_menu_draw(struct mux *m) {
             case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
             case FX_FLOCK:  hint = "Arrowheads turn and regroup with nearby birds."; break;
             }
-        } else if (f->menu_sel == FX_ROW_PANE && mux_fx_active_pane_kind(m) == FX_OCEAN) {
-            hint = "C pans this pane. F expands to all panes.";
         } else if (f->menu_sel == FX_ROW_PANE && mux_fx_active_pane_kind(m) < 0) {
             hint = mux_fx_scene_kind(m) < 0 ? "Choose an effect for this pane only."
                                             : "F moves the screen effect to this pane only.";
@@ -417,8 +410,8 @@ static void change_row(struct mux *m, int dir, bool activate) {
 void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release) {
     struct mux_fx *f = m->fx;
     if (!f) return;
-    if (f->camera_mode || f->rain_mode) {
-        if (!release && !(button & 32)) f->camera_mode = f->rain_mode = false;
+    if (f->rain_mode) {
+        if (!release && !(button & 32)) f->rain_mode = false;
         m->dirty = true;
         return;
     }
@@ -488,7 +481,7 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
         m->dirty = true;
         return;
     }
-    if (!f->camera_mode && n == 1 && (seq[0] == 'r' || seq[0] == 'R')) {
+    if (n == 1 && (seq[0] == 'r' || seq[0] == 'R')) {
         f->menu_sel = FX_ROW_RAIN;
         f->rain_mode = !f->rain_mode;
         m->dirty = true;
@@ -502,25 +495,6 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
         m->dirty = true;
         if (left || right) change_row(m, right ? 1 : -1, false);
         else f->rain_mode = false;
-        return;
-    }
-    struct mux_fx_slot *ocean = mux_fx_scene_kind(m) == FX_OCEAN ? f->world :
-        mux_fx_active_pane_kind(m) == FX_OCEAN ? mux_fx_slot_for_pane(f, m->active->id) : NULL;
-    if (f->camera_mode && !ocean) f->camera_mode = false;
-    if (f->camera_mode) {
-        m->dirty = true;
-        if (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') &&
-            seq[2] >= 'A' && seq[2] <= 'D') {
-            fx_pan(ocean->fx, (seq[2]=='C') - (seq[2]=='D'), (seq[2]=='B') - (seq[2]=='A'));
-        } else {
-            if (n == 1 && (seq[0] == 'a' || seq[0] == 'A')) fx_pan(ocean->fx, 0, 0);
-            f->camera_mode = false;
-        }
-        return;
-    }
-    if (n == 1 && (seq[0] == 'c' || seq[0] == 'C') && ocean) {
-        f->camera_mode = true;
-        m->dirty = true;
         return;
     }
     if (n == 1 && (seq[0] == 'f' || seq[0] == 'F')) {

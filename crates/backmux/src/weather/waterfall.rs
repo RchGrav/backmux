@@ -62,9 +62,6 @@ impl Pool {
         if dx >= self.w || dy >= self.h * 4 || cols == 0 {
             return;
         }
-        if kind == super::ocean::ANGLER && self.actor.is_none() {
-            self.actor = Some((dot_x / 2, dot_y / 4));
-        }
         let cell = (dy / 4) * cols + (dx / 2);
         let bit = DOT[(dy % 4) * 2 + (dx % 2)];
         self.fx_dots[cell] |= bit;
@@ -110,22 +107,6 @@ impl Pool {
         }
         let i = row * self.w + x;
         let surface = ((row + 1) * 4) as f32 - self.depth[i].min(FULL);
-        if let Some(island) = self.ocean.as_mut() {
-            island.rescue.hit(x, volume * speed);
-            // The sea has an open boundary. Displace an equal volume
-            // locally before applying the impulse and airborne fraction.
-            let mut displaced = 0.;
-            for y in row..self.h {
-                let v = &mut self.depth[y * self.w + x];
-                let share = (volume - displaced).min(*v);
-                *v -= share;
-                displaced += share;
-                if displaced >= volume {
-                    break;
-                }
-            }
-            self.spilled += f64::from(displaced);
-        }
         let mut landed = volume;
         if speed > 1.25 && surface > 1. {
             // A fast impact entrains part of the top two dots. Deeper

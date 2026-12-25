@@ -1,7 +1,7 @@
 //! Multi-basin free-position floor outlets and obstacle-resilient vortex funnels.
 //! Physical drains open automatically at the deepest, clearest positions in each
 //! enclosed floor basin while aggregating discharge into the seven-cell bar button.
-use super::waterfall::WFX_STREAM;
+mod funnel;
 use super::dividers::Divider;
 use super::{DrainMode, FlowMode, Pool, FULL};
 
@@ -10,6 +10,7 @@ const MAX_REACH: usize = 21;
 const MIN_REACH: usize = 7;
 const GRAVITY: f32 = 0.0065;
 const RADIUS: f32 = 3.0;
+const LEAN: f32 = 45.;
 const MAX_SPEED: f32 = 0.96;
 
 #[repr(C)]
@@ -28,8 +29,10 @@ pub(super) struct Vortex {
     axis: usize,
     reach: usize,
     head: f32,
-    circulation: f32,
+    pub(super) circulation: f32,
     phase: f32,
+    /// How much higher the water may stand on one side after a move.
+    lean: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -150,7 +153,7 @@ impl Pool {
             } else {
                 22_f32.max((floor_y + 1) as f32 * 0.72)
             };
-            if low < min_depth || high - low > 10. {
+            if low < min_depth || high - low > 10. + if running { self.vortex.lean } else { 0. } {
                 continue;
             }
             let top = (floor_y + 1).saturating_sub((high / FULL).ceil() as usize + 1);
@@ -174,8 +177,19 @@ impl Pool {
         (best_reach >= MIN_REACH).then_some((best_head, best_reach))
     }
 
-    /// Find the most effective drain position in every wet floor basin.
-    fn select_drain_sites(&self, solid: &[u8], preferred_left: usize, lines: &[Divider]) -> Vec<DrainSite> {
+    /// The open place on the floor under the bar's button, or the nearest one
+    /// when text stands right there.
+    fn under_button(&self, solid: &[u8], button: usize) -> Option<usize> {
+        let cols = self.w / 2;
+        let floor = &solid[(self.h - 1) * cols..self.h * cols];
+        (0..=cols.checked_sub(7)?)
+            .filter(|c| floor[*c..c + 7].iter().all(|s| *s == 0))
+            .min_by_key(|c| c.abs_diff(button))
+    }
+
+    /// The button's own place comes first. Every other wet floor basin, which
+    /// cannot reach that one, gets the most effective position in it.
+    fn select_drain_sites(&self, solid: &[u8], preferred_left: usize, button: Option<usize>, lines: &[Divider]) -> Vec<DrainSite> {
         let cols = self.w / 2;
         let h = self.h;
         if cols == 0 || h == 0 {
@@ -236,6 +250,14 @@ impl Pool {
                 }
 
                 let width_cols = 7.min(span_w);
+                let wet = |c: &usize| (2 * c..2 * (c + 7)).any(|x| self.column_at(solid, floor_y, x).0 > 0.02);
+                if let Some(left_col) = button.filter(|b| !is_divider_floor && (span_l..span_r).contains(b) && wet(b)) {
+                    let axis = 2 * left_col + width_cols;
+                    let running = self.vortex.axis.abs_diff(axis) <= 2; // a dragged button moves a column a step
+                    let (head, reach) = self.head_and_reach(solid, floor_y, axis, running).unwrap_or((0., 0));
+                    sites.push(DrainSite { floor_y, left_col, width_cols, head, reach, score: f32::MAX });
+                    continue;
+                }
                 // Keep an already-open outlet anchored inside this basin span while
                 // it still has water, so a developing funnel never wanders sideways.
                 if let Some(prev) = self.active_drains.iter().copied().find(|s| {
@@ -314,7 +336,6 @@ impl Pool {
                         + hysteresis
                         + 0.35 * center_bias
                         + button_bias
-                        - self.ocean.as_ref().map_or(0., |o| o.outlet_penalty(axis, v_reach.max(MIN_REACH)))
                         - if visible(axis) { 0. } else { 1000. };
 
                     if best.is_none_or(|b| score > b.score) {
@@ -389,7 +410,12 @@ impl Pool {
         } else {
             (self.w / 4).saturating_sub(3)
         };
-        let sites = self.select_drain_sites(solid, pref_left, lines);
+        let button = if d.left >= 1 { self.under_button(solid, pref_left) } else { None };
+        let mut sites = self.select_drain_sites(solid, pref_left, button, lines);
+        // Puddles that cannot reach the button drain where they stand.
+        for s in sites.iter_mut().filter(|s| button.is_some_and(|b| s.left_col != b)) {
+            (s.head, s.reach) = (0., 0);
+        }
         self.active_drains.clone_from(&sites);
         self.draining = true;
         if sites.is_empty() {
@@ -485,48 +511,15 @@ impl Pool {
             }
         }
         if primary.head > 0. {
+            // Moving piles the water up on one side. Let the funnel lean until it settles.
+            let slid = self.vortex.axis != 0 && (1..=2).contains(&self.vortex.axis.abs_diff(primary_axis));
+            self.vortex.lean = if slid { LEAN } else { (self.vortex.lean - 1.).max(0.) };
             self.vortex.axis = primary_axis;
             self.vortex.reach = primary.reach;
             self.vortex.head = primary.head;
             self.vortex.circulation += 0.082 * primary_moment / LANES as f32;
         }
         d
-    }
-
-    /// Project the near side of a spiral onto the terminal. Each tracer
-    /// descends as the vortex turns. Its radius follows the measured air core.
-    pub(super) fn draw_vortex(&mut self, solid: &[u8]) {
-        let v = self.vortex;
-        if !self.draining || v.circulation < 0.15 || v.axis >= self.w {
-            return;
-        }
-        let turn = (v.circulation * 0.115).min(0.38);
-        self.vortex.phase = (v.phase + turn) % std::f32::consts::TAU;
-        let base = self.h * 4;
-        let depth = (v.head as usize).min(base);
-        for j in 0..depth / 3 {
-            let offset = (3. * j as f32 + v.phase * 3. / std::f32::consts::TAU) as usize;
-            let y = base - depth + offset;
-            let angle = offset as f32 * 0.44 - v.phase + (j % 2) as f32 * std::f32::consts::PI;
-            let dir = if angle.cos() > 0. { 1 } else { -1 };
-            let mut r = 0;
-            while r < v.reach {
-                let x = (v.axis as isize + dir * r as isize) as usize;
-                if x >= self.w || self.depth[y / 4 * self.w + x] > 0.5 {
-                    break;
-                }
-                r += 1;
-            }
-            if r >= v.reach {
-                continue;
-            }
-            let dx = angle.cos() * (r as f32 + 3.);
-            let x = (v.axis as f32 + dx) as usize;
-            if x < self.w && solid[(y / 4 * self.w + x) / 2] == 0 {
-                let tone = (140. + 105. * angle.sin()) as u8;
-                self.plot_wfx(x as i32, y as i32, WFX_STREAM, tone);
-            }
-        }
     }
 
     pub(super) fn has_water(&self) -> bool {
@@ -538,7 +531,8 @@ impl Pool {
 
 #[no_mangle]
 extern "C" fn bm_pool_has_water(pool: &Pool) -> bool {
-    pool.has_water()
+    // A stranded dolphin keeps the pool moving until it has left.
+    pool.has_water() || pool.dolphin.is_some()
 }
 
 #[no_mangle]
@@ -551,7 +545,7 @@ unsafe extern "C" fn bm_pool_discharge(
 }
 
 #[test]
-fn visible_whirlpool_beside_a_permeable_split() {
+fn the_whirlpool_stays_under_the_button_behind_a_split() {
     let mut p = Pool::default();
     let solid = [0; 64 * 30];
     p.step(128, 30, &solid);
@@ -565,7 +559,7 @@ fn visible_whirlpool_beside_a_permeable_split() {
         p.step(128, 30, &solid);
         let axis = p.vortex.axis();
         if axis > 0 {
-            assert!(axis.abs_diff(65) > MIN_REACH);
+            assert_eq!(axis, 65);
             exposed |= p.depth[19 * 128 + axis] < 0.1 && d.flow > 0.;
         }
     }

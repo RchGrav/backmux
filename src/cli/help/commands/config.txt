@@ -125,8 +125,8 @@ with status 1 and describes the default.
 
   Zone settings
     Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui,
-    fx-weather, fx-rain, fx-flow, fx-drain or fx-life with zone1- through zone9-
-    to override the shared setting. For example, backmux config set
+    fx-weather, fx-rain, fx-flow, fx-drain, fx-drain-at or fx-life with
+    zone1- through zone9- to override the shared setting. For example, backmux config set
     zone3-fx-weather off turns off automatic weather in zone 3. The menu
     saves changes for this zone. Use backmux config unset
     zone3-fx-weather to restore the shared value.
@@ -187,6 +187,12 @@ with status 1 and describes the default.
     rises above 28% of the basin height. Set open to drain water
     continuously. Set soil to absorb light rain and let puddles form
     during heavier rain. Inhabitants adds grass and crickets on soil.
+
+  fx-drain-at auto|COLUMN
+    Where DRAIN sits on the bottom bar, as a column from 0 to 999. The
+    hole in the floor opens above it. Drag DRAIN along the bar to set
+    this for the zone. Set auto to return it to its place among the
+    other buttons, which is also the default.
 
   fx-life on|off
     Show wildlife inhabitants in weather and screen effects while fx

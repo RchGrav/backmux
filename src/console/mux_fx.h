@@ -71,6 +71,9 @@ struct mux_fx {
     int fx_rain;    /* Storm intensity for this zone. */
     int fx_flow;     /* fx-flow: BM_FLOW_ZONE|BM_FLOW_PANE|BM_FLOW_POROUS */
     int fx_drain;    /* fx-drain: enum bm_drain_mode */
+    int drain_at;    /* fx-drain-at: the column DRAIN was dragged to, or -1 */
+    int drain_grab;  /* while DRAIN is held: the pointer's column within it */
+    bool drain_held, drain_moved;
 
     int zone;
     struct mux_fx_zone zones[MUX_ZONES];
@@ -97,17 +100,13 @@ struct mux_fx {
 
     /* Effects menu (prefix + e) UI state. */
     int menu_sel;
-    bool preview_pressed, speed_drag, camera_mode, rain_mode;
+    bool preview_pressed, speed_drag, rain_mode;
     int preview_idx;
 };
 
 /* Automatic weather already renders the Sun scene with the same local sky. */
 static inline bool mux_fx_shared_sun(const struct mux_fx *f) {
     return f->world->fx && f->world->role == MUX_FX_WEATHER && f->scene->kind == FX_SUN;
-}
-
-static inline bool mux_fx_rain_on_sea(const struct mux_fx *f, const struct mux_fx_slot *s) {
-    return f->world->fx && f->world->kind == FX_OCEAN && s->role == MUX_FX_PANE && s->kind == FX_STORM;
 }
 
 struct mux_fx *mux_fx_new(struct mux *m);
@@ -167,7 +166,7 @@ int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now);
 void mux_fx_set_speed(struct mux *m, int percent, bool save);
 void mux_fx_set_flow(struct mux *m, int flow_mode, bool save);
 void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save);
-bool mux_fx_has_water_scene(const struct mux *m, bool rain_only);
+bool mux_fx_has_water_scene(const struct mux *m);
 bool mux_fx_drain(struct mux *m, int left, bool toggle);
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]);
 int mux_fx_active_pane_kind(const struct mux *m);

@@ -228,7 +228,7 @@ fn check_drain(h: usize, depth: f32) {
 }
 
 #[test]
-fn drain_relocates_away_from_button_obstruction_and_drains_split_basins() {
+fn the_hole_stays_under_the_button_and_split_basins_still_drain() {
     let (w, h) = (160, 24);
     let cols = w / 2;
     let mut solid = vec![0_u8; cols * h];
@@ -255,13 +255,65 @@ fn drain_relocates_away_from_button_obstruction_and_drains_split_basins() {
     };
     for _ in 0..90 {
         d = p.discharge(&solid, d);
+        assert_eq!(p.active_drains[0].left_col, 10);
+        assert_eq!(p.vortex.axis(), 0, "a whirlpool belongs under the button only");
         p.step(w, h, &solid);
     }
     let left_after: f32 = (0..78).map(|x| p.column(&solid, x)).sum();
     let right_after: f32 = (80..w).map(|x| p.column(&solid, x)).sum();
     assert!(left_after < left_before - 80.);
     assert!(right_after < right_before - 80.);
-    assert!(d.head > 0., "expected funnel in unobstructed right basin");
+}
+
+#[test]
+fn the_whirlpool_goes_where_the_button_goes() {
+    let (w, h) = (160, 24);
+    let solid = vec![0; w * h / 2];
+    let mut p = Pool::default();
+    p.step(w, h, &solid);
+    for x in 0..w {
+        p.add(h - 1, x, 84.);
+    }
+    p.step(w, h, &solid);
+    let mut d = Outlet::default();
+    for left in [12, 55] {
+        d.left = left;
+        let mut open = 0;
+        for _ in 0..90 {
+            d = p.discharge(&solid, d);
+            p.step(w, h, &solid);
+            let axis = 2 * left as usize + 7;
+            open += usize::from(p.vortex.axis() == axis && p.column(&solid, axis) < 0.1);
+        }
+        assert!(open > 10, "{open} steps with an open whirlpool over column {left}");
+    }
+}
+
+#[test]
+fn a_whirlpool_keeps_its_spin_while_its_button_is_dragged() {
+    let (w, h) = (160, 24);
+    let solid = vec![0; w * h / 2];
+    let mut p = Pool::default();
+    p.step(w, h, &solid);
+    for x in 0..w {
+        p.add(h - 1, x, 84.);
+    }
+    p.step(w, h, &solid);
+    let mut d = Outlet { left: 12, ..Default::default() };
+    let mut spin = 0.;
+    let mut open = 0;
+    for tick in 0..150 {
+        d.left += i32::from(tick >= 60 && d.left < 42 && tick % 2 == 0);
+        d = p.discharge(&solid, d);
+        p.step(w, h, &solid);
+        if tick == 59 {
+            spin = p.vortex.circulation;
+        }
+        assert!(tick < 60 || p.vortex.circulation > 0.9 * spin, "lost its spin at step {tick}");
+        open += usize::from(tick > 120 && p.column(&solid, 2 * 42 + 7) < 0.1);
+    }
+    assert!(spin > 2. && p.vortex.axis() == 2 * 42 + 7);
+    assert!(open > 5, "open to the floor again on {open} steps");
 }
 
 #[test]

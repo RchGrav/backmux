@@ -62,17 +62,7 @@ enum bm_water_fx {
     BM_WFX_GRASS = 6,
     BM_WFX_CRICKET = 7,
     BM_WFX_OCTOPUS = 8,
-    BM_WFX_SAND = 9,
-    BM_WFX_PALM = 10,
-    BM_WFX_ANGLER = 11,
-    BM_WFX_LURE = 12,
-    BM_WFX_TRUNK = 13,
-    BM_WFX_ROD = 14,
-    BM_WFX_LINE = 16,
-    BM_WFX_GLASS = 17,
-    BM_WFX_BALL = 18,
-    BM_WFX_FIRE = 19,
-    BM_WFX_SMOKE = 20,
+    BM_WFX_DOLPHIN = 9,
 };
 struct bm_water {
     const float *depth;
@@ -88,25 +78,12 @@ bool bm_pool_has_water(const struct bm_pool *);
 struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet,
                                    const struct bm_divider *lines, size_t count);
 struct bm_pool *bm_pool_create(void);
-void bm_pool_ocean(struct bm_pool *);
-void bm_pool_anchor(struct bm_pool *, int col, int left, int width);
-struct bm_camera;
-struct bm_view { int x, y, width, height, anchor; };
-struct bm_camera *bm_camera_create(void);
-void bm_camera_track(struct bm_camera *, const struct bm_pool *);
-void bm_camera_free(struct bm_camera *);
-void bm_camera_pan(struct bm_camera *, int dx, int dy);
-/* The occupancy mask is borrowed for this call only. */
-struct bm_view bm_camera_frame(struct bm_camera *, int cols, int rows, int64_t now,
-                               const uint8_t *occupied, bool drain);
-float bm_pool_squall(const struct bm_pool *);
 void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool life, float wind, int air,
                        float light, float rain);
 double bm_pool_absorbed(const struct bm_pool *);
 /* The solver borrows and updates the obstacle mask before each step.
  * 0 open, 1 text, 2 layout wall, 3 punctuation, 4 reversed or box glyph, 5 vowel. */
-void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count,
-                      int view_x, int view_y);
+void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count);
 void bm_pool_free(struct bm_pool *);
 /* Both masks are borrowed for this step. Each contains rows * cols bytes. */
 struct bm_water bm_pool_step(struct bm_pool *, int rows, int cols, const uint8_t *solid,

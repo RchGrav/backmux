@@ -17,13 +17,7 @@ void fx_fall(struct fx_drop *d, float wind) {
     d->behind = fmaxf(0, d->behind - FALL_DT * d->vy);
 }
 
-void fx_rain_areas(struct fx *f, const struct fx_rain_area *areas, size_t count, bool receiving) {
-    f->rain_areas = areas;
-    f->rain_count = count;
-    f->receiving = receiving;
-}
-
-bool fx_rain_reserve(struct fx_rain *rain, int count) {
+static bool reserve(struct fx_rain *rain, int count) {
     if (rain->live + count <= rain->capacity) return true;
     int cap = 2 * (rain->live + count) + 64;
     struct fx_drop *p = realloc(rain->drops, (size_t)cap * sizeof(*p));
@@ -33,47 +27,19 @@ bool fx_rain_reserve(struct fx_rain *rain, int count) {
     return true;
 }
 
-static bool enters_sea(const struct fx *f, struct fx_drop d) {
-    for (size_t i=0; i<f->rain_count; i++) {
-        const struct fx_rain_area *a = &f->rain_areas[i];
-        if (!a->sea || d.x < 2*a->col || d.x >= 2*(a->col+a->cols) ||
-            d.y < 4*a->row || d.y >= 4*(a->row+a->rows)) continue;
-        d.x += 2 * (a->sea->view.x - a->col);
-        d.y += 4 * (a->sea->view.y - a->row);
-        return fx_receive_drop(a->sea, d);
-    }
-    return false;
-}
-
 static void emit(struct fx *f, struct fx_rain *rain, float density, float wind) {
     static const float terminal[] = {1.05f, 1.75f, 2.55f};
     bool sleet = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
-    bool regional = f->ops == &fx_ocean_ops && f->rain_count;
-    int cols = regional ? 0 : f->cols;
-    if (regional) {
-        for (size_t i=0; i<f->rain_count; i++) cols += f->rain_areas[i].cols;
-    }
+    int cols = f->cols;
     rain->source += density * cols * 0.044f;
     int release = (int)rain->source;
     rain->source -= release;
-    if (!fx_rain_reserve(rain, release)) return;
+    if (!reserve(rain, release)) return;
     while (release-- > 0) {
         uint8_t layer = rain->emitted++ % 3;
         float speed = terminal[layer] * (sleet ? 1.25f : 1.f) * fx_randr(f, 0.86f, 1.12f);
         struct fx_drop *d = &rain->drops[rain->live++];
         float x = fx_randr(f, 0, cols * 2.f), y = fx_randr(f, -6, 0);
-        if (regional) {
-            // Choose an emitter in proportion to each storm pane's width.
-            for (size_t j=0; j<f->rain_count; j++) {
-                const struct fx_rain_area *area = &f->rain_areas[j];
-                if (x < 2 * area->cols) {
-                    x += 2 * (f->view.x + area->col);
-                    y = 4 * (f->view.y + area->row);
-                    break;
-                }
-                x -= 2 * area->cols;
-            }
-        }
         *d = (struct fx_drop){.x = x, .y = y,
                                .vx = wind * 0.45f, .vy = speed * 0.42f, .terminal = speed, .layer = layer};
     }
@@ -90,12 +56,6 @@ void fx_rain_step(struct fx *f, struct fx_rain *rain, float density, float wind,
         if (d->x >= width) d->x = 0;
         int x = fx_floor(d->x), row = fx_floor(d->y / 4);
         if (row < 0) continue;
-        if (f->rain_count && f->ops == &fx_storm_ops && enters_sea(f, *d)) {
-            rain->transferred++;
-            *d = rain->drops[--rain->live];
-            k--;
-            continue;
-        }
         int target = f->rows - 1;
         if (row < f->rows) {
             size_t i = (size_t)row * f->cols * 2 + x;

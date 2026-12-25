@@ -29,7 +29,7 @@ Press F to move the focused pane’s effect to all panes. When Active pane is Of
 Choosing a screen effect clears matching copies in this zone. The pane selector skips the running screen effect.
 Different effects can still run together. Zoom pauses effects on hidden panes.
 Returning to the split resumes them. Screen effects continue across the visible area.
-Both rows offer ripple, storm, fog, breeze, snow, sand, sun, flock and ocean.
+Both rows offer ripple, storm, fog, breeze, snow, sand, sun and flock.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
 
@@ -45,42 +45,20 @@ Weather always follows the report. Location off, missing data and expired report
 The controls use relative rates for display. They do not measure local rainfall or predict flooding.
 The zone shares one intensity preference across manual screen and pane storms.
 
-## Ocean
+## Water and its inhabitants
 
-Select Ocean in Screen effect or Active pane for a standing sea. Water fills the bottom
-third and swells arrive from the right. Ocean uses daylight and wind. Its island
-squall is an animation, independent of local weather reports.
-Text passes in front of the island and swimmers without displacing them. Underwater
-keystrokes still make ripples. In Ocean and Storm, bubbles slide left under
+Underwater keystrokes make ripples. Bubbles slide left under
 B–M and right under N–Z, following the first consonant until a space,
-vowel or punctuation mark lets them through. Gulls fly above the crests. DRAIN empties the sea. Select another effect and return
-to Ocean to start a fresh sea. The automatic drain and soil settings apply to Storm.
+vowel or punctuation mark lets them through.
 
-Screen Ocean follows the angler into clear space in any pane. Each pane running
-its own Ocean has an independent camera, water and drain. Focus a pane to
-control its camera or drain. Resizing the window or a local sea pushes a swell
-through the water. The camera tracks the angler as he swims. It pans horizontally more readily than vertically.
-The octopus can leave the view. Press C in Effects and use the arrow keys
-to pan. Esc holds the view and A resumes tracking. The camera holds still
-while draining. The drain favors open water in view, away from the island
-when space permits. Panning needs at least 40 columns and 13 rows.
+With Inhabitants on, fish school in deep water and ducks land on calm pools.
+An octopus can visit a pool at least nine cells deep with space to swim.
+It turns tentacles first to catch a fish. After a catch it releases two bubbles.
 
-The island needs at least 31 columns and 13 rows, with room for the palm above the water.
-With Inhabitants on, the angler casts and reels in. A minnow approaching
-the lure can tug the line, release bubbles and dart away.
-After two casts the angler sets down the rod, paces, looks for ships and
-throws a bottle into the sea. He digs in the sand, dives to spear a passing
-fish, rests and returns to the rod. The bottle floats with the waves.
-
-After another cast, the angler shelters under a palm leaf. Rain can put out the
-fire and push the ball off the wet sand. In Ocean, each impact displaces water
-back to the open sea. The angler looks for the ball and swims after it. An
-approaching octopus makes him swim faster. On alternate trips he kicks the
-ball into the water himself. Turn Inhabitants off to keep the island quiet.
-
-An octopus can tug the line or turn tentacles first to catch a fish. After a catch
-it releases two bubbles. A drain startles the angler and sends the swimmers away.
-The octopus can also visit a storm pool at least nine cells deep with space to swim.
+A dolphin can swim in from the edge when the water is about eight rows deep. It breathes at
+the surface, dives and leaps. A leap goes as high as its speed carries it, and the water it
+throws up comes out of the pool. It passes behind text. When the pool drains it swims away
+from the funnel and out of the window. Without water it hops to the edge.
 
 ## Water budget
 
@@ -125,8 +103,7 @@ with Inhabitants off.
 Hiding a zone pauses its clock. Clearing the simulation ends its budget.
 
 The default flow crosses pane dividers. Moving a divider through a shared pool sends waves to both sides.
-Camera motion leaves the water undisturbed. Per pane seals the dividers for Storm.
-Screen Ocean always shares one sea across the zone.
+Per pane seals the dividers.
 Letters hold shallow puddles. Water spills around their edges onto the next line.
 Water can flow sideways and overflow immediately. After 60 simulation seconds,
 each retained dot has a chance to seep through once per simulation second.
@@ -140,12 +117,14 @@ consonants and solid bars. A pane wall stays closed.
 
 The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
-Active pane adds a separate effect in one pane. When Storm and Ocean overlap,
-Storm drops enter the sea. Screen Ocean takes rain from the selected storm panes.
-Screen Storm passes drops to each pane running Ocean as they enter it.
-DRAIN controls the water in the focused pane. A screen-wide Ocean has one
-shared drain. The button shows OPEN while draining, even between drops.
-The funnel prefers a clear span away from a vertical split.
+Active pane adds a separate effect in one pane.
+DRAIN controls the water in the focused pane. The button shows OPEN while draining, even between drops.
+The hole and the funnel open above the button. Drag DRAIN along the bar to put them
+under a clear path to the surface. The other buttons keep their places. An open whirlpool
+slides along the floor after the button and keeps its spin. Each zone remembers the place.
+Set fx-drain-at to auto to return the button to its row.
+Letters above the button let the water through. Puddles that cannot reach
+the button drain where they stand.
 A preview spans the workspace. Attach, detach, close and TUI transitions run once.
 Typing sends ripples through water and across the Ripple scene.
 A horizontal rule passes about half the peak wave height in either direction.

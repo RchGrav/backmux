@@ -297,6 +297,18 @@ static int parse_fx_drain_value(int argc, char **argv, char *out, size_t n, FILE
     return 0;
 }
 
+static int parse_fx_drain_at_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    char *end = NULL;
+    long col = argc == 1 ? strtol(argv[0], &end, 10) : -1;
+    if (argc == 1 && !strcmp(argv[0], "auto")) snprintf(out, n, "auto");
+    else if (end && end != argv[0] && !*end && col >= 0 && col <= 999) snprintf(out, n, "%ld", col);
+    else {
+        fprintf(diagnostics, "backmux: error: fx-drain-at is auto or a column from 0 to 999\n");
+        return -1;
+    }
+    return 0;
+}
+
 static int parse_fx_life_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     return parse_one_of("fx-life", "on", "off", argc, argv, out, n, diagnostics);
 }
@@ -509,6 +521,7 @@ static const struct config_setting settings[] = {
     {"fx-rain", parse_fx_rain_value, "fx-rain is unset: manual storms vary in intensity (bands)"},
     {"fx-flow", parse_fx_flow_value, "fx-flow is unset: rainwater flows across panes in the zone (zone)"},
     {"fx-drain", parse_fx_drain_value, "fx-drain is unset: water drains manually when DRAIN is opened (manual)"},
+    {"fx-drain-at", parse_fx_drain_at_value, "fx-drain-at is unset: DRAIN keeps its place among the bar's buttons (auto)"},
     {"fx-life", parse_fx_life_value, "fx-life is unset: natural wildlife inhabitants appear when conditions fit"},
     {"fx-location", parse_location, "fx-location is unset: Weather estimates the location from the public IP address"},
     {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
@@ -522,7 +535,7 @@ const struct config_setting *backmux_config_setting(const char *name) {
     if (!strncmp(name, "zone", 4) && name[4] >= '1' && name[4] <= '9' && name[5] == '-') {
         name += 6;
         if (strcmp(name, "slide") && strcmp(name, "fx") && strcmp(name, "fx-speed") &&
-            strcmp(name, "fx-weather") && strcmp(name, "fx-flow") && strcmp(name, "fx-drain") &&
+            strcmp(name, "fx-weather") && strcmp(name, "fx-flow") && strcmp(name, "fx-drain") && strcmp(name, "fx-drain-at") &&
             strcmp(name, "fx-rain") && strcmp(name, "fx-life") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
             strcmp(name, "fx-kill") && strcmp(name, "fx-tui")) return NULL;
     }

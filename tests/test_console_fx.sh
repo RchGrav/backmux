@@ -64,6 +64,15 @@ for drain in manual overflow open soil; do
 done
 "$BM" config unset fx-drain >/dev/null
 
+for bad in -1 1000 left 12x; do
+  if "$BM" config set fx-drain-at "$bad" >/dev/null 2>&1; then fail "fx-drain-at accepted $bad"; fi
+done
+for at in 0 42 auto; do
+  "$BM" config set fx-drain-at "$at" >/dev/null || fail "fx-drain-at rejected $at"
+  [ "$("$BM" config get fx-drain-at)" = "$at" ] || fail "fx-drain-at readback $at"
+done
+"$BM" config unset fx-drain-at >/dev/null
+
 for life in off on; do
   "$BM" config set fx-life "$life" >/dev/null || fail "fx-life rejected $life"
   [ "$("$BM" config get fx-life)" = "$life" ] || fail "fx-life readback $life"
@@ -147,35 +156,31 @@ if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wr
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
 "$BM" wait fxhost --since "$seq" --regex 'Screen effect[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "Screen effect did not switch to ripple"; }
-for effect in storm fog breeze snow sand sun flock ocean Off ripple; do
+for effect in storm fog breeze snow sand sun flock Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
   "$BM" wait fxhost --since "$seq" --regex "Screen effect[[:space:]]+$effect" --timeout 5000 >/dev/null ||
     fail "Screen effect did not switch to $effect"
 done
 "$BM" send fxhost --keys 'Left Down'
-for effect in ripple storm fog breeze snow sand sun flock ocean Off; do
+for effect in ripple storm fog breeze snow sand sun flock Off; do
   seq=$("$BM" send fxhost --seq -k Right)
   "$BM" wait fxhost --since "$seq" --regex "Active pane +$effect" --timeout 5000 >/dev/null ||
     fail "Active pane did not switch to $effect"
 done
 seq=$("$BM" send fxhost --seq --keys 'Left f')
-"$BM" wait fxhost --since "$seq" --regex 'Screen effect +ocean' --timeout 5000 >/dev/null || fail "Expand Ocean"
-"$BM" screenshot fxhost | grep -Eq 'Active pane +Off' || fail "Duplicate local Ocean"
+"$BM" wait fxhost --since "$seq" --regex 'Screen effect +flock' --timeout 5000 >/dev/null || fail "Expand Flock"
+"$BM" screenshot fxhost | grep -Eq 'Active pane +Off' || fail "Duplicate local Flock"
 # The same effect can move between scopes without drawing two copies.
 "$BM" send fxhost --keys 'Down Left'
-"$BM" wait fxhost --regex 'Active pane +flock' --timeout 5000 || fail "Duplicate pane Ocean"
+"$BM" wait fxhost --regex 'Active pane +sun' --timeout 5000 || fail "Duplicate pane Flock"
 "$BM" send fxhost --keys 'Right f'
-"$BM" wait fxhost --regex 'Active pane +ocean' --timeout 5000 || fail "Move Ocean to one pane"
-"$BM" screenshot fxhost | grep -Eq 'Screen effect +Off' || fail "Screen Ocean still running"
-"$BM" send fxhost -k c
-"$BM" wait fxhost --match 'Arrows pan' --timeout 5000 || fail "Pane camera controls"
-"$BM" send fxhost --keys 'Right a Up Left'
-"$BM" wait fxhost --regex 'Screen effect +ocean' --timeout 5000 || fail "Restore shared Ocean"
-"$BM" screenshot fxhost | grep -Eq 'Active pane +Off' || fail "Local Ocean still running"
-seq=$("$BM" send fxhost --seq -k c)
-"$BM" wait fxhost --since "$seq" --match 'Arrows pan' --timeout 5000 >/dev/null || fail "Camera controls"
-seq=$("$BM" send fxhost --seq --keys 'Left Down Right Up a Right Right Down Down')
-"$BM" wait fxhost --since "$seq" --regex 'Screen effect +ripple' --timeout 5000 >/dev/null || fail "Resume tracking"
+"$BM" wait fxhost --regex 'Active pane +flock' --timeout 5000 || fail "Move Flock to one pane"
+"$BM" screenshot fxhost | grep -Eq 'Screen effect +Off' || fail "Screen Flock still running"
+"$BM" send fxhost --keys 'Up Left'
+"$BM" wait fxhost --regex 'Screen effect +flock' --timeout 5000 || fail "Restore shared Flock"
+"$BM" screenshot fxhost | grep -Eq 'Active pane +Off' || fail "Local Flock still running"
+seq=$("$BM" send fxhost --seq --keys 'Right Right Down Down')
+"$BM" wait fxhost --since "$seq" --regex 'Screen effect +ripple' --timeout 5000 >/dev/null || fail "Return to ripple"
 for opt in report:Weather drizzle:Drizzle light:Light moderate:Moderate heavy:Heavy torrent:Torrential bands:Varying; do
   seq=$("$BM" send fxhost --seq -k Right)
   "$BM" wait fxhost --since "$seq" --regex "Storm intensity +${opt#*:}" --timeout 5000 >/dev/null ||
@@ -286,6 +291,18 @@ seq=$("$BM" send drainhost --seq --mouse "click,$left,29")
 if "$BM" screenshot drainhost | grep -q DRAIN; then fail "Drain stayed closed"; fi
 seq=$("$BM" send drainhost --seq --mouse "click,$((left + 6)),29")
 "$BM" wait drainhost --since "$seq" --match DRAIN --timeout 4000 || fail "Drain did not close"
+# Hold the closed button by its third letter and drag it 40 columns. It
+# moves without opening, and the zone remembers the place.
+"$BM" send drainhost --mouse "press,$((left + 3)),29"
+"$BM" wait drainhost --match '<DRAIN>' --timeout 4000 || fail "A held drain shows no handles"
+"$BM" send drainhost --mouse "drag,$((left + 43)),29" --mouse "release,$((left + 43)),29"
+"$BM" wait drainhost --match ' DRAIN ' --timeout 4000 || fail "Dragging opened the drain"
+bar=$("$BM" screenshot drainhost --ruler | tail -1)
+buttons=${bar#*|}
+before=${buttons%% DRAIN *}
+[ "${#before}" = "$((left + 40))" ] || fail "Drain is at ${#before}, not $((left + 40))"
+case $before in *"$maps"*) ;; *) fail "Dragging the drain moved other buttons" ;; esac
+[ "$("$BM" config get zone1-fx-drain-at)" = "$((left + 40))" ] || fail "The drain's place was not saved"
 # Switch Water flow to Per pane across split panes and confirm DRAIN remains operational.
 before_split=$("$BM" ps -q | sort)
 seq=$("$BM" send drainhost --seq -k C-Space -k Enter)
