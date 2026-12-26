@@ -72,6 +72,24 @@ impl EffectDeclaration {
         }
     }
 
+    /// Combine declarations across active effects without inflating permissions
+    /// from inactive effects.
+    pub fn union<I: IntoIterator<Item = Self>>(iter: I) -> Self {
+        let mut out = Self::default();
+        for d in iter {
+            out.can_background_animation |= d.can_background_animation;
+            out.can_foreground_adjustment |= d.can_foreground_adjustment;
+            out.can_visual_glyph_substitution |= d.can_visual_glyph_substitution;
+            out.can_visual_text_displacement |= d.can_visual_text_displacement;
+            out.can_visual_text_disintegration |= d.can_visual_text_disintegration;
+            out.can_terminal_content_mutation |= d.can_terminal_content_mutation;
+            out.can_passthrough_transparency |= d.can_passthrough_transparency;
+            out.can_contrast_mitigation |= d.can_contrast_mitigation;
+            out.can_highlight_offset |= d.can_highlight_offset;
+        }
+        out
+    }
+
     pub fn capable(self, cap: Capability) -> bool {
         match cap {
             Capability::BackgroundAnimation => self.can_background_animation,

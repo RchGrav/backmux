@@ -1,34 +1,21 @@
-//! Layer 3 compositor: combines immutable `VtGrid` ground truth, dual-plane
-//! `PixelSurface` effects, signed OKLab contrast mitigation, 2D smooth text-region
-//! background suppression, and visual-only overlays.
-//!
-//! Mandatory background-plane rule: foreground sub-pixels (`surf.get`) never
-//! alter cell backgrounds behind occupied glyphs or create halo boxes over a
-//! background wave. Only explicit background pixels (`surf.get_bg`) alter `bg`.
+//! Layer 3 compositor: combines immutable `TerminalSource` ground truth,
+//! dual-plane `PixelSurface` effects, signed OKLab contrast mitigation, 2D smooth
+//! text-region suppression, and visual-only overlays with end-to-end dirty-tile
+//! damage propagation (`0` cells evaluated when idle or when bg is unchanged).
 use super::color::{
-    apply_contrast_mitigation, oklch_to_rgb, rgb_to_oklab, suppress_bg_lightness, SHADE_DELTA_L,
+    apply_contrast_mitigation_policy, oklch_to_rgb, rgb_to_oklab, suppress_bg_lightness,
 };
-use super::permissions::{
-    Capability, CapabilityReport, EffectConfig, EffectDeclaration, UserRestrictions,
+use super::damage::{
+    copy_overlay, effective_char, for_each_dirty_tile, has_any_fg_in_cell, mark_overlay_dirty,
+    mark_word_rows, overlay_eq, row_shift, sample_cell_eff_bg, tile_to_cells, ComposeFlags,
 };
+pub use super::damage::VisualOverlay;
+use super::permissions::{CapabilityReport, EffectConfig, EffectDeclaration, UserRestrictions};
+use super::suppression::SuppressionField;
 use super::telemetry::EffectTelemetry;
 use crate::adapter::OutputAdapter;
 use crate::pixel_art::PixelSurface;
-use crate::vt::{CellAttrs, CellBgState, Rgb, VtGrid};
-
-const KW_X: [(isize, f32); 9] = [
-    (-4, 0.04),
-    (-3, 0.14),
-    (-2, 0.34),
-    (-1, 0.66),
-    (0, 1.00),
-    (1, 0.66),
-    (2, 0.34),
-    (3, 0.14),
-    (4, 0.04),
-];
-const KW_Y: [(isize, f32); 5] = [(-2, 0.10), (-1, 0.42), (0, 1.00), (1, 0.42), (2, 0.10)];
-const MAX_BRIDGED_SPACE: usize = 5;
+use crate::vt::{CellAttrs, CellBitset, CellBgState, Rgb, TerminalSource, VtGrid};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompositedCell {
@@ -36,24 +23,18 @@ pub struct CompositedCell {
     pub fg: Rgb,
     pub bg: Rgb,
     pub attrs: CellAttrs,
+    pub width: u8,
     pub effect_visible: bool,
 }
 
-/// Optional compositor-only visual overlay that never mutates `VtGrid`.
-#[derive(Clone, Debug, Default)]
-pub struct VisualOverlay {
-    pub row_shift: Vec<(usize, i32)>,
-    pub hidden_cells: Vec<(usize, usize)>,
-    pub substituted_glyphs: Vec<(usize, usize, char)>,
-}
-
-impl VisualOverlay {
-    pub fn clear(&mut self) {
-        self.row_shift.clear();
-        self.hidden_cells.clear();
-        self.substituted_glyphs.clear();
-    }
-}
+type ComposeParams = (
+    EffectDeclaration,
+    EffectConfig,
+    UserRestrictions,
+    &'static str,
+    usize,
+    usize,
+);
 
 pub struct Compositor {
     rows: usize,
@@ -61,10 +42,14 @@ pub struct Compositor {
     pub last_report: Option<CapabilityReport>,
     pub telemetry: EffectTelemetry,
     composed: Vec<CompositedCell>,
+    dirty_cells: CellBitset,
     cell_eff_bg: Vec<Option<Rgb>>,
-    raw_supp: Vec<f32>,
-    horiz_supp: Vec<f32>,
-    smooth_supp: Vec<f32>,
+    active_bg_cells: usize,
+    suppression: SuppressionField,
+    last_vt_state: Option<(u64, u64)>,
+    last_surf_state: Option<(u64, u64)>,
+    last_params: Option<ComposeParams>,
+    prev_overlay: VisualOverlay,
 }
 
 impl Compositor {
@@ -78,157 +63,19 @@ impl Compositor {
             last_report: None,
             telemetry: EffectTelemetry::default(),
             composed: Vec::with_capacity(total),
+            dirty_cells: CellBitset::new(total),
             cell_eff_bg: vec![None; total],
-            raw_supp: vec![0.0; total],
-            horiz_supp: vec![0.0; total],
-            smooth_supp: vec![0.0; total],
+            active_bg_cells: 0,
+            suppression: SuppressionField::new(rows, cols),
+            last_vt_state: None,
+            last_surf_state: None,
+            last_params: None,
+            prev_overlay: VisualOverlay::default(),
         }
     }
 
-    pub fn composed(&self) -> &[CompositedCell] {
-        &self.composed
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn effective_char(
-        &self,
-        vt: &VtGrid,
-        r: usize,
-        c: usize,
-        shift_x: i32,
-        allow_sub: bool,
-        allow_disint: bool,
-        overlay: Option<&VisualOverlay>,
-    ) -> (usize, char) {
-        let src_c = (c as i32 - shift_x).clamp(0, self.cols as i32 - 1) as usize;
-        let mut ch = vt.get(r, src_c).map_or(' ', |cell| cell.ch);
-        if allow_sub {
-            if let Some((_, _, g)) = overlay
-                .and_then(|o| o.substituted_glyphs.iter().find(|&&(rr, cc, _)| rr == r && cc == c))
-            {
-                ch = *g;
-            }
-        }
-        if allow_disint
-            && overlay.is_some_and(|o| o.hidden_cells.iter().any(|&(rr, cc)| rr == r && cc == src_c))
-        {
-            ch = ' ';
-        }
-        (src_c, ch)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn build_suppression_field(
-        &mut self,
-        vt: &VtGrid,
-        allow_disp: bool,
-        allow_sub: bool,
-        allow_disint: bool,
-        overlay: Option<&VisualOverlay>,
-    ) {
-        let rows = self.rows;
-        let cols = self.cols;
-        self.raw_supp.fill(0.0);
-
-        // Pass 1: raw ceiling deficit for each occupied glyph on a non-explicit background.
-        for r in 0..rows {
-            let shift_x = row_shift(allow_disp, overlay, r);
-            for c in 0..cols {
-                let idx = r * cols + c;
-                let Some(eff_bg) = self.cell_eff_bg[idx] else {
-                    continue;
-                };
-                let (src_c, ch) =
-                    self.effective_char(vt, r, c, shift_x, allow_sub, allow_disint, overlay);
-                if ch == ' ' {
-                    continue;
-                }
-                let gt = vt.get(r, src_c).copied().unwrap_or_default();
-                if matches!(gt.bg, CellBgState::ExplicitRgb(_) | CellBgState::ExplicitBlack) {
-                    continue;
-                }
-                let fg_l = rgb_to_oklab(gt.fg).l;
-                let bg_l = rgb_to_oklab(eff_bg).l;
-                let lifted_fg_l = fg_l.max((bg_l + SHADE_DELTA_L).min(1.0));
-                let deficit = (SHADE_DELTA_L - (lifted_fg_l - bg_l)).max(0.0);
-                self.raw_supp[idx] = deficit;
-            }
-        }
-
-        // Pass 2: bridge short internal word spaces (1..=3 cols) so phrases form one pillow.
-        for r in 0..rows {
-            let base = r * cols;
-            let mut c = 0;
-            while c < cols {
-                if self.raw_supp[base + c] > 0.0 {
-                    c += 1;
-                    continue;
-                }
-                let start = c;
-                while c < cols && self.raw_supp[base + c] == 0.0 {
-                    c += 1;
-                }
-                let end = c;
-                let gap = end - start;
-                if gap <= MAX_BRIDGED_SPACE && start > 0 && end < cols {
-                    let left = self.raw_supp[base + start - 1];
-                    let right = self.raw_supp[base + end];
-                    if left > 0.0 && right > 0.0 {
-                        let bridge = 0.5 * (left + right);
-                        for gc in start..end {
-                            if self.cell_eff_bg[base + gc].is_some() {
-                                self.raw_supp[base + gc] = bridge;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Pass 3a: separable horizontal halo preserving core plateaus.
-        for r in 0..rows {
-            let base = r * cols;
-            for c in 0..cols {
-                let mut env_max = 0.0f32;
-                let mut conv = 0.0f32;
-                let mut wsum = 0.0f32;
-                for &(dc, w) in &KW_X {
-                    let nc = c as isize + dc;
-                    if nc >= 0 && nc < cols as isize {
-                        let v = self.raw_supp[base + nc as usize];
-                        env_max = env_max.max(v * w);
-                        conv += v * w;
-                        wsum += w;
-                    }
-                }
-                let norm = if wsum > 0.0 { conv / wsum } else { 0.0 };
-                let blended = 0.78 * env_max + 0.22 * norm;
-                self.horiz_supp[base + c] = blended.max(self.raw_supp[base + c]);
-            }
-        }
-
-        // Pass 3b: separable vertical halo feathering r±1..2 smoothly back to full effect.
-        for r in 0..rows {
-            for c in 0..cols {
-                let mut env_max = 0.0f32;
-                let mut conv = 0.0f32;
-                let mut wsum = 0.0f32;
-                for &(dr, w) in &KW_Y {
-                    let nr = r as isize + dr;
-                    if nr >= 0 && nr < rows as isize {
-                        let v = self.horiz_supp[nr as usize * cols + c];
-                        env_max = env_max.max(v * w);
-                        conv += v * w;
-                        wsum += w;
-                    }
-                }
-                let norm = if wsum > 0.0 { conv / wsum } else { 0.0 };
-                let blended = 0.78 * env_max + 0.22 * norm;
-                let idx = r * cols + c;
-                self.smooth_supp[idx] = blended.max(self.raw_supp[idx]);
-            }
-        }
-    }
+    pub fn composed(&self) -> &[CompositedCell] { &self.composed }
+    pub fn dirty_cells(&self) -> &CellBitset { &self.dirty_cells }
 
     #[allow(clippy::too_many_arguments)]
     pub fn compose(
@@ -242,179 +89,351 @@ impl Compositor {
         overlay: Option<&VisualOverlay>,
         force_full: bool,
     ) -> &[CompositedCell] {
+        self.compose_source(vt, fx_surface, adapter, decl, cfg, restrictions, overlay, force_full)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn compose_source(
+        &mut self,
+        vt: &dyn TerminalSource,
+        fx_surface: &PixelSurface,
+        adapter: &dyn OutputAdapter,
+        decl: EffectDeclaration,
+        cfg: EffectConfig,
+        restrictions: UserRestrictions,
+        overlay: Option<&VisualOverlay>,
+        force_full: bool,
+    ) -> &[CompositedCell] {
         let report = CapabilityReport::evaluate(decl, cfg, restrictions);
-        let allow_bg = report.is_allowed(Capability::BackgroundAnimation);
-        let allow_sub = report.is_allowed(Capability::VisualGlyphSubstitution);
-        let allow_disp = report.is_allowed(Capability::VisualTextDisplacement);
-        let allow_disint = report.is_allowed(Capability::VisualTextDisintegration);
-        let allow_contrast = report.is_allowed(Capability::ContrastMitigation);
-        let allow_offset = report.is_allowed(Capability::HighlightOffset);
-        let allow_pass = report.is_allowed(Capability::PassthroughTransparency);
+        let flags = ComposeFlags::from_report(&report);
+        let total = self.rows * self.cols;
+        let cur_params: ComposeParams = (
+            decl,
+            cfg,
+            restrictions,
+            adapter.name(),
+            fx_surface.width(),
+            fx_surface.height(),
+        );
 
-        self.composed.clear();
-        self.telemetry.cells_evaluated = 0;
+        let need_full = force_full
+            || self.composed.len() != total
+            || self.last_params != Some(cur_params)
+            || self.last_vt_state.map(|(id, _)| id) != Some(vt.source_id())
+            || self.last_surf_state.map(|(id, _)| id) != Some(fx_surface.id());
 
-        let sub_w = adapter.subpixel_cols().max(1);
-        let sub_h = adapter.subpixel_rows().max(1);
-        let _ = force_full;
+        let vt_key = (vt.source_id(), vt.generation());
+        let surf_key = (fx_surface.id(), fx_surface.generation());
 
-        // Pre-sample explicit background plane; skip 2D suppression when no bg pixels exist.
-        let mut any_bg = false;
-        self.cell_eff_bg.fill(None);
-        if allow_bg {
-            for r in 0..self.rows {
-                for c in 0..self.cols {
-                    if has_any_bg_pixel(fx_surface, c * sub_w, r * sub_h, sub_w, sub_h) {
-                        let base_bg = vt
-                            .get(r, c)
-                            .and_then(|cell| cell.bg.resolved_rgb(vt.default_bg))
-                            .unwrap_or(vt.default_bg);
-                        self.cell_eff_bg[r * self.cols + c] =
-                            adapter.encode_cell(fx_surface, r, c, base_bg).explicit_bg;
-                        any_bg = true;
-                    }
-                }
+        if !need_full {
+            let vt_changed = self.last_vt_state != Some(vt_key);
+            let surf_changed =
+                self.last_surf_state != Some(surf_key) && !fx_surface.damage.is_empty();
+            let ov_changed = !overlay_eq(&self.prev_overlay, overlay);
+
+            if !vt_changed && !surf_changed && !ov_changed {
+                self.dirty_cells.clear();
+                self.telemetry.cells_evaluated = 0;
+                self.last_report = Some(report);
+                return &self.composed;
+            }
+
+            if self.try_compose_incremental(
+                vt,
+                fx_surface,
+                adapter,
+                flags,
+                overlay,
+                vt_changed,
+                surf_changed,
+                ov_changed,
+            ) {
+                self.finish_state(fx_surface, vt_key, surf_key, cur_params, overlay, report);
+                return &self.composed;
             }
         }
-        if any_bg && allow_contrast {
-            self.build_suppression_field(vt, allow_disp, allow_sub, allow_disint, overlay);
-        } else {
-            self.smooth_supp.fill(0.0);
-        }
 
-        for r in 0..self.rows {
-            let shift_x = row_shift(allow_disp, overlay, r);
-            for c in 0..self.cols {
-                self.telemetry.cells_evaluated += 1;
-                let idx = r * self.cols + c;
-                let (src_c, ch) =
-                    self.effective_char(vt, r, c, shift_x, allow_sub, allow_disint, overlay);
-                let gt = vt.get(r, src_c).copied().unwrap_or_default();
-                let base_bg = gt.bg.resolved_rgb(vt.default_bg).unwrap_or(vt.default_bg);
-                let has_fg_fx = allow_bg && has_any_fg_pixel(fx_surface, c * sub_w, r * sub_h, sub_w, sub_h);
-                let raw_eff_bg = self.cell_eff_bg[idx];
-                let supp_eff_bg = raw_eff_bg.map(|eb| {
-                    if allow_contrast && self.smooth_supp[idx] > 0.0 {
-                        suppress_bg_lightness(eb, self.smooth_supp[idx])
-                    } else {
-                        eb
-                    }
-                });
+        self.compose_full(vt, fx_surface, adapter, flags, overlay);
+        self.finish_state(fx_surface, vt_key, surf_key, cur_params, overlay, report);
+        &self.composed
+    }
 
-                if ch == ' ' || (gt.bg == CellBgState::Transparent && allow_pass) {
-                    if !has_fg_fx && supp_eff_bg.is_none() {
-                        self.composed.push(CompositedCell {
-                            ch: ' ',
-                            fg: gt.fg,
-                            bg: base_bg,
-                            attrs: gt.attrs,
-                            effect_visible: false,
-                        });
-                    } else {
-                        let encoded = adapter.encode_cell(fx_surface, r, c, base_bg);
-                        let out_bg = if let Some(eff_bg) = supp_eff_bg {
-                            if matches!(gt.bg, CellBgState::ExplicitRgb(_) | CellBgState::ExplicitBlack) {
-                                if allow_contrast {
-                                    apply_contrast_mitigation(gt.fg, gt.bg, eff_bg, vt.default_bg, allow_offset).1
-                                } else {
-                                    base_bg
-                                }
-                            } else {
-                                eff_bg
-                            }
-                        } else if encoded.ch != ' ' {
-                            encoded.bg
-                        } else {
-                            base_bg
-                        };
-
-                        let mut out_fg = if encoded.ch == ' ' { out_bg } else { encoded.fg };
-                        if allow_contrast && encoded.ch != ' ' && supp_eff_bg.is_some() {
-                            let mut df = rgb_to_oklab(out_fg);
-                            let db = rgb_to_oklab(out_bg);
-                            if (df.l - db.l).abs() < 0.22 {
-                                df.l = (db.l + 0.28).min(1.0);
-                                out_fg = oklch_to_rgb(df);
-                            }
-                        }
-                        self.composed.push(CompositedCell {
-                            ch: encoded.ch,
-                            fg: out_fg,
-                            bg: out_bg,
-                            attrs: gt.attrs,
-                            effect_visible: true,
-                        });
-                    }
-                } else {
-                    // Occupied glyph cell: foreground-only sub-pixels are occluded and never
-                    // bleed into the cell's background. Only explicit bg_pixels alter bg.
-                    let mut fg = gt.fg;
-                    let mut bg = base_bg;
-                    let mut fx_vis = false;
-                    if let Some(eff_bg) = supp_eff_bg {
-                        if allow_contrast {
-                            let (m_fg, m_bg, _) = apply_contrast_mitigation(
-                                fg,
-                                gt.bg,
-                                eff_bg,
-                                vt.default_bg,
-                                allow_offset,
-                            );
-                            fg = m_fg;
-                            bg = m_bg;
-                        } else if gt.bg == CellBgState::TerminalDefault {
-                            bg = eff_bg;
-                        }
-                        fx_vis = true;
-                    }
-                    self.composed.push(CompositedCell {
-                        ch,
-                        fg,
-                        bg,
-                        attrs: gt.attrs,
-                        effect_visible: fx_vis,
-                    });
-                }
-            }
-        }
+    fn finish_state(
+        &mut self,
+        fx_surface: &PixelSurface,
+        vt_key: (u64, u64),
+        surf_key: (u64, u64),
+        cur_params: ComposeParams,
+        overlay: Option<&VisualOverlay>,
+        report: CapabilityReport,
+    ) {
+        self.last_vt_state = Some(vt_key);
+        self.last_surf_state = Some(surf_key);
+        self.last_params = Some(cur_params);
+        copy_overlay(&mut self.prev_overlay, overlay);
         self.telemetry.memory_bytes = fx_surface.memory_bytes()
             + self.composed.capacity() * std::mem::size_of::<CompositedCell>();
         self.last_report = Some(report);
-        &self.composed
     }
-}
 
-#[inline]
-fn row_shift(allow_disp: bool, overlay: Option<&VisualOverlay>, r: usize) -> i32 {
-    if allow_disp {
-        overlay
-            .and_then(|o| o.row_shift.iter().find(|&&(rr, _)| rr == r).map(|&(_, s)| s))
-            .unwrap_or(0)
-    } else {
-        0
-    }
-}
+    fn compose_full(
+        &mut self,
+        vt: &dyn TerminalSource,
+        fx_surface: &PixelSurface,
+        adapter: &dyn OutputAdapter,
+        flags: ComposeFlags,
+        overlay: Option<&VisualOverlay>,
+    ) {
+        let rows = self.rows;
+        let cols = self.cols;
+        let total = rows * cols;
+        self.composed.resize(
+            total,
+            CompositedCell {
+                ch: ' ',
+                fg: vt.default_fg(),
+                bg: vt.default_bg(),
+                attrs: CellAttrs(0),
+                width: 1,
+                effect_visible: false,
+            },
+        );
+        self.dirty_cells.fill_all();
+        self.telemetry.cells_evaluated = 0;
 
-#[inline]
-fn has_any_fg_pixel(surf: &PixelSurface, x0: usize, y0: usize, w: usize, h: usize) -> bool {
-    for dy in 0..h {
-        for dx in 0..w {
-            if surf.get(x0 + dx, y0 + dy).1 > 0 {
-                return true;
+        self.cell_eff_bg.fill(None);
+        self.active_bg_cells = 0;
+        if flags.allow_bg {
+            for r in 0..rows {
+                for c in 0..cols {
+                    let eff = sample_cell_eff_bg(vt, fx_surface, adapter, rows, cols, r, c);
+                    if eff.is_some() {
+                        self.active_bg_cells += 1;
+                    }
+                    self.cell_eff_bg[r * cols + c] = eff;
+                }
+            }
+        }
+        if self.active_bg_cells > 0 && flags.allow_contrast {
+            self.suppression.recompute_rows(
+                vt, &self.cell_eff_bg, 0, rows - 1,
+                flags.allow_fg_adj, flags.allow_disp, flags.allow_sub, flags.allow_disint, overlay,
+            );
+        } else {
+            self.suppression.clear_all();
+        }
+
+        for r in 0..rows {
+            for c in 0..cols {
+                let idx = r * cols + c;
+                self.composed[idx] =
+                    self.compose_cell(vt, fx_surface, adapter, flags, overlay, r, c);
+                self.telemetry.cells_evaluated += 1;
             }
         }
     }
-    false
-}
 
-#[inline]
-fn has_any_bg_pixel(surf: &PixelSurface, x0: usize, y0: usize, w: usize, h: usize) -> bool {
-    for dy in 0..h {
-        for dx in 0..w {
-            if surf.get_bg(x0 + dx, y0 + dy).1 > 0 {
-                return true;
+    #[allow(clippy::too_many_arguments)]
+    fn try_compose_incremental(
+        &mut self,
+        vt: &dyn TerminalSource,
+        fx_surface: &PixelSurface,
+        adapter: &dyn OutputAdapter,
+        flags: ComposeFlags,
+        overlay: Option<&VisualOverlay>,
+        vt_changed: bool,
+        surf_changed: bool,
+        ov_changed: bool,
+    ) -> bool {
+        let rows = self.rows;
+        let cols = self.cols;
+        self.dirty_cells.clear();
+        let mut supp_r0 = usize::MAX;
+        let mut supp_r1 = 0usize;
+
+        if vt_changed {
+            let Some(dw) = vt.dirty_words() else { return false; };
+            self.dirty_cells.or_words(dw);
+            if self.active_bg_cells > 0 && flags.allow_contrast {
+                mark_word_rows(dw, cols, rows, &mut supp_r0, &mut supp_r1);
             }
         }
+
+        if ov_changed {
+            mark_overlay_dirty(&self.prev_overlay, rows, cols, &mut self.dirty_cells, &mut supp_r0, &mut supp_r1);
+            if let Some(ov) = overlay {
+                mark_overlay_dirty(ov, rows, cols, &mut self.dirty_cells, &mut supp_r0, &mut supp_r1);
+            }
+        }
+
+        if surf_changed {
+            let tx_count = fx_surface.damage.tiles_x();
+            let ty_count = fx_surface.damage.tiles_y();
+            let sw = fx_surface.width();
+            let sh = fx_surface.height();
+
+            if fx_surface.damage.has_fg_damage() {
+                for_each_dirty_tile(fx_surface.damage.fg_words(), tx_count, ty_count, |tx, ty| {
+                    let (r0, r1, c0, c1) = tile_to_cells(tx, ty, sw, sh, rows, cols);
+                    for r in r0..=r1 {
+                        self.dirty_cells.mark_range(r * cols + c0, r * cols + c1 + 1);
+                    }
+                });
+            }
+
+            if fx_surface.damage.has_bg_damage() && flags.allow_bg {
+                for_each_dirty_tile(fx_surface.damage.bg_words(), tx_count, ty_count, |tx, ty| {
+                    let (r0, r1, c0, c1) = tile_to_cells(tx, ty, sw, sh, rows, cols);
+                    for r in r0..=r1 {
+                        for c in c0..=c1 {
+                            let idx = r * cols + c;
+                            let prev = self.cell_eff_bg[idx];
+                            let next = sample_cell_eff_bg(vt, fx_surface, adapter, rows, cols, r, c);
+                            if prev.is_some() && next.is_none() {
+                                self.active_bg_cells = self.active_bg_cells.saturating_sub(1);
+                            } else if prev.is_none() && next.is_some() {
+                                self.active_bg_cells += 1;
+                            }
+                            self.cell_eff_bg[idx] = next;
+                            self.dirty_cells.mark(idx);
+                        }
+                        supp_r0 = supp_r0.min(r);
+                        supp_r1 = supp_r1.max(r);
+                    }
+                });
+            }
+        }
+
+        if supp_r0 <= supp_r1 {
+            let hr0 = supp_r0.saturating_sub(2);
+            let hr1 = (supp_r1 + 2).min(rows - 1);
+            if self.active_bg_cells > 0 && flags.allow_contrast {
+                self.suppression.recompute_rows(
+                    vt, &self.cell_eff_bg, hr0, hr1,
+                    flags.allow_fg_adj, flags.allow_disp, flags.allow_sub, flags.allow_disint, overlay,
+                );
+            } else {
+                self.suppression.clear_rows(hr0, hr1);
+            }
+            self.dirty_cells.mark_range(hr0 * cols, (hr1 + 1) * cols);
+        }
+
+        let mut evaluated = 0usize;
+        for (wi, &word) in self.dirty_cells.words().iter().enumerate() {
+            let mut w = word;
+            let base = wi * 64;
+            while w != 0 {
+                let idx = base + w.trailing_zeros() as usize;
+                w &= w - 1;
+                if idx >= rows * cols {
+                    break;
+                }
+                let r = idx / cols;
+                let c = idx % cols;
+                self.composed[idx] =
+                    self.compose_cell(vt, fx_surface, adapter, flags, overlay, r, c);
+                evaluated += 1;
+            }
+        }
+        self.telemetry.cells_evaluated = evaluated;
+        true
     }
-    false
+
+    #[allow(clippy::too_many_arguments)]
+    fn compose_cell(
+        &self,
+        vt: &dyn TerminalSource,
+        fx_surface: &PixelSurface,
+        adapter: &dyn OutputAdapter,
+        flags: ComposeFlags,
+        overlay: Option<&VisualOverlay>,
+        r: usize,
+        c: usize,
+    ) -> CompositedCell {
+        let idx = r * self.cols + c;
+        let shift_x = row_shift(flags.allow_disp, overlay, r);
+        let (src_c, ch) = effective_char(
+            vt, self.cols, r, c, shift_x, flags.allow_sub, flags.allow_disint, overlay,
+        );
+        let gt = vt.cell(r, src_c).unwrap_or_default();
+        let default_bg = vt.default_bg();
+        let base_bg = gt.bg.resolved_rgb(default_bg).unwrap_or(default_bg);
+        let is_transparent = gt.bg == CellBgState::Transparent;
+        let allow_effect_here = !is_transparent || flags.allow_pass;
+
+        let raw_eff_bg = if allow_effect_here { self.cell_eff_bg[idx] } else { None };
+        let supp_eff_bg = raw_eff_bg.map(|eb| {
+            if flags.allow_contrast && self.suppression.get(idx) > 0.0 {
+                suppress_bg_lightness(eb, self.suppression.get(idx))
+            } else {
+                eb
+            }
+        });
+
+        if ch == ' ' {
+            if !allow_effect_here {
+                return CompositedCell {
+                    ch: ' ', fg: gt.fg, bg: base_bg, attrs: gt.attrs, width: gt.width, effect_visible: false,
+                };
+            }
+            let has_fg_fx = flags.allow_bg
+                && has_any_fg_in_cell(fx_surface, adapter, self.rows, self.cols, r, c);
+            if !has_fg_fx && supp_eff_bg.is_none() {
+                return CompositedCell {
+                    ch: ' ', fg: gt.fg, bg: base_bg, attrs: gt.attrs, width: gt.width, effect_visible: false,
+                };
+            }
+            let encoded = adapter.encode_cell_for_grid(fx_surface, self.rows, self.cols, r, c, base_bg);
+            let out_bg = if let Some(eff_bg) = supp_eff_bg {
+                if matches!(gt.bg, CellBgState::ExplicitRgb(_) | CellBgState::ExplicitBlack) {
+                    if flags.allow_contrast {
+                        apply_contrast_mitigation_policy(
+                            gt.fg, gt.bg, eff_bg, default_bg, flags.allow_offset, flags.allow_fg_adj,
+                        ).1
+                    } else {
+                        base_bg
+                    }
+                } else {
+                    eff_bg
+                }
+            } else if encoded.ch != ' ' {
+                encoded.bg
+            } else {
+                base_bg
+            };
+
+            let mut out_fg = if encoded.ch == ' ' { out_bg } else { encoded.fg };
+            if flags.allow_contrast && flags.allow_fg_adj && encoded.ch != ' ' && supp_eff_bg.is_some() {
+                let mut df = rgb_to_oklab(out_fg);
+                let db = rgb_to_oklab(out_bg);
+                if (df.l - db.l).abs() < 0.22 {
+                    df.l = (db.l + 0.28).min(1.0);
+                    out_fg = oklch_to_rgb(df);
+                }
+            }
+            return CompositedCell {
+                ch: encoded.ch, fg: out_fg, bg: out_bg, attrs: gt.attrs, width: 1, effect_visible: true,
+            };
+        }
+
+        let mut fg = gt.fg;
+        let mut bg = base_bg;
+        let mut fx_vis = false;
+        if let Some(eff_bg) = supp_eff_bg {
+            if flags.allow_contrast {
+                let (m_fg, m_bg, _) = apply_contrast_mitigation_policy(
+                    fg, gt.bg, eff_bg, default_bg, flags.allow_offset, flags.allow_fg_adj,
+                );
+                fg = if flags.allow_fg_adj { m_fg } else { gt.fg };
+                bg = m_bg;
+            } else if matches!(
+                gt.bg,
+                CellBgState::TerminalDefault | CellBgState::Transparent | CellBgState::Unknown
+            ) {
+                bg = eff_bg;
+            }
+            fx_vis = true;
+        }
+        CompositedCell { ch, fg, bg, attrs: gt.attrs, width: gt.width, effect_visible: fx_vis }
+    }
 }

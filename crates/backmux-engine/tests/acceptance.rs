@@ -330,15 +330,27 @@ fn ac8_visual_disintegration_enabled_keeps_vt_ground_truth_intact() {
 #[test]
 fn ac9_passthrough_transparent_cell_exposes_effect() {
     let mut vt = VtGrid::new(2, 4);
+    // Occupied 'X' with Transparent bg preserves 'X' and exposes explicit bg_pixels when allowed.
     vt.set(0, 0, GroundTruthCell {
         ch: 'X',
         fg: Rgb::WHITE,
         fg_is_default: false,
         bg: CellBgState::Transparent,
         attrs: Default::default(),
+        width: 1,
+    });
+    // Empty ' ' with Transparent bg exposes foreground Braille dots when allowed.
+    vt.set(0, 1, GroundTruthCell {
+        ch: ' ',
+        fg: Rgb::WHITE,
+        fg_is_default: false,
+        bg: CellBgState::Transparent,
+        attrs: Default::default(),
+        width: 1,
     });
     let mut surf = PixelSurface::new(8, 8);
-    surf.set(0, 0, Rgb::new(80, 180, 240), 255);
+    surf.fill_bg_rect(0, 0, 2, 4, Rgb::new(40, 90, 160), 255);
+    surf.set(2, 0, Rgb::new(80, 180, 240), 255);
     let mut comp = Compositor::new(2, 4);
     let frame = comp.compose(
         &vt,
@@ -350,8 +362,29 @@ fn ac9_passthrough_transparent_cell_exposes_effect() {
         None,
         true,
     );
+    assert_eq!(frame[0].ch, 'X');
     assert!(frame[0].effect_visible);
-    assert_ne!(frame[0].ch, 'X');
+    assert!(frame[1].effect_visible);
+    assert_ne!(frame[1].ch, ' ');
+
+    let blocked_cfg = EffectConfig {
+        use_passthrough_transparency: false,
+        ..Default::default()
+    };
+    let blocked = comp.compose(
+        &vt,
+        &surf,
+        &BrailleAdapter,
+        EffectDeclaration::background_only(),
+        blocked_cfg,
+        UserRestrictions::default(),
+        None,
+        true,
+    );
+    assert_eq!(blocked[0].ch, 'X');
+    assert!(!blocked[0].effect_visible);
+    assert_eq!(blocked[1].ch, ' ');
+    assert!(!blocked[1].effect_visible);
 }
 
 #[test]

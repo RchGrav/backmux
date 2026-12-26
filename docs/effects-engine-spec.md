@@ -45,12 +45,19 @@ flowchart TD
 
 | Architectural Requirement (Mandatory) | Implementation Choice (Permissive) |
 |---|---|
-| Retain unchanged graphical state | Tiles, spans, cached pixel surfaces |
-| Track changed regions (damage) | `u64` tile bitmaps, bounding rectangles, interval lists |
+| Retain unchanged graphical state | Tiles, spans, cached pixel surfaces, per-effect `LayerStack` |
+| Track changed regions (damage) | `u64` tile bitmaps (`fg_words`/`bg_words`), `CellBitset`, bounding rects |
 | Track active vs. dormant objects | Sparse vectors, spatial hashing, 1D height profiles, trees |
 | Reuse unchanged transformations | Precomputed sprite frames, LUTs, cached meshes |
-| Avoid redundant output | Cell-by-cell diff comparison, damage propagation |
+| Avoid redundant output | `TileDamage -> CellBitset -> AnsiEmitter::emit_dirty` propagation |
 | Preserve continuous coordinates | `f32`, `f64`, or fixed-point arithmetic |
+
+### End-to-End Damage Propagation & `TerminalSource` Integration
+- **Host grid integration (`TerminalSource`):** Rather than forcing hosts to re-parse escape streams, `Compositor::compose_source` consumes any authoritative terminal grid implementing `TerminalSource` (source ID, generation counter, cell accessor with display `width`, and optional `dirty_words` bitset).
+- **Isolated per-effect layers (`LayerStack`):** Each active effect owns its own `PixelSurface` layer. `LayerStack::compose_dirty` merges only dirty `8×8` tile bits across enabled layers so clearing or moving one effect never erases another.
+- **Zero-work idle & sparse update:** `PixelSurface` tracks separate foreground (`fg_words`) and explicit background (`bg_words`) tile damage plus a monotonic `generation`. `Compositor` skips all cell evaluation (`cells_evaluated == 0`) when terminal, surface, and overlay generations match, and recomputes only dirty tiles (plus `±2` halo rows for localized background suppression changes). `AnsiEmitter::emit_dirty` walks only set bits in `dirty_cells` and returns immediately with zero allocation on idle frames.
+- **Full-pipeline telemetry:** `EffectTelemetry` records `sim_time_ns`, `raster_time_ns`, `compose_time_ns`, `emit_time_ns`, and their sum in `cpu_time_ns`, alongside `cells_evaluated` and `cells_emitted`.
+- **Proportional adapter mapping:** `OutputAdapter::encode_cell_for_grid` maps cell coordinates proportionally across the full surface so switching between `BrailleAdapter` (`2×4`) and `HalfBlockAdapter` (`1×2`) never crops the scene.
 
 ### Five-State Background Model & Immutable Ground Truth
 

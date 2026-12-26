@@ -1,6 +1,7 @@
 //! Perceptual OKLab color balancing, explicit-black exception, and
-//! highlight-offset middle-ground blending.
+//! highlight-offset middle-ground blending with a cached sRGB-to-linear LUT.
 use crate::vt::{CellBgState, Rgb};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Oklab {
@@ -9,15 +10,25 @@ pub struct Oklab {
     pub b: f32,
 }
 
+#[inline]
 fn srgb_to_linear(u: u8) -> f32 {
-    let c = u as f32 / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    let table = LUT.get_or_init(|| {
+        let mut t = [0.0f32; 256];
+        for (i, slot) in t.iter_mut().enumerate() {
+            let c = i as f32 / 255.0;
+            *slot = if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
+        }
+        t
+    });
+    table[u as usize]
 }
 
+#[inline]
 fn linear_to_srgb(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
     let s = if c <= 0.0031308 {
@@ -93,22 +104,18 @@ pub fn suppress_bg_lightness(bg: Rgb, drop_l: f32) -> Rgb {
     oklch_to_rgb(lab)
 }
 
-/// Adjusts `(fg, bg)` perceptually to keep text at least one shade brighter than
-/// an effect background without ever darkening text into dark-on-bright reverse video.
+/// Policy-aware perceptual contrast mitigation keeping text at least one shade
+/// brighter than an effect background without ever darkening text.
 ///
-/// Mandatory rules:
-/// - **Explicit-black exception:** If `cell_bg` is `ExplicitBlack` and `effect_bg`
-///   is pure black (`#000000`), return `(orig_fg, Rgb::BLACK)` with NO mitigation.
-/// - **Signed polarity:** Require `fg.l - bg.l >= SHADE_DELTA_L`; never darken `fg`.
-/// - **Brighten text first, suppress background by remainder:** Lift `fg` toward white
-///   first; if `fg` reaches ceiling `1.0`, suppress `bg` by the remaining deficit.
-/// - **Blue-backed dark effect:** Preserve explicit RGB hue/chroma (do not destroy blue).
-pub fn apply_contrast_mitigation(
+/// When `allow_fg_adjustment` is `false`, `orig_fg` is guaranteed unchanged and
+/// any required contrast margin is satisfied solely by suppressing `bg`.
+pub fn apply_contrast_mitigation_policy(
     orig_fg: Rgb,
     cell_bg: CellBgState,
     effect_bg: Rgb,
-    default_bg: Rgb,
+    _default_bg: Rgb,
     use_highlight_offset: bool,
+    allow_fg_adjustment: bool,
 ) -> (Rgb, Rgb, bool) {
     // Explicit-black exception: never trigger mitigation merely to reveal explicit black.
     if cell_bg == CellBgState::ExplicitBlack && effect_bg.is_black() {
@@ -118,7 +125,6 @@ pub fn apply_contrast_mitigation(
     let bg_base = match cell_bg {
         CellBgState::ExplicitRgb(rgb) => {
             if use_highlight_offset {
-                // Keep the explicit RGB hue intact while blending modestly toward effect.
                 highlight_offset_blend(effect_bg, rgb, 0.72)
             } else {
                 rgb
@@ -131,8 +137,7 @@ pub fn apply_contrast_mitigation(
                 Rgb::BLACK
             }
         }
-        CellBgState::TerminalDefault | CellBgState::Unknown => effect_bg,
-        CellBgState::Transparent => return (orig_fg, default_bg, false),
+        CellBgState::TerminalDefault | CellBgState::Transparent | CellBgState::Unknown => effect_bg,
     };
 
     let mut fg_lab = rgb_to_oklab(orig_fg);
@@ -142,17 +147,19 @@ pub fn apply_contrast_mitigation(
         return (orig_fg, bg_base, false);
     }
 
-    // Step A: brighten text first (never darken).
-    let target_fg_l = (bg_lab.l + SHADE_DELTA_L).min(1.0);
-    if target_fg_l > fg_lab.l {
-        fg_lab.l = target_fg_l;
-    }
-    if fg_lab.l > 0.88 {
-        fg_lab.a *= 0.45;
-        fg_lab.b *= 0.45;
+    // Step A: brighten text first only when foreground adjustment is allowed.
+    if allow_fg_adjustment {
+        let target_fg_l = (bg_lab.l + SHADE_DELTA_L).min(1.0);
+        if target_fg_l > fg_lab.l {
+            fg_lab.l = target_fg_l;
+        }
+        if fg_lab.l > 0.88 {
+            fg_lab.a *= 0.45;
+            fg_lab.b *= 0.45;
+        }
     }
 
-    // Step B: suppress background only by remaining deficit after fg hits white ceiling.
+    // Step B: suppress background by remaining deficit.
     let deficit = (SHADE_DELTA_L - (fg_lab.l - bg_lab.l)).max(0.0);
     if deficit > 0.0 {
         let old_l = bg_lab.l;
@@ -163,5 +170,28 @@ pub fn apply_contrast_mitigation(
             bg_lab.b *= scale;
         }
     }
-    (oklch_to_rgb(fg_lab), oklch_to_rgb(bg_lab), true)
+    let out_fg = if allow_fg_adjustment {
+        oklch_to_rgb(fg_lab)
+    } else {
+        orig_fg
+    };
+    (out_fg, oklch_to_rgb(bg_lab), true)
+}
+
+/// Adjusts `(fg, bg)` perceptually with foreground adjustment permitted.
+pub fn apply_contrast_mitigation(
+    orig_fg: Rgb,
+    cell_bg: CellBgState,
+    effect_bg: Rgb,
+    default_bg: Rgb,
+    use_highlight_offset: bool,
+) -> (Rgb, Rgb, bool) {
+    apply_contrast_mitigation_policy(
+        orig_fg,
+        cell_bg,
+        effect_bg,
+        default_bg,
+        use_highlight_offset,
+        true,
+    )
 }

@@ -8,20 +8,27 @@ pub mod compositor;
 pub mod effects;
 pub mod pixel_art;
 pub mod sim;
+pub mod snow_scene;
 pub mod vt;
 
 pub use adapter::{AnsiEmitter, BrailleAdapter, HalfBlockAdapter, OutputAdapter, OutputCell};
 pub use compositor::{
-    apply_contrast_mitigation, highlight_offset_blend, oklch_to_rgb, rgb_to_oklab,
-    CapabilityCheck, CapabilityOutcome, CapabilityReport, Compositor, DisruptionPreset,
-    EffectConfig, EffectDeclaration, EffectTelemetry, UserRestrictions,
+    apply_contrast_mitigation, apply_contrast_mitigation_policy, highlight_offset_blend,
+    oklch_to_rgb, rgb_to_oklab, CapabilityCheck, CapabilityOutcome, CapabilityReport, Compositor,
+    DisruptionPreset, EffectConfig, EffectDeclaration, EffectTelemetry, UserRestrictions,
 };
 pub use pixel_art::{
-    add_blank_margin, blit_inverse_rotated, render_procedural_snowball, ArticulatedMesh,
+    add_blank_margin, blit_inverse_rotated, render_procedural_snowball, ArticulatedMesh, LayerStack,
     PixelSurface, TileDamage,
 };
 pub use sim::{
-    ClockId, ClockSpec, EffectAuthoringContext, EnvEvent, EnvState, MultiClockScheduler,
-    Rng, SimWorld,
+    ClockId, ClockSpec, EffectAuthoringContext, EnvEvent, EnvState, MultiClockScheduler, Rng,
+    SimWorld,
 };
-pub use vt::{CellAttrs, CellBgState, GroundTruthCell, Rgb, VtGrid, VtParser};
+pub use snow_scene::{
+    SgrMouseEvent, SgrMouseParser, SgrMousePhase, SnowSceneEffect, SnowSeverity,
+};
+pub use vt::{
+    char_display_width, CellAttrs, CellBitset, CellBgState, GroundTruthCell, Rgb, TerminalSource,
+    VtGrid, VtParser,
+};

@@ -1,12 +1,22 @@
-//! Pure-Rust ANSI / VT escape sequence parser feeding `VtGrid`.
-use super::grid::{CellAttrs, CellBgState, Rgb, VtGrid};
+//! Pure-Rust streaming ANSI / VT escape sequence parser feeding `VtGrid`.
+//!
+//! Handles arbitrary chunk boundaries for multi-byte UTF-8 sequences and
+//! properly consumes OSC (`ESC ] ... BEL/ST`), DCS/PM/APC/SOS (`... ST`),
+//! and `ESC` intermediate sequences without leaking bytes to the visible grid.
+use super::grid::VtGrid;
+use super::source::{CellAttrs, CellBgState, Rgb};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
     #[default]
     Ground,
     Esc,
+    EscIntermediate,
     Csi,
+    Osc,
+    OscEsc,
+    IgnoreStr,
+    IgnoreStrEsc,
 }
 
 const ANSI_16: [Rgb; 16] = [
@@ -33,6 +43,9 @@ pub fn xterm_256_to_rgb(idx: u8) -> Rgb {
 pub struct VtParser {
     state: State,
     csi_buf: Vec<u8>,
+    utf8_buf: [u8; 4],
+    utf8_len: u8,
+    utf8_need: u8,
 }
 
 impl VtParser {
@@ -41,47 +54,143 @@ impl VtParser {
     }
 
     pub fn feed(&mut self, grid: &mut VtGrid, bytes: &[u8]) {
-        let text = String::from_utf8_lossy(bytes);
-        for ch in text.chars() {
+        for &b in bytes {
             match self.state {
-                State::Ground => match ch {
-                    '\x1b' => self.state = State::Esc,
-                    '\r' => grid.cursor_col = 0,
-                    '\n' => grid.newline(),
-                    '\x08' => grid.cursor_col = grid.cursor_col.saturating_sub(1),
-                    '\t' => {
-                        let next = ((grid.cursor_col / 8) + 1) * 8;
-                        grid.cursor_col = next.min(grid.cols() - 1);
+                State::Ground => self.feed_ground_byte(grid, b),
+                State::Esc => self.feed_esc_byte(grid, b),
+                State::EscIntermediate => {
+                    if (0x30..=0x7E).contains(&b) || b == 0x18 || b == 0x1A {
+                        self.state = State::Ground;
                     }
-                    c if !c.is_control() => grid.put_char(c),
+                }
+                State::Csi => {
+                    if (0x40..=0x7E).contains(&b) {
+                        let seq = std::mem::take(&mut self.csi_buf);
+                        self.dispatch_csi(grid, &seq, b as char);
+                        self.state = State::Ground;
+                    } else if b == 0x18 || b == 0x1A {
+                        self.csi_buf.clear();
+                        self.state = State::Ground;
+                    } else if b == 0x1B {
+                        self.csi_buf.clear();
+                        self.state = State::Esc;
+                    } else if self.csi_buf.len() < 64 && b < 0x80 {
+                        self.csi_buf.push(b);
+                    }
+                }
+                State::Osc => match b {
+                    0x07 | 0x18 | 0x1A => self.state = State::Ground,
+                    0x1B => self.state = State::OscEsc,
                     _ => {}
                 },
-                State::Esc => match ch {
-                    '[' => {
-                        self.csi_buf.clear();
-                        self.state = State::Csi;
-                    }
-                    'c' => {
-                        grid.reset_pen();
-                        grid.erase_in_display(2);
-                        grid.cursor_row = 0;
-                        grid.cursor_col = 0;
+                State::OscEsc => {
+                    if b == b'\\' {
                         self.state = State::Ground;
+                    } else if b == 0x1B {
+                        self.state = State::OscEsc;
+                    } else if b == 0x07 || b == 0x18 || b == 0x1A {
+                        self.state = State::Ground;
+                    } else {
+                        self.state = State::Osc;
                     }
-                    _ => self.state = State::Ground,
+                }
+                State::IgnoreStr => match b {
+                    0x18 | 0x1A => self.state = State::Ground,
+                    0x1B => self.state = State::IgnoreStrEsc,
+                    _ => {}
                 },
-                State::Csi => {
-                    let b = ch as u32;
-                    if (0x40..=0x7e).contains(&b) {
-                        let seq = std::mem::take(&mut self.csi_buf);
-                        self.dispatch_csi(grid, &seq, ch);
+                State::IgnoreStrEsc => {
+                    if b == b'\\' {
                         self.state = State::Ground;
-                    } else if self.csi_buf.len() < 64 && b < 128 {
-                        self.csi_buf.push(b as u8);
+                    } else if b == 0x1B {
+                        self.state = State::IgnoreStrEsc;
+                    } else if b == 0x18 || b == 0x1A {
+                        self.state = State::Ground;
+                    } else {
+                        self.state = State::IgnoreStr;
                     }
                 }
             }
         }
+    }
+
+    fn feed_esc_byte(&mut self, grid: &mut VtGrid, b: u8) {
+        match b {
+            b'[' => {
+                self.csi_buf.clear();
+                self.state = State::Csi;
+            }
+            b']' => self.state = State::Osc,
+            b'P' | b'^' | b'_' | b'X' => self.state = State::IgnoreStr,
+            0x20..=0x2F => self.state = State::EscIntermediate,
+            b'c' => {
+                grid.reset_pen();
+                grid.erase_in_display(2);
+                grid.cursor_row = 0;
+                grid.cursor_col = 0;
+                self.state = State::Ground;
+            }
+            _ => self.state = State::Ground,
+        }
+    }
+
+    fn feed_ground_byte(&mut self, grid: &mut VtGrid, b: u8) {
+        // Streaming UTF-8 continuation bytes.
+        if self.utf8_need > 0 {
+            if (b & 0xC0) == 0x80 {
+                let len = self.utf8_len as usize;
+                self.utf8_buf[len] = b;
+                self.utf8_len += 1;
+                if self.utf8_len == self.utf8_need {
+                    let s = std::str::from_utf8(&self.utf8_buf[..self.utf8_len as usize]);
+                    self.utf8_len = 0;
+                    self.utf8_need = 0;
+                    if let Ok(text) = s {
+                        for ch in text.chars() {
+                            grid.put_char(ch);
+                        }
+                    } else {
+                        grid.put_char('\u{FFFD}');
+                    }
+                }
+                return;
+            }
+            // Interrupted incomplete sequence: emit replacement and reprocess `b`.
+            self.utf8_len = 0;
+            self.utf8_need = 0;
+            grid.put_char('\u{FFFD}');
+        }
+
+        if b < 0x80 {
+            match b {
+                0x1B => self.state = State::Esc,
+                b'\r' => grid.cursor_col = 0,
+                b'\n' => grid.newline(),
+                0x08 => grid.cursor_col = grid.cursor_col.saturating_sub(1),
+                b'\t' => {
+                    let next = ((grid.cursor_col / 8) + 1) * 8;
+                    grid.cursor_col = next.min(grid.cols() - 1);
+                }
+                0x20..=0x7E => grid.put_char(b as char),
+                _ => {}
+            }
+            return;
+        }
+
+        // Start of a multi-byte UTF-8 sequence.
+        let need = if (0xC2..=0xDF).contains(&b) {
+            2
+        } else if (0xE0..=0xEF).contains(&b) {
+            3
+        } else if (0xF0..=0xF4).contains(&b) {
+            4
+        } else {
+            grid.put_char('\u{FFFD}');
+            return;
+        };
+        self.utf8_buf[0] = b;
+        self.utf8_len = 1;
+        self.utf8_need = need;
     }
 
     fn dispatch_csi(&self, grid: &mut VtGrid, raw: &[u8], final_ch: char) {
@@ -96,18 +205,15 @@ impl VtParser {
         let p0 = |def: u16| params.first().copied().filter(|&v| v != 0).unwrap_or(def);
 
         if private {
-            match final_ch {
-                'h' | 'l' => {
-                    let on = final_ch == 'h';
-                    for &p in &params {
-                        match p {
-                            25 => grid.cursor_visible = on,
-                            1049 | 47 | 1047 => grid.set_alt_screen(on),
-                            _ => {}
-                        }
+            if matches!(final_ch, 'h' | 'l') {
+                let on = final_ch == 'h';
+                for &p in &params {
+                    match p {
+                        25 => grid.cursor_visible = on,
+                        1049 | 47 | 1047 => grid.set_alt_screen(on),
+                        _ => {}
                     }
                 }
-                _ => {}
             }
             return;
         }
@@ -115,7 +221,12 @@ impl VtParser {
         match final_ch {
             'H' | 'f' => {
                 let r = p0(1).saturating_sub(1) as usize;
-                let c = params.get(1).copied().filter(|&v| v != 0).unwrap_or(1).saturating_sub(1) as usize;
+                let c = params
+                    .get(1)
+                    .copied()
+                    .filter(|&v| v != 0)
+                    .unwrap_or(1)
+                    .saturating_sub(1) as usize;
                 grid.cursor_row = r.min(grid.rows() - 1);
                 grid.cursor_col = c.min(grid.cols() - 1);
             }
@@ -174,7 +285,9 @@ fn apply_sgr(grid: &mut VtGrid, params: &[u16]) {
             }
             40 => grid.pen_bg = CellBgState::ExplicitBlack,
             41..=47 => grid.pen_bg = CellBgState::ExplicitRgb(ANSI_16[(params[i] - 40) as usize]),
-            100..=107 => grid.pen_bg = CellBgState::ExplicitRgb(ANSI_16[(params[i] - 100 + 8) as usize]),
+            100..=107 => {
+                grid.pen_bg = CellBgState::ExplicitRgb(ANSI_16[(params[i] - 100 + 8) as usize])
+            }
             49 => grid.pen_bg = CellBgState::TerminalDefault,
             38 => {
                 if params.get(i + 1) == Some(&5) && i + 2 < params.len() {
@@ -182,7 +295,11 @@ fn apply_sgr(grid: &mut VtGrid, params: &[u16]) {
                     grid.pen_fg_default = false;
                     i += 2;
                 } else if params.get(i + 1) == Some(&2) && i + 4 < params.len() {
-                    grid.pen_fg = Rgb::new(params[i + 2] as u8, params[i + 3] as u8, params[i + 4] as u8);
+                    grid.pen_fg = Rgb::new(
+                        params[i + 2] as u8,
+                        params[i + 3] as u8,
+                        params[i + 4] as u8,
+                    );
                     grid.pen_fg_default = false;
                     i += 4;
                 }
@@ -192,7 +309,11 @@ fn apply_sgr(grid: &mut VtGrid, params: &[u16]) {
                     grid.pen_bg = CellBgState::from_rgb(xterm_256_to_rgb(params[i + 2] as u8));
                     i += 2;
                 } else if params.get(i + 1) == Some(&2) && i + 4 < params.len() {
-                    let c = Rgb::new(params[i + 2] as u8, params[i + 3] as u8, params[i + 4] as u8);
+                    let c = Rgb::new(
+                        params[i + 2] as u8,
+                        params[i + 3] as u8,
+                        params[i + 4] as u8,
+                    );
                     grid.pen_bg = CellBgState::from_rgb(c);
                     i += 4;
                 }
