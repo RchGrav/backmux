@@ -136,8 +136,70 @@ fn ac5_gray_on_gray_lifts_text_toward_white() {
         true,
     );
     assert!(mitigated);
-    assert!(rgb_to_oklab(fg).l > rgb_to_oklab(gray_fg).l);
-    assert!(rgb_to_oklab(bg).l < rgb_to_oklab(gray_bg).l);
+    let fg_l = rgb_to_oklab(fg).l;
+    let bg_l = rgb_to_oklab(bg).l;
+    assert!(fg_l > rgb_to_oklab(gray_fg).l);
+    assert!(fg_l >= bg_l + 0.17, "expected fg >= bg + 1 shade, got fg={fg_l:.3} bg={bg_l:.3}");
+    assert!(bg_l <= rgb_to_oklab(gray_bg).l);
+}
+
+#[test]
+fn ac13_white_on_white_never_darkens_text_and_feathers_2d_region() {
+    let mut vt = VtGrid::new(8, 24);
+    let mut parser = VtParser::new();
+    parser.feed(&mut vt, b"\x1b[4;5H\x1b[38;2;255;255;255mLOREM IPSUM\x1b[m");
+    let mut surf = PixelSurface::new(48, 32);
+    surf.fill_bg_rect(0, 0, 48, 32, Rgb::WHITE, 255);
+    let mut comp = Compositor::new(8, 24);
+    let frame = comp.compose(
+        &vt,
+        &surf,
+        &BrailleAdapter,
+        EffectDeclaration::background_only(),
+        EffectConfig::default(),
+        UserRestrictions::default(),
+        None,
+        true,
+    );
+    let cols = 24;
+    // White text is NEVER darkened.
+    for c in 4..15 {
+        if c == 9 {
+            continue;
+        }
+        assert_eq!(frame[3 * cols + c].fg, Rgb::WHITE, "letter col {c} was darkened");
+    }
+    // Core bg under LOREM, IPSUM, and internal space (col 9) forms one unified cushion.
+    let core_space = frame[3 * cols + 9].bg.r;
+    assert!((180..=212).contains(&core_space), "unexpected core space luma: {core_space}");
+    assert!((180..=212).contains(&frame[3 * cols + 4].bg.r));
+    assert!((180..=212).contains(&frame[3 * cols + 14].bg.r));
+    // Neighboring rows (2 and 4) and side margins (cols 3 and 15) feather smoothly.
+    let above = frame[2 * cols + 6].bg.r;
+    let below = frame[4 * cols + 6].bg.r;
+    let left_m = frame[3 * cols + 3].bg.r;
+    let right_m = frame[3 * cols + 15].bg.r;
+    for (label, v) in [("above", above), ("below", below), ("left", left_m), ("right", right_m)] {
+        assert!(
+            v > core_space && v < 255,
+            "expected smooth feather at {label} ({v}) strictly between core ({core_space}) and 255"
+        );
+    }
+    // Far cells remain untouched pure white.
+    assert_eq!(frame[22].bg, Rgb::WHITE);
+    assert_eq!(frame[3 * cols + 22].bg, Rgb::WHITE);
+
+    // Dark gray text under white bg is lifted to white rather than darkened.
+    let (lifted_fg, suppressed_bg, mitigated) = apply_contrast_mitigation(
+        Rgb::new(80, 80, 80),
+        CellBgState::TerminalDefault,
+        Rgb::WHITE,
+        Rgb::new(18, 22, 28),
+        true,
+    );
+    assert!(mitigated);
+    assert!(rgb_to_oklab(lifted_fg).l > 0.96, "expected dark text lifted to white, got {lifted_fg:?}");
+    assert!(suppressed_bg.r < 220, "expected bg suppressed beneath white ceiling, got {suppressed_bg:?}");
 }
 
 #[test]
