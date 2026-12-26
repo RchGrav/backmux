@@ -32,11 +32,11 @@ def recording(client):
     assert not reply["data"]["warnings"], reply
     match = reply["data"]["matches"][0]
     assert match["source"] == "recording" and match["process"] == target, match
-    # Format 6 retains this line in scrollback, but the final screen no
+    # Pinot v8 retains this line in scrollback, but the final screen no
     # longer contains it. The historical occurrence must still reconstruct.
     assert first["data"]["messages"][0]["message"] == 0, first
-    assert match["kind"] == "screen" and match["line"] == "0", match
-    assert "message" not in match and match["snippet"] == "boundary FIRST", match
+    assert match["kind"] == "screen" and match["line"] == "1", match
+    assert match["message"] == 0 and match["snippet"] == "boundary FIRST", match
     frame = client.linked_action("history.search", reply, "recording.reconstruct", "recording")
     assert "boundary FIRST" in str(frame["data"]["lines"]), frame
     assert frame["data"]["occurrence"] == match["occurrence"] and not frame["data"]["logical"], frame

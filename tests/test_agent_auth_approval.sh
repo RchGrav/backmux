@@ -158,9 +158,9 @@ t1 = t2 = None
 try:
     run_bm(env_a, "config", "set", "chat-name", "alice")
     run_bm(env_a, "remote", "add", "here", "--", "sh", "-c")
-    t1 = RealPtyTerminal(env_a, "sh1"); t1.wait_text("Records")
+    t1 = RealPtyTerminal(env_a, "sh1"); t1.wait_text("≡")
     assert wait_for(lambda: os.path.exists(bus_sock(h_a)))
-    t2 = RealPtyTerminal(env_a, "sh2"); t2.wait_text("Records")
+    t2 = RealPtyTerminal(env_a, "sh2"); t2.wait_text("≡")
     time.sleep(0.2)
 
     opened_a, done_a = os.path.join(h_a, "opened.txt"), os.path.join(h_a, "done")
@@ -229,7 +229,7 @@ t_b = None
 try:
     run_bm(env_b, "config", "set", "chat-name", "alice")
     run_bm(env_b, "remote", "add", "here", "--", "sh", "-c")
-    t_b = RealPtyTerminal(env_b, "sh1", rows=24, cols=100); t_b.wait_text("Records")
+    t_b = RealPtyTerminal(env_b, "sh1", rows=24, cols=100); t_b.wait_text("≡")
     assert wait_for(lambda: os.path.exists(bus_sock(h_b)))
     opened_b = os.path.join(h_b, "opened.txt")
     url_b = f"https://claude.ai/oauth?redirect_uri=http%3A%2F%2F127.0.0.1%3A{pick_port()}%2Fcb"
@@ -256,7 +256,7 @@ t_c = None
 try:
     run_bm(env_c, "config", "set", "chat-name", "alice")
     run_bm(env_c, "remote", "add", "here", "--", "sh", "-c")
-    t_c = RealPtyTerminal(env_c, "sh1"); t_c.wait_text("Records")
+    t_c = RealPtyTerminal(env_c, "sh1"); t_c.wait_text("≡")
     assert wait_for(lambda: os.path.exists(bus_sock(h_c)))
     opened_c = os.path.join(h_c, "opened.txt")
     r_c = run_bm(dict(env_c, BACKMUX_TEST_OPENED=opened_c, BACKMUX_TEST_APPROVAL_TIMEOUT_MS="700"),
@@ -276,7 +276,7 @@ h_e, env_e = make_env("case_e", guard_ms="0")
 t_e = None
 try:
     run_bm(env_e, "config", "set", "chat-name", "alice")
-    t_e = RealPtyTerminal(env_e, "sh1"); t_e.wait_text("Records")
+    t_e = RealPtyTerminal(env_e, "sh1"); t_e.wait_text("≡")
     assert wait_for(lambda: os.path.exists(bus_sock(h_e)))
     obs = bus_connect(h_e)
     obs.sendall(b"hello pid=888888 start=9999999999999 v=5\n")
@@ -329,7 +329,7 @@ t_f = None
 try:
     run_bm(env_f, "config", "set", "chat-name", "alice")
     run_bm(env_f, "remote", "add", "here", "--", "sh", "-c")
-    t_f = RealPtyTerminal(env_f, "sh1"); t_f.wait_text("Records")
+    t_f = RealPtyTerminal(env_f, "sh1"); t_f.wait_text("≡")
     assert wait_for(lambda: os.path.exists(bus_sock(h_f)))
     opened_f, done_f = os.path.join(h_f, "opened.txt"), os.path.join(h_f, "done")
     url_f = f"https://claude.ai/oauth?redirect_uri=http%3A%2F%2F127.0.0.1%3A{pick_port()}%2Fcb"
@@ -358,7 +358,7 @@ try:
     run_bm(env_g, "config", "set", "chat-name", "alice")
     run_bm(env_g, "remote", "add", "here", "--", "sh", "-c")
     run_bm(env_g, "detach", "--size", "100", "24", "--name", "term1", "--", bm, "shell", "--name", "sh1", "/bin/sh")
-    assert wait_for(lambda: "Records" in run_bm(env_g, "screenshot", "term1", check=False).stdout)
+    assert wait_for(lambda: "≡" in run_bm(env_g, "screenshot", "term1", check=False).stdout)
     assert wait_for(lambda: os.path.exists(bus_sock(h_g)))
     opened_g = os.path.join(h_g, "opened.txt")
     url_g = f"https://claude.ai/oauth?redirect_uri=http%3A%2F%2F127.0.0.1%3A{pick_port()}%2Fcb"
@@ -397,7 +397,7 @@ try:
     open(stale[2], "w").write("partial")
     open(stale[3], "w").write("{not valid json")
     for p in stale: os.utime(p, (old_ts, old_ts))
-    t_h = RealPtyTerminal(env_h, "sh1"); t_h.wait_text("Records")
+    t_h = RealPtyTerminal(env_h, "sh1"); t_h.wait_text("≡")
     assert wait_for(lambda: all(not os.path.exists(p) for p in stale)), f"stale remained: {os.listdir(adir)}"
 finally:
     if t_h: t_h.close()

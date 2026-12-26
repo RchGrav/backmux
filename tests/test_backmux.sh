@@ -763,7 +763,7 @@ test_orphan_log_cleanup() {
   ensure_user_fixture_store || return 1
   : > "$HOME/.local/state/backmux/a1b2c3d4e5f6.log" || return 1
   : > "$HOME/.local/state/backmux/deadbeefcafe.log" || return 1
-  "$BACKMUX_TEST_BIN" manager unprotect a1b2c3d4e5f6 log && "$BACKMUX_TEST_BIN" prune >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" manager protect deadbeefcafe log && "$BACKMUX_TEST_BIN" manager unprotect a1b2c3d4e5f6 log && "$BACKMUX_TEST_BIN" prune >/dev/null || return 1
   [ ! -e "$HOME/.local/state/backmux/a1b2c3d4e5f6.log" ] && [ -e "$HOME/.local/state/backmux/deadbeefcafe.log" ]
 }
 
@@ -5962,7 +5962,7 @@ test_attach_list_only_living() {
   kill -9 -- "-$bpid" 2>/dev/null || kill -9 "$bpid"
   sleep 0.3
   "$BACKMUX_TEST_BIN" detach --name host -- sh -c 'exec cat' >/dev/null || return 1
-  start_term term host || return 1
+  start_term term host 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   out_has ' alive  *cat  *Running ' "$BACKMUX_TEST_BIN" screenshot term || { echo "a living process is not listed as running cat" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
@@ -5982,14 +5982,14 @@ test_attach_list_only_living() {
 test_detach_says_so_and_split_is_clean() {
   local i
   "$BACKMUX_TEST_BIN" detach --name dside -- sh -c 'echo DSIDE-UP; exec cat' mark-dside >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" detach --size 100 20 --name dterm -- /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --size 100 20 --name dterm -- env "PATH=${BACKMUX_TEST_REAL_BIN%/*}:$PATH" /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send dterm "echo PERSON-LINE" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" send dterm "\"$BACKMUX_TEST_REAL_BIN\" call --name dinl -- /bin/sh" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send dterm "${BACKMUX_TEST_REAL_BIN##*/} call --name dinl -- /bin/sh" -k Enter || return 1
   wait_launched dterm dinl || { "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dterm -k C-Space -k ']' || return 1
   "$BACKMUX_TEST_BIN" wait dterm --regex '^backmux: detached dinl$' --timeout 5000 >/dev/null || { echo "detach said nothing" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
   # attach again, split: nothing stale shows through
-  "$BACKMUX_TEST_BIN" send dterm "\"$BACKMUX_TEST_REAL_BIN\" attach dinl" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send dterm "${BACKMUX_TEST_REAL_BIN##*/} attach dinl" -k Enter || return 1
   wait_attached dterm dinl || return 1
   add_pane dterm mark-dside w1B || return 1
   "$BACKMUX_TEST_BIN" wait dterm --match 'DSIDE-UP' --timeout 5000 >/dev/null || return 1

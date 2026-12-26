@@ -29,6 +29,7 @@ mux_viewport() {
 # shell in the active pane's window, or the next one when it is full.
 test_grid_new_terminals() {
   local i names c r
+  "$BACKMUX_TEST_BIN" config set bar-layout 'L:counters,chat,info,windows,zones;R:records,move,lock,slide,equal,help,stats,clock' >/dev/null || return 1
   for i in 1 2 3 4 5; do "$BACKMUX_TEST_BIN" detach --name "g$i" -- sh -c "echo G$i-UP; exec cat" "mark-g$i" >/dev/null || return 1; done
   start_term term g1 120 30 || return 1
   for i in 2 3 4 5; do add_pane term "mark-g$i" || return 1; done
@@ -51,15 +52,15 @@ test_grid_new_terminals() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$((r + 2))" || return 1
   "$BACKMUX_TEST_BIN" send term to-g4 --enter || return 1
   "$BACKMUX_TEST_BIN" wait g4 --match 'to-g4' --timeout 5000 >/dev/null || { echo "a click did not select the pane" >&2; return 1; }
-  read -r c r < <(screen_pos term ' g2 ') || return 1
-  # help shown: a click on g2 closes help and g4 stays active; ? on the bar closes help too
-  "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$((r + 2))" && wait_gone term 'click closes' || { echo "a click did not close help" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term still-g4 --enter || return 1
-  "$BACKMUX_TEST_BIN" wait g4 --match 'still-g4' --timeout 5000 >/dev/null || { echo "a click that closed help selected a pane" >&2; return 1; }
+  read -r c r < <(screen_pos term '1D') || return 1
+  # non-modal help shown: a click outside unfocuses help; ? on the bar focuses or closes help
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' && "$BACKMUX_TEST_BIN" wait term --match 'Esc to dismiss' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$((r + 2))" && wait_gone term 'Esc to dismiss' || { echo "a click outside did not unfocus help" >&2; return 1; }
   read -r c r < <(screen_pos term ' ? ') || { echo "no ? on the bar" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && wait_gone term 'click closes' || { echo "? on the bar did not close help" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && "$BACKMUX_TEST_BIN" wait term --match 'Esc to dismiss' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && wait_gone term 'New shell' || { echo "? on the bar did not close help" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && "$BACKMUX_TEST_BIN" wait term --match 'Esc to dismiss' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && wait_gone term 'New shell' || { echo "? on the bar did not close help" >&2; return 1; }
   # Enter: a new pane (your shell); g4's window is full, so window 2's
   # first free quad in the order A, D, B, C: 2D, with the view on window 2
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
@@ -107,12 +108,12 @@ test_shell_is_the_persons_screen() {
   wait_gone sterm ' Info ' || { echo "b did not hide the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm -k C-Space -k b || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match ' Info ' --timeout 5000 >/dev/null || return 1
-  # the keys, framed
+  # the keys, framed (floating non-modal Help window)
   "$BACKMUX_TEST_BIN" send sterm -k C-Space --text '?' || return 1
-  "$BACKMUX_TEST_BIN" wait sterm --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
-  out_has '╭' "$BACKMUX_TEST_BIN" screenshot sterm || { echo "the keys are not framed" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait sterm --match 'Esc to dismiss' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
+  out_has 'Help' "$BACKMUX_TEST_BIN" screenshot sterm || { echo "the Help window title is missing" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm -k Escape || return 1
-  wait_gone sterm 'Keys after' || return 1
+  wait_gone sterm 'Esc to dismiss' || return 1
   # BM-36: exit keeps resident backmux shell open with the empty-state notice;
   # prefix x leaves and restores the person's screen as it was
   "$BACKMUX_TEST_BIN" send sterm 'exit' -k Enter || return 1

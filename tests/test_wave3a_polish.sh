@@ -42,6 +42,7 @@ printf '%s\n' "$kill_err" | grep -q 'backmux help delete' || fail "BM-13: missin
 
 # BM-8: bar distinguishes Saved storage from active Cap Screen / Cap Full.
 "$BM" config set wizard skipped >/dev/null
+"$BM" config set bar-layout 'L:windows,zones;R:records' >/dev/null
 "$BM" detach --name bm8-pane --size 120 30 -- "$BM" shell /bin/sh >/dev/null
 "$BM" wait bm8-pane --match 'Records' --timeout 8000 >/dev/null || { "$BM" screenshot bm8-pane >&2; fail "BM-8: workspace did not start"; }
 "$BM" send bm8-pane --text "seq 1 400" -k Enter >/dev/null

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.0
+
+### Pinot v8 recording, transport and HTML player
+
+- Upgrade unified terminal recordings to Pinot v8 with 256 Hz sub-beat capture, two-keyframe fixed-slot glyph tables, Zstd level-12 4-minute `PNCH008` chunks with spare keyframes, and strict rejection of older archive formats.
+- Add free mouse-wheel zoom with centered framing, flat-to-CRT/LCD transitions, an orthogonal AI View overlay, frame-targeted search playback looping, and mouse text selection with clipboard copy in the HTML player.
+- Keep live non-PTY pipe recordings normalized line-by-line per stream in Pinot archives.
+
+### Peer mesh, Todo clustering and agent registry
+
+- Add an authenticated Ed25519 peer mesh over outbound `wss://` and SSH multiplex links with loopback URL protection.
+- Add selectable `backmux todo` cluster masters with quorum/witness fencing and offline leases.
+- Ship built-in discovery metadata and offline SVG pane watermarks for 47 agent harnesses.
+
+### Web security, modular builds and workspace ergonomics
+
+- Add 4-tier web authentication (`SPAKE2+`, LAN Root CA, OIDC, and WebAuthn) with decoupled checkable Local, Proxy, and Remote listeners plus contextual `?` help cards.
+- Streamline non-modal floating windows with draggable Help, left-side shelf pills, instant zone switching, a minimal default bottom bar with `Button Manager`, and faster startup and Todo browsing.
+- Support modular feature builds (`full`, `mux`/`no-ai` without `todo` or SQLite, and `slim`) via `scripts/build_matrix.sh` and `scripts/release_build.sh`, and fix 32-bit `linux-mipsel-musl-static` `AtomicU64` portability.
+
+### Installation
+
+Install the prebuilt release on Linux, macOS or inside WSL.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.7.0/install.sh | sh
+```
+
+To build from source, use the guided installer. It checks for Rust 1.98 or newer and asks before adding a compiler through rustup.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.7.0/install-source.sh | sh
+```
+
 ## 0.6.8
 
 ### Agents and credentials

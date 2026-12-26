@@ -50,8 +50,10 @@ test_purge_detached_screens() {
   local dir="$HOME/.local/state/backmux" ext id
   ensure_user_fixture_store || return 1
   for id in aaaaaaaaaaaa bbbbbbbbbbbb cccccccccccc dddddddddddd eeeeeeeeeeee; do
+    mkdir -p "$dir/$id.pinot/0000000000000000" || return 1
+    echo chunk >"$dir/$id.pinot/0000000000000000/0_0" || return 1
     for ext in th6 th6.tail th6.closing; do
-      echo screen >"$dir/$id.$ext" || return 1
+      echo legacy >"$dir/$id.$ext" || return 1
     done
   done
   echo archive >"$dir/bbbbbbbbbbbb.runs"
@@ -60,11 +62,17 @@ test_purge_detached_screens() {
   touch "$dir/.eeeeeeeeeeee.reserve"
   actor_chown "$dir" || return 1
   "$BACKMUX_TEST_BIN" purge all </dev/null || return 1
-  for ext in th6 th6.tail th6.closing; do
-    for id in bbbbbbbbbbbb cccccccccccc eeeeeeeeeeee; do
+  for id in cccccccccccc eeeeeeeeeeee; do
+    [ -s "$dir/$id.pinot/0000000000000000/0_0" ] || return 1
+    for ext in th6 th6.tail th6.closing; do
       [ -s "$dir/$id.$ext" ] || return 1
     done
-    [ ! -e "$dir/aaaaaaaaaaaa.$ext" ] && [ ! -e "$dir/dddddddddddd.$ext" ] || return 1
   done
-  [ -s "$dir/bbbbbbbbbbbb.runs" ] && [ -s "$dir/cccccccccccc.history" ] && [ ! -e "$dir/dddddddddddd.history" ]
+  for id in aaaaaaaaaaaa bbbbbbbbbbbb dddddddddddd; do
+    [ ! -e "$dir/$id.pinot" ] || return 1
+    for ext in th6 th6.tail th6.closing; do
+      [ ! -e "$dir/$id.$ext" ] || return 1
+    done
+  done
+  [ ! -e "$dir/bbbbbbbbbbbb.runs" ] && [ -s "$dir/cccccccccccc.history" ] && [ ! -e "$dir/dddddddddddd.history" ]
 }

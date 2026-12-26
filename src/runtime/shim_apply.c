@@ -32,11 +32,22 @@ static bool suffixed(char *out, const char *log_path, const char *suffix) {
 
 static int sync_data(struct shim_apply *a);
 
+static void refresh_pinot_end(struct shim_apply *a) {
+    uint64_t origin = 0, end = 0;
+    th_play *p = NULL;
+    char pinot[BACKMUX_PATH_MAX];
+    if (suffixed(pinot, a->log_path, ".pinot") && th_play_open(pinot, &p) == TH_OK) {
+        a->has_screens = true;
+        if (th_play_range(p, &origin, &end) == TH_OK && end > a->not_before_ns) a->not_before_ns = end;
+        th_play_close(p);
+    }
+}
+
 int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
     memset(a, 0, sizeof(*a));
     a->out = out;
     a->run_file_fd = -1;
-    uint64_t through = 0, origin = 0, end = 0;
+    uint64_t through = 0;
     if (!suffixed(a->run_file, log_path, ".runs") ||
         !suffixed(a->place, log_path, ".place") || backmux_checked_snprintf(a->log_path, sizeof(a->log_path), "%s", log_path) != 0)
         return fail(a, "the log has no recording beside it");
@@ -79,14 +90,8 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
     if (opened > 0) a->has_screens = false;
     /* A run starts no earlier than the recording already reaches. */
     a->archive_ns = through;
-    th_play *p = NULL;
-    char pinot[BACKMUX_PATH_MAX];
-    if (suffixed(pinot, a->log_path, ".pinot") && th_play_open(pinot, &p) == TH_OK) {
-        a->has_screens = true;
-        if (th_play_range(p, &origin, &end) == TH_OK && end > through) through = end;
-        th_play_close(p);
-    }
     a->not_before_ns = through;
+    refresh_pinot_end(a);
     /* HELLO can release spooled bytes just like an explicit ACK. */
     if (a->run) {
         if (sync_data(a)) return fail(a, "cannot sync history for the saved relay position");
@@ -102,6 +107,18 @@ static int calls(struct shim_apply *a, const unsigned char *p, size_t n) {
     a->held_len += n;
     size_t used = 0;
     if (th_calls_apply(a->calls, a->w, a->held, a->held_len, &used) != TH_OK) return fail(a, "the recording could not be written");
+    for (size_t off = 0; off + 4 <= used;) {
+        uint32_t flen = (uint32_t)a->held[off] | ((uint32_t)a->held[off + 1] << 8) |
+                        ((uint32_t)a->held[off + 2] << 16) | ((uint32_t)a->held[off + 3] << 24);
+        if (off + 4 + (size_t)flen > used) break;
+        if (flen >= 9) {
+            uint64_t t = 0;
+            for (int b = 0; b < 8; b++) t |= (uint64_t)a->held[off + 5 + b] << (b * 8);
+            if (t > a->archive_ns) a->archive_ns = t;
+            if (t > a->not_before_ns) a->not_before_ns = t;
+        }
+        off += 4 + (size_t)flen;
+    }
     memmove(a->held, a->held + used, a->held_len - used);
     a->held_len -= used;
     if (used) a->calls_dirty = true;
@@ -146,6 +163,7 @@ static int record(struct shim_apply *a, unsigned char type, const unsigned char 
     }
     case SHIM_REC_EXIT:
         if (!th_capture_rx_close(&a->pinot)) return fail(a, "cannot seal terminal recording");
+        refresh_pinot_end(a);
         if (n < 4 || a->held_len) return fail(a, "incomplete final record");
         a->exited = true, a->status = (int)remote_get_u32(p);
         return 0;

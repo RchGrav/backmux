@@ -117,8 +117,8 @@ test_compositor_config_and_transient_fx_rule() {
   # relaunching must NOT turn on compositor capture!
   printf 'record-compositor fx\n' >>"$HOME/.config/backmux/config"
   "$b" -dt --name comp-no-persist --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-no-persist --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-no-persist >&2; return 1; }
-  if ls "$HOME"/.local/state/backmux/*.pinot >/dev/null 2>&1; then
+  "$b" wait comp-no-persist --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-no-persist >&2; return 1; }
+  if grep -Eq '"name":[[:space:]]*"compositor_' "$HOME"/.local/state/backmux/*.history 2>/dev/null; then
     echo "hand-edited record-compositor fx started compositor capture across relaunch!" >&2
     return 1
   fi
@@ -131,11 +131,11 @@ test_compositor_config_and_transient_fx_rule() {
   "$b" wait comp-no-persist --exit --timeout 5000 >/dev/null 2>&1 || true
 
   # Remove previous session's .pinot and relaunch: leaving in 'full + effects' must NOT persist!
-  rm -rf "$HOME"/.local/state/backmux/*.pinot "$HOME/.config/backmux/config"
+  rm -rf "$HOME"/.local/state/backmux/*.pinot "$HOME"/.local/state/backmux/*.history "$HOME"/.local/state/backmux/*.runs "$HOME/.config/backmux/config"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" -dt --name comp-relaunch --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-relaunch --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-relaunch >&2; return 1; }
-  if ls "$HOME"/.local/state/backmux/*.pinot >/dev/null 2>&1; then
+  "$b" wait comp-relaunch --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-relaunch >&2; return 1; }
+  if grep -Eq '"name":[[:space:]]*"compositor_' "$HOME"/.local/state/backmux/*.history 2>/dev/null; then
     echo "whole-compositor FX setting persisted across relaunch!" >&2
     return 1
   fi
@@ -209,6 +209,7 @@ test_compositor_live_stream_and_backchannel() {
   [ -x "$STREAM_PROBE" ] || { echo "stream_probe not built" >&2; return 1; }
   local b="$BACKMUX_TEST_BIN" sock="$HOME/comp.stream.sock"
   "$b" config set wizard skipped >/dev/null || return 1
+  "$b" config set bar-layout 'L:windows,zones;R:records' >/dev/null || return 1
   "$b" -dt --name comp-stream --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --stream-compositor "$sock" /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-stream --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-stream >&2; return 1; }
 

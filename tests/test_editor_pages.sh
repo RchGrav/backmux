@@ -8,7 +8,7 @@
 # A terminal (pgws) with the Record Manager open on the Running tab.
 pages_workspace() {
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name pgws -- "$BACKMUX_TEST_REAL_BIN" shell --name pgsh /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait pgws --match 'Records' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait pgws --match '≡' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pgws -k C-Space -k r || return 1
   wait_screen pgws 'Record Manager'
 }

@@ -36,7 +36,8 @@ def credentials(client):
             run = action("record.runs", target=target)["data"]["runs"][0]
             elapsed = int(run["duration_ns"]) // 1_000_000
             observed = action("recording.screenshot", target=target, run=1, at_ms=elapsed)
-            assert observed["data"]["lines"][0] == "*" * len(secret), observed
+            expected_rec = "[secret:demo]" if key == "credentials" else "*" * len(secret)
+            assert observed["data"]["lines"][0] == expected_rec, observed
             assert secret not in json.dumps(observed)
         assert images[0] == images[1]
     finally:

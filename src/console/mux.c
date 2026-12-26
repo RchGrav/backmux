@@ -173,7 +173,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     m->watermarks = bm_watermarks_new();
-    *fd_cap = 17 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 18 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     char init_cwd[BACKMUX_PATH_MAX] = "";
@@ -358,7 +358,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         };
     }
     console->chat_start = (int)nf;
-    console->chat_count = m->chat ? chat_poll_fds(m->chat, pfds + nf, CHAT_MAX_OUTBOUND) : 0;
+    console->chat_count = m->chat ? chat_poll_fds(m->chat, pfds + nf, CHAT_MAX_OUTBOUND + 1) : 0;
     nf += console->chat_count;
     console->bus_start = (int)nf;
     console->bus_count = bus_poll_fds(m->bus, pfds + nf, BUS_POLL_FDS);

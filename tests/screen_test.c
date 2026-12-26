@@ -352,6 +352,7 @@ static void test_compositor_frames(void) {
 static void test_compositor_cursor_visibility(void) {
     struct compositor *c = comp_new();
     CHECK(c && comp_set_size(c, 6, 30) == 0, "compositor");
+    comp_set_sync_output(c, true);
     struct comp_want want = {.cursor_visible = true, .cursor_row = 1, .cursor_col = 2, .cursor_style = 1};
     const struct comp_style style = {.fg = -1, .bg = -1};
     char *buf = NULL;
@@ -374,6 +375,17 @@ static void test_compositor_cursor_visibility(void) {
         CHECK(strstr(buf, "\033[1 q") == NULL, "keep the cursor style during repaints");
         CHECK(strstr(buf, "\033[2;3H") != NULL, "restore the active cursor position");
     }
+
+    /* Without DEC Mode 2026 sync output, non-echo paints hide/show the cursor to suppress flicker. */
+    comp_set_sync_output(c, false);
+    comp_begin(c, NULL);
+    comp_put(c, 5, 21, 'z', &style);
+    want.cursor_visible = true;
+    len = 0;
+    CHECK(comp_flush(c, &want, &buf, &len, &cap) == 0 && len > 0, "non-2026 flush");
+    buf[len] = '\0';
+    CHECK(strstr(buf, "\033[?25l") != NULL, "non-2026 paint hides cursor before redraw");
+    CHECK(strstr(buf, "\033[?25h") != NULL, "non-2026 paint restores cursor after redraw");
     free(buf);
     comp_free(c);
 }

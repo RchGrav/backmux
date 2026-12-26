@@ -316,7 +316,7 @@ bool mux_records_pointer(struct mux *m, int b, int row, int col, bool release) {
         g->filtering || g->removing || mux_manager_resize_hint(m)) return false;
     bool press = !release && !(b & 96);
     if (f->grab == FW_NONE && float_part_at(f, row, col) == FP_NONE) {
-        if (press && m->fl == FL_MANAGER) {
+        if (press && m->fl == FL_MANAGER && !(mux_bar_on(m) && row == m->trows - 1)) {
             m->records_background = true;
             m->fl = FL_NONE;
             m->dirty = true;

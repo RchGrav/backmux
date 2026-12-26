@@ -12,7 +12,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::AtomicU64;
+use std::sync::atomic::Ordering;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 const MAX_DESCENDANT_DEPTH: u8 = 64;

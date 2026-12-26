@@ -129,7 +129,7 @@ struct broker {
 };
 static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
-    backmux_broker_pipe_close(&b->pipe_lines, b->screen);
+    backmux_broker_pipe_close(&b->pipe_lines, b->screen, b->capture.tap, b->secret_masker);
     bm_broker_tap_close(b->capture.tap);
     b->capture.tap = NULL;
     backmux_broker_mask_cleanup(&b->secret_masker, b->log_mask);
@@ -406,7 +406,7 @@ static void drop_attach(struct broker *b, struct attach_client *c) {
         if (b->chat) chat_detached(b->chat);
         if (b->typing) bm_pty_typing_on_detach(b->typing);
         /* Wake attaches waiting on endpoint metadata for a free slot. */
-        if (b->sock_path[0]) (void)utimensat(AT_FDCWD, b->sock_path, NULL, AT_SYMLINK_NOFOLLOW);
+        if (b->sock_path && b->sock_path[0]) (void)utimensat(AT_FDCWD, b->sock_path, NULL, AT_SYMLINK_NOFOLLOW);
         /* Detach any inner attach client so it does not stay unseen. */
         (void)forward_detach(b);
     }
@@ -1394,7 +1394,7 @@ static void broker_serve(struct broker *b) {
     while (1) {
         if (!b->target_done) reap_target(b, false);
 
-        struct pollfd pfds[9 + BROKER_MAX_CONTROL + CHAT_MAX_OUTBOUND];
+        struct pollfd pfds[10 + BROKER_MAX_CONTROL + CHAT_MAX_OUTBOUND];
         int ctl_idx[BROKER_MAX_CONTROL];
         nfds_t nfds = 0;
         pfds[nfds++] = (struct pollfd){.fd = b->eof_ms ? -1 : b->ep.out_fd, .events = POLLIN};
@@ -1467,7 +1467,7 @@ static void broker_serve(struct broker *b) {
         nfds_t chat_idx = nfds;
         int chat_nfds = 0;
         if (b->chat) {
-            chat_nfds = chat_poll_fds(b->chat, pfds + nfds, CHAT_MAX_OUTBOUND);
+            chat_nfds = chat_poll_fds(b->chat, pfds + nfds, CHAT_MAX_OUTBOUND + 1);
             nfds += (nfds_t)chat_nfds;
             int64_t due = chat_due_in(b->chat, now);
             if (due < timeout) timeout = due;
@@ -1640,7 +1640,7 @@ static void broker_serve(struct broker *b) {
                 const char *reset = backmux_shell_restore(b->shell_exec, b->ep.in_fd, b->target, b->screen);
                 if (reset) feed_screen(b, reset, strlen(reset));
                 if (b->ep.pty) feed_screen(b, buf, (size_t)n);
-                else backmux_broker_pipe_push(&b->pipe_lines, b->screen, channel, buf, (size_t)n);
+                else backmux_broker_pipe_push(&b->pipe_lines, b->screen, b->capture.tap, b->secret_masker, channel, buf, (size_t)n);
                 char *clip = NULL;
                 size_t clip_len = 0;
                 if (b->chat) {
@@ -1665,7 +1665,7 @@ static void broker_serve(struct broker *b) {
             } else if (n == 0) {
                 backmux_broker_log_flush(b->logfd, b->output_index, &b->capture, &b->log_mask[stream], channel);
                 if (!b->ep.pty) {
-                    backmux_broker_pipe_flush(b->pipe_lines, b->screen, channel);
+                    backmux_broker_pipe_flush(b->pipe_lines, b->screen, b->capture.tap, b->secret_masker, channel);
                     close(pfds[stream].fd);
                     *(stream ? &b->ep.err_fd : &b->ep.out_fd) = -1;
                 }
@@ -1719,7 +1719,7 @@ static void broker_serve(struct broker *b) {
     }
 
     reap_target(b, true);
-    backmux_broker_pipe_close(&b->pipe_lines, b->screen);
+    backmux_broker_pipe_close(&b->pipe_lines, b->screen, b->capture.tap, b->secret_masker);
     backmux_screen_end_sync(b->screen);
     write_final_screen(b);
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);

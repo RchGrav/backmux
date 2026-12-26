@@ -129,7 +129,7 @@ test_viewer_playback_transport() {
   "$BACKMUX_TEST_BIN" send vp . || return 1
   wait_gone vp 'REPLAY PAUSED' || { echo "Period did not resume playback" >&2; "$BACKMUX_TEST_BIN" screenshot vp >&2; return 1; }
   "$BACKMUX_TEST_BIN" send vp . || return 1
-  saw vp '▶ 1.57×' "a second . did not speed up to 1.57" || return 1
+  saw vp '▶ 2.00×' "a second . did not speed up to 2.00" || return 1
   # the transport row: a timecode that rolls while playback moves, counting
   # frames 00 to 59
   local a b
@@ -143,7 +143,7 @@ test_viewer_playback_transport() {
   "$BACKMUX_TEST_BIN" send vp / || return 1
   wait_gone vp '██████' || { echo "/ did not take the large timecode away" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send vp , || return 1
-  saw vp '▶ .999×' "the other key did not slow down, still going forward" || return 1
+  saw vp '▶ 1.00×' "the other key did not slow down, still going forward" || return 1
   # Space stops; then , twice: backward at real time, then faster
   "$BACKMUX_TEST_BIN" send vp -k Space || return 1
   saw vp 'REPLAY PAUSED' "Space did not stop the second time" || return 1
@@ -155,7 +155,7 @@ test_viewer_playback_transport() {
   "$BACKMUX_TEST_BIN" send vp , || return 1
   saw vp '◀ 1.00×' "from a stop , did not start backward at real time" || return 1
   "$BACKMUX_TEST_BIN" send vp , || return 1
-  saw vp '◀ 1.57×' "a second , did not speed up backward" || return 1
+  saw vp '◀ 2.00×' "a second , did not speed up backward" || return 1
   "$BACKMUX_TEST_BIN" send vp -k End || return 1
   saw vp 'ERR 30 database' "End did not go to the end of the recording" || return 1
   saw vp '00:00:29:00 ━' "at the end the timecode is not the length of the recording" || return 1

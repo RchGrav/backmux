@@ -1,4 +1,4 @@
-"""Measure sealed Pinot v7 recordings made through the selected Backmux executable."""
+"""Measure sealed Pinot v8 recordings made through the selected Backmux executable."""
 import csv
 import os
 from pathlib import Path
@@ -48,11 +48,11 @@ def measure(name, payload, home):
     for suffix in (".th6", ".th6.tail", ".th6.closing", ".runs.gap", ".pinot.gap"):
         assert not pinot_dir.with_suffix(suffix).exists(), suffix
     chunks = sorted(f for f in pinot_dir.rglob("*_*") if f.is_file())
-    assert chunks, f"no PNCH007 chunks in {pinot_dir}"
+    assert chunks, f"no PNCH008 chunks in {pinot_dir}"
     total_chunk_bytes = 0
     for c in chunks:
         data = c.read_bytes()
-        assert data[:7] == b"PNCH007", f"bad magic in {c}: {data[:8]!r}"
+        assert data[:7] == b"PNCH008", f"bad magic in {c}: {data[:8]!r}"
         total_chunk_bytes += len(data)
     runs_bytes = pinot_dir.with_suffix(".runs").read_bytes()
     assert runs_bytes.startswith(b"THRUN006"), name
@@ -67,7 +67,7 @@ if __name__ == "__main__":
         raise RuntimeError("Use an unprivileged test account")
     print(subprocess.check_output([BIN, "--version"], text=True).strip(), file=sys.stderr)
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow("case PTY PNCH007_chunks stored_pinot stored_runs separate_log separate_output".split())
+    writer.writerow("case PTY PNCH008_chunks stored_pinot stored_runs separate_log separate_output".split())
     for case, data in fixtures():
         with tempfile.TemporaryDirectory() as directory:
             measure(case, data, Path(directory))

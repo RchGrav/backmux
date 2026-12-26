@@ -60,16 +60,18 @@ FEAT_MONTY=1
 FEAT_FX=1
 FEAT_PLAYER=1
 SHIMS="all"
-BUILD_SHIM=0
-REMOTE_BUILDS=""
+make_shim_args=()
 if [ "${#variant_args[@]}" -gt 0 ]; then
+  BUILD_SHIM=0
+  REMOTE_BUILDS=""
   eval "$(bash scripts/build_matrix.sh "${variant_args[@]}" --print-flags)" || exit 2
+  export BUILD_SHIM REMOTE_BUILDS
+  make_shim_args=("BUILD_SHIM=${BUILD_SHIM}")
+  if [ "$BUILD_SHIM" -eq 0 ]; then
+    make_shim_args+=("REMOTE_BUILDS=${REMOTE_BUILDS}")
+  fi
 fi
-export VARIANT FEAT_AI FEAT_WEB FEAT_MONTY FEAT_FX FEAT_PLAYER SHIMS BUILD_SHIM REMOTE_BUILDS
-make_shim_args=("BUILD_SHIM=${BUILD_SHIM}")
-if [ "$BUILD_SHIM" -eq 0 ]; then
-  make_shim_args+=("REMOTE_BUILDS=${REMOTE_BUILDS}")
-fi
+export VARIANT FEAT_AI FEAT_WEB FEAT_MONTY FEAT_FX FEAT_PLAYER SHIMS
 
 out="${1:-dist}"
 mkdir -p "$out"

@@ -23,6 +23,7 @@ sys.exit(col < 0)' "$2"
 test_chat_name_rename() {
   local c i rc
   "$BACKMUX_TEST_BIN" config set wizard skipped >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" config set bar-layout 'L:counters,chat,info,windows,zones;R:records' >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" config set chat-name firstme >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name cterm -- "$BACKMUX_TEST_REAL_BIN" shell --name cshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 50); do [ "$(chat_name_on_bar cterm)" = firstme ] && break; sleep 0.1; done
@@ -69,6 +70,7 @@ test_chat_name_rename() {
 # log keeps it once, whichever terminal reads it first.
 test_chat_log_once() {
   local hex i n=0 log="$HOME/.local/state/backmux/chat/onceme.log"
+  "$BACKMUX_TEST_BIN" config set bar-layout 'L:counters,chat,info,windows,zones;R:records' >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" config set chat-name onceme >/dev/null 2>&1 || return 1
   for i in 1 2; do
     "$BACKMUX_TEST_BIN" -dt --size 120 30 --name "lw$i" -- "$BACKMUX_TEST_REAL_BIN" shell --name "lsh$i" /bin/sh </dev/null >/dev/null || return 1
@@ -89,6 +91,7 @@ test_chat_log_once() {
 test_chat_stays_up_without_active() {
   local act="$HOME/.local/state/backmux/chat/upme.active"
   "$BACKMUX_TEST_BIN" config set wizard skipped >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" config set bar-layout 'L:counters,chat,info,windows,zones;R:records' >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" config set chat-name upme >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name uw -- "$BACKMUX_TEST_REAL_BIN" shell --name ush /bin/sh </dev/null >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait uw --match 'upme' --timeout 5000 >/dev/null || return 1

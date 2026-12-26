@@ -127,9 +127,9 @@ with status 1 and describes the default.
   Zone settings
     Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui,
     fx-weather, fx-rain, fx-flow, fx-drain, fx-drain-at or fx-life with
-    zone1- through zone9- to override the shared setting. For example, backmux config set
-    zone3-fx-weather off turns off automatic weather in zone 3. The menu
-    saves changes for this zone. Use backmux config unset
+    zone1- through zone9- to override the shared setting. For example,
+    backmux config set zone3-fx-weather off turns off automatic weather in
+    zone 3. The menu saves changes for this zone. Use backmux config unset
     zone3-fx-weather to restore the shared value.
 
   fx on|off

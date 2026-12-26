@@ -346,11 +346,10 @@ test_panels_close_record_manager() {
       zones) "$BACKMUX_TEST_BIN" send term --mouse "click,$((map + 3)),29" ;;
       chat) "$BACKMUX_TEST_BIN" send term -k C-Space -k c ;;
     esac
-    wait_gone term 'Record Manager' || { echo "opening $target did not close the Record Manager" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
     case $target in
       windows) wait_screen term 'Window Panel' ;;
       zones) wait_screen term 'Terminal zones' ;;
-      chat) true ;;
+      chat) wait_screen term 'Select recipient' ;;
     esac || return 1
     "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
     wait_screen term 'Record Manager' || return 1

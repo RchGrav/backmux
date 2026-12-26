@@ -29,6 +29,12 @@ send --keys 'Up Up Up Up Up Enter'
 see 'Special effects +On'
 if "$bm" screenshot host | grep -q 'needs Special effects'; then exit 1; fi
 send -k Escape
+see '≡'
+send --mouse 'click,2,25'
+see 'Buttons...'
+send b
+see 'Button Manager'
+send --keys 'Up Up Space Escape'
 see ' Weather'
 left=$("$bm" screenshot host --ruler | tail -1)
 left=${left#*|}
@@ -52,5 +58,11 @@ see '≡'
 send -k C-Space e --keys 'Down Down Down Down Down Enter Escape'
 see '≡'
 test "$("$bm" config get zone1-fx-weather)" = off
+send --mouse 'click,2,25'
+see 'Buttons...'
+send b
+see 'Button Manager'
+send --keys 'Up Up Space Escape'
+see '≡'
 if "$bm" screenshot host | grep -Eq 'Weather| WX '; then exit 1; fi
 echo 'Weather controls passed'

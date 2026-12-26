@@ -244,6 +244,10 @@ int64_t chat_due_in(const struct chat *c, int64_t now) {
     if (c->attached && c->visible && c->picking) {
         d = c->picks_ms + CHAT_PICK_REFRESH_MS - now;
         if (d < due) due = d;
+    } else if (!c->record_watch.watching_path && c->attached && c->visible && c->current) {
+        /* Fallback only when OS provides no directory watch for record_dir. */
+        d = c->prune_ms + CHAT_PICK_REFRESH_MS - now;
+        if (d < due) due = d;
     }
     for (int i = 0; i < CHAT_MAX_OUTBOUND; i++)
         if (c->out[i].pid && 1000 < due) due = 1000;
@@ -347,11 +351,15 @@ struct chat *chat_new(const struct chat_host *host) {
         return NULL;
     }
     c->selection = bm_chat_new();
+    backmux_event_watch_init(&c->record_watch);
+    if (c->host.store && c->host.store->record_dir[0])
+        (void)backmux_event_watch_add_dir(&c->record_watch, c->host.store->record_dir);
     return c;
 }
 
 void chat_free(struct chat *c) {
     if (!c) return;
+    backmux_event_watch_close(&c->record_watch);
     for (int i = 0; i < c->nthreads; i++) chat_free_thread(c->threads[i]);
     for (int i = 0; i < CHAT_MAX_OUTBOUND; i++)
         if (c->out[i].pid && c->out[i].fd >= 0) close(c->out[i].fd);

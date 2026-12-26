@@ -32,7 +32,8 @@ void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_ca
                               unsigned channel, const char *buf, size_t len) {
     if (len == 0 || capture->failed) return;
     if (!masker) {
-        if (capture->tap) bm_broker_tap_push_output(capture->tap, (const uint8_t *)buf, len);
+        if (capture->tap && channel == BACKMUX_OUTPUT_TERMINAL)
+            bm_broker_tap_push_output(capture->tap, (const uint8_t *)buf, len);
         write_compressed_chunked(logfd, output_index, capture, channel, (const uint8_t *)buf, len);
         return;
     }
@@ -46,7 +47,8 @@ void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_ca
     if (bm_mask_stream_push(*stream, (const uint8_t *)buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
         log_failed(capture);
     else if (out_len > 0) {
-        if (capture->tap) bm_broker_tap_push_output(capture->tap, out, out_len);
+        if (capture->tap && channel == BACKMUX_OUTPUT_TERMINAL)
+            bm_broker_tap_push_output(capture->tap, out, out_len);
         write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
     }
     bm_bytes_free(out, out_len);
@@ -61,7 +63,8 @@ void backmux_broker_log_flush(int logfd, int output_index, struct backmux_log_ca
     if (bm_mask_stream_finish(*stream, &out, &out_len, err, sizeof(err)) != BM_OK)
         log_failed(capture);
     else if (out_len > 0) {
-        if (capture->tap) bm_broker_tap_push_output(capture->tap, out, out_len);
+        if (capture->tap && channel == BACKMUX_OUTPUT_TERMINAL)
+            bm_broker_tap_push_output(capture->tap, out, out_len);
         write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
     }
     bm_bytes_free(out, out_len);
@@ -306,27 +309,65 @@ void backmux_broker_feed_screen(struct backmux_screen *screen, bool pty, const c
     else feed_pipe_screen(screen, buf, n);
 }
 
+struct pipe_emit_ctx {
+    struct backmux_screen *screen;
+    struct bm_broker_tap *tap;
+    struct bm_masker *masker;
+};
+
+static void feed_pipe_tap(struct bm_broker_tap *tap, struct bm_masker *masker,
+                          const char *buf, size_t n) {
+    if (!tap || n == 0) return;
+    const uint8_t *src = (const uint8_t *)buf;
+    size_t src_len = n;
+    uint8_t *masked = NULL;
+    size_t masked_len = 0;
+    if (masker) {
+        char err[128] = {0};
+        if (bm_masker_apply(masker, src, src_len, &masked, &masked_len, err, sizeof(err)) != BM_OK)
+            return; /* fail closed: never record unmasked pipe line */
+        src = masked;
+        src_len = masked_len;
+    }
+    size_t from = 0;
+    for (size_t i = 0; i < src_len; i++) {
+        if (src[i] != '\n') continue;
+        if (i > from) bm_broker_tap_push_output(tap, src + from, i - from);
+        bm_broker_tap_push_output(tap, (const uint8_t *)"\r\n", 2);
+        from = i + 1;
+    }
+    if (from < src_len) bm_broker_tap_push_output(tap, src + from, src_len - from);
+    bm_bytes_free(masked, masked_len);
+}
+
 static void pipe_emit_cb(void *ctx, unsigned ch, const uint8_t *d, size_t n) {
+    struct pipe_emit_ctx *p = ctx;
     (void)ch;
-    feed_pipe_screen(ctx, (const char *)d, n);
+    feed_pipe_screen(p->screen, (const char *)d, n);
+    feed_pipe_tap(p->tap, p->masker, (const char *)d, n);
 }
 
-void backmux_broker_pipe_push(struct bm_pipe_lines **pl,
-                              struct backmux_screen *screen, unsigned channel, const char *buf, size_t n) {
+void backmux_broker_pipe_push(struct bm_pipe_lines **pl, struct backmux_screen *screen,
+                              struct bm_broker_tap *tap, struct bm_masker *masker,
+                              unsigned channel, const char *buf, size_t n) {
     if (!*pl) *pl = bm_pipe_lines_new();
-    bm_pipe_lines_push(*pl, channel, (const uint8_t *)buf, n, pipe_emit_cb, screen);
+    struct pipe_emit_ctx ctx = {.screen = screen, .tap = tap, .masker = masker};
+    bm_pipe_lines_push(*pl, channel, (const uint8_t *)buf, n, pipe_emit_cb, &ctx);
 }
 
-void backmux_broker_pipe_flush(struct bm_pipe_lines *pl,
-                               struct backmux_screen *screen, unsigned channel) {
+void backmux_broker_pipe_flush(struct bm_pipe_lines *pl, struct backmux_screen *screen,
+                               struct bm_broker_tap *tap, struct bm_masker *masker,
+                               unsigned channel) {
     if (!pl) return;
-    bm_pipe_lines_flush(pl, channel, pipe_emit_cb, screen);
+    struct pipe_emit_ctx ctx = {.screen = screen, .tap = tap, .masker = masker};
+    bm_pipe_lines_flush(pl, channel, pipe_emit_cb, &ctx);
 }
 
-void backmux_broker_pipe_close(struct bm_pipe_lines **pl,
-                               struct backmux_screen *screen) {
+void backmux_broker_pipe_close(struct bm_pipe_lines **pl, struct backmux_screen *screen,
+                               struct bm_broker_tap *tap, struct bm_masker *masker) {
     if (!*pl) return;
-    bm_pipe_lines_flush_all(*pl, pipe_emit_cb, screen);
+    struct pipe_emit_ctx ctx = {.screen = screen, .tap = tap, .masker = masker};
+    bm_pipe_lines_flush_all(*pl, pipe_emit_cb, &ctx);
     bm_pipe_lines_free(*pl);
     *pl = NULL;
 }

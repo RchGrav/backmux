@@ -315,7 +315,7 @@ test_view_pane_expansion() {
     "$b" send term --mouse press,125,5 --mouse drag,150,5 --mouse release,150,5 || return 1
     "$b" wait term --regex '^.{150}[│┃]' --timeout 5000 || return 1
     [ "$(pane_cols ga)/$(pane_cols gb)" = 150/101 ] || return 1
-    read -r x y < <(screen_pos_last term ' =   ? ') || return 1
+    read -r x y < <(screen_pos_last term ' = ') || return 1
     "$b" send term --mouse "click,$((x+1)),$y" || return 1
     "$b" wait term --regex '^.{125}[│┃]' --timeout 5000 || return 1
     [ "$(pane_cols ga)/$(pane_cols gb)" = 125/126 ] || return 1

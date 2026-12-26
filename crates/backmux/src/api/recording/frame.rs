@@ -17,8 +17,13 @@ impl Run {
         {
             return Err(stale());
         }
-        h.validate_run(&mut self.archive.reader()?, self.reference.run)
+        let reader = self.archive.reader()?;
+        let (window, _) = reader
+            .run_window(self.reference.run, Some(self.end))
             .map_err(|_| stale())?;
+        if !window.contains(h.time) || !window.contains(h.at) {
+            return Err(stale());
+        }
         Ok(())
     }
 }

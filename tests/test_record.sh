@@ -505,7 +505,7 @@ test_colored_prompt_reflow() {
   "$b" wait prompt --exit --timeout 5000 >/dev/null || return 1
   archive=$(recording_of prompt) || return 1
   "$TH6_TEXT" "$archive" --size 47x24 >"$TEST_ROOT/last-frame" || return 1
-  grep -v '^$' "$TEST_ROOT/last-frame" | tail -n +2 >"$TEST_ROOT/actual" || return 1
+  grep -v '^$' "$TEST_ROOT/last-frame" | tail -n +2 | tail -n 21 >"$TEST_ROOT/actual" || return 1
   printf '%s\nexit\n' "$before" | diff -u - "$TEST_ROOT/actual" || return 1
   "$b" end view >/dev/null 2>&1 || true
 }

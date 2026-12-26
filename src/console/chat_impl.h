@@ -10,6 +10,7 @@
 #include "backmux/core.h"
 #include "backmux/console.h"
 #include "backmux/console_internal.h"
+#include "backmux/platform.h"
 #include "overlay.h"
 #include "chat_send.h"
 
@@ -152,6 +153,7 @@ struct chat {
     int64_t notice_until_ms;
 
     struct outbound out[CHAT_MAX_OUTBOUND];
+    struct backmux_event_watch record_watch;
     uint32_t serial;
 
     bool dirty, screen_dirty;

@@ -219,7 +219,8 @@ static void draw_bar(struct mux *m, bool try_drain) {
         snprintf(b->full, sizeof(b->full), "Saved %s", size);
     }
 
-    ITEM(BM_BTN_RECORDS, 2, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);
+    bool rec_open = m->fl == FL_MANAGER || (m->records_background && m->records_win.open);
+    ITEM(BM_BTN_RECORDS, 2, 6, rec_open ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);
     b->brief_rank = 8;
     strcpy(b->full, " Records ");
     strcpy(b->brief, " R ");
@@ -518,8 +519,14 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         return;
     case BA_LOCK: (void)mux_command(m, '\\'); return;
     case BA_RECORDS:
-        if (m->fl == FL_MANAGER) m->fl = FL_NONE;
-        else (void)mux_command(m, 'r');
+        if (m->fl == FL_MANAGER || (m->records_background && m->records_win.open)) {
+            m->fl = FL_NONE;
+            m->records_background = false;
+            float_close(&m->records_win);
+            if (m->manager) mux_manager_close(m);
+        } else {
+            (void)mux_command(m, 'r');
+        }
         return;
     case BA_EQUAL: (void)mux_command(m, '='); return;
     case BA_SLIDE:

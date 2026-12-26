@@ -158,14 +158,30 @@ impl Index {
             .reader
             .run_window(run, None)
             .map_err(unreadable)?;
-        let (start_ns, mut end) = (window.start_ns, window.end_ns);
-        if current.end_ns == th::gop::STILL_OPEN {
-            if let Ok(Some((origin, a))) = self.archive.pinot(start_ns) {
-                if origin == start_ns {
-                    end = end.max(origin.saturating_add(a.total_beats.saturating_mul(th::BEAT_NS)));
-                }
-            }
-        }
+        let start_ns = window.start_ns;
+        let screens_end = if run == self.count || current.end_ns == th::gop::STILL_OPEN {
+            self.archive
+                .pinot(start_ns)
+                .ok()
+                .flatten()
+                .filter(|(origin, _)| *origin == start_ns)
+                .map(|(origin, a)| {
+                    if current.end_ns == th::gop::STILL_OPEN {
+                        origin.saturating_add(a.total_beats.saturating_mul(th::BEAT_NS))
+                    } else {
+                        origin.saturating_add(
+                            a.total_beats.saturating_sub(1).saturating_mul(th::BEAT_NS),
+                        )
+                    }
+                })
+        } else {
+            None
+        };
+        let (window, current) = match screens_end {
+            Some(last) => self.reader.run_window(run, Some(last)).map_err(unreadable)?,
+            None => (window, current),
+        };
+        let end = window.end_ns;
         let reference = RunRef {
             process: self.archive.process.clone(),
             run,

@@ -75,7 +75,16 @@ PY
 }
 "$BM" screenshot webhost > "$tmp/panel80.txt"
 grep -q 'Stopped' "$tmp/panel80.txt"
-grep -q 'panel.test' "$tmp/panel80.txt"
+"$BM" send webhost "3" >/dev/null
+"$BM" wait webhost --match 'panel.test' --timeout 5000 >/dev/null || {
+    "$BM" screenshot webhost --ruler >&2
+    exit 1
+}
+"$BM" send webhost "1" >/dev/null
+"$BM" wait webhost --match 'Local' --timeout 5000 >/dev/null || {
+    "$BM" screenshot webhost --ruler >&2
+    exit 1
+}
 
 # 3. Start managed backmux web from inside the panel with 's' and verify 120x40.
 "$BM" send webhost "s" >/dev/null

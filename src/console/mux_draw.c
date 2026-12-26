@@ -393,12 +393,6 @@ static void draw_bar_line(struct mux *m, struct comp_want *want, bool effects) {
 }
 
 static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
-    if (m->active && m->active->visible && m->now < m->notice_until && m->fl == FL_NONE && !m->help && m->prompt == PROMPT_NONE) {
-        struct pane *p = m->active;
-        int width = mux_text_cols(m->notice);
-        if (width > p->cols) width = p->cols;
-        mux_put(m, p->row + p->rows - 1, p->col + (p->cols - width) / 2, width, m->notice, &ST_NOTE);
-    }
     if (m->records_background && m->records_win.open && m->manager && m->fl == FL_NONE) {
         struct comp_want background = *want;
         mux_manager_draw(m, &background);
@@ -418,6 +412,12 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     }
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     if (m->fl == FL_NONE) mux_pane_menu_draw(m); /* the Window Panel's menu, over all of them */
+    if (m->active && m->active->visible && m->now < m->notice_until && m->fl == FL_NONE && !m->help && m->prompt == PROMPT_NONE) {
+        struct pane *p = m->active;
+        int width = mux_text_cols(m->notice);
+        if (width > p->cols) width = p->cols;
+        mux_put(m, p->row + p->rows - 1, p->col + (p->cols - width) / 2, width, m->notice, &ST_NOTE);
+    }
     if (m->fl == FL_JUMP) {
         draw_jump(m);
         want->cursor_visible = false;

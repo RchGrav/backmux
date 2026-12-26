@@ -34,7 +34,7 @@ pub struct TermHub {
     store_dir: PathBuf,
     // Ordered list of operator viewers per local broker tap; index 0 is active resize owner.
     operators: Mutex<std::collections::HashMap<String, OperatorList>>,
-    next_cid: std::sync::atomic::AtomicU64,
+    next_cid: crate::AtomicU64,
 }
 
 impl TermHub {
@@ -42,7 +42,7 @@ impl TermHub {
         Arc::new(Self {
             store_dir: store_dir.to_path_buf(),
             operators: Mutex::new(std::collections::HashMap::new()),
-            next_cid: std::sync::atomic::AtomicU64::new(1),
+            next_cid: crate::AtomicU64::new(1),
         })
     }
 

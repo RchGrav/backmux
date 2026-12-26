@@ -21,6 +21,7 @@ PY
   "$b" wait moving --match left --timeout 5000 || return 1
   "$b" send moving -k C-Space -k Enter || return 1
   "$b" wait moving --regex '[┲┱]' --timeout 5000 || return 1
+  "$b" wait moving --idle 200 --timeout 5000 || return 1
   "$b" send left 'exec python3 ~/motion.py' --enter || return 1
   "$b" wait moving --match 'Size 49x28' --timeout 5000 || return 1
   "$b" send moving --text $'\033[<0;50;6M\033[<32;71;6M\033[<0;71;6m' || return 1

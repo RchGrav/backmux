@@ -70,6 +70,7 @@ def check(host):
     assert bad["error"]["code"] == "invalid_saved_value" and bad["error"]["cli_status"] == 3, bad
     if os.geteuid() != 0:
         write("wizard", "skipped")
+        write("bar-layout", "L:counters,chat,info,windows,zones;R:records")
         write("chat-name", "initialme")
         cli("detach", "--size", "110", "30", "--name", "cfg-shell", "--",
             binary, "shell", "--name", "cfg-left", "/bin/sh")

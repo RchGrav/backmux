@@ -136,6 +136,9 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
         mux_pane_send(p, "\033[5~", 4);
         return;
     }
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(p->scr, &modes);
+    if (modes.alt_screen) return;
     /* Transfer the history view only when another pane requests it. */
     if (m->scroll) mux_scroll_leave(m);
     m->pn.keys = PANEL_NONE;
@@ -147,9 +150,7 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     s->src.fd = -1;
     m->scroll = s;
     s->initial_step = -(rows_up < 0 ? (s->rows > 1 ? s->rows - 1 : 1) : rows_up);
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(p->scr, &modes);
-    if (p->live_rows && !modes.alt_screen && modes.mouse == BACKMUX_MOUSE_NONE) {
+    if (p->live_rows && modes.mouse == BACKMUX_MOUSE_NONE) {
         s->terminal_owned = true;
         start_scrolling(m);
         return;
