@@ -53,6 +53,10 @@ void bm_float_fit(struct bm_float_mgr *mgr, uint8_t id, uint16_t w, uint16_t h,
 /* Advances slide animation for window id. Returns true while still animating. */
 bool bm_float_step(struct bm_float_mgr *mgr, uint8_t id, int64_t now_ms, double motion_ms,
                    int16_t *x, int16_t *y, uint16_t *w, uint16_t *h);
+/* Advances the transient minimize-to-shelf outline animation. Returns true while active. */
+bool bm_float_shelve_anim(struct bm_float_mgr *mgr, int64_t now_ms, double motion_ms,
+                          int16_t *x, int16_t *y, uint16_t *w, uint16_t *h);
+void bm_float_set_shelf_anchor(struct bm_float_mgr *mgr, int16_t anchor_x, uint16_t bar_row);
 /* Returns true if window id is open and NOT shelved, writing its current rect. */
 bool bm_float_rect(const struct bm_float_mgr *mgr, uint8_t id,
                    int16_t *x, int16_t *y, uint16_t *w, uint16_t *h);

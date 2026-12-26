@@ -1,25 +1,17 @@
-/* console/mux_help.c - the keys panel (prefix ?): the prefix's keys, or
- * playback's or the scrollback's while the active pane shows one, framed. */
+/* console/mux_help.c - Actions popup (when actions-popup is on) and the
+ * non-modal draggable Help floating window (wide/tall toggle, [×], never shelves). */
 #include "mux.h"
 #include "backmux/help_text.h"
 
-/* Keyboard help in a framed panel - sections in two columns when the
- * terminal is wide enough. */
 struct help_line {
     const char *key, *what; /* key NULL: a section heading (what) */
 };
-/* The keys come from the help pages src/cli/help/keys/ (prefix.txt,
- * playback.txt, scrollback.txt): the same text backmux help --full keys prints, so
- * the panel and the page cannot disagree. A line at the margin is a section; an indented
- * one is a key, then two or more spaces, then what it does. The ] and
- * Ctrl-Space entries stand for the detach key and the prefix, and show the
- * configured ones. Entries are grouped by what they do and worded as a verb
- * and its object, so a key is found by the action wanted. */
+
 #define KEYS_MAX 56
 static struct help_line g_keys[KEYS_MAX];
 static char g_text[KEYS_MAX][2][48];
 
-static int load_keys(const char *page, const char *pk, const char *dk) {
+static int load_keys(const char *page, const char *pk, const char *dk, bool drop_help) {
     static const char default_prefix[] = "Ctrl-Space";
     bool prefix_page = !strcmp(page, "keys/prefix");
     const char *const *l = backmux_help_lines(page);
@@ -38,8 +30,7 @@ static int load_keys(const char *page, const char *pk, const char *dk) {
         const char *w = gap + strspn(gap, " ");
         snprintf(g_text[n][0], sizeof(g_text[n][0]), "%.*s", (int)(gap - k), k);
         snprintf(g_text[n][1], sizeof(g_text[n][1]), "%.*s", (int)(*l + len - w), w);
-        /* the prefix page names the detach key and the prefix as set; on a
-         * panel's page ] is the panel's own key */
+        if (drop_help && prefix_page && !strcmp(g_text[n][0], "?")) continue;
         if (prefix_page && !strcmp(g_text[n][0], "]")) snprintf(g_text[n][0], sizeof(g_text[n][0]), "%s", dk);
         else if (prefix_page && !strcmp(g_text[n][0], default_prefix)) {
             snprintf(g_text[n][0], sizeof(g_text[n][0]), "%s", pk);
@@ -58,9 +49,9 @@ static int load_keys(const char *page, const char *pk, const char *dk) {
 
 static void draw_help_lines(struct mux *m, const struct help_line *l, int n, int y, int x, int w, int keyw, int last) {
     int gaps = last - y + 1 - n;
-    for (int i = 0; i < n && y <= last; i++) { /* never past the frame: a short terminal shows what fits */
+    for (int i = 0; i < n && y <= last; i++) {
         if (!l[i].key) {
-            if (i > 0 && gaps-- > 0) y++; /* a blank line before each section but the first */
+            if (i > 0 && gaps-- > 0) y++;
             if (y > last) break;
             mux_put(m, y++, x, w, l[i].what, &ST_HEAD);
             continue;
@@ -91,6 +82,39 @@ static struct help_column measure_column(const struct help_line *l, int n) {
     return (struct help_column){keys + 1, width > headings ? width : headings, height};
 }
 
+struct help_layout {
+    struct help_column left, right;
+    int split, w, h, pad;
+    bool two_col, fits;
+};
+
+static struct help_layout compute_layout(const struct mux *m, const struct help_line *l, int n, bool want_two) {
+    struct help_column tall = measure_column(l, n);
+    struct help_column bl = tall, br = {0};
+    int split = n, best = INT_MAX;
+    for (int i = 1; i < n; i++) {
+        if (l[i].key) continue;
+        struct help_column a = measure_column(l, i), b = measure_column(l + i, n - i);
+        int imb = abs(a.height - b.height);
+        if (a.width + b.width + 6 <= m->tcols && imb < best) {
+            bl = a;
+            br = b;
+            split = i;
+            best = imb;
+        }
+    }
+    bool has_two = split < n;
+    struct help_column chosen_l = (want_two && has_two) ? bl : tall;
+    struct help_column chosen_r = (want_two && has_two) ? br : (struct help_column){0};
+    int chosen_split = (want_two && has_two) ? split : n;
+    int inner_h = chosen_l.height > chosen_r.height ? chosen_l.height : chosen_r.height;
+    int pad = inner_h + 4 <= m->arows ? 1 : 0;
+    int w = chosen_l.width + 4 + (chosen_split < n ? chosen_r.width + 2 : 0);
+    int h = inner_h + 2 + 2 * pad;
+    bool fits = (want_two ? has_two : true) && w <= m->tcols && h <= m->arows;
+    return (struct help_layout){chosen_l, chosen_r, chosen_split, w, h, pad, chosen_split < n, fits};
+}
+
 enum key_page { PREFIX_KEYS, WINDOW_KEYS, ZONE_KEYS, PLAY_KEYS, SCROLL_KEYS };
 
 static enum key_page help_page(struct mux *m) {
@@ -102,7 +126,6 @@ static enum key_page help_page(struct mux *m) {
     return PREFIX_KEYS;
 }
 
-/* The displayed page owns the key. Never pass a missed shortcut to the pane. */
 bool mux_help_key(struct mux *m, const unsigned char *k, size_t n) {
     switch (help_page(m)) {
     case PREFIX_KEYS: return false;
@@ -116,6 +139,64 @@ bool mux_help_key(struct mux *m, const unsigned char *k, size_t n) {
     return true;
 }
 
+void mux_help_toggle(struct mux *m) {
+    if (!m->help) {
+        m->help = true;
+        m->help_ui.focused = true;
+        m->settings_ui.focused = false;
+        if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    } else if (!m->help_ui.focused) {
+        m->help_ui.focused = true;
+        m->settings_ui.focused = false;
+        if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    } else {
+        m->help = false;
+        m->help_ui.focused = false;
+    }
+    m->dirty = true;
+}
+
+static void save_help_layout(bool tall) {
+    const char *home = backmux_console_home();
+    if (home && home[0]) (void)backmux_settings_put(home, "help-layout", tall ? "tall" : "wide");
+}
+
+static void clamp_help(struct mux *m, int w, int h) {
+    struct mux_help_ui *u = &m->help_ui;
+    u->w = w;
+    u->h = h;
+    if (!u->placed) {
+        u->x = (m->tcols - w) / 2;
+        u->y = (m->arows - h) / 2;
+    }
+    if (u->x + w > m->tcols) u->x = m->tcols - w;
+    if (u->y + h > m->arows) u->y = m->arows - h;
+    if (u->x < 0) u->x = 0;
+    if (u->y < 0) u->y = 0;
+}
+
+void mux_draw_actions(struct mux *m) {
+    char pk[16], dk[16];
+    mux_key_label(m->prefix, pk);
+    mux_key_label(m->detach_key, dk);
+    int n = load_keys("keys/prefix", pk, dk, true);
+    if (n == 0) return;
+    struct help_layout wide = compute_layout(m, g_keys, n, true);
+    struct help_layout tall = compute_layout(m, g_keys, n, false);
+    struct help_layout lay = wide.two_col ? wide : tall;
+    int w = lay.w > m->tcols ? m->tcols : lay.w;
+    int h = lay.h > m->arows ? m->arows : lay.h;
+    if (w < 20 || h < 3 + 2 * lay.pad) return;
+    int lw = lay.left.width > w - 4 ? w - 4 : lay.left.width;
+    int kw = lay.left.key_width > lw / 2 ? lw / 2 : lay.left.key_width;
+    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2;
+    int top = y + 1 + lay.pad, last = y + h - 2 - lay.pad;
+    mux_draw_frame(m, y, x, h, w, "Actions", "Esc to abort");
+    draw_help_lines(m, g_keys, lay.split, top, x + 2, lw, kw, last);
+    if (lay.split < n)
+        draw_help_lines(m, g_keys + lay.split, n - lay.split, top, x + lw + 4, lay.right.width, lay.right.key_width, last);
+}
+
 void mux_draw_help(struct mux *m) {
     char pk[16], dk[16];
     mux_key_label(m->prefix, pk);
@@ -123,45 +204,109 @@ void mux_draw_help(struct mux *m) {
     static const char *const pages[] = {"keys/prefix", "keys/windows", "keys/terminal", "keys/playback", "keys/scrollback"};
     enum key_page which = help_page(m);
     const char *page = pages[which];
-    bool pane_keys = which != PREFIX_KEYS;
-    int n = load_keys(page, pk, dk);
+    int n = load_keys(page, pk, dk, false);
     const struct help_line *l = g_keys;
     if (n == 0) return;
     char title[64];
-    if (!pane_keys) snprintf(title, sizeof(title), "Keys after %s", pk);
-    else if (!l[0].key) { /* a mode or panel page: its name is the title, not a heading too */
+    if (which == PREFIX_KEYS) snprintf(title, sizeof(title), "Help");
+    else if (!l[0].key) {
         snprintf(title, sizeof(title), "%s", l[0].what);
         l++, n--;
-    } else snprintf(title, sizeof(title), "Keys");
-    struct help_column left = measure_column(l, n), right = {0};
-    int split = n;
-    if (left.height + 4 > m->arows - 2) {
-        int best = INT_MAX;
-        for (int i = 1; i < n; i++) {
-            if (l[i].key) continue;
-            struct help_column a = measure_column(l, i), b = measure_column(l + i, n - i);
-            int imbalance = abs(a.height - b.height);
-            if (a.width + b.width + 6 <= m->tcols && imbalance < best) {
-                left = a;
-                right = b;
-                split = i;
-                best = imbalance;
-            }
+    } else snprintf(title, sizeof(title), "Help");
+
+    struct help_layout wide = compute_layout(m, l, n, true);
+    struct help_layout tall = compute_layout(m, l, n, false);
+    bool both_fit = wide.two_col && wide.fits && tall.fits;
+    m->help_ui.toggle_fits = both_fit;
+    bool use_wide = wide.two_col && (wide.fits || !tall.fits) && !(m->help_ui.tall && tall.fits);
+    struct help_layout lay = use_wide ? wide : tall;
+    int w = lay.w > m->tcols ? m->tcols : lay.w;
+    int h = lay.h > m->arows ? m->arows : lay.h;
+    if (w < 20 || h < 3 + 2 * lay.pad) return;
+    clamp_help(m, w, h);
+    int x = m->help_ui.x, y = m->help_ui.y;
+    int lw = lay.left.width > w - 4 ? w - 4 : lay.left.width;
+    int kw = lay.left.key_width > lw / 2 ? lw / 2 : lay.left.key_width;
+    int top = y + 1 + lay.pad, last = y + h - 2 - lay.pad;
+
+    char footer[48];
+    if (m->help_ui.focused) snprintf(footer, sizeof(footer), "Press a key   Esc to dismiss");
+    else if (m->lead) snprintf(footer, sizeof(footer), "Press a key   Esc to abort");
+    else snprintf(footer, sizeof(footer), "Press %s + key", pk);
+    mux_draw_frame(m, y, x, h, w, title, footer);
+
+    bool active = m->help_ui.focused || m->lead;
+    const struct comp_style *tst = float_title_style(active);
+    if (w > 8) {
+        comp_fill(m->comp, y, x, w, tst);
+        mux_put(m, y, x + 1, w - (both_fit ? 10 : 6), title, tst);
+        m->help_ui.close_x = x + w - 4;
+        mux_put(m, y, m->help_ui.close_x, 3, "[\xc3\x97]", tst);
+        if (both_fit) {
+            m->help_ui.toggle_x = x + w - 8;
+            mux_put(m, y, m->help_ui.toggle_x, 3, use_wide ? "[|]" : "[-]", tst);
+        } else {
+            m->help_ui.toggle_x = -1;
         }
     }
-    int inner_h = left.height > right.height ? left.height : right.height;
-    int pad = inner_h + 4 <= m->arows ? 1 : 0;
-    int w = left.width + 4, h = inner_h + 2 + 2 * pad;
-    if (split < n) w += right.width + 2;
-    if (w > m->tcols) w = m->tcols;
-    if (h > m->arows) h = m->arows;
-    if (w < 20 || h < 3 + 2 * pad) return;
-    if (left.width > w - 4) {
-        left.width = w - 4;
-        if (left.key_width > left.width / 2) left.key_width = left.width / 2;
+    draw_help_lines(m, l, lay.split, top, x + 2, lw, kw, last);
+    if (lay.split < n)
+        draw_help_lines(m, l + lay.split, n - lay.split, top, x + lw + 4, lay.right.width, lay.right.key_width, last);
+}
+
+bool mux_help_mouse(struct mux *m, int b, int row, int col, bool release) {
+    struct mux_help_ui *u = &m->help_ui;
+    bool wheel = (b & 64) != 0, motion = (b & 32) != 0;
+    bool press = !release && !wheel && !motion;
+    if (u->drag) {
+        if (motion) {
+            u->x = col - u->dx;
+            u->y = row - u->dy;
+            u->placed = true;
+            clamp_help(m, u->w, u->h);
+            m->dirty = true;
+            return true;
+        }
+        if (release || (b & 3) == 3) u->drag = false;
+        return true;
     }
-    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, top = y + 1 + pad, last = y + h - 2 - pad;
-    mux_draw_frame(m, y, x, h, w, title, "Press a shortcut   ?, Esc or click closes");
-    draw_help_lines(m, l, split, top, x + 2, left.width, left.key_width, last);
-    if (split < n) draw_help_lines(m, l + split, n - split, top, x + left.width + 4, right.width, right.key_width, last);
+    if (!m->help) {
+        if (m->dismiss_press && !wheel) {
+            if (release) m->dismiss_press = false;
+            return true;
+        }
+        return false;
+    }
+    if (!press) return false;
+    bool inside = row >= u->y && row < u->y + u->h && col >= u->x && col < u->x + u->w;
+    if (!inside) {
+        if (u->focused) {
+            u->focused = false;
+            m->dirty = true;
+        }
+        return false;
+    }
+    u->focused = true;
+    m->settings_ui.focused = false;
+    m->pn.keys = PANEL_NONE;
+    if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    m->dirty = true;
+    if (row == u->y) {
+        if (u->close_x >= 0 && col >= u->close_x && col <= u->close_x + 2) {
+            m->help = false;
+            u->focused = false;
+            m->dismiss_press = true;
+            return true;
+        }
+        if (u->toggle_fits && u->toggle_x >= 0 && col >= u->toggle_x && col <= u->toggle_x + 2) {
+            u->tall = !u->tall;
+            save_help_layout(u->tall);
+            return true;
+        }
+        u->drag = true;
+        u->dx = col - u->x;
+        u->dy = row - u->y;
+        return true;
+    }
+    return true;
 }

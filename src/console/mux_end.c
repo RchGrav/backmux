@@ -81,7 +81,7 @@ void mux_end_ask(struct mux *m, struct pane *p) {
         mux_notice(m, "this pane has no process record to end");
         return;
     }
-    if (mux_pane_idle_shell(m, p)) {
+    if (!m->confirm_end || mux_pane_idle_shell(m, p)) {
         mux_fx_on_close(m, p);
         mux_end_pane(m, p);
         mux_settle(m); /* the next pane on screen becomes active */

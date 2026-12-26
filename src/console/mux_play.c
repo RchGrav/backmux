@@ -415,6 +415,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         break;
     case 'h':
         m->help = true;
+        m->help_ui.focused = true;
         break;
     case 0x1b:
     case '\r':

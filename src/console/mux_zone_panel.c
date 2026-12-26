@@ -5,7 +5,6 @@
 #include "mux_share.h"
 
 enum { ZW = 6, ZH = 3, FLASH_MS = 250, Q_FREE = 236, Q_FREE_SEEN = 239 };
-enum { ASK_W = 20, ASK_H = 11, BUTTON_ROW = 9, YES_X = 2, NO_X = 12 };
 
 static int body_row(const struct mux *m) {
     return mux_panel_body_row(m, PANEL_ZONES);
@@ -76,25 +75,6 @@ static int color(const struct mux *m, int slot, int to, struct bm_zone_window w)
     return seen ? Q_FREE_SEEN : Q_FREE;
 }
 
-static int ask_x(const struct mux *m) { return body_col(m) + (ZONE_PANEL_W - ASK_W) / 2; }
-static int ask_y(const struct mux *m) { return body_row(m) + (ZONE_PANEL_H - ASK_H) / 2; }
-
-static void draw_question(struct mux *m) {
-    int x = ask_x(m), y = ask_y(m);
-    struct bm_zone_window w = bm_zone_window(m->windows, m->pn.choice.target);
-    char zone[24], other[32], here[32];
-    snprintf(zone, sizeof(zone), "Zone %d", m->pn.choice.target + 1);
-    snprintf(here, sizeof(here), "Here %dx%d", m->tcols, m->trows);
-    if (w.pid == m->pn.choice.owner) snprintf(other, sizeof(other), "There %dx%d", w.cols, w.rows);
-    else snprintf(other, sizeof(other), "Size unavailable");
-    const char *lines[] = {"This zone is", "currently in use.", "", here, other, "", "Swap zones?"};
-    mux_draw_frame(m, y, x, ASK_H, ASK_W, zone, NULL);
-    for (int i = 0; i < 7; i++)
-        mux_put(m, y + 1 + i, x + (ASK_W - (int)strlen(lines[i])) / 2, ASK_W - 2, lines[i], &ST_BOX);
-    mux_put(m, y + BUTTON_ROW, x + YES_X, 7, "[ YES ]", m->pn.choice.yes ? &ST_SEL : &ST_BOX);
-    mux_put(m, y + BUTTON_ROW, x + NO_X, 6, "[ NO ]", m->pn.choice.yes ? &ST_BOX : &ST_SEL);
-}
-
 void mux_zone_panel_draw(struct mux *m) {
     int r0 = body_row(m), c0 = body_col(m), here = mux_view_zone(m);
     uint8_t cells[ZONE_PANEL_W * ZONE_PANEL_H];
@@ -127,44 +107,23 @@ void mux_zone_panel_draw(struct mux *m) {
                 comp_put(m->comp, r0 + zy + y + 1, c0 + zx + x + 1, top == bottom ? ' ' : 0x2580, &st);
             }
     }
-    if (m->pn.choice.owner) draw_question(m);
-}
-
-static void decide(struct mux *m, int event) {
-    struct bm_zone_choice c = m->pn.choice;
-    int owner = mux_share_zone_owner(m, c.target);
-    struct bm_zone_window w = bm_zone_window(m->windows, c.target);
-    c = bm_zone_decide(c, event, mux_view_zone(m), owner, owner > 0 && owner == w.pid);
-    m->pn.choice = c;
-    m->dirty = true;
-    if (!c.apply) return;
-    if (c.target != c.source) mux_go_zone(m, c.target);
-    if (c.open_panel) mux_panel_switch(m, PANEL_ZONES, PANEL_WINDOWS);
-    if (c.pane >= 0) {
-        m->pn.cx = (c.pane % 3) * 2;
-        m->pn.cy = (c.pane % 9 / 3) * 2;
-    }
 }
 
 static void select_zone(struct mux *m, int target, int pane, bool open_panel) {
-    m->pn.choice = (struct bm_zone_choice){mux_view_zone(m), target, 0, pane, open_panel, false, false};
-    decide(m, BM_ZONE_SELECT);
-    if (m->pn.choice.owner) {
-        m->pn.held = PANEL_NONE;
-        m->pn.zclick.win = -1;
+    int cur = mux_view_zone(m);
+    if (target != cur) mux_go_zone(m, target);
+    if (open_panel) mux_panel_switch(m, PANEL_ZONES, PANEL_WINDOWS);
+    if (pane >= 0) {
+        m->pn.cx = (pane % 3) * 2;
+        m->pn.cy = (pane % 9 / 3) * 2;
     }
+    m->pn.choice = (struct bm_zone_choice){0};
+    m->dirty = true;
 }
 
 bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     int mod, z = mux_view_zone(m);
     char arrow = mux_arrow_of(k, n, &mod, false);
-    if (m->pn.choice.owner) {
-        if (arrow || (n == 1 && *k == '\t')) decide(m, BM_ZONE_TOGGLE);
-        else if (n == 1 && (*k == 'y' || *k == 'Y')) decide(m, BM_ZONE_YES);
-        else if (n == 1 && (*k == '\r' || *k == '\n')) decide(m, BM_ZONE_ACCEPT);
-        else if (n == 1 && (*k == 27 || *k == 'n' || *k == 'N')) decide(m, BM_ZONE_CANCEL);
-        return true;
-    }
     if (arrow && mod == 1) {
         int x = z % 3 + (arrow == 'C') - (arrow == 'D'), y = z / 3 + (arrow == 'B') - (arrow == 'A');
         if (x >= 0 && x < 3 && y >= 0 && y < 3 && y * 3 + x != z) select_zone(m, y * 3 + x, -1, false);
@@ -179,13 +138,6 @@ bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n) {
 
 void mux_zone_panel_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (release || (b & 99)) return;
-    if (m->pn.choice.owner) {
-        int x = col - ask_x(m);
-        if (row != ask_y(m) + BUTTON_ROW) return;
-        if (x >= YES_X && x < YES_X + 7) decide(m, BM_ZONE_YES);
-        if (x >= NO_X && x < NO_X + 6) decide(m, BM_ZONE_CANCEL);
-        return;
-    }
     int w = pane_at(m, row, col);
     if (w < 0) return;
     bool twice = w == m->pn.zclick.win && m->pn.zclick.ms && m->now - m->pn.zclick.ms < 400;

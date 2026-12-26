@@ -99,7 +99,10 @@ id=$(bm inspect --format '{{.Id}}' pane120)
 bytes=$(python3 - "$XDG_STATE_HOME/backmux" "$id" <<'PYBYTES'
 import pathlib, sys
 root, ident = pathlib.Path(sys.argv[1]), sys.argv[2]
-parts = [root / (ident + ext) for ext in ('.runs', '.th6', '.th6.tail', '.th6.closing')]
+parts = [root / (ident + '.runs')]
+pinot_dir = root / (ident + '.pinot')
+if pinot_dir.is_dir():
+    parts.extend(p for p in pinot_dir.rglob('*') if p.is_file())
 stats = [p.stat() for p in parts if p.is_file()]
 print(sum({(s.st_dev, s.st_ino): s.st_blocks * 512 for s in stats}.values()))
 PYBYTES
@@ -124,10 +127,24 @@ bm send "$target" -k Escape -k C-Space -k r
 check_frame
 bm send "$target" --mouse click,107,3 --mouse click,1,35
 check_frame
+# Unpin Records and click the single pane: it slides up-right (row 0) instead of auto-shelving.
 bm send "$target" --mouse click,107,3 --mouse click,1,35
-wait_for 'Shelf (1)'
-x=$(bm screenshot "$target" | tail -1 | python3 -c 'import sys;print(input().index("Shelf")+1)')
+bm wait "$target" --idle 150 --timeout 4000 >/dev/null
+read -r sx sy < <(bm screenshot "$target" | python3 -c '
+import sys
+rows = sys.stdin.read().splitlines()
+assert "Record Manager" in rows[0], f"expected Records to dodge to row 0, got:\n{rows[0]}\n{rows[3]}"
+print(rows[0].index("−"), 0)')
+# Click '−' to shelve Records -> 1-click ' Records ' pill appears on the left side of the bar.
+bm send "$target" --mouse "click,$sx,$sy"
+x=""
+for _ in $(seq 1 40); do
+    bar=$(bm screenshot "$target" | tail -1)
+    if x=$(python3 -c 'import sys; i = sys.argv[1].index(" Records "); assert i < 50; print(i+2)' "$bar" 2>/dev/null); then
+        break
+    fi
+    bm wait "$target" --idle 50 --timeout 200 >/dev/null || true
+done
+[ -n "$x" ] || { bm screenshot "$target" --ruler >&2; fail "missing left-side shelved Records pill: $bar"; }
 bm send "$target" --mouse "click,$x,39"
-wait_for 'Records'
-bm send "$target" -k Enter
 check_frame

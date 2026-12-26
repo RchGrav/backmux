@@ -435,17 +435,19 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     } else if (m->fl == FL_BUTTONS) {
         mux_buttons_draw(m);
         want->cursor_visible = false;
-    } else if (m->fl == FL_PREFIX) {
-        mux_prefix_draw(m);
-        want->cursor_visible = false;
     } else if (m->fl == FL_SHELF) {
         mux_shelf_draw(m);
         want->cursor_visible = false;
     }
+    mux_settings_draw(m, want);
     if (m->help) {
         mux_draw_help(m);
+        if (m->help_ui.focused || m->lead) want->cursor_visible = false;
+    } else if (m->lead && m->actions_popup) {
+        mux_draw_actions(m);
         want->cursor_visible = false;
     }
+    mux_floats_draw_shelve_anim(m);
     mux_approval_draw(m);
 }
 
@@ -544,7 +546,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
 }
 
 void mux_render(struct mux *m) {
-    if (!m->sync_probed && isatty(STDOUT_FILENO)) {
+    if (!m->sync_probed && isatty(STDOUT_FILENO) && (m->resident || mux_pane_here(m) > 1)) {
         m->sync_probed = true;
         (void)backmux_write_all(STDOUT_FILENO, "\033[?2026$p", 9);
     }

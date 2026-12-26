@@ -13,28 +13,6 @@ static const struct bar_hit *bar_item_at(const struct mux *m, int row, int col) 
     return NULL;
 }
 
-/* A pointer report while keyboard help is shown, or while the press that
- * closed help or the Record Manager (mux_manager_mouse) is still held.
- * True when the report was used here. A press closes help,
- * selects no pane, starts no copy or drag,
- * and is not the program's. The rest of that click is dropped too, so no
- * program gets a release without its press. A press on a bar item is left
- * to the item, which closes help itself. */
-static bool help_mouse(struct mux *m, int b, int row, int col, bool release) {
-    bool wheel = (b & 64) != 0;
-    if (!release && !wheel && (b & 32) == 0) {
-        m->dismiss_press = false; /* a new press: the last one's release never came */
-        if (!m->help || bar_item_at(m, row, col)) return false;
-        m->help = false;
-        m->dismiss_press = true;
-        m->dirty = true;
-        return true;
-    }
-    if (!m->dismiss_press || wheel) return false;
-    if (release) m->dismiss_press = false;
-    return true;
-}
-
 /* A pointer report, SGR form: b;x;y then M (press, motion) or m (release). */
 void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     int row = y - 1, col = x - 1;
@@ -108,10 +86,6 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     }
     if (m->fl == FL_BUTTONS) {
         mux_buttons_mouse(m, b, row, col, release);
-        return;
-    }
-    if (m->fl == FL_PREFIX) {
-        mux_prefix_mouse(m, b, row, col, release);
         return;
     }
     if (m->fl == FL_SHELF) {
@@ -248,7 +222,8 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
 }
 
 static bool modal_takes_plain_esc(const struct mux *m) {
-    return m->help || m->pn.choice.owner || m->prompt != PROMPT_NONE ||
+    return (m->help && m->help_ui.focused) || (m->settings_ui.open && m->settings_ui.focused) ||
+           m->pn.choice.owner || m->prompt != PROMPT_NONE ||
            m->fl != FL_NONE || m->pn.keys != PANEL_NONE ||
            m->mode != MODE_NONE || m->copying.pane != NULL ||
            mux_play_on(m, m->active) || mux_scroll_on(m, m->active) ||
@@ -256,12 +231,11 @@ static bool modal_takes_plain_esc(const struct mux *m) {
            mux_chat_quick_keys((struct mux *)m);
 }
 
-/* A key from the help panel follows the same path as a prefix command.
- * An explicit prefix still selects global shortcuts over a mode's help. */
 static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
     if (n == 3 && s[0] == 27 && s[1] == '[' && (s[2] == 'I' || s[2] == 'O')) return 0;
     flush_keys(m);
     bool lead = m->lead;
+    bool from_help = !lead && m->help && m->help_ui.focused;
     m->lead = false;
     m->dirty = true;
     int key = n == 1 ? *s : -1;
@@ -272,12 +246,27 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
         int ctrl = backmux_term_ctrl_key(s, n);
         if (ctrl >= 0) key = ctrl;
     }
-    if (m->help) {
-        m->help = false;
-        if (key == '?' || key == 27) return 0;
-        if (!lead && mux_help_key(m, s, n)) return 0;
+    if (from_help) {
+        if (key == '?' || key == 27) {
+            m->help = false;
+            m->help_ui.focused = false;
+            return 0;
+        }
+        if (mux_help_key(m, s, n)) return 0;
     }
-    if (key >= 0) return mux_command(m, (unsigned char)key);
+    if (key >= 0) {
+        bool keep_help = m->help && (from_help || (lead && key != '?'));
+        int rc = mux_command(m, (unsigned char)key);
+        if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_FX && m->prompt == PROMPT_NONE) {
+            m->help = true;
+            if (from_help) {
+                m->help_ui.focused = true;
+                m->pn.keys = PANEL_NONE;
+                if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+            }
+        }
+        return rc;
+    }
 
     int mod;
     char arrow = mux_arrow_of(s, n, &mod, false);
@@ -429,7 +418,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 if (k == 6 && !memcmp(s, "\033[201~", 6)) m->end_paste = false;
                 continue;
             }
-            if ((m->help || m->lead || m->prompt == PROMPT_END || m->pn.choice.owner) && k == 6 && !memcmp(s, "\033[200~", 6)) {
+            if (((m->help && m->help_ui.focused) || m->lead || m->prompt == PROMPT_END || m->pn.choice.owner) && k == 6 && !memcmp(s, "\033[200~", 6)) {
                 m->end_paste = true;
                 continue;
             }
@@ -451,8 +440,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                         if (!release && (mb & 99) == 0) mux_end_click(m, my - 1, mx - 1);
                         continue;
                     }
-                    /* help is drawn over chat: a press that closes it is not chat's either */
-                    if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
+                    if (mux_help_mouse(m, mb, my - 1, mx - 1, release)) continue;
+                    if (mux_settings_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (mux_approval_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (m->adj_drag && ((mb & 32) || release) &&
                         mux_adjust_mouse(m, mb, my - 1, mx - 1, release)) continue;
@@ -501,8 +490,12 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 m->dirty = true;
                 continue;
             }
-            if (m->lead || m->help) {
+            if (m->lead || (m->help && m->help_ui.focused && m->fl == FL_NONE && m->prompt == PROMPT_NONE && !(m->settings_ui.open && m->settings_ui.focused))) {
                 rc = shortcut(m, s, k);
+                continue;
+            }
+            if (m->settings_ui.open && m->settings_ui.focused && m->fl == FL_NONE && m->prompt == PROMPT_NONE) {
+                (void)mux_settings_key(m, s, k);
                 continue;
             }
             static const char empty[] = "\033[200~\033[201~";
@@ -565,7 +558,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             m->dirty = true;
             continue;
         }
-        if (m->lead || m->help) rc = shortcut(m, s, k);
+        if (m->lead || (m->help && m->help_ui.focused && m->fl == FL_NONE && m->prompt == PROMPT_NONE && !(m->settings_ui.open && m->settings_ui.focused))) rc = shortcut(m, s, k);
+        else if (m->settings_ui.open && m->settings_ui.focused && m->fl == FL_NONE && m->prompt == PROMPT_NONE) (void)mux_settings_key(m, s, k);
         else key_in(m, s, k);
     }
     flush_keys(m);

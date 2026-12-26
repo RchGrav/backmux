@@ -28,7 +28,8 @@ const char backmux_config_usage[] =
     "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
     "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
     "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
-    "          record-compositor on|off, prefix-key <key>, todo-key <char>\n";
+    "          record-compositor on|off, prefix-key <key>, todo-key <char>,\n"
+    "          confirm-end on|off, actions-popup on|off, help-layout wide|tall\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 
@@ -491,6 +492,32 @@ static int parse_bar_layout_value(int argc, char **argv, char *out, size_t n, FI
     return 0;
 }
 
+static int parse_help_layout_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1 || (strcmp(argv[0], "wide") && strcmp(argv[0], "tall"))) {
+        fprintf(diagnostics, "backmux: error: help-layout is wide or tall\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
+static int parse_toggle_value(const char *name, int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1 || (strcmp(argv[0], "on") && strcmp(argv[0], "off"))) {
+        fprintf(diagnostics, "backmux: error: %s is on or off\n", name);
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
+static int parse_confirm_end_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    return parse_toggle_value("confirm-end", argc, argv, out, n, diagnostics);
+}
+
+static int parse_actions_popup_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    return parse_toggle_value("actions-popup", argc, argv, out, n, diagnostics);
+}
+
 static const struct config_setting settings[] = {
     {"detach-size", parse_size_value,
      "detach-size is unset: detached terminal processes use the invoking terminal's size, or 80 columns by 24 rows without one"},
@@ -529,6 +556,9 @@ static const struct config_setting settings[] = {
     {"prefix-key", parse_prefix_key_value, "prefix-key is unset: Ctrl-Space is the terminal prefix key"},
     {"todo-key", parse_todo_key_value, "todo-key is unset: Ctrl-Space o opens Backmux Todo"},
     {"bar-layout", parse_bar_layout_value, "bar-layout is unset: bottom bar uses default mux-first layout"},
+    {"confirm-end", parse_confirm_end_value, "confirm-end is unset: ending a pane does not ask for confirmation (off)"},
+    {"actions-popup", parse_actions_popup_value, "actions-popup is unset: pressing the prefix waits quietly (off)"},
+    {"help-layout", parse_help_layout_value, "help-layout is unset: Help window opens wide when both layouts fit (wide)"},
 };
 
 const struct config_setting *backmux_config_setting(const char *name) {

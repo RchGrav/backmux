@@ -15,7 +15,8 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
           fx-drain manual|overflow|open|soil, fx-life on|off,
           fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,
-          prefix-key <key>, todo-key <c>, bar-layout <layout>
+          prefix-key <key>, todo-key <c>, bar-layout <layout>,
+          confirm-end on|off, actions-popup on|off, help-layout wide|tall
 
 Change your defaults
 
@@ -242,6 +243,20 @@ with status 1 and describes the default.
   todo-key <char>
     Alternate single-character prefix shortcut for toggling the floating
     Backmux Todo window (default: o, i.e. Ctrl-Space o).
+
+  confirm-end on|off
+    Ask for confirmation before ending a pane with running programs
+    (default: off). Toggle in Settings from the ≡ menu.
+
+  actions-popup on|off
+    Show the Actions popup when pressing the prefix key (default: off).
+    When on, pressing the prefix opens Actions; Esc aborts. When off,
+    prefix + ? toggles the persistent Help window.
+
+  help-layout wide|tall
+    Preferred layout for the floating Help window (default: wide). Used
+    when both wide and tall layouts fit the terminal; falls back to the
+    layout that fits otherwise.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

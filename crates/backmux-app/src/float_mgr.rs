@@ -72,7 +72,7 @@ pub(crate) struct FloatWin {
     pub(crate) w: u16,
     pub(crate) h: u16,
     pub(crate) ax: i16,
-    ay: i16,
+    pub(crate) ay: i16,
     aw: u16,
     ah: u16,
     pub(crate) fx: i16,
@@ -187,6 +187,9 @@ impl FloatWin {
     }
 
     pub(crate) fn fit(&mut self, w: u16, h: u16, rows: u16, cols: u16) {
+        if self.has(F_MOVING) {
+            return;
+        }
         let tw = if self.uw > 0 && self.min_w > 0 { self.uw } else { w };
         let th = if self.uh > 0 && self.min_h > 0 { self.uh } else { h };
         let dodged = self.has(F_DODGED);
@@ -367,6 +370,10 @@ impl FloatWin {
 pub struct BmFloatMgr {
     pub(crate) wins: [FloatWin; FLOAT_COUNT],
     pub(crate) shelf_anchor_x: i16,
+    pub(crate) bar_row: u16,
+    pub(crate) last_cols: u16,
+    pub(crate) last_rows: u16,
+    pub(crate) shelve_fx: Option<(i16, i16, u16, u16, i64)>,
     pub(crate) shelf_sel: u8,
     pub(crate) shelf_open: bool,
 }
@@ -375,7 +382,11 @@ impl BmFloatMgr {
     pub(crate) fn new() -> Self {
         Self {
             wins: std::array::from_fn(|_| FloatWin::default()),
-            shelf_anchor_x: 0,
+            shelf_anchor_x: 1,
+            bar_row: 23,
+            last_cols: 80,
+            last_rows: 23,
+            shelve_fx: None,
             shelf_sel: 0,
             shelf_open: false,
         }
@@ -408,6 +419,9 @@ impl BmFloatMgr {
         let (pane_col, pane_row, pane_cols, pane_rows) = pane_i;
         let arows_i = i32::from(arows);
         let tcols_i = i32::from(tcols);
+        self.last_rows = arows;
+        self.last_cols = tcols;
+        self.bar_row = arows;
         let mut changed = false;
         for (idx, w) in self.wins.iter_mut().enumerate() {
             if !w.has(F_OPEN) || w.has(F_PINNED) || idx == active_float as usize {
@@ -440,11 +454,12 @@ impl BmFloatMgr {
             }
             let max_x = (tcols_i - uwi).max(0);
             let max_y = (arows_i - uhi).max(0);
+            let single_pane = pane_cols >= tcols_i - 2 && pane_rows >= arows_i - 2;
             let candidates = [
-                (0, 0),
                 (max_x, 0),
-                (0, max_y),
+                (0, 0),
                 (max_x, max_y),
+                (0, max_y),
                 (pane_col + pane_cols, uyi),
                 (pane_col - uwi, uyi),
                 (uxi, pane_row + pane_rows),
@@ -461,6 +476,10 @@ impl BmFloatMgr {
                     best = Some((d, nx, ny));
                 }
             }
+            if best.is_none() && single_pane {
+                let (nx, ny, _, _) = clamp_rect(max_x, 0, uwi, uhi, arows_i, tcols_i);
+                best = Some((0, nx, ny));
+            }
             if let Some((_, nx, ny)) = best {
                 if !w.has(F_DODGED) || w.ax != nx || w.ay != ny {
                     w.begin_move(now_ms);
@@ -473,6 +492,7 @@ impl BmFloatMgr {
                     changed = true;
                 }
             } else {
+                self.shelve_fx = Some((w.x, w.y, w.w, w.h, now_ms));
                 w.set(F_SHELVED | F_AUTO_SHELVED, true);
                 w.set(F_DODGED | F_MOVING, false);
                 w.obstructed_pane.set(pane_id);

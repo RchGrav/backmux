@@ -267,10 +267,6 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_buttons_key(m, seq, n);
         return;
     }
-    if (m->fl == FL_PREFIX) {
-        mux_prefix_key(m, seq, n);
-        return;
-    }
     if (m->fl == FL_SHELF) {
         mux_shelf_key(m, seq, n);
         return;
@@ -332,7 +328,10 @@ int mux_command(struct mux *m, unsigned char key) {
     /* the active pane, while it is on screen: with an empty zone or window
      * shown, it is elsewhere, and the keys act on nothing out of sight */
     struct pane *f = m->active && m->active->visible ? m->active : NULL;
+    bool was_help = m->help;
+    bool was_help_focused = m->help_ui.focused;
     m->help = false;
+    m->help_ui.focused = false;
     m->mode = MODE_NONE;
     m->prompt = PROMPT_NONE;
     m->prompt_pane = NULL;
@@ -413,7 +412,9 @@ int mux_command(struct mux *m, unsigned char key) {
         mux_approval_authorize_newest(m);
         return 0;
     case '?':
-        m->help = true;
+        m->help = was_help;
+        m->help_ui.focused = was_help_focused;
+        if (!m->actions_popup) mux_help_toggle(m);
         return 0;
     case 's': { /* save the zone in view over its layout; with none yet, or a linked machine's, ask for a name */
         const char *why = NULL;
