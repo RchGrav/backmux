@@ -66,8 +66,11 @@ Every cell in the compositor-owned VT grid stores its **original** foreground an
 
 ### Default Non-Disruptive Rendering & Perceptual Contrast Balancing
 - **Default layer order:** Ordinary effects render **behind** terminal text and never obscure glyphs or block terminal usability.
-- **Perceptual color balancing (OKLab):** When `apply_contrast_mitigation` is `true` and an effect background is too close perceptually to a cell's text color (low OKLab lightness delta `ΔL` / contrast):
-  - Bias the **effect background darker** and the **text foreground brighter**.
+- **Two-plane separation (foreground dots vs. background canvas — mandatory):**
+  - **Foreground sub-pixel plane (`pixels`):** Braille/HalfBlock dots, snowflakes, particles, and sprites with transparent backgrounds. They render in empty or `Transparent` cells and are **occluded** behind occupied glyphs — they **MUST NEVER** convert their foreground dot color into a letter cell's background color or create `1×1` halo boxes over a background effect.
+  - **Background color plane (`bg_pixels`):** Explicit continuous background color effects (e.g., grayscale waves, sky/water washes, highlight sweeps). Only this plane may alter cell backgrounds behind letters (or empty cells).
+- **Perceptual color balancing (OKLab):** When `apply_contrast_mitigation` is `true` and an explicit background effect color is too close perceptually to a cell's text color (low OKLab lightness delta `ΔL` / contrast):
+  - Bias the **effect background darker** and the **text foreground brighter** (for example, as a grayscale background wave crest passes behind gray text, temporarily whiten the text and restore its original color from `VtGrid` once the wave passes).
   - **Dark effect under blue-backed text:** Preserve the application's explicit blue background (`ExplicitRgb`) hue/chroma while ensuring foreground text remains readable (never flattening blue to black/gray).
   - **Gray text over gray effect:** Lift the foreground text luminance toward white while darkening the effect background as needed.
   - **Explicit-black exception (mandatory):** When an effect requests pure black (`#000000`) beneath an `ExplicitBlack` cell, **do NOT trigger contrast mitigation** merely to reveal the explicit black background.

@@ -4,11 +4,13 @@ pub mod disintegrate;
 pub mod dolphin;
 pub mod snow;
 pub mod snowball;
+pub mod wave;
 
 pub use disintegrate::DisintegrateEffect;
 pub use dolphin::DolphinEffect;
 pub use snow::SnowEffect;
 pub use snowball::SnowballEffect;
+pub use wave::WaveEffect;
 
 use crate::compositor::{EffectDeclaration, VisualOverlay};
 use crate::pixel_art::PixelSurface;

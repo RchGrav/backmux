@@ -48,8 +48,51 @@ fn ac2_default_rendering_preserves_glyphs_behind_text() {
     assert_eq!(&rendered[..5], "Hello");
     assert_eq!(frame[5].ch, '⣿');
     assert!(rendered.ends_with("World"));
-    assert!(frame[0].effect_visible);
+    // Foreground-only Braille pixels are occluded behind occupied letters (never bleed into bg).
+    assert_eq!(frame[0].bg, vt.default_bg);
+    assert!(!frame[0].effect_visible);
+    assert_eq!(frame[6].bg, vt.default_bg);
+    assert!(!frame[6].effect_visible);
+    // Space cells show Braille foreground dots over unchanged background.
+    assert_eq!(frame[5].bg, vt.default_bg);
+    assert!(frame[5].effect_visible);
+    assert_eq!(frame[14].bg, vt.default_bg);
     assert!(frame[14].effect_visible);
+
+    // Explicit background canvas (e.g. grayscale wave) DOES apply behind letters and whitens gray text.
+    let mut gvt = VtGrid::new(2, 12);
+    VtParser::new().feed(&mut gvt, b"\x1b[38;2;128;128;128mGrayWave\x1b[m");
+    let mut gsurf = PixelSurface::new(24, 8);
+    gsurf.fill_bg_rect(0, 0, 16, 4, Rgb::new(120, 120, 120), 255);
+    let wave_frame = comp.compose(
+        &gvt,
+        &gsurf,
+        &BrailleAdapter,
+        EffectDeclaration::background_only(),
+        EffectConfig::default(),
+        UserRestrictions::default(),
+        None,
+        true,
+    );
+    assert!(wave_frame[0].effect_visible);
+    assert_ne!(wave_frame[0].bg, gvt.default_bg);
+    assert!(rgb_to_oklab(wave_frame[0].fg).l > rgb_to_oklab(Rgb::new(128, 128, 128)).l);
+
+    // Once the wave clears, original gray fg and default bg are restored from VtGrid.
+    gsurf.clear_bg();
+    let cleared = comp.compose(
+        &gvt,
+        &gsurf,
+        &BrailleAdapter,
+        EffectDeclaration::background_only(),
+        EffectConfig::default(),
+        UserRestrictions::default(),
+        None,
+        true,
+    );
+    assert!(!cleared[0].effect_visible);
+    assert_eq!(cleared[0].fg, Rgb::new(128, 128, 128));
+    assert_eq!(cleared[0].bg, gvt.default_bg);
 }
 
 #[test]
