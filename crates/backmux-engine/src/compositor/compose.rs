@@ -1,6 +1,10 @@
-//! Layer 3 compositor: combines immutable `VtGrid` ground truth, retained
+//! Layer 3 compositor: combines immutable `VtGrid` ground truth, dual-plane
 //! `PixelSurface` effects, OKLab contrast mitigation, and visual-only overlays.
-use super::color::apply_contrast_mitigation;
+//!
+//! Mandatory background-plane rule: foreground sub-pixels (`surf.get`) never
+//! alter cell backgrounds behind occupied glyphs or create halo boxes over a
+//! background wave. Only explicit background pixels (`surf.get_bg`) alter `bg`.
+use super::color::{apply_contrast_mitigation, oklch_to_rgb, rgb_to_oklab};
 use super::permissions::{Capability, CapabilityReport, EffectConfig, EffectDeclaration, UserRestrictions};
 use super::telemetry::EffectTelemetry;
 use crate::adapter::OutputAdapter;
@@ -96,10 +100,7 @@ impl Compositor {
             for c in 0..self.cols {
                 self.telemetry.cells_evaluated += 1;
                 let src_c = (c as i32 - shift_x).clamp(0, self.cols as i32 - 1) as usize;
-                let gt = vt
-                    .get(r, src_c)
-                    .copied()
-                    .unwrap_or_default();
+                let gt = vt.get(r, src_c).copied().unwrap_or_default();
 
                 let mut ch = gt.ch;
                 if allow_sub {
@@ -115,52 +116,80 @@ impl Compositor {
                     ch = ' ';
                 }
 
-                let cell_has_fx = allow_bg
-                    && has_any_pixel(fx_surface, c * sub_w, r * sub_h, sub_w, sub_h);
+                let base_bg = gt.bg.resolved_rgb(vt.default_bg).unwrap_or(vt.default_bg);
+                let has_fg_fx = allow_bg && has_any_fg_pixel(fx_surface, c * sub_w, r * sub_h, sub_w, sub_h);
+                let has_bg_fx = allow_bg && has_any_bg_pixel(fx_surface, c * sub_w, r * sub_h, sub_w, sub_h);
 
-                if cell_has_fx && (ch == ' ' || (gt.bg == CellBgState::Transparent && allow_pass)) {
-                    let encoded = adapter.encode_cell(fx_surface, r, c, vt.default_bg);
-                    let mut out_fg = encoded.fg;
-                    let mut out_bg = encoded.bg;
-                    if allow_contrast {
-                        let (cfg_fg, cfg_bg, _) = apply_contrast_mitigation(
-                            out_fg,
-                            gt.bg,
-                            out_bg,
-                            vt.default_bg,
-                            allow_offset,
-                        );
-                        out_fg = cfg_fg;
-                        out_bg = cfg_bg;
-                    }
-                    self.composed.push(CompositedCell {
-                        ch: encoded.ch,
-                        fg: out_fg,
-                        bg: out_bg,
-                        attrs: gt.attrs,
-                        effect_visible: true,
-                    });
-                } else {
-                    let mut fg = gt.fg;
-                    let mut bg = gt.bg.resolved_rgb(vt.default_bg).unwrap_or(vt.default_bg);
-                    let mut fx_vis = false;
-                    if cell_has_fx {
-                        let encoded = adapter.encode_cell(fx_surface, r, c, vt.default_bg);
-                        let eff_bg = encoded.fg;
-                        if allow_contrast {
-                            let (m_fg, m_bg, _) = apply_contrast_mitigation(
-                                fg,
-                                gt.bg,
-                                eff_bg,
-                                vt.default_bg,
-                                allow_offset,
-                            );
-                            fg = m_fg;
-                            bg = m_bg;
-                        } else if gt.bg == CellBgState::TerminalDefault {
-                            bg = eff_bg;
+                if ch == ' ' || (gt.bg == CellBgState::Transparent && allow_pass) {
+                    if !has_fg_fx && !has_bg_fx {
+                        self.composed.push(CompositedCell {
+                            ch: ' ',
+                            fg: gt.fg,
+                            bg: base_bg,
+                            attrs: gt.attrs,
+                            effect_visible: false,
+                        });
+                    } else {
+                        let encoded = adapter.encode_cell(fx_surface, r, c, base_bg);
+                        let out_bg = if let Some(eff_bg) = encoded.explicit_bg {
+                            if matches!(gt.bg, CellBgState::ExplicitRgb(_) | CellBgState::ExplicitBlack) {
+                                if allow_contrast {
+                                    apply_contrast_mitigation(gt.fg, gt.bg, eff_bg, vt.default_bg, allow_offset).1
+                                } else {
+                                    base_bg
+                                }
+                            } else {
+                                eff_bg
+                            }
+                        } else if encoded.ch != ' ' {
+                            // Preserve HalfBlock 2-row packing in empty cells when no explicit bg exists;
+                            // for BrailleAdapter `encoded.bg` is already `base_bg`.
+                            encoded.bg
+                        } else {
+                            base_bg
+                        };
+
+                        let mut out_fg = if encoded.ch == ' ' { out_bg } else { encoded.fg };
+                        if allow_contrast && encoded.ch != ' ' && encoded.explicit_bg.is_some() {
+                            let mut df = rgb_to_oklab(out_fg);
+                            let db = rgb_to_oklab(out_bg);
+                            if (df.l - db.l).abs() < 0.22 {
+                                df.l = (db.l + 0.28).min(1.0);
+                                out_fg = oklch_to_rgb(df);
+                            }
                         }
-                        fx_vis = true;
+                        self.composed.push(CompositedCell {
+                            ch: encoded.ch,
+                            fg: out_fg,
+                            bg: out_bg,
+                            attrs: gt.attrs,
+                            effect_visible: true,
+                        });
+                    }
+                } else {
+                    // Occupied glyph cell: foreground-only sub-pixels are occluded and never
+                    // bleed into the cell's background. Only explicit bg_pixels alter bg.
+                    let mut fg = gt.fg;
+                    let mut bg = base_bg;
+                    let mut fx_vis = false;
+                    if has_bg_fx {
+                        let encoded = adapter.encode_cell(fx_surface, r, c, base_bg);
+                        if let Some(eff_bg) = encoded.explicit_bg {
+                            if allow_contrast {
+                                let (m_fg, m_bg, _) = apply_contrast_mitigation(
+                                    fg,
+                                    gt.bg,
+                                    eff_bg,
+                                    vt.default_bg,
+                                    allow_offset,
+                                );
+                                fg = m_fg;
+                                bg = m_bg;
+                            } else if gt.bg == CellBgState::TerminalDefault {
+                                bg = eff_bg;
+                            }
+                            fx_vis = true;
+                        }
                     }
                     self.composed.push(CompositedCell {
                         ch,
@@ -180,10 +209,22 @@ impl Compositor {
 }
 
 #[inline]
-fn has_any_pixel(surf: &PixelSurface, x0: usize, y0: usize, w: usize, h: usize) -> bool {
+fn has_any_fg_pixel(surf: &PixelSurface, x0: usize, y0: usize, w: usize, h: usize) -> bool {
     for dy in 0..h {
         for dx in 0..w {
             if surf.get(x0 + dx, y0 + dy).1 > 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[inline]
+fn has_any_bg_pixel(surf: &PixelSurface, x0: usize, y0: usize, w: usize, h: usize) -> bool {
+    for dy in 0..h {
+        for dx in 0..w {
+            if surf.get_bg(x0 + dx, y0 + dy).1 > 0 {
                 return true;
             }
         }

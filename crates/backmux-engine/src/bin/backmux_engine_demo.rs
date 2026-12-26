@@ -11,7 +11,9 @@ use backmux_engine::compositor::{
     CapabilityOutcome, CapabilityReport, Compositor, DisruptionPreset, EffectConfig,
     EffectDeclaration, UserRestrictions, VisualOverlay,
 };
-use backmux_engine::effects::{DisintegrateEffect, DolphinEffect, Effect, SnowEffect, SnowballEffect};
+use backmux_engine::effects::{
+    DisintegrateEffect, DolphinEffect, Effect, SnowEffect, SnowballEffect, WaveEffect,
+};
 use backmux_engine::pixel_art::{blit_inverse_rotated, PixelSurface};
 use backmux_engine::sim::{ClockId, EffectAuthoringContext, SimWorld};
 use backmux_engine::vt::{CellBgState, Rgb, VtGrid, VtParser};
@@ -146,7 +148,33 @@ fn run_self_test() -> Result<(), String> {
         return Err("both Braille and HalfBlock adapters must render settled snowbank".into());
     }
 
-    println!("backmux-engine --self-test: PASS (9/9 invariants)");
+    // 10. Dual-plane separation: fg Braille never bleeds into letter bg; explicit bg wave lifts gray text.
+    let mut gvt = VtGrid::new(2, 12);
+    VtParser::new().feed(&mut gvt, b"\x1b[38;2;128;128;128mGRAYTEXT\x1b[m");
+    let mut gsurf = PixelSurface::new(24, 8);
+    for y in 0..8 {
+        for x in 0..24 {
+            gsurf.set(x, y, Rgb::WHITE, 255);
+        }
+    }
+    let mut gcomp = Compositor::new(2, 12);
+    let f_fg = gcomp.compose(
+        &gvt, &gsurf, &BrailleAdapter, EffectDeclaration::background_only(),
+        EffectConfig::default(), UserRestrictions::default(), None, true,
+    );
+    if f_fg[0].bg != gvt.default_bg || f_fg[0].fg != Rgb::new(128, 128, 128) || f_fg[0].effect_visible {
+        return Err(format!("fg Braille bled into letter cell: {:?}", f_fg[0]));
+    }
+    gsurf.fill_bg_rect(0, 0, 16, 4, Rgb::new(120, 120, 120), 255);
+    let f_bg = gcomp.compose(
+        &gvt, &gsurf, &BrailleAdapter, EffectDeclaration::background_only(),
+        EffectConfig::default(), UserRestrictions::default(), None, true,
+    );
+    if !f_bg[0].effect_visible || rgb_to_oklab(f_bg[0].fg).l <= rgb_to_oklab(Rgb::new(128, 128, 128)).l {
+        return Err(format!("explicit gray wave failed to whiten gray text: {:?}", f_bg[0]));
+    }
+
+    println!("backmux-engine --self-test: PASS (10/10 invariants)");
     Ok(())
 }
 
@@ -312,8 +340,8 @@ fn populate_demo_vt(vt: &mut VtGrid) {
         b"     Finished release [optimized] target(s) in 0.8s",
         b"     test acceptance::ac1_to_ac12 ... \x1b[38;2;120;235;155mok\x1b[m",
         b"",
-        b"  [1] Snow  [2] Dolphin  [3] Snowball  [4] Disintegrate  [a] All",
-        b"  [p] Preset  [c] Contrast  [b] Braille/HalfBlock  [q] Quit",
+        b"  [1] Snow  [2] Dolphin  [3] Snowball  [4] Disintegrate  [5] GrayWave  [a] All",
+        b"  [w] Wave  [p] Preset   [c] Contrast  [b] Braille/HalfBlock  [q] Quit",
     ];
     for (r, line) in lines.iter().enumerate() {
         if r + 2 >= vt.rows() {
@@ -333,7 +361,8 @@ fn run_interactive() -> io::Result<()> {
     let mut use_braille = true;
     let mut preset = DisruptionPreset::BackgroundOnly;
     let mut contrast_on = true;
-    let mut mode: u8 = 0; // 0 = all, 1..=4 = single
+    let mut wave_on = false;
+    let mut mode: u8 = 0; // 0 = all fg effects, 1..=5 = single
 
     let mut vt = VtGrid::new(rows, cols);
     populate_demo_vt(&mut vt);
@@ -352,6 +381,7 @@ fn run_interactive() -> io::Result<()> {
     let mut dolphin = DolphinEffect::new(cols * 2, content_rows * 4);
     let mut snowball = SnowballEffect::new(cols * 2, content_rows * 4);
     let mut disint = DisintegrateEffect::new(8);
+    let mut wave = WaveEffect::new();
 
     let mut out = io::stdout();
     let mut last_tick_ms = 0u64;
@@ -374,16 +404,19 @@ fn run_interactive() -> io::Result<()> {
             reported_damage: Vec::new(),
         };
         let show = |idx: u8| mode == 0 || mode == idx;
+        let show_wave = wave_on || mode == 5;
         if show(1) { snow.tick(&mut ctx); active += snow.active_objects(); dormant += snow.dormant_objects(); }
         if show(2) { dolphin.tick(&mut ctx); active += dolphin.active_objects(); }
         if show(3) { snowball.tick(&mut ctx); active += snowball.active_objects(); }
         if show(4) { disint.tick(&mut ctx); active += disint.active_objects(); }
+        if show_wave { wave.tick(&mut ctx); active += wave.active_objects(); }
         let f1 = Instant::now();
 
         surf.damage.clear();
         if mode != 0 {
             surf.clear_all();
         }
+        if show_wave { wave.rasterize(&mut surf, &mut ov, &vt); }
         if show(1) { snow.rasterize(&mut surf, &mut ov, &vt); }
         if show(2) { dolphin.rasterize(&mut surf, &mut ov, &vt); }
         if show(3) { snowball.rasterize(&mut surf, &mut ov, &vt); }
@@ -408,9 +441,10 @@ fn run_interactive() -> io::Result<()> {
         comp.telemetry.pixels_changed = surf.damage.pixels_changed;
 
         let hud_inner = format!(
-            " {} | {:?} | contrast:{} | {}",
+            " {} | {:?} | wave:{} | contrast:{} | {}",
             adapter.name(),
             preset,
+            if show_wave { "on" } else { "off" },
             if contrast_on { "on" } else { "off" },
             comp.telemetry.format_hud()
         );
@@ -451,7 +485,14 @@ fn run_interactive() -> io::Result<()> {
                         b'2' => mode = 2,
                         b'3' => mode = 3,
                         b'4' => mode = 4,
+                        b'5' => mode = 5,
                         b'a' | b'A' => mode = 0,
+                        b'w' | b'W' => {
+                            wave_on = !wave_on;
+                            if !wave_on && mode != 5 {
+                                surf.clear_bg();
+                            }
+                        }
                         b'b' | b'B' => {
                             use_braille = !use_braille;
                             emitter.invalidate();

@@ -75,12 +75,15 @@ impl TileDamage {
     }
 }
 
-/// RGBA retained pixel buffer (alpha = 0 means transparent).
+/// Dual-plane retained pixel buffer (alpha = 0 means transparent):
+/// - `pixels`: sub-pixel foreground art (Braille dots, particles, sprites).
+/// - `bg_pixels`: explicit continuous background color plane (washes, waves).
 #[derive(Clone, Debug)]
 pub struct PixelSurface {
     width: usize,
     height: usize,
     pixels: Vec<(Rgb, u8)>,
+    bg_pixels: Vec<(Rgb, u8)>,
     pub damage: TileDamage,
 }
 
@@ -92,6 +95,7 @@ impl PixelSurface {
             width,
             height,
             pixels: vec![(Rgb::BLACK, 0); width * height],
+            bg_pixels: vec![(Rgb::BLACK, 0); width * height],
             damage: TileDamage::new(width, height),
         }
     }
@@ -100,7 +104,7 @@ impl PixelSurface {
     pub fn height(&self) -> usize { self.height }
 
     pub fn memory_bytes(&self) -> usize {
-        self.pixels.len() * std::mem::size_of::<(Rgb, u8)>()
+        (self.pixels.len() + self.bg_pixels.len()) * std::mem::size_of::<(Rgb, u8)>()
             + self.damage.words.len() * std::mem::size_of::<u64>()
     }
 
@@ -126,9 +130,57 @@ impl PixelSurface {
         }
     }
 
+    #[inline]
+    pub fn get_bg(&self, x: usize, y: usize) -> (Rgb, u8) {
+        if x < self.width && y < self.height {
+            self.bg_pixels[y * self.width + x]
+        } else {
+            (Rgb::BLACK, 0)
+        }
+    }
+
+    #[inline]
+    pub fn set_bg(&mut self, x: usize, y: usize, color: Rgb, alpha: u8) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let idx = y * self.width + x;
+        let next = (color, alpha);
+        if self.bg_pixels[idx] != next {
+            self.bg_pixels[idx] = next;
+            self.damage.mark_pixel(x, y);
+        }
+    }
+
+    pub fn fill_bg_rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: Rgb, alpha: u8) {
+        let x1 = x.saturating_add(w).min(self.width);
+        let y1 = y.saturating_add(h).min(self.height);
+        for py in y..y1 {
+            for px in x..x1 {
+                self.set_bg(px, py, color, alpha);
+            }
+        }
+    }
+
+    pub fn clear_bg(&mut self) {
+        for (i, px) in self.bg_pixels.iter_mut().enumerate() {
+            if px.1 != 0 {
+                *px = (Rgb::BLACK, 0);
+                self.damage.mark_pixel(i % self.width, i / self.width);
+            }
+        }
+    }
+
     pub fn clear_all(&mut self) {
         let mut any = false;
         for (i, px) in self.pixels.iter_mut().enumerate() {
+            if px.1 != 0 {
+                *px = (Rgb::BLACK, 0);
+                self.damage.mark_pixel(i % self.width, i / self.width);
+                any = true;
+            }
+        }
+        for (i, px) in self.bg_pixels.iter_mut().enumerate() {
             if px.1 != 0 {
                 *px = (Rgb::BLACK, 0);
                 self.damage.mark_pixel(i % self.width, i / self.width);
@@ -155,6 +207,7 @@ impl PixelSurface {
                 for y in y0..y1 {
                     for x in x0..x1 {
                         self.pixels[y * w + x] = (Rgb::BLACK, 0);
+                        self.bg_pixels[y * w + x] = (Rgb::BLACK, 0);
                     }
                 }
             }
