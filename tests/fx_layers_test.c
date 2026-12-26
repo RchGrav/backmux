@@ -372,7 +372,37 @@ static void auto_drain_follows_button(void) {
     fx_free(f);
 }
 
+static void storm_idle_and_calm_cadence(void) {
+    struct backmux_cell cells[W * H];
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out;
+    for (int i = 0; i < W * H; i++)
+        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
+
+    /* fx-location off (source == 0) with dry weather: idle -> fx_due_in == -1. */
+    struct fx *f = start(FX_STORM);
+    fx_world(f, NULL, true);
+    fx_set_sky(f, (struct bm_sky){.source = 0, .daylight = 1.0f, .rain = 0.0f}, NULL, 0);
+    fx_set_rain(f, BM_RAIN_REPORT);
+    assert(!fx_draw(f, &in, NULL, &out, 1000));
+    free(out.cells);
+    assert(fx_due_in(f, 1000) == -1);
+
+    /* Reported dry cloudy sky (source == 3, cloud > 0): calm 250 ms cadence. */
+    fx_set_sky(f, (struct bm_sky){.source = 3, .cloud = 0.5f, .daylight = 1.0f, .rain = 0.0f}, NULL, 0);
+    fx_set_rain(f, BM_RAIN_REPORT);
+    int64_t calm_due = fx_due_in(f, 1000);
+    assert(calm_due > FX_STEP_MS && calm_due <= 250);
+
+    /* Active reported rain switches back to active FX_STEP_MS cadence. */
+    fx_set_sky(f, (struct bm_sky){.source = 3, .cloud = 0.8f, .daylight = 1.0f, .rain = 0.8f}, NULL, 0);
+    fx_set_rain(f, BM_RAIN_REPORT);
+    int64_t wet_due = fx_due_in(f, 1000);
+    assert(wet_due >= 0 && wet_due <= FX_STEP_MS);
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
+    storm_idle_and_calm_cadence();
     submerged_selection();
     rain_on_tree_branches();
     thin_water_on_letters();

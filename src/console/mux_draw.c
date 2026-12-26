@@ -351,6 +351,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     want->app_cursor_keys = modes.app_cursor_keys;
     want->app_keypad = modes.app_keypad;
     want->bracketed_paste = modes.bracketed_paste;
+    want->focus_report = true;
     /* The process and the open menu can request unpressed pointer motion. */
     want->mouse = modes.mouse == BACKMUX_MOUSE_MOVE || mux_panels_want_motion(m) ? BACKMUX_MOUSE_MOVE : BACKMUX_MOUSE_DRAG;
     want->cursor_visible = false;
@@ -543,6 +544,10 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
 }
 
 void mux_render(struct mux *m) {
+    if (!m->sync_probed && isatty(STDOUT_FILENO)) {
+        m->sync_probed = true;
+        (void)backmux_write_all(STDOUT_FILENO, "\033[?2026$p", 9);
+    }
     mux_advertise(m);
     if (m->fl != FL_MANAGER && !m->records_background && m->manager) mux_manager_close(m);
     if (mux_manager_moving(m) || mux_fx_needs_frame(m)) m->dirty = true;
