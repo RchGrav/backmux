@@ -1,6 +1,6 @@
 //! Full interactive snow physics & snowmen engine ported from
 //! `Backmux-Snow-Physics-and-Interactions.md` (continuous `f64`, zero Braille
-//! dependency in Layer 1, retained generation-stamped rasterization).
+//! dependency in Layer 1, spatially indexed wakes, retained incremental contour).
 pub mod ball_physics;
 pub mod ball_stacks;
 pub mod balls;
@@ -10,6 +10,7 @@ pub mod math;
 pub mod piles;
 mod render;
 pub mod terrain;
+mod wakes;
 
 pub use balls::{BallId, BallSystem, SnowBall};
 pub use bank_and_slump::{ball_radius_from_mass, BaseTug, PlowBank, SnowmanSlump};
@@ -26,6 +27,7 @@ use crate::effects::Effect;
 use crate::pixel_art::PixelSurface;
 use crate::sim::EffectAuthoringContext;
 use crate::vt::{Rgb, VtGrid};
+use wakes::WakeGrid;
 
 /// Weather severity bias coefficients from §3.2.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,32 +70,23 @@ impl SnowSeverity {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Flake {
-    x: f64,
-    y: f64,
-    vx: f64,
-    vy: f64,
-    u: f64,
-    f: f64,
+pub(crate) struct Flake {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) vx: f64,
+    pub(crate) vy: f64,
+    pub(crate) u: f64,
+    pub(crate) f: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct PointerWake {
-    x: f64,
-    y: f64,
-    vx: f64,
-    vy: f64,
-    strength: f64,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct WindWisp {
-    x: f64,
-    z: f64,
-    vx: f64,
-    vz: f64,
-    seconds_left: f64,
-    seed: f64,
+pub(crate) struct WindWisp {
+    pub(crate) x: f64,
+    pub(crate) z: f64,
+    pub(crate) vx: f64,
+    pub(crate) vz: f64,
+    pub(crate) seconds_left: f64,
+    pub(crate) seed: f64,
 }
 
 /// Interactive snow scene operating in logical `8×16 p` cell coordinates
@@ -108,10 +101,16 @@ pub struct SnowSceneEffect {
     pub drift: LooseDrift,
     pub piles: SnowPiles,
     pub hand: HandController,
-    flakes: Vec<Flake>,
-    wakes: Vec<PointerWake>,
-    wisps: Vec<WindWisp>,
-    wake_anchor: Option<(f64, f64, u64)>,
+    snowing: bool,
+    exposure: f64,
+    target: usize,
+    old_pile: Vec<f64>,
+    saved_profile: Vec<(f64, f64)>,
+    pub(crate) bank_top: Vec<usize>,
+    pub(crate) painted: (u64, u64),
+    pub(crate) flakes: Vec<Flake>,
+    wakes: WakeGrid,
+    pub(crate) wisps: Vec<WindWisp>,
     rng: SplitMixSnowRng,
     pub(crate) stamp_gen: u32,
     pub(crate) stamped: Vec<u32>,
@@ -141,10 +140,16 @@ impl SnowSceneEffect {
             drift,
             piles,
             hand,
+            snowing: true,
+            exposure: 0.0,
+            target: 0,
+            old_pile: Vec::new(),
+            saved_profile: Vec::new(),
+            bank_top: Vec::new(),
+            painted: (0, 0),
             flakes: Vec::new(),
-            wakes: Vec::new(),
+            wakes: WakeGrid::new(),
             wisps: Vec::new(),
-            wake_anchor: None,
             rng: SplitMixSnowRng::new(seed),
             stamp_gen: 0,
             stamped: Vec::new(),
@@ -157,6 +162,7 @@ impl SnowSceneEffect {
     }
 
     pub fn cycle_severity(&mut self) -> SnowSeverity {
+        self.snowing = true;
         self.severity = self.severity.next();
         self.signed_wind = match self.severity {
             SnowSeverity::Light => 0.12,
@@ -169,8 +175,25 @@ impl SnowSceneEffect {
     }
 
     pub fn set_severity(&mut self, sev: SnowSeverity) {
+        self.snowing = true;
         self.severity = sev;
         self.sync_flake_population();
+    }
+
+    /// Host supplies the snow component of a report and normalized signed wind.
+    /// `None` ends fresh deposition while existing flakes finish falling.
+    pub fn apply_report(&mut self, snow: Option<SnowSeverity>, signed_wind: f64) {
+        self.signed_wind = signed_wind.clamp(-1.0, 1.0);
+        if let Some(severity) = snow {
+            self.set_severity(severity);
+        } else {
+            self.snowing = false;
+            self.target = 0;
+        }
+    }
+
+    pub fn airborne_flakes(&self) -> usize {
+        self.flakes.len()
     }
 
     pub fn clear_airborne_for_test(&mut self) {
@@ -188,8 +211,10 @@ impl SnowSceneEffect {
     pub fn prewarm_seconds(&mut self, secs: f64) {
         let secs = secs.max(0.0);
         self.sim_time_s += secs;
-        self.drift.build_up(secs);
-        self.piles.grow(secs, self.sim_time_s);
+        if !self.snowing {
+            return;
+        }
+        self.grow_snow(secs);
         self.sync_flake_population();
     }
 
@@ -200,7 +225,7 @@ impl SnowSceneEffect {
         let col = (round_js(x) as usize).min(self.drift.width.saturating_sub(1));
         let floor_z = self.drift.floor.get(col).copied().unwrap_or(1.0)
             + self.drift.depth.get(col).copied().unwrap_or(0.0)
-            + self.piles.on_box.depth.get(col).copied().unwrap_or(0.0);
+            + self.piles.on_box.depth[col].max(self.piles.ground.depth[col]);
         self.hand.balls.make(x, floor_z + base_r, 0.0, 0.0, 1300.0, 0.0, &mut self.drift, &mut self.rng);
         self.hand.balls.make(x, floor_z + base_r + 24.0, 0.0, 0.0, 550.0, 0.0, &mut self.drift, &mut self.rng);
         for _ in 0..45 {
@@ -220,6 +245,7 @@ impl SnowSceneEffect {
     }
 
     /// Feed a terminal SGR mouse event converted into surface pixel coordinates.
+    /// Only the secondary button (`button == 2`) grabs/throws; motion stirs and plows.
     pub fn handle_sgr_mouse(
         &mut self,
         ev: SgrMouseEvent,
@@ -229,51 +255,67 @@ impl SnowSceneEffect {
         cols: usize,
         rows: usize,
     ) {
+        if matches!(ev.phase, SgrMousePhase::WheelUp | SgrMousePhase::WheelDown) {
+            return;
+        }
+        if matches!(ev.phase, SgrMousePhase::Down | SgrMousePhase::Up) && ev.button != 2 {
+            return;
+        }
         let sx = (ev.col_0 as f64 + 0.5) * (surf_w as f64 / cols.max(1) as f64) * 4.0;
         let sy = (ev.row_0 as f64 + 0.5) * (surf_h as f64 / rows.max(1) as f64) * 4.0;
-        let z = self.ref_h - sy;
-        self.record_wake(sx, sy, now_ms);
-
-        let entry = self.wake_anchor.is_none();
-        self.hand.point(Vec2::new(sx, z), entry, &mut self.drift);
+        self.update_pointer(sx, sy, now_ms);
 
         match ev.phase {
-            SgrMousePhase::Down if ev.button == 2 || ev.button == 0 => {
+            SgrMousePhase::Down if ev.button == 2 => {
                 if self.hand.can_grab(&self.drift) {
                     self.hand.grab(&mut self.drift, &mut self.rng);
                 }
             }
-            SgrMousePhase::Up if ev.button == 2 || ev.button == 0 => {
+            SgrMousePhase::Up | SgrMousePhase::Move if self.hand.balls.held.is_some() => {
                 self.hand.drop(&mut self.drift, &mut self.rng);
             }
             _ => {}
         }
     }
 
-    fn record_wake(&mut self, x: f64, y: f64, now_ms: u64) {
-        if let Some((ax, ay, at)) = self.wake_anchor {
-            let dt_ms = now_ms.saturating_sub(at);
-            if dt_ms <= 250 {
-                let dx = x - ax;
-                let dy = y - ay;
-                let d = dx.hypot(dy);
-                if d < 14.0 {
-                    return;
-                }
-                let k = (0.45 + 0.6 * d / (dt_ms as f64 + 1.0)).min(1.25) * (90.0 / d).min(1.0);
-                self.wakes.push(PointerWake { x, y, vx: k * dx, vy: k * dy, strength: 1.0 });
-                if self.wakes.len() > 160 {
-                    let excess = self.wakes.len() - 160;
-                    self.wakes.drain(0..excess);
-                }
+    fn update_pointer(&mut self, x: f64, y: f64, ms: u64) {
+        let entry = !self.wakes.has_anchor();
+        let z = self.ref_h - y;
+        let h = &mut self.piles.hand;
+        let elapsed = (ms as f64 - h.at_ms).max(4.0);
+        if entry || elapsed > 200.0 {
+            h.vx = 0.0;
+            h.vy = 0.0;
+        } else {
+            let k = 1.0 - (-elapsed / 30.0).exp();
+            h.vx += k * (((x - h.x) * 1000.0 / elapsed).clamp(-1500.0, 1500.0) - h.vx);
+            h.vy += k * (((y - h.y) * 1000.0 / elapsed).clamp(-1500.0, 1500.0) - h.vy);
+        }
+        if !entry && (x != h.x || y != h.y) {
+            let mut a = x.min(h.x);
+            let mut b = x.max(h.x);
+            let mut cut_z = z;
+            if let Some(ball) = self.hand.balls.pushed.and_then(|id| self.hand.balls.get(id)) {
+                a = a.min(ball.x);
+                b = b.max(ball.x);
+                cut_z += 14.0;
+            }
+            self.piles.on_box.dig(a, b, cut_z);
+            if self.exposure > 600.0 {
+                self.piles.ground.dig(a, b, cut_z);
             }
         }
-        self.wake_anchor = Some((x, y, now_ms));
+        h.x = x;
+        h.y = y;
+        h.at_ms = ms as f64;
+        self.hand.point(Vec2::new(x, z), entry, &mut self.drift);
+        self.wakes.record(x, y, ms);
     }
 
     fn sync_flake_population(&mut self) {
         let (a_mult, _, _, _, _) = self.severity.coeffs();
         let target = round_js((self.ref_w * self.ref_h / 11_000.0 * a_mult).min(4000.0)) as usize;
+        self.target = target;
         while self.flakes.len() < target {
             self.flakes.push(Flake {
                 x: self.rng.next_f64() * self.ref_w,
@@ -284,55 +326,88 @@ impl SnowSceneEffect {
                 f: self.rng.next_f64() * 7.0,
             });
         }
-        if self.flakes.len() > target {
-            self.flakes.truncate(target);
+    }
+
+    fn grow_snow(&mut self, dt: f64) {
+        let growth = self.severity.coeffs().3;
+        let delayed = (self.exposure + dt - 600.0).clamp(0.0, dt);
+        self.exposure += dt;
+        self.drift.build_up(dt * growth);
+        self.piles.on_box.grow(math::approach(dt * growth, 360.0));
+        if delayed > 0.0 {
+            self.piles.ground.grow(math::approach(delayed * growth, 1080.0));
         }
     }
 
-    fn sample_wake(&self, x: f64, y: f64) -> (f64, f64) {
-        let (mut sx, mut sy) = (0.0, 0.0);
-        let denom = 105.0 * 105.0;
-        for w in &self.wakes {
-            let dx = x - w.x;
-            let dy = y - w.y;
-            if dx.abs() > 315.0 || dy.abs() > 315.0 {
-                continue;
-            }
-            let wt = w.strength * (-(dx * dx + dy * dy) / (2.0 * denom)).exp();
-            let spin = (w.vx * dy - w.vy * dx) / denom;
-            sx += wt * (w.vx - spin * dy);
-            sy += wt * (w.vy + spin * dx);
+    fn merge_profiles(&mut self) {
+        let p = &mut self.piles.on_box;
+        let g = &mut self.piles.ground;
+        self.saved_profile.clear();
+        for i in 0..p.width {
+            self.saved_profile.push((p.depth[i], p.stage[i]));
+            p.depth[i] = p.depth[i].max(g.depth[i]);
+            p.cut_to[i] = p.cut_to[i].min(g.cut_to[i]);
+            g.cut_to[i] = f64::INFINITY;
         }
-        let scale = (1.0f64.hypot(sx.hypot(sy) / 340.0)) / 0.4;
-        (sx / scale, sy / scale)
+        p.recompute_max();
+    }
+
+    fn split_profiles(&mut self) {
+        let p = &mut self.piles.on_box;
+        let g = &mut self.piles.ground;
+        for (i, &(depth, stage)) in self.saved_profile.iter().enumerate() {
+            let after = p.depth[i];
+            p.depth[i] = depth;
+            p.stage[i] = stage;
+            if after < depth {
+                p.lower(i, after);
+            }
+            if after < g.depth[i] {
+                g.lower(i, after);
+            }
+        }
+        p.recompute_max();
+        g.recompute_max();
     }
 
     fn step_scene(&mut self, dt: f64) {
-        let (_, v_mult, _, g_rate, storm_bias) = self.severity.coeffs();
+        let (_, v_mult, _, _, storm_bias) = self.severity.coeffs();
         let w_len = self.drift.width;
+        let has_balls = !self.hand.balls.all.is_empty();
 
-        self.wakes.retain_mut(|w| {
-            w.strength *= (-dt / 1.05).exp();
-            w.strength > 0.03
-        });
+        self.wakes.decay(dt);
 
-        let old_pile = self.piles.on_box.depth.clone();
+        if self.exposure > 600.0 {
+            self.merge_profiles();
+        }
+        if has_balls {
+            self.old_pile.clone_from(&self.piles.on_box.depth);
+        }
         self.hand.step(dt, self.ref_h, &mut self.drift, &mut self.piles.on_box, &mut self.rng);
+        if self.exposure > 600.0 {
+            self.split_profiles();
+        }
         self.sim_time_s += dt;
-        let dt_grow = dt * g_rate;
-        self.drift.build_up(dt_grow);
-        self.piles.grow(dt_grow, self.sim_time_s);
-        self.hand.balls.sink_with_pile(&old_pile, &self.drift, &self.piles.on_box);
-
+        if self.snowing {
+            self.grow_snow(dt);
+        }
+        if self.exposure > 600.0 {
+            self.merge_profiles();
+        }
         let rh = self.ref_h;
         self.piles.step_grains(dt, self.sim_time_s, 0.0, rh, rh, &mut self.rng, |_, gy| gy >= rh);
+        if has_balls {
+            self.hand.balls.sink_with_pile(&self.old_pile, &self.drift, &self.piles.on_box);
+        }
 
+        self.wakes.index(self.ref_w, self.ref_h);
         let air_x = self.signed_wind * self.signed_wind.abs() * (62.0 + 24.0 * (self.sim_time_s / 2.3).sin());
         let rw = self.ref_w;
-        for idx in 0..self.flakes.len() {
+        let mut idx = 0;
+        while idx < self.flakes.len() {
             let fl = self.flakes[idx];
             let draw_x = fl.x + (self.sim_time_s * (0.3 + fl.f * 0.04) + fl.f).sin() * (7.0 + fl.u * 12.0);
-            let (wx, wy) = self.sample_wake(draw_x, fl.y);
+            let (wx, wy) = self.wakes.sample(draw_x, fl.y, rw);
             let resp = ((3.5 + fl.u * 2.5) * dt).min(1.0);
             let mut vx = fl.vx + (wx + air_x * (0.6 + fl.u) - fl.vx) * resp;
             let mut vy = fl.vy + (wy + 30.0 * storm_bias - fl.vy) * resp;
@@ -340,38 +415,44 @@ impl SnowSceneEffect {
             let mut y = (fl.y + ((15.0 + fl.u * 20.0) * v_mult + vy) * dt).max(-20.0);
             let col = (round_js(draw_x) as usize).min(w_len.saturating_sub(1));
             let ground_y = if w_len > 0 {
-                rh - self.drift.depth[col].max(self.piles.on_box.depth[col])
+                rh - visible_height(&self.drift, &self.hand.bank.depth, &self.piles.on_box, col)
             } else {
                 rh
             };
             if y > rh || y > ground_y {
+                if self.flakes.len() > self.target {
+                    self.flakes.swap_remove(idx);
+                    continue;
+                }
                 x = self.rng.next_f64() * rw;
                 y = -4.0;
                 vx = 0.0;
                 vy = 0.0;
             }
             self.flakes[idx] = Flake { x, y, vx, vy, u: fl.u, f: fl.f };
+            idx += 1;
         }
 
         let wdt = dt.min(0.05);
-        let peak = self.piles.on_box.depth.iter().copied().fold(0.0f64, f64::max);
-        if peak > 28.0 {
+        if self.piles.on_box.max_depth > 28.0 {
             let rate = wdt * 18.0 * math::smooth(-0.3, 1.0, (self.sim_time_s * 0.9).sin());
             if self.rng.next_f64() < rate {
-                if let Some(pidx) = self.piles.on_box.depth.iter().position(|&d| (d - peak).abs() < 1e-6) {
-                    let sign = if self.signed_wind < 0.0 { -1.0 } else { 1.0 };
-                    let wx = (pidx as f64 - sign * self.rng.next_f64() * 16.0).clamp(0.0, (w_len - 1) as f64);
-                    let wz = self.piles.on_box.depth[wx as usize] + 1.0;
-                    self.wisps.push(WindWisp {
-                        x: wx,
-                        z: wz,
-                        vx: sign * (22.0 + self.rng.next_f64() * 36.0),
-                        vz: 2.0 + self.rng.next_f64() * 12.0,
-                        seconds_left: 0.6 + self.rng.next_f64() * 1.7,
-                        seed: self.rng.next_f64(),
-                    });
-                }
+                let pidx = self.piles.on_box.max_depth_col;
+                let sign = if self.signed_wind < 0.0 { -1.0 } else { 1.0 };
+                let wx = (pidx as f64 - sign * self.rng.next_f64() * 16.0).clamp(0.0, (w_len - 1) as f64);
+                let wz = self.piles.on_box.depth[wx as usize] + 1.0;
+                self.wisps.push(WindWisp {
+                    x: wx,
+                    z: wz,
+                    vx: sign * (22.0 + self.rng.next_f64() * 36.0),
+                    vz: 2.0 + self.rng.next_f64() * 12.0,
+                    seconds_left: 0.6 + self.rng.next_f64() * 1.7,
+                    seed: self.rng.next_f64(),
+                });
             }
+        }
+        if self.exposure > 600.0 {
+            self.split_profiles();
         }
         self.wisps.retain_mut(|w| {
             w.vz -= 13.0 * wdt;
@@ -391,15 +472,21 @@ impl Effect for SnowSceneEffect {
     }
 
     fn tick(&mut self, ctx: &mut EffectAuthoringContext<'_>) -> bool {
-        let dt = (ctx.dt_s as f64).clamp(0.004, 0.05);
+        let dt = ctx.dt_s as f64;
         if let Some((px, py)) = ctx.pointer_px {
             let sx = px as f64 * 4.0;
             let sy = py as f64 * 4.0;
-            self.record_wake(sx, sy, ctx.now_ms);
-            let entry = self.wake_anchor.is_none();
-            self.hand.point(Vec2::new(sx, self.ref_h - sy), entry, &mut self.drift);
+            self.update_pointer(sx, sy, ctx.now_ms);
         }
-        self.step_scene(dt);
+        if dt <= 0.0 {
+            return false;
+        }
+        let mut remaining = dt;
+        while remaining > 0.016_001 {
+            self.step_scene(0.016);
+            remaining -= 0.016;
+        }
+        self.step_scene(remaining);
         true
     }
 

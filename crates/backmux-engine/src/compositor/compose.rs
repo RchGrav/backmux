@@ -6,7 +6,7 @@ use super::color::{
     apply_contrast_mitigation_policy, oklch_to_rgb, rgb_to_oklab, suppress_bg_lightness,
 };
 use super::damage::{
-    copy_overlay, effective_char, for_each_dirty_tile, has_any_fg_in_cell, mark_overlay_dirty,
+    copy_overlay, effective_char, for_each_dirty_tile, mark_overlay_dirty,
     mark_word_rows, overlay_eq, row_shift, sample_cell_eff_bg, tile_to_cells, ComposeFlags,
 };
 pub use super::damage::VisualOverlay;
@@ -17,9 +17,10 @@ use crate::adapter::OutputAdapter;
 use crate::pixel_art::PixelSurface;
 use crate::vt::{CellAttrs, CellBitset, CellBgState, Rgb, TerminalSource, VtGrid};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompositedCell {
     pub ch: char,
+    pub combining: Option<std::sync::Arc<str>>,
     pub fg: Rgb,
     pub bg: Rgb,
     pub attrs: CellAttrs,
@@ -190,6 +191,7 @@ impl Compositor {
         self.composed.resize(
             total,
             CompositedCell {
+                combining: None,
                 ch: ' ',
                 fg: vt.default_fg(),
                 bg: vt.default_bg(),
@@ -254,6 +256,13 @@ impl Compositor {
         if vt_changed {
             let Some(dw) = vt.dirty_words() else { return false; };
             self.dirty_cells.or_words(dw);
+            if let Some(ov) = overlay.filter(|_| flags.allow_disp) {
+                for &(r, shift) in &ov.row_shift {
+                    if r < rows && shift != 0 {
+                        self.dirty_cells.mark_range(r * cols, (r + 1) * cols);
+                    }
+                }
+            }
             if self.active_bg_cells > 0 && flags.allow_contrast {
                 mark_word_rows(dw, cols, rows, &mut supp_r0, &mut supp_r1);
             }
@@ -355,7 +364,7 @@ impl Compositor {
         let (src_c, ch) = effective_char(
             vt, self.cols, r, c, shift_x, flags.allow_sub, flags.allow_disint, overlay,
         );
-        let gt = vt.cell(r, src_c).unwrap_or_default();
+        let gt = (src_c < self.cols).then(|| vt.cell(r, src_c)).flatten().unwrap_or_default();
         let default_bg = vt.default_bg();
         let base_bg = gt.bg.resolved_rgb(default_bg).unwrap_or(default_bg);
         let is_transparent = gt.bg == CellBgState::Transparent;
@@ -371,19 +380,25 @@ impl Compositor {
         });
 
         if ch == ' ' {
-            if !allow_effect_here {
+            if gt.width == 0 || !allow_effect_here {
                 return CompositedCell {
+                    combining: None,
                     ch: ' ', fg: gt.fg, bg: base_bg, attrs: gt.attrs, width: gt.width, effect_visible: false,
                 };
             }
-            let has_fg_fx = flags.allow_bg
-                && has_any_fg_in_cell(fx_surface, adapter, self.rows, self.cols, r, c);
-            if !has_fg_fx && supp_eff_bg.is_none() {
+            if !flags.allow_bg && supp_eff_bg.is_none() {
                 return CompositedCell {
+                    combining: None,
                     ch: ' ', fg: gt.fg, bg: base_bg, attrs: gt.attrs, width: gt.width, effect_visible: false,
                 };
             }
             let encoded = adapter.encode_cell_for_grid(fx_surface, self.rows, self.cols, r, c, base_bg);
+            if encoded.ch == ' ' && supp_eff_bg.is_none() {
+                return CompositedCell {
+                    combining: None,
+                    ch: ' ', fg: gt.fg, bg: base_bg, attrs: gt.attrs, width: gt.width, effect_visible: false,
+                };
+            }
             let out_bg = if let Some(eff_bg) = supp_eff_bg {
                 if matches!(gt.bg, CellBgState::ExplicitRgb(_) | CellBgState::ExplicitBlack) {
                     if flags.allow_contrast {
@@ -412,6 +427,7 @@ impl Compositor {
                 }
             }
             return CompositedCell {
+                combining: None,
                 ch: encoded.ch, fg: out_fg, bg: out_bg, attrs: gt.attrs, width: 1, effect_visible: true,
             };
         }
@@ -434,6 +450,7 @@ impl Compositor {
             }
             fx_vis = true;
         }
-        CompositedCell { ch, fg, bg, attrs: gt.attrs, width: gt.width, effect_visible: fx_vis }
+        let combining = if ch == gt.ch { vt.combining(r, src_c) } else { None };
+        CompositedCell { ch, combining, fg, bg, attrs: gt.attrs, width: gt.width, effect_visible: fx_vis }
     }
 }

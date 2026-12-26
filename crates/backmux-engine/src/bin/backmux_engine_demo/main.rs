@@ -1,8 +1,9 @@
 //! Standalone interactive tech-demo & benchmark binary for `backmux-engine`.
 //!
 //! Uses a 5-layer `LayerStack`, SGR any-event mouse tracking (`?1003h`/`?1006h`),
-//! active-only `EffectDeclaration::union`, full-pipeline telemetry, and the
-//! complete continuous-`f64` `SnowSceneEffect` with pre-warmed 3-tier snowman.
+//! fixed monotonic `16 ms` physics steps (`62.5 Hz`), separate `32 ms` render
+//! cadence (`31.25 Hz`), secondary-only grab/throw, and active-only
+//! `EffectDeclaration::union`.
 mod checks;
 
 use backmux_engine::adapter::{AnsiEmitter, BrailleAdapter, HalfBlockAdapter, OutputAdapter};
@@ -13,7 +14,7 @@ use backmux_engine::effects::{
     DisintegrateEffect, DolphinEffect, Effect, SnowballEffect, WaveEffect, WaveMode,
 };
 use backmux_engine::pixel_art::LayerStack;
-use backmux_engine::sim::{ClockId, EffectAuthoringContext, SimWorld};
+use backmux_engine::sim::{EffectAuthoringContext, SimWorld};
 use backmux_engine::snow_scene::{SgrMouseParser, SnowSceneEffect};
 use backmux_engine::vt::{VtGrid, VtParser};
 use std::io::{self, Read, Write};
@@ -86,7 +87,7 @@ fn populate_demo_vt(vt: &mut VtGrid) {
         b"\x1b[38;2;128;128;128m GRAY-ON-GRAY   \x1b[m  OKLab lifts foreground toward white when too close",
         b"\x1b[38;2;255;255;255m WHITE-ON-WHITE \x1b[m  pure #FFFFFF wave cushions text region smoothly",
         b"",
-        b"  Mouse: move to wake/plow snow, drag to grab/stack/throw/base-tug snowman",
+        b"  Mouse: move to wake/plow snow, right-drag to grab/stack/throw/base-tug snowman",
         b"  [1] SnowScene  [2] Dolphin  [3] Snowball  [4] Disintegrate  [5] WhiteWave  [a] All",
         b"  [m] ThrowBall  [s] Storm  [w] Wave  [p] Policy  [c] Contrast  [b] Braille/Half  [q] Quit",
     ];
@@ -98,6 +99,94 @@ fn populate_demo_vt(vt: &mut VtGrid) {
         parser.feed(vt, seq.as_bytes());
         parser.feed(vt, line);
     }
+}
+
+#[derive(Default)]
+struct SceneClock {
+    ms: u64,
+}
+
+impl SceneClock {
+    // Keep the fractional remainder against the monotonic epoch.
+    fn advance(&mut self, now: u64) -> std::ops::RangeInclusive<u64> {
+        let first = self.ms / 16 + 1;
+        self.ms = now / 16 * 16;
+        first..=self.ms / 16
+    }
+}
+
+#[test]
+fn mouse_wakeups_do_not_change_steps() {
+    let ticks = |times: Vec<u64>| {
+        let mut clock = SceneClock::default();
+        times.into_iter().flat_map(|ms| clock.advance(ms)).collect::<Vec<_>>()
+    };
+    let expected = (1..=125).collect::<Vec<_>>();
+    assert_eq!(ticks((0..=2000).flat_map(|t| [t, t]).collect()), expected);
+    assert_eq!(ticks(vec![0, 15, 16, 33, 127, 1999, 2000]), expected);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step_effects(
+    ticks: std::ops::RangeInclusive<u64>,
+    world: &mut SimWorld,
+    ov: &mut VisualOverlay,
+    wave: &mut WaveEffect,
+    snow: &mut SnowSceneEffect,
+    dolphin: &mut DolphinEffect,
+    snowball: &mut SnowballEffect,
+    disint: &mut DisintegrateEffect,
+    active_wave: Option<WaveMode>,
+    show_snow: bool,
+    show_dolphin: bool,
+    show_ball: bool,
+    show_disint: bool,
+    active_decls: &mut Vec<EffectDeclaration>,
+) -> (usize, usize) {
+    let mut active = 0usize;
+    let mut dormant = 0usize;
+    for step_ms in ticks {
+        ov.clear();
+        active = 0;
+        dormant = 0;
+        active_decls.clear();
+        let mut ctx = EffectAuthoringContext {
+            now_ms: step_ms * 16,
+            dt_s: 0.016,
+            world,
+            pointer_px: None,
+            last_key: None,
+            reported_damage: Vec::new(),
+        };
+        if let Some(wm) = active_wave {
+            wave.set_mode(wm);
+            wave.tick(&mut ctx);
+            active += wave.active_objects();
+            active_decls.push(wave.declaration());
+        }
+        if show_snow {
+            snow.tick(&mut ctx);
+            active += snow.active_objects();
+            dormant += snow.dormant_objects();
+            active_decls.push(snow.declaration());
+        }
+        if show_dolphin {
+            dolphin.tick(&mut ctx);
+            active += dolphin.active_objects();
+            active_decls.push(dolphin.declaration());
+        }
+        if show_ball {
+            snowball.tick(&mut ctx);
+            active += snowball.active_objects();
+            active_decls.push(snowball.declaration());
+        }
+        if show_disint {
+            disint.tick(&mut ctx);
+            active += disint.active_objects();
+            active_decls.push(disint.declaration());
+        }
+    }
+    (active, dormant)
 }
 
 fn run_interactive() -> io::Result<()> {
@@ -112,7 +201,7 @@ fn run_interactive() -> io::Result<()> {
     let mut preset = DisruptionPreset::BackgroundOnly;
     let mut contrast_on = true;
     let mut wave_mode: Option<WaveMode> = None;
-    let mut mode: u8 = 0; // 0 = SnowScene + Dolphin + Snowball
+    let mut mode: u8 = 0;
 
     let mut vt = VtGrid::new(rows, cols);
     populate_demo_vt(&mut vt);
@@ -120,9 +209,6 @@ fn run_interactive() -> io::Result<()> {
     let mut mouse_parser = SgrMouseParser::new();
 
     let mut world = SimWorld::new(surf_w, full_h, 2026);
-    let start = Instant::now();
-    world.scheduler.register(ClockId::ActiveAnimation, 33, 0, true);
-
     let mut stack = LayerStack::new(surf_w, full_h);
     let l_wave = stack.add_layer("wave");
     let l_snow = stack.add_layer("snow-scene");
@@ -143,167 +229,66 @@ fn run_interactive() -> io::Result<()> {
     let mut disint = DisintegrateEffect::new(8);
 
     let mut out = io::stdout();
-    let mut last_tick_ms = 0u64;
+    let start = Instant::now();
+    let mut clock = SceneClock::default();
+    let mut next_paint = 32u64;
+    let mut sim_total = 0u64;
+    let mut last_active = 0usize;
+    let mut last_dormant = 0usize;
+    let mut active_decls = Vec::with_capacity(5);
     let mut last_hud_ms = 0u64;
     let mut last_hud_text = String::new();
     let mut last_pipeline = (0u64, 0u64, 0u64, 0u64, 0usize, 0usize);
 
     loop {
         let now_ms = start.elapsed().as_millis() as u64;
-        let dt_s = ((now_ms.saturating_sub(last_tick_ms)) as f32 / 1000.0).clamp(0.016, 0.05);
-        last_tick_ms = now_ms;
-
-        let show_snow = mode == 0 || mode == 1;
-        let show_dolphin = mode == 0 || mode == 2;
-        let show_ball = mode == 0 || mode == 3;
-        let show_disint = mode == 4;
-        let active_wave = if mode == 5 { Some(WaveMode::White) } else { wave_mode };
-        let show_wave = active_wave.is_some();
-
-        stack.set_layer_enabled(l_wave, show_wave);
-        stack.set_layer_enabled(l_snow, show_snow);
-        stack.set_layer_enabled(l_dolphin, show_dolphin);
-        stack.set_layer_enabled(l_ball, show_ball);
-        stack.set_layer_enabled(l_disint, show_disint);
-
-        let f0 = Instant::now();
-        ov.clear();
-        let mut active = 0usize;
-        let mut dormant = 0usize;
-        let mut active_decls = Vec::with_capacity(5);
+        // Sleep until the 32 ms render boundary so quiet-pointer wakes halve syscall overhead
+        // while catching up exact 16 ms physics boundaries back-to-back before painting.
+        let timeout_ms = next_paint.saturating_sub(now_ms) as i32;
+        #[cfg(not(unix))]
         {
-            let mut ctx = EffectAuthoringContext {
-                now_ms,
-                dt_s,
-                world: &mut world,
-                pointer_px: None,
-                last_key: None,
-                reported_damage: Vec::new(),
-            };
-            if let Some(wm) = active_wave {
-                wave.set_mode(wm);
-                wave.tick(&mut ctx);
-                active += wave.active_objects();
-                active_decls.push(wave.declaration());
-            }
-            if show_snow {
-                snow.tick(&mut ctx);
-                active += snow.active_objects();
-                dormant += snow.dormant_objects();
-                active_decls.push(snow.declaration());
-            }
-            if show_dolphin {
-                dolphin.tick(&mut ctx);
-                active += dolphin.active_objects();
-                active_decls.push(dolphin.declaration());
-            }
-            if show_ball {
-                snowball.tick(&mut ctx);
-                active += snowball.active_objects();
-                active_decls.push(snowball.declaration());
-            }
-            if show_disint {
-                disint.tick(&mut ctx);
-                active += disint.active_objects();
-                active_decls.push(disint.declaration());
-            }
+            let _ = timeout_ms;
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "interactive demo requires unix event-driven poll",
+            ));
         }
-        let f1 = Instant::now();
-
-        if show_wave { wave.rasterize(stack.layer_mut(l_wave), &mut ov, &vt); }
-        if show_snow { snow.rasterize(stack.layer_mut(l_snow), &mut ov, &vt); }
-        if show_dolphin { dolphin.rasterize(stack.layer_mut(l_dolphin), &mut ov, &vt); }
-        if show_ball { snowball.rasterize(stack.layer_mut(l_ball), &mut ov, &vt); }
-        if show_disint { disint.rasterize(stack.layer_mut(l_disint), &mut ov, &vt); }
-        let composite = stack.compose_dirty();
-        let f2 = Instant::now();
-
-        let adapter: &dyn OutputAdapter = if use_braille { &BrailleAdapter } else { &HalfBlockAdapter };
-        let decl = EffectDeclaration::union(active_decls);
-        let cfg = EffectConfig {
-            apply_contrast_mitigation: contrast_on,
-            allow_visual_text_displacement: true,
-            allow_visual_text_disintegration: true,
-            ..Default::default()
-        };
-        let restrictions = UserRestrictions::from_preset(preset);
-
-        // Refresh HUD text when changed (throttled to ~200 ms so idle frames stay cheap).
-        if last_hud_text.is_empty() || now_ms.saturating_sub(last_hud_ms) >= 200 {
-            last_hud_ms = now_ms;
-            let wave_label = match active_wave {
-                None => "off",
-                Some(WaveMode::White) => "white",
-                Some(WaveMode::Gray) => "gray",
-            };
-            let (s_ns, r_ns, c_ns, e_ns, ev, em) = last_pipeline;
-            let hud_inner = format!(
-                " {} | {} | w:{} | c:{} | {}us(s{} r{} c{} e{}) ev:{} em:{} obj:{}",
-                adapter.name(),
-                snow.severity.label(),
-                wave_label,
-                if contrast_on { "on" } else { "off" },
-                (s_ns + r_ns + c_ns + e_ns) / 1000,
-                s_ns / 1000,
-                r_ns / 1000,
-                c_ns / 1000,
-                e_ns / 1000,
-                ev,
-                em,
-                active
-            );
-            let max_hud = cols.saturating_sub(2);
-            let clipped: String = hud_inner.chars().take(max_hud).collect();
-            if clipped != last_hud_text {
-                last_hud_text = clipped;
-                let hud = format!(
-                    "\x1b[{};1H\x1b[48;2;24;34;48m\x1b[38;2;215;226;240m{:<width$}\x1b[m",
-                    rows,
-                    last_hud_text,
-                    width = max_hud
-                );
-                parser.feed(&mut vt, hud.as_bytes());
-            }
-        }
-
-        let t_comp = Instant::now();
-        let _ = comp.compose(&vt, composite, adapter, decl, cfg, restrictions, Some(&ov), false);
-        let t_emit = Instant::now();
-        let (ansi, emitted) = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
-        let t_done = Instant::now();
-
-        let sim_ns = (f1 - f0).as_nanos() as u64;
-        let rast_ns = (f2 - f1).as_nanos() as u64;
-        let comp_ns = (t_emit - t_comp).as_nanos() as u64;
-        let emit_ns = (t_done - t_emit).as_nanos() as u64;
-        comp.telemetry.active_objects = active;
-        comp.telemetry.dormant_objects = dormant;
-        comp.telemetry.sim_time_ns = sim_ns;
-        comp.telemetry.raster_time_ns = rast_ns;
-        comp.telemetry.compose_time_ns = comp_ns;
-        comp.telemetry.emit_time_ns = emit_ns;
-        comp.telemetry.cpu_time_ns = sim_ns + rast_ns + comp_ns + emit_ns;
-        comp.telemetry.pixels_changed = composite.damage.pixels_changed;
-        comp.telemetry.cells_emitted = emitted;
-        comp.telemetry.memory_bytes = stack.memory_bytes();
-        last_pipeline = (sim_ns, rast_ns, comp_ns, emit_ns, comp.telemetry.cells_evaluated, emitted);
-
-        if !ansi.is_empty() {
-            out.write_all(ansi.as_bytes())?;
-            out.flush()?;
-        }
-
-        let _ = world.scheduler.take_due(now_ms);
-        let timeout_ms = world.scheduler.next_due_ms(now_ms).unwrap_or(33).min(100) as i32;
         #[cfg(unix)]
         {
             let mut pfd = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
             let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
             if rc > 0 && (pfd.revents & libc::POLLIN) != 0 {
-                let mut buf = [0u8; 64];
-                let n = io::stdin().read(&mut buf)?;
-                let (mouse_evs, keys) = mouse_parser.feed(&buf[..n]);
+                let mut raw = Vec::with_capacity(512);
+                let mut buf = [0u8; 512];
+                loop {
+                    let n = io::stdin().read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if n < buf.len() {
+                        break;
+                    }
+                    let mut p0 = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
+                    if unsafe { libc::poll(&mut p0, 1, 0) } <= 0 {
+                        break;
+                    }
+                }
                 let ev_ms = start.elapsed().as_millis() as u64;
+                let pre_ticks = clock.advance(ev_ms);
+                if !pre_ticks.is_empty() {
+                    let active_wave = if mode == 5 { Some(WaveMode::White) } else { wave_mode };
+                    let t0 = Instant::now();
+                    let (a, d) = step_effects(
+                        pre_ticks, &mut world, &mut ov, &mut wave, &mut snow, &mut dolphin,
+                        &mut snowball, &mut disint, active_wave, mode == 0 || mode == 1,
+                        mode == 0 || mode == 2, mode == 0 || mode == 3, mode == 4, &mut active_decls,
+                    );
+                    sim_total += t0.elapsed().as_nanos() as u64;
+                    last_active = a;
+                    last_dormant = d;
+                }
+                let (mouse_evs, keys) = mouse_parser.feed(&raw);
                 for mev in mouse_evs {
                     snow.handle_sgr_mouse(mev, surf_w, active_h, ev_ms, cols, content_rows);
                 }
@@ -342,6 +327,121 @@ fn run_interactive() -> io::Result<()> {
             } else {
                 let _ = mouse_parser.flush_pending();
             }
+        }
+
+        let now_ms = start.elapsed().as_millis() as u64;
+        let show_snow = mode == 0 || mode == 1;
+        let show_dolphin = mode == 0 || mode == 2;
+        let show_ball = mode == 0 || mode == 3;
+        let show_disint = mode == 4;
+        let active_wave = if mode == 5 { Some(WaveMode::White) } else { wave_mode };
+        let show_wave = active_wave.is_some();
+
+        let ticks = clock.advance(now_ms);
+        if !ticks.is_empty() {
+            let f0 = Instant::now();
+            let (a, d) = step_effects(
+                ticks, &mut world, &mut ov, &mut wave, &mut snow, &mut dolphin, &mut snowball,
+                &mut disint, active_wave, show_snow, show_dolphin, show_ball, show_disint,
+                &mut active_decls,
+            );
+            sim_total += f0.elapsed().as_nanos() as u64;
+            last_active = a;
+            last_dormant = d;
+        }
+        if clock.ms < next_paint {
+            continue;
+        }
+        next_paint = (clock.ms / 32 + 1) * 32;
+
+        stack.set_layer_enabled(l_wave, show_wave);
+        stack.set_layer_enabled(l_snow, show_snow);
+        stack.set_layer_enabled(l_dolphin, show_dolphin);
+        stack.set_layer_enabled(l_ball, show_ball);
+        stack.set_layer_enabled(l_disint, show_disint);
+
+        let f1 = Instant::now();
+        if show_wave { wave.rasterize(stack.layer_mut(l_wave), &mut ov, &vt); }
+        if show_snow { snow.rasterize(stack.layer_mut(l_snow), &mut ov, &vt); }
+        if show_dolphin { dolphin.rasterize(stack.layer_mut(l_dolphin), &mut ov, &vt); }
+        if show_ball { snowball.rasterize(stack.layer_mut(l_ball), &mut ov, &vt); }
+        if show_disint { disint.rasterize(stack.layer_mut(l_disint), &mut ov, &vt); }
+        let composite = stack.compose_dirty();
+        let f2 = Instant::now();
+
+        let adapter: &dyn OutputAdapter = if use_braille { &BrailleAdapter } else { &HalfBlockAdapter };
+        let decl = EffectDeclaration::union(active_decls.iter().copied());
+        let cfg = EffectConfig {
+            apply_contrast_mitigation: contrast_on,
+            allow_visual_text_displacement: true,
+            allow_visual_text_disintegration: true,
+            ..Default::default()
+        };
+        let restrictions = UserRestrictions::from_preset(preset);
+
+        if last_hud_text.is_empty() || now_ms.saturating_sub(last_hud_ms) >= 200 {
+            last_hud_ms = now_ms;
+            let wave_label = match active_wave {
+                None => "off",
+                Some(WaveMode::White) => "white",
+                Some(WaveMode::Gray) => "gray",
+            };
+            let (s_ns, r_ns, c_ns, e_ns, ev, em) = last_pipeline;
+            let hud_inner = format!(
+                " {} | {} | w:{} | c:{} | {}us(s{} r{} c{} e{}) ev:{} em:{} obj:{}",
+                adapter.name(),
+                snow.severity.label(),
+                wave_label,
+                if contrast_on { "on" } else { "off" },
+                (s_ns + r_ns + c_ns + e_ns) / 1000,
+                s_ns / 1000,
+                r_ns / 1000,
+                c_ns / 1000,
+                e_ns / 1000,
+                ev,
+                em,
+                last_active
+            );
+            let max_hud = cols.saturating_sub(2);
+            let clipped: String = hud_inner.chars().take(max_hud).collect();
+            if clipped != last_hud_text {
+                last_hud_text = clipped;
+                let hud = format!(
+                    "\x1b[{};1H\x1b[48;2;24;34;48m\x1b[38;2;215;226;240m{:<width$}\x1b[m",
+                    rows,
+                    last_hud_text,
+                    width = max_hud
+                );
+                parser.feed(&mut vt, hud.as_bytes());
+            }
+        }
+
+        let t_comp = Instant::now();
+        let _ = comp.compose(&vt, composite, adapter, decl, cfg, restrictions, Some(&ov), false);
+        let t_emit = Instant::now();
+        let (ansi, emitted) = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
+        vt.clear_dirty();
+        let t_done = Instant::now();
+
+        let sim_ns = std::mem::take(&mut sim_total);
+        let rast_ns = (f2 - f1).as_nanos() as u64;
+        let comp_ns = (t_emit - t_comp).as_nanos() as u64;
+        let emit_ns = (t_done - t_emit).as_nanos() as u64;
+        comp.telemetry.active_objects = last_active;
+        comp.telemetry.dormant_objects = last_dormant;
+        comp.telemetry.sim_time_ns = sim_ns;
+        comp.telemetry.raster_time_ns = rast_ns;
+        comp.telemetry.compose_time_ns = comp_ns;
+        comp.telemetry.emit_time_ns = emit_ns;
+        comp.telemetry.cpu_time_ns = sim_ns + rast_ns + comp_ns + emit_ns;
+        comp.telemetry.pixels_changed = composite.damage.pixels_changed;
+        comp.telemetry.cells_emitted = emitted;
+        comp.telemetry.memory_bytes = stack.memory_bytes();
+        last_pipeline = (sim_ns, rast_ns, comp_ns, emit_ns, comp.telemetry.cells_evaluated, emitted);
+
+        if !ansi.is_empty() {
+            out.write_all(ansi.as_bytes())?;
+            out.flush()?;
         }
     }
 }

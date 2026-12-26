@@ -56,7 +56,10 @@ impl Effect for WaveEffect {
     }
 
     fn tick(&mut self, ctx: &mut EffectAuthoringContext<'_>) -> bool {
-        let dt = ctx.dt_s.clamp(0.001, 0.25);
+        if ctx.dt_s <= 0.0 {
+            return false;
+        }
+        let dt = ctx.dt_s.min(0.25);
         self.phase = (self.phase + dt * self.speed).rem_euclid(1.0);
         true
     }

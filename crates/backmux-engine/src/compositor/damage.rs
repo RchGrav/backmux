@@ -76,8 +76,13 @@ pub(crate) fn effective_char(
     allow_disint: bool,
     overlay: Option<&VisualOverlay>,
 ) -> (usize, char) {
-    let src_c = (c as i32 - shift_x).clamp(0, cols as i32 - 1) as usize;
-    let mut ch = vt.cell(r, src_c).map_or(' ', |cell| cell.ch);
+    let src_c = (c as i64 - i64::from(shift_x)) as usize;
+    if src_c >= cols { return (cols, ' '); }
+    let cell = vt.cell(r, src_c).unwrap_or_default();
+    if (cell.width == 2 && c + 1 == cols) || (cell.width == 0 && c == 0) {
+        return (cols, ' ');
+    }
+    let mut ch = cell.ch;
     if allow_sub {
         if let Some((_, _, g)) = overlay
             .and_then(|o| o.substituted_glyphs.iter().find(|&&(rr, cc, _)| rr == r && cc == c))
@@ -123,26 +128,6 @@ pub(crate) fn sample_cell_eff_bg(
     adapter
         .encode_cell_for_grid(fx_surface, rows, cols, r, c, base_bg)
         .explicit_bg
-}
-
-#[inline]
-pub(crate) fn has_any_fg_in_cell(
-    surf: &PixelSurface,
-    adapter: &dyn OutputAdapter,
-    rows: usize,
-    cols: usize,
-    r: usize,
-    c: usize,
-) -> bool {
-    let (x0, y0, x1, y1) = adapter.cell_pixel_rect(surf.width(), surf.height(), rows, cols, r, c);
-    for py in y0..y1 {
-        for px in x0..x1 {
-            if surf.get(px, py).1 > 0 {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 #[inline]

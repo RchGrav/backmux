@@ -187,7 +187,7 @@ fn defect_4_halfblock_adapter_maps_full_braille_surface_without_cropping() {
         None,
         true,
     );
-    let br = f[(rows - 1) * cols + (cols - 1)];
+    let br = &f[(rows - 1) * cols + (cols - 1)];
     assert!(br.effect_visible, "bottom-right corner must remain visible under HalfBlockAdapter");
     assert_ne!(br.ch, ' ');
 }
@@ -243,7 +243,7 @@ fn vt_split_utf8_osc_wide_combining_and_ansi_attrs() {
     let mut emitter = AnsiEmitter::new(4, 24);
     let (ansi, _) = emitter.emit(f, None);
     assert!(ansi.contains("\x1b[0;1;3;4;7m"), "expected combined SGR attrs in output");
-    assert!(ansi.contains("雪eZ!"), "wide char must not be overwritten by continuation");
+    assert!(ansi.contains("雪e\u{301}Z!"), "wide char must not be overwritten by continuation");
 }
 
 struct MockExternalSource {

@@ -57,7 +57,10 @@ impl Effect for DisintegrateEffect {
     }
 
     fn tick(&mut self, ctx: &mut EffectAuthoringContext<'_>) -> bool {
-        let dt = ctx.dt_s.clamp(0.001, 0.25);
+        if ctx.dt_s <= 0.0 {
+            return false;
+        }
+        let dt = ctx.dt_s.min(0.25);
         self.wave_phase = (self.wave_phase + dt * 3.0).rem_euclid(std::f32::consts::TAU);
         if !self.seeded {
             for i in 0..24 {

@@ -163,6 +163,13 @@ impl LayerStack {
         let total_tiles = tx_count * ty_count;
         let w = self.width;
         let h = self.height;
+        let enabled_idx: Vec<usize> = self
+            .layers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| l.enabled.then_some(i))
+            .collect();
+        let single = (enabled_idx.len() == 1).then(|| enabled_idx[0]);
 
         for wi in 0..nw {
             let mut fg_bits = self.dirty_fg[wi];
@@ -179,10 +186,19 @@ impl LayerStack {
                 let y0 = (tidx / tx_count) * TILE_SIZE;
                 let x1 = (x0 + TILE_SIZE).min(w);
                 let y1 = (y0 + TILE_SIZE).min(h);
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        let (c, a) = blend_fg_at(&self.layers, x, y);
-                        self.composite.set(x, y, c, a);
+                if let Some(li) = single {
+                    for y in y0..y1 {
+                        let row = self.layers[li].surface.fg_row(y);
+                        for (x, &(c, a)) in row.iter().enumerate().take(x1).skip(x0) {
+                            self.composite.set(x, y, c, a);
+                        }
+                    }
+                } else {
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let (c, a) = blend_fg_at(&self.layers, &enabled_idx, x, y);
+                            self.composite.set(x, y, c, a);
+                        }
                     }
                 }
             }
@@ -199,7 +215,7 @@ impl LayerStack {
                 let y1 = (y0 + TILE_SIZE).min(h);
                 for y in y0..y1 {
                     for x in x0..x1 {
-                        let (c, a) = blend_bg_at(&self.layers, x, y);
+                        let (c, a) = blend_bg_at(&self.layers, &enabled_idx, x, y);
                         self.composite.set_bg(x, y, c, a);
                     }
                 }
@@ -211,13 +227,10 @@ impl LayerStack {
 }
 
 #[inline]
-fn blend_fg_at(layers: &[Layer], x: usize, y: usize) -> (Rgb, u8) {
+fn blend_fg_at(layers: &[Layer], enabled: &[usize], x: usize, y: usize) -> (Rgb, u8) {
     let mut out = (Rgb::BLACK, 0u8);
-    for layer in layers {
-        if !layer.enabled {
-            continue;
-        }
-        let (c, a) = layer.surface.get(x, y);
+    for &li in enabled {
+        let (c, a) = layers[li].surface.get(x, y);
         if a == 0 {
             continue;
         }
@@ -231,13 +244,10 @@ fn blend_fg_at(layers: &[Layer], x: usize, y: usize) -> (Rgb, u8) {
 }
 
 #[inline]
-fn blend_bg_at(layers: &[Layer], x: usize, y: usize) -> (Rgb, u8) {
+fn blend_bg_at(layers: &[Layer], enabled: &[usize], x: usize, y: usize) -> (Rgb, u8) {
     let mut out = (Rgb::BLACK, 0u8);
-    for layer in layers {
-        if !layer.enabled {
-            continue;
-        }
-        let (c, a) = layer.surface.get_bg(x, y);
+    for &li in enabled {
+        let (c, a) = layers[li].surface.get_bg(x, y);
         if a == 0 {
             continue;
         }

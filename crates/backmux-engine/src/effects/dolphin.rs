@@ -77,7 +77,10 @@ impl Effect for DolphinEffect {
     }
 
     fn tick(&mut self, ctx: &mut EffectAuthoringContext<'_>) -> bool {
-        let dt = ctx.dt_s.clamp(0.001, 0.25);
+        if ctx.dt_s <= 0.0 {
+            return false;
+        }
+        let dt = ctx.dt_s.min(0.25);
         self.world_w = ctx.world.width_px;
         self.x += self.speed_x * dt;
         if self.x > self.world_w + 4.0 {

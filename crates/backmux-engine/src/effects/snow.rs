@@ -155,7 +155,10 @@ impl Effect for SnowEffect {
             return false;
         }
 
-        let dt = ctx.dt_s.clamp(0.001, 0.25);
+        if ctx.dt_s <= 0.0 {
+            return false;
+        }
+        let dt = ctx.dt_s.min(0.25);
         let wind = env.wind_x;
         let w_f = self.width_px as f32;
         let mut i = 0;
