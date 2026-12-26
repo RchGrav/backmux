@@ -40,6 +40,13 @@ static int io_nothing(void *ctx) {
 bool mux_th_linked(const struct mux_th_src *src) { return src->link != NULL; }
 
 static th_reader *open_here(const struct mux *m, const struct pane *p, struct mux_th_src *src) {
+    if (!p->ended && p->sock[0]) {
+        unsigned char *rep = NULL;
+        size_t rep_len = 0;
+        struct backmux_control ctl = {.deadline = mux_mono_ms() + 500, .wake = -1};
+        (void)backmux_console_exchange(p->sock, "flush\n", 6, &rep, &rep_len, &ctl);
+        free(rep);
+    }
     char path[BACKMUX_PATH_MAX];
     th_reader *r = NULL;
     if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.runs", m->store->log_dir, p->id) != 0) return NULL;

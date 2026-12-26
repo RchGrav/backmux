@@ -1177,6 +1177,7 @@ static void dispatch_control(struct broker *b, struct control_client *c) {
     else if (!strcmp(req, "signal")) handle_signal(b, c, args);
     else if (!strcmp(req, "msg")) handle_msg(b, c, args, rest);
     else if (!strcmp(req, "nested")) handle_nested(b, c, args);
+    else if (!strcmp(req, "flush")) { (void)bm_broker_tap_flush(b->capture.tap); control_replyf(c, "ok\n"); }
     else if (!strcmp(req, "input_source")) control_replyf(c, "ok send_age=%lld attach_age=%lld\n", (long long)(b->last_send_ms ? now_ms() - b->last_send_ms : -1), (long long)(b->last_attach_ms ? now_ms() - b->last_attach_ms : -1));
     else if (!strcmp(req, "exec")) {
         const char *error = b->inq_len ? "shell input is pending" :
@@ -1188,11 +1189,8 @@ static void dispatch_control(struct broker *b, struct control_client *c) {
         if (reply) control_reply(c, reply, NULL, 0);
         free(reply);
         pump_shell_exec(b); /* a status ends the execution: reply to exec now */
-    }
-    else if (!strcmp(req, "wait")) {
-        handle_wait(c, args);
-        if (c->fd >= 0) check_wait(b, c, now_ms());
-    } else control_replyf(c, "error unknown request '%s'\n", req);
+    } else if (!strcmp(req, "wait")) { handle_wait(c, args); if (c->fd >= 0) check_wait(b, c, now_ms()); }
+    else control_replyf(c, "error unknown request '%s'\n", req);
 }
 
 /* Read what is available; dispatch once the length-prefixed request is whole. */

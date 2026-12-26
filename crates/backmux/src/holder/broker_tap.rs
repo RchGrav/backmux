@@ -167,6 +167,12 @@ impl BrokerTap {
         Ok(())
     }
 
+    pub fn flush(&self) -> bool {
+        let (tx, rx) = mpsc::channel();
+        self.shared.push_event(TapEvent::Flush(tx));
+        rx.recv_timeout(Duration::from_millis(500)).unwrap_or(false)
+    }
+
     pub fn push_exit(&self, exit_code: i32)->bool {
         // The final picture and bitmap must be visible before the broker
         // reports the end of this run to a waiting viewer.
@@ -287,6 +293,10 @@ fn run_tap_loop(
             shared.consumed();
             match ev {
                 TapEvent::Output(bytes) => {
+                    if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
+                        failed |= !publish(&mut core, &mut clients, &mut writer);
+                        beat_deadline = None;
+                    }
                     feed_observer_bytes(&mut core, &bytes, is_pty);
                     if core.needs_beat_timer() && beat_deadline.is_none() {
                         beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
@@ -301,6 +311,10 @@ fn run_tap_loop(
                 }
                 TapEvent::Resize(r, c) => {
                     if th::pinot::valid_terminal_size(r, c) {
+                        if core.beat_dirty && !core.vt.sync_held() {
+                            failed |= !publish(&mut core, &mut clients, &mut writer);
+                            beat_deadline = None;
+                        }
                         core.vt.on_resize(&mut core.rec, r, c);
                         core.snapshot_gen = core.snapshot_gen.saturating_add(1);
                         core.beat_dirty = true;
@@ -310,6 +324,13 @@ fn run_tap_loop(
                     }
                 }
                 TapEvent::Record(sink)=>writer=Some(sink),
+                TapEvent::Flush(done) => {
+                    if (core.beat_dirty || core.rec.has_active_spinners()) && !core.vt.sync_held() {
+                        failed |= !publish(&mut core, &mut clients, &mut writer);
+                        beat_deadline = core.needs_beat_timer().then(|| Instant::now() + Duration::from_nanos(BEAT_NS));
+                    }
+                    let _ = done.send(!failed);
+                }
                 TapEvent::Exit(code,done) => {
                     core.vt.finish(&mut core.rec);
                     failed |= !publish(&mut core,&mut clients,&mut writer);

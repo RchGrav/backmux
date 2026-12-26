@@ -19,6 +19,7 @@ pub enum TapEvent {
     Resize(u16, u16),
     Pointer(Vec<th::pinot::mouse::MouseEvent>),
     Record(Box<th::pinot::chunks::ChunkWriter>),
+    Flush(std::sync::mpsc::Sender<bool>),
     Exit(i32, std::sync::mpsc::Sender<bool>),
     Stop,
 }

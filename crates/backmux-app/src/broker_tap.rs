@@ -72,6 +72,11 @@ pub unsafe extern "C" fn bm_broker_tap_record(tap:*mut BrokerTap,log:*const c_ch
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn bm_broker_tap_flush(tap: *mut BrokerTap) -> bool {
+    tap.as_ref().is_some_and(BrokerTap::flush)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn bm_broker_tap_push_exit(tap: *mut BrokerTap, exit_code: i32)->bool {
     tap.as_ref().is_some_and(|t|t.push_exit(exit_code))
 }
