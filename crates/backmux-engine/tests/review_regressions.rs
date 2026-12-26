@@ -291,3 +291,58 @@ fn terminal_source_trait_bypasses_vt_parser() {
     );
     assert_eq!(f[0].ch, 'P');
 }
+
+#[test]
+fn snow_scene_stationary_snowman_emits_zero_false_damage() {
+    let (rows, cols) = (24, 60);
+    let vt = VtGrid::new(rows, cols);
+    let mut surf = PixelSurface::new(cols * 2, rows * 4);
+    let mut comp = Compositor::new(rows, cols);
+    let mut ov = backmux_engine::compositor::VisualOverlay::default();
+    let mut scene = SnowSceneEffect::new(cols * 2, (rows - 1) * 4, 2026);
+    scene.prewarm_seconds(45.0);
+    scene.spawn_demo_snowman(0.65);
+    scene.clear_airborne_for_test();
+
+    // First rasterize paints the settled snowbank + 3-tier snowman.
+    scene.rasterize(&mut surf, &mut ov, &vt);
+    let _ = comp.compose(
+        &vt,
+        &surf,
+        &BrailleAdapter,
+        scene.declaration(),
+        EffectConfig::default(),
+        UserRestrictions::default(),
+        None,
+        false,
+    );
+    assert!(surf.damage.pixels_changed > 0);
+
+    // Second rasterize with identical stationary geometry must produce 0 changed px and 0 eval.
+    surf.damage.clear();
+    scene.rasterize(&mut surf, &mut ov, &vt);
+    assert_eq!(
+        surf.damage.pixels_changed, 0,
+        "stationary snowman + snowbank must emit zero false pixel damage"
+    );
+    let _ = comp.compose(
+        &vt,
+        &surf,
+        &BrailleAdapter,
+        scene.declaration(),
+        EffectConfig::default(),
+        UserRestrictions::default(),
+        None,
+        false,
+    );
+    assert_eq!(
+        comp.telemetry.cells_evaluated, 0,
+        "stationary snowman + snowbank must evaluate 0 cells"
+    );
+    // Reserve bottom row untouched when scene_px_h == (rows - 1) * 4.
+    for x in 0..surf.width() {
+        for y in (rows - 1) * 4..surf.height() {
+            assert_eq!(surf.get(x, y).1, 0, "HUD pixel row must remain empty");
+        }
+    }
+}

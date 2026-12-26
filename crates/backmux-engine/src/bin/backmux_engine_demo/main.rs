@@ -105,7 +105,8 @@ fn run_interactive() -> io::Result<()> {
     let _guard = RawTermGuard::enter();
     let (rows, cols) = term_size();
     let content_rows = rows.saturating_sub(1).max(1);
-    let (surf_w, surf_h) = (cols * 2, content_rows * 4);
+    let (surf_w, active_h) = (cols * 2, content_rows * 4);
+    let full_h = rows * 4;
 
     let mut use_braille = true;
     let mut preset = DisruptionPreset::BackgroundOnly;
@@ -118,11 +119,11 @@ fn run_interactive() -> io::Result<()> {
     let mut parser = VtParser::new();
     let mut mouse_parser = SgrMouseParser::new();
 
-    let mut world = SimWorld::new(surf_w, surf_h, 2026);
+    let mut world = SimWorld::new(surf_w, full_h, 2026);
     let start = Instant::now();
     world.scheduler.register(ClockId::ActiveAnimation, 33, 0, true);
 
-    let mut stack = LayerStack::new(surf_w, surf_h);
+    let mut stack = LayerStack::new(surf_w, full_h);
     let l_wave = stack.add_layer("wave");
     let l_snow = stack.add_layer("snow-scene");
     let l_dolphin = stack.add_layer("dolphin");
@@ -134,11 +135,11 @@ fn run_interactive() -> io::Result<()> {
     let mut ov = VisualOverlay::default();
 
     let mut wave = WaveEffect::new();
-    let mut snow = SnowSceneEffect::new(surf_w, surf_h, 2026);
+    let mut snow = SnowSceneEffect::new(surf_w, active_h, 2026);
     snow.prewarm_seconds(45.0);
     snow.spawn_demo_snowman(0.72);
-    let mut dolphin = DolphinEffect::new(surf_w, surf_h);
-    let mut snowball = SnowballEffect::new(surf_w, surf_h);
+    let mut dolphin = DolphinEffect::new(surf_w, active_h);
+    let mut snowball = SnowballEffect::new(surf_w, active_h);
     let mut disint = DisintegrateEffect::new(8);
 
     let mut out = io::stdout();
@@ -304,7 +305,7 @@ fn run_interactive() -> io::Result<()> {
                 let (mouse_evs, keys) = mouse_parser.feed(&buf[..n]);
                 let ev_ms = start.elapsed().as_millis() as u64;
                 for mev in mouse_evs {
-                    snow.handle_sgr_mouse(mev, surf_w, surf_h, ev_ms, cols, content_rows);
+                    snow.handle_sgr_mouse(mev, surf_w, active_h, ev_ms, cols, content_rows);
                 }
                 for b in keys {
                     match b {
