@@ -1,142 +1,137 @@
-//! Built-in native agent harness specifications.
+//! Curated native agent harness database backed by `assets/harnesses.json`.
+//!
+//! All 46 upstream ACP registry entries (unwrapped to real native CLIs with
+//! `-acp` flags stripped) plus `aider` (= 47 harnesses) live in the embedded
+//! database with zero hardcoded tiny `BUILTINS` list.
+
+use serde::Deserialize;
+use std::sync::OnceLock;
+
+const CURATED_DB_JSON: &str = include_str!("../../assets/harnesses.json");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltinHarness {
     pub id: &'static str,
+    pub registry_raw_id: &'static str,
+    pub version: &'static str,
     pub display_name: &'static str,
     pub compact_name: &'static str,
+    pub description: &'static str,
     pub bin: &'static str,
     pub aliases: &'static [&'static str],
+    pub icon_url: Option<&'static str>,
     pub login_args: &'static [&'static str],
     pub skip_permissions_args: &'static [&'static str],
     pub permission_conflict_flags: &'static [&'static str],
     pub env_overrides: &'static [(&'static str, &'static str)],
     pub secret_mappings: &'static [(&'static str, &'static str)],
+    pub account_markers: &'static [&'static str],
     pub default_models: &'static [&'static str],
+    pub legacy_of: Option<&'static str>,
+    pub detail_toggle_key: Option<&'static str>,
+    pub distribution_json: &'static str,
 }
 
-pub(super) const BUILTINS: &[BuiltinHarness] = &[
-    BuiltinHarness {
-        id: "claude",
-        display_name: "Claude Code",
-        compact_name: "Claude Code",
-        bin: "claude",
-        aliases: &["claude-acp", "claude-code"],
-        login_args: &["auth", "login"],
-        skip_permissions_args: &["--dangerously-skip-permissions"],
-        permission_conflict_flags: &["--dangerously-skip-permissions", "--permission-mode"],
-        env_overrides: &[],
-        secret_mappings: &[
-            ("ANTHROPIC_API_KEY", "anthropic-api-key"),
-            ("CLAUDE_CODE_OAUTH_TOKEN", "claude-token"),
-        ],
-        default_models: &["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
-    },
-    BuiltinHarness {
-        id: "codex",
-        display_name: "Codex",
-        compact_name: "Codex",
-        bin: "codex",
-        aliases: &["codex-acp"],
-        login_args: &["login"],
-        skip_permissions_args: &["--dangerously-bypass-approvals-and-sandbox"],
-        permission_conflict_flags: &[
-            "--dangerously-bypass-approvals-and-sandbox", "--yolo", "-a", "--ask-for-approval", "--full-auto",
-        ],
-        env_overrides: &[("CODEX_EXEC_SERVER_URL", "")],
-        secret_mappings: &[("OPENAI_API_KEY", "openai-api-key")],
-        default_models: &["o3", "gpt-5", "gpt-5-codex"],
-    },
-    BuiltinHarness {
-        id: "agy",
-        display_name: "Google Antigravity",
-        compact_name: "Antigravity",
-        bin: "agy",
-        aliases: &["antigravity", "antigravity-acp"],
-        login_args: &["login"],
-        skip_permissions_args: &["--dangerously-skip-permissions"],
-        permission_conflict_flags: &["--dangerously-skip-permissions"],
-        env_overrides: &[],
-        secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
-        default_models: &["gemini-2.5-pro", "gemini-2.5-flash", "claude-sonnet-4-6"],
-    },
-    BuiltinHarness {
-        id: "gemini",
-        display_name: "Gemini CLI",
-        compact_name: "Gemini CLI",
-        bin: "gemini",
-        aliases: &["gemini-cli"],
-        login_args: &[],
-        skip_permissions_args: &["--yolo"],
-        permission_conflict_flags: &["--yolo", "-y", "--approval-mode"],
-        env_overrides: &[],
-        secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
-        default_models: &["gemini-2.5-pro", "gemini-2.5-flash"],
-    },
-    BuiltinHarness {
-        id: "opencode",
-        display_name: "OpenCode",
-        compact_name: "OpenCode",
-        bin: "opencode",
-        aliases: &["opencode-v2"],
-        login_args: &["auth", "login"],
-        skip_permissions_args: &["--auto"],
-        permission_conflict_flags: &["--auto"],
-        env_overrides: &[],
-        secret_mappings: &[
-            ("ANTHROPIC_API_KEY", "anthropic-api-key"),
-            ("OPENAI_API_KEY", "openai-api-key"),
-            ("GEMINI_API_KEY", "gemini-api-key"),
-        ],
-        default_models: &["claude-sonnet-4-6", "gpt-5", "gemini-2.5-pro"],
-    },
-    BuiltinHarness {
-        id: "aider",
-        display_name: "Aider",
-        compact_name: "Aider",
-        bin: "aider",
-        aliases: &[],
-        login_args: &[],
-        skip_permissions_args: &["--yes"],
-        permission_conflict_flags: &["--yes"],
-        env_overrides: &[],
-        secret_mappings: &[
-            ("ANTHROPIC_API_KEY", "anthropic-api-key"),
-            ("OPENAI_API_KEY", "openai-api-key"),
-            ("GEMINI_API_KEY", "gemini-api-key"),
-        ],
-        default_models: &["claude-sonnet-4-6", "gpt-5"],
-    },
-    BuiltinHarness {
-        id: "goose",
-        display_name: "Goose",
-        compact_name: "Goose",
-        bin: "goose",
-        aliases: &["goose-acp"],
-        login_args: &["configure"],
-        skip_permissions_args: &[],
-        permission_conflict_flags: &[],
-        env_overrides: &[],
-        secret_mappings: &[
-            ("ANTHROPIC_API_KEY", "anthropic-api-key"),
-            ("OPENAI_API_KEY", "openai-api-key"),
-        ],
-        default_models: &["claude-sonnet-4-6", "gpt-5"],
-    },
-    BuiltinHarness {
-        id: "cline",
-        display_name: "Cline",
-        compact_name: "Cline",
-        bin: "cline",
-        aliases: &["cline-acp"],
-        login_args: &[],
-        skip_permissions_args: &[],
-        permission_conflict_flags: &[],
-        env_overrides: &[],
-        secret_mappings: &[
-            ("ANTHROPIC_API_KEY", "anthropic-api-key"),
-            ("OPENAI_API_KEY", "openai-api-key"),
-        ],
-        default_models: &["claude-sonnet-4-6", "gpt-5"],
-    },
-];
+impl BuiltinHarness {
+    pub fn is_legacy(&self) -> bool {
+        self.legacy_of.is_some()
+    }
+}
+
+#[derive(Deserialize)]
+struct RawDb {
+    harnesses: Vec<RawHarness>,
+}
+
+#[derive(Deserialize)]
+struct RawHarness {
+    id: String,
+    registry_raw_id: String,
+    #[serde(default = "default_version")]
+    version: String,
+    display_name: String,
+    compact_name: String,
+    #[serde(default)]
+    description: String,
+    bin: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    icon_url: Option<String>,
+    #[serde(default)]
+    login_args: Vec<String>,
+    #[serde(default)]
+    skip_permissions_args: Vec<String>,
+    #[serde(default)]
+    permission_conflict_flags: Vec<String>,
+    #[serde(default)]
+    env_overrides: Vec<(String, String)>,
+    #[serde(default)]
+    secret_mappings: Vec<(String, String)>,
+    #[serde(default)]
+    account_markers: Vec<String>,
+    #[serde(default)]
+    default_models: Vec<String>,
+    #[serde(default)]
+    legacy_of: Option<String>,
+    #[serde(default)]
+    detail_toggle_key: Option<String>,
+    #[serde(default)]
+    distribution: serde_json::Value,
+}
+
+fn default_version() -> String {
+    "latest".to_string()
+}
+
+fn leak_str(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn leak_str_slice(v: Vec<String>) -> &'static [&'static str] {
+    let items: Vec<&'static str> = v.into_iter().map(leak_str).collect();
+    Box::leak(items.into_boxed_slice())
+}
+
+fn leak_pair_slice(v: Vec<(String, String)>) -> &'static [(&'static str, &'static str)] {
+    let items: Vec<(&'static str, &'static str)> =
+        v.into_iter().map(|(a, b)| (leak_str(a), leak_str(b))).collect();
+    Box::leak(items.into_boxed_slice())
+}
+
+/// Returns all 47 curated native harness records loaded once from the embedded database.
+pub(super) fn curated_harnesses() -> &'static [BuiltinHarness] {
+    static HARNESSES: OnceLock<Vec<BuiltinHarness>> = OnceLock::new();
+    HARNESSES
+        .get_or_init(|| {
+            let db: RawDb =
+                serde_json::from_str(CURATED_DB_JSON).expect("embedded harnesses.json must be valid");
+            db.harnesses
+                .into_iter()
+                .map(|r| BuiltinHarness {
+                    id: leak_str(r.id),
+                    registry_raw_id: leak_str(r.registry_raw_id),
+                    version: leak_str(r.version),
+                    display_name: leak_str(r.display_name),
+                    compact_name: leak_str(r.compact_name),
+                    description: leak_str(r.description),
+                    bin: leak_str(r.bin),
+                    aliases: leak_str_slice(r.aliases),
+                    icon_url: r.icon_url.map(leak_str),
+                    login_args: leak_str_slice(r.login_args),
+                    skip_permissions_args: leak_str_slice(r.skip_permissions_args),
+                    permission_conflict_flags: leak_str_slice(r.permission_conflict_flags),
+                    env_overrides: leak_pair_slice(r.env_overrides),
+                    secret_mappings: leak_pair_slice(r.secret_mappings),
+                    account_markers: leak_str_slice(r.account_markers),
+                    default_models: leak_str_slice(r.default_models),
+                    legacy_of: r.legacy_of.map(leak_str),
+                    detail_toggle_key: r.detail_toggle_key.map(leak_str),
+                    distribution_json: leak_str(
+                        serde_json::to_string(&r.distribution).unwrap_or_else(|_| "{}".to_string()),
+                    ),
+                })
+                .collect()
+        })
+        .as_slice()
+}

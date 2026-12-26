@@ -43,10 +43,11 @@ fn discovers_fake_cli_cycles_machine_and_injects_mcp() {
     assert_eq!(argv[0], "/bin/sh");
     assert!(argv.iter().any(|v| v == "--mcp-config"), "{argv:?}");
     assert!(payload["env"]["BACKMUX_MCP_CONFIG"].as_str().is_some());
-    assert_eq!(
-        payload["env"]["BACKMUX_REGISTRY_ID"],
-        "backmux-registry://native/claude@latest"
+    let expected_reg_id = format!(
+        "backmux-registry://native/claude@{}",
+        crate::agent_registry::find_harness("claude").unwrap().version
     );
+    assert_eq!(payload["env"]["BACKMUX_REGISTRY_ID"], expected_reg_id);
 
     // Shortcut 'i' no longer triggers deleted ACP interface fallback.
     assert_eq!(panel.handle_key(b"i"), LauncherAction::None);

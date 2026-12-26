@@ -73,7 +73,7 @@ pub fn build_matrix(home: &Path, vault: Option<&Vault>, view: AgentsView) -> Vec
     let manifest = load_manifest_cached_only(home);
     let mut rows = Vec::new();
 
-    for spec in all_harnesses() {
+    for spec in all_harnesses().iter().filter(|h| !h.is_legacy()) {
         let Some(creds) = by_harness.get(spec.id) else {
             continue;
         };
@@ -346,8 +346,10 @@ pub fn build_native_shell_argv(
         &base_argv,
     ) {
         argv.push("env".into());
+        let reg_ver =
+            crate::agent_registry::find_harness(harness_id).map_or("latest", |h| h.version);
         argv.push(format!(
-            "BACKMUX_REGISTRY_ID=backmux-registry://native/{harness_id}@latest"
+            "BACKMUX_REGISTRY_ID=backmux-registry://native/{harness_id}@{reg_ver}"
         ));
         let dotenv = cwd.join(".env");
         if std::fs::symlink_metadata(&dotenv).is_ok_and(|m| m.is_file()) {

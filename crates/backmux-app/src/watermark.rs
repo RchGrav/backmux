@@ -128,4 +128,30 @@ mod tests {
         assert_eq!(art.braille(2), [5; 8]);
         assert_eq!(art.braille(4), [5; 32]);
     }
+
+    #[test]
+    fn all_47_curated_harnesses_render_nonempty_braille_offline() {
+        let harnesses = backmux::agent_registry::all_harnesses();
+        assert_eq!(harnesses.len(), 47);
+        let mut failures = Vec::new();
+        for h in harnesses {
+            let Some(svg) = backmux::agent_registry::embedded_harness_icon(h.id) else {
+                failures.push(format!("{}: missing embedded svg", h.id));
+                continue;
+            };
+            let Some(art) = Artwork::parse(svg) else {
+                failures.push(format!("{}: Artwork::parse returned None", h.id));
+                continue;
+            };
+            let mask = art.braille(8);
+            let nonzero = mask.iter().filter(|&&b| b != 0).count();
+            let all_solid = mask.iter().all(|&b| b == 255);
+            if nonzero == 0 {
+                failures.push(format!("{}: empty braille mask", h.id));
+            } else if all_solid {
+                failures.push(format!("{}: solid 100%-opaque braille box", h.id));
+            }
+        }
+        assert!(failures.is_empty(), "SVG watermark failures:\n{}", failures.join("\n"));
+    }
 }

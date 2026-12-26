@@ -217,8 +217,8 @@ impl LauncherPanel {
             });
         }
 
-        // 2. Built-in known agent harnesses (native CLIs first).
-        for spec in all_harnesses() {
+        // 2. Curated native agent harnesses (primary non-legacy entries first).
+        for spec in all_harnesses().iter().filter(|h| !h.is_legacy()) {
             if !seen.insert(spec.id.to_string()) {
                 continue;
             }

@@ -3,7 +3,7 @@ use super::{all_harnesses, find_harness, load_manifest_cached_only, NativeAgentM
 use crate::settings::{setting_in, settings_path};
 use std::{collections::HashMap, path::Path};
 
-const OTHER_PROGRAMS: &[&str] = &["pi", "hermes", "crush", "copilot"];
+const OTHER_PROGRAMS: &[&str] = &["hermes", "crush"];
 const KNOWN_PACKAGES: &[(&str, &str)] = &[
     ("@github/copilot", "copilot"),
     ("@anthropic-ai/claude-code", "claude"),
@@ -138,7 +138,15 @@ impl AgentMatcher {
     }
 
     fn by_name(&self, word: &str, allow_registry: bool) -> Option<&str> {
-        for spec in all_harnesses() {
+        let all = all_harnesses();
+        for spec in all.iter().filter(|s| !s.is_legacy()) {
+            for &name in std::iter::once(&spec.id).chain(spec.aliases) {
+                if matches_name(word, name) {
+                    return Some(spec.id);
+                }
+            }
+        }
+        for spec in all.iter().filter(|s| s.is_legacy()) {
             for &name in std::iter::once(&spec.id).chain(spec.aliases) {
                 if matches_name(word, name) {
                     return Some(spec.id);

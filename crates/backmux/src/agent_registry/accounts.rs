@@ -26,24 +26,12 @@ pub struct AgentAccess {
     pub preview: Option<String>,
 }
 
-fn local_account_markers(harness_id: &str) -> &'static [&'static str] {
-    match harness_id {
-        "claude" => &[".claude/.credentials.json", ".claude.json"],
-        "codex" => &[".codex/auth.json"],
-        "gemini" => &[".gemini/oauth_creds.json"],
-        "agy" => &[".config/antigravity/auth.json", ".gemini/oauth_creds.json"],
-        "opencode" => &[".local/share/opencode/auth.json"],
-        "goose" => &[".config/goose/profiles.yaml"],
-        _ => &[],
-    }
-}
-
 /// Discovers activated local accounts under `home` and matching keys from
 /// already-authorized Vault `previews` (never opens the Vault directly).
 pub fn discover_access_from_previews(home: &Path, previews: &[(String, String)]) -> Vec<AgentAccess> {
     let mut out = Vec::new();
-    for h in all_harnesses() {
-        for rel in local_account_markers(h.id) {
+    for h in all_harnesses().iter().filter(|h| !h.is_legacy()) {
+        for rel in h.account_markers {
             if home.join(rel).is_file() {
                 out.push(AgentAccess {
                     harness: h.id.to_string(),

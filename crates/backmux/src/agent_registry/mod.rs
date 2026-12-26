@@ -15,8 +15,8 @@ mod matcher;
 pub use accounts::{discover_access, discover_access_from_previews, AccessKind, AgentAccess};
 
 pub use builtins::BuiltinHarness;
-use builtins::BUILTINS;
-pub use icons::harness_icon;
+use builtins::curated_harnesses;
+pub use icons::{embedded_harness_icon, harness_icon};
 pub use matcher::{program_name, AgentMatcher};
 
 #[cfg(feature = "http")]
@@ -46,16 +46,22 @@ pub const ENV_REGISTRY_FILE: &str = "BACKMUX_AGENT_REGISTRY_FILE";
 static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn all_harnesses() -> &'static [BuiltinHarness] {
-    BUILTINS
+    curated_harnesses()
 }
 
 pub fn find_harness(name: &str) -> Option<&'static BuiltinHarness> {
     let key = name.trim();
-    BUILTINS.iter().find(|h| {
-        h.id.eq_ignore_ascii_case(key)
-            || h.bin.eq_ignore_ascii_case(key)
-            || h.aliases.iter().any(|a| a.eq_ignore_ascii_case(key))
-    })
+    let all = curated_harnesses();
+    all.iter()
+        .find(|h| !h.is_legacy() && matches_harness(h, key))
+        .or_else(|| all.iter().find(|h| h.is_legacy() && matches_harness(h, key)))
+}
+
+fn matches_harness(h: &BuiltinHarness, key: &str) -> bool {
+    h.id.eq_ignore_ascii_case(key)
+        || h.registry_raw_id.eq_ignore_ascii_case(key)
+        || h.bin.eq_ignore_ascii_case(key)
+        || h.aliases.iter().any(|a| a.eq_ignore_ascii_case(key))
 }
 
 pub fn harness_label(id: &str) -> &str {
@@ -77,8 +83,8 @@ pub fn same_harness_or_id(a: &str, b: &str) -> bool {
     if a.eq_ignore_ascii_case(b) {
         return true;
     }
-    let ba = find_harness(a).map_or_else(|| strip_acp_suffix(a), |h| h.id);
-    let bb = find_harness(b).map_or_else(|| strip_acp_suffix(b), |h| h.id);
+    let ba = find_harness(a).map_or_else(|| strip_acp_suffix(a), |h| h.legacy_of.unwrap_or(h.id));
+    let bb = find_harness(b).map_or_else(|| strip_acp_suffix(b), |h| h.legacy_of.unwrap_or(h.id));
     ba.eq_ignore_ascii_case(bb)
 }
 
@@ -127,6 +133,8 @@ pub struct NativeAgent {
     pub account_checks: Vec<String>,
     #[serde(default)]
     pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distribution: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,23 +178,33 @@ pub fn find_on_path(path_var: &str, program: &str) -> Option<PathBuf> {
 }
 
 pub fn builtin_manifest() -> NativeAgentManifest {
-    let agents = BUILTINS
+    let agents = curated_harnesses()
         .iter()
-        .map(|h| NativeAgent {
-            id: h.id.to_string(),
-            registry_id: format!("backmux-registry://native/{}@latest", h.id),
-            name: h.display_name.to_string(),
-            version: "latest".to_string(),
-            description: format!("{} native CLI", h.display_name),
-            bin: h.bin.to_string(),
-            argv: Vec::new(),
-            icon: None,
-            provider_keys: h.secret_mappings.iter().map(|(k, _)| (*k).to_string()).collect(),
-            account_checks: h.login_args.iter().map(|s| (*s).to_string()).collect(),
-            models: h.default_models.iter().map(|m| (*m).to_string()).collect(),
+        .map(|h| {
+            let distribution = serde_json::from_str::<serde_json::Value>(h.distribution_json)
+                .ok()
+                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
+            NativeAgent {
+                id: h.id.to_string(),
+                registry_id: format!("backmux-registry://native/{}@{}", h.id, h.version),
+                name: h.display_name.to_string(),
+                version: h.version.to_string(),
+                description: if h.description.is_empty() {
+                    format!("{} native CLI", h.display_name)
+                } else {
+                    h.description.to_string()
+                },
+                bin: h.bin.to_string(),
+                argv: Vec::new(),
+                icon: h.icon_url.map(str::to_string),
+                provider_keys: h.secret_mappings.iter().map(|(k, _)| (*k).to_string()).collect(),
+                account_checks: h.login_args.iter().map(|s| (*s).to_string()).collect(),
+                models: h.default_models.iter().map(|m| (*m).to_string()).collect(),
+                distribution,
+            }
         })
         .collect();
-    NativeAgentManifest { version: "builtin".into(), agents, source_is_local_file: false }
+    NativeAgentManifest { version: "curated-47".into(), agents, source_is_local_file: false }
 }
 
 fn bin_from_distribution(raw: &serde_json::Value) -> Option<String> {
@@ -257,6 +275,19 @@ pub fn import_registry_json(text: &str) -> Result<NativeAgentManifest, String> {
         let models = builtin
             .map(|h| h.default_models.iter().map(|m| (*m).to_string()).collect())
             .unwrap_or_default();
+        let icon = raw["icon"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| builtin.and_then(|h| h.icon_url.map(str::to_string)));
+        let distribution = raw
+            .get("distribution")
+            .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+            .cloned()
+            .or_else(|| {
+                builtin
+                    .and_then(|h| serde_json::from_str::<serde_json::Value>(h.distribution_json).ok())
+                    .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+            });
         agents.push(NativeAgent {
             id: canon.clone(),
             registry_id: format!("backmux-registry://native/{canon}@{ver}"),
@@ -265,10 +296,11 @@ pub fn import_registry_json(text: &str) -> Result<NativeAgentManifest, String> {
             description: raw["description"].as_str().unwrap_or("").to_string(),
             bin,
             argv,
-            icon: raw["icon"].as_str().map(str::to_string),
+            icon,
             provider_keys,
             account_checks,
             models,
+            distribution,
         });
     }
     if agents.is_empty() {
@@ -414,11 +446,14 @@ pub fn detect_agent(id: &str) -> Option<DetectedAgent> {
 /// resolved on `PATH` so an arbitrary `/tmp/spoof/<name>` binary cannot uncover Vault keys.
 pub fn verify_registry_command(registry_id: &str, program: &str, manifest: &NativeAgentManifest) -> bool {
     let base = program.rsplit('/').next().unwrap_or(program);
-    let Some(agent) = manifest
-        .agents
-        .iter()
-        .find(|a| a.registry_id == registry_id && a.bin.eq_ignore_ascii_case(base))
-    else {
+    let Some(agent) = manifest.agents.iter().find(|a| {
+        let matches_id = a.registry_id == registry_id
+            || registry_id
+                .strip_prefix("backmux-registry://native/")
+                .and_then(|s| s.strip_suffix("@latest"))
+                .is_some_and(|id| id == a.id);
+        matches_id && a.bin.eq_ignore_ascii_case(base)
+    }) else {
         return false;
     };
     if program.contains('/') {
