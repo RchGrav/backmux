@@ -83,24 +83,39 @@ assert todo_i >= 0 and info_i >= 0 and braille, f"missing tokens in {bar!r}"
 assert braille[0] > max(todo_i, info_i), f"braille {braille} not right of Todo({todo_i})/Info({info_i}) in {bar!r}"
 PY
 
-# ---- Menu -> Prefix Key... live switching + persistence --------------------
+# ---- Menu -> Settings live switching, Actions popup & persistence ---------
 bm send host --mouse click,2,39 >/dev/null
-bm wait host --match 'Prefix Key...' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Menu missing Prefix Key..."; }
+bm wait host --match 'Settings' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Menu missing Settings"; }
 bm send host --text 'p' >/dev/null
-bm wait host --match 'Or press any Ctrl-<key> chord directly' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Prefix Key dialog did not open"; }
-bm send host -k Down -k Enter >/dev/null
+bm wait host --match 'Show Actions popup' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Settings window did not open"; }
+bm screenshot host | grep -q 'Confirm ending panes' || { bm screenshot host >&2; fail "Settings missing Confirm ending panes"; }
+# Toggle Actions popup on and verify wide Actions popup with 'Esc to abort'.
+bm send host -k Space >/dev/null
+bm send host -k Escape >/dev/null
+bm send host -k C-Space >/dev/null
+bm wait host --match 'Esc to abort' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Actions popup did not open"; }
+bm screenshot host | grep -q ' Actions ' || { bm screenshot host >&2; fail "Actions popup missing title"; }
+bm send host -k Escape >/dev/null
+# Turn Actions popup back off, then switch prefix key to Ctrl-A.
+bm send host --mouse click,2,39 >/dev/null
+bm wait host --match 'Settings' --timeout 5000 >/dev/null || fail "Menu did not reopen for Settings"
+bm send host --text 'p' >/dev/null
+bm wait host --match 'Show Actions popup' --timeout 5000 >/dev/null || fail "Settings did not reopen"
+bm send host -k Space -k Down -k Down -k Down -k Enter >/dev/null
 bm wait host --match 'Prefix key set to Ctrl-A' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Prefix Key switch notice missing"; }
 [ "$(bm config get prefix-key)" = "ctrl-a" ] || fail "prefix-key did not persist ctrl-a"
-bm send host -k C-a --text '?' >/dev/null
-bm wait host --match 'Keys after Ctrl-A' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Ctrl-A ? did not open help"; }
 bm send host -k Escape >/dev/null
-# Switch back to default Ctrl-Space via Prefix Key... -> r.
+bm send host -k C-a --text '?' >/dev/null
+bm wait host --match 'Press a key   Esc to dismiss' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Ctrl-A ? did not open Help"; }
+bm send host -k Escape >/dev/null
+# Switch back to default Ctrl-Space via Settings -> r.
 bm send host --mouse click,2,39 >/dev/null
-bm wait host --match 'Prefix Key...' --timeout 5000 >/dev/null || fail "Menu did not open for reset"
+bm wait host --match 'Settings' --timeout 5000 >/dev/null || fail "Menu did not open for reset"
 bm send host --text 'p' >/dev/null
-bm wait host --match 'Prefix Key' --timeout 5000 >/dev/null || fail "Prefix Key dialog did not reopen"
+bm wait host --match 'Show Actions popup' --timeout 5000 >/dev/null || fail "Settings did not reopen"
 bm send host --text 'r' >/dev/null
 bm wait host --match 'Prefix key set to Ctrl-Space' --timeout 5000 >/dev/null || fail "Prefix reset notice missing"
+bm send host -k Escape >/dev/null
 if bm config get prefix-key >/dev/null 2>&1; then fail "prefix-key should be unset after reset"; fi
 
 # ---- BM-38 + BM-39: Window Panel right-click create, double-click zoom, Add to bar ----
@@ -149,7 +164,7 @@ sleep 0.2
 bar="$(bm screenshot host | tail -1)"
 [[ "$bar" =~ " p1"($|" ") ]] || fail "pinned p1 missing from bar center after Add to bar: $bar"
 
-# ---- BM-35: Pin toggle, manual Shelve (−) -> Shelf (1), and unshelve ------
+# ---- BM-35: Pin toggle, manual Shelve (−) -> left-side 1-click pill ------
 # Shelve the open Window Panel using its '−' title-bar control.
 read -r sx sy < <(bm screenshot host | python3 -c '
 import sys
@@ -160,20 +175,18 @@ for y, r in enumerate(rows):
         break')
 [ -n "${sx:-}" ] || { bm screenshot host >&2; fail "Window Panel missing − shelve control"; }
 bm send host --mouse "press,$sx,$sy" --mouse "release,$sx,$sy" >/dev/null
-bm wait host --match 'Shelf (1)' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Shelf (1) did not appear after shelving"; }
+bm wait host --match ' Window Panel ' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "left-side Window Panel pill did not appear after shelving"; }
 
-# Click Shelf (1) and press Enter to unshelve Window Panel.
+# Verify pill is on the left side and 1 click restores Window Panel directly.
 read -r shx shy < <(bm screenshot host | python3 -c '
 import sys
 rows = sys.stdin.read().splitlines()
-for y, r in enumerate(rows):
-    if "Shelf (1)" in r:
-        print(r.index("Shelf (1)") + 2, y)
-        break')
+bar = rows[-1]
+i = bar.index("Window Panel")
+assert i < 50, f"Window Panel pill not on left side: {bar!r}"
+print(i + 2, len(rows) - 1)')
 bm send host --mouse "click,$shx,$shy" >/dev/null
-bm wait host --match 'Shelf' --timeout 4000 >/dev/null || fail "Shelf popup did not open"
-bm send host -k Enter >/dev/null
-bm wait host --match 'Window Panel' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Window Panel did not unshelve"; }
+bm wait host --match 'Window Panel · zone' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Window Panel did not unshelve in 1 click"; }
 
 # Pin Window Panel via ◇ title-bar control and verify ◈ appears.
 read -r px py < <(bm screenshot host | python3 -c '

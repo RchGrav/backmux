@@ -263,7 +263,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     if (mux_fx_detach_ready(m)) return BM_DETACH;
     if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
     /* One pane left and nothing floating: back to plain attach, unless resident. */
-    if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
+    if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->settings_ui.open && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&
         !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && !mux_launcher_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
@@ -389,7 +389,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         console->bus_count = 1;
     }
     wait->fd_count = nf + console->bus_count;
-    bool moving = (!hold && m->dirty) || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
+    bool moving = (!hold && m->dirty) || mux_floats_step(m) || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
     wait->refresh = moving ? MUX_FRAME_MS : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
     if (m->todo) fold_due(&wait->refresh, bm_todo_due_ms(m->todo));
     if (m->me[0]) fold_due(&wait->refresh, m->next_look > m->now ? m->next_look - m->now : 0);

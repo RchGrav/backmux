@@ -24,7 +24,7 @@ pub extern "C" fn bm_zone_decide(
     event: i32,
     current: i32,
     owner: i32,
-    local: bool,
+    _local: bool,
 ) -> Choice {
     if !(0..9).contains(&choice.target) || choice.source != current {
         return Choice::default();
@@ -32,9 +32,9 @@ pub extern "C" fn bm_zone_decide(
     choice.apply = false;
     match event {
         SELECT => {
-            choice.yes = owner != 0 && local;
-            choice.owner = if current == choice.target { 0 } else { owner };
-            choice.apply = choice.owner == 0;
+            choice.yes = true;
+            choice.owner = 0;
+            choice.apply = true;
         }
         TOGGLE if choice.owner != 0 => choice.yes = !choice.yes,
         ACCEPT | YES if choice.owner != 0 && choice.owner == owner => {
@@ -182,14 +182,8 @@ mod tests {
         };
         assert!(bm_zone_decide(request, SELECT, 0, 0, false).apply);
         let local = bm_zone_decide(request, SELECT, 0, 17, true);
-        assert!(local.yes && !local.apply);
-        assert!(bm_zone_decide(local, ACCEPT, 0, 17, true).apply);
-        let pending = bm_zone_decide(request, SELECT, 0, 17, false);
-        assert!(!pending.apply);
-        assert!(!bm_zone_decide(pending, ACCEPT, 0, 17, false).apply);
-        assert!(!bm_zone_decide(pending, YES, 0, 18, false).apply);
-        assert!(!bm_zone_decide(pending, YES, 2, 17, false).apply);
-        let yes = bm_zone_decide(pending, TOGGLE, 0, 17, false);
-        assert!(bm_zone_decide(yes, ACCEPT, 0, 17, false).apply);
+        assert!(local.apply && local.owner == 0);
+        let remote = bm_zone_decide(request, SELECT, 0, 17, false);
+        assert!(remote.apply && remote.owner == 0);
     }
 }

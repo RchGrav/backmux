@@ -76,8 +76,12 @@ pub unsafe extern "C" fn bm_float_fit(
     rows: u16,
     cols: u16,
 ) {
-    if let Some(win) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) {
-        win.fit(w, h, rows, cols);
+    if let Some(m) = mgr.as_mut() {
+        m.last_rows = rows;
+        m.last_cols = cols;
+        if let Some(win) = m.wins.get_mut(id as usize) {
+            win.fit(w, h, rows, cols);
+        }
     }
 }
 
@@ -92,10 +96,14 @@ pub unsafe extern "C" fn bm_float_step(
     w: *mut u16,
     h: *mut u16,
 ) -> bool {
-    let Some(win) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) else {
+    let Some(m) = mgr.as_mut() else {
         return false;
     };
-    let (tx, ty, tw, th) = win.target_rect(i16::MAX as u16, i16::MAX as u16);
+    let (rows, cols) = (m.last_rows.max(1), m.last_cols.max(1));
+    let Some(win) = m.wins.get_mut(id as usize) else {
+        return false;
+    };
+    let (tx, ty, tw, th) = win.target_rect(rows, cols);
     let mut animating = false;
     if win.has(F_MOVING) && motion_ms > 0.0 {
         let t = (now_ms - win.move_start_ms) as f64 / motion_ms;
@@ -115,8 +123,12 @@ pub unsafe extern "C" fn bm_float_step(
             win.h = lerp_u(win.fh, th);
             animating = true;
         }
-    } else {
+    } else if win.has(F_MOVING) {
         win.set(F_MOVING, false);
+        win.x = tx;
+        win.y = ty;
+        win.w = tw;
+        win.h = th;
     }
     if !x.is_null() {
         *x = win.x;
@@ -210,24 +222,97 @@ pub unsafe extern "C" fn bm_float_set_pinned(mgr: *mut BmFloatMgr, id: u8, pinne
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn bm_float_shelve_anim(
+    mgr: *mut BmFloatMgr,
+    now_ms: i64,
+    motion_ms: f64,
+    x: *mut i16,
+    y: *mut i16,
+    w: *mut u16,
+    h: *mut u16,
+) -> bool {
+    let Some(m) = mgr.as_mut() else {
+        return false;
+    };
+    let Some((fx, fy, fw, fh, mut start_ms)) = m.shelve_fx else {
+        return false;
+    };
+    if start_ms == 0 {
+        start_ms = now_ms;
+        m.shelve_fx = Some((fx, fy, fw, fh, start_ms));
+    }
+    if motion_ms <= 0.0 || now_ms < start_ms {
+        m.shelve_fx = None;
+        return false;
+    }
+    let t = (now_ms - start_ms) as f64 / motion_ms;
+    if t >= 1.0 {
+        m.shelve_fx = None;
+        return false;
+    }
+    let e = 1.0 - (1.0 - t.max(0.0)).powi(3);
+    let tx = m.shelf_anchor_x.max(1);
+    let ty = m.bar_row.saturating_sub(1) as i16;
+    if !x.is_null() {
+        *x = (f64::from(fx) + f64::from(tx - fx) * e).round() as i16;
+    }
+    if !y.is_null() {
+        *y = (f64::from(fy) + f64::from(ty - fy) * e).round() as i16;
+    }
+    if !w.is_null() {
+        *w = (f64::from(fw) + (10.0 - f64::from(fw)) * e).round().max(3.0) as u16;
+    }
+    if !h.is_null() {
+        *h = (f64::from(fh) + (2.0 - f64::from(fh)) * e).round().max(2.0) as u16;
+    }
+    true
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_float_set_shelf_anchor(
+    mgr: *mut BmFloatMgr,
+    anchor_x: i16,
+    bar_row: u16,
+) {
+    if let Some(m) = mgr.as_mut() {
+        m.shelf_anchor_x = anchor_x.max(0);
+        m.bar_row = bar_row;
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn bm_float_shelve(mgr: *mut BmFloatMgr, id: u8) {
-    if let Some(w) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) {
-        if w.has(F_OPEN) {
-            w.set(F_SHELVED, true);
-            w.set(F_AUTO_SHELVED | F_DODGED | F_MOVING, false);
+    if let Some(m) = mgr.as_mut() {
+        if let Some(w) = m.wins.get_mut(id as usize) {
+            if w.has(F_OPEN) {
+                if !w.has(F_SHELVED) {
+                    m.shelve_fx = Some((w.x, w.y, w.w, w.h, 0));
+                }
+                w.set(F_SHELVED, true);
+                w.set(F_AUTO_SHELVED | F_DODGED | F_MOVING, false);
+            }
         }
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_float_unshelve(mgr: *mut BmFloatMgr, id: u8, now_ms: i64) {
-    if let Some(w) = mgr.as_mut().and_then(|m| m.wins.get_mut(id as usize)) {
-        if w.has(F_OPEN) && w.has(F_SHELVED) {
-            w.set(F_SHELVED | F_AUTO_SHELVED | F_DODGED | F_MOVING, false);
-            w.obstructed_pane.clear();
-            w.x = w.ux;
-            w.y = w.uy;
-            w.move_start_ms = now_ms;
+    if let Some(m) = mgr.as_mut() {
+        let anchor_x = m.shelf_anchor_x.max(1);
+        let anchor_y = m.bar_row.saturating_sub(2) as i16;
+        if let Some(w) = m.wins.get_mut(id as usize) {
+            if w.has(F_OPEN) && w.has(F_SHELVED) {
+                w.fx = anchor_x;
+                w.fy = anchor_y;
+                w.fw = 12;
+                w.fh = 2;
+                w.x = anchor_x;
+                w.y = anchor_y;
+                w.set(F_SHELVED | F_AUTO_SHELVED | F_DODGED, false);
+                w.set(F_MOVING, true);
+                w.obstructed_pane.clear();
+                w.move_start_ms = now_ms;
+            }
         }
     }
 }
@@ -272,11 +357,16 @@ pub unsafe extern "C" fn bm_float_pointer(
     rows: u16,
     cols: u16,
 ) -> u8 {
-    mgr.as_mut()
-        .and_then(|m| m.wins.get_mut(id as usize))
-        .map_or(FloatEvent::None as u8, |w| {
-            w.pointer(b, row, col, release, rows, cols) as u8
-        })
+    let ev = mgr.as_mut().and_then(|m| {
+        let win = m.wins.get_mut(id as usize)?;
+        let (x, y, w, h) = (win.x, win.y, win.w, win.h);
+        let ev = win.pointer(b, row, col, release, rows, cols);
+        if ev == FloatEvent::Shelved {
+            m.shelve_fx = Some((x, y, w, h, 0));
+        }
+        Some(ev)
+    });
+    ev.map_or(FloatEvent::None as u8, |e| e as u8)
 }
 
 #[no_mangle]
@@ -454,20 +544,20 @@ mod tests {
     }
 
     #[test]
-    fn unpinned_auto_shelves_when_no_clear_space_and_pinned_stays_locked() {
+    fn single_pane_dodges_top_right_and_pinned_stays_locked() {
         let mut mgr = BmFloatMgr::new();
         mgr.wins[4].open_at(10, 4, 50, 16, 44, 11);
         mgr.wins[1].open_at(1, 1, 30, 12, 0, 0);
         mgr.wins[1].set(F_PINNED, true);
 
         assert!(mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 1000, FLOAT_NONE));
-        assert!(mgr.wins[4].has(F_SHELVED) && mgr.wins[4].has(F_AUTO_SHELVED));
-        assert_eq!(mgr.shelf_ids(), vec![4]);
+        assert!(mgr.wins[4].has(F_DODGED) && !mgr.wins[4].has(F_SHELVED));
+        assert_eq!((mgr.wins[4].ax, mgr.wins[4].ay), (30, 0));
         assert!(!mgr.wins[1].has(F_SHELVED) && !mgr.wins[1].has(F_DODGED));
         assert_eq!((mgr.wins[1].ux, mgr.wins[1].uy), (1, 1));
         assert_eq!((mgr.wins[4].ux, mgr.wins[4].uy, mgr.wins[4].uw, mgr.wins[4].uh), (10, 4, 50, 16));
         assert!(mgr.on_pane_focus("p2", (60, 20, 20, 4), 24, 80, 2000, FLOAT_NONE));
-        assert!(!mgr.wins[4].has(F_SHELVED));
+        assert!(!mgr.wins[4].has(F_DODGED));
     }
 
     #[test]
@@ -477,7 +567,13 @@ mod tests {
         assert!(!mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 1000, 1));
         assert!(mgr.wins[1].has(F_OPEN) && !mgr.wins[1].has(F_SHELVED) && !mgr.wins[1].has(F_DODGED));
         assert!(mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 2000, FLOAT_NONE));
-        assert!(mgr.wins[1].has(F_SHELVED) && mgr.wins[1].has(F_AUTO_SHELVED));
+        assert!(mgr.wins[1].has(F_DODGED) && !mgr.wins[1].has(F_SHELVED));
+        assert_eq!((mgr.wins[1].ax, mgr.wins[1].ay), (31, 0));
+        // Multi-pane focus with no clear space still auto-shelves.
+        let mut mp = BmFloatMgr::new();
+        mp.wins[1].open_at(1, 1, 60, 20, 0, 0);
+        assert!(mp.on_pane_focus("p1", (25, 0, 50, 24), 24, 80, 1000, FLOAT_NONE));
+        assert!(mp.wins[1].has(F_SHELVED) && mp.wins[1].has(F_AUTO_SHELVED));
     }
 
     #[test]

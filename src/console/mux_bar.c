@@ -186,13 +186,18 @@ static void draw_bar(struct mux *m, bool try_drain) {
         snprintf(b->brief, sizeof(b->brief), " %.6s ", p->name);
     }
 
-    /* Dynamic Shelf (N) button: inner-left of Right group (payload = 99). */
+    /* Left-side shelved windows: 1-click pills when they fit, Shelf (+N) on overflow. */
     uint8_t shelf_n = m->floats ? bm_float_shelf_count(m->floats) : 0;
+    int shelf_base_n = n;
     if (shelf_n > 0) {
-        ITEM(BM_BTN_NONE, 2, 12, m->fl == FL_SHELF ? &ST_BTN_ON : &ST_BTN_UNREAD, BA_SHELF, 99);
-        b->brief_rank = 9;
-        snprintf(b->full, sizeof(b->full), " Shelf (%u) ", (unsigned)shelf_n);
-        snprintf(b->brief, sizeof(b->brief), " S(%u) ", (unsigned)shelf_n);
+        for (uint8_t i = 0; i < shelf_n && n < MUX_BAR_ITEMS; i++) {
+            uint8_t fid = bm_float_shelf_id_at(m->floats, i);
+            const char *lbl = bm_float_shelf_label(fid);
+            ITEM(BM_BTN_NONE, 0, 12, &ST_BTN_UNREAD, BA_SHELF_ITEM, fid);
+            b->brief_rank = 9;
+            snprintf(b->full, sizeof(b->full), " %s ", lbl);
+            snprintf(b->brief, sizeof(b->brief), " %.4s ", lbl);
+        }
     }
 
     int cap_mode = (m->comp_cap && bm_has_feature(BM_FEAT_PLAYER)) ? bm_comp_capture_mode(m->comp_cap) : 0;
@@ -281,6 +286,73 @@ static void draw_bar(struct mux *m, bool try_drain) {
     struct bm_bar_item_out out[MUX_BAR_ITEMS];
     size_t placed = bm_bar_layout(m->bar, in, count, (uint16_t)(m->tcols > 0 ? m->tcols : 0),
                                   out, MUX_BAR_ITEMS);
+    if (shelf_n > 1) {
+        size_t shelf_placed = 0;
+        for (size_t i = 0; i < placed; i++)
+            if (it[out[i].slot_index].act == BA_SHELF_ITEM) shelf_placed++;
+        bool overflow = shelf_placed < shelf_n;
+        if (!overflow) {
+            struct bm_bar_item_in alt[MUX_BAR_ITEMS];
+            struct bar_item alt_it = {0};
+            size_t alt_count = 0;
+            for (int i = 0; i < n; i++) {
+                if ((dragged && i == drain_idx) || it[i].act == BA_SHELF_ITEM) continue;
+                alt[alt_count++] = (struct bm_bar_item_in){
+                    .btn_id = it[i].btn_id, .group = it[i].group, .rank = it[i].rank,
+                    .brief_rank = it[i].brief_rank, .full_w = (uint16_t)mux_text_cols(it[i].full),
+                    .brief_w = it[i].brief[0] ? (uint16_t)mux_text_cols(it[i].brief) : 0,
+                    .action = (uint8_t)it[i].act, .payload = it[i].payload, .slot_index = (uint8_t)i,
+                };
+            }
+            snprintf(alt_it.full, sizeof(alt_it.full), " Shelf (+%u) ", (unsigned)shelf_n);
+            snprintf(alt_it.brief, sizeof(alt_it.brief), " S(+%u) ", (unsigned)shelf_n);
+            alt[alt_count++] = (struct bm_bar_item_in){
+                .btn_id = BM_BTN_NONE, .group = 0, .rank = 12, .brief_rank = 9,
+                .full_w = (uint16_t)mux_text_cols(alt_it.full),
+                .brief_w = (uint16_t)mux_text_cols(alt_it.brief),
+                .action = BA_SHELF, .payload = 99, .slot_index = (uint8_t)shelf_base_n,
+            };
+            struct bm_bar_item_out alt_out[MUX_BAR_ITEMS];
+            size_t alt_placed = bm_bar_layout(m->bar, alt, alt_count,
+                                              (uint16_t)(m->tcols > 0 ? m->tcols : 0),
+                                              alt_out, MUX_BAR_ITEMS);
+            if (alt_placed > 0 && (placed - shelf_placed) < (alt_placed - 1)) overflow = true;
+        }
+        if (overflow) {
+            n = shelf_base_n;
+            struct bar_item *sb = &it[n++];
+            memset(sb, 0, sizeof(*sb));
+            sb->btn_id = BM_BTN_NONE;
+            sb->group = 0;
+            sb->rank = 12;
+            sb->brief_rank = 9;
+            sb->st = m->fl == FL_SHELF ? &ST_BTN_ON : &ST_BTN_UNREAD;
+            sb->act = BA_SHELF;
+            sb->payload = 99;
+            snprintf(sb->full, sizeof(sb->full), " Shelf (+%u) ", (unsigned)shelf_n);
+            snprintf(sb->brief, sizeof(sb->brief), " S(+%u) ", (unsigned)shelf_n);
+            count = 0;
+            for (int i = 0; i < n; i++) {
+                if (dragged && i == drain_idx) continue;
+                in[count++] = (struct bm_bar_item_in){
+                    .btn_id = it[i].btn_id, .group = it[i].group, .rank = it[i].rank,
+                    .brief_rank = it[i].brief_rank, .full_w = (uint16_t)mux_text_cols(it[i].full),
+                    .brief_w = it[i].brief[0] ? (uint16_t)mux_text_cols(it[i].brief) : 0,
+                    .action = (uint8_t)it[i].act, .payload = it[i].payload, .slot_index = (uint8_t)i,
+                };
+            }
+            placed = bm_bar_layout(m->bar, in, count, (uint16_t)(m->tcols > 0 ? m->tcols : 0),
+                                   out, MUX_BAR_ITEMS);
+        }
+    }
+    int shelf_anchor = -1;
+    for (size_t i = 0; i < placed; i++) {
+        enum bar_act a = it[out[i].slot_index].act;
+        if ((a == BA_SHELF_ITEM || a == BA_SHELF) && shelf_anchor < 0) shelf_anchor = (int)out[i].x0;
+    }
+    if (m->floats)
+        bm_float_set_shelf_anchor(m->floats, (int16_t)(shelf_anchor >= 0 ? shelf_anchor : 1),
+                                  (uint16_t)(row > 0 ? row : 0));
     if (dragged && placed < MUX_BAR_ITEMS) {
         int x = bm_bar_free_spot(out, placed, m->tcols, BM_DRAIN_WIDTH, m->fx->drain_at);
         if (x >= 0)
@@ -379,8 +451,7 @@ bool mux_drain_mouse(struct mux *m, int b, int col, bool release) {
 }
 
 void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
-    bool help_was_shown = m->help;
-    m->help = false;
+    if (act != BA_HELP) m->help_ui.focused = false;
     m->dirty = true;
     switch (act) {
     case BA_MENU:
@@ -388,6 +459,9 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         return;
     case BA_SHELF:
         mux_shelf_toggle(m, hit_x0(m, BA_SHELF));
+        return;
+    case BA_SHELF_ITEM:
+        mux_floats_unshelve(m, payload, false);
         return;
     case BA_PINNED_PANE: {
         const char *pid = bm_zoom_bar_at(m->zoom_peek, (uint8_t)payload);
@@ -454,10 +528,9 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         mux_fx_save_key(m, "slide", g_slide ? "on" : "off");
         return;
     case BA_HELP:
-        if (help_was_shown) return;
         m->fl = FL_NONE;
         m->mode = MODE_NONE;
-        m->help = true;
+        mux_help_toggle(m);
         return;
     default: return;
     }

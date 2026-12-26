@@ -35,7 +35,7 @@ const MENU_ITEMS: [(&CStr, MenuAction, u8); 14] = [
     (c"Export...", MenuAction::Export, b'x'),
     (c"View / Zoom", MenuAction::ZoomBar, b'z'),
     (c"Buttons...", MenuAction::Buttons, b'b'),
-    (c"Prefix Key...", MenuAction::PrefixKey, b'p'),
+    (c"Settings", MenuAction::PrefixKey, b'p'),
     (c"Todo", MenuAction::Todo, b'o'),
     (c"Agents", MenuAction::Agents, b'a'),
     (c"Launch Agent", MenuAction::Launcher, b'/'),

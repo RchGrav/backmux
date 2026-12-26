@@ -28,6 +28,7 @@
 
 #include "mux_map.h"
 #include "mux_panel.h"
+#include "mux_settings.h"
 #define MUX_FRAME_MS 16      /* output is drawn at most this often */
 #define MUX_LOOK_MS 250      /* fallback chat/inbox refresh without OS dir watches */
 #define MUX_STATS_MS 1000 /* how often the counts, the load and the panes' stats are read */
@@ -123,7 +124,7 @@ struct pick {
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_TODO, BA_INFO, BA_MENU, BA_LOCK,
                BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_EFFECTS, BA_WEATHER,
-               BA_SHELF, BA_PINNED_PANE, BA_SERVER, BA_VAULT };
+               BA_SHELF, BA_SHELF_ITEM, BA_PINNED_PANE, BA_SERVER, BA_VAULT };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -229,7 +230,9 @@ struct mux {
     int glide_row, glide_col;
     int zooming; /* the pane in glide is zooming: 1 to the whole screen, -1 back to its place */
     enum mode mode;
-    bool help;   /* keyboard help: the prefix commands, playback's keys, or the scrollback's */
+    bool help, confirm_end, actions_popup;
+    struct mux_help_ui help_ui;
+    struct mux_settings_ui settings_ui;
     bool term_focused; /* host terminal focus via DEC ?1004 (default true) */
     bool sync_probed;  /* sent DECRQM ?2026$p once on attach/start */
     bool dismiss_press; /* the press that closed help or the Record Manager is held: its motion and release are dropped */
@@ -534,14 +537,6 @@ void mux_chat_click(struct mux *m, int row, int col);
 bool mux_chat_quick_keys(struct mux *m);
 void mux_chat_avoid(struct mux *m, struct pane *p, bool always); /* chat off p: if it covers it, or always */
 void mux_advertise(struct mux *m);
-/* mux_changes.c */
-bool mux_changes_open(const struct mux *m);
-void mux_changes_hide(struct mux *m);
-void mux_changes_toggle(struct mux *m);
-void mux_agents_toggle(struct mux *m);
-void mux_changes_key(struct mux *m, const unsigned char *k, size_t n);
-bool mux_changes_mouse(struct mux *m, int b, int row, int col, bool release);
-void mux_changes_draw(struct mux *m, struct comp_want *want);
 /* mux_draw.c */
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st);
 int mux_text_cols(const char *s);
@@ -581,14 +576,6 @@ int mux_command(struct mux *m, unsigned char key);
 void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release);
 void mux_to_pane(struct mux *m, const unsigned char *b, size_t n);
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n);
-/* mux_todo.c */
-bool mux_todo_open(const struct mux *m);
-void mux_todo_hide(struct mux *m);
-void mux_todo_toggle(struct mux *m);
-void mux_todo_open_review(struct mux *m);
-void mux_todo_key(struct mux *m, const unsigned char *k, size_t n);
-bool mux_todo_mouse(struct mux *m, int b, int row, int col, bool release);
-void mux_todo_draw(struct mux *m, struct comp_want *want);
 #include "mux_launcher.h"
 /* mux.c */
 

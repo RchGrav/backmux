@@ -155,6 +155,7 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     }
     if (n == 1 && k[0] == '?' && which != PANEL_ZOOM) { /* the panel's own keys (mux_help.c) */
         m->help = true;
+        m->help_ui.focused = true;
         m->dirty = true;
         return true;
     }
@@ -240,6 +241,7 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
         give_keys(m, which);
         if (on_help(m, which, row, col)) {
             m->help = true; /* the panel's keys, now that it has the keyboard */
+            m->help_ui.focused = true;
             m->pn.held = PANEL_NONE;
             m->dirty = true;
             return true;

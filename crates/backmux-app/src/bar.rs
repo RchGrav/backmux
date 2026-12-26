@@ -446,11 +446,9 @@ impl BmBar {
         }
         let xl = 1i32;
         let xr = (target - 1 - wr).max(xl + wl + if cl > 0 && cr > 0 { 2 } else { 0 });
-        let mut xm = xl + wl + ((xr - (xl + wl)) - wm) / 2;
         let min_xm = xl + wl + if cl > 0 { 2 } else { 0 };
-        if xm < min_xm {
-            xm = min_xm;
-        }
+        let max_xm = (xr - wm - if cr > 0 { 2 } else { 0 }).max(min_xm);
+        let xm = ((target - wm) / 2).clamp(min_xm, max_xm);
         let mut cursor = [xl, xm, xr];
         let mut out = Vec::with_capacity(work.len());
         for w in work {

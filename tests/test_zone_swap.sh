@@ -29,19 +29,10 @@ test_zone_swap_keeps_sizes_and_layout() {
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || return 1
   for i in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 21A:zs2 21D:"* ]] && break; sleep 0.1; done
-  # the second terminal goes to zone 1: it takes it, and the first gets zone 2
+  # the second terminal goes to zone 1: it takes it directly without prompting, and the first gets zone 2
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" send term2 n || return 1
-  wait_gone term2 'currently in use' || return 1
-  out_has 'ZS2-UP' "$BACKMUX_TEST_BIN" screenshot term2 || return 1
-  "$BACKMUX_TEST_BIN" send term2 1 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
-  local x y
-  read -r x y < <(screen_pos term2 '[ YES ]') || return 1
-  "$BACKMUX_TEST_BIN" send term2 --mouse "click,$((x + 3)),$y" || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not go to zone 2" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'took zone 1' --timeout 5000 >/dev/null || { echo "no notice in the first terminal" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
@@ -50,12 +41,10 @@ test_zone_swap_keeps_sizes_and_layout() {
   [ "$(divider_col term2)" = "$moved" ] || { echo "zone 1's sizes did not come with it: the line is at $(divider_col term2), not $moved" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   # zone 1's layout, saved in the first terminal, is zl here too, unchanged
   layout_row_shows term2 'Zone 1: zl  ' zl || { echo "the second terminal does not know zone 1's layout" >&2; return 1; }
-  # and back: the first terminal takes zone 1 again
+  # and back: the first terminal takes zone 1 again directly
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term1 1 || return 1
-  "$BACKMUX_TEST_BIN" wait term1 --match 'currently in use' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" send term1 y || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not take zone 1 back" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term2 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not go back to zone 2" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term1 -k Escape || return 1
@@ -140,8 +129,6 @@ assert line[x:x+2]=="▀▀", line' "$x" "$y" || return 1
   [ "$(mux_map_of "$p2")" = "$(mux_map_of "$p1")" ] || return 1
 
   "$b" send term2 1 || return 1
-  "$b" wait term2 --match 'There 104x30' --timeout 5000 || return 1
-  "$b" send term2 -k Enter || return 1
   "$b" wait term2 --match 'Window Panel · zone 1' --timeout 5000 || return 1
   "$b" wait term1 --match 'other' --timeout 5000 || return 1
   grep -qx 'viewport 1 0' "$HOME/.local/state/backmux/chat/mux.$p2" || return 1
