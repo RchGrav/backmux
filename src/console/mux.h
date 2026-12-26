@@ -230,6 +230,8 @@ struct mux {
     int zooming; /* the pane in glide is zooming: 1 to the whole screen, -1 back to its place */
     enum mode mode;
     bool help;   /* keyboard help: the prefix commands, playback's keys, or the scrollback's */
+    bool term_focused; /* host terminal focus via DEC ?1004 (default true) */
+    bool sync_probed;  /* sent DECRQM ?2026$p once on attach/start */
     bool dismiss_press; /* the press that closed help or the Record Manager is held: its motion and release are dropped */
     enum prompt prompt;
     struct pane *prompt_pane;

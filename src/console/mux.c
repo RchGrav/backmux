@@ -109,6 +109,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->prefix = two ? keys[0] : KEY_PREFIX;
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
+    m->term_focused = true;
     m->feedback = bm_feedback_new();
     m->chat_hist = bm_chat_history_open();
     m->zoom_peek = bm_zoom_peek_open();
@@ -284,7 +285,10 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
             /* The mouse reporting this compositor asked for goes off
              * before plain attach takes over: until the program's own
              * repaint arrives, every movement would be typed into it. */
+            struct backmux_screen_modes pmodes = {0};
+            backmux_screen_modes(p->scr, &pmodes);
             (void)backmux_write_all(STDOUT_FILENO, "\033[?1000l\033[?1002l\033[?1003l\033[?1006l", 32);
+            if (!pmodes.focus_report) (void)backmux_write_all(STDOUT_FILENO, "\033[?1004l", 8);
             (void)mux_pane_frame(p, CONSOLE_FRAME_DETACH, NULL, 0);
             mux_share_hand_back(m, p);
             return BM_HANDBACK;

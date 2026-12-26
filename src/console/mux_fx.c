@@ -144,6 +144,7 @@ void mux_fx_free(struct mux_fx *f) {
     }
     mux_fx_slot_clear(&f->screen);
     free(f->depth);
+    for (int i = 0; i < 4; i++) free(f->scratch[i]);
     free(f);
 }
 
@@ -507,9 +508,30 @@ static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
 }
 
 /* When the next frame is due for an effect. */
+void mux_fx_on_focus(struct mux *m, bool focused) {
+    if (!m || m->term_focused == focused) return;
+    struct mux_fx *f = m->fx;
+    if (f) {
+        for (int i = 0; i < MUX_FX_TOTAL; i++) {
+            if (!f->slots[i].fx) continue;
+            if (!focused) f->slots[i].virt_anchor = mux_fx_virt_now(&f->slots[i], m->now);
+            f->slots[i].real_anchor = m->now;
+        }
+        if (f->screen.fx) {
+            if (!focused) f->screen.virt_anchor = mux_fx_virt_now(&f->screen, m->now);
+            f->screen.real_anchor = m->now;
+        }
+        if (focused) f->sky_at = 0;
+    }
+    m->term_focused = focused;
+    if (focused) m->dirty = true;
+}
+
 static int64_t frames_due(const struct mux *m) {
     if (!m || !m->fx) return -1;
     const struct mux_fx *f = m->fx;
+    bool whole_fx_cap = m->comp_cap && bm_comp_capture_mode(m->comp_cap) == 2;
+    if (!m->term_focused && !whole_fx_cap && !mux_fx_exiting(m) && !f->close_hold) return -1;
     int64_t best = slot_due(&f->screen, m->now);
     bool hold = mux_sliding(m) || mux_selecting(m);
     for (int i = 0; i < MUX_FX_TOTAL; i++) {

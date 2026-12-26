@@ -24,6 +24,7 @@ struct compositor {
     struct backmux_cell *shown; /* what the terminal shows */
     bool shown_valid;
     bool term_known; /* term below is what the terminal is set to */
+    bool sync_output; /* host terminal confirmed DEC mode 2026 via DECRPM */
     struct term_state term;
 };
 
@@ -93,6 +94,14 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
      * modes are untouched. */
     c->shown_valid = false;
     return 0;
+}
+
+void comp_set_sync_output(struct compositor *c, bool on) {
+    if (c) c->sync_output = on;
+}
+
+bool comp_sync_output(const struct compositor *c) {
+    return c && c->sync_output;
 }
 
 /* The frame composed so far, copied out (cells only): what the slide
@@ -512,13 +521,14 @@ int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, s
     bool known = c->term_known;
     struct term_state *t = &c->term;
     bool hide_during_paint = cleared || !want->cursor_visible || (cells.len > 0 && !local_echo);
+    bool steady_sync_cursor = c->sync_output && !cleared && known && t->cursor_visible && want->cursor_visible;
     bool cursor_hidden = false;
 
     if (painting) ob_str(&o, "\033[?2026h");
     /* Hide the cursor during clears and non-echo paints (effects, splits,
-     * overlays) so terminals without DEC mode 2026 (e.g. MobaXterm/PuTTY)
-     * never show the cursor jumping across the screen. */
-    if ((!known || t->cursor_visible || cleared) && hide_during_paint) {
+     * overlays) unless the terminal confirmed DEC mode 2026 support and the
+     * cursor stays visible (avoiding blink-phase resets on background updates). */
+    if (!steady_sync_cursor && (!known || t->cursor_visible || cleared) && hide_during_paint) {
         ob_str(&o, "\033[?25l");
         cursor_hidden = true;
     }

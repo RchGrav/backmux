@@ -406,6 +406,25 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 (void)mux_fx_on_osc(m, s, k);
                 continue;
             }
+            if (k >= 10 && s[1] == '[' && !memcmp(s + 2, "?2026;", 6) && s[k - 2] == '$' && s[k - 1] == 'y') {
+                int pm = 0;
+                bool ok = true;
+                for (size_t j = 8; j + 2 < k; j++) {
+                    if (s[j] < '0' || s[j] > '9') { ok = false; break; }
+                    pm = pm * 10 + (s[j] - '0');
+                }
+                if (ok && (pm == 1 || pm == 2)) comp_set_sync_output(m->comp, true);
+                continue;
+            }
+            if (k == 3 && s[1] == '[' && (s[2] == 'I' || s[2] == 'O')) {
+                mux_fx_on_focus(m, s[2] == 'I');
+                if (m->active && !m->panel && m->fl == FL_NONE) {
+                    struct backmux_screen_modes pmodes = {0};
+                    backmux_screen_modes(m->active->scr, &pmodes);
+                    if (pmodes.focus_report) mux_to_pane(m, s, k);
+                }
+                continue;
+            }
             if (m->end_paste) {
                 if (k == 6 && !memcmp(s, "\033[201~", 6)) m->end_paste = false;
                 continue;

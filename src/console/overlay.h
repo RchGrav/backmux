@@ -40,6 +40,8 @@ void comp_free(struct compositor *c);
 /* The attached terminal's size; a change repaints everything. */
 int comp_set_size(struct compositor *c, int rows, int cols);
 void comp_size(const struct compositor *c, int *rows, int *cols);
+void comp_set_sync_output(struct compositor *c, bool on);
+bool comp_sync_output(const struct compositor *c);
 /* The frame composed so far, copied out (free out->cells with free()). */
 int comp_shown(const struct compositor *c, struct backmux_snapshot *out);
 int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out);

@@ -197,7 +197,8 @@ static int storm_begin(struct fx *f, const struct backmux_snapshot *in) {
     s->next_pulse = fx_randr(f, 1.0f, 2.5f);
     s->pulse_at = -10.0f;
     s->pool = bm_pool_create();
-    s->surge = s->target = 1.0f, s->next_band = 6;
+    s->surge = s->target = f->steady_rain ? f->level : 1.0f;
+    s->next_band = 6;
     if (cloud_alloc(s, f->rows, f->cols) || fx_dots_init(&s->dots, f->rows, f->cols)) {
         storm_release(f);
         return -1;
@@ -454,6 +455,29 @@ bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
     return true;
 }
 
+static bool storm_active(const struct fx *f, const struct storm *s) {
+    bool band_active = !f->steady_rain && (s->surge > 0.001f || s->target > 0.001f);
+    if (f->phase == FX_ENDING || f->level > 0.001f || band_active ||
+        s->rain.live > 0 || s->nbolt > 0 || f->strikes > 0 || !f->strikes_driven ||
+        s->rainbow_until > f->t || s->rings.moving || bm_pool_has_water(s->pool))
+        return true;
+    for (int i = 0; i < SPARKS; i++)
+        if (s->spark[i].life > 0.0f) return true;
+    return false;
+}
+
+static bool storm_busy(const struct fx *f) {
+    const struct storm *s = f->st;
+    if (!s || storm_active(f, s)) return true;
+    if (!f->weather || f->sky.source == 0) return false;
+    return f->sky.cloud > 0.01f || f->sky.daylight < 1.0f || f->life_on;
+}
+
+static int64_t storm_cadence_ms(const struct fx *f) {
+    const struct storm *s = f->st;
+    return (f->weather && s && !storm_active(f, s)) ? 250 : FX_STEP_MS;
+}
+
 const struct fx_ops fx_storm_ops = {
     .name = "storm",
     .state_size = sizeof(struct storm),
@@ -463,6 +487,8 @@ const struct fx_ops fx_storm_ops = {
     .step = storm_step,
     .paint = storm_paint,
     .key = storm_key,
+    .busy = storm_busy,
+    .cadence_ms = storm_cadence_ms,
     .release = storm_release,
 };
 

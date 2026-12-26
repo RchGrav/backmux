@@ -73,14 +73,17 @@ void mux_fx_after_feed(struct mux *m, struct pane *p, struct mux_fx_pre_feed *pr
 int64_t mux_fx_weather_due(const struct mux *m) {
     const struct mux_fx *f = m ? m->fx : NULL;
     if (!f || mux_selecting(m)) return -1;
+    bool whole_fx_cap = m->comp_cap && bm_comp_capture_mode(m->comp_cap) == 2;
+    if (!m->term_focused && !whole_fx_cap && !mux_fx_exiting(m) && !f->close_hold) return -1;
     bool visible = f->fx_enabled && f->fx_weather;
     bool manual = f->scene->fx || f->world->role == MUX_FX_SCENE;
     if (!manual && f->fx_enabled)
         for (int i = 0; i < MUX_FX_SLOTS; i++) manual |= f->slots[i].role == MUX_FX_PANE && !f->slots[i].hidden;
     if (!visible && !manual && !f->monitoring && m->fl != FL_WEATHER) return -1;
     if (!f->sky_at) return 0;
-    int64_t interval = visible || f->details.unread || m->fl == FL_WEATHER ? SKY_TICK_MS : 60000;
-    if (f->details.emergency && interval > SKY_TICK_MS) interval = SKY_TICK_MS;
+    if (!strcmp(f->location, "off") && !f->monitoring && m->fl != FL_WEATHER && !f->details.unread && !f->details.emergency)
+        return -1;
+    int64_t interval = m->fl == FL_WEATHER || f->details.unread || f->details.emergency ? SKY_TICK_MS : 60000;
     int64_t d = f->sky_at + interval - m->now;
     return d < 0 ? 0 : d;
 }
