@@ -1,6 +1,7 @@
 //! One project journal for manual issue work and supervised ACP attempts.
 mod activity;
 mod assets;
+mod cluster;
 mod pool;
 mod queue;
 mod replay;
@@ -65,7 +66,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
         let ready: bool = j
             .db
             .query_row(
-                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin')",
+                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_cluster_meta')",
                 [TODO_SCHEMA_VERSION],
                 |r| r.get(0),
             )
@@ -81,6 +82,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     j.db.execute_batch(pool::SCHEMA).map_err(failure)?;
     j.db.execute_batch(telemetry::SCHEMA).map_err(failure)?;
     replicate::ensure_schema(&j)?;
+    cluster::ensure_schema(&j)?;
     if j.is_persistent() {
         j.db.pragma_update(None, "user_version", TODO_SCHEMA_VERSION)
             .map_err(failure)?;
@@ -148,11 +150,26 @@ impl Runner<'_> {
             let human = self.issue_reviewer(&actor);
             (actor, human)
         };
+        if relay.is_none() && self.operation.is_none_or(|op| op.admit_effect(name)) {
+            let proj = project(self).ok();
+            drop(j);
+            return cluster::route_todo_mutation(
+                &self.config.store_dir,
+                path,
+                proj.as_ref(),
+                name == "todo.create",
+                &args,
+                &actor,
+                human,
+            );
+        }
         j.transaction(|| {
             if self.operation.is_some_and(|op| !op.admit_effect(name)) {
                 return Err(Reply::fail("cancelled", "Ticket update cancelled.", name));
             }
-            j.write_ticket(name == "todo.create", &args, &actor, human)
+            let out = j.write_ticket(name == "todo.create", &args, &actor, human)?;
+            let _ = cluster::refresh_hash_chain(&j);
+            Ok(out)
         })
     }
     fn tracker(&self, j: &Journal) -> Result<workflow::Tracker> {
@@ -247,6 +264,22 @@ impl Runner<'_> {
             "sync" => {
                 let p = project(self)?;
                 replicate::dispatch(self, &path, &p, x)?
+            }
+            "master" => {
+                let p = project(self)?;
+                cluster::master_dispatch(self, &path, &p, x)?
+            }
+            "checkout" => {
+                let p = project(self)?;
+                cluster::checkout_dispatch(self, &path, &p, x)?
+            }
+            "unlock" => {
+                let p = project(self)?;
+                cluster::unlock_dispatch(self, &path, &p, x)?
+            }
+            "cluster_rpc" => {
+                let p = project(self)?;
+                cluster::cluster_rpc_dispatch(self, &path, &p, x)?
             }
             "preview" => {
                 let p = project(self)?;

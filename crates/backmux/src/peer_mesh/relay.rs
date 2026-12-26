@@ -124,8 +124,12 @@ fn run_local_api(
     store_dir: &Path,
     project_root: Option<&Path>,
     method: &str,
-    params: Value,
+    mut params: Value,
 ) -> Result<Value, String> {
+    let override_cwd = params
+        .as_object_mut()
+        .and_then(|m| m.remove("_remote_cwd"))
+        .and_then(|v| v.as_str().filter(|s| !s.trim().is_empty()).map(PathBuf::from));
     let mut cfg = crate::api::Config {
         store_dir: store_dir.to_path_buf(),
         session_id: "peer-mesh".to_string(),
@@ -133,7 +137,7 @@ fn run_local_api(
         ..crate::api::Config::default()
     };
     cfg.caller.operator = true;
-    cfg.caller.cwd = project_root.map(Path::to_path_buf);
+    cfg.caller.cwd = override_cwd.or_else(|| project_root.map(Path::to_path_buf));
     let mut host = crate::api::Host::open(cfg).map_err(|e| format!("{e:?}"))?;
     let reply = host.call(method, params, Some(false)).map_err(|e| format!("{e:?}"))?;
     if reply.body["status"] != "ok" {

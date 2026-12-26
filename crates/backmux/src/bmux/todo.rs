@@ -34,6 +34,66 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 params,
             });
         }
+        "master" => {
+            let sub = words.next().unwrap_or("status");
+            params["mode"] = json!(sub);
+            match sub {
+                "status" | "reconcile" => {}
+                "set" => {
+                    let peer = words.next().ok_or("Specify target peer for master set.")?;
+                    params["peer"] = json!(peer);
+                }
+                "promote" => {
+                    for k in words {
+                        if k == "--force-detach" {
+                            params["force_detach"] = json!(true);
+                        } else {
+                            return Err(format!("Unknown option {k}."));
+                        }
+                    }
+                }
+                "recover" => {
+                    while let Some(k) = words.next() {
+                        if k == "--from" {
+                            let peer = words.next().ok_or("Provide a peer for --from.")?;
+                            params["peer"] = json!(peer);
+                        } else if !k.starts_with('-') && params.get("peer").is_none() {
+                            params["peer"] = json!(k);
+                        } else {
+                            return Err(format!("Unknown option {k}."));
+                        }
+                    }
+                    if params.get("peer").is_none() {
+                        return Err("Specify --from <peer> for master recover.".into());
+                    }
+                }
+                "voters" => {
+                    let list: Vec<&str> = words.filter(|s| !s.starts_with('-')).collect();
+                    if !list.is_empty() {
+                        params["peers"] = json!(list);
+                    }
+                }
+                other => return Err(format!("Unknown master subcommand {other}.")),
+            }
+        }
+        "checkout" | "unlock" => {
+            let mut id_set = false;
+            for k in words {
+                if k == "--force" {
+                    params["force"] = json!(true);
+                } else if k.starts_with('-') {
+                    return Err(format!("Unknown option {k}."));
+                } else if !id_set {
+                    params["id"] = number(k)?;
+                    id_set = true;
+                } else {
+                    return Err("Specify issue id only once.".into());
+                }
+            }
+            if !id_set {
+                return Err(format!("Supply issue id for todo {op}."));
+            }
+        }
         "sync" => {
             while let Some(k) = words.next() {
                 match k {
@@ -144,21 +204,54 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                 ));
             }
             "status" => {
-                out.push(format!(
-                    "Sync store {} · latest seq {}",
-                    text(&d["store_id"]),
-                    d["latest_seq"]
-                ));
-                for c in d["cursors"].as_array().into_iter().flatten() {
+                if d.get("master_node_id").is_some() {
                     out.push(format!(
-                        "  {}  pulled={}  pushed={}",
-                        text(&c["peer"]),
-                        c["last_pulled_seq"],
-                        c["last_pushed_seq"]
+                        "Todo master: {} (epoch {}, quorum {}, self={}, head_seq={})",
+                        text(&d["master_alias"]),
+                        d["epoch"],
+                        d["quorum_size"],
+                        if d["is_master"] == true { "master" } else { "replica" },
+                        d["head_seq"],
                     ));
+                    if let Some(n) = d["outbox_pending"].as_i64().filter(|&n| n > 0) {
+                        out.push(format!("  outbox pending: {n}"));
+                    }
+                    if let Some(n) = d["fenced_runs"].as_i64().filter(|&n| n > 0) {
+                        out.push(format!("  fenced runs: {n}"));
+                    }
+                } else {
+                    out.push(format!(
+                        "Sync store {} · latest seq {}",
+                        text(&d["store_id"]),
+                        d["latest_seq"]
+                    ));
+                    for c in d["cursors"].as_array().into_iter().flatten() {
+                        out.push(format!(
+                            "  {}  pulled={}  pushed={}",
+                            text(&c["peer"]),
+                            c["last_pulled_seq"],
+                            c["last_pushed_seq"]
+                        ));
+                    }
                 }
             }
-            "sync" => {
+            "set" | "promote" => {
+                out.push(format!(
+                    "Todo master is now {} (epoch {})",
+                    text(&d["master_alias"]),
+                    d["epoch"]
+                ));
+            }
+            "recover" => {
+                out.push(format!(
+                    "Recovered from {} · epoch {} · verified {} events (head_seq={})",
+                    text(&d["from_peer"]),
+                    d["epoch"],
+                    d["events_verified"],
+                    d["head_seq"]
+                ));
+            }
+                "sync" => {
                 for p in d["peers"].as_array().into_iter().flatten() {
                     out.push(format!(
                         "Synced {} · pulled +{} ({} skipped) · pushed +{} ({} skipped)",

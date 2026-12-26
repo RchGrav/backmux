@@ -270,7 +270,9 @@ pub fn build_ssh_command(
     if host.is_empty() || host.starts_with('-') || host.chars().any(char::is_control) {
         return Err("Invalid remote host.".into());
     }
-    let mut script = String::new();
+    let mut script = String::from(
+        "PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; export PATH; ",
+    );
     if let Some(dir) = cwd.filter(|s| !s.is_empty()) {
         let escaped = dir.replace('\'', "'\\''");
         script.push_str(&format!("cd '{escaped}' && "));

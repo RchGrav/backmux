@@ -104,13 +104,19 @@ pub fn cli(args: &[String]) -> Result<i32> {
         return Err("ACP compatibility testing was removed in BM-61.".into());
     }
     let request = if command == "api"
-        && args
-            .get(1)
-            .is_some_and(|s| matches!(s.as_str(), "script.run" | "todo.sync" | "peer.exchange"))
+        && args.get(1).is_some_and(|s| {
+            matches!(
+                s.as_str(),
+                "script.run" | "todo.sync" | "todo.cluster_rpc" | "todo.master" | "peer.exchange"
+            )
+        })
         && args.get(2).is_some_and(|s| s == "-")
     {
         use std::io::Read;
-        let is_json_stdin = matches!(args[1].as_str(), "todo.sync" | "peer.exchange");
+        let is_json_stdin = matches!(
+            args[1].as_str(),
+            "todo.sync" | "todo.cluster_rpc" | "todo.master" | "peer.exchange"
+        );
         let mut options = args.to_vec();
         options.remove(2);
         let mut request = parse(&options)?;

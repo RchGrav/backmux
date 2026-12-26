@@ -149,6 +149,14 @@ impl Project {
         })
     }
 
+    /// Return the portable project ID from `.backmux/project.toml`, falling back to local scope.
+    #[cfg(feature = "ai")]
+    pub fn portable_id(&self) -> String {
+        self.describe()
+            .map(|d| d.id)
+            .unwrap_or_else(|_| self.scope.clone())
+    }
+
     pub fn describe(&self) -> Result<Description, &'static str> {
         // A linked branch can predate the committed definition. Keep the
         // primary checkout's ID available until that branch incorporates it.

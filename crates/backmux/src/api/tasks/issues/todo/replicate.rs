@@ -129,7 +129,41 @@ pub(super) fn local_store_id(j: &Journal) -> Result<String> {
 
 pub(super) use super::replicate_apply::{apply_delta, pull_delta};
 
-fn call_remote_sync(host: &str, remote_cwd: Option<&str>, payload: &Value) -> Result<Value> {
+fn call_remote_sync(
+    store_dir: &Path,
+    host: &str,
+    remote_cwd: Option<&str>,
+    payload: &Value,
+) -> Result<Value> {
+    #[cfg(test)]
+    if super::cluster::transport::has_test_rpc_hook() {
+        return super::cluster::transport::call_peer_todo(
+            store_dir,
+            host,
+            remote_cwd,
+            "todo.sync",
+            payload.clone(),
+        )
+        .map_err(|e| invalid(&e));
+    }
+    if !store_dir.as_os_str().is_empty() {
+        if let Ok(roster) = crate::peer_mesh::roster::PeerRoster::load(store_dir) {
+            if roster.resolve_trusted(host).is_some() {
+                return super::cluster::transport::call_peer_todo(
+                    store_dir,
+                    host,
+                    remote_cwd,
+                    "todo.sync",
+                    payload.clone(),
+                )
+                .map_err(|e| invalid(&e));
+            }
+        }
+    }
+    call_remote_sync_ssh(host, remote_cwd, payload)
+}
+
+fn call_remote_sync_ssh(host: &str, remote_cwd: Option<&str>, payload: &Value) -> Result<Value> {
     let argv = ["backmux".into(), "api".into(), "todo.sync".into(), "-".into()];
     let mut cmd = build_ssh_command(host, &argv, remote_cwd).map_err(|e| invalid(&e))?;
     let mut child = cmd
@@ -219,6 +253,7 @@ fn read_status(j: &Journal) -> Result<Value> {
 }
 
 fn sync_one_peer(
+    store_dir: &Path,
     path: &Path,
     peer: &str,
     remote_cwd: Option<&str>,
@@ -248,6 +283,7 @@ fn sync_one_peer(
     if direction != "push" {
         for _ in 0..MAX_PAGES {
             let page = call_remote_sync(
+                store_dir,
                 peer,
                 remote_cwd,
                 &json!({
@@ -292,6 +328,7 @@ fn sync_one_peer(
             let has_events = page["events"].as_array().is_some_and(|a| !a.is_empty());
             if has_events {
                 let res = call_remote_sync(
+                    store_dir,
                     peer,
                     remote_cwd,
                     &json!({
@@ -339,7 +376,7 @@ fn sync_one_peer(
     }))
 }
 
-pub(super) fn dispatch(_r: &Runner<'_>, path: &Path, _project: &Project, x: &Value) -> Result<Value> {
+pub(super) fn dispatch(r: &Runner<'_>, path: &Path, project: &Project, x: &Value) -> Result<Value> {
     let mode = x["mode"].as_str().unwrap_or("sync");
     match mode {
         "status" => read_status(&open(path, true)?),
@@ -348,7 +385,12 @@ pub(super) fn dispatch(_r: &Runner<'_>, path: &Path, _project: &Project, x: &Val
             let limit = x["limit"].as_u64().unwrap_or(u64::from(DEFAULT_LIMIT)) as u16;
             pull_delta(&open(path, true)?, since, limit, x["exclude_origin"].as_str())
         }
-        "apply" => apply_delta(&open(path, true)?, x),
+        "apply" => {
+            let j = open(path, true)?;
+            let out = apply_delta(&j, x)?;
+            let _ = super::cluster::refresh_hash_chain(&j);
+            Ok(out)
+        }
         "sync" => {
             let direction = x["direction"].as_str().unwrap_or("both");
             let remote_cwd = x["remote_cwd"].as_str().filter(|s| !s.is_empty());
@@ -358,8 +400,11 @@ pub(super) fn dispatch(_r: &Runner<'_>, path: &Path, _project: &Project, x: &Val
             if peer.starts_with('-') || peer.chars().any(char::is_control) {
                 return Err(invalid("Invalid peer hostname."));
             }
-            let summary = sync_one_peer(path, peer, remote_cwd, direction)?;
-            let sid = local_store_id(&open(path, true)?)?;
+            let _ = super::cluster::reconcile_outbox_with_master(&r.config.store_dir, path, Some(project));
+            let summary = sync_one_peer(&r.config.store_dir, path, peer, remote_cwd, direction)?;
+            let j = open(path, true)?;
+            let _ = super::cluster::refresh_hash_chain(&j);
+            let sid = local_store_id(&j)?;
             Ok(json!({"mode": "sync", "store_id": sid, "peers": [summary]}))
         }
         _ => Err(invalid("Unknown todo.sync mode.")),

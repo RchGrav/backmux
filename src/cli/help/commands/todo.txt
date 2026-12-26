@@ -16,6 +16,10 @@ Review work and run agents
   export [<file>]                   Write .backmux/tickets.json snapshot.
   import [<file>] [--replace]       Load .backmux/tickets.json snapshot.
   sync [<peer>] [--pull|--push]     Replicate events & quota over SSH cursor.
+  master [status|set <peer>|promote [--force-detach]|recover --from <peer>]
+                                    Manage todo cluster master and fencing.
+  checkout <id> [--force]           Acquire an offline-safe ticket lease.
+  unlock <id> [--force]             Release lease and fence stale offline edits.
 
 Run options
   --skills-dir .example/skills      Add a skill directory for deploy or run.
