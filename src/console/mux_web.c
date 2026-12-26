@@ -4,9 +4,15 @@
 #include "mux.h"
 #include "backmux/app_web.h"
 
+#if UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(struct bm_web_span) == 24, "bm_web_span ABI size");
 _Static_assert(sizeof(struct bm_web_frame) == 40, "bm_web_frame ABI size");
 _Static_assert(sizeof(struct bm_web_outcome) == 16, "bm_web_outcome ABI size");
+#else
+_Static_assert(sizeof(struct bm_web_span) == 12, "bm_web_span ABI size");
+_Static_assert(sizeof(struct bm_web_frame) == 24, "bm_web_frame ABI size");
+_Static_assert(sizeof(struct bm_web_outcome) == 8, "bm_web_outcome ABI size");
+#endif
 
 static const struct comp_style ST_WB_OK   = {BACKMUX_ATTR_BOLD, 114, 236};
 static const struct comp_style ST_WB_WARN = {BACKMUX_ATTR_BOLD, 214, 236};
