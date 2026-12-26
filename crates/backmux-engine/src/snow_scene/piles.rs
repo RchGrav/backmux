@@ -102,6 +102,7 @@ fn convex_envelope(stage: &mut [f64], curv: &[f64]) {
 }
 
 /// 33-point staged snow pile (reference class `D`).
+/// Stored stage-major (`stages_flat[stage * width + col]`) for L1 cache locality.
 #[derive(Clone, Debug)]
 pub struct StagedPile {
     pub width: usize,
@@ -111,7 +112,9 @@ pub struct StagedPile {
     pub fall_speed: Vec<f64>,
     pub cut_to: Vec<f64>,
     pub full_depth: Vec<f64>,
-    depth_by_stage: Vec<[f64; 33]>,
+    pub(crate) max_depth: f64,
+    pub(crate) max_depth_col: usize,
+    stages_flat: Vec<f64>,
 }
 
 impl StagedPile {
@@ -129,15 +132,16 @@ impl StagedPile {
                 scale[i] = p.scale.get(si).copied().unwrap_or(1.0);
             }
         }
-        let mut depth_by_stage = Vec::with_capacity(width);
+        let mut stages_flat = vec![0.0f64; 33 * width];
         let mut full_depth = Vec::with_capacity(width);
         for i in 0..width {
-            let mut tbl = [0.0f64; 33];
+            let mut prev_val = 0.0f64;
             for r in 1..=32 {
-                tbl[r] = (tbl[r - 1] + 1e-4).max(profile(i, r as f64 / 32.0));
+                let val = (prev_val + 1e-4).max(profile(i, r as f64 / 32.0));
+                stages_flat[r * width + i] = val;
+                prev_val = val;
             }
-            full_depth.push(tbl[32]);
-            depth_by_stage.push(tbl);
+            full_depth.push(prev_val);
         }
         let mut pile = Self {
             width,
@@ -147,7 +151,9 @@ impl StagedPile {
             fall_speed: vec![0.0; width],
             cut_to: vec![f64::INFINITY; width],
             full_depth,
-            depth_by_stage,
+            max_depth: 0.0,
+            max_depth_col: 0,
+            stages_flat,
         };
         pile.round_dug_snow();
         pile.grow(0.0);
@@ -160,13 +166,38 @@ impl StagedPile {
         self.full_depth[lo..hi].iter().copied().fold(1.0f64, f64::max)
     }
 
-    pub fn grow(&mut self, factor: f64) {
-        for i in 0..self.width {
-            self.stage[i] += (32.0 - self.stage[i]) * factor;
-            let idx = (self.stage[i].floor() as usize).min(31);
-            let tbl = &self.depth_by_stage[i];
-            self.depth[i] = self.scale[i] * (tbl[idx] + (tbl[idx + 1] - tbl[idx]) * (self.stage[i] - idx as f64));
+    pub fn recompute_max(&mut self) {
+        let mut best = 0.0f64;
+        let mut best_col = 0usize;
+        for (i, &d) in self.depth.iter().enumerate() {
+            if d > best {
+                best = d;
+                best_col = i;
+            }
         }
+        self.max_depth = best;
+        self.max_depth_col = best_col;
+    }
+
+    pub fn grow(&mut self, factor: f64) {
+        let w = self.width;
+        let mut best = 0.0f64;
+        let mut best_col = 0usize;
+        for i in 0..w {
+            let st = self.stage[i] + (32.0 - self.stage[i]) * factor;
+            self.stage[i] = st;
+            let idx = (st.floor() as usize).min(31);
+            let lo = self.stages_flat[idx * w + i];
+            let hi = self.stages_flat[(idx + 1) * w + i];
+            let d = self.scale[i] * (lo + (hi - lo) * (st - idx as f64));
+            self.depth[i] = d;
+            if d > best {
+                best = d;
+                best_col = i;
+            }
+        }
+        self.max_depth = best;
+        self.max_depth_col = best_col;
     }
 
     pub fn dig(&mut self, a: f64, b: f64, z: f64) {
@@ -190,6 +221,9 @@ impl StagedPile {
     }
 
     pub fn spare(&mut self, center: f64, radius: f64, min_h: f64) {
+        if !self.cut_to.iter().any(|v| v.is_finite()) {
+            return;
+        }
         for i in 0..self.width {
             let dist = ((i as f64 - center).abs() - radius).max(0.0);
             self.cut_to[i] = self.cut_to[i].max(min_h - 0.9 * dist);
@@ -225,6 +259,7 @@ impl StagedPile {
             let d = self.depth[i];
             self.lower(i, d);
         }
+        self.recompute_max();
     }
 
     pub fn take(&mut self, i: usize, amount: f64) -> f64 {
@@ -255,14 +290,20 @@ impl StagedPile {
     }
 
     pub fn lower(&mut self, i: usize, to_depth: f64) {
-        let tbl = &self.depth_by_stage[i];
+        let w = self.width;
         let r = to_depth / self.scale[i];
         let mut idx = (self.stage[i].floor() as usize).min(31);
-        while idx > 0 && tbl[idx] > r {
+        while idx > 0 && self.stages_flat[idx * w + i] > r {
             idx -= 1;
         }
-        self.stage[i] = idx as f64 + (r - tbl[idx]).max(0.0) / (tbl[idx + 1] - tbl[idx]);
+        let lo = self.stages_flat[idx * w + i];
+        let hi = self.stages_flat[(idx + 1) * w + i];
+        self.stage[i] = idx as f64 + (r - lo).max(0.0) / (hi - lo);
         self.depth[i] = to_depth;
+        if to_depth > self.max_depth {
+            self.max_depth = to_depth;
+            self.max_depth_col = i;
+        }
     }
 }
 

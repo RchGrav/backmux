@@ -96,25 +96,38 @@ impl OutputAdapter for BrailleAdapter {
     fn encode_cell(&self, surf: &PixelSurface, cell_row: usize, cell_col: usize, bg: Rgb) -> OutputCell {
         let x0 = cell_col * 2;
         let y0 = cell_row * 4;
+        let sw = surf.width();
+        let sh = surf.height();
+        let check_bg = surf.has_any_bg();
         let mut mask = 0u8;
         let (mut sr, mut sg, mut sb, mut n) = (0u32, 0u32, 0u32, 0u32);
         let (mut br, mut bg_sum, mut bb, mut nb) = (0u32, 0u32, 0u32, 0u32);
         for (dy, row_bits) in BRAILLE_BITS.iter().enumerate() {
+            let py = y0 + dy;
+            if py >= sh {
+                break;
+            }
+            let row = surf.fg_row(py);
             for (dx, &bit) in row_bits.iter().enumerate() {
-                let (c, a) = surf.get(x0 + dx, y0 + dy);
-                if a > 0 {
-                    mask |= bit;
-                    sr += c.r as u32;
-                    sg += c.g as u32;
-                    sb += c.b as u32;
-                    n += 1;
-                }
-                let (bc, ba) = surf.get_bg(x0 + dx, y0 + dy);
-                if ba > 0 {
-                    br += bc.r as u32;
-                    bg_sum += bc.g as u32;
-                    bb += bc.b as u32;
-                    nb += 1;
+                let px = x0 + dx;
+                if px < sw {
+                    let (c, a) = row[px];
+                    if a > 0 {
+                        mask |= bit;
+                        sr += c.r as u32;
+                        sg += c.g as u32;
+                        sb += c.b as u32;
+                        n += 1;
+                    }
+                    if check_bg {
+                        let (bc, ba) = surf.get_bg(px, py);
+                        if ba > 0 {
+                            br += bc.r as u32;
+                            bg_sum += bc.g as u32;
+                            bb += bc.b as u32;
+                            nb += 1;
+                        }
+                    }
                 }
             }
         }

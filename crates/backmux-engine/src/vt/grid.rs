@@ -13,6 +13,7 @@ pub struct VtGrid {
     generation: u64,
     rows: usize,
     cols: usize,
+    marks: [std::collections::BTreeMap<usize, std::sync::Arc<str>>; 2],
     primary: Vec<GroundTruthCell>,
     alt: Vec<GroundTruthCell>,
     dirty: CellBitset,
@@ -37,6 +38,7 @@ impl Clone for VtGrid {
             generation: self.generation,
             rows: self.rows,
             cols: self.cols,
+            marks: self.marks.clone(),
             primary: self.primary.clone(),
             alt: self.alt.clone(),
             dirty: self.dirty.clone(),
@@ -67,6 +69,7 @@ impl VtGrid {
             generation: 1,
             rows,
             cols,
+            marks: Default::default(),
             primary: blank.clone(),
             alt: blank,
             dirty: CellBitset::new(total),
@@ -120,8 +123,9 @@ impl VtGrid {
     pub fn set(&mut self, row: usize, col: usize, cell: GroundTruthCell) {
         if row < self.rows && col < self.cols {
             let idx = row * self.cols + col;
+            let removed = self.marks[self.in_alt as usize].remove(&idx).is_some();
             let buf = self.active_mut();
-            if buf[idx] != cell {
+            if removed || buf[idx] != cell {
                 buf[idx] = cell;
                 self.dirty.mark(idx);
                 self.generation = self.generation.wrapping_add(1);
@@ -162,6 +166,17 @@ impl VtGrid {
     pub fn put_char(&mut self, ch: char) {
         let w = char_display_width(ch);
         if w == 0 {
+            if ch.is_control() { return; }
+            if self.cursor_col > 0 && self.cursor_col <= self.cols && self.cursor_row < self.rows {
+                let mut idx = self.cursor_row * self.cols + self.cursor_col - 1;
+                if self.active()[idx].width == 0 && self.cursor_col > 1 { idx -= 1; }
+                let marks = &mut self.marks[self.in_alt as usize];
+                let mut suffix = marks.get(&idx).map_or_else(String::new, |m| m.to_string());
+                suffix.push(ch);
+                marks.insert(idx, suffix.into());
+                self.dirty.mark(idx);
+                self.generation = self.generation.wrapping_add(1);
+            }
             return;
         }
         if self.cursor_col >= self.cols {
@@ -237,6 +252,14 @@ impl VtGrid {
         if top >= bottom {
             return;
         }
+        let marks = &mut self.marks[self.in_alt as usize];
+        if !marks.is_empty() {
+            let mut region = marks.split_off(&(top * cols));
+            marks.append(&mut region.split_off(&((bottom + 1) * cols)));
+            for (idx, suffix) in region {
+                if idx >= (top + 1) * cols { marks.insert(idx - cols, suffix); }
+            }
+        }
         let buf = self.active_mut();
         for r in top..bottom {
             let src = (r + 1) * cols;
@@ -265,6 +288,10 @@ impl VtGrid {
             attrs: CellAttrs(0),
             width: 1,
         };
+        if start < end {
+            self.clear_wide_partner(r, start);
+            self.clear_wide_partner(r, end - 1);
+        }
         for c in start..end {
             self.set(r, c, blank);
         }
@@ -299,6 +326,7 @@ impl VtGrid {
                 }
             }
             _ => {
+                self.marks[self.in_alt as usize].clear();
                 self.active_mut().fill(blank);
                 self.dirty.fill_all();
                 self.generation = self.generation.wrapping_add(1);
@@ -314,6 +342,7 @@ impl VtGrid {
             self.scroll_top = 0;
             self.scroll_bottom = self.rows - 1;
             if on {
+                self.marks[1].clear();
                 self.alt.fill(GroundTruthCell::default());
             }
             self.dirty.fill_all();
@@ -328,6 +357,7 @@ impl VtGrid {
                 let cell = self.active()[r * self.cols + c];
                 if cell.width != 0 {
                     s.push(cell.ch);
+                    if let Some(m) = self.combining(r, c) { s.push_str(&m); }
                 }
             }
             if r + 1 < self.rows {
@@ -347,6 +377,9 @@ impl TerminalSource for VtGrid {
     fn default_bg(&self) -> Rgb { self.default_bg }
     fn cell(&self, row: usize, col: usize) -> Option<GroundTruthCell> {
         self.get(row, col).copied()
+    }
+    fn combining(&self, row: usize, col: usize) -> Option<std::sync::Arc<str>> {
+        self.marks[self.in_alt as usize].get(&(row * self.cols + col)).cloned()
     }
     fn dirty_words(&self) -> Option<&[u64]> {
         Some(self.dirty.words())

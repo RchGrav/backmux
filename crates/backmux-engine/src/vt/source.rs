@@ -272,6 +272,7 @@ impl Default for GroundTruthCell {
 /// Authoritative terminal grid interface so hosts (e.g. Backmux's `PinotVt`)
 /// can feed the compositor directly without going through `VtParser`.
 pub trait TerminalSource {
+    fn combining(&self, _row: usize, _col: usize) -> Option<std::sync::Arc<str>> { None }
     fn source_id(&self) -> u64;
     fn generation(&self) -> u64;
     fn rows(&self) -> usize;

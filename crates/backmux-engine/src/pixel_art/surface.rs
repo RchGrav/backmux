@@ -156,6 +156,7 @@ pub struct PixelSurface {
     height: usize,
     pixels: Vec<(Rgb, u8)>,
     bg_pixels: Vec<(Rgb, u8)>,
+    non_zero_bg: usize,
     pub damage: TileDamage,
 }
 
@@ -168,6 +169,7 @@ impl Clone for PixelSurface {
             height: self.height,
             pixels: self.pixels.clone(),
             bg_pixels: self.bg_pixels.clone(),
+            non_zero_bg: self.non_zero_bg,
             damage: self.damage.clone(),
         }
     }
@@ -184,6 +186,7 @@ impl PixelSurface {
             height,
             pixels: vec![(Rgb::BLACK, 0); width * height],
             bg_pixels: vec![(Rgb::BLACK, 0); width * height],
+            non_zero_bg: 0,
             damage: TileDamage::new(width, height),
         }
     }
@@ -196,6 +199,13 @@ impl PixelSurface {
     pub fn width(&self) -> usize { self.width }
     #[inline]
     pub fn height(&self) -> usize { self.height }
+    #[inline]
+    pub fn has_any_bg(&self) -> bool { self.non_zero_bg > 0 }
+    #[inline]
+    pub(crate) fn fg_row(&self, y: usize) -> &[(Rgb, u8)] {
+        let start = y * self.width;
+        &self.pixels[start..start + self.width]
+    }
 
     pub fn memory_bytes(&self) -> usize {
         (self.pixels.len() + self.bg_pixels.len()) * std::mem::size_of::<(Rgb, u8)>()
@@ -242,7 +252,13 @@ impl PixelSurface {
         }
         let idx = y * self.width + x;
         let next = (color, alpha);
-        if self.bg_pixels[idx] != next {
+        let prev = self.bg_pixels[idx];
+        if prev != next {
+            if prev.1 == 0 && alpha != 0 {
+                self.non_zero_bg += 1;
+            } else if prev.1 != 0 && alpha == 0 {
+                self.non_zero_bg = self.non_zero_bg.saturating_sub(1);
+            }
             self.bg_pixels[idx] = next;
             self.damage.mark_bg_pixel(x, y);
             self.generation = self.generation.wrapping_add(1);
@@ -260,6 +276,9 @@ impl PixelSurface {
     }
 
     pub fn clear_bg(&mut self) {
+        if self.non_zero_bg == 0 {
+            return;
+        }
         for (i, px) in self.bg_pixels.iter_mut().enumerate() {
             if px.1 != 0 {
                 *px = (Rgb::BLACK, 0);
@@ -267,6 +286,7 @@ impl PixelSurface {
                 self.generation = self.generation.wrapping_add(1);
             }
         }
+        self.non_zero_bg = 0;
     }
 
     pub fn clear_all(&mut self) {
@@ -278,12 +298,15 @@ impl PixelSurface {
                 any = true;
             }
         }
-        for (i, px) in self.bg_pixels.iter_mut().enumerate() {
-            if px.1 != 0 {
-                *px = (Rgb::BLACK, 0);
-                self.damage.mark_bg_pixel(i % self.width, i / self.width);
-                any = true;
+        if self.non_zero_bg > 0 {
+            for (i, px) in self.bg_pixels.iter_mut().enumerate() {
+                if px.1 != 0 {
+                    *px = (Rgb::BLACK, 0);
+                    self.damage.mark_bg_pixel(i % self.width, i / self.width);
+                    any = true;
+                }
             }
+            self.non_zero_bg = 0;
         }
         if any {
             self.generation = self.generation.wrapping_add(1);
@@ -321,6 +344,7 @@ impl PixelSurface {
                         }
                         if self.bg_pixels[i].1 != 0 {
                             self.bg_pixels[i] = (Rgb::BLACK, 0);
+                            self.non_zero_bg = self.non_zero_bg.saturating_sub(1);
                             changed = true;
                         }
                     }
