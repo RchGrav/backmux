@@ -287,13 +287,13 @@ mod tests {
             gop::TRANSPORT_PTY,
             io::FileStorage,
             lifetimes::Runs,
-            rec::{recorder::CellIn, save::FileRecorder},
+            pinot::{chunks::ChunkWriter, recorder::PinotRecorder, vt::PinotVt, Codec},
             BEAT_NS as B,
         };
         let dir = tempfile::tempdir().unwrap();
         let proc_id = "012345abcdef";
         let start_ns = 1_700_000_000_000_000_000u64;
-        let second_ns = start_ns + 4 * B;
+        let _second_ns = start_ns + 4 * B;
         let end_ns = start_ns + 8 * B;
 
         let runs_file = std::fs::File::options()
@@ -305,15 +305,19 @@ mod tests {
             .unwrap();
         let mut runs = Runs::open(FileStorage::new(runs_file)).unwrap();
         runs.begin_run(start_ns, TRANSPORT_PTY, b"").unwrap();
-        let mut rec = FileRecorder::create(&dir.path().join(format!("{proc_id}.th6")), 6, 32, start_ns, 3).unwrap();
-        let write_msg = |r: &mut FileRecorder, at: u64, msg: &str| {
-            let line = format!("{msg:<32}");
-            let cells: Vec<_> = line.as_bytes().chunks(1).map(|text| CellIn { text, ..Default::default() }).collect();
-            r.recorder().write(at, 0, 0, &cells).unwrap();
-        };
-        write_msg(&mut rec, start_ns, "frame-early");
-        write_msg(&mut rec, second_ns, "frame-late");
-        rec.finish(end_ns).unwrap();
+        let pinot_dir = dir.path().join(format!("{proc_id}.pinot"));
+        let run_dir = pinot_dir.join(format!("{start_ns:016x}"));
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let mut cw = ChunkWriter::new(&run_dir, start_ns).unwrap();
+        let mut rec = PinotRecorder::new(6, 32, Codec::Stored);
+        let mut vt = PinotVt::new(6, 32);
+        vt.feed(&mut rec, b"\x1b[?1049h\x1b[Hframe-early");
+        let f0 = rec.commit_beat(0).unwrap();
+        cw.append(&rec, &f0).unwrap();
+        vt.feed(&mut rec, b"\x1b[Hframe-late ");
+        let f1 = rec.commit_beat(4).unwrap();
+        cw.append(&rec, &f1).unwrap();
+        cw.seal().unwrap();
         runs.end_run(end_ns, 1, 0).unwrap();
         runs.commit().unwrap();
 

@@ -5,14 +5,14 @@ use crate::api::{native::Runner, Config, ProcessRef, RunRef};
 use std::{
     ffi::CString,
     fs::{File, OpenOptions},
-    io::{self, Read},
+    io,
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::{MetadataExt, OpenOptionsExt},
     },
     sync::Arc,
 };
-use th::{gop::RunRecord, io::FileStorage, reader::Reader, rec::file::Recording, search::Source};
+use th::{gop::RunRecord, io::FileStorage, reader::Reader, search::Source};
 
 #[derive(Clone)]
 pub(super) struct Archive {
@@ -100,30 +100,6 @@ impl Archive {
         }
     }
 
-    fn moves(&self, suffix: &str) -> io::Result<File> {
-        open_at(
-            &self.dir,
-            &format!("{}.th6{suffix}", self.process.id()),
-            false,
-        )
-    }
-
-    fn sidecar(&self, suffix: &str) -> th::Result<Option<Vec<u8>>> {
-        let file = match self.moves(suffix) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(th::Error::Io),
-        };
-        let mut bytes = vec![];
-        file.take(th::MAX_PAYLOAD + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| th::Error::Io)?;
-        if bytes.len() as u64 > th::MAX_PAYLOAD {
-            return Err(th::Error::InvalidArg);
-        }
-        Ok(Some(bytes))
-    }
-
     pub fn reader(&self) -> ActionResult<Reader<FileStorage>> {
         self.archive()
             .and_then(|f| Reader::open(FileStorage::new(f)))
@@ -146,11 +122,9 @@ impl Archive {
     pub fn index(self) -> ActionResult<Index> {
         let reader = self.reader()?;
         let count = reader.committed_run_count().map_err(unreadable)?;
-        let screens = self.screens().ok();
         Ok(Index {
             archive: self,
             reader,
-            screens,
             count,
         })
     }
@@ -161,7 +135,6 @@ impl Archive {
 pub(super) struct Index {
     archive: Archive,
     pub reader: Reader<FileStorage>,
-    pub screens: Option<Recording>,
     pub count: u64,
 }
 
@@ -181,18 +154,9 @@ impl Index {
         if run == 0 || run > self.count {
             return Err(failure("not_found", "The recording has no such run."));
         }
-        let screens_end = if run == self.count {
-            self.screens
-                .as_mut()
-                .map(|rec| rec.end_ns())
-                .transpose()
-                .map_err(unreadable)?
-        } else {
-            None
-        };
         let (window, current) = self
             .reader
-            .run_window(run, screens_end)
+            .run_window(run, None)
             .map_err(unreadable)?;
         let (start_ns, mut end) = (window.start_ns, window.end_ns);
         if current.end_ns == th::gop::STILL_OPEN {
@@ -297,14 +261,6 @@ impl Source for Archive {
     fn archive(&self) -> th::Result<File> {
         self.file.try_clone().map_err(|_| th::Error::Io)
     }
-    fn screens(&self) -> th::Result<Recording> {
-        let file = self.moves("").map_err(|_| th::Error::Io)?;
-        Recording::from_file(
-            file,
-            self.sidecar(".closing")?.as_deref(),
-            self.sidecar(".tail")?.as_deref(),
-        )
-    }
 }
 
 pub(super) struct SearchSource(pub Archive, pub Arc<crate::vault::mask::SecretMasker>);
@@ -314,9 +270,6 @@ impl Source for SearchSource {
     }
     fn archive(&self) -> th::Result<File> {
         self.0.archive()
-    }
-    fn screens(&self) -> th::Result<Recording> {
-        self.0.screens()
     }
     fn searchable_text(&self, text: String) -> String {
         self.1.mask_owned(text)

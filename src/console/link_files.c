@@ -13,7 +13,7 @@
 #define WAIT_MS 10000
 #define RANGES 256
 
-static const char *const kinds[] = {"th6", "closing", "tail", "runs", "pinot"};
+static const char *const kinds[] = {"runs", "pinot"};
 
 /* One file: the copy of its bytes here, and the last answer held in memory. */
 struct copy {
@@ -324,7 +324,7 @@ struct link_files *link_files_open(const struct backmux_store *store, const char
     for (int i = 0; i <= BACKMUX_RECORDING_PINOT; i++) {
         f->k[i].fd = -1;
         /* .closing and .tail are replaced while the recording runs: never copied */
-        if (cache && (i == BACKMUX_RECORDING_TH6 || i == BACKMUX_RECORDING_RUNS)) copy_open(&f->k[i], dir, id, kinds[i]);
+        if (cache && i == BACKMUX_RECORDING_RUNS) copy_open(&f->k[i], dir, id, kinds[i]);
     }
     return f;
 }

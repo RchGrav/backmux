@@ -1,11 +1,9 @@
-/* Open Pinot beside the run index. Existing Format 6 files remain readable. */
+/* Open Pinot v7 chunk directory beside the run index. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/recording.h"
 #include "th_rec.h"
-#include <errno.h>
-#include <unistd.h>
 
 void backmux_moves_open(struct backmux_moves *moves, const char *archive_path) {
     char path[BACKMUX_PATH_MAX];
@@ -14,8 +12,6 @@ void backmux_moves_open(struct backmux_moves *moves, const char *archive_path) {
     if (len < 6 || strcmp(archive_path + len - 5, ".runs") != 0 ||
         backmux_checked_snprintf(path, sizeof(path), "%.*s.pinot", (int)(len - 5), archive_path) != 0)
         return;
-    if (access(path, F_OK) != 0 && errno == ENOENT &&
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.th6", (int)(len - 5), archive_path) != 0) return;
     if (th_play_open(path, &moves->play) != TH_OK) moves->play = NULL;
 }
 
@@ -25,7 +21,7 @@ void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_rec
     uint64_t size;
     if (io->size(io->ctx, BACKMUX_RECORDING_PINOT, &size) == 0) {
         if (th_play_open_chunks(&calls, size, &moves->play) != TH_OK) moves->play = NULL;
-    } else if (th_play_open_io(&calls, &moves->play) != TH_OK) moves->play = NULL;
+    }
 }
 
 void backmux_moves_close(struct backmux_moves *moves) {

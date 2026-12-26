@@ -3,7 +3,7 @@
 //! Launches real harness CLIs (`agy`, `claude`, `codex`, `gemini`, or custom
 //! `command`) directly inside managed Backmux PTY sessions, injects the
 //! rendered ticket prompt via `<workspace>/.backmux-prompt.md` and environment
-//! variables, tracks `.th6` recording identity (`recording:<proc_id>`), waits
+//! variables, tracks `.pinot` recording identity (`recording:<proc_id>`), waits
 //! on event-driven process exit (`wait`), and reads optional quota/usage reports
 //! from `<workspace>/.backmux-quota.json`.
 use super::*;
@@ -198,7 +198,7 @@ pub(super) fn compose_role_prompt(
     }
 }
 
-/// Launch a native CLI process in a managed Backmux PTY, link its `.th6`
+/// Launch a native CLI process in a managed Backmux PTY, link its `.pinot`
 /// recording identity onto `todo_runs.session`, and arm an event-driven exit wait.
 pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Result<()> {
     live.check(c)?;
@@ -314,7 +314,7 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
     {
         let j = open(c.path, false)?;
         j.execution_started(run_id, c.actor, &live.execution)?;
-        // Link `.th6` recording identity so `BM-10` `todo.replay` works on native runs.
+        // Link `.pinot` recording identity so `BM-10` `todo.replay` works on native runs.
         let proc_id = live.execution["process"]
             .as_str()
             .or_else(|| receipt["process"].as_str())

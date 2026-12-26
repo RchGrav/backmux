@@ -15,7 +15,7 @@ static int history_path(const struct backmux_store *store, const char *id, char 
 }
 
 int backmux_history_read(const struct backmux_store *store, const char *id, struct backmux_history *history) {
-    *history = (struct backmux_history){.log_protected = true, .recording_protected = true};
+    *history = (struct backmux_history){.log_protected = false, .recording_protected = false};
     char path[BACKMUX_PATH_MAX], *json = NULL;
     if (history_path(store, id, path, sizeof(path)) != 0) return -1;
     if (backmux_read_owned_file_capped(path, 4096, &json, NULL) != 0) return errno == ENOENT ? 0 : -1;
@@ -81,7 +81,7 @@ struct backmux_coverage backmux_coverage_read(const struct backmux_store *store,
     if (!backmux_valid_id(id)) return c;
     c.log_gap = gap(store, id, ".log", &c.log_end);
     c.run_gap = gap(store, id, ".runs", &c.run_ns);
-    c.screen_gap = gap(store, id, ".pinot", &c.screen_ns) || gap(store, id, ".th6", &c.screen_ns);
+    c.screen_gap = gap(store, id, ".pinot", &c.screen_ns);
     return c;
 }
 

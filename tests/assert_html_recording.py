@@ -20,18 +20,12 @@ theme = base64.b64decode(head["theme"], validate=True)
 assert len(theme) == 774
 assert theme[6 + 2 * 3:6 + 3 * 3] == bytes.fromhex("0dbc79")
 assert theme[6 + 4 * 3:6 + 5 * 3] == bytes.fromhex("2472c8")
-chunks = re.findall(r'<script type="application/octet-stream" data-th-chunk="(\d+)">([^<]*)</script>', html)
-if head.get("format") == "pinot002":
-    assert not chunks and ' data-th-lines="' not in html
-    blobs = re.findall(r'data-pinot-archive=[^>]*>([^<]+)</script>', html)
-    assert len(blobs) == 1
-    payload = base64.b64decode(blobs[0], validate=True)
-    assert payload[:9] == b"PINOT002\x07" and payload[-4:] == b"PNIX"
-else:
-    assert chunks, "the page holds no recording chunks"
-    assert ' data-th-lines="' not in html, "the page contains a duplicate line recording"
-    for _, data in chunks:
-        assert base64.b64decode(data, validate=True)[:4] == b"THK6"
+assert head.get("format") == "pinot002", f"expected pinot002 HTML export, got {head.get('format')}"
+assert not re.findall(r'data-th-chunk="', html) and ' data-th-lines="' not in html
+blobs = re.findall(r'data-pinot-archive=[^>]*>([^<]+)</script>', html)
+assert len(blobs) == 1
+payload = base64.b64decode(blobs[0], validate=True)
+assert payload[:9] == b"PINOT002\x07" and payload[-4:] == b"PNIX"
 
 if len(sys.argv) > 2 and shutil.which("node"):
     tests = Path(__file__).resolve().parent

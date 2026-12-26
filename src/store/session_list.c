@@ -62,7 +62,7 @@ static int add_media(const struct backmux_store *store, struct inventory *items)
         const char *suffix = entry->d_name + ID_HEX_LEN;
         bool log = !strcmp(suffix, ".log") || !strcmp(suffix, ".output");
         bool recording = backmux_recording_suffix(suffix);
-        bool gap = !strcmp(suffix, ".log.gap") || !strcmp(suffix, ".runs.gap") || !strcmp(suffix, ".th6.gap") || !strcmp(suffix, ".pinot.gap");
+        bool gap = !strcmp(suffix, ".log.gap") || !strcmp(suffix, ".runs.gap") || !strcmp(suffix, ".pinot.gap");
         if (!log && !recording && !gap) continue;
         struct stat st;
         if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;

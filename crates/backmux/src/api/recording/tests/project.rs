@@ -74,12 +74,19 @@ fn history_offsets_cross_worker_page_boundaries() {
     let mut w = new_runs(dir.path());
     w.begin_run(SECOND, TRANSPORT_PTY, b"").unwrap();
     let count = 4211;
-    let path = dir.path().join(format!("{ID}.th6"));
-    let mut screen = FileRecorder::create(&path, count as u16, 12, SECOND, 3).unwrap();
+    let pinot_root = dir.path().join(format!("{ID}.pinot"));
+    let _ = fs::remove_dir_all(&pinot_root);
+    let run_dir = pinot_root.join(format!("{SECOND:016x}"));
+    fs::create_dir_all(&run_dir).unwrap();
+    let mut cw = ChunkWriter::new(&run_dir, SECOND).unwrap();
+    let mut rec = PinotRecorder::new(count as u16, 12, Codec::Stored);
+    let mut vt = PinotVt::new(count as u16, 12);
     for i in 0..count {
-        write_row(&mut screen, SECOND, i as u16, &format!("case {i:04}"));
+        vt.feed(&mut rec, format!("case {i:04}\r\n").as_bytes());
     }
-    screen.finish(SECOND + B).unwrap();
+    let f = rec.commit_beat(0).unwrap();
+    cw.append(&rec, &f).unwrap();
+    cw.seal().unwrap();
     w.end_run(SECOND + B, 1, 0).unwrap();
     w.commit().unwrap();
 
@@ -143,27 +150,26 @@ fn a_cancelled_or_expired_recording_search_does_not_return_an_empty_page() {
 
 #[test]
 fn history_screen_hit_restores_a_row_replaced_in_the_same_beat() {
-    use th::rec::{recorder::CellIn, save::FileRecorder};
     let (dir, mut host) = project();
-    let path = dir.path().join(format!("{ID}.runs"));
     let end = SECOND + 3 * B;
     let mut w = new_runs(dir.path());
     w.begin_run(SECOND, TRANSPORT_PTY, b"").unwrap();
     w.end_run(end, 1, 0).unwrap();
     w.commit().unwrap();
-    let mut screens = FileRecorder::create(&path.with_extension("th6"), 4, 20, SECOND, 12).unwrap();
-    for text in ["earlier", "current"] {
-        let cells: Vec<_> = text
-            .as_bytes()
-            .chunks(1)
-            .map(|text| CellIn {
-                text,
-                ..Default::default()
-            })
-            .collect();
-        screens.recorder().write(SECOND + B, 1, 0, &cells).unwrap();
-    }
-    screens.finish(end).unwrap();
+    let pinot_root = dir.path().join(format!("{ID}.pinot"));
+    let _ = fs::remove_dir_all(&pinot_root);
+    let run_dir = pinot_root.join(format!("{SECOND:016x}"));
+    fs::create_dir_all(&run_dir).unwrap();
+    let mut cw = ChunkWriter::new(&run_dir, SECOND).unwrap();
+    let mut rec = PinotRecorder::new(4, 20, Codec::Stored);
+    let mut vt = PinotVt::new(4, 20);
+    vt.feed(&mut rec, b"\x1b[?1049h\x1b[2;1Hearlier");
+    let f0 = rec.commit_beat(0).unwrap();
+    cw.append(&rec, &f0).unwrap();
+    vt.feed(&mut rec, b"\x1b[2;1Hcurrent");
+    let f1 = rec.commit_beat(1).unwrap();
+    cw.append(&rec, &f1).unwrap();
+    cw.seal().unwrap();
     let data = find(&mut host, "earlier", 0, 1);
     let hit = &data["matches"][0];
     assert_eq!(hit["kind"], "screen", "{data}");

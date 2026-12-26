@@ -3,12 +3,10 @@
 #include "th.h"
 
 /* A recording read through calls in place of its files: one on a linked
- * machine (console/link_files.h). File BACKMUX_RECORDING_TH6 is NAME.th6,
- * _CLOSING NAME.th6.closing and _TAIL NAME.th6.tail (th_play_io's numbers),
- * and _RUNS NAME.runs. size: 0 with the file's size, or -1 when it is not
- * there; read_at: 0 with all len bytes at offset, or -1. */
-enum { BACKMUX_RECORDING_TH6, BACKMUX_RECORDING_CLOSING, BACKMUX_RECORDING_TAIL, BACKMUX_RECORDING_RUNS,
-       BACKMUX_RECORDING_PINOT };
+ * machine (console/link_files.h). File BACKMUX_RECORDING_RUNS is NAME.runs
+ * and BACKMUX_RECORDING_PINOT is NAME.pinot. size: 0 with the file's size,
+ * or -1 when it is not there; read_at: 0 with all len bytes at offset, or -1. */
+enum { BACKMUX_RECORDING_RUNS = 0, BACKMUX_RECORDING_PINOT = 1 };
 struct backmux_recording_io {
     void *ctx;
     int (*size)(void *ctx, int file, uint64_t *size_out);
@@ -18,7 +16,7 @@ struct backmux_recording_io {
  * (src/viewer/archive.c). */
 th_reader *backmux_archive_open_io(const struct backmux_recording_io *io);
 
-/* The screens of a recording: the terminal moves in NAME.th6, beside the
+/* The screens of a recording: the Pinot v7 chunk directory NAME.pinot, beside the
  * run directory NAME.runs (src/viewer/archive_moves.c), or read through io. */
 struct backmux_moves {
     struct th_play *play; /* NULL: the recording holds no screens */
@@ -32,7 +30,7 @@ bool backmux_moves_wheel(struct backmux_moves *moves, th_reader *reader, int row
 void backmux_moves_close(struct backmux_moves *moves);
 /* Reads the file again: a recording still being made has grown. */
 void backmux_moves_refresh(struct backmux_moves *moves);
-/* Latest timestamp recorded in NAME.th6 (including .tail), or 0 if none. */
+/* Latest timestamp recorded in NAME.pinot, or 0 if none. */
 uint64_t backmux_moves_end(struct backmux_moves *moves);
 /* The screen at a moment, or NULL. Good until the next call on `moves`.
  * spread: of the moment's beat, the moves the moment has reached, as a

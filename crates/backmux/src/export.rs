@@ -2,8 +2,8 @@
 //! CLI (`backmux export`), in-pane shell (`$BACKMUX_ID`), TUI, and Web UI.
 //!
 //! Store layout matches `src/store/layout.c`:
-//! - User store: `<base>/<id>.{json,log,runs,th6,th6.tail}` and `<base>/console/<id>.pinot.sock`
-//! - System store: `<base>/runs/<id>.json`, `<base>/logs/<id>.{log,runs,th6,th6.tail}`,
+//! - User store: `<base>/<id>.{json,log,runs,pinot}` and `<base>/console/<id>.pinot.sock`
+//! - System store: `<base>/runs/<id>.json`, `<base>/logs/<id>.{log,runs,pinot}`,
 //!   and `<base>/console/<id>.pinot.sock`
 //! - Cord spools: `<base>/cords/<id>/` (with `meta.bin`)
 
@@ -19,8 +19,8 @@ pub mod clean;
 mod cli;
 #[path = "export_remote.rs"]
 pub mod remote;
-#[path = "export_th6.rs"]
-mod th6;
+#[path = "export_log.rs"]
+mod log_export;
 pub use clean::{clean_and_mask_vt_bytes, mask_transcript, record_term_meta};
 pub use cli::run_cli;
 pub use remote::{export_remote_capabilities, run_remote_manager_recording, split_remote_target};
@@ -45,7 +45,7 @@ impl ExportKind {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "pinot" => Some(Self::Pinot),
-            "archive" | "th6" | "runs" => Some(Self::Archive),
+            "archive" | "runs" => Some(Self::Archive),
             "log" => Some(Self::Log),
             "raw" | "raw-log" | "rawlog" => Some(Self::Raw),
             "text" | "txt" => Some(Self::Text),
@@ -59,7 +59,7 @@ impl ExportKind {
         let lower = path.to_ascii_lowercase();
         if lower.ends_with(".pinot") {
             Some(Self::Pinot)
-        } else if lower.ends_with(".th6") || lower.ends_with(".runs") {
+        } else if lower.ends_with(".runs") {
             Some(Self::Archive)
         } else if lower.ends_with(".html") || lower.ends_with(".htm") {
             Some(Self::Html)
@@ -116,8 +116,6 @@ pub enum ResolvedTarget {
         data_dir: PathBuf,
         log_path: PathBuf,
         runs_path: PathBuf,
-        th6_path: PathBuf,
-        th6_tail_path: PathBuf,
         pinot_sock: PathBuf,
     },
 }
@@ -133,21 +131,12 @@ impl ResolvedTarget {
         match self {
             Self::PinotSpool { dir, .. } => dir.join("meta.bin").is_file(),
             Self::PinotFile { path, .. } => path.is_file() || path.is_dir(),
-            Self::Process { th6_path, th6_tail_path, runs_path, .. } => {
-                th6_path.is_file() || th6_tail_path.is_file() || runs_path.is_file()
-            }
+            Self::Process { runs_path, .. } => runs_path.is_file(),
         }
     }
 
     pub fn has_pinot(&self) -> bool {
         matches!(self, Self::PinotSpool { .. } | Self::PinotFile { .. })
-    }
-
-    pub fn has_th6_runs(&self) -> bool {
-        match self {
-            Self::Process { th6_path, runs_path, .. } => th6_path.is_file() && runs_path.is_file(),
-            _ => false,
-        }
     }
 
     pub fn has_log(&self) -> bool {
@@ -162,9 +151,7 @@ impl ResolvedTarget {
     pub fn archive_ext(&self) -> &'static str {
         match self {
             Self::PinotSpool { .. } | Self::PinotFile { .. } => "pinot",
-            Self::Process { th6_path, th6_tail_path, .. } => {
-                if th6_path.is_file() || th6_tail_path.is_file() { "th6" } else { "runs" }
-            }
+            Self::Process { .. } => "runs",
         }
     }
 }
@@ -181,7 +168,6 @@ pub fn export_capabilities(target: &ResolvedTarget, is_operator: bool) -> Value 
     let has_rec = target.has_recording();
     let has_pinot = target.has_pinot();
     let has_log = target.has_log();
-    let has_th6_runs = target.has_th6_runs();
     let can_mp4 = has_player && is_operator && has_rec && ffmpeg_available();
     json!({
         "pinot": is_operator && has_pinot,
@@ -189,7 +175,7 @@ pub fn export_capabilities(target: &ResolvedTarget, is_operator: bool) -> Value 
         "archive_ext": target.archive_ext(),
         "log": has_log || has_pinot,
         "raw": is_operator && has_log,
-        "text": has_log || has_pinot || has_th6_runs,
+        "text": has_log || has_pinot,
         "html": has_player && is_operator && has_rec,
         "video": can_mp4,
     })
@@ -249,8 +235,6 @@ fn process_target(store: &Path, id: String, name: String) -> ResolvedTarget {
     let (record_dir, data_dir) = store_dirs(store);
     let log_path = data_dir.join(format!("{id}.log"));
     let runs_path = data_dir.join(format!("{id}.runs"));
-    let th6_path = data_dir.join(format!("{id}.th6"));
-    let th6_tail_path = data_dir.join(format!("{id}.th6.tail"));
     let pinot_sock = store.join("console").join(format!("{id}.pinot.sock"));
     ResolvedTarget::Process {
         id,
@@ -259,8 +243,6 @@ fn process_target(store: &Path, id: String, name: String) -> ResolvedTarget {
         data_dir,
         log_path,
         runs_path,
-        th6_path,
-        th6_tail_path,
         pinot_sock,
     }
 }
@@ -301,8 +283,9 @@ pub fn resolve_target(store: &Path, token: &str) -> Result<ResolvedTarget, Strin
             .unwrap_or_default();
         return Ok(process_target(store, token.to_owned(), name));
     }
-    // 4. Unique name or >=4-char ID prefix match across records
+    // 4. Unique name or >=4-char ID prefix match across records (and history-only recordings like compositor_<pid>)
     let mut matches: Vec<(String, String)> = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
     if let Ok(rd) = fs::read_dir(&record_dir) {
         for ent in rd.flatten() {
             let p = ent.path();
@@ -316,8 +299,31 @@ pub fn resolve_target(store: &Path, token: &str) -> Result<ResolvedTarget, Strin
             if id.is_empty() {
                 continue;
             }
+            seen_ids.insert(id.clone());
             if name == token || (token.len() >= 4 && id.starts_with(token)) {
                 matches.push((id, name));
+            }
+        }
+    }
+    if matches.is_empty() {
+        if let Ok(rd) = fs::read_dir(&data_dir) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("history") {
+                    continue;
+                }
+                let Some(id) = p.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else {
+                    continue;
+                };
+                if seen_ids.contains(&id) {
+                    continue;
+                }
+                let Ok(raw) = fs::read_to_string(&p) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&raw) else { continue };
+                let name = v.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                if name == token || (token.len() >= 4 && id.starts_with(token)) {
+                    matches.push((id, name));
+                }
             }
         }
     }
@@ -358,7 +364,7 @@ pub fn load_pinot_archive(target: &ResolvedTarget) -> Result<PinotArchive, Strin
             th::pinot::chunks::open(path).map(|(a,_)|a).map_err(|e| format!("Failed to read recording {e}"))
         }
         ResolvedTarget::Process { .. } => {
-            Err("Target uses Format 6 (.th6), not Pinot (.pinot); use --format archive, log, text, html, or video.".into())
+            Err("Target has no Pinot (.pinot) recording; use --format log, text, or raw.".into())
         }
     }
 }
@@ -419,12 +425,13 @@ pub fn export_bytes(
                 let bytes = arch.encode().map_err(|e| format!("Encode failed: {e:?}"))?;
                 Ok((id, "pinot", bytes))
             }
-            ResolvedTarget::Process { th6_path, th6_tail_path, runs_path, .. } => {
-                let (ext, bytes) = th6::export_process_archive(
-                    &id, th6_path, th6_tail_path, runs_path,
-                    |tid, fmt, out| run_manager_export(store, tid, fmt, out, &[]),
-                )?;
-                Ok((id, ext, bytes))
+            ResolvedTarget::Process { runs_path, .. } => {
+                if runs_path.is_file() {
+                    let bytes = fs::read(runs_path).map_err(|e| format!("Failed to read .runs: {e}"))?;
+                    Ok((id, "runs", bytes))
+                } else {
+                    Err("Target has no Pinot recording archive; use --format log or --format text.".into())
+                }
             }
         },
         ExportKind::Raw => {
@@ -435,7 +442,7 @@ pub fn export_bytes(
                 }
             };
             let lp = lp.filter(|p| p.is_file()).ok_or("Target has no raw VT output log.")?;
-            let bytes = th6::export_process_log_kind(
+            let bytes = log_export::export_process_log_kind(
                 &id, &record_dir, &lp, "raw",
                 |tid, fmt, out| run_manager_export(store, tid, fmt, out, &[]),
             )?;
@@ -494,12 +501,12 @@ fn export_readable_text(
         let rec_path = record_dir.join(format!("{id}.json"));
         let idx_path = log_path.with_extension("log.idx");
         if rec_path.is_file() || idx_path.is_file() {
-            return th6::export_process_log_kind(
+            return log_export::export_process_log_kind(
                 id, record_dir, log_path, "log",
                 |tid, fmt, out| run_manager_export(store, tid, fmt, out, &[]),
             );
         }
-        let raw = th6::read_plain_log_or_reject_zstd(log_path)?;
+        let raw = log_export::read_plain_log_or_reject_zstd(log_path)?;
         let (rows, cols, is_pty) = clean::record_term_meta(record_dir, id);
         Ok(clean::clean_and_mask_vt_bytes(Some(store), &raw, rows, cols, is_pty).into_bytes())
     };
@@ -519,10 +526,7 @@ fn export_readable_text(
             }
             Ok((id.to_owned(), ext, clean::mask_transcript(Some(store), &text).into_bytes()))
         }
-        ResolvedTarget::Process { record_dir, log_path, th6_path, runs_path, .. } => {
-            if ext == "txt" && th6_path.is_file() && runs_path.is_file() {
-                return Ok((id.to_owned(), ext, th6::render_th6_text(store, th6_path, runs_path)?.into_bytes()));
-            }
+        ResolvedTarget::Process { record_dir, log_path, .. } => {
             Ok((id.to_owned(), ext, clean_file(record_dir, log_path)?))
         }
     }

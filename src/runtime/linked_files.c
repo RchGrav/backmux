@@ -27,8 +27,8 @@
  * back ("files TOKEN ID" up the link, linked_streams.c), whose other end
  * runs backmux remote _reverse NAME TOKEN ID --files. */
 
-static const char *const kinds[] = {"runs", "th6", "closing", "tail"};
-static const char *const suffixes[] = {".runs", ".th6", ".th6.closing", ".th6.tail"};
+static const char *const kinds[] = {"runs"};
+static const char *const suffixes[] = {".runs"};
 
 /* One request line, without its newline; -1 at the end of input. */
 static int read_line(int fd, char *line, size_t cap) {

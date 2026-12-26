@@ -102,8 +102,6 @@ struct recording_player *recording_player_open_link(struct link_files *link, uin
     uint64_t stable;
     if (backmux_recording_open_io(&p->recording, &io) == 0) {
         if (th_reader_committed_end(p->recording.reader, &stable) == TH_OK) link_files_stable(link, BACKMUX_RECORDING_RUNS, stable);
-        if (p->recording.moves.play && th_play_kept_end(p->recording.moves.play, &stable) == TH_OK)
-            link_files_stable(link, BACKMUX_RECORDING_TH6, stable);
         if (p->recording.moves.play && th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
             select_run(p, run ? run : p->run_count, now)) return p;
     }
@@ -356,12 +354,17 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     play_agent_blit(comp, &p->frame, &cursor, p->recording.moves.play, p->at,
                     0, 0, body, cols, p->agent_view, &r_off, &c_off);
     play_scrollbar(comp, 0, cols - 1, body, p->recording.moves.history_rows, p->recording.moves.history_up);
-    want->cursor_style = (cursor.shape + 1) * 2;
     want->cursor_row = r_off + cursor.row;
     want->cursor_col = c_off + cursor.column;
     uint64_t done = p->at - p->start;
-    want->cursor_visible = !p->recording.moves.history_up && cursor.visible && cursor.row < (unsigned)ask_r && cursor.column < (unsigned)ask_c &&
-                           (!cursor.blink || done % TH_SECOND_NS < TH_SECOND_NS / 2);
+    bool shown = !p->recording.moves.history_up && cursor.visible && cursor.row < (unsigned)ask_r && cursor.column < (unsigned)ask_c;
+    if (p->transport.mode == VCR_PLAYING) {
+        want->cursor_style = (cursor.shape + 1) * 2;
+        want->cursor_visible = shown && (!cursor.blink || done % TH_SECOND_NS < TH_SECOND_NS / 2);
+    } else {
+        want->cursor_style = cursor.shape * 2 + (cursor.blink ? 1 : 2);
+        want->cursor_visible = shown;
+    }
     struct play_bar bar = {.playing = recording_player_moving(p), .dir = p->transport.dir, .speed = p->transport.v,
                            .done_ns = done, .total_ns = p->end - p->start, .remaining = p->remaining,
                            .run = p->run, .run_count = p->run_count, .range = p->ranging,

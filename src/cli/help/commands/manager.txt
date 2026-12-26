@@ -60,7 +60,7 @@ scrolling region to filter its history. Press Enter to seek to a match.
 Press f to return to the results. See backmux help keyboard for controls.
 
 For example, use backmux manager runs editor to list captured runs. Use
-backmux manager export editor archive editor.th6 to copy the recording.
+backmux manager export editor archive editor.pinot to copy the recording.
 
 Run backmux manager in a terminal, or press Ctrl-Space r in the terminal.
 It shows a grid: a row for each process record, its command (what the

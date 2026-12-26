@@ -118,11 +118,7 @@ enum shim_record {
     SHIM_REC_STDERR = 's',    /* separate diagnostic bytes for a pipe stream */
     SHIM_REC_OUTPUT = 'o',    /* what the terminal printed */
     SHIM_REC_CALLS = 'c',     /* whole frames of the archive writer's call log */
-    SHIM_REC_PINOT = 'p',     /* launch time in LE, PNSTRM01 packet */
-    SHIM_REC_TH6_HEAD = 'h',  /* the Format 6 file's header */
-    SHIM_REC_TH6_TAIL = 't',  /* u64 chunk start, u64 offset in the tail file, then its bytes */
-    SHIM_REC_TH6_CHUNK = 'k', /* a closed chunk: the bytes of its chunk file */
-    SHIM_REC_TH6_END = 'e',   /* u64: the recording's end time */
+    SHIM_REC_PINOT = 'p',     /* launch time in LE, PNSTRM02 packet */
     SHIM_REC_EXIT = 'x',      /* u32: the process's wait status */
     SHIM_REC_RUN = 'r',       /* the recording starts a new run here (SHIM_HELLO) */
 };

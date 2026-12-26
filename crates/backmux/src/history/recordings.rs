@@ -142,7 +142,7 @@ mod tests {
         calls::Calls,
         io::FileStorage,
         lifetimes::Runs,
-        rec::{recorder::CellIn, save::FileRecorder},
+        pinot::{chunks::ChunkWriter, recorder::PinotRecorder, vt::PinotVt, Codec},
     };
 
     #[test]
@@ -187,27 +187,20 @@ mod tests {
         .unwrap();
 
         let run_file_path = store.join(format!("{term_id}.runs"));
-        let beats = run_file_path.with_extension("th6");
-        let mut writer = FileRecorder::create(&beats, 2, 64, 1_000, 1).unwrap();
+        let pinot_dir = run_file_path.with_extension("pinot");
+        let run_dir = pinot_dir.join(format!("{:016x}", 1_000u64));
+        fs::create_dir_all(&run_dir).unwrap();
+        let mut cw = ChunkWriter::new(&run_dir, 1_000).unwrap();
+        let mut rec = PinotRecorder::new(2, 64, Codec::Stored);
+        let mut vt = PinotVt::new(2, 64);
         let line_str = "DECISION: switch migration lock to advisory_xact";
-        let cells: Vec<_> = line_str
-            .as_bytes()
-            .chunks(1)
-            .map(|text| CellIn {
-                text,
-                ..Default::default()
-            })
-            .collect();
-        writer.recorder().write(1_000, 0, 0, &cells).unwrap();
-        for index in 1..=4200 {
-            let timestamp = 2_000 + index * 2;
-            writer.recorder().scroll(timestamp, 0, 1, 1).unwrap();
-            writer
-                .recorder()
-                .write(timestamp, 0, 0, &cells[..1])
-                .unwrap();
+        vt.feed(&mut rec, format!("{line_str}\r\n").as_bytes());
+        for _ in 1..=4200 {
+            vt.feed(&mut rec, b"D\r\n");
         }
-        writer.flush().unwrap();
+        let f = rec.commit_beat(0).unwrap();
+        cw.append(&rec, &f).unwrap();
+        cw.seal().unwrap();
         // The run file identifies this media. All text, including live
         // output, comes from the beat stream.
         let file = fs::File::options()
@@ -239,7 +232,6 @@ mod tests {
         assert_eq!(tail["messages"][0]["message"], 4199);
         assert_eq!(tail["messages"][1]["text"], "D");
         assert!(tail["next"].is_null());
-        writer.finish(2 * th::BEAT_NS).unwrap();
         runs.end_run(2 * th::BEAT_NS, 1, 0).unwrap();
         assert_eq!(cat.page(session, false, 0, 0, 2).unwrap(), page);
         assert_eq!(cat.page(session, true, 0, 0, 2).unwrap(), tail);

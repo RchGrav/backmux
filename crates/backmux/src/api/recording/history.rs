@@ -13,7 +13,7 @@ use std::{
     os::fd::{AsFd, AsRawFd},
     time::Instant,
 };
-use th::search::{Action, Position, Search};
+use th::search::{Action, Position, Search, Source};
 
 const PAGE: usize = 128;
 
@@ -32,20 +32,54 @@ impl Runner<'_> {
         let masker = self
             .stream_masker
             .ok_or_else(|| failure("mask_unavailable", "Cannot mask the recording for search."))?;
-        // Only label a hit with a history.read offset when the exact
-        // text is still present on that run's final screen. Earlier
+        // Only label a hit with a history.read offset when the exact text is
+        // still present in that run's final Pinot screen/logical lines. Earlier
         // overwrites remain addressable by their occurrence token.
-        let mut offsets = HashMap::new();
-        if let Some(screens) = &mut index.screens {
-            screens.visit_screen_lines(&index.reader, |offset, run, row, text| {
-                if cancel.is_cancelled() || deadline.is_some_and(|t| Instant::now() >= t) {
-                    return false;
+        let mut offsets: HashMap<(u64, u64), (u64, String)> = HashMap::new();
+        let mut global_offset = 0u64;
+        for number in 1..=index.count {
+            if cancel.is_cancelled() {
+                return Err(failure("cancelled", "History search cancelled."));
+            }
+            if deadline.is_some_and(|t| Instant::now() >= t) {
+                return Err(search_timeout());
+            }
+            let Ok(run) = index.run(Some(number)) else {
+                continue;
+            };
+            let Ok(Some((origin, pa))) = run.archive.pinot(run.reference.start_ns) else {
+                continue;
+            };
+            if origin != run.reference.start_ns {
+                continue;
+            }
+            match crate::history::visit_pinot_archive_lines(
+                &pa,
+                cancel.flag(),
+                deadline,
+                |hit_line, line| {
+                    if !line.is_empty() {
+                        offsets.insert(
+                            (number, hit_line),
+                            (global_offset, masker.mask_owned(line.to_owned())),
+                        );
+                    }
+                    global_offset += 1;
+                    true
+                },
+            ) {
+                Ok(()) => {}
+                Err("timeout") => return Err(search_timeout()),
+                Err(_) if cancel.is_cancelled() => {
+                    return Err(failure("cancelled", "History search cancelled."));
                 }
-                if !text.is_empty() {
-                    offsets.insert((run, u64::from(row)), (offset as u64, masker.mask_owned(text.to_owned())));
+                Err(_) => {
+                    return Err(failure(
+                        "recording_incomplete",
+                        "Cannot read the recording's final screens.",
+                    ));
                 }
-                true
-            }).map_err(|_| failure("recording_incomplete", "Cannot read the recording's final screens."))?;
+            }
         }
         let settings = Settings {
             query: query.into(),

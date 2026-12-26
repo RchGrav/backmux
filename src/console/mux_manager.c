@@ -16,7 +16,7 @@
 const struct export_choice export_choices[] = {
     [EXPORT_HTML] = {"html", "HTML page", ".html"},
     [EXPORT_VIDEO] = {"video", "MP4 video", ".mp4"},
-    [EXPORT_ARCHIVE] = {"archive", "Archive (all runs)", ".th6"},
+    [EXPORT_ARCHIVE] = {"archive", "Archive (all runs)", ".pinot"},
     [EXPORT_LOG] = {"log", "Output log", ".log"},
 };
 

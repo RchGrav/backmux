@@ -264,13 +264,6 @@ pub fn stage_remote_into_dir(
         if let Some(pinot) = client.fetch_all("pinot")? {
             unpack_pinot_chunks(temp_store, id, &pinot)?;
             got_rec = true;
-        } else {
-            for (kind, ext) in [("th6", ".th6"), ("closing", ".th6.closing"), ("tail", ".th6.tail")] {
-                if let Some(bytes) = client.fetch_all(kind)? {
-                    fs::write(temp_store.join(format!("{id}{ext}")), bytes).map_err(|e| e.to_string())?;
-                    got_rec = true;
-                }
-            }
         }
     }
     if need_log {
@@ -436,7 +429,7 @@ fn stage_local_into_dir(temp_store: &Path, store: &Path, target: &super::Resolve
     link_local_vault(store, temp_store);
     let (_, data_dir) = super::store_dirs(store);
     let id = target.id();
-    for ext in [".runs", ".pinot", ".th6", ".th6.closing", ".th6.tail", ".log", ".log.idx"] {
+    for ext in [".runs", ".pinot", ".log", ".log.idx"] {
         let src = data_dir.join(format!("{id}{ext}"));
         let dst = temp_store.join(format!("{id}{ext}"));
         if src.exists() && !dst.exists() {

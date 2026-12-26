@@ -47,7 +47,7 @@ static th_io io_of(int *fd) {
  * timeline. The broker has exclusive ownership of this process record. */
 static int preserve_recording(const char *path, const struct stat *archive) {
     static const char *const parts[] = {
-        ".th6.tail", ".th6.closing", ".th6", ".th6.gap", ".pinot.gap", ".runs.gap", ".runs"
+        ".pinot.gap", ".runs.gap", ".runs"
     };
     char dir[BACKMUX_PATH_MAX], saved[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s", path) != 0) return -1;

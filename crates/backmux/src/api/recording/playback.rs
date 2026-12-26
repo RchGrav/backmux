@@ -14,7 +14,6 @@ use th::{
     io::FileStorage,
     reader::Reader,
     search::Source,
-    rec::viewport::Viewport,
     state::State,
 };
 
@@ -54,7 +53,6 @@ impl RecordedRuns {
 pub(super) struct Player {
     pub run: Run,
     reader: Reader<FileStorage>,
-    screens: Option<Viewport>,
     pinot: Option<th::ffi_rec::PinotViewport>,
     cols: u32,
     rows: u32,
@@ -72,20 +70,10 @@ impl Player {
                 .map(|(origin, archive)| th::ffi_rec::PinotViewport::from_archive(archive, 0, origin))
                 .transpose())
             .map_err(|_| failure("recording_unavailable", "Cannot open the recorded screens for this run."))?;
-        let screens = index.screens.map(|recording| {
-            let mut view = Viewport::new(recording);
-            view.select_run(th::run::RunWindow {
-                id: number,
-                start_ns: run.reference.start_ns,
-                end_ns: run.end,
-            });
-            view
-        });
         Ok(Self {
             run,
             reader: index.reader,
             pinot,
-            screens,
             cols,
             rows,
         })
@@ -117,25 +105,10 @@ impl Player {
             view.fill(&mut state, Some((self.rows, self.cols))).map_err(failed)?;
             return Ok((selected - start, Frame::project(state, masker)?));
         }
-        let beat = self
-            .reader
-            .beat_time(selected)
-            .map_err(failed)?
-            .min(self.run.end);
-        let state = {
-            let screens = self.screens.as_mut().ok_or_else(|| {
-                failure(
-                    "recording_unavailable",
-                    "Cannot open the recorded screens for this run.",
-                )
-            })?;
-            let mut state = State::new(1, 1).map_err(failed)?;
-            screens
-                .seek_view(start, beat, self.rows, self.cols, &mut state)
-                .map_err(failed)?;
-            state
-        };
-        Ok((selected - start, Frame::project(state, masker)?))
+        Err(failure(
+            "recording_unavailable",
+            "Cannot open the recorded screens for this run.",
+        ))
     }
 }
 
