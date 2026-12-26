@@ -1,5 +1,6 @@
 //! Spatially indexed pointer wakes (`128 p` bins covering the exact `±315 p`
-//! influence range while preserving insertion/summation order).
+//! influence range while preserving insertion/summation order) backed by flat
+//! CSR arrays and a dirty flag so unchanged wake sets rebuild in O(1).
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PointerWake {
@@ -13,7 +14,12 @@ pub(crate) struct PointerWake {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WakeGrid {
     wakes: Vec<PointerWake>,
-    bins: Vec<Vec<usize>>,
+    bin_starts: Vec<u32>,
+    bin_counts: Vec<u16>,
+    bin_cursor: Vec<u32>,
+    entries: Vec<u16>,
+    grid_dims: (usize, usize),
+    bins_dirty: bool,
     anchor: Option<(f64, f64, u64)>,
 }
 
@@ -34,17 +40,27 @@ impl WakeGrid {
 
     pub(crate) fn clear(&mut self) {
         self.wakes.clear();
-        for b in &mut self.bins {
-            b.clear();
-        }
+        self.bin_starts.clear();
+        self.bin_counts.clear();
+        self.bin_cursor.clear();
+        self.entries.clear();
+        self.grid_dims = (0, 0);
+        self.bins_dirty = false;
     }
 
     pub(crate) fn decay(&mut self, dt: f64) {
+        if self.wakes.is_empty() {
+            return;
+        }
         let factor = (-dt / 1.05).exp();
+        let before = self.wakes.len();
         self.wakes.retain_mut(|w| {
             w.strength *= factor;
             w.strength > 0.03
         });
+        if self.wakes.len() != before {
+            self.bins_dirty = true;
+        }
     }
 
     pub(crate) fn record(&mut self, x: f64, y: f64, now_ms: u64) {
@@ -69,35 +85,69 @@ impl WakeGrid {
                     let excess = self.wakes.len() - 160;
                     self.wakes.drain(0..excess);
                 }
+                self.bins_dirty = true;
             }
         }
         self.anchor = Some((x, y, now_ms));
     }
 
-    /// Put each wake in every intersecting `128 p` tile, maintaining summation order.
-    /// The exact `315 p` cutoff in `sum_wakes` decides which samples contribute.
+    /// Put each wake in every intersecting `128 p` tile, maintaining ascending
+    /// summation order. Rebuilds only when wakes are added, evicted, expired, or
+    /// the grid geometry changes.
     pub(crate) fn index(&mut self, ref_w: f64, ref_h: f64) {
         if self.wakes.is_empty() {
             return;
         }
         let cols = (ref_w / 128.0).ceil().max(1.0) as usize;
         let rows = (ref_h / 128.0).ceil().max(1.0) as usize;
-        self.bins.resize_with(rows * cols, Vec::new);
-        for bin in &mut self.bins {
-            bin.clear();
+        if !self.bins_dirty && self.grid_dims == (cols, rows) {
+            return;
         }
-        for (index, w) in self.wakes.iter().enumerate() {
-            let span = |v: f64, count: usize| {
-                let lo = (((v - 315.0) / 128.0).max(0.0) as usize).min(count - 1);
-                let hi = (((v + 315.0) / 128.0).max(0.0) as usize).min(count - 1);
-                lo..=hi
-            };
-            for row in span(w.y, rows) {
-                for col in span(w.x, cols) {
-                    self.bins[row * cols + col].push(index);
+        let n_bins = rows * cols;
+        self.bin_counts.clear();
+        self.bin_counts.resize(n_bins, 0);
+
+        for w in &self.wakes {
+            let (r0, r1) = tile_span(w.y, rows);
+            let (c0, c1) = tile_span(w.x, cols);
+            for row in r0..=r1 {
+                let row_base = row * cols;
+                for col in c0..=c1 {
+                    self.bin_counts[row_base + col] += 1;
                 }
             }
         }
+
+        self.bin_starts.clear();
+        self.bin_starts.reserve(n_bins + 1);
+        self.bin_cursor.clear();
+        self.bin_cursor.reserve(n_bins);
+        let mut total = 0u32;
+        for &cnt in &self.bin_counts {
+            self.bin_starts.push(total);
+            self.bin_cursor.push(total);
+            total += u32::from(cnt);
+        }
+        self.bin_starts.push(total);
+
+        self.entries.clear();
+        self.entries.resize(total as usize, 0);
+        for (index, w) in self.wakes.iter().enumerate() {
+            let idx_u16 = index as u16;
+            let (r0, r1) = tile_span(w.y, rows);
+            let (c0, c1) = tile_span(w.x, cols);
+            for row in r0..=r1 {
+                let row_base = row * cols;
+                for col in c0..=c1 {
+                    let bi = row_base + col;
+                    let dst = self.bin_cursor[bi] as usize;
+                    self.entries[dst] = idx_u16;
+                    self.bin_cursor[bi] += 1;
+                }
+            }
+        }
+        self.grid_dims = (cols, rows);
+        self.bins_dirty = false;
     }
 
     #[inline]
@@ -106,18 +156,24 @@ impl WakeGrid {
             return (0.0, 0.0);
         }
         let cols = (ref_w / 128.0).ceil().max(1.0) as usize;
-        let rows = self.bins.len() / cols;
-        if rows == 0 {
+        let rows = self.grid_dims.1;
+        if rows == 0 || cols != self.grid_dims.0 {
             return (0.0, 0.0);
         }
         let row = ((y / 128.0).max(0.0) as usize).min(rows - 1);
         let col = ((x / 128.0).max(0.0) as usize).min(cols - 1);
-        let candidates = &self.bins[row * cols + col];
-        self.sum_indices(x, y, candidates.iter().copied())
+        let bi = row * cols + col;
+        let start = self.bin_starts[bi] as usize;
+        let end = self.bin_starts[bi + 1] as usize;
+        if start == end {
+            return (0.0, 0.0);
+        }
+        self.sum_indices(x, y, self.entries[start..end].iter().map(|&i| i as usize))
     }
 
     pub(crate) fn sum_indices(&self, x: f64, y: f64, indices: impl Iterator<Item = usize>) -> (f64, f64) {
         let (mut sx, mut sy) = (0.0, 0.0);
+        let mut any = false;
         let denom = 105.0 * 105.0;
         for i in indices {
             let w = &self.wakes[i];
@@ -130,10 +186,21 @@ impl WakeGrid {
             let spin = (w.vx * dy - w.vy * dx) / denom;
             sx += wt * (w.vx - spin * dy);
             sy += wt * (w.vy + spin * dx);
+            any = true;
+        }
+        if !any {
+            return (0.0, 0.0);
         }
         let scale = (1.0f64.hypot(sx.hypot(sy) / 340.0)) / 0.4;
         (sx / scale, sy / scale)
     }
+}
+
+#[inline]
+fn tile_span(v: f64, count: usize) -> (usize, usize) {
+    let lo = (((v - 315.0) / 128.0).max(0.0) as usize).min(count - 1);
+    let hi = (((v + 315.0) / 128.0).max(0.0) as usize).min(count - 1);
+    (lo, hi)
 }
 
 #[cfg(test)]

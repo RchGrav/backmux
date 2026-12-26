@@ -53,6 +53,22 @@ pub trait OutputAdapter {
     ) -> OutputCell {
         self.encode_cell(surf, cell_row, cell_col, bg)
     }
+
+    fn sample_explicit_bg_for_grid(
+        &self,
+        surf: &PixelSurface,
+        grid_rows: usize,
+        grid_cols: usize,
+        cell_row: usize,
+        cell_col: usize,
+        default_bg: Rgb,
+    ) -> Option<Rgb> {
+        if !surf.has_any_bg() {
+            return None;
+        }
+        self.encode_cell_for_grid(surf, grid_rows, grid_cols, cell_row, cell_col, default_bg)
+            .explicit_bg
+    }
 }
 
 /// Standard `2×4` Braille output adapter (`U+2800 + mask`).
@@ -192,6 +208,46 @@ impl OutputAdapter for BrailleAdapter {
         }
         finish_braille(mask, sr, sg, sb, n, br, bg_sum, bb, nb, bg)
     }
+
+    fn sample_explicit_bg_for_grid(
+        &self,
+        surf: &PixelSurface,
+        grid_rows: usize,
+        grid_cols: usize,
+        cell_row: usize,
+        cell_col: usize,
+        _default_bg: Rgb,
+    ) -> Option<Rgb> {
+        if !surf.has_any_bg() {
+            return None;
+        }
+        let (x0, y0, x1, y1) = self.cell_pixel_rect(
+            surf.width(),
+            surf.height(),
+            grid_rows,
+            grid_cols,
+            cell_row,
+            cell_col,
+        );
+        sample_bg_rect(surf, x0, y0, x1, y1)
+    }
+}
+
+#[inline]
+fn sample_bg_rect(surf: &PixelSurface, x0: usize, y0: usize, x1: usize, y1: usize) -> Option<Rgb> {
+    let (mut br, mut bg_sum, mut bb, mut nb) = (0u32, 0u32, 0u32, 0u32);
+    for py in y0..y1 {
+        let row = surf.bg_row(py);
+        for &(bc, ba) in &row[x0..x1] {
+            if ba > 0 {
+                br += bc.r as u32;
+                bg_sum += bc.g as u32;
+                bb += bc.b as u32;
+                nb += 1;
+            }
+        }
+    }
+    (nb > 0).then(|| Rgb::new((br / nb) as u8, (bg_sum / nb) as u8, (bb / nb) as u8))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -330,5 +386,28 @@ impl OutputAdapter for HalfBlockAdapter {
                 explicit_bg,
             },
         }
+    }
+
+    fn sample_explicit_bg_for_grid(
+        &self,
+        surf: &PixelSurface,
+        grid_rows: usize,
+        grid_cols: usize,
+        cell_row: usize,
+        cell_col: usize,
+        _default_bg: Rgb,
+    ) -> Option<Rgb> {
+        if !surf.has_any_bg() {
+            return None;
+        }
+        let (x0, y0, x1, y1) = self.cell_pixel_rect(
+            surf.width(),
+            surf.height(),
+            grid_rows,
+            grid_cols,
+            cell_row,
+            cell_col,
+        );
+        sample_bg_rect(surf, x0, y0, x1, y1)
     }
 }

@@ -1,13 +1,13 @@
 //! Layer 3 compositor: combines immutable `TerminalSource` ground truth,
 //! dual-plane `PixelSurface` effects, signed OKLab contrast mitigation, 2D smooth
-//! text-region suppression, and visual-only overlays with end-to-end dirty-tile
-//! damage propagation (`0` cells evaluated when idle or when bg is unchanged).
+//! text-region suppression, and visual-only overlays with end-to-end `2×4`
+//! sub-tile-to-cell damage propagation (`0` cells evaluated when idle).
 use super::color::{
     apply_contrast_mitigation_policy, oklch_to_rgb, rgb_to_oklab, suppress_bg_lightness,
 };
 use super::damage::{
-    copy_overlay, effective_char, for_each_dirty_tile, mark_overlay_dirty,
-    mark_word_rows, overlay_eq, row_shift, sample_cell_eff_bg, tile_to_cells, ComposeFlags,
+    copy_overlay, for_each_dirty_subblock, mark_overlay_dirty, mark_word_rows, overlay_eq,
+    pixel_rect_to_cells, sample_cell_eff_bg, ComposeFlags, OverlayScratch,
 };
 pub use super::damage::VisualOverlay;
 use super::permissions::{CapabilityReport, EffectConfig, EffectDeclaration, UserRestrictions};
@@ -47,6 +47,7 @@ pub struct Compositor {
     cell_eff_bg: Vec<Option<Rgb>>,
     active_bg_cells: usize,
     suppression: SuppressionField,
+    ov_scratch: OverlayScratch,
     last_vt_state: Option<(u64, u64)>,
     last_surf_state: Option<(u64, u64)>,
     last_params: Option<ComposeParams>,
@@ -68,6 +69,7 @@ impl Compositor {
             cell_eff_bg: vec![None; total],
             active_bg_cells: 0,
             suppression: SuppressionField::new(rows, cols),
+            ov_scratch: OverlayScratch::new(rows, cols),
             last_vt_state: None,
             last_surf_state: None,
             last_params: None,
@@ -188,6 +190,7 @@ impl Compositor {
         let rows = self.rows;
         let cols = self.cols;
         let total = rows * cols;
+        self.ov_scratch.prepare(overlay, rows, cols);
         self.composed.resize(
             total,
             CompositedCell {
@@ -205,7 +208,7 @@ impl Compositor {
 
         self.cell_eff_bg.fill(None);
         self.active_bg_cells = 0;
-        if flags.allow_bg {
+        if flags.allow_bg && fx_surface.has_any_bg() {
             for r in 0..rows {
                 for c in 0..cols {
                     let eff = sample_cell_eff_bg(vt, fx_surface, adapter, rows, cols, r, c);
@@ -219,7 +222,8 @@ impl Compositor {
         if self.active_bg_cells > 0 && flags.allow_contrast {
             self.suppression.recompute_rows(
                 vt, &self.cell_eff_bg, 0, rows - 1,
-                flags.allow_fg_adj, flags.allow_disp, flags.allow_sub, flags.allow_disint, overlay,
+                flags.allow_fg_adj, flags.allow_disp, flags.allow_sub, flags.allow_disint,
+                overlay, &self.ov_scratch, None,
             );
         } else {
             self.suppression.clear_all();
@@ -249,6 +253,7 @@ impl Compositor {
     ) -> bool {
         let rows = self.rows;
         let cols = self.cols;
+        self.ov_scratch.prepare(overlay, rows, cols);
         self.dirty_cells.clear();
         let mut supp_r0 = usize::MAX;
         let mut supp_r1 = 0usize;
@@ -269,7 +274,9 @@ impl Compositor {
         }
 
         if ov_changed {
-            mark_overlay_dirty(&self.prev_overlay, rows, cols, &mut self.dirty_cells, &mut supp_r0, &mut supp_r1);
+            mark_overlay_dirty(
+                &self.prev_overlay, rows, cols, &mut self.dirty_cells, &mut supp_r0, &mut supp_r1,
+            );
             if let Some(ov) = overlay {
                 mark_overlay_dirty(ov, rows, cols, &mut self.dirty_cells, &mut supp_r0, &mut supp_r1);
             }
@@ -280,36 +287,67 @@ impl Compositor {
             let ty_count = fx_surface.damage.tiles_y();
             let sw = fx_surface.width();
             let sh = fx_surface.height();
+            let direct_braille_2x4 = adapter.subpixel_cols() == 2
+                && adapter.subpixel_rows() == 4
+                && sw <= cols.saturating_mul(2)
+                && sh <= rows.saturating_mul(4);
 
             if fx_surface.damage.has_fg_damage() {
-                for_each_dirty_tile(fx_surface.damage.fg_words(), tx_count, ty_count, |tx, ty| {
-                    let (r0, r1, c0, c1) = tile_to_cells(tx, ty, sw, sh, rows, cols);
-                    for r in r0..=r1 {
-                        self.dirty_cells.mark_range(r * cols + c0, r * cols + c1 + 1);
-                    }
-                });
+                for_each_dirty_subblock(
+                    fx_surface.damage.fg_words(),
+                    fx_surface.damage.fg_sub_masks(),
+                    tx_count,
+                    ty_count,
+                    sw,
+                    sh,
+                    |px0, py0, px1, py1| {
+                        let (r0, r1, c0, c1) = pixel_rect_to_cells(
+                            px0, py0, px1, py1, sw, sh, rows, cols, direct_braille_2x4,
+                        );
+                        for r in r0..=r1 {
+                            self.dirty_cells.mark_range(r * cols + c0, r * cols + c1 + 1);
+                        }
+                    },
+                );
             }
 
             if fx_surface.damage.has_bg_damage() && flags.allow_bg {
-                for_each_dirty_tile(fx_surface.damage.bg_words(), tx_count, ty_count, |tx, ty| {
-                    let (r0, r1, c0, c1) = tile_to_cells(tx, ty, sw, sh, rows, cols);
-                    for r in r0..=r1 {
-                        for c in c0..=c1 {
-                            let idx = r * cols + c;
-                            let prev = self.cell_eff_bg[idx];
-                            let next = sample_cell_eff_bg(vt, fx_surface, adapter, rows, cols, r, c);
-                            if prev.is_some() && next.is_none() {
-                                self.active_bg_cells = self.active_bg_cells.saturating_sub(1);
-                            } else if prev.is_none() && next.is_some() {
-                                self.active_bg_cells += 1;
+                for_each_dirty_subblock(
+                    fx_surface.damage.bg_words(),
+                    fx_surface.damage.bg_sub_masks(),
+                    tx_count,
+                    ty_count,
+                    sw,
+                    sh,
+                    |px0, py0, px1, py1| {
+                        let (r0, r1, c0, c1) = pixel_rect_to_cells(
+                            px0, py0, px1, py1, sw, sh, rows, cols, direct_braille_2x4,
+                        );
+                        for r in r0..=r1 {
+                            let mut row_changed = false;
+                            for c in c0..=c1 {
+                                let idx = r * cols + c;
+                                let prev = self.cell_eff_bg[idx];
+                                let next =
+                                    sample_cell_eff_bg(vt, fx_surface, adapter, rows, cols, r, c);
+                                if prev != next {
+                                    if prev.is_some() && next.is_none() {
+                                        self.active_bg_cells = self.active_bg_cells.saturating_sub(1);
+                                    } else if prev.is_none() && next.is_some() {
+                                        self.active_bg_cells += 1;
+                                    }
+                                    self.cell_eff_bg[idx] = next;
+                                    self.dirty_cells.mark(idx);
+                                    row_changed = true;
+                                }
                             }
-                            self.cell_eff_bg[idx] = next;
-                            self.dirty_cells.mark(idx);
+                            if row_changed {
+                                supp_r0 = supp_r0.min(r);
+                                supp_r1 = supp_r1.max(r);
+                            }
                         }
-                        supp_r0 = supp_r0.min(r);
-                        supp_r1 = supp_r1.max(r);
-                    }
-                });
+                    },
+                );
             }
         }
 
@@ -319,12 +357,12 @@ impl Compositor {
             if self.active_bg_cells > 0 && flags.allow_contrast {
                 self.suppression.recompute_rows(
                     vt, &self.cell_eff_bg, hr0, hr1,
-                    flags.allow_fg_adj, flags.allow_disp, flags.allow_sub, flags.allow_disint, overlay,
+                    flags.allow_fg_adj, flags.allow_disp, flags.allow_sub, flags.allow_disint,
+                    overlay, &self.ov_scratch, Some(&mut self.dirty_cells),
                 );
             } else {
-                self.suppression.clear_rows(hr0, hr1);
+                self.suppression.clear_rows(hr0, hr1, Some(&mut self.dirty_cells));
             }
-            self.dirty_cells.mark_range(hr0 * cols, (hr1 + 1) * cols);
         }
 
         let mut evaluated = 0usize;
@@ -360,8 +398,8 @@ impl Compositor {
         c: usize,
     ) -> CompositedCell {
         let idx = r * self.cols + c;
-        let shift_x = row_shift(flags.allow_disp, overlay, r);
-        let (src_c, ch) = effective_char(
+        let shift_x = self.ov_scratch.row_shift(flags.allow_disp, r);
+        let (src_c, ch) = self.ov_scratch.effective_char(
             vt, self.cols, r, c, shift_x, flags.allow_sub, flags.allow_disint, overlay,
         );
         let gt = (src_c < self.cols).then(|| vt.cell(r, src_c)).flatten().unwrap_or_default();
@@ -372,8 +410,9 @@ impl Compositor {
 
         let raw_eff_bg = if allow_effect_here { self.cell_eff_bg[idx] } else { None };
         let supp_eff_bg = raw_eff_bg.map(|eb| {
-            if flags.allow_contrast && self.suppression.get(idx) > 0.0 {
-                suppress_bg_lightness(eb, self.suppression.get(idx))
+            let s = self.suppression.get(idx);
+            if flags.allow_contrast && s > 0.0 {
+                suppress_bg_lightness(eb, s)
             } else {
                 eb
             }

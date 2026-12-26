@@ -114,6 +114,7 @@ pub struct StagedPile {
     pub full_depth: Vec<f64>,
     pub(crate) max_depth: f64,
     pub(crate) max_depth_col: usize,
+    pub(crate) has_cuts: bool,
     stages_flat: Vec<f64>,
 }
 
@@ -153,6 +154,7 @@ impl StagedPile {
             full_depth,
             max_depth: 0.0,
             max_depth_col: 0,
+            has_cuts: false,
             stages_flat,
         };
         pile.round_dug_snow();
@@ -216,12 +218,13 @@ impl StagedPile {
             let cut = (z - 26.0).max(0.0) + 1.5 * (side.hypot(9.0) - 9.0);
             if cut < self.depth[i] {
                 self.cut_to[i] = self.cut_to[i].min(cut);
+                self.has_cuts = true;
             }
         }
     }
 
     pub fn spare(&mut self, center: f64, radius: f64, min_h: f64) {
-        if !self.cut_to.iter().any(|v| v.is_finite()) {
+        if !self.has_cuts {
             return;
         }
         for i in 0..self.width {
@@ -231,11 +234,19 @@ impl StagedPile {
     }
 
     pub fn cave_in(&mut self, dt: f64, mut emit: impl FnMut(usize, f64, f64, f64)) {
+        if !self.has_cuts {
+            return;
+        }
         let Some(first) = self.cut_to.iter().position(|v| v.is_finite()) else {
+            self.has_cuts = false;
             return;
         };
         let last = self.cut_to.iter().rposition(|v| v.is_finite()).unwrap_or(first);
+        let mut any_finite = false;
         for i in first..=last {
+            if !self.cut_to[i].is_finite() {
+                continue;
+            }
             let rem = self.depth[i] - self.cut_to[i];
             self.fall_speed[i] += 4200.0 * dt;
             let step = rem.min((170.0 + self.fall_speed[i]) * dt);
@@ -246,16 +257,46 @@ impl StagedPile {
             if step >= rem {
                 self.cut_to[i] = f64::INFINITY;
                 self.fall_speed[i] = 0.0;
+            } else {
+                any_finite = true;
             }
         }
+        self.has_cuts = any_finite;
         let s0 = first.saturating_sub(50).max(1);
         let s1 = (last + 50).min(self.width.saturating_sub(1));
+        let mut act_lo = s0;
+        let mut act_hi = s1;
         for _ in 0..144 {
-            for i in s0..s1 {
-                self.depth[i] = self.depth[i].min((self.depth[i - 1] + self.depth[i + 1]) * 0.5 + 0.012);
+            if act_lo >= act_hi {
+                break;
             }
+            let mut next_lo = usize::MAX;
+            let mut next_hi = 0usize;
+            let mut cur_hi = act_hi;
+            let mut i = act_lo;
+            while i < cur_hi {
+                let lim = (self.depth[i - 1] + self.depth[i + 1]) * 0.5 + 0.012;
+                if lim < self.depth[i] {
+                    self.depth[i] = lim;
+                    if next_lo == usize::MAX {
+                        next_lo = i;
+                    }
+                    next_hi = i + 1;
+                    if i + 1 == cur_hi && cur_hi < s1 {
+                        cur_hi += 1;
+                    }
+                }
+                i += 1;
+            }
+            if next_lo == usize::MAX {
+                break;
+            }
+            act_lo = next_lo.saturating_sub(1).max(s0);
+            act_hi = (next_hi + 1).min(s1);
         }
-        for i in 0..self.width {
+        let lo = first.min(s0);
+        let hi = last.max(s1.saturating_sub(1)).min(self.width - 1);
+        for i in lo..=hi {
             let d = self.depth[i];
             self.lower(i, d);
         }
@@ -292,10 +333,24 @@ impl StagedPile {
     pub fn lower(&mut self, i: usize, to_depth: f64) {
         let w = self.width;
         let r = to_depth / self.scale[i];
-        let mut idx = (self.stage[i].floor() as usize).min(31);
-        while idx > 0 && self.stages_flat[idx * w + i] > r {
-            idx -= 1;
-        }
+        let cur = (self.stage[i].floor() as usize).min(31);
+        let idx = if self.stages_flat[cur * w + i] <= r {
+            cur
+        } else if r < self.stages_flat[w + i] {
+            0
+        } else {
+            let mut lo_s = 1usize;
+            let mut hi_s = cur - 1;
+            while lo_s < hi_s {
+                let mid = (lo_s + hi_s).div_ceil(2);
+                if self.stages_flat[mid * w + i] > r {
+                    hi_s = mid - 1;
+                } else {
+                    lo_s = mid;
+                }
+            }
+            lo_s
+        };
         let lo = self.stages_flat[idx * w + i];
         let hi = self.stages_flat[(idx + 1) * w + i];
         self.stage[i] = idx as f64 + (r - lo).max(0.0) / (hi - lo);
@@ -313,6 +368,7 @@ pub struct SnowPiles {
     pub on_box: StagedPile,
     pub ground: StagedPile,
     pub grains: Vec<ExcavationGrain>,
+    emitted_scratch: Vec<(f64, f64, f64, f64)>,
     pub ground_depth: usize,
     pub hand: HandKinematics,
     pub unthrown_area: f64,
@@ -330,6 +386,7 @@ impl SnowPiles {
             on_box: StagedPile::new(0, |_, _| 0.0, None),
             ground: StagedPile::new(0, |_, _| 0.0, None),
             grains: Vec::new(),
+            emitted_scratch: Vec::new(),
             ground_depth: 0,
             hand: HandKinematics::default(),
             unthrown_area: 0.0,
@@ -380,25 +437,38 @@ impl SnowPiles {
         rng: &mut dyn SnowRng,
         hit_surface: impl Fn(f64, f64) -> bool,
     ) {
+        if !self.on_box.has_cuts && !self.ground.has_cuts && self.grains.is_empty() {
+            return;
+        }
         let a = dt.min(1.0 / 30.0);
-        let mut emitted = Vec::new();
+        let mut emitted = std::mem::take(&mut self.emitted_scratch);
+        emitted.clear();
         self.on_box.cave_in(a, |col, area, d, spread| {
             emitted.push((area, origin_x + col as f64, origin_y - 7.0 - d, spread));
         });
         self.ground.cave_in(a, |col, area, d, spread| {
             emitted.push((area, col as f64, ground_y - d, spread));
         });
-        for (area, x, y, spread) in emitted {
+        for &(area, x, y, spread) in &emitted {
             self.throw_grain(area, x, y, spread, rng);
         }
-        self.grains.retain_mut(|g| {
+        emitted.clear();
+        self.emitted_scratch = emitted;
+        let mut i = 0;
+        while i < self.grains.len() {
+            let mut g = self.grains[i];
             g.vx += (34.0 * (g.y / 37.0 + sim_s * 1.7).sin() - g.vx) * g.drag * a;
             g.vy += ((26.0 * (g.x / 43.0 - sim_s).sin() - g.vy) * g.drag + 430.0) * a;
             g.x += g.vx * a;
             g.y += g.vy * a;
             g.seconds_left -= a;
-            g.seconds_left > 0.0 && !hit_surface(g.x, g.y)
-        });
+            if g.seconds_left > 0.0 && !hit_surface(g.x, g.y) {
+                self.grains[i] = g;
+                i += 1;
+            } else {
+                self.grains.swap_remove(i);
+            }
+        }
     }
 
     fn throw_grain(&mut self, area: f64, x: f64, y: f64, spread: f64, rng: &mut dyn SnowRng) {
@@ -438,9 +508,8 @@ impl SnowPiles {
 pub fn visible_height(drift: &LooseDrift, bank_depth: &[f64], pile: &StagedPile, i: usize) -> f64 {
     let p = pile.depth[i];
     let loose = drift.depth[i].max(bank_depth.get(i).copied().unwrap_or(0.0));
-    let d = i.min(drift.width.saturating_sub(1).saturating_sub(i)) as f64;
     let t = sat(p / 30.0);
-    loose + (7.0 * edge(d, 26.0) - loose) * t + p
+    loose + (drift.edge7[i] - loose) * t + p
 }
 
 pub fn smooth_pair(a: f64, b: f64, x: f64) -> f64 {

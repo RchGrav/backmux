@@ -67,34 +67,43 @@ fn draw_ball_buf(
     let squash_y = 1.0 - 0.1 * b.flatness;
     let stretch_x = 1.0 + 0.14 * b.flatness;
     let ri = r.ceil() as isize + 1;
+    let r_in2 = (r * 0.956_999).powi(2);
+    let r_out2 = (r * 1.043_001).powi(2);
+    let inv_r = 1.0 / r.max(1.0);
     for dy in -ri..=ri {
+        let fy = dy as f64 / squash_y;
+        let fy2 = fy * fy;
         for dx in -ri..=ri {
             let fx = dx as f64 / stretch_x;
-            let fy = dy as f64 / squash_y;
-            let ang = fy.atan2(fx);
-            let rim = r
-                * (1.0
-                    + 0.025 * (3.0 * (ang + b.angle)).sin()
-                    + 0.018 * (5.0 * (ang + b.angle) + 1.0).sin());
-            if fx.hypot(fy) <= rim {
-                let shade = (0.72
-                    + 0.28
-                        * (-dx as f64 / r.max(1.0) * 0.4 - dy as f64 / r.max(1.0) * 0.5)
-                            .clamp(0.0, 1.0))
-                    * (1.0 - 0.08 * settled * (dy as f64 / r.max(1.0)).max(0.0));
-                let v = (242.0 * shade).clamp(155.0, 248.0) as u8;
-                plot_buf(
-                    scratch_rgb,
-                    stamped,
-                    next_pixels,
-                    sw,
-                    sh,
-                    (cx + dx as f64).round() as isize,
-                    (cy + dy as f64).round() as isize,
-                    Rgb::new(v, v, v.saturating_add(4)),
-                    gen,
-                );
+            let d2 = fx * fx + fy2;
+            if d2 > r_out2 {
+                continue;
             }
+            if d2 > r_in2 {
+                let ang = fy.atan2(fx);
+                let rim = r
+                    * (1.0
+                        + 0.025 * (3.0 * (ang + b.angle)).sin()
+                        + 0.018 * (5.0 * (ang + b.angle) + 1.0).sin());
+                if d2 > rim * rim {
+                    continue;
+                }
+            }
+            let shade = (0.72
+                + 0.28 * (-dx as f64 * inv_r * 0.4 - dy as f64 * inv_r * 0.5).clamp(0.0, 1.0))
+                * (1.0 - 0.08 * settled * (dy as f64 * inv_r).max(0.0));
+            let v = (242.0 * shade).clamp(155.0, 248.0) as u8;
+            plot_buf(
+                scratch_rgb,
+                stamped,
+                next_pixels,
+                sw,
+                sh,
+                (cx + dx as f64).round() as isize,
+                (cy + dy as f64).round() as isize,
+                Rgb::new(v, v, v.saturating_add(4)),
+                gen,
+            );
         }
     }
     if b.seconds_as_head > 0.25 {

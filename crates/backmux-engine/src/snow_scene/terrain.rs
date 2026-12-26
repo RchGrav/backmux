@@ -24,7 +24,9 @@ pub struct LooseDrift {
     pub depth: Vec<f64>,
     pub mass: Vec<f64>,
     pub loose: Vec<f64>,
+    pub(crate) edge7: Vec<f64>,
     pub crumbs: Vec<Crumb>,
+    heaps_scratch: Vec<f64>,
     pub unthrown_mass: f64,
     pub cluster_size: f64,
     pub seconds: f64,
@@ -36,14 +38,17 @@ impl LooseDrift {
         let mut floor = Vec::with_capacity(width);
         let mut full_depth = Vec::with_capacity(width);
         let mut depth = Vec::with_capacity(width);
+        let mut edge7 = Vec::with_capacity(width);
         for i in 0..width {
             let d = i.min(width - 1 - i) as f64;
             let corner = (corner_radius - 3.0 - d).max(0.0);
             floor.push(1.0 - corner_radius + (corner_radius * corner_radius - corner * corner).max(0.0).sqrt());
             let ti = i as f64;
+            let e = edge(d, 26.0);
             let fd = 10.0
                 * (0.72 + (0.16 * (ti / 31.0).sin() + 0.09 * (ti / 13.0 + 2.0).sin() + 0.03 * (ti / 5.3).sin()))
-                * edge(d, 26.0);
+                * e;
+            edge7.push(7.0 * e);
             full_depth.push(fd);
             depth.push(fd * fill);
         }
@@ -55,7 +60,9 @@ impl LooseDrift {
             depth,
             mass,
             loose: vec![0.0; width],
+            edge7,
             crumbs: Vec::new(),
+            heaps_scratch: Vec::new(),
             unthrown_mass: 0.0,
             cluster_size: 6.0,
             seconds: 0.0,
@@ -173,41 +180,53 @@ impl LooseDrift {
 
     pub fn step_crumbs(&mut self, dt: f64, hx: f64, hz: f64, hvx: f64, hvz: f64) {
         self.seconds += dt;
-        let sec = self.seconds;
+        if self.crumbs.is_empty() {
+            return;
+        }
+        let sway = CRUMB_DRAG * (self.seconds * 2.4).sin();
         let width = self.width;
-        let mut keep = Vec::with_capacity(self.crumbs.len());
-        let mut heaps = Vec::new();
-        let crumbs = std::mem::take(&mut self.crumbs);
-        for mut c in crumbs {
+        let hi_clamp = (width as f64 - 12.0).max(11.0);
+        self.heaps_scratch.clear();
+        let mut i = 0;
+        while i < self.crumbs.len() {
+            let mut c = self.crumbs[i];
             let old_z = c.z;
             let dist_sq = (c.x - hx) * (c.x - hx) + (old_z - hz) * (old_z - hz);
             let inf = (1.0 - dist_sq / 3600.0).max(0.0) / 2.0;
-            let sway = CRUMB_DRAG * (sec * 2.4).sin();
             c.vx += (hvx * inf + sway - c.vx) * CRUMB_DRAG * dt;
             c.vz += ((hvz * inf - c.vz) * CRUMB_DRAG - 780.0) * dt;
             c.x += c.vx * dt;
             c.z += c.vz * dt;
             let idx = round_js(c.x) as isize;
-            if self.has_idx(idx) && old_z < self.floor[idx as usize] - 8.0 {
+            if idx >= 0 && (idx as usize) < width && old_z < self.floor[idx as usize] - 8.0 {
                 c.x = if (idx as f64) < width as f64 / 2.0 { -4.0 } else { width as f64 + 3.0 };
                 c.vx *= -0.2;
                 if c.z > -110.0 {
-                    keep.push(c);
+                    self.crumbs[i] = c;
+                    i += 1;
+                } else {
+                    self.crumbs.swap_remove(i);
                 }
-            } else if self.has_idx(idx)
+            } else if idx >= 0
+                && (idx as usize) < width
                 && c.vz < 0.0
                 && c.z < self.floor[idx as usize] + self.depth[idx as usize]
             {
-                let hi = (width as f64 - 12.0).max(11.0);
-                heaps.push((idx as f64).clamp(11.0, hi));
+                self.heaps_scratch.push((idx as f64).clamp(11.0, hi_clamp));
+                self.crumbs.swap_remove(i);
             } else if c.z > -110.0 {
-                keep.push(c);
+                self.crumbs[i] = c;
+                i += 1;
+            } else {
+                self.crumbs.swap_remove(i);
             }
         }
-        self.crumbs = keep;
-        for cx in heaps {
+        let mut heaps = std::mem::take(&mut self.heaps_scratch);
+        for &cx in &heaps {
             self.heap(SPRAY_COST * 0.6, cx, 9.0, 1.0);
         }
+        heaps.clear();
+        self.heaps_scratch = heaps;
     }
 
     pub fn round(&mut self, dt: f64) -> bool {

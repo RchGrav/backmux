@@ -279,6 +279,7 @@ fn populate_bench_vt(vt: &mut VtGrid) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bench_report(
     name: &str,
     mut sim: Vec<u64>,
