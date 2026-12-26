@@ -12,7 +12,7 @@ use backmux_engine::compositor::{
     EffectDeclaration, UserRestrictions, VisualOverlay,
 };
 use backmux_engine::effects::{
-    DisintegrateEffect, DolphinEffect, Effect, SnowEffect, SnowballEffect, WaveEffect,
+    DisintegrateEffect, DolphinEffect, Effect, SnowEffect, SnowballEffect, WaveEffect, WaveMode,
 };
 use backmux_engine::pixel_art::{blit_inverse_rotated, PixelSurface};
 use backmux_engine::sim::{ClockId, EffectAuthoringContext, SimWorld};
@@ -67,8 +67,8 @@ fn run_self_test() -> Result<(), String> {
         Rgb::new(18, 22, 28),
         true,
     );
-    if !did_lift || (rgb_to_oklab(lifted_fg).l - rgb_to_oklab(dark_bg).l).abs() < 0.32 {
-        return Err("gray-on-gray failed to achieve readable contrast delta".into());
+    if !did_lift || (rgb_to_oklab(lifted_fg).l - rgb_to_oklab(dark_bg).l) < 0.17 {
+        return Err("gray-on-gray failed to keep text one shade brighter".into());
     }
 
     // 5. Highlight-offset midpoint.
@@ -174,7 +174,26 @@ fn run_self_test() -> Result<(), String> {
         return Err(format!("explicit gray wave failed to whiten gray text: {:?}", f_bg[0]));
     }
 
-    println!("backmux-engine --self-test: PASS (10/10 invariants)");
+    // 11. White-on-white never darkens text and feathers 2D region smoothly across word spaces.
+    let mut wvt = VtGrid::new(8, 24);
+    VtParser::new().feed(&mut wvt, b"\x1b[4;5H\x1b[38;2;255;255;255mLOREM IPSUM\x1b[m");
+    let mut wsurf = PixelSurface::new(48, 32);
+    wsurf.fill_bg_rect(0, 0, 48, 32, Rgb::WHITE, 255);
+    let mut wcomp = Compositor::new(8, 24);
+    let wf = wcomp.compose(
+        &wvt, &wsurf, &BrailleAdapter, EffectDeclaration::background_only(),
+        EffectConfig::default(), UserRestrictions::default(), None, true,
+    );
+    if wf[3 * 24 + 4].fg != Rgb::WHITE || wf[3 * 24 + 10].fg != Rgb::WHITE {
+        return Err("white text must never be darkened on white background".into());
+    }
+    let core_space_luma = wf[3 * 24 + 9].bg.r;
+    let row_above_luma = wf[2 * 24 + 6].bg.r;
+    if !(170..=218).contains(&core_space_luma) || !(row_above_luma > core_space_luma && row_above_luma < 255) {
+        return Err(format!("expected smooth 2D cushion (core={core_space_luma}, above={row_above_luma})"));
+    }
+
+    println!("backmux-engine --self-test: PASS (11/11 invariants)");
     Ok(())
 }
 
@@ -334,14 +353,15 @@ fn populate_demo_vt(vt: &mut VtGrid) {
         b"\x1b[48;2;16;64;176m\x1b[38;2;235;242;255m EXPLICIT BLUE  \x1b[m  dark effects preserve blue backing without destroying hue",
         b"\x1b[40m\x1b[38;2;195;200;210m EXPLICIT BLACK \x1b[m  SGR 40 stays distinct from default/transparent bg",
         b"\x1b[38;2;128;128;128m GRAY-ON-GRAY   \x1b[m  OKLab lifts foreground toward white when too close",
+        b"\x1b[38;2;255;255;255m WHITE-ON-WHITE \x1b[m  pure #FFFFFF wave cushions text region smoothly",
         b"",
         b"  $ cargo test --release -p backmux-engine",
         b"     Compiling backmux-engine v0.1.0 (pure Rust, zero C deps)",
         b"     Finished release [optimized] target(s) in 0.8s",
         b"     test acceptance::ac1_to_ac12 ... \x1b[38;2;120;235;155mok\x1b[m",
         b"",
-        b"  [1] Snow  [2] Dolphin  [3] Snowball  [4] Disintegrate  [5] GrayWave  [a] All",
-        b"  [w] Wave  [p] Preset   [c] Contrast  [b] Braille/HalfBlock  [q] Quit",
+        b"  [1] Snow  [2] Dolphin  [3] Snowball  [4] Disintegrate  [5] WhiteWave  [a] All",
+        b"  [w] Wave(off/white/gray)  [p] Preset  [c] Contrast  [b] Braille/HalfBlock  [q] Quit",
     ];
     for (r, line) in lines.iter().enumerate() {
         if r + 2 >= vt.rows() {
@@ -361,7 +381,7 @@ fn run_interactive() -> io::Result<()> {
     let mut use_braille = true;
     let mut preset = DisruptionPreset::BackgroundOnly;
     let mut contrast_on = true;
-    let mut wave_on = false;
+    let mut wave_mode: Option<WaveMode> = None;
     let mut mode: u8 = 0; // 0 = all fg effects, 1..=5 = single
 
     let mut vt = VtGrid::new(rows, cols);
@@ -380,7 +400,7 @@ fn run_interactive() -> io::Result<()> {
     let mut snow = SnowEffect::new(cols * 2, content_rows * 4, 48);
     let mut dolphin = DolphinEffect::new(cols * 2, content_rows * 4);
     let mut snowball = SnowballEffect::new(cols * 2, content_rows * 4);
-    let mut disint = DisintegrateEffect::new(8);
+    let mut disint = DisintegrateEffect::new(9);
     let mut wave = WaveEffect::new();
 
     let mut out = io::stdout();
@@ -404,19 +424,27 @@ fn run_interactive() -> io::Result<()> {
             reported_damage: Vec::new(),
         };
         let show = |idx: u8| mode == 0 || mode == idx;
-        let show_wave = wave_on || mode == 5;
+        let active_wave = if mode == 5 {
+            Some(WaveMode::White)
+        } else {
+            wave_mode
+        };
         if show(1) { snow.tick(&mut ctx); active += snow.active_objects(); dormant += snow.dormant_objects(); }
         if show(2) { dolphin.tick(&mut ctx); active += dolphin.active_objects(); }
         if show(3) { snowball.tick(&mut ctx); active += snowball.active_objects(); }
         if show(4) { disint.tick(&mut ctx); active += disint.active_objects(); }
-        if show_wave { wave.tick(&mut ctx); active += wave.active_objects(); }
+        if let Some(wm) = active_wave {
+            wave.set_mode(wm);
+            wave.tick(&mut ctx);
+            active += wave.active_objects();
+        }
         let f1 = Instant::now();
 
         surf.damage.clear();
         if mode != 0 {
             surf.clear_all();
         }
-        if show_wave { wave.rasterize(&mut surf, &mut ov, &vt); }
+        if active_wave.is_some() { wave.rasterize(&mut surf, &mut ov, &vt); }
         if show(1) { snow.rasterize(&mut surf, &mut ov, &vt); }
         if show(2) { dolphin.rasterize(&mut surf, &mut ov, &vt); }
         if show(3) { snowball.rasterize(&mut surf, &mut ov, &vt); }
@@ -440,11 +468,16 @@ fn run_interactive() -> io::Result<()> {
         comp.telemetry.cpu_time_ns = (f2 - f0).as_nanos() as u64;
         comp.telemetry.pixels_changed = surf.damage.pixels_changed;
 
+        let wave_label = match active_wave {
+            None => "off",
+            Some(WaveMode::White) => "white",
+            Some(WaveMode::Gray) => "gray",
+        };
         let hud_inner = format!(
             " {} | {:?} | wave:{} | contrast:{} | {}",
             adapter.name(),
             preset,
-            if show_wave { "on" } else { "off" },
+            wave_label,
             if contrast_on { "on" } else { "off" },
             comp.telemetry.format_hud()
         );
@@ -485,13 +518,25 @@ fn run_interactive() -> io::Result<()> {
                         b'2' => mode = 2,
                         b'3' => mode = 3,
                         b'4' => mode = 4,
-                        b'5' => mode = 5,
+                        b'5' => {
+                            mode = 5;
+                            wave.set_mode(WaveMode::White);
+                        }
                         b'a' | b'A' => mode = 0,
                         b'w' | b'W' => {
-                            wave_on = !wave_on;
-                            if !wave_on && mode != 5 {
-                                surf.clear_bg();
-                            }
+                            wave_mode = match wave_mode {
+                                None => {
+                                    wave.set_phase(0.32);
+                                    Some(WaveMode::White)
+                                }
+                                Some(WaveMode::White) => Some(WaveMode::Gray),
+                                Some(WaveMode::Gray) => {
+                                    if mode != 5 {
+                                        surf.clear_bg();
+                                    }
+                                    None
+                                }
+                            };
                         }
                         b'b' | b'B' => {
                             use_braille = !use_braille;

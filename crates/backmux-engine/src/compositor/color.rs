@@ -71,13 +71,38 @@ pub fn highlight_offset_blend(effect_bg: Rgb, region_bg: Rgb, weight: f32) -> Rg
     })
 }
 
-/// Adjusts `(fg, bg)` perceptually when an effect background is too close to text.
+/// Minimum perceptual OKLab lightness advantage kept by text over its background.
+/// Text is kept at least one shade brighter than the background and is never darkened.
+pub const SHADE_DELTA_L: f32 = 0.18;
+
+/// Lower `bg`'s OKLab lightness by `drop_l` without flipping hue.
+/// Chroma scales proportionally only below `L < 0.20` to avoid out-of-gamut clipping.
+pub fn suppress_bg_lightness(bg: Rgb, drop_l: f32) -> Rgb {
+    if drop_l <= 0.0 {
+        return bg;
+    }
+    let mut lab = rgb_to_oklab(bg);
+    let old_l = lab.l;
+    let new_l = (old_l - drop_l).clamp(0.0, 1.0);
+    if new_l < 0.20 && old_l > f32::EPSILON {
+        let scale = (new_l / old_l).clamp(0.0, 1.0);
+        lab.a *= scale;
+        lab.b *= scale;
+    }
+    lab.l = new_l;
+    oklch_to_rgb(lab)
+}
+
+/// Adjusts `(fg, bg)` perceptually to keep text at least one shade brighter than
+/// an effect background without ever darkening text into dark-on-bright reverse video.
 ///
 /// Mandatory rules:
 /// - **Explicit-black exception:** If `cell_bg` is `ExplicitBlack` and `effect_bg`
 ///   is pure black (`#000000`), return `(orig_fg, Rgb::BLACK)` with NO mitigation.
+/// - **Signed polarity:** Require `fg.l - bg.l >= SHADE_DELTA_L`; never darken `fg`.
+/// - **Brighten text first, suppress background by remainder:** Lift `fg` toward white
+///   first; if `fg` reaches ceiling `1.0`, suppress `bg` by the remaining deficit.
 /// - **Blue-backed dark effect:** Preserve explicit RGB hue/chroma (do not destroy blue).
-/// - **Low contrast / gray-on-gray:** Bias background darker and lift foreground toward white.
 pub fn apply_contrast_mitigation(
     orig_fg: Rgb,
     cell_bg: CellBgState,
@@ -112,23 +137,31 @@ pub fn apply_contrast_mitigation(
 
     let mut fg_lab = rgb_to_oklab(orig_fg);
     let mut bg_lab = rgb_to_oklab(bg_base);
-    let min_delta_l = 0.34;
-    let delta = (fg_lab.l - bg_lab.l).abs();
-    if delta >= min_delta_l {
+    let signed_delta = fg_lab.l - bg_lab.l;
+    if signed_delta >= SHADE_DELTA_L {
         return (orig_fg, bg_base, false);
     }
 
-    // Bias background darker and text brighter (preserving explicit RGB chroma).
-    let needed = min_delta_l - delta;
-    let is_explicit_rgb = matches!(cell_bg, CellBgState::ExplicitRgb(_));
-    let bg_drop = if is_explicit_rgb { needed * 0.25 } else { needed * 0.45 };
-    bg_lab.l = (bg_lab.l - bg_drop).max(0.0);
-    let lift = (min_delta_l - (fg_lab.l - bg_lab.l)).max(0.0);
-    fg_lab.l = (fg_lab.l + lift).min(1.0);
-    // Reduce residual chroma slightly only when lifting near white so gray text reads crisp.
-    if fg_lab.l > 0.85 {
-        fg_lab.a *= 0.6;
-        fg_lab.b *= 0.6;
+    // Step A: brighten text first (never darken).
+    let target_fg_l = (bg_lab.l + SHADE_DELTA_L).min(1.0);
+    if target_fg_l > fg_lab.l {
+        fg_lab.l = target_fg_l;
+    }
+    if fg_lab.l > 0.88 {
+        fg_lab.a *= 0.45;
+        fg_lab.b *= 0.45;
+    }
+
+    // Step B: suppress background only by remaining deficit after fg hits white ceiling.
+    let deficit = (SHADE_DELTA_L - (fg_lab.l - bg_lab.l)).max(0.0);
+    if deficit > 0.0 {
+        let old_l = bg_lab.l;
+        bg_lab.l = (old_l - deficit).max(0.0);
+        if bg_lab.l < 0.20 && old_l > f32::EPSILON {
+            let scale = (bg_lab.l / old_l).clamp(0.0, 1.0);
+            bg_lab.a *= scale;
+            bg_lab.b *= scale;
+        }
     }
     (oklch_to_rgb(fg_lab), oklch_to_rgb(bg_lab), true)
 }

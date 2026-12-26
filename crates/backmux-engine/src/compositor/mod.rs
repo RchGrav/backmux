@@ -5,7 +5,10 @@ mod compose;
 mod permissions;
 mod telemetry;
 
-pub use color::{apply_contrast_mitigation, highlight_offset_blend, oklch_to_rgb, rgb_to_oklab, Oklab};
+pub use color::{
+    apply_contrast_mitigation, highlight_offset_blend, oklch_to_rgb, rgb_to_oklab,
+    suppress_bg_lightness, Oklab, SHADE_DELTA_L,
+};
 pub use compose::{CompositedCell, Compositor, VisualOverlay};
 pub use permissions::{
     Capability, CapabilityCheck, CapabilityOutcome, CapabilityReport, DisruptionPreset,

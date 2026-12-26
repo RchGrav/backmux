@@ -10,7 +10,7 @@ pub use disintegrate::DisintegrateEffect;
 pub use dolphin::DolphinEffect;
 pub use snow::SnowEffect;
 pub use snowball::SnowballEffect;
-pub use wave::WaveEffect;
+pub use wave::{WaveEffect, WaveMode};
 
 use crate::compositor::{EffectDeclaration, VisualOverlay};
 use crate::pixel_art::PixelSurface;
