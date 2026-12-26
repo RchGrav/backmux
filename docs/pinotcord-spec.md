@@ -115,7 +115,7 @@ Rotation and split rules (targeting the **`> 64 KiB` to `~256 KiB`** Zstd compre
 3. **At a `3,840`-beat boundary with `< 64 KiB` (`MIN_ROTATE_BYTES`):** Keep appending across the boundary with **no spare keyframe** until the file reaches `>= 64 KiB` on a `3,840`-beat multiple.
 4. **Open vs sealed chunks:**
    - While open/active, frames append raw (`FLAG_CHUNK_ZSTD == 0`) so live tailing (`tail.rs`) and crash recovery work at beat granularity.
-   - On close (`rotate_before`, `split_after`, or `seal()`), the frame body is compressed with Zstd level 3 (`FLAG_CHUNK_ZSTD` set when smaller), followed by an **uncompressed** `PNBM` bitmap footer (`[0x00][bitmap][bitmap_len: u16 LE]["PNBM"]`), written atomically via temp file + `fsync` + `rename`.
+   - On close (`rotate_before`, `split_after`, or `seal()`), the frame body is compressed with Zstd level 12 (`FLAG_CHUNK_ZSTD` set when smaller), followed by an **uncompressed** `PNBM` bitmap footer (`[0x00][bitmap][bitmap_len: u16 LE]["PNBM"]`), written atomically via temp file + `fsync` + `rename`.
 
 ### Spare Keyframes (`key M.1`, `key M.2`, ...)
 - Full Keyframes are numbered `M.0` (`kf_major = M`, `kf_minor = 0`).
