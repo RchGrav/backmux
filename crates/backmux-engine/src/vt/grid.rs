@@ -1,101 +1,21 @@
-//! Pure-Rust `GroundTruthCell` grid preserving original foreground/background
-//! intent separately from compositor output.
+//! Standalone virtual-TTY cell grid (primary + alt screen, DECSTBM scroll
+//! region, wide/combining handling, and `CellBitset` dirty tracking).
+use super::source::{
+    char_display_width, CellAttrs, CellBitset, CellBgState, GroundTruthCell, Rgb, TerminalSource,
+};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Rgb {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
+static NEXT_VT_ID: AtomicU64 = AtomicU64::new(1);
 
-impl Rgb {
-    pub const BLACK: Self = Self { r: 0, g: 0, b: 0 };
-    pub const WHITE: Self = Self { r: 255, g: 255, b: 255 };
-
-    pub const fn new(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b }
-    }
-
-    pub const fn is_black(self) -> bool {
-        self.r == 0 && self.g == 0 && self.b == 0
-    }
-}
-
-/// Five-state semantic background representation.
-/// `ExplicitBlack` is NEVER equivalent to `TerminalDefault` or `Transparent`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum CellBgState {
-    ExplicitRgb(Rgb),
-    ExplicitBlack,
-    #[default]
-    TerminalDefault,
-    Transparent,
-    Unknown,
-}
-
-impl CellBgState {
-    pub fn from_rgb(rgb: Rgb) -> Self {
-        if rgb.is_black() {
-            Self::ExplicitBlack
-        } else {
-            Self::ExplicitRgb(rgb)
-        }
-    }
-
-    pub fn resolved_rgb(self, default_bg: Rgb) -> Option<Rgb> {
-        match self {
-            Self::ExplicitRgb(c) => Some(c),
-            Self::ExplicitBlack => Some(Rgb::BLACK),
-            Self::TerminalDefault => Some(default_bg),
-            Self::Transparent | Self::Unknown => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CellAttrs(pub u8);
-
-impl CellAttrs {
-    pub const BOLD: u8 = 1 << 0;
-    pub const DIM: u8 = 1 << 1;
-    pub const ITALIC: u8 = 1 << 2;
-    pub const UNDERLINE: u8 = 1 << 3;
-    pub const REVERSE: u8 = 1 << 4;
-
-    pub fn has(self, flag: u8) -> bool {
-        (self.0 & flag) != 0
-    }
-}
-
-/// Immutable application ground-truth cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GroundTruthCell {
-    pub ch: char,
-    pub fg: Rgb,
-    pub fg_is_default: bool,
-    pub bg: CellBgState,
-    pub attrs: CellAttrs,
-}
-
-impl Default for GroundTruthCell {
-    fn default() -> Self {
-        Self {
-            ch: ' ',
-            fg: Rgb::new(220, 224, 232),
-            fg_is_default: true,
-            bg: CellBgState::TerminalDefault,
-            attrs: CellAttrs(0),
-        }
-    }
-}
-
-/// Standalone virtual-TTY cell grid (primary + alt screen, DECSTBM scroll region).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct VtGrid {
+    id: u64,
+    generation: u64,
     rows: usize,
     cols: usize,
     primary: Vec<GroundTruthCell>,
     alt: Vec<GroundTruthCell>,
+    dirty: CellBitset,
     in_alt: bool,
     pub cursor_row: usize,
     pub cursor_col: usize,
@@ -110,16 +30,46 @@ pub struct VtGrid {
     pub default_bg: Rgb,
 }
 
+impl Clone for VtGrid {
+    fn clone(&self) -> Self {
+        Self {
+            id: NEXT_VT_ID.fetch_add(1, Ordering::Relaxed),
+            generation: self.generation,
+            rows: self.rows,
+            cols: self.cols,
+            primary: self.primary.clone(),
+            alt: self.alt.clone(),
+            dirty: self.dirty.clone(),
+            in_alt: self.in_alt,
+            cursor_row: self.cursor_row,
+            cursor_col: self.cursor_col,
+            cursor_visible: self.cursor_visible,
+            scroll_top: self.scroll_top,
+            scroll_bottom: self.scroll_bottom,
+            pen_fg: self.pen_fg,
+            pen_fg_default: self.pen_fg_default,
+            pen_bg: self.pen_bg,
+            pen_attrs: self.pen_attrs,
+            default_fg: self.default_fg,
+            default_bg: self.default_bg,
+        }
+    }
+}
+
 impl VtGrid {
     pub fn new(rows: usize, cols: usize) -> Self {
         let rows = rows.max(1);
         let cols = cols.max(1);
-        let blank = vec![GroundTruthCell::default(); rows * cols];
+        let total = rows * cols;
+        let blank = vec![GroundTruthCell::default(); total];
         Self {
+            id: NEXT_VT_ID.fetch_add(1, Ordering::Relaxed),
+            generation: 1,
             rows,
             cols,
             primary: blank.clone(),
             alt: blank,
+            dirty: CellBitset::new(total),
             in_alt: false,
             cursor_row: 0,
             cursor_col: 0,
@@ -135,9 +85,21 @@ impl VtGrid {
         }
     }
 
+    pub fn id(&self) -> u64 { self.id }
+    pub fn generation(&self) -> u64 { self.generation }
     pub fn rows(&self) -> usize { self.rows }
     pub fn cols(&self) -> usize { self.cols }
     pub fn in_alt_screen(&self) -> bool { self.in_alt }
+    pub fn dirty_cells(&self) -> &CellBitset { &self.dirty }
+
+    pub fn clear_dirty(&mut self) {
+        self.dirty.clear();
+    }
+
+    pub fn mark_all_dirty(&mut self) {
+        self.dirty.fill_all();
+        self.generation = self.generation.wrapping_add(1);
+    }
 
     fn active_mut(&mut self) -> &mut [GroundTruthCell] {
         if self.in_alt { &mut self.alt } else { &mut self.primary }
@@ -158,7 +120,12 @@ impl VtGrid {
     pub fn set(&mut self, row: usize, col: usize, cell: GroundTruthCell) {
         if row < self.rows && col < self.cols {
             let idx = row * self.cols + col;
-            self.active_mut()[idx] = cell;
+            let buf = self.active_mut();
+            if buf[idx] != cell {
+                buf[idx] = cell;
+                self.dirty.mark(idx);
+                self.generation = self.generation.wrapping_add(1);
+            }
         }
     }
 
@@ -173,17 +140,84 @@ impl VtGrid {
         self.pen_attrs = CellAttrs(0);
     }
 
+    fn clear_wide_partner(&mut self, row: usize, col: usize) {
+        let Some(existing) = self.get(row, col).copied() else {
+            return;
+        };
+        let blank = GroundTruthCell {
+            ch: ' ',
+            fg: existing.fg,
+            fg_is_default: existing.fg_is_default,
+            bg: existing.bg,
+            attrs: existing.attrs,
+            width: 1,
+        };
+        if existing.width == 2 && col + 1 < self.cols {
+            self.set(row, col + 1, blank);
+        } else if existing.width == 0 && col > 0 {
+            self.set(row, col - 1, blank);
+        }
+    }
+
     pub fn put_char(&mut self, ch: char) {
+        let w = char_display_width(ch);
+        if w == 0 {
+            return;
+        }
         if self.cursor_col >= self.cols {
             self.cursor_col = 0;
             self.newline();
         }
+        if w == 2 {
+            if self.cols < 2 {
+                self.put_char(' ');
+                return;
+            }
+            if self.cursor_col + 1 >= self.cols {
+                self.clear_wide_partner(self.cursor_row, self.cursor_col);
+                let pad = GroundTruthCell {
+                    ch: ' ',
+                    fg: self.pen_fg,
+                    fg_is_default: self.pen_fg_default,
+                    bg: self.pen_bg,
+                    attrs: self.pen_attrs,
+                    width: 1,
+                };
+                self.set(self.cursor_row, self.cursor_col, pad);
+                self.cursor_col = 0;
+                self.newline();
+            }
+            self.clear_wide_partner(self.cursor_row, self.cursor_col);
+            self.clear_wide_partner(self.cursor_row, self.cursor_col + 1);
+            let lead = GroundTruthCell {
+                ch,
+                fg: self.pen_fg,
+                fg_is_default: self.pen_fg_default,
+                bg: self.pen_bg,
+                attrs: self.pen_attrs,
+                width: 2,
+            };
+            let cont = GroundTruthCell {
+                ch: ' ',
+                fg: self.pen_fg,
+                fg_is_default: self.pen_fg_default,
+                bg: self.pen_bg,
+                attrs: self.pen_attrs,
+                width: 0,
+            };
+            self.set(self.cursor_row, self.cursor_col, lead);
+            self.set(self.cursor_row, self.cursor_col + 1, cont);
+            self.cursor_col += 2;
+            return;
+        }
+        self.clear_wide_partner(self.cursor_row, self.cursor_col);
         let cell = GroundTruthCell {
             ch,
             fg: self.pen_fg,
             fg_is_default: self.pen_fg_default,
             bg: self.pen_bg,
             attrs: self.pen_attrs,
+            width: 1,
         };
         self.set(self.cursor_row, self.cursor_col, cell);
         self.cursor_col += 1;
@@ -212,6 +246,8 @@ impl VtGrid {
         for c in 0..cols {
             buf[bottom * cols + c] = GroundTruthCell::default();
         }
+        self.dirty.mark_range(top * cols, (bottom + 1) * cols);
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn erase_in_line(&mut self, mode: u16) {
@@ -227,6 +263,7 @@ impl VtGrid {
             fg_is_default: true,
             bg: self.pen_bg,
             attrs: CellAttrs(0),
+            width: 1,
         };
         for c in start..end {
             self.set(r, c, blank);
@@ -240,6 +277,7 @@ impl VtGrid {
             fg_is_default: true,
             bg: self.pen_bg,
             attrs: CellAttrs(0),
+            width: 1,
         };
         let rows = self.rows;
         let cols = self.cols;
@@ -247,17 +285,23 @@ impl VtGrid {
             0 => {
                 self.erase_in_line(0);
                 for r in (self.cursor_row + 1)..rows {
-                    for c in 0..cols { self.set(r, c, blank); }
+                    for c in 0..cols {
+                        self.set(r, c, blank);
+                    }
                 }
             }
             1 => {
                 self.erase_in_line(1);
                 for r in 0..self.cursor_row {
-                    for c in 0..cols { self.set(r, c, blank); }
+                    for c in 0..cols {
+                        self.set(r, c, blank);
+                    }
                 }
             }
             _ => {
                 self.active_mut().fill(blank);
+                self.dirty.fill_all();
+                self.generation = self.generation.wrapping_add(1);
             }
         }
     }
@@ -272,6 +316,8 @@ impl VtGrid {
             if on {
                 self.alt.fill(GroundTruthCell::default());
             }
+            self.dirty.fill_all();
+            self.generation = self.generation.wrapping_add(1);
         }
     }
 
@@ -279,12 +325,30 @@ impl VtGrid {
         let mut s = String::with_capacity(self.rows * (self.cols + 1));
         for r in 0..self.rows {
             for c in 0..self.cols {
-                s.push(self.active()[r * self.cols + c].ch);
+                let cell = self.active()[r * self.cols + c];
+                if cell.width != 0 {
+                    s.push(cell.ch);
+                }
             }
             if r + 1 < self.rows {
                 s.push('\n');
             }
         }
         s
+    }
+}
+
+impl TerminalSource for VtGrid {
+    fn source_id(&self) -> u64 { self.id }
+    fn generation(&self) -> u64 { self.generation }
+    fn rows(&self) -> usize { self.rows }
+    fn cols(&self) -> usize { self.cols }
+    fn default_fg(&self) -> Rgb { self.default_fg }
+    fn default_bg(&self) -> Rgb { self.default_bg }
+    fn cell(&self, row: usize, col: usize) -> Option<GroundTruthCell> {
+        self.get(row, col).copied()
+    }
+    fn dirty_words(&self) -> Option<&[u64]> {
+        Some(self.dirty.words())
     }
 }
