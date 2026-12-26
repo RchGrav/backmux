@@ -18,7 +18,7 @@ trap '"$bm" purge all >/dev/null || true; rm -rf "$root"' EXIT
 check_capture() {
     local name=$1 expected=$2
     shift 2
-    export BACKMUX_COMPOSITOR_REC_PATH="$root/$name.th6"
+    export BACKMUX_COMPOSITOR_REC_PATH="$root/$name.pinot"
     "$bm" detach --name "$name" --size 120 30 -- "$bm" shell "$@" /bin/sh
     "$bm" wait "$name" --match '≡' --timeout 6000
     "$bm" send "$name" -k C-Space r
@@ -32,7 +32,8 @@ check_capture() {
     if [[ $expected == Off ]]; then
         test ! -e "$BACKMUX_COMPOSITOR_REC_PATH"
     else
-        test -s "$BACKMUX_COMPOSITOR_REC_PATH"
+        test -d "$BACKMUX_COMPOSITOR_REC_PATH"
+        test -n "$(find "$BACKMUX_COMPOSITOR_REC_PATH" -type f -size +0c -print -quit)"
     fi
 }
 

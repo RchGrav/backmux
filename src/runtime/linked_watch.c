@@ -54,8 +54,7 @@ static bool watch_chat_files(struct backmux_event_watch *w, const struct backmux
 static bool record_write(const char *name, void *ctx) {
     if (strlen(name) <= ID_HEX_LEN || name[ID_HEX_LEN] != '.') return true;
     const char *suffix = name + ID_HEX_LEN;
-    if (!strcmp(suffix, ".log") || !strcmp(suffix, ".th6") ||
-        !strcmp(suffix, ".th6.tail") || !strcmp(suffix, ".th6.closing")) return false;
+    if (!strcmp(suffix, ".log") || !strcmp(suffix, ".pinot")) return false;
     if (strcmp(suffix, ".output")) return true;
     const struct linked_terminals *terms = ctx;
     for (size_t i = 0; i < terms->count; i++) {

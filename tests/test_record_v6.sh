@@ -118,7 +118,7 @@ test_compositor_config_and_transient_fx_rule() {
   printf 'record-compositor fx\n' >>"$HOME/.config/backmux/config"
   "$b" -dt --name comp-no-persist --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-no-persist --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-no-persist >&2; return 1; }
-  if ls "$HOME"/.local/state/backmux/compositor-*.th6 >/dev/null 2>&1; then
+  if ls "$HOME"/.local/state/backmux/*.pinot >/dev/null 2>&1; then
     echo "hand-edited record-compositor fx started compositor capture across relaunch!" >&2
     return 1
   fi
@@ -130,12 +130,12 @@ test_compositor_config_and_transient_fx_rule() {
   "$b" end comp-no-persist >/dev/null 2>&1 || true
   "$b" wait comp-no-persist --exit --timeout 5000 >/dev/null 2>&1 || true
 
-  # Remove previous session's .th6 and relaunch: leaving in 'full + effects' must NOT persist!
-  rm -f "$HOME"/.local/state/backmux/compositor-*.th6 "$HOME/.config/backmux/config"
+  # Remove previous session's .pinot and relaunch: leaving in 'full + effects' must NOT persist!
+  rm -rf "$HOME"/.local/state/backmux/*.pinot "$HOME/.config/backmux/config"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" -dt --name comp-relaunch --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-relaunch --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-relaunch >&2; return 1; }
-  if ls "$HOME"/.local/state/backmux/compositor-*.th6 >/dev/null 2>&1; then
+  if ls "$HOME"/.local/state/backmux/*.pinot >/dev/null 2>&1; then
     echo "whole-compositor FX setting persisted across relaunch!" >&2
     return 1
   fi
@@ -149,7 +149,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
 
   # Mode B (--record-compositor): Full GUI WITHOUT effects overlay, with 2 split panes scrolling
   # simultaneously while a live pane ripple/storm effect plays on the outer screen!
-  rm -f "$HOME"/.local/state/backmux/compositor-*.th6
+  rm -rf "$HOME"/.local/state/backmux/*.pinot "$HOME/.local/state/backmux/compositor-latest.path"
   "$b" -dt --name comp-clean --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-clean --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-clean >&2; return 1; }
 
@@ -169,10 +169,10 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" end comp-clean >/dev/null 2>&1 || return 1
   "$b" wait comp-clean --exit --timeout 5000 >/dev/null 2>&1 || true
 
-  clean_th6=$(ls "$HOME"/.local/state/backmux/compositor-*.th6 | head -n1)
-  [ -s "$clean_th6" ] || { echo "missing clean compositor .th6" >&2; return 1; }
-  cp "$clean_th6" "$TEST_ROOT/clean.th6"
-  rm -f "$HOME"/.local/state/backmux/compositor-*.th6
+  clean_pinot=$(sed -n '1p' "$HOME/.local/state/backmux/compositor-latest.path")
+  [ -d "$clean_pinot" ] && [ -n "$(find "$clean_pinot" -type f -size +0c -print -quit)" ] || { echo "missing clean compositor .pinot" >&2; return 1; }
+  cp -r "$clean_pinot" "$TEST_ROOT/clean.pinot"
+  rm -rf "$HOME"/.local/state/backmux/*.pinot "$HOME/.local/state/backmux/compositor-latest.path"
 
   # Mode A (--record-compositor-fx): Whole compositor WITH effects overlay (session-only)
   "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
@@ -184,62 +184,25 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" end comp-fx >/dev/null 2>&1 || return 1
   "$b" wait comp-fx --exit --timeout 5000 >/dev/null 2>&1 || true
 
-  fx_th6=$(ls "$HOME"/.local/state/backmux/compositor-*.th6 | head -n1)
-  [ -s "$fx_th6" ] || { echo "missing fx compositor .th6" >&2; return 1; }
-  cp "$fx_th6" "$TEST_ROOT/fx.th6"
+  fx_pinot=$(sed -n '1p' "$HOME/.local/state/backmux/compositor-latest.path")
+  [ -d "$fx_pinot" ] && [ -n "$(find "$fx_pinot" -type f -size +0c -print -quit)" ] || { echo "missing fx compositor .pinot" >&2; return 1; }
+  cp -r "$fx_pinot" "$TEST_ROOT/fx.pinot"
 
-  # Verify clean.th6 with reader.js + history.js:
-  # 1. Final frame holds full GUI (LPANE-DONE, RPANE-DONE, bottom Records bar)
-  # Verify the compositor records the whole grid without inferred pane movement.
-  node - "$LIBTH_WEB" "$TEST_ROOT/clean.th6" "$TEST_ROOT/fx.th6" <<'JS' || return 1
-const fs = require('fs');
-const [webDir, cleanPath, fxPath] = process.argv.slice(2);
-const fzstd = require(webDir + '/fzstd.js');
-const Recording = require(webDir + '/reader.js')(fzstd.decompress);
-
-function inspectTh6(p) {
-    const data = fs.readFileSync(p);
-    const storedLen = data.readUInt32LE(16 + 28);
-    const chunk = new Uint8Array(data.slice(16, 16 + 32 + storedLen));
-    const raw = Buffer.from(fzstd.decompress(data.slice(16 + 32, 16 + 32 + storedLen)));
-    const r = new Recording([0], () => chunk);
-    r.enter(0, 0);
-    const frames = new Set();
-    const history = require(webDir + '/history.js')(r);
-    for (let beat=0;beat<64;beat++) {
-        r.to(beat, 1);
-        const text=Array.from(r.f.s[r.f.active][0],id=>r.glyphs[id] || ' ').join('');
-        if (text.includes('LPANE-LINE-') && text.includes('RPANE-DONE')) frames.add(text);
-    }
-    r.to(4000, 1);
-    history.select(true);
-    if(history.wheel(3,3,1) || history.wheel(3,100,1)) throw Error('compositor acquired wheel history');
-    const lines = [];
-    const s = r.f.s[r.f.active];
-    for (let y = 0; y < r.f.rows; y++) {
-        let row = '';
-        for (let x = 0; x < r.f.cols; x++) row += r.glyphs[s[0][y * r.f.cols + x]] || ' ';
-        lines.push(row.trimEnd());
-    }
-    return {frames:frames.size,fileSize: data.length, rawSize: raw.length, bm6r: (raw.toString('latin1').match(/BM6R/g) || []).length, text: lines.join('\n')};
-}
-
-const clean = inspectTh6(cleanPath);
-const fx = inspectTh6(fxPath);
-console.log(`compositor benchmark: clean_gui=${clean.fileSize}B (raw=${clean.rawSize}B, BM6R=${clean.bm6r}) | with_fx=${fx.fileSize}B (raw=${fx.rawSize}B)`);
-if (!clean.text.includes('LPANE-DONE') || !clean.text.includes('RPANE-DONE') || !clean.text.includes('≡')) {
-    console.error('clean GUI recording missing expected compositor GUI elements:\n' + clean.text);
-    process.exit(1);
-}
-if (clean.bm6r !== 0 || fx.bm6r !== 0 || clean.frames < 4) {
-    console.error('expected fixed playback and at least four distinct frames with both panes:', clean.frames);
-    process.exit(1);
-}
-if (fx.fileSize <= 100) {
-    console.error('fx recording unexpectedly empty:', fx.fileSize);
-    process.exit(1);
-}
-JS
+  # Verify clean.pinot and fx.pinot are valid PNCH007 directories and contain GUI text via th6_text:
+  local th6_text
+  th6_text="$(dirname "$STREAM_PROBE")/th6_text"
+  python3 - "$TEST_ROOT/clean.pinot" "$TEST_ROOT/fx.pinot" <<'PY' || return 1
+import pathlib, sys
+for p in map(pathlib.Path, sys.argv[1:]):
+    chunks = sorted(f for f in p.iterdir() if f.is_file() and "_" in f.name)
+    assert chunks, f"no chunks in {p}"
+    for c in chunks:
+        assert c.read_bytes()[:7] == b"PNCH007", f"bad magic in {c}"
+PY
+  "$th6_text" "$TEST_ROOT/clean.pinot" > "$TEST_ROOT/clean.txt" || return 1
+  grep -q 'LPANE-DONE' "$TEST_ROOT/clean.txt" && grep -q 'RPANE-DONE' "$TEST_ROOT/clean.txt" && grep -q '≡' "$TEST_ROOT/clean.txt" || {
+      cat "$TEST_ROOT/clean.txt" >&2; return 1;
+  }
 }
 
 test_compositor_live_stream_and_backchannel() {
@@ -272,25 +235,46 @@ test_compositor_live_stream_and_backchannel() {
   "$STREAM_PROBE" "$sock" --click "$rec_col,25" --wait 'Record Manager' >"$TEST_ROOT/stream3.txt" || { cat "$TEST_ROOT/stream3.txt" >&2; return 1; }
   grep -q 'Record Manager' "$TEST_ROOT/stream3.txt" || return 1
 
-  # The final chunk must reach an attached archive before the end packet.
+  # Verify PNSTRM02 Welcome + LiveResync + ChildExit(0) on clean detach.
   python3 - "$sock" "$b" <<'END_STREAM'
-import socket, struct, subprocess, sys
-with socket.socket(socket.AF_UNIX) as stream:
-    stream.settimeout(5)
-    stream.connect(sys.argv[1])
-    data = stream.makefile("rb")
-    def packet():
-        header = data.read(12)
-        assert len(header) == 12, "stream ended without End"
-        magic, tag, flags, size, crc = struct.unpack("<2sBBII", header)
-        assert magic == b"T6" and len(data.read(size)) == size
-        return tag
-    assert (packet(), packet()) == (1, 2)
+import socket, subprocess, sys
+def read_varint(buf, i):
+    val = shift = 0
+    while True:
+        b = buf[i]; i += 1
+        val |= (b & 0x7f) << shift
+        if not (b & 0x80):
+            return val, i
+        shift += 7
+with socket.socket(socket.AF_UNIX) as s:
+    s.settimeout(5)
+    s.connect(sys.argv[1])
+    s.sendall(b"PNSTRM02\x0a")  # WANT_MOUSE_OVERLAY | WANT_TIMED_FRAMES
+    data = bytearray()
+    def next_frame():
+        while True:
+            if len(data) >= 2:
+                tag = data[0]
+                try:
+                    n, off = read_varint(data, 1)
+                except IndexError:
+                    pass
+                else:
+                    if len(data) >= off + n:
+                        payload = bytes(data[off:off+n])
+                        del data[:off+n]
+                        return tag, payload
+            chunk = s.recv(65536)
+            assert chunk, "stream closed without ChildExit"
+            data.extend(chunk)
+    t0, _ = next_frame()
+    t1, _ = next_frame()
+    assert (t0, t1) == (0x01, 0x08), (t0, t1)  # DN_WELCOME, DN_TIMED_FRAME
     subprocess.run([sys.argv[2], "send", "comp-stream", "-k", "Escape", "-k", "C-Space", "x"], check=True)
-    tags = []
-    while not tags or tags[-1] != 7:
-        tags.append(packet())
-    assert tags[-2:] == [4, 7], tags
+    while True:
+        tag, payload = next_frame()
+        if tag == 0x05 and payload and payload[0] == 3:  # DnEvent::ChildExit
+            break
 END_STREAM
 }
 

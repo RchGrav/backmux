@@ -80,7 +80,7 @@ void backmux_unlink_log_artifacts(const char *log_path) {
             unlink(path);
 }
 
-static const char *const recording_parts[] = {".runs", ".pinot", ".th6", ".th6.tail", ".th6.closing"};
+static const char *const recording_parts[] = {".runs", ".pinot"};
 
 bool backmux_recording_suffix(const char *suffix) {
     for (size_t i = 0; i < sizeof(recording_parts) / sizeof(*recording_parts); i++)

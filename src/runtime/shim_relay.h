@@ -10,7 +10,6 @@
 
 struct th_writer;
 struct th_calls;
-struct th_rec_rx;
 
 /* The spool log applied here, record by record, in order. */
 struct shim_apply {
@@ -21,8 +20,6 @@ struct shim_apply {
     struct th_calls *calls;
     unsigned char *held; /* call-log bytes of a frame not yet whole */
     size_t held_len, held_cap;
-    char th6[BACKMUX_PATH_MAX]; /* the screens, NAME.th6: put together from the spooled chunks */
-    struct th_rec_rx *rx;
     struct th_capture_rx *pinot;
     unsigned char *rec; /* a record not yet whole */
     size_t rec_len, rec_cap;
@@ -35,7 +32,7 @@ struct shim_apply {
     int had_status;    /* with this status */
     char place[BACKMUX_PATH_MAX]; /* NAME.place: run and applied, kept for the next relay */
     uint64_t durable_run, durable; /* the only position a hello may acknowledge */
-    bool has_screens, has_tail, calls_dirty, gap, output_pending;
+    bool has_screens, calls_dirty, gap, output_pending;
     char log_path[BACKMUX_PATH_MAX];
     uint64_t not_before_ns, archive_ns;
     bool exited;

@@ -8,7 +8,7 @@ shell pane (where <target> defaults to $BACKMUX_ID).
 
 FORMATS (inferred from extension or --format)
   pinot    PINOT002 compressed terminal archive (.pinot)
-  archive  Copy .pinot or legacy .th6/.runs recording
+  archive  Copy .pinot/.runs recording
   log      Cleaned human-readable UTF-8 output log (.log)
   text     Plain UTF-8 transcript (.txt)
   raw      Raw uncleaned VT byte stream for debugging (.raw)

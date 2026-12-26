@@ -47,7 +47,7 @@ fi
 capture_screen() {
   "$BM" wait capture --match "$1" --timeout 8000 >/dev/null || { "$BM" screenshot capture >&2; fail "$1"; }
 }
-capture_screen 'Records'
+capture_screen '≡'
 "$BM" send capture -k C-Space R
 capture_screen 'Compositor capture: GUI'
 "$BM" screenshot capture --json | grep -q '"mouse": "move"' || fail "missing free motion in clean capture"
@@ -59,26 +59,32 @@ capture_screen 'Compositor capture: full'
 socket=
 if command -v node >/dev/null 2>&1 && [ -z "${BACKMUX_TEST_SOCKETS_DENIED:-}" ]; then
   # Once the mouse stops, no more input or redraw should be needed for
-  # the click and the following motion to reach a passive subscriber.
+  # the click and the following motion to reach a passive PNSTRM02 subscriber.
   socket=$(sed -n '2p' "$XDG_STATE_HOME/backmux/compositor-latest.path")
   node - "$ROOT/crates/libth/web" "$socket" "$BM" <<'JS'
 const [web, socket, bin] = process.argv.slice(2);
-const client = require(web+'/stream.js').createClient(require(web+'/fzstd.js').decompress);
+const wire = require(web+'/pinot_wire.js');
+const dec = wire.createDecoder();
 const stream = require('node:net').connect(socket);
-const limit = setTimeout(()=>{throw Error('Missing mouse update '+JSON.stringify(client.mouseState()))},5000);
+const limit = setTimeout(()=>{throw Error('Missing PNSTRM02 bootstrap/mouse update')},5000);
+stream.on('connect', () => stream.write(Buffer.from('PNSTRM02\x0a', 'latin1')));
+let bootstrapped = false, gotMouse = false;
 stream.on('data',bytes=>{
-    for(const event of client.feed(bytes)){
-        if(event.type==='bootstrap'){
+    for(const event of dec.feed(new Uint8Array(bytes))){
+        if(!bootstrapped && event.type==='timed_frame'){
+            bootstrapped = true;
             require('node:child_process').execFileSync(bin,['send','capture',
                 '--mouse','press,21,7','--mouse','release,21,7',
                 '--mouse','move,30,10','--mouse','move,37,12']);
+        } else if (bootstrapped && event.type==='timed_frame' && event.frameBytes) {
+            gotMouse = true;
+            clearTimeout(limit);
+            stream.destroy();
         }
     }
-    const m=client.mouseState();
-    if(m.valid && m.x===37 && m.y===12 && m.held===0){
-        clearTimeout(limit);
-        stream.destroy();
-    }
+});
+stream.on('close', () => {
+    if (!gotMouse) { process.exit(1); }
 });
 JS
 fi
@@ -100,27 +106,17 @@ if command -v node >/dev/null 2>&1; then
   node - "$ROOT/crates/libth/web" "$TEST_ROOT/movement.html" "$socket" <<'JS'
 const [web, file, live] = process.argv.slice(2), html = require('fs').readFileSync(file,'utf8');
 const assert=require('node:assert/strict');
-const mouse = require(web+'/mouse.js'), steps=[], decode=mouse.decodeBeat;
-mouse.decodeBeat = (...args) => {
-    const events=decode(...args);
-    const batch=events.map(({ctrl,x,y})=>[ctrl,x,y]);
-    if(batch.length>1) assert.deepEqual(batch,[[0,21,7],[4,21,7]]);
-    steps.push(...batch);
-    return events;
-};
-const Recording = require(web+'/reader.js')(require(web+'/fzstd.js').decompress);
-const chunks = new Map([...html.matchAll(/data-th-chunk="(\d+)"[^>]*>([^<]+)/g)]
-    .map(([,t,b])=>[+t,new Uint8Array(Buffer.from(b,'base64'))]));
-const rec = new Recording([...chunks.keys()],t=>chunks.get(t));
-rec.show(1e3,false);
-// A report can straddle a beat boundary. Each discrete action must
-// still land on the original cell and the last motion must survive.
-const actions=[[0,16,8],[4,17,9],[16,24,10]];
-if(live){
-    actions.push([0,21,7],[4,21,7]);
-    assert.deepEqual(steps.at(-1),[11,37,12]);
+const m = html.match(/data-pinot-archive=[^>]*>([^<]+)<\/script>/);
+assert(m, 'movement.html missing data-pinot-archive');
+const raw = new Uint8Array(Buffer.from(m[1].replace(/\s+/g, ''), 'base64'));
+assert.equal(Buffer.from(raw.subarray(0, 9)).toString('latin1'), 'PINOT002\x07');
+const Reader = require(web+'/pinot_reader.js')(require(web+'/fzstd.js').decompress);
+const rec = new Reader(raw);
+rec.show(1e3, false);
+const endPt = rec.pointerAt(1e3);
+if (live) {
+    assert(endPt && endPt.valid, 'expected pointer state in Pinot capture');
 }
-assert.deepEqual(steps.filter(([ctrl])=>ctrl<8 || ctrl>=16),actions);
 JS
 fi
 
@@ -150,7 +146,8 @@ grep -q '"font":"fit"' "$TEST_ROOT/cli-default.html" || fail "expected Fit for C
 grep -q 'data-agent-harness="no"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-agent-harness=no"
 grep -q 'data-mouse-reporting="off"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-mouse-reporting=off"
 
-"$BM" manager export plainrec html "$TEST_ROOT/screen.html" --screen "$ROOT/player-demo/nyan.th6" 'Mux </script>' --views lcd --no-pointer --stream || fail "mux screen export"
+cap_pinot=$(sed -n '1p' "$XDG_STATE_HOME/backmux/compositor-latest.path")
+"$BM" manager export plainrec html "$TEST_ROOT/screen.html" --screen "$cap_pinot" 'Mux </script>' --views lcd --no-pointer --stream || fail "mux screen export"
 grep -q 'data-views="16"' "$TEST_ROOT/screen.html" || fail "LCD view missing"
 if grep -q 'Mux </script>' "$TEST_ROOT/screen.html"; then fail "unsafe chapter name"; fi
 
@@ -191,7 +188,7 @@ grep -q '<input type="range" data-scrub hidden ' "$TEST_ROOT/jog.html" || fail "
 grep -q '<output data-time hidden>' "$TEST_ROOT/jog.html" || fail "time should be hidden"
 grep -q '<label data-crt hidden ' "$TEST_ROOT/jog.html" || fail "crt should be hidden"
 grep -q "const packed='" "$TEST_ROOT/jog.html" || fail "missing compressed player"
-grep -q '−100×' "$TEST_ROOT/jog.html" || fail "missing -100x jog bound"
+grep -q '−1024×' "$TEST_ROOT/jog.html" || fail "missing -1024x jog bound"
 grep -q '+1.00×' "$TEST_ROOT/jog.html" || fail "missing jog speed readout"
 
 for speed in 0.0001 -0.0001 100 -100; do

@@ -6,6 +6,7 @@
 #include "backmux/store.h"
 #include "backmux/screen.h"
 #include "backmux/console_internal.h"
+#include "backmux/runtime_internal.h"
 #include "backmux/output.h"
 #include "shim_relay.h"
 #include <assert.h>
@@ -13,7 +14,7 @@
 #define ID "012345abcdef"
 #define LOG ID ".log"
 
-static struct backmux_store store = {.log_dir = ".", .record_dir = "records"};
+static struct backmux_store store = {.base = ".", .log_dir = ".", .record_dir = "records"};
 
 static int sync_error;
 
@@ -79,12 +80,10 @@ static void captures(void) {
     assert(!backmux_session_list(&store, &list, &count) && count == 1);
     assert(list->coverage.log_gap && list->coverage.log_end == c.offset);
     free(list);
-    int tail = create(ID ".th6.tail");
-    assert(write(tail, "tail", 4) == 4);
-    close(tail);
-    assert(!link(ID ".th6.tail", ID ".th6.closing"));
-    check_sizes(ended + allocated(ID ".th6.tail"));
-    assert(!unlink(ID ".th6.closing") && !unlink(ID ".th6.tail"));
+    /* Missing .history defaults to unprotected (no legacy grandfathering). */
+    struct backmux_history hist = {.log_protected = true, .recording_protected = true};
+    assert(!backmux_history_read(&store, ID, &hist));
+    assert(!hist.log_protected && !hist.recording_protected);
     assert(!rename(ID ".pinot", "screens"));
     close(create(ID ".pinot"));
     tap = bm_broker_tap_open("capture.sock", 24, 80, true);
@@ -121,9 +120,6 @@ static void relay(void) {
     assert(!shim_apply_keep_place(&a) && !sync_error);
     assert(a.durable == sizeof(data));
     assert(!shim_apply_log(&a, sizeof(data), data, sizeof(data)));
-    assert(!symlink("out", "remote.th6.closing"));
-    assert(shim_apply_keep_place(&a) < 0 && a.durable == sizeof(data));
-    assert(!unlink("remote.th6.closing"));
     assert(!unlink("remote.output"));
     assert(shim_apply_keep_place(&a) < 0 && a.durable == sizeof(data));
     shim_apply_close(&a);
@@ -174,7 +170,7 @@ static void relay(void) {
     assert(fprintf(finished, "run %016x applied %020zu ended 1 status %011d media 3\n", 9, sizeof(data), 0) > 0);
     assert(!fclose(finished));
     assert(!shim_apply_open(&a, "remote.log", out));
-    assert(!a.has_screens && !a.has_tail && a.durable == sizeof(data));
+    assert(!a.has_screens && a.durable == sizeof(data));
     assert(pread(a.run_file_fd, version, 8, 0) == 8 && !memcmp(version, "THRUN006", 8));
     shim_apply_close(&a);
     assert(!unlink("remote.runs"));
@@ -184,11 +180,32 @@ static void relay(void) {
     close(out);
 }
 
+static void legacy_gc(void) {
+    assert(!mkdir("gc_store", 0700) && !mkdir("gc_store/records", 0700));
+    struct backmux_store gc_s = {.base = "gc_store", .log_dir = "gc_store", .record_dir = "gc_store/records"};
+    char hex64[65];
+    memset(hex64, 'a', 64);
+    hex64[64] = '\0';
+    char old_hist[96], old_sb[96];
+    snprintf(old_hist, sizeof(old_hist), "gc_store/%s.history", hex64);
+    snprintf(old_sb, sizeof(old_sb), "gc_store/%s.scrollback", hex64);
+    close(create(old_hist));
+    close(create(old_sb));
+    close(create("gc_store/deadbeef0001.th6"));
+    close(create("gc_store/deadbeef0001.th6.tail"));
+    int removed = 0;
+    assert(!backmux_collect_history(&gc_s, "boot1", true, &removed));
+    assert(removed >= 4);
+    assert(access(old_hist, F_OK) < 0 && access(old_sb, F_OK) < 0);
+    assert(access("gc_store/deadbeef0001.th6", F_OK) < 0 && access("gc_store/deadbeef0001.th6.tail", F_OK) < 0);
+}
+
 int backmux_cli_main(int argc, char **argv) {
     assert(argc == 1);
     (void)argv;
     assert(!mkdir("records", 0700));
     captures();
     relay();
+    legacy_gc();
     return 0;
 }

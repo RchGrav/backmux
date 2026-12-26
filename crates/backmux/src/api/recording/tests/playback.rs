@@ -220,17 +220,20 @@ fn mask_wide_credentials_across_rows_and_hide_concealed_content() {
 
 #[test]
 fn search_and_view_join_soft_wrapped_rows_before_masking() {
+    use th::pinot::{chunks::ChunkWriter, recorder::PinotRecorder, vt::PinotVt, Codec};
     let (dir, mut host, _) = owner();
     let mut runs = new_runs(dir.path());
     runs.begin_run(SECOND, TRANSPORT_PTY, b"").unwrap();
-    let path = dir.path().join(format!("{ID}.th6"));
-    let mut screen = FileRecorder::create(&path, 4, 8, SECOND, 12).unwrap();
-    for (y, bytes) in TOKEN.as_bytes().chunks(8).enumerate() {
-        write_row(&mut screen, SECOND, y as u16, std::str::from_utf8(bytes).unwrap());
-    }
-    // Both physical boundaries are soft wraps in the same terminal line.
-    screen.recorder().extra(SECOND, b"\0BM6T\xc5\x01\x00\x03").unwrap();
-    screen.finish(SECOND + B).unwrap();
+    let run_dir = dir.path().join(format!("{ID}.pinot")).join(format!("{SECOND:016x}"));
+    let _ = fs::remove_dir_all(dir.path().join(format!("{ID}.pinot")));
+    fs::create_dir_all(&run_dir).unwrap();
+    let mut cw = ChunkWriter::new(&run_dir, SECOND).unwrap();
+    let mut rec = PinotRecorder::new(4, 8, Codec::Stored);
+    let mut vt = PinotVt::new(4, 8);
+    vt.feed(&mut rec, format!("{TOKEN}\r\n").as_bytes());
+    let f = rec.commit_beat(0).unwrap();
+    cw.append(&rec, &f).unwrap();
+    cw.seal().unwrap();
     runs.end_run(SECOND + B, 1, 0).unwrap();
     runs.commit().unwrap();
     let open = search(&mut host, "open", json!({"target":ID}));

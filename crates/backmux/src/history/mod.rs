@@ -5,6 +5,7 @@ mod bindings;
 mod databases;
 mod files;
 mod pages;
+pub(crate) use pages::visit_pinot_archive_lines;
 mod recordings;
 mod snapshot;
 

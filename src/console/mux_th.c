@@ -94,17 +94,12 @@ void mux_th_moves(const struct mux *m, const struct pane *p, struct mux_th_src *
     if (src->link) backmux_moves_open_io(moves, &src->io);
     else if (backmux_checked_snprintf(archive, sizeof(archive), "%s/%s.runs", m->store->log_dir, p->id) == 0)
         backmux_moves_open(moves, archive);
-    uint64_t stable;
-    if (src->link && moves->play && th_play_kept_end(moves->play, &stable) == TH_OK)
-        link_files_stable(src->link, BACKMUX_RECORDING_TH6, stable);
 }
 
 bool mux_th_refresh(struct mux_th_src *src, th_reader *r, struct backmux_moves *moves) {
     uint64_t stable;
     if (moves) {
         backmux_moves_refresh(moves);
-        if (src->link && moves->play && th_play_kept_end(moves->play, &stable) == TH_OK)
-            link_files_stable(src->link, BACKMUX_RECORDING_TH6, stable);
     }
     if (th_reader_refresh(r) != TH_OK) return false;
     if (src->link && th_reader_committed_end(r, &stable) == TH_OK) link_files_stable(src->link, BACKMUX_RECORDING_RUNS, stable);

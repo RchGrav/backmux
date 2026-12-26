@@ -2,7 +2,7 @@
 test_manager_recording_retention() {
   local id dest archive html log
   dest=$(actor_dir) || return 1
-  archive="$dest/editor.th6" html="$dest/editor.html" log="$dest/editor.log"
+  archive="$dest/editor.pinot" html="$dest/editor.html" log="$dest/editor.log"
   id=$("$BACKMUX_TEST_BIN" detach --name editor -- sh -c '
     if [ -e "$HOME/editor-ran" ]; then echo "Second run"; else printf "\033[32;44mEditor run\033[0m\n"; fi
     touch "$HOME/editor-ran"; sleep 0.6

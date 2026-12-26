@@ -37,7 +37,7 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
     a->out = out;
     a->run_file_fd = -1;
     uint64_t through = 0, origin = 0, end = 0;
-    if (!suffixed(a->run_file, log_path, ".runs") || !suffixed(a->th6, log_path, ".th6") ||
+    if (!suffixed(a->run_file, log_path, ".runs") ||
         !suffixed(a->place, log_path, ".place") || backmux_checked_snprintf(a->log_path, sizeof(a->log_path), "%s", log_path) != 0)
         return fail(a, "the log has no recording beside it");
     int fd = open(a->place, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -68,7 +68,6 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
         a->had_exit = ended;
         a->had_status = status;
         a->has_screens = media & 1;
-        a->has_tail = media & 2;
         a->replay = a->applied == 0;
         if (applied && (lstat(a->run_file, &pos) || !S_ISREG(pos.st_mode)))
             return fail(a, "missing line archive for the relay position");
@@ -77,13 +76,12 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
     if (opened < 0 || th_calls_open(&a->calls) != TH_OK)
         return fail(a, "cannot open the recording");
     if (a->applied && !a->had_exit && th_runs_resume(a->w) == TH_OK) a->replay = true;
-    if (opened > 0) a->has_screens = a->has_tail = false;
+    if (opened > 0) a->has_screens = false;
     /* A run starts no earlier than the recording already reaches. */
     a->archive_ns = through;
     th_play *p = NULL;
     char pinot[BACKMUX_PATH_MAX];
-    if ((suffixed(pinot, a->log_path, ".pinot") && th_play_open(pinot, &p) == TH_OK) ||
-        th_play_open(a->th6, &p) == TH_OK) {
+    if (suffixed(pinot, a->log_path, ".pinot") && th_play_open(pinot, &p) == TH_OK) {
         a->has_screens = true;
         if (th_play_range(p, &origin, &end) == TH_OK && end > through) through = end;
         th_play_close(p);
@@ -108,54 +106,6 @@ static int calls(struct shim_apply *a, const unsigned char *p, size_t n) {
     a->held_len -= used;
     if (used) a->calls_dirty = true;
     return 0;
-}
-
-static int th6_head(struct shim_apply *a, const unsigned char *p, size_t n) {
-    struct stat st;
-    /* A process started again goes on in its file: its header stays. */
-    if (n != 16) return fail(a, "invalid screen header");
-    a->has_screens = true;
-    int found = lstat(a->th6, &st);
-    if ((found && errno != ENOENT) || (!found && !S_ISREG(st.st_mode))) return fail(a, "cannot inspect the screen file");
-    if (found || st.st_size < (off_t)n) {
-        int fd = open(a->th6, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (fd < 0 || backmux_write_all(fd, p, n) != 0) {
-            if (fd >= 0) close(fd);
-            return fail(a, "cannot write the recording's screens");
-        }
-        if (close(fd)) return fail(a, "cannot close the screen file");
-    }
-    if (!a->rx && th_rec_rx_open(a->th6, BACKMUX_MOVES_LEVEL, &a->rx) != TH_OK) return fail(a, "cannot open the recording's screens");
-    return 0;
-}
-
-/* The open chunk, as the shim's tail file holds it: kept beside NAME.th6,
- * so the recording plays here while it is made. */
-static int th6_tail(struct shim_apply *a, const unsigned char *p, size_t n) {
-    if (n < 16) return fail(a, "a damaged record came from the machine");
-    char path[BACKMUX_PATH_MAX];
-    uint64_t at = remote_get_u64(p + 8);
-    if (backmux_checked_snprintf(path, sizeof(path), "%s.tail", a->th6) != 0) return fail(a, "the path is too long");
-    int fd = open(path, O_WRONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW | (at == 0 ? O_TRUNC | O_CREAT : 0), 0600);
-    if (fd < 0) return fail(a, "cannot write the recording's screens");
-    struct stat tail;
-    if (fstat(fd, &tail) || !S_ISREG(tail.st_mode) || at > (uint64_t)tail.st_size) {
-        close(fd);
-        return fail(a, "missing screen history before the tail");
-    }
-    ssize_t w;
-    do w = pwrite(fd, p + 16, n - 16, (off_t)at);
-    while (w < 0 && errno == EINTR);
-    a->has_tail = true;
-    return close(fd) == 0 && w == (ssize_t)(n - 16) ? 0 : fail(a, "cannot write the recording's screens");
-}
-
-/* The screens of a run an earlier relay began: their file is here. */
-static bool screens(struct shim_apply *a) {
-    struct stat st;
-    a->has_screens = true;
-    if (!a->rx && lstat(a->th6, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) (void)th_rec_rx_open(a->th6, BACKMUX_MOVES_LEVEL, &a->rx);
-    return a->rx != NULL;
 }
 
 static int render_terminal(void *ctx, const void *data, size_t len) {
@@ -191,25 +141,9 @@ static int record(struct shim_apply *a, unsigned char type, const unsigned char 
         char root[BACKMUX_PATH_MAX];
         if (a->stream || !suffixed(root, a->log_path, ".pinot") || !th_capture_receive(&a->pinot, root, p, n, a, render_terminal))
             return fail(a, "cannot apply Pinot terminal frame");
+        a->has_screens = true;
         return 0;
     }
-    case SHIM_REC_TH6_HEAD: return th6_head(a, p, n);
-    case SHIM_REC_TH6_TAIL: return screens(a) ? th6_tail(a, p, n) : fail(a, "missing screen history");
-    case SHIM_REC_TH6_CHUNK:
-        if (!screens(a) || th_rec_rx_chunk(a->rx, p, n) != TH_OK) return fail(a, "cannot apply screen chunk");
-        a->has_tail = false;
-        return 0;
-    case SHIM_REC_TH6_END:
-        if (n != 8 || !screens(a)) return fail(a, "cannot finish screen history");
-        a->has_tail = false;
-        /* A run that follows starts no earlier than this one reached. */
-        if (n >= 8 && remote_get_u64(p) > a->not_before_ns) a->not_before_ns = remote_get_u64(p);
-        if (a->rx && n >= 8) {
-            int rc = th_rec_rx_finish(a->rx, remote_get_u64(p));
-            a->rx = NULL;
-            if (rc != TH_OK) return fail(a, "cannot end the recording's screens");
-        }
-        return 0;
     case SHIM_REC_EXIT:
         if (!th_capture_rx_close(&a->pinot)) return fail(a, "cannot seal terminal recording");
         if (n < 4 || a->held_len) return fail(a, "incomplete final record");
@@ -294,7 +228,7 @@ static int publish(struct shim_apply *a) {
             int n = snprintf(text, sizeof(text), "run %016llx applied %020llu ended %d status %011d media %u\n",
                              (unsigned long long)a->run, (unsigned long long)a->applied,
                              a->exited, a->exited ? a->status : 0,
-                             (a->has_screens ? 1u : 0u) | (a->has_tail ? 2u : 0u));
+                             a->has_screens ? 1u : 0u);
             bool ok = backmux_write_all(fd, text, (size_t)n) == 0 && sync_fd(fd) == 0;
             if (close(fd) == 0 && ok && rename(temp, a->place) == 0) result = sync_fd(parent);
             else unlink(temp);
@@ -313,11 +247,9 @@ static int sync_data(struct shim_apply *a) {
     struct stat archive, named;
     if (fstat(a->run_file_fd, &archive) || lstat(a->run_file, &named) ||
         archive.st_ino != named.st_ino || archive.st_dev != named.st_dev) return -1;
-    if (sync_fd(a->run_file_fd) != 0 || sync_path(a->th6, !a->has_screens) != 0 ||
+    if (sync_fd(a->run_file_fd) != 0 ||
         sync_path(a->log_path, false) != 0 || !suffixed(path, a->log_path, ".output") ||
         sync_path(path, false) != 0) return -1;
-    if (!suffixed(path, a->log_path, ".th6.tail") || sync_path(path, !a->has_tail) != 0 ||
-        !suffixed(path, a->log_path, ".th6.closing") || sync_path(path, true) != 0) return -1;
     if (a->gap && (!suffixed(path, a->log_path, ".runs.gap") || sync_path(path, false) != 0)) return -1;
     return 0;
 }
@@ -343,12 +275,11 @@ void shim_apply_reconnect(struct shim_apply *a) {
 
 void shim_apply_close(struct shim_apply *a) {
     (void)th_capture_rx_close(&a->pinot);
-    if (a->rx) th_rec_rx_close(a->rx);
     if (a->calls) th_calls_close(a->calls);
     if (a->w) (void)th_writer_close(a->w);
     if (a->run_file_fd >= 0) close(a->run_file_fd);
     free(a->held);
     free(a->rec);
-    a->rx = NULL, a->calls = NULL, a->w = NULL, a->run_file_fd = -1;
+    a->calls = NULL, a->w = NULL, a->run_file_fd = -1;
     a->held = a->rec = NULL;
 }

@@ -14,7 +14,7 @@ use th::{
     calls::Calls,
     io::FileStorage,
     lifetimes::Runs,
-    rec::{recorder::CellIn, save::FileRecorder},
+    pinot::{chunks::ChunkWriter, recorder::PinotRecorder, vt::PinotVt, Codec},
     style::Style,
     BEAT_NS as B,
 };
@@ -29,15 +29,10 @@ fn new_runs(root: &Path) -> Runs<FileStorage> {
     Runs::open(FileStorage::new(file)).unwrap()
 }
 
-fn write_row(screen: &mut FileRecorder, at: u64, y: u16, text: &str) {
-    let row: Vec<_> = text.as_bytes().chunks(1)
-        .map(|text| CellIn {text, ..Default::default()}).collect();
-    screen.recorder().write(at, y, 0, &row).unwrap();
-}
-
 fn archive(root: &Path, start: u64) {
     let mut w = new_runs(root);
-    let path = root.join(format!("{ID}.th6"));
+    let pinot_root = root.join(format!("{ID}.pinot"));
+    let _ = fs::remove_dir_all(&pinot_root);
     for (n, versions) in [
         vec!["earlier run"],
         vec![
@@ -52,16 +47,23 @@ fn archive(root: &Path, start: u64) {
     {
         let at = start + n as u64 * B * 4;
         w.begin_run(at, TRANSPORT_PTY, b"").unwrap();
-        let mut screen = if n == 0 {
-            FileRecorder::create(&path, 6, 32, at, 3)
+        let run_dir = pinot_root.join(format!("{at:016x}"));
+        fs::create_dir_all(&run_dir).unwrap();
+        let mut cw = ChunkWriter::new(&run_dir, at).unwrap();
+        let mut rec = PinotRecorder::new(6, 32, Codec::Stored);
+        let mut vt = PinotVt::new(6, 32);
+        if versions.len() == 1 {
+            vt.feed(&mut rec, versions[0].as_bytes());
         } else {
-            FileRecorder::append(&path, 6, 32, at, 3)
-        }.unwrap();
-        screen.recorder().extra(at, b"\0BM6T\x45").unwrap();
-        for text in versions {
-            write_row(&mut screen, at, 0, &format!("{text:<32}"));
+            for text in versions {
+                let seq = format!("\x1b[2J\x1b[H{text}");
+                vt.feed(&mut rec, seq.as_bytes());
+            }
         }
-        screen.finish(at + B).unwrap();
+        vt.finish(&mut rec);
+        let f = rec.commit_beat(0).unwrap();
+        cw.append(&rec, &f).unwrap();
+        cw.seal().unwrap();
         w.end_run(at + B, 1, 0).unwrap();
         w.commit().unwrap();
     }

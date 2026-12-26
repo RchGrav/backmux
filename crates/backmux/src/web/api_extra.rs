@@ -9,10 +9,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Command;
-#[cfg(feature = "player")]
-use th::rec::file::Recording;
-#[cfg(feature = "player")]
-use th::rec::html::{Export, HtmlOptions, Theme, HTML_CTRL_ALL, HTML_STREAM};
 
 #[derive(Deserialize)]
 pub(super) struct GitDiffQuery {
@@ -180,43 +176,16 @@ fn export_run_player(store: &FsPath, target: &str, run: u64, at_ms: Option<u64>)
         return res;
     }
     let candidates = [
-        store.join("runs").join(target).join(format!("run-{run}.th6")),
-        store.join(format!("{target}.th6")),
-        store.join("logs").join(format!("{target}.th6")),
+        store.join(format!("{target}.pinot")),
+        store.join("logs").join(format!("{target}.pinot")),
     ];
     let Some(base) = candidates.into_iter().find(|p| p.exists()) else {
-        return Err(format!("Recording not found for {target} run {run}."));
+        return Err(format!("Pinot recording not found for {target} run {run}."));
     };
-    let mut closing = base.as_os_str().to_owned();
-    closing.push(".closing");
-    let closing = PathBuf::from(closing);
-    let mut tail = base.as_os_str().to_owned();
-    tail.push(".tail");
-    let tail = PathBuf::from(tail);
-    let file = std::fs::File::open(&base).map_err(|e| format!("Failed to open recording: {e}"))?;
-    let closing_bytes = closing.exists().then(|| std::fs::read(&closing).ok()).flatten();
-    let tail_bytes = tail.exists().then(|| std::fs::read(&tail).ok()).flatten();
-    let mut rec = Recording::from_file(file, closing_bytes.as_deref(), tail_bytes.as_deref())
-        .map_err(|e| format!("Failed to read recording: {e:?}"))?;
-    let mut out = Vec::new();
-    let title = format!("{target} · run {run}");
-    let export = Export {
-        title: &title,
-        theme: &Theme::default(),
-        range_ns: None,
-        level: None,
-        page: true,
-        crt: false,
-        cols: None,
-        progress: None,
-    };
-    let opts = HtmlOptions {
-        controls: HTML_CTRL_ALL | HTML_STREAM,
-        ..Default::default()
-    };
-    rec.export_html_with_options(&export, &opts, &mut out)
+    let (archive, _) = th::pinot::chunks::open(&base)
+        .map_err(|e| format!("Failed to read recording: {e}"))?;
+    let mut html = th::pinot::export::export_html(&archive, &format!("{target} · run {run}"))
         .map_err(|e| format!("Failed to export player HTML: {e:?}"))?;
-    let mut html = String::from_utf8(out).map_err(|e| format!("Player HTML UTF-8 error: {e}"))?;
     if let Some(ms) = at_ms.filter(|&v| v > 0) {
         let seek_js = format!(
             "<script>window.addEventListener('DOMContentLoaded',()=>{{const s=document.querySelector('[data-scrub]');if(s){{s.value=String(Math.min(Number(s.max)||0,{ms}/1000));s.dispatchEvent(new Event('input',{{bubbles:true}}));}}}});</script>"

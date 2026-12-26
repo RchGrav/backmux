@@ -834,8 +834,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     char history_path[BACKMUX_PATH_MAX] = "";
     if (!restarting_existing) {
         u.record_path = record_path;
-        /* A new process's log and recordings start not kept. Media with no
-         * history file stay kept, as everything was before this rule. */
+        /* A new process's log and recordings start not kept. */
         struct backmux_history fresh = {.created_ns = r.created_unix_ns};
         if (backmux_history_write(store, id, &fresh) == 0)
             (void)backmux_checked_snprintf(history_path, sizeof(history_path), "%s/%s.history", store->log_dir, id);

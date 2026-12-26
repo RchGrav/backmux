@@ -180,9 +180,15 @@ void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want
     }
     want->cursor_row = p->row + r_off + (int)cursor->row;
     want->cursor_col = p->col + c_off + (int)cursor->column;
-    want->cursor_style = 2 * (cursor->shape + 1);
-    /* The playhead determines the phase, including during reverse and pause. */
-    want->cursor_visible = !cursor->blink || (pl->at_ns - pl->first_ns) % TH_SECOND_NS < TH_SECOND_NS / 2;
+    if (pl->vcr.mode == VCR_PLAYING) {
+        /* Playhead drives blink phase so blink rate scales with playback speed. */
+        want->cursor_style = 2 * (cursor->shape + 1);
+        want->cursor_visible = !cursor->blink || (pl->at_ns - pl->first_ns) % TH_SECOND_NS < TH_SECOND_NS / 2;
+    } else {
+        /* While paused, let the terminal blink naturally when cursor blink is enabled. */
+        want->cursor_style = 2 * cursor->shape + (cursor->blink ? 1 : 2);
+        want->cursor_visible = true;
+    }
 }
 
 /* While the playhead moves, the next frame is due at the frame rate. */

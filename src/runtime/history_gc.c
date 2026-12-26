@@ -41,14 +41,25 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
             continue;
         }
         if (strlen(name) <= ID_HEX_LEN) continue;
+        /* Sweep obsolete 64-hex legacy artifacts from before 12-hex IDs. */
+        if (strlen(name) > 64 && strspn(name, "0123456789abcdef") == 64 &&
+            (!strcmp(name + 64, ".history") || !strcmp(name + 64, ".scrollback") ||
+             !strcmp(name + 64, ".screen") || !strcmp(name + 64, ".altscreen"))) {
+            if (unlinkat(fd, name, 0) == 0) (*removed)++;
+            else if (errno != ENOENT) result = -1;
+            continue;
+        }
         const char *ext = name + ID_HEX_LEN;
         bool log = !strcmp(ext, ".log") || !strcmp(ext, ".output");
-        /* Collect run records and screen chunks together. */
+        /* Collect run records, screen chunks, and legacy Format 6 / frame files together. */
         bool recording = backmux_recording_suffix(ext);
+        bool legacy_file = !strcmp(ext, ".th6") || !strcmp(ext, ".th6.tail") ||
+                           !strcmp(ext, ".th6.closing") || !strcmp(ext, ".th6.gap") ||
+                           !strcmp(ext, ".screen") || !strcmp(ext, ".altscreen");
         bool log_gap = !strcmp(ext, ".log.gap");
-        bool rec_gap = !strcmp(ext, ".runs.gap") || !strcmp(ext, ".th6.gap") || !strcmp(ext, ".pinot.gap");
+        bool rec_gap = !strcmp(ext, ".runs.gap") || !strcmp(ext, ".pinot.gap");
         bool metadata = !strcmp(ext, ".history");
-        if (!log && !recording && !metadata && !log_gap && !rec_gap) continue;
+        if (!log && !recording && !legacy_file && !metadata && !log_gap && !rec_gap) continue;
         char id[ID_STR_LEN];
         memcpy(id, name, ID_HEX_LEN);
         id[ID_HEX_LEN] = '\0';
@@ -58,19 +69,8 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
         if (lock < 0) { result = -1; break; }
         struct backmux_history h;
         if (backmux_history_read(store, id, &h) == 0 && ended(store, id, boot, include_lost)) {
-            /* Older collection passes could remove metadata between the
-             * archive and its screens. Keep legacy archives and explicit
-             * protection. Only collect detached screen files without either. */
-            if (recording && strcmp(ext, ".runs") && h.recording_protected) {
-                char meta[ID_STR_LEN + 10], archive[ID_STR_LEN + 8];
-                snprintf(meta, sizeof(meta), "%s.history", id);
-                snprintf(archive, sizeof(archive), "%s.runs", id);
-                struct stat st;
-                if (fstatat(fd, meta, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT &&
-                    fstatat(fd, archive, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT)
-                    h.recording_protected = false;
-            }
-            bool remove = ((log || log_gap) && !h.log_protected) || ((recording || rec_gap) && !h.recording_protected);
+            bool remove = ((log || log_gap) && !h.log_protected) ||
+                          ((recording || rec_gap || legacy_file) && !h.recording_protected);
             if (remove) {
                 int rc = unlinkat(fd, name, 0);
                 if (rc && !strcmp(ext, ".pinot") && (errno == EISDIR || errno == EPERM))
@@ -83,7 +83,7 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
                 !backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output") &&
                 !backmux_recording_exists(store, id) && !backmux_media_exists(store, id, ".log.gap") &&
                 !backmux_media_exists(store, id, ".pinot.gap") &&
-                !backmux_media_exists(store, id, ".runs.gap") && !backmux_media_exists(store, id, ".th6.gap")) {
+                !backmux_media_exists(store, id, ".runs.gap")) {
                 char meta[ID_STR_LEN + 10];
                 snprintf(meta, sizeof(meta), "%s.history", id);
                 if (unlinkat(fd, meta, 0) != 0 && errno != ENOENT) result = -1;

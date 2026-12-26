@@ -27,17 +27,13 @@ void play_search_watch(struct play_search *s) {
     size_t n = strlen(s->path);
     if (n < 6 || strcmp(s->path + n - 5, ".runs")) return;
     char file[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(file, sizeof(file), "%.*s.th6.tail", (int)(n - 5), s->path)) return;
-    char *tail = strrchr(file, '.');
-    *tail = '\0';
-    (void)backmux_event_watch_add_file(&s->watch, -1, file);
-    *tail = '.';
-    if (!backmux_event_watch_add_file(&s->watch, -1, file)) {
+    if (backmux_checked_snprintf(file, sizeof(file), "%.*s.pinot", (int)(n - 5), s->path)) return;
+    if (!backmux_event_watch_add_dir_updates(&s->watch, file)) {
         char *slash = strrchr(file, '/');
         if (slash) *slash = '\0';
         (void)backmux_event_watch_add_dir_create(&s->watch, slash ? file : ".");
         if (slash) *slash = '/';
-        (void)backmux_event_watch_add_file(&s->watch, -1, file);
+        (void)backmux_event_watch_add_dir_updates(&s->watch, file);
     }
 }
 
