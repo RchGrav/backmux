@@ -3,6 +3,7 @@
 # https://github.com/RchGrav/libth.
 [workspace]
 members = ["crates/backmux-app", "crates/libth", "crates/backmux"]
+exclude = ["crates/backmux-engine"]
 resolver = "2"
 
 [profile.release]
