@@ -127,7 +127,7 @@ test_pane_playback_shows_a_beat_across_the_beat() {
     "$BACKMUX_TEST_BIN" wait "$name" --match 'steps ⠧' --timeout 5000 >/dev/null || return 1
     wait_ms "$name" 3500 # include a pause before checking playback
     start_term "$name-view" "$name" 40 8 || return 1
-    "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' || return 1
+    "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' -k End || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
     # The first Right starts at 1/128x. One more doubles the rate
     # to 1/64x so a step remains visible between wait and send.

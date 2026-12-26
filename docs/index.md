@@ -19,7 +19,7 @@ New to Backmux? [Install it](install.md), then run the
 | See what an agent can do: the agent task pages | `backmux help agents` | [Agent tasks](../src/cli/help/tasks/index.txt) |
 | Send messages and receive replies across harnesses | `backmux help messaging` | [Exchange messages](../src/cli/help/guides/messaging.txt) |
 | Run a service or CI job, check it, and clean up | `backmux help service` | [Run in the background](../src/cli/help/guides/service.txt) |
-| Play or export recordings | `backmux help manager` | [Terminal recordings](terminal_history_library.md) |
+| Play or export recordings | `backmux help manager` | [Pinot recording spec](pinotcord-spec.md) |
 | Search a recording or region | `backmux help manager` | [Recording search](search/README.md) |
 | Search project conversations and recordings | `backmux api help '{"method":"history.search"}'` | [Project history and scripting design](scripting.md) |
 | Record issues and review proposed work | `backmux issue list --state proposed` | [Project issues](issues.md) |

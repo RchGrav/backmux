@@ -247,6 +247,9 @@ test_playback_of_a_pane() {
   start_term pbterm pb 90 20 || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pbterm --match 'Esc Live' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait pbterm --match '00:00:00:00' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pbterm -k End || return 1
+  "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
   out_has '^LOOP-OVER$' "$BACKMUX_TEST_BIN" screenshot pbterm || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --regex '◀ 1/128×.*Reverse' --timeout 5000 >/dev/null || return 1
@@ -261,11 +264,11 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" send pbterm -k Up || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match '00:00:00:00' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k End || return 1
-  # , and . take the shuttle speeds: 1x from a stop, the next one up or down while playing, a stop below 1/128x
-  "$BACKMUX_TEST_BIN" send pbterm ',' ',' ',' && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ 4.00×' --timeout 5000 >/dev/null || { echo ", did not step up to 4x" >&2; return 1; }
+  # , and . take the shuttle speeds: 1/4x from a stop, up to 1024x, a stop below 1/4x
+  "$BACKMUX_TEST_BIN" send pbterm ',' ',' ',' ',' ',' && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ 4.00×' --timeout 5000 >/dev/null || { echo ", did not step up to 4x" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm '.' '.' '.' '.' && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ 1/4×' --timeout 5000 >/dev/null || { echo ". did not step down to 1/4x" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send pbterm '.' '.' '.' '.' '.' '.' && "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || { echo "stepping below 1/128x did not stop" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send pbterm ',' || return 1
+  "$BACKMUX_TEST_BIN" send pbterm '.' && "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || { echo "stepping below 1/4x did not stop" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pbterm ',' ',' ',' ',' || return 1
   # it is going back: what the program printed last leaves the screen
   wait_gone pbterm 'LOOP-OVER' || { echo "playback did not move back" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm ' ' || return 1
@@ -275,7 +278,7 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" send pbterm 'zzz' || return 1
   "$BACKMUX_TEST_BIN" send pbterm 'h' || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match 'Return to the live pane' --timeout 5000 >/dev/null || { echo "h did not show playback's keys" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send pbterm 'x' || return 1
+  "$BACKMUX_TEST_BIN" send pbterm 'x' -k Escape || return 1
   wait_gone pbterm 'Return to the live pane' || return 1
   # the large timecode goes up and away on /
   "$BACKMUX_TEST_BIN" send pbterm '/' || return 1

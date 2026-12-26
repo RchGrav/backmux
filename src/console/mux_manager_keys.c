@@ -357,7 +357,33 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
         mux_manager_form_mouse(m, b, col, row, release);
         return;
     }
-    if (manager->export_step && manager->export_step != EXPORT_RANGE) return;
+    if (manager->export_step && manager->export_step != EXPORT_RANGE) {
+        if (release || (b & 35) != 0) return;
+        int w = m->tcols > 72 ? 70 : m->tcols - 2;
+        if (w < 22 || m->arows < 8) return;
+        int y = (m->arows - 8) / 2, x = (m->tcols - w) / 2;
+        bool inside = row >= y && row < y + 8 && col >= x && col < x + w;
+        const struct backmux_session_item *item = manager->count ? &manager->items[manager->selected] : NULL;
+        m->dirty = true;
+        if (manager->export_step == EXPORT_FORMAT && item) {
+            if (!inside) { export_key(m, item, (const unsigned char *)"\x1b", 1); return; }
+            bool has_player = bm_has_feature(BM_FEAT_PLAYER);
+            bool has_rec = item->machine[0] ? manager->player != NULL : item->recording;
+            bool has_log = item->log || item->machine[0];
+            int first = !has_rec ? EXPORT_LOG : has_player ? EXPORT_HTML : EXPORT_ARCHIVE;
+            int last = has_log ? EXPORT_LOG : EXPORT_ARCHIVE;
+            int pick = first + (row - (y + 2));
+            if (row >= y + 2 && pick >= first && pick <= last && col >= x + 2 && col < x + w - 2) {
+                manager->export_kind = (enum export_kind)pick;
+                mux_export_dialog_enter_save(m);
+            }
+        } else if (manager->export_step == EXPORT_SAVING && (!inside || row == y)) {
+            close_export(manager);
+        } else if (manager->export_step == EXPORT_DONE) {
+            close_export(manager);
+        }
+        return;
+    }
     if (manager->player && !manager->dragging && recording_player_jog(manager->player, b, row, col, release, m->now)) {
         m->dirty = true;
         return;

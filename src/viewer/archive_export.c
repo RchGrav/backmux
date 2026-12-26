@@ -21,10 +21,56 @@ static void resolve_palette(struct backmux_snapshot *frame, const uint8_t *palet
     }
 }
 
-static int frame_image(FILE *f, struct backmux_snapshot *frame, const th_cursor *cursor, uint64_t at, bool draw_cursor) {
-    frame->modes.cursor_visible = draw_cursor && cursor->visible && (!cursor->blink || at % TH_SECOND_NS < TH_SECOND_NS / 2);
+struct png_slot {
+    uint8_t *png;
+    size_t png_len;
+    struct backmux_cell *cells;
+    size_t ncells;
+    uint16_t rows, cols;
+    uint32_t cursor_row, cursor_col, cursor_shape;
+    bool valid;
+};
+
+static int frame_image(FILE *f, struct png_slot slots[2], struct backmux_snapshot *frame, const th_cursor *cursor, uint64_t at, bool draw_cursor) {
+    bool cur_on = draw_cursor && cursor->visible && (!cursor->blink || at % TH_SECOND_NS < TH_SECOND_NS / 2);
+    frame->modes.cursor_visible = cur_on;
+    struct png_slot *slot = &slots[cur_on ? 1 : 0];
+    size_t ncells = (size_t)frame->rows * frame->cols;
+    bool same = slot->valid && slot->rows == frame->rows && slot->cols == frame->cols &&
+                slot->ncells == ncells &&
+                (!cur_on || (slot->cursor_row == cursor->row && slot->cursor_col == cursor->column &&
+                             slot->cursor_shape == cursor->shape)) &&
+                memcmp(slot->cells, frame->cells, ncells * sizeof(*slot->cells)) == 0;
+    if (same) {
+        return fwrite(slot->png, 1, slot->png_len, f) == slot->png_len ? 0 : -1;
+    }
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *mem = open_memstream(&buf, &len);
+    if (!mem) return -1;
     const struct backmux_render_options options = {.scale = 1, .cursor_shape = cursor->shape};
-    return backmux_snapshot_write_png(frame, &options, f);
+    int rc = backmux_snapshot_write_png(frame, &options, mem);
+    if (fclose(mem) != 0) rc = -1;
+    if (rc != 0) { free(buf); return -1; }
+    struct backmux_cell *copy = malloc(ncells * sizeof(*copy));
+    if (copy) {
+        memcpy(copy, frame->cells, ncells * sizeof(*copy));
+        free(slot->png);
+        free(slot->cells);
+        slot->png = (uint8_t *)buf;
+        slot->png_len = len;
+        slot->cells = copy;
+        slot->ncells = ncells;
+        slot->rows = frame->rows;
+        slot->cols = frame->cols;
+        slot->cursor_row = cursor->row;
+        slot->cursor_col = cursor->column;
+        slot->cursor_shape = cursor->shape;
+        slot->valid = true;
+    }
+    int wrote = fwrite(buf, 1, len, f) == len ? 0 : -1;
+    if (!copy) free(buf);
+    return wrote;
 }
 
 struct crt_cache {
@@ -93,6 +139,10 @@ static void exec_ffmpeg(const char *path, bool crt) {
 int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, uint64_t end, bool crt,
                                    const char *path, FILE *progress) {
     uint8_t palette[256][3];
+    if (!r->moves.play) {
+        errno = r->moves.unsupported ? EPROTONOSUPPORT : ENOENT;
+        return -1;
+    }
     if (end < start || !export_palette(palette)) return -1;
     struct crt_cache cache = {0};
     if (crt) {
@@ -124,6 +174,7 @@ int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, 
     int rc = stream ? 0 : -1, reported = 0;
     if (!stream) close(input[1]);
     struct backmux_snapshot frame = {0};
+    struct png_slot png_slots[2] = {0};
     th_cursor cursor;
     for (uint64_t at = start; rc == 0;) {
         /* The last interval can contain the entire run. Sampling its
@@ -132,7 +183,7 @@ int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, 
         if (backmux_recording_frame(r, sample, false, 80, 24, &frame, &cursor) != 0) { rc = -1; break; }
         resolve_palette(&frame, palette[0]);
         int wrote = crt ? frame_crt_image(stream, &cache, &frame, &cursor, at - start, true)
-                        : frame_image(stream, &frame, &cursor, at - start, true);
+                        : frame_image(stream, png_slots, &frame, &cursor, at - start, true);
         if (wrote != 0) { rc = -1; break; }
         report_progress(progress, &reported, at - start, end - start);
         if (end - at <= TH_BEAT_NS) break;
@@ -141,6 +192,7 @@ int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, 
     if (stream && fclose(stream) != 0) rc = -1;
     if (restore) sigaction(SIGPIPE, &previous, NULL);
     backmux_snapshot_free(&frame);
+    for (int i = 0; i < 2; i++) { free(png_slots[i].png); free(png_slots[i].cells); }
     free(cache.prev_rgb);
     crt_frame_free(cache.ctx);
     int status;

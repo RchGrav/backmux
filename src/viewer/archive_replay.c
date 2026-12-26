@@ -40,5 +40,6 @@ int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_n
 int backmux_recording_copy(const struct backmux_recording *recording, FILE *out) {
     if (recording->moves.play)
         return th_play_archive_fd(recording->moves.play, recording->reader, fileno(out)) == TH_OK ? 0 : -1;
+    errno = recording->moves.unsupported ? EPROTONOSUPPORT : ENOENT;
     return -1;
 }

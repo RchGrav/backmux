@@ -109,7 +109,7 @@ const assert=require('node:assert/strict');
 const m = html.match(/data-pinot-archive=[^>]*>([^<]+)<\/script>/);
 assert(m, 'movement.html missing data-pinot-archive');
 const raw = new Uint8Array(Buffer.from(m[1].replace(/\s+/g, ''), 'base64'));
-assert.equal(Buffer.from(raw.subarray(0, 9)).toString('latin1'), 'PINOT002\x07');
+assert.equal(Buffer.from(raw.subarray(0, 9)).toString('latin1'), 'PINOT002\x08');
 const Reader = require(web+'/pinot_reader.js')(require(web+'/fzstd.js').decompress);
 const rec = new Reader(raw);
 rec.show(1e3, false);

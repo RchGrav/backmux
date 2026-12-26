@@ -148,10 +148,8 @@ void mux_play_enter(struct mux *m) {
     m->pn.keys = PANEL_NONE;
     struct mux_play *pl = calloc(1, sizeof(*pl));
     if (!pl) return;
-    pl->pane = p;
-    pl->src.fd = -1;
-    m->play = pl;
-    vcr_stop(&pl->vcr);
+    pl->pane = p; pl->src.fd = -1; m->play = pl;
+    pl->vcr = (vcr_transport){.mode = VCR_PLAYING, .dir = -1, .v = 8.0};
     pl->r = mux_th_open(m, p, &pl->src, &pl->pending);
     opened(m);
     m->dirty = true;
@@ -395,36 +393,24 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     }
     switch (k[0]) {
     case ',':
-    case '.':
-        if (pl->vcr.mode != VCR_PLAYING) reset_scroll(pl);
-        vcr_shuttle(&pl->vcr, k[0] == '.' ? 1 : -1);
+    case '.': {
+        int dir = k[0] == '.' ? 1 : -1;
+        if (pl->vcr.mode != VCR_PLAYING) {
+            reset_scroll(pl);
+            if (dir < 0 && pl->at_ns == pl->first_ns) set_playhead(pl, pl->bar_end_ns);
+            else if (dir > 0 && pl->at_ns == pl->through_ns) set_playhead(pl, pl->first_ns);
+        }
+        vcr_shuttle(&pl->vcr, dir);
         pl->wall_ms = m->now;
         break;
-    case ' ':
-        toggle_play(m, pl);
-        break;
-    case '/':
-        pl->big_clock = !pl->big_clock;
-        break;
-    case 'v':
-        pl->agent_view = !pl->agent_view;
-        (void)take_frame(pl);
-        break;
-    case 't':
-        pl->remaining = !pl->remaining;
-        break;
-    case 'h':
-        m->help = true;
-        m->help_ui.focused = true;
-        break;
-    case 0x1b:
-    case '\r':
-    case '\n':
-    case 'q':
-        mux_play_leave(m);
-        break;
-    default:
-        break;
+    }
+    case ' ': toggle_play(m, pl); break;
+    case '/': pl->big_clock = !pl->big_clock; break;
+    case 'v': pl->agent_view = !pl->agent_view; (void)take_frame(pl); break;
+    case 't': pl->remaining = !pl->remaining; break;
+    case 'h': m->help = true; m->help_ui.focused = true; break;
+    case 0x1b: case '\r': case '\n': case 'q': mux_play_leave(m); break;
+    default: break;
     }
     return true;
 }

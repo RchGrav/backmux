@@ -35,7 +35,7 @@ User-local layout, directly under the base:
 - a terminal recording (`<id>.th6`) and its process start and exit times
   (`<id>.runs`), both mode 0600. The open and closing chunks use
   `.th6.tail` and `.th6.closing`. See the
-  [recording specification](../crates/libth/SPEC.md).
+  [recording specification](pinotcord-spec.md).
   A relaunch appends a run to a compatible archive. If libth reports an
   unsupported timeline, Backmux preserves the old recording files in a
   private `<id>.runs.saved.XXXXXX` directory before starting fresh.

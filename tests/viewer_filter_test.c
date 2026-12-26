@@ -406,26 +406,22 @@ static void test_pane_transport_rules(void) {
     EXPECT_TRUE("Right resumes forward playback at the minimum", vcr_signed_rate(&t) == VCR_VMIN);
     vcr_stop(&t);
     vcr_shuttle(&t, +1);
-    EXPECT_TRUE("Period plays forward at 1x from a stop", vcr_signed_rate(&t) == 1.0);
-    vcr_shuttle(&t, +1);
-    vcr_shuttle(&t, +1);
-    EXPECT_TRUE("Period takes the next speed up", vcr_signed_rate(&t) == 4.0);
+    EXPECT_TRUE("Period plays forward at 1/4x from a stop", vcr_signed_rate(&t) == 0.25);
+    for (int i = 0; i < 4; i++) vcr_shuttle(&t, +1);
+    EXPECT_TRUE("Period steps up to 4x", vcr_signed_rate(&t) == 4.0);
     vcr_shift(&t, 1);
     vcr_shuttle(&t, -1);
     EXPECT_TRUE("Comma goes down to the nearest shuttle speed", vcr_signed_rate(&t) == 4.0);
-    for (int i = 0; i < 5; i++) vcr_shuttle(&t, -1);
-    EXPECT_TRUE("Comma slows forward playback to 1/8x", vcr_signed_rate(&t) == 0.125);
+    for (int i = 0; i < 4; i++) vcr_shuttle(&t, -1);
+    EXPECT_TRUE("Comma slows forward playback to 1/4x", vcr_signed_rate(&t) == 0.25);
     vcr_shuttle(&t, -1);
-    for (int shift = -4; shift >= -7; shift--) {
-        EXPECT_TRUE("Comma halves to 1/128x", t.v == exp2(shift));
-        vcr_shuttle(&t, -1);
-    }
     EXPECT_TRUE("The next comma pauses playback", t.mode == VCR_PAUSED);
     vcr_shuttle(&t, -1);
-    EXPECT_TRUE("Comma plays in reverse at 1x from a stop", vcr_signed_rate(&t) == -1.0);
-    for (int i = 1; i <= 12; i++) {
+    EXPECT_TRUE("Comma plays in reverse at 1/4x from a stop", vcr_signed_rate(&t) == -0.25);
+    for (int i = 1; i <= 13; i++) {
         vcr_shuttle(&t, -1);
-        EXPECT_TRUE("Each rewind step doubles up to the cap", vcr_signed_rate(&t) == -exp2(i < 10 ? i : 10));
+        int exp = i - 2 < 10 ? i - 2 : 10;
+        EXPECT_TRUE("Each rewind step doubles up to the cap", vcr_signed_rate(&t) == -exp2(exp));
     }
     EXPECT_TRUE("The shuttle stops at 1024x", vcr_signed_rate(&t) == -1024.0);
     for (int x = -18; x <= 18; x++) {

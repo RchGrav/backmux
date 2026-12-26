@@ -13,7 +13,7 @@ static void report(void *sink, unsigned percent) {
 int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, uint64_t end,
                                   const struct backmux_html_export_opts *opts, FILE *out, FILE *sink) {
     if (!r->moves.play || !opts) {
-        errno = !opts ? EINVAL : ENOENT; /* the recording holds no screens */
+        errno = !opts ? EINVAL : (r->moves.unsupported ? EPROTONOSUPPORT : ENOENT); /* the recording holds no screens */
         return -1;
     }
     /* The colors the terminal draws with, sharing the default background with

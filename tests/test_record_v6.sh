@@ -188,7 +188,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   [ -d "$fx_pinot" ] && [ -n "$(find "$fx_pinot" -type f -size +0c -print -quit)" ] || { echo "missing fx compositor .pinot" >&2; return 1; }
   cp -r "$fx_pinot" "$TEST_ROOT/fx.pinot"
 
-  # Verify clean.pinot and fx.pinot are valid PNCH007 directories and contain GUI text via th6_text:
+  # Verify clean.pinot and fx.pinot are valid PNCH008 directories and contain GUI text via th6_text:
   local th6_text
   th6_text="$(dirname "$STREAM_PROBE")/th6_text"
   python3 - "$TEST_ROOT/clean.pinot" "$TEST_ROOT/fx.pinot" <<'PY' || return 1
@@ -197,7 +197,7 @@ for p in map(pathlib.Path, sys.argv[1:]):
     chunks = sorted(f for f in p.iterdir() if f.is_file() and "_" in f.name)
     assert chunks, f"no chunks in {p}"
     for c in chunks:
-        assert c.read_bytes()[:7] == b"PNCH007", f"bad magic in {c}"
+        assert c.read_bytes()[:7] == b"PNCH008", f"bad magic in {c}"
 PY
   "$th6_text" "$TEST_ROOT/clean.pinot" > "$TEST_ROOT/clean.txt" || return 1
   grep -q 'LPANE-DONE' "$TEST_ROOT/clean.txt" && grep -q 'RPANE-DONE' "$TEST_ROOT/clean.txt" && grep -q '≡' "$TEST_ROOT/clean.txt" || {

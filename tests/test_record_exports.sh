@@ -158,18 +158,18 @@ with archive.open('r+b') as stream:
     assert stream.read(8) == b'THRUN006'
     stream.seek(0)
     stream.write(b'THRUN005')
-# Include an older format alongside the current chunks to exercise preservation.
+# Include gap markers alongside the current chunks to exercise preservation.
 assert not archive.with_suffix('.th6').exists()
 chunks = archive.with_suffix('.pinot')
 assert list(chunks.glob('*/*_*'))
 import shutil
 shutil.copytree(chunks, old / chunks.name)
-for ext in ('.th6', '.th6.tail', '.th6.closing', '.th6.gap', '.runs.gap'):
+for ext in ('.pinot.gap', '.runs.gap'):
     archive.with_suffix(ext).write_bytes(ext.encode())
-for suffix in ('.runs', '.th6', '.th6.tail', '.th6.closing', '.th6.gap', '.runs.gap'):
+for suffix in ('.runs', '.pinot.gap', '.runs.gap'):
     f = archive.with_suffix(suffix)
     (old / f.name).write_bytes(f.read_bytes())
-assert len(list(old.iterdir())) == 7
+assert len(list(old.iterdir())) == 4
 PY
   if "$b" manager export separate html "$TEST_ROOT/rejected.html" 1 2>"$TEST_ROOT/export-error"; then return 1; fi
   grep -q 'Unsupported recording format' "$TEST_ROOT/export-error" || return 1
@@ -194,7 +194,7 @@ for f in pathlib.Path(sys.argv[2]).iterdir():
 assert archive.read_bytes()[:8] == b'THRUN006'
 assert not archive.with_suffix('.th6').exists()
 chunks = list(archive.with_suffix('.pinot').glob('*/*_*'))
-assert chunks and all(f.read_bytes().startswith(b'PNCH007') for f in chunks)
+assert chunks and all(f.read_bytes().startswith(b'PNCH008') for f in chunks)
 PY
   "$b" manager runs separate --json | python3 -c 'import json,sys; assert [r["run"] for r in json.load(sys.stdin)] == [1]' || return 1
   "$TH6_TEXT" "$file" --when 'new screen' >/dev/null || return 1

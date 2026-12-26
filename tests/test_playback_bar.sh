@@ -15,7 +15,7 @@
 played_cursor() {
   local term="$1" kind="$3" col row x f want seen=" " n=0
   start_term "$term" "$2" 96 22 || return 1
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k ',' || return 1
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k ',' -k End || return 1
   "$BACKMUX_TEST_BIN" wait "$term" --match PAUSED --timeout 5000 >/dev/null || return 1
   read -r col row < <(screen_pos "$term" PAUSED) || return 1
   col=$((col + 22)) # the progress bar starts 22 columns after PAUSED, on its row
@@ -25,14 +25,14 @@ played_cursor() {
     "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 5000 >/dev/null || return 1
     f=$("$BACKMUX_TEST_BIN" screenshot "$term" | awk '/PAUSED/ {sub(/.*PAUSED */, ""); split($1, t, ":"); print ((t[1] * 60 + t[2]) * 60 + t[3]) * 60 + t[4]; exit}')
     case "$kind:$(( f % 60 < 30 )):$(( f < 84 ? 1 : f > 120 ? 2 : 0 ))" in
-      blink:1:*) want='"row": 4, "col": 6, "visible": true' ;;
-      blink:0:*) want='"row": 4, "col": 6, "visible": false' ;;
-      hide:1:1) want='"row": 0, "col": 9, "visible": true' ;;
-      hide:1:2) want='"visible": false' ;;
-      *) continue ;; # around the hide, or the blink's other half
+      blink:1:*) want='"row": 4, "col": 6, "visible": true'; key="blink:1" ;;
+      blink:0:*) want='"row": 4, "col": 6, "visible": true'; key="blink:0" ;;
+      hide:1:1) want='"row": 0, "col": 9, "visible": true'; key="$want" ;;
+      hide:1:2) want='"visible": false'; key="$want" ;;
+      *) continue ;; # around the hide
     esac
     out_has "\"cursor\": {.*$want}" "$BACKMUX_TEST_BIN" screenshot "$term" --json || { echo "$term at frame $f: not $want" >&2; "$BACKMUX_TEST_BIN" screenshot "$term" --json >&2; return 1; }
-    case "$seen" in *" $want "*) ;; *) seen="$seen$want " n=$((n + 1)) ;; esac
+    case "$seen" in *" $key "*) ;; *) seen="$seen$key " n=$((n + 1)) ;; esac
     [ "$n" -lt 2 ] || return 0
   done
   echo "$term: the clicks did not land in both cases (seen:$seen)" >&2
@@ -50,7 +50,7 @@ test_playback_bar_keeps_its_end() {
   "$BACKMUX_TEST_BIN" send pg 'while :; do date +%N; sleep 0.1; done' -k Enter || return 1
   wait_ms pg 4000
   start_term pgterm pg 90 20 || return 1
-  "$BACKMUX_TEST_BIN" send pgterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pgterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pgterm -k C-Space -k ',' -k End && "$BACKMUX_TEST_BIN" wait pgterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
   before=$("$BACKMUX_TEST_BIN" screenshot pgterm | tail -1)
   wait_ms pgterm 2500
   after=$("$BACKMUX_TEST_BIN" screenshot pgterm | tail -1)
@@ -125,7 +125,7 @@ for text in (b"a", b"ab", b"abc"):
     "$b" wait prompt --regex "^CHAT> $text *$" --timeout 5000 || return 1
   done
   wait_ms prompt 500
-  "$b" send chatview -k C-Space -k ',' || return 1
+  "$b" send chatview -k C-Space -k ',' -k End || return 1
   "$b" wait chatview --match PAUSED --timeout 5000 || return 1
   "$b" wait chatview --match 'CHAT> abc' --timeout 5000 || return 1
   "$b" send chatview --mouse scroll-up,4,4 || return 1

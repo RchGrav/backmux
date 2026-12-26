@@ -6,15 +6,18 @@ pub mod ball_stacks;
 pub mod balls;
 pub mod bank_and_slump;
 pub mod hand;
+pub mod ledges;
 pub mod math;
 pub mod piles;
 mod render;
+mod resize;
 pub mod terrain;
 mod wakes;
 
 pub use balls::{BallId, BallSystem, SnowBall};
 pub use bank_and_slump::{ball_radius_from_mass, BaseTug, PlowBank, SnowmanSlump};
 pub use hand::HandController;
+pub use ledges::LedgeCaps;
 pub use math::{
     round_js, FixedSnowRng, SgrMouseEvent, SgrMouseParser, SgrMousePhase, SnowRng, SplitMixSnowRng,
     Vec2,
@@ -32,6 +35,7 @@ use wakes::WakeGrid;
 /// Weather severity bias coefficients from §3.2.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SnowSeverity {
+    Off,
     Light,
     #[default]
     Ordinary,
@@ -43,6 +47,7 @@ impl SnowSeverity {
     /// Returns `(density A, speed V, size S, growth G, storm_bias B)`.
     pub const fn coeffs(self) -> (f64, f64, f64, f64, f64) {
         match self {
+            Self::Off => (0.0, 0.90, 0.90, 0.0, 0.0),
             Self::Light => (0.50, 0.90, 0.90, 0.50, 0.0),
             Self::Ordinary => (1.00, 1.00, 1.00, 1.00, 0.0),
             Self::Heavy => (1.75, 1.05, 1.08, 1.75, 0.15),
@@ -52,6 +57,7 @@ impl SnowSeverity {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Off => "off",
             Self::Light => "light",
             Self::Ordinary => "ordinary",
             Self::Heavy => "heavy",
@@ -61,10 +67,11 @@ impl SnowSeverity {
 
     pub const fn next(self) -> Self {
         match self {
+            Self::Off => Self::Light,
             Self::Light => Self::Ordinary,
             Self::Ordinary => Self::Heavy,
             Self::Heavy => Self::Blizzard,
-            Self::Blizzard => Self::Light,
+            Self::Blizzard => Self::Off,
         }
     }
 }
@@ -101,6 +108,7 @@ pub struct SnowSceneEffect {
     pub drift: LooseDrift,
     pub piles: SnowPiles,
     pub hand: HandController,
+    pub ledges: LedgeCaps,
     snowing: bool,
     exposure: f64,
     target: usize,
@@ -130,6 +138,8 @@ impl SnowSceneEffect {
         piles.fit_ground(w_cols, ref_h);
         let drift = LooseDrift::new((w_cols + 5) as f64, 0.0, 0.0);
         let hand = HandController::new(drift.width);
+        let mut ledges = LedgeCaps::new();
+        ledges.resize(surf_w.max(8), scene_px_h);
         let mut scene = Self {
             scene_px_h,
             ref_w,
@@ -140,6 +150,7 @@ impl SnowSceneEffect {
             drift,
             piles,
             hand,
+            ledges,
             snowing: true,
             exposure: 0.0,
             target: 0,
@@ -162,22 +173,46 @@ impl SnowSceneEffect {
     }
 
     pub fn cycle_severity(&mut self) -> SnowSeverity {
-        self.snowing = true;
-        self.severity = self.severity.next();
-        self.signed_wind = match self.severity {
+        let next = self.severity.next();
+        self.set_severity(next);
+        self.signed_wind = match next {
+            SnowSeverity::Off => self.signed_wind * 0.4,
             SnowSeverity::Light => 0.12,
             SnowSeverity::Ordinary => 0.25,
             SnowSeverity::Heavy => 0.55,
             SnowSeverity::Blizzard => 0.92,
         };
-        self.sync_flake_population();
-        self.severity
+        next
     }
 
     pub fn set_severity(&mut self, sev: SnowSeverity) {
-        self.snowing = true;
         self.severity = sev;
-        self.sync_flake_population();
+        if sev == SnowSeverity::Off {
+            // Cessation preserves accumulated drifts and ledge caps.
+            self.snowing = false;
+            self.target = 0;
+        } else {
+            self.snowing = true;
+            self.sync_flake_population();
+        }
+    }
+
+    pub fn set_wind(&mut self, wind: f64) {
+        self.signed_wind = wind.clamp(-1.0, 1.0);
+    }
+
+    pub fn is_snowing(&self) -> bool {
+        self.snowing
+    }
+
+    pub fn snow_depth_sum(&self) -> f64 {
+        self.drift.depth.iter().sum::<f64>()
+            + self.piles.on_box.depth.iter().sum::<f64>()
+            + self.piles.ground.depth.iter().sum::<f64>()
+    }
+
+    pub fn ledge_snow_pixels(&self) -> usize {
+        self.ledges.snow_pixels()
     }
 
     /// Host supplies the snow component of a report and normalized signed wind.
@@ -312,7 +347,7 @@ impl SnowSceneEffect {
         self.wakes.record(x, y, ms);
     }
 
-    fn sync_flake_population(&mut self) {
+    pub(crate) fn sync_flake_population(&mut self) {
         let (a_mult, _, _, _, _) = self.severity.coeffs();
         let target = round_js((self.ref_w * self.ref_h / 11_000.0 * a_mult).min(4000.0)) as usize;
         self.target = target;
@@ -414,14 +449,17 @@ impl SnowSceneEffect {
             let mut vx = fl.vx + (wx + air_x * (0.6 + fl.u) - fl.vx) * resp;
             let mut vy = fl.vy + (wy + 30.0 * storm_bias - fl.vy) * resp;
             let mut x = (fl.x + vx * dt).rem_euclid(rw);
+            let old_y = fl.y;
             let mut y = (fl.y + ((15.0 + fl.u * 20.0) * v_mult + vy) * dt).max(-20.0);
             let col = (round_js(draw_x) as usize).min(w_len.saturating_sub(1));
+            let px_col = (draw_x / 4.0).floor().max(0.0) as usize;
+            let landed_ledge = old_y >= 0.0 && self.ledges.try_land(px_col, old_y / 4.0, y / 4.0);
             let ground_y = if w_len > 0 {
                 rh - visible_height(&self.drift, &self.hand.bank.depth, &self.piles.on_box, col)
             } else {
                 rh
             };
-            if y > rh || y > ground_y {
+            if landed_ledge || y > rh || y > ground_y {
                 if self.flakes.len() > self.target {
                     self.flakes.swap_remove(idx);
                     continue;
@@ -499,7 +537,8 @@ impl Effect for SnowSceneEffect {
         true
     }
 
-    fn rasterize(&mut self, surface: &mut PixelSurface, _overlay: &mut VisualOverlay, _vt: &VtGrid) {
+    fn rasterize(&mut self, surface: &mut PixelSurface, _overlay: &mut VisualOverlay, vt: &VtGrid) {
+        self.ledges.sync_vt(vt, surface.width(), self.scene_px_h.min(surface.height()));
         self.rasterize_retained(surface);
     }
 

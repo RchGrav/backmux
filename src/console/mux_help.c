@@ -132,7 +132,12 @@ bool mux_help_key(struct mux *m, const unsigned char *k, size_t n) {
     case WINDOW_KEYS:
     case ZONE_KEYS: (void)mux_panel_key(m, k, n); break;
     case PLAY_KEYS:
-        if (n != 1 || *k != 'h') (void)mux_play_key(m, k, n);
+        if (n == 1 && *k == 'h') {
+            m->help = false;
+            m->help_ui.focused = false;
+        } else {
+            (void)mux_play_key(m, k, n);
+        }
         break;
     case SCROLL_KEYS: (void)mux_scroll_key(m, k, n); break;
     }

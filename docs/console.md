@@ -42,8 +42,7 @@ scrollback and search read the same ordered changes. Primary text reflows,
 including output above a bottom input area. A full-screen application
 keeps its recorded geometry.
 
-See [playback and export](terminal_history_library.md) and the
-[recording specification](../crates/libth/SPEC.md).
+See the [Pinot recording specification](pinotcord-spec.md).
 
 ## Attachment and detachment
 

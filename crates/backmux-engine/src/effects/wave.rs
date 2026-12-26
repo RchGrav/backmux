@@ -1,8 +1,8 @@
-//! Smooth diagonal background wave writing strictly to `bg_pixels`.
+//! Smooth `C¹` quintic-eased OKLab diagonal background wave.
 //!
-//! Uses per-row span diffing, a single angle-stepped oscillator per row
-//! (`cos(d*pi/2)^2 == 0.5 + 0.5*cos(d*pi)`), and span-batched `write_bg_span`
-//! writes so overlapping plateau pixels short-circuit without false damage.
+//! Eliminates hard white-to-black jumps by tapering luminance smoothly down to
+//! the ambient background floor across the full feathered wave envelope, keeping
+//! white text crisp and readable via compositor-aware feathered suppression.
 use super::Effect;
 use crate::compositor::{EffectDeclaration, VisualOverlay};
 use crate::pixel_art::PixelSurface;
@@ -14,6 +14,12 @@ pub enum WaveMode {
     #[default]
     White,
     Gray,
+}
+
+#[inline]
+fn quintic_smooth(t: f32) -> f32 {
+    let u = t.clamp(0.0, 1.0);
+    u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
 }
 
 pub struct WaveEffect {
@@ -29,7 +35,7 @@ impl WaveEffect {
     pub fn new() -> Self {
         Self {
             phase: 0.0,
-            speed: 0.36,
+            speed: 0.30,
             mode: WaveMode::White,
             prev_spans: Vec::new(),
             row_buf: Vec::new(),
@@ -77,16 +83,15 @@ impl Effect for WaveEffect {
             self.row_buf.reserve(w);
             self.last_dims = (w, h);
         }
-        let span = (w as f32 * 0.34).max(16.0);
-        let center = -span + self.phase * (w as f32 + h as f32 * 0.45 + span * 2.0);
-        let (base_luma, amp_luma) = match self.mode {
-            WaveMode::White => (140.0f32, 115.0f32),
-            WaveMode::Gray => (28.0f32, 96.0f32),
+        let span = (w as f32 * 0.42).max(24.0);
+        let center = -span + self.phase * (w as f32 + h as f32 * 0.42 + span * 2.0);
+        let (floor_luma, peak_luma) = match self.mode {
+            WaveMode::White => (18.0f32, 255.0f32),
+            WaveMode::Gray => (16.0f32, 136.0f32),
         };
-        let (sin_step, cos_step) = (std::f64::consts::PI / span as f64).sin_cos();
 
         for y in 0..h {
-            let row_offset = y as f32 * 0.45;
+            let row_offset = y as f32 * 0.42;
             let raw_lo = (center - span + row_offset).floor().max(0.0) as usize;
             let raw_hi = (center + span + row_offset).ceil().min(w as f32) as usize;
             let (old_lo, old_hi) = self.prev_spans[y];
@@ -103,21 +108,21 @@ impl Effect for WaveEffect {
             }
 
             if new_lo < new_hi {
-                let d0 = (((new_lo as f32 - row_offset) - center) / span) as f64;
-                let (mut s, mut c) = (d0 * std::f64::consts::PI).sin_cos();
                 self.row_buf.clear();
-                for _ in new_lo..new_hi {
-                    let crest = (0.5 + 0.5 * c) as f32;
-                    let luma = (base_luma + amp_luma * crest).round().clamp(0.0, 255.0) as u8;
+                for x in new_lo..new_hi {
+                    let norm = (((x as f32 - row_offset) - center) / span).abs();
+                    // Continuous C² quintic envelope (zero slope & zero curvature at edges and peak).
+                    let env = quintic_smooth(1.0 - norm);
+                    let luma = (floor_luma + (peak_luma - floor_luma) * env)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    let alpha = (env * 255.0).round().clamp(0.0, 255.0) as u8;
                     let color = match self.mode {
-                        WaveMode::White if luma >= 252 => Rgb::WHITE,
-                        WaveMode::White => Rgb::new(luma, luma, luma),
-                        WaveMode::Gray => Rgb::new(luma, luma.saturating_add(1), luma.saturating_add(3)),
+                        WaveMode::White if luma >= 253 => Rgb::WHITE,
+                        WaveMode::White => Rgb::new(luma, luma, luma.saturating_add(2)),
+                        WaveMode::Gray => Rgb::new(luma, luma.saturating_add(2), luma.saturating_add(6)),
                     };
-                    self.row_buf.push((color, 255));
-                    let nc = c * cos_step - s * sin_step;
-                    s = s * cos_step + c * sin_step;
-                    c = nc;
+                    self.row_buf.push((color, alpha));
                 }
                 surface.write_bg_span(new_lo, y, &self.row_buf);
             }

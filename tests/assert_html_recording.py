@@ -25,7 +25,7 @@ assert not re.findall(r'data-th-chunk="', html) and ' data-th-lines="' not in ht
 blobs = re.findall(r'data-pinot-archive=[^>]*>([^<]+)</script>', html)
 assert len(blobs) == 1
 payload = base64.b64decode(blobs[0], validate=True)
-assert payload[:9] == b"PINOT002\x07" and payload[-4:] == b"PNIX"
+assert payload[:9] == b"PINOT002\x08" and payload[-4:] == b"PNIX"
 
 if len(sys.argv) > 2 and shutil.which("node"):
     tests = Path(__file__).resolve().parent

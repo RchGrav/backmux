@@ -336,5 +336,6 @@ impl SnowSceneEffect {
         }
         self.painted = (surface.id(), surface.generation());
         std::mem::swap(&mut self.prev_pixels, &mut self.next_pixels);
+        self.ledges.draw(surface, sh);
     }
 }

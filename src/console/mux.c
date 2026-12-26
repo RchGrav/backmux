@@ -313,7 +313,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     int hold = 0;
     if (!m->dirty && was_dirty) {
         m->dirty = true;
-        if (pace_output && m->last_render_ms > 0 && m->now - m->last_render_ms < MUX_FRAME_MS) {
+        if (pace_output && !mux_play_moving(m) && m->last_render_ms > 0 && m->now - m->last_render_ms < MUX_FRAME_MS) {
             hold = (int)(MUX_FRAME_MS - (m->now - m->last_render_ms));
             m->output_only_dirty = true;
         }
@@ -389,8 +389,10 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         console->bus_count = 1;
     }
     wait->fd_count = nf + console->bus_count;
-    bool moving = (!hold && m->dirty) || mux_floats_step(m) || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
-    wait->refresh = moving ? MUX_FRAME_MS : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
+    bool play_moving = mux_play_moving(m);
+    bool moving = (!hold && m->dirty) || mux_floats_step(m) || play_moving || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
+    wait->refresh = play_moving ? MUX_PLAY_FRAME_MS : moving ? MUX_FRAME_MS : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
+    if (mux_export_needs_probe(m)) fold_due(&wait->refresh, MUX_LOOK_MS);
     if (m->todo) fold_due(&wait->refresh, bm_todo_due_ms(m->todo));
     if (m->me[0]) fold_due(&wait->refresh, m->next_look > m->now ? m->next_look - m->now : 0);
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m))

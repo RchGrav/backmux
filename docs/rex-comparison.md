@@ -97,7 +97,7 @@ of a single notification policy covering these sources and ordinary shells.
   writes layout JSON. Timed rewind, seeking and video export remain unverified.
   Backmux [records screens](../src/console/record.c), plays a [pane](../src/console/mux_play.c)
   or [saved run](../src/console/recording_player.c) in both directions, and
-  [exports clips](terminal_history_library.md) as interactive HTML or MP4.
+  [exports clips](pinotcord-spec.md) as interactive HTML or MP4.
   [Recording search bookmarks](../crates/backmux/src/api/recording/bookmark.rs)
   carry a run identity and search settings. Retention and purge affect availability.
 - **Files and clipboard.** Rex [advertises](https://www.superlogical.com/rex)

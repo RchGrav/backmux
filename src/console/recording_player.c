@@ -85,8 +85,9 @@ struct recording_player *recording_player_open(const char *path, uint64_t run, i
     if (backmux_recording_open(&p->recording, path) != 0) { free(p); return NULL; }
     if (p->recording.moves.play && th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
         select_run(p, run ? run : p->run_count, now)) return p;
+    bool unsup = p->recording.moves.unsupported;
     recording_player_close(p);
-    errno = ENOENT;
+    errno = unsup ? EPROTONOSUPPORT : ENOENT;
     return NULL;
 }
 
@@ -105,8 +106,9 @@ struct recording_player *recording_player_open_link(struct link_files *link, uin
         if (p->recording.moves.play && th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
             select_run(p, run ? run : p->run_count, now)) return p;
     }
+    bool unsup = p->recording.moves.unsupported;
     recording_player_close(p);
-    errno = ENOENT;
+    errno = unsup ? EPROTONOSUPPORT : ENOENT;
     return NULL;
 }
 
@@ -253,8 +255,13 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
     } else if (len == 1) {
         if (key[0] == 27 || key[0] == '\r' || key[0] == '\n' || key[0] == 'q' || key[0] == 3) return false;
         if (key[0] == ',' || key[0] == '.') {
-            if (!recording_player_moving(p)) reset_scroll(p);
-            vcr_shuttle(&p->transport, key[0] == '.' ? 1 : -1);
+            int dir = key[0] == '.' ? 1 : -1;
+            if (!recording_player_moving(p)) {
+                reset_scroll(p);
+                if (dir < 0 && p->at == low(p)) p->at = high(p);
+                else if (dir > 0 && p->at == high(p)) p->at = low(p);
+            }
+            vcr_shuttle(&p->transport, dir);
         } else if (!p->ranging && key[0] == '?') {
             if (!recording_player_moving(p)) reset_scroll(p);
             if (p->at == p->start) p->at = p->end;

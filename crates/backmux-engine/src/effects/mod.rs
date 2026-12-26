@@ -2,12 +2,17 @@
 //! None of these effects know about Braille characters or terminal cell grids.
 pub mod disintegrate;
 pub mod dolphin;
+pub mod galaxy;
+pub mod gravity;
 pub mod snow;
 pub mod snowball;
+pub mod text_particles;
 pub mod wave;
 
 pub use disintegrate::DisintegrateEffect;
-pub use dolphin::DolphinEffect;
+pub use dolphin::{DolphinBody, DolphinEffect, DOLPHIN};
+pub use galaxy::GalaxyEffect;
+pub use gravity::GravityEffect;
 pub use snow::SnowEffect;
 pub use snowball::SnowballEffect;
 pub use wave::{WaveEffect, WaveMode};

@@ -1,6 +1,6 @@
 Playback
   Space       Pause, or play at 1x
-  , .         Rewind / forward: 1/128x to 1024x
+  , .         Rewind / forward: 1/4x to 1024x
   Left Right  Double or halve speed between 1/128x and 1024x
   Up Down     Pause one bar column earlier or later
   ?           Rewind at 8x

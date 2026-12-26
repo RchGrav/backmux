@@ -16,12 +16,13 @@ struct backmux_recording_io {
  * (src/viewer/archive.c). */
 th_reader *backmux_archive_open_io(const struct backmux_recording_io *io);
 
-/* The screens of a recording: the Pinot v7 chunk directory NAME.pinot, beside the
+/* The screens of a recording: the Pinot v8 chunk directory NAME.pinot, beside the
  * run directory NAME.runs (src/viewer/archive_moves.c), or read through io. */
 struct backmux_moves {
     struct th_play *play; /* NULL: the recording holds no screens */
     th_state *state;      /* the screen of the last moment asked for */
     bool spatial;
+    bool unsupported;     /* true when an older/unsupported recording format was rejected */
     uint64_t history_rows, history_up;
 };
 void backmux_moves_open(struct backmux_moves *moves, const char *archive_path);

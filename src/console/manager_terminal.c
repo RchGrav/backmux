@@ -73,7 +73,10 @@ static int panel_loop(struct mux *m, struct backmux_event_watch *inventory, bool
          * pipe could not be created. */
         if (((list && !armed) || input[3].fd < 0 || mux_export_needs_probe(m)) &&
             (timeout < 0 || timeout > MUX_LOOK_MS)) timeout = MUX_LOOK_MS;
-        if (mux_manager_moving(m)) timeout = MUX_FRAME_MS;
+        if (mux_manager_moving(m))
+            timeout = (m->manager && m->manager->player && recording_player_moving(m->manager->player))
+                          ? MUX_PLAY_FRAME_MS
+                          : MUX_FRAME_MS;
         int ready = poll(input, sizeof(input) / sizeof(*input), timeout);
         if (ready < 0) {
             if (errno == EINTR) continue;

@@ -7,9 +7,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define VCR_V0       1.0
-#define VCR_VMAX     1024.0
-#define VCR_VMIN     (1.0 / 128.0)
+#define VCR_V0           1.0
+#define VCR_VMAX         1024.0
+#define VCR_VMIN         (1.0 / 128.0)
+#define VCR_VSHUTTLE_MIN (1.0 / 4.0)
 
 typedef enum { VCR_LIVE = 0, VCR_PAUSED = 1, VCR_PLAYING = 2 } vcr_mode;
 
@@ -88,11 +89,15 @@ static inline void vcr_step_direction(vcr_transport *t, int dir) {
     }
 }
 
-/* Shuttle starts at real time and uses the same steps as the arrows. */
+/* Shuttle (, / .) starts from pause at 1/4x and steps 1/4x..1024x. */
 static inline void vcr_shuttle(vcr_transport *t, int dir) {
     if (t->mode != VCR_PLAYING) {
-        *t = (vcr_transport){.mode = VCR_PLAYING, .dir = dir, .v = VCR_V0};
-    } else vcr_step_direction(t, dir);
+        *t = (vcr_transport){.mode = VCR_PLAYING, .dir = dir, .v = VCR_VSHUTTLE_MIN};
+    } else if (t->dir != dir && t->v <= VCR_VSHUTTLE_MIN) {
+        vcr_stop(t);
+    } else {
+        vcr_shift(t, t->dir == dir ? 1 : -1);
+    }
 }
 
 static inline void vcr_on_space(vcr_transport *t) {

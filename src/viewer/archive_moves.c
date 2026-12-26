@@ -1,4 +1,4 @@
-/* Open Pinot v7 chunk directory beside the run index. */
+/* Open Pinot v8 chunk directory beside the run index. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
@@ -12,7 +12,11 @@ void backmux_moves_open(struct backmux_moves *moves, const char *archive_path) {
     if (len < 6 || strcmp(archive_path + len - 5, ".runs") != 0 ||
         backmux_checked_snprintf(path, sizeof(path), "%.*s.pinot", (int)(len - 5), archive_path) != 0)
         return;
-    if (th_play_open(path, &moves->play) != TH_OK) moves->play = NULL;
+    th_status status = th_play_open(path, &moves->play);
+    if (status != TH_OK) {
+        moves->play = NULL;
+        moves->unsupported = (status == TH_ERR_UNSUPPORTED);
+    }
 }
 
 void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_recording_io *io) {
@@ -20,7 +24,11 @@ void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_rec
     *moves = (struct backmux_moves){0};
     uint64_t size;
     if (io->size(io->ctx, BACKMUX_RECORDING_PINOT, &size) == 0) {
-        if (th_play_open_chunks(&calls, size, &moves->play) != TH_OK) moves->play = NULL;
+        th_status status = th_play_open_chunks(&calls, size, &moves->play);
+        if (status != TH_OK) {
+            moves->play = NULL;
+            moves->unsupported = (status == TH_ERR_UNSUPPORTED);
+        }
     }
 }
 
