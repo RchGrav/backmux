@@ -248,11 +248,12 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     } else {
         TlsProvenance::LanCaOrSelfSigned
     });
-    let loop_gate = LoopGate {
+    let mut loop_gate = LoopGate {
         listener_is_loopback,
         proxy_protocol: cfg.proxy_protocol,
         trusted_proxies: Arc::from(cfg.trusted_proxies.clone()),
         tls_provenance: tls_provenance.clone(),
+        tls_resolver: None,
     };
     let mode = if !tls_active {
         WebMode::HttpOnly
@@ -352,6 +353,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             proxy_protocol: false,
             trusted_proxies: Arc::from([]),
             tls_provenance: TlsProvenanceCell::new(TlsProvenance::PlainHttp),
+            tls_resolver: None,
         };
         tracker.update(|st| {
             st.running = true;
@@ -384,6 +386,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             proxy_protocol: cfg.proxy_protocol,
             trusted_proxies: Arc::from(cfg.trusted_proxies.clone()),
             tls_provenance: TlsProvenanceCell::new(TlsProvenance::PlainHttp),
+            tls_resolver: None,
         };
         eprintln!("backmux web: proxy HTTP listener on http://{bound}");
         if !cfg.remote_enabled && cfg.proxy_https.is_none() {
@@ -442,10 +445,10 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         (None, None) => false,
     };
 
-    let tls_bind = if cfg.remote_enabled || cfg.proxy_https.is_none() {
+    let tls_bind = if cfg.remote_enabled {
         cfg.https_addr
     } else {
-        cfg.proxy_https.unwrap()
+        cfg.proxy_https.unwrap_or(cfg.https_addr)
     };
     let https_listener = TcpListener::bind(tls_bind)
         .await
@@ -562,6 +565,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             .filter(|s| !s.is_empty());
         launch_browser_with_code(&auth, "https", https_bound, host);
     }
+    loop_gate.tls_resolver = Some(Arc::clone(&resolver));
     let tls_cfg = build_server_config(resolver);
     let acceptor = TlsAcceptor::from(tls_cfg);
     let res = serve_tls_loop(https_listener, acceptor, app, loop_gate, shutdown_rx).await;

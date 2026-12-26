@@ -85,6 +85,12 @@ pub fn cli(args: &[String]) -> Result<i32> {
         #[cfg(not(feature = "web"))]
         return Err("Web server is not enabled in this build (FEAT_WEB=0).".into());
     }
+    if command == "peer" {
+        #[cfg(feature = "http")]
+        return crate::peer_mesh::cli::run_cli(&args[1..], &store);
+        #[cfg(not(feature = "http"))]
+        return Err("Peer mesh is not enabled in this slim build.".into());
+    }
     if command == "todo" && args.get(1).is_some_and(|x| x == "web" || x == "serve") {
         #[cfg(feature = "web")]
         return crate::web::run_cli_with_default(&args[2..], store, true);
@@ -98,11 +104,13 @@ pub fn cli(args: &[String]) -> Result<i32> {
         return Err("ACP compatibility testing was removed in BM-61.".into());
     }
     let request = if command == "api"
-        && args.get(1).is_some_and(|s| s == "script.run" || s == "todo.sync")
+        && args
+            .get(1)
+            .is_some_and(|s| matches!(s.as_str(), "script.run" | "todo.sync" | "peer.exchange"))
         && args.get(2).is_some_and(|s| s == "-")
     {
         use std::io::Read;
-        let is_sync = args[1] == "todo.sync";
+        let is_json_stdin = matches!(args[1].as_str(), "todo.sync" | "peer.exchange");
         let mut options = args.to_vec();
         options.remove(2);
         let mut request = parse(&options)?;
@@ -110,14 +118,14 @@ pub fn cli(args: &[String]) -> Result<i32> {
             .params
             .as_object_mut()
             .ok_or("Provide a JSON object with options.")?;
-        if is_sync {
+        if is_json_stdin {
             let mut raw = Vec::new();
             std::io::stdin()
                 .take(8 * 1024 * 1024 + 1)
                 .read_to_end(&mut raw)
                 .map_err(|e| e.to_string())?;
             if raw.len() > 8 * 1024 * 1024 {
-                return Err("todo.sync payload exceeds 8 MiB limit.".into());
+                return Err("JSON payload exceeds 8 MiB limit.".into());
             }
             let body: Value = serde_json::from_slice(&raw)
                 .map_err(|_| "Expected a JSON object on standard input.")?;

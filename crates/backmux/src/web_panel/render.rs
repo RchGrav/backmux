@@ -163,8 +163,7 @@ impl WebPanel {
         if self.sel >= self.scroll + list_cap {
             self.scroll = self.sel + 1 - list_cap;
         }
-        let mut r = 3;
-        for (idx, &field) in fields.iter().enumerate().skip(self.scroll).take(list_cap) {
+        for (r, (idx, &field)) in (3..).zip(fields.iter().enumerate().skip(self.scroll).take(list_cap)) {
             let selected = idx == self.sel;
             let dimmed = self.field_dimmed(field);
             let val = if self.editing == Some(field) {
@@ -191,7 +190,6 @@ impl WebPanel {
                 out.cursor_col = (18 + self.edit_buf.chars().count()).min(w.saturating_sub(1)) as i16;
             }
             push(&mut out, r, clip(&line, w), role);
-            r += 1;
         }
 
         // Certificate summary & token file path (never secrets)

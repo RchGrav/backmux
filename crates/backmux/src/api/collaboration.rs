@@ -80,6 +80,9 @@ impl Runner<'_> {
     }
 
     fn send_message(&self, target: &str, text: &str) -> Result<Value, Reply> {
+        if let Some(res) = self.try_peer_mesh_message(target, text) {
+            return res;
+        }
         if self.local_processes(target).is_some() {
             return self
                 .local_message(target, text)

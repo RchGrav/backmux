@@ -122,3 +122,17 @@ pub mod web {
         }
     }
 }
+
+#[cfg(not(feature = "http"))]
+pub mod peer_api {
+    use super::super::{native::Runner, Reply};
+    use serde_json::Value;
+    impl Runner<'_> {
+        pub(crate) fn try_peer_mesh_message(&self, _target: &str, _text: &str) -> Option<Result<Value, Reply>> {
+            None
+        }
+        pub(in crate::api) fn peer_mesh(&self, name: &str, _args: &Value) -> Result<Reply, Reply> {
+            Err(Reply::fail("disabled", "Peer mesh is not enabled in this slim build.", name))
+        }
+    }
+}

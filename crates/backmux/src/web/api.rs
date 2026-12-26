@@ -1,10 +1,12 @@
 //! HTTP routes for Backmux Todo web UI, authentication, API dispatch, git diff, and player.
 use super::api_extra::{handle_git_diff, handle_recording_player};
 use super::auth::{
-    action_allowed, can_auto_bootstrap_loopback, check_same_origin, extract_cookie,
+    action_allowed, check_same_origin, extract_cookie,
     is_agent_approval_blocked, is_step_up_action, is_valid_loopback_host, open_role_host,
     AuthOrigin, AuthStore, Role, SESSION_COOKIE, SESSION_TTL_SECS,
 };
+#[cfg(feature = "ai")]
+use super::auth::can_auto_bootstrap_loopback;
 use super::auth_config::{AuthConfigHandle, TlsProvenance, TlsProvenanceCell};
 use super::auth_handlers::AuthHandlersState;
 use super::events::EventHub;
@@ -13,7 +15,9 @@ use super::proxy_proto::RequestProvenance;
 use super::ui_html;
 use crate::api;
 use crate::project::Project;
-use axum::extract::{Extension, State};
+#[cfg(feature = "ai")]
+use axum::extract::Extension;
+use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 #[cfg(feature = "ai")]
@@ -229,6 +233,9 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/api/cord/list", get(super::cord_ws::list_cords_handler))
         .route("/api/cord/{session_id}/tombstone", post(super::cord_ws::tombstone_cord_handler))
         .route("/ws/cord/{session_id}", get(super::cord_ws::cord_ws_handler))
+        .route("/api/peer/join", post(super::peer_ws::peer_join_handler))
+        .route("/api/peer/join/{request_id}", get(super::peer_ws::peer_join_status_handler))
+        .route("/ws/peer", get(super::peer_ws::peer_ws_handler))
         .route("/ws", get(super::ws::ws_handler));
     #[cfg(feature = "ai")]
     let router = router

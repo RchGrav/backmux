@@ -50,7 +50,7 @@ monty = ["api-core"]
 fx = ["http"]
 player = ["th/player"]
 holder-tls = ["dep:rustls", "dep:rustls-pki-types"]
-http = ["holder-tls", "dep:reqwest", "dep:tokio", "dep:time"]
+http = ["holder-tls", "dep:tokio-rustls", "dep:reqwest", "dep:tokio", "dep:time", "dep:ring", "dep:x509-parser"]
 api-core = []
 
 [dependencies]

@@ -251,10 +251,20 @@ impl Source for Archive {
             Err(_) => return Err(th::Error::Io),
         };
         #[cfg(target_os = "linux")]
-        let base = "/proc/self/fd";
-        #[cfg(not(target_os = "linux"))]
-        let base = "/dev/fd";
-        let path = std::path::Path::new(base).join(root.as_raw_fd().to_string());
+        let path = std::path::Path::new("/proc/self/fd").join(root.as_raw_fd().to_string());
+        #[cfg(target_os = "macos")]
+        let path = {
+            let mut buf = [0 as libc::c_char; libc::PATH_MAX as usize];
+            if unsafe { libc::fcntl(root.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } < 0 {
+                return Err(th::Error::Io);
+            }
+            let cstr = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
+            std::path::PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(
+                cstr.to_bytes(),
+            ))
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let path = std::path::Path::new("/dev/fd").join(root.as_raw_fd().to_string());
         th::pinot::chunks::at_time(&path, at)
     }
 

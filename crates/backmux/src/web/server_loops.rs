@@ -16,6 +16,16 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
 
+/// SHA-256 digest of the active TLS leaf certificate's SubjectPublicKeyInfo.
+#[derive(Clone, Copy, Debug)]
+pub struct TlsServerSpki(pub [u8; 32]);
+
+impl TlsServerSpki {
+    pub fn hex(self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
 /// Shared gate configuration checked on every HTTP/WebSocket request.
 #[derive(Clone)]
 pub struct LoopGate {
@@ -23,6 +33,7 @@ pub struct LoopGate {
     pub proxy_protocol: bool,
     pub trusted_proxies: Arc<[IpAddr]>,
     pub tls_provenance: TlsProvenanceCell,
+    pub tls_resolver: Option<Arc<super::tls_resolver::DynamicCertResolver>>,
 }
 
 fn check_request_gate(
@@ -134,10 +145,21 @@ pub async fn serve_tls_loop(
                     let Ok(tls_stream) = acc.accept(tcp).await else {
                         return;
                     };
+                    let spki = conn_gate.tls_resolver.as_ref().and_then(|r| {
+                        let sni = tls_stream.get_ref().1.server_name();
+                        let ck = r.resolve_sni(sni)?;
+                        let leaf = ck.cert.first()?;
+                        crate::peer_mesh::transport_wss::extract_der_spki_sha256(leaf.as_ref())
+                            .ok()
+                            .map(TlsServerSpki)
+                    });
                     let io = TokioIo::new(tls_stream);
                     let service = TowerToHyperService::new(svc_app);
                     let hyper_svc = hyper::service::service_fn(move |mut req: HyperRequest<Incoming>| {
                         let denied = check_request_gate(&mut req, peer, client_addr, &conn_gate).err();
+                        if let Some(s) = spki {
+                            req.extensions_mut().insert(s);
+                        }
                         let s = service.clone();
                         async move {
                             if let Some(msg) = denied {

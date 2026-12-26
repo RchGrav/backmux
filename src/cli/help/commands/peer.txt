@@ -1,0 +1,34 @@
+usage: backmux peer [status|alias|invite|join|approve|revoke|rotate]
+       backmux peer [ping|msg|exec|relay] [options]
+
+Manage Ed25519 peer mesh
+
+Peers authenticate mutually with BMPEER01 (Ed25519 node identity, ephemeral
+X25519, HKDF-SHA256, ChaCha20-Poly1305) over WSS (/ws/peer, bound to the TLS
+leaf SPKI when present) or SSH (backmux peer _stdio).
+
+SUBCOMMANDS
+  status                     Show node identity, peers, pending joins, and CRL
+  alias <name>               Set this node's display alias
+  invite [--url <url>] [--caps <csv>] [--ttl <secs>] [--alias <name>]
+                             Mint a single-use invite token and bmjoin1: bundle
+  join --ssh <host> [--alias <name>] [--cwd <dir>] [--caps <csv>]
+                             Bootstrap mutual trust over passwordless SSH
+  join --token bmjoin1:...   Enroll with a self-contained HTTPS invite bundle
+  join --url <https://...> [--token <tok>|--tofu|--claim <id>] [--ca-cert <pem>]
+                             Join via HTTPS invite or submit/claim TOFU request
+  approve <id|node|alias> [--caps <csv>]
+                             Approve a pending TOFU join request
+  revoke <node|alias> [--reason <text>]
+                             Revoke a peer immediately and record it in the CRL
+  rotate                     Rotate local Ed25519 key with a dual-signed proof
+  ping <peer> [--transport auto|wss|ssh]
+                             Measure encrypted BMPEER01 ping latency
+  msg <peer> <target> <text> Send a message to a target on a trusted peer
+  exec <peer> [--cwd <dir>] -- <cmd...>
+                             Run a command on a peer with shell_control scope
+  relay <peer> <local>:<remote>
+                             Forward 127.0.0.1:<local> to peer 127.0.0.1:<port>
+
+CAPABILITIES
+  todo_sync, messaging, shell_control, all

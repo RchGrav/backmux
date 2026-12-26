@@ -7,7 +7,7 @@ Stop         end stop kill rm delete purge
 Agents       agents harnesses mcp api models provider vault
 Project      issue todo web
 Messages     msg inbox monitor messaging share
-Settings     config set unset remote connect system targets
+Settings     config set unset remote peer connect system targets
 Guides       keys keyboard aliases examples install tui service scripting
 More         features help operator prefix mouse
 Use backmux help --full all for command descriptions.

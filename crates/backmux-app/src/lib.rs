@@ -228,7 +228,7 @@ mod entry {
                     1
                 });
             }
-            if matches!(arg(1), b"todo" | b"issue" | b"provider" | b"models" | b"api" | b"web" | b"_bmux_relay")
+            if matches!(arg(1), b"todo" | b"issue" | b"provider" | b"models" | b"api" | b"web" | b"peer" | b"_bmux_relay")
                 || (arg(1) == b"acp" && argc >= 3 && arg(2) == b"test")
                 || (arg(1) == b"console" && argc >= 3 && arg(2) == b"search")
             {
@@ -240,8 +240,12 @@ mod entry {
                 }
                 #[cfg(feature = "api-core")]
                 {
-                    if arg(1) != b"_bmux_relay"
-                        && (2..argc as usize).any(|i| matches!(arg(i), b"-h" | b"--help"))
+                    let skip_help = arg(1) == b"_bmux_relay"
+                        || (arg(1) == b"peer" && argc >= 3 && arg(2) == b"_stdio");
+                    if !skip_help
+                        && (2..argc as usize)
+                            .take_while(|&i| arg(i) != b"--")
+                            .any(|i| matches!(arg(i), b"-h" | b"--help"))
                     {
                         return backmux_show_help(*argv.add(1));
                     }

@@ -131,6 +131,9 @@ impl Runner<'_> {
         if a["group"] == "web" {
             return self.web(name, x);
         }
+        if a["group"] == "peer" {
+            return self.peer_mesh(name, x);
+        }
         if name == "chat.peers" {
             return self.chat_peers(x);
         }

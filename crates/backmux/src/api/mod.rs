@@ -7,7 +7,7 @@
 mod actions;
 #[cfg(feature = "ai")]
 mod agents;
-#[cfg(any(not(feature = "ai"), not(feature = "monty"), not(feature = "web")))]
+#[cfg(any(not(feature = "ai"), not(feature = "monty"), not(feature = "web"), not(feature = "http")))]
 mod disabled;
 #[cfg(not(feature = "ai"))]
 use disabled::agents;
@@ -33,6 +33,10 @@ pub(crate) mod native;
 mod operations;
 mod pane;
 mod peer;
+#[cfg(feature = "http")]
+mod peer_api;
+#[cfg(not(feature = "http"))]
+use disabled::peer_api;
 mod private;
 #[cfg(feature = "ai")]
 pub(crate) use process::managed_agent_caller;
