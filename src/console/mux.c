@@ -147,36 +147,14 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     }
 
     /* the process this started on: its record names it */
-    struct find_first {
-        const char *sock;
-        char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
-    } ff = {.sock = first_sock};
-    struct backmux_run_record r;
-    {
-        DIR *d = opendir(store->record_dir);
-        struct dirent *e;
-        while (d && (e = readdir(d))) {
-            size_t l = strlen(e->d_name);
-            if (l < 6 || strcmp(e->d_name + l - 5, ".json") || l - 5 >= sizeof(ff.id)) continue;
-            char id[ID_STR_LEN];
-            snprintf(id, sizeof(id), "%.*s", (int)(l - 5), e->d_name);
-            char path[BACKMUX_PATH_MAX];
-            if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) continue;
-            if (r.has_console && !strcmp(r.console_sock, first_sock)) {
-                snprintf(ff.id, sizeof(ff.id), "%s", r.id);
-                snprintf(ff.name, sizeof(ff.name), "%s", r.has_name ? r.name : "");
-                if (!ff.name[0]) snprintf(ff.name, sizeof(ff.name), "%.12s", r.id);
-            }
-            backmux_free_run_record(&r);
-            if (ff.id[0]) break;
-        }
-        if (d) closedir(d);
-    }
+    char first_id[ID_STR_LEN] = "", first_name[ALIAS_MAX_LEN + 1] = "";
+    mux_identify_first_sock(store->record_dir, first_sock, first_id, sizeof(first_id),
+                            first_name, sizeof(first_name));
     const char *why = NULL;
     backmux_term_signals_install(&console->signals, true);
     mux_share_open(m); /* joins the machine's map first: the first pane opens in this terminal's zone */
     mux_approval_scan(m); /* startup scan only; live updates arrive over the bus */
-    struct pane *first = mux_pane_open(ff.id[0] ? ff.id : "", ff.name[0] ? ff.name : "process", first_sock, m->trows, m->tcols, &why);
+    struct pane *first = mux_pane_open(first_id[0] ? first_id : "", first_name[0] ? first_name : "process", first_sock, m->trows, m->tcols, &why);
     if (!first) {
         mux_share_close(m);
         backmux_term_signals_restore(&console->signals);
@@ -226,7 +204,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         }
     }
     if (cmd == BACKMUX_MUX_CMD_SCROLLBACK) mux_scroll_enter(m, -1); /* handed over by Shift-PgUp or the prefix then PgUp */
-    else if (cmd && mux_command(m, cmd) == 1) return BM_DETACH;
+    else if (cmd && !(m->resident && cmd == 'c') && mux_command(m, cmd) == 1) return BM_DETACH;
     /* The first terminal's shell joins its zone's default layout, if any. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */

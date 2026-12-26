@@ -308,9 +308,11 @@ impl WebPanel {
     pub fn refresh(&mut self) {
         self.config = WebConfigFile::load(&self.store_dir);
         self.status = read_live_status(&self.store_dir);
-        self.auth_configured = WebAuthConfig::load(&self.store_dir).has_any_auth();
-        let snap = manage::read_status_snapshot(&self.store_dir, self.project_root.as_deref());
-        self.todo_summary = snap["todo"].clone();
+        if self.open {
+            self.auth_configured = WebAuthConfig::load(&self.store_dir).has_any_auth();
+            let snap = manage::read_status_snapshot(&self.store_dir, self.project_root.as_deref());
+            self.todo_summary = snap["todo"].clone();
+        }
     }
 
     pub(super) fn field_dimmed(&self, field: Field) -> bool {

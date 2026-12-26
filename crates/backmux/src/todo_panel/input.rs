@@ -101,31 +101,23 @@ impl TodoPanel {
                     self.detail_tab = self.detail_tab.next();
                 } else {
                     self.tab = self.tab.next();
-                    self.list_sel = 0;
-                    self.list_scroll = 0;
-                    self.refresh();
+                    self.sync_selection_for_view();
                 }
                 TodoAction::Redraw
             }
             b"\x1b[Z" => {
                 self.tab = self.tab.prev();
-                self.list_sel = 0;
-                self.list_scroll = 0;
-                self.refresh();
+                self.sync_selection_for_view();
                 TodoAction::Redraw
             }
             b"[" => {
                 self.tab = self.tab.prev();
-                self.list_sel = 0;
-                self.list_scroll = 0;
-                self.refresh();
+                self.sync_selection_for_view();
                 TodoAction::Redraw
             }
             b"]" => {
                 self.tab = self.tab.next();
-                self.list_sel = 0;
-                self.list_scroll = 0;
-                self.refresh();
+                self.sync_selection_for_view();
                 TodoAction::Redraw
             }
             b"1" => self.switch_tab(ViewTab::Today),
@@ -263,7 +255,7 @@ impl TodoPanel {
                     self.detail_tab = self.detail_tab.next();
                 }
                 if let Some(id) = self.selected_id {
-                    self.load_detail(id);
+                    self.ensure_detail_loaded(id);
                 }
                 TodoAction::Redraw
             }
@@ -300,12 +292,9 @@ impl TodoPanel {
 
     fn switch_tab(&mut self, tab: ViewTab) -> TodoAction {
         self.tab = tab;
-        self.list_sel = 0;
-        self.list_scroll = 0;
-        self.detail_scroll = 0;
         self.narrow_detail = false;
         self.focus = FocusPane::List;
-        self.refresh();
+        self.sync_selection_for_view();
         TodoAction::Redraw
     }
 
@@ -324,6 +313,10 @@ impl TodoPanel {
         }
         let max = items.len() - 1;
         let next = (self.list_sel as isize + delta).clamp(0, max as isize) as usize;
+        let next_id = items[next]["id"].as_i64().filter(|&v| v > 0);
+        if next == self.list_sel && next_id == self.selected_id {
+            return TodoAction::None;
+        }
         self.list_sel = next;
         let page = body_rows.saturating_sub(4).max(1);
         if self.list_sel < self.list_scroll {
@@ -331,10 +324,10 @@ impl TodoPanel {
         } else if self.list_sel >= self.list_scroll + page {
             self.list_scroll = self.list_sel + 1 - page;
         }
-        if let Some(id) = items[next]["id"].as_i64().filter(|&v| v > 0) {
+        if let Some(id) = next_id {
             self.selected_id = Some(id);
             self.detail_scroll = 0;
-            self.load_detail(id);
+            self.ensure_detail_loaded(id);
         }
         TodoAction::Redraw
     }

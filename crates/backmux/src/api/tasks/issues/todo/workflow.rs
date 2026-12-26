@@ -280,6 +280,12 @@ pub(super) fn cwd(r: &Runner<'_>, p: &Project) -> PathBuf {
         .unwrap_or_else(|| p.root.clone())
 }
 pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
+    load_with(root, cwd, x, true)
+}
+pub(super) fn load_tracker(root: &Path, cwd: &Path) -> Result<Tracker> {
+    load_with(root, cwd, &json!({}), false).map(|f| f.tracker)
+}
+fn load_with(root: &Path, cwd: &Path, x: &Value, compile_template: bool) -> Result<Flow> {
     let branch = Project::integration_branch(root).map_err(invalid)?;
     let name = match x["workflow"].as_str() {
         Some(explicit) => explicit,
@@ -287,7 +293,7 @@ pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
         None => "WORKFLOW.md",
     };
     if name == "builtin" {
-        return parse(DEFAULT, "builtin", root, x, branch);
+        return parse(DEFAULT, "builtin", root, x, branch, compile_template);
     }
     if name.chars().any(char::is_control) {
         return Err(invalid("Select a Markdown workflow file."));
@@ -315,9 +321,16 @@ pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
     }
     f.read_to_string(&mut text)
         .map_err(|_| invalid("Cannot read workflow."))?;
-    parse(&text, name, &dir, x, branch)
+    parse(&text, name, &dir, x, branch, compile_template)
 }
-fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>) -> Result<Flow> {
+fn parse(
+    text: &str,
+    source: &str,
+    dir: &Path,
+    x: &Value,
+    branch: Option<String>,
+    compile_template: bool,
+) -> Result<Flow> {
     let text = text.replace("\r\n", "\n");
     let bad = || {
         problem(
@@ -439,10 +452,14 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>
     } else {
         body.trim()
     };
-    let template = liquid::ParserBuilder::with_stdlib()
-        .build()
-        .and_then(|p| p.parse(body))
-        .map_err(|_| ());
+    let template = if compile_template {
+        liquid::ParserBuilder::with_stdlib()
+            .build()
+            .and_then(|p| p.parse(body))
+            .map_err(|_| ())
+    } else {
+        Err(())
+    };
     Ok(Flow {
         limits: l,
         hooks: cfg.hooks,

@@ -128,6 +128,10 @@ impl Journal {
         })
     }
 
+    pub(super) fn is_persistent(&self) -> bool {
+        self._lock.is_some()
+    }
+
     pub fn transaction<T>(&self, body: impl FnOnce() -> Result<T, Reply>) -> Result<T, Reply> {
         let tx = self.db.unchecked_transaction().map_err(failure)?;
         let data = body()?;

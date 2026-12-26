@@ -2,6 +2,8 @@
 use super::{TodoPanel, ViewTab};
 use serde_json::{json, Value};
 
+const MAX_DETAIL_CACHE: usize = 64;
+
 impl TodoPanel {
     pub fn call_api(&mut self, action: &str, args: Value, background: bool) -> Result<Value, String> {
         let host = self.ensure_host()?;
@@ -24,15 +26,10 @@ impl TodoPanel {
     }
 
     pub fn refresh(&mut self) {
+        self.show_cache.clear();
+        self.runs_cache.clear();
         if let Ok(st) = self.call_api("todo.status", json!({ "limit": 50 }), false) {
             self.status = st;
-        }
-        let mut args = json!({ "state": "open", "limit": 50 });
-        if !self.filter_query.trim().is_empty() {
-            args["query"] = json!(self.filter_query.trim());
-        }
-        if let Ok(ls) = self.call_api("todo.list", args, false) {
-            self.issues = ls["issues"].as_array().cloned().unwrap_or_default();
         }
         let prop_src = self.status["issues"]
             .as_array()
@@ -40,6 +37,17 @@ impl TodoPanel {
             .unwrap_or(self.issues.as_slice());
         self.proposals.sync(&self.project_scope, prop_src);
         self.pending_updates = 0;
+        if !self.open {
+            return;
+        }
+
+        let mut args = json!({ "state": "open", "limit": 50 });
+        if !self.filter_query.trim().is_empty() {
+            args["query"] = json!(self.filter_query.trim());
+        }
+        if let Ok(ls) = self.call_api("todo.list", args, false) {
+            self.issues = ls["issues"].as_array().cloned().unwrap_or_default();
+        }
 
         let visible = self.current_list();
         if self
@@ -62,6 +70,35 @@ impl TodoPanel {
         if let Some(id) = self.selected_id {
             self.load_detail(id);
         }
+    }
+
+    pub(super) fn sync_selection_for_view(&mut self) {
+        if self.status.is_null() || (self.issues.is_empty() && self.filter_query.is_empty()) {
+            self.refresh();
+            return;
+        }
+        let visible = self.current_list();
+        self.list_sel = 0;
+        self.list_scroll = 0;
+        self.detail_scroll = 0;
+        self.selected_id = visible
+            .first()
+            .and_then(|i| i["id"].as_i64())
+            .filter(|&v| v > 0);
+        if let Some(id) = self.selected_id {
+            self.ensure_detail_loaded(id);
+        }
+    }
+
+    pub(super) fn ensure_detail_loaded(&mut self, id: i64) {
+        if self.show_cache.contains_key(&id) && self.runs_cache.contains_key(&id) {
+            return;
+        }
+        if self.show_cache.len() >= MAX_DETAIL_CACHE {
+            self.show_cache.clear();
+            self.runs_cache.clear();
+        }
+        self.load_detail(id);
     }
 
     pub(super) fn load_detail(&mut self, id: i64) {

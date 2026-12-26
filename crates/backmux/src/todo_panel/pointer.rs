@@ -47,11 +47,9 @@ impl TodoPanel {
         match matched {
             Some(HitTarget::Tab(tab)) => {
                 self.tab = tab;
-                self.list_sel = 0;
-                self.list_scroll = 0;
                 self.narrow_detail = false;
                 self.focus = FocusPane::List;
-                self.refresh();
+                self.sync_selection_for_view();
                 TodoAction::Redraw
             }
             Some(HitTarget::DetailTab(dt)) => {
@@ -67,7 +65,7 @@ impl TodoPanel {
                     self.narrow_detail = true;
                     self.focus = FocusPane::Detail;
                 }
-                self.load_detail(id);
+                self.ensure_detail_loaded(id);
                 TodoAction::Redraw
             }
             Some(HitTarget::Back) => {

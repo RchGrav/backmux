@@ -57,8 +57,23 @@ CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
 
+const TODO_SCHEMA_VERSION: i64 = 1;
+
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
+    if j.is_persistent() {
+        let ready: bool = j
+            .db
+            .query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin')",
+                [TODO_SCHEMA_VERSION],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if ready {
+            return Ok(j);
+        }
+    }
     j.db.execute_batch(SCHEMA).map_err(failure)?;
     j.db.execute_batch(tickets::SCHEMA).map_err(failure)?;
     j.db.execute_batch(assets::SCHEMA).map_err(failure)?;
@@ -66,6 +81,10 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     j.db.execute_batch(pool::SCHEMA).map_err(failure)?;
     j.db.execute_batch(telemetry::SCHEMA).map_err(failure)?;
     replicate::ensure_schema(&j)?;
+    if j.is_persistent() {
+        j.db.pragma_update(None, "user_version", TODO_SCHEMA_VERSION)
+            .map_err(failure)?;
+    }
     Ok(j)
 }
 fn project(r: &Runner<'_>) -> Result<Project> {
@@ -150,8 +169,7 @@ impl Runner<'_> {
         }
         let p = project(self)?;
         Ok(
-            workflow::load(&p.root, &workflow::cwd(self, &p), &json!({}))
-                .map(|f| f.tracker)
+            workflow::load_tracker(&p.root, &workflow::cwd(self, &p))
                 .unwrap_or_default(),
         )
     }
@@ -163,7 +181,6 @@ impl Runner<'_> {
         let path = self.task_path()?;
         let mut data = match action {
             "list" => {
-                self.participant()?;
                 let j = open(&path, false)?;
                 let tracker = self.tracker(&j)?;
                 let mut args = x.clone();
@@ -172,10 +189,7 @@ impl Runner<'_> {
                 }
                 j.issue_list(&args, Some(&tracker.terminal_states))?
             }
-            "asset" => {
-                self.participant()?;
-                open(&path, false)?.asset(x)?
-            }
+            "asset" => open(&path, false)?.asset(x)?,
             "upload" => {
                 self.participant()?;
                 let j = open(&path, true)?;
@@ -188,7 +202,6 @@ impl Runner<'_> {
             }
             "create" | "update" => self.todo_mutation(&path, name, x, None)?,
             "show" => {
-                self.participant()?;
                 let j = open(&path, false)?;
                 let mut data = j.issue_show(x)?;
                 j.details(x["id"].as_i64().unwrap(), &mut data)?;
@@ -205,12 +218,8 @@ impl Runner<'_> {
                 j.dashboard(x, &path, &self.tracker(&j)?)?
             }
             "runs" => open(&path, false)?.runs(x)?,
-            "replay" => {
-                self.participant()?;
-                replay::resolve(self, &open(&path, false)?, x)?
-            }
+            "replay" => replay::resolve(self, &open(&path, false)?, x)?,
             "export" => {
-                self.participant()?;
                 let p = project(self)?;
                 let j = open(&path, false)?;
                 sync::export(self, &j, &p, x)?

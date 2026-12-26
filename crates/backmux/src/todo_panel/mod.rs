@@ -5,6 +5,8 @@ mod input;
 mod pointer;
 mod proposals;
 mod render;
+#[cfg(test)]
+mod tests;
 
 use crate::api::{self, CallerScope};
 use crate::events::DirWatcher;

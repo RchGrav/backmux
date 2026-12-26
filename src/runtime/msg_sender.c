@@ -115,6 +115,20 @@ static int pane_of(const struct pane_rec *panes, size_t n, pid_t pid) {
     return -1;
 }
 
+static bool pid_in_ancestors(const struct sender_scan *s, pid_t pid) {
+    if (pid <= 1) return false;
+    for (int i = 0; i < s->nancestors; i++)
+        if (s->ancestors[i] == pid) return true;
+    return false;
+}
+
+static int add_caller_pane(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
+    struct sender_scan *s = ctx;
+    if (!r) return 0;
+    if (!pid_in_ancestors(s, r->pid) && !pid_in_ancestors(s, r->broker_pid)) return 0;
+    return add_pane(id, path, r, ctx);
+}
+
 /* Attribution requires a direct ancestor. A socket peer may serve several
  * panes, and neither a session label nor BACKMUX_ID identifies its caller. */
 int bm_caller_record(const char *directory, char *id, size_t n, char execution[33]) {
@@ -123,9 +137,17 @@ int bm_caller_record(const char *directory, char *id, size_t n, char execution[3
     id[0] = '\0';
     execution[0] = 0;
     struct sender_scan scan = {0};
+    pid_t pid = getpid();
+    for (int step = 0; step < ANCESTRY_MAX && pid > 1; step++) {
+        scan.ancestors[scan.nancestors++] = pid;
+        pid_t ppid = 0;
+        char name[32];
+        if (backmux_proc_parent_and_name(pid, &ppid, name, sizeof(name)) != 0) break;
+        pid = ppid;
+    }
     scan.has_boot = backmux_current_boot_id(scan.boot, sizeof(scan.boot));
     int rc = 0;
-    if (backmux_walk_records_checked(store.record_dir, add_pane, &scan)) {
+    if (backmux_walk_records_checked(store.record_dir, add_caller_pane, &scan)) {
         if (errno != ENOENT) rc = EIO;
     } else {
         int here = pane_of(scan.panes, scan.npanes, getpid());

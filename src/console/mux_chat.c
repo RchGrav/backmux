@@ -101,6 +101,13 @@ struct hist {
     size_t n, cap;
 };
 
+static inline int hex_nibble(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 /* The whole lines of path from *off on, up to limit (-1: the end), into h;
  * *off moves past them. The lines before past are history. A linked
  * machine's (machine set) names its peers as that machine does: a process
@@ -135,9 +142,10 @@ static void read_history(const struct mux *m, const char *peer_id, const char *p
         }
         if (!(l.text = malloc(hl / 2 + 1))) break;
         for (size_t i = 0; i + 1 < hl; i += 2) {
-            unsigned v = 0;
-            if (sscanf(line + at_text + i, "%2x", &v) != 1) break;
-            l.text[l.len++] = (char)v;
+            int hi = hex_nibble((unsigned char)line[at_text + i]);
+            int lo = hex_nibble((unsigned char)line[at_text + i + 1]);
+            if (hi < 0 || lo < 0) break;
+            l.text[l.len++] = (char)((hi << 4) | lo);
         }
         l.mine = dir == '>';
         h->v[h->n++] = l;
@@ -205,19 +213,66 @@ static int by_time(const void *a, const void *b) {
     return x->order < y->order ? -1 : x->order > y->order;
 }
 
+struct peer_entry {
+    char name[ALIAS_MAX_LEN + 1];
+    char id[ID_STR_LEN];
+};
+
+struct peer_map {
+    struct peer_entry *v;
+    size_t n, cap;
+};
+
+static const char *peer_map_find(const struct peer_map *pm, const char *name) {
+    for (size_t i = 0; i < pm->n; i++) {
+        if (strcmp(pm->v[i].name, name) == 0) return pm->v[i].id;
+    }
+    return NULL;
+}
+
+static int collect_peer_cb(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
+    (void)path;
+    struct peer_map *pm = ctx;
+    if (!r || !r->has_name || !r->name[0] || peer_map_find(pm, r->name)) return 0;
+    if (pm->n == pm->cap) {
+        size_t cap = pm->cap ? pm->cap * 2 : 64;
+        struct peer_entry *v = realloc(pm->v, cap * sizeof(*v));
+        if (!v) return 1;
+        pm->v = v;
+        pm->cap = cap;
+    }
+    snprintf(pm->v[pm->n].name, sizeof(pm->v[pm->n].name), "%s", r->name);
+    snprintf(pm->v[pm->n].id, sizeof(pm->v[pm->n].id), "%s", id);
+    pm->n++;
+    return 0;
+}
+
 /* Into chat, oldest first. live: lines a linked machine wrote since this
  * terminal started; a message received there is new here too (section 12,
  * rule 8: one person). */
 static void replay_history(struct mux *m, struct hist *h, bool live) {
+    struct peer_map pm = {0};
+    bool use_map = h->n > 1;
+    if (use_map) (void)backmux_for_each_record(m->store->record_dir, collect_peer_cb, &pm);
     if (h->n) qsort(h->v, h->n, sizeof(*h->v), by_time);
     for (size_t i = 0; i < h->n; i++) {
         struct hist_line *l = &h->v[i];
         char id[ID_STR_LEN];
-        bool call = call_id_of(m, l->peer, id, sizeof(id));
+        bool call = false;
+        if (use_map) {
+            const char *found = peer_map_find(&pm, l->peer);
+            if (found) {
+                snprintf(id, sizeof(id), "%s", found);
+                call = true;
+            }
+        } else {
+            call = call_id_of(m, l->peer, id, sizeof(id));
+        }
         if (m->chat && live && !l->mine && !l->past) chat_inbound(m->chat, call ? id : l->peer, l->peer, !call, l->text, l->len);
         else if (m->chat) chat_replay(m->chat, l->mine, call ? id : l->peer, l->peer, !call, (time_t)l->at, l->text, l->len);
         free(l->text);
     }
+    free(pm.v);
     free(h->v);
     if (h->n) m->dirty = true;
 }

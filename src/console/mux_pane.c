@@ -542,3 +542,50 @@ bool mux_pane_drain(struct mux *m, struct pane *p) {
     }
     return p->visible && backmux_screen_pub_gen(p->scr) != gen0;
 }
+
+static void fill_first_match(const struct backmux_run_record *r,
+                             char *id_out, size_t id_cap,
+                             char *name_out, size_t name_cap) {
+    snprintf(id_out, id_cap, "%s", r->id);
+    snprintf(name_out, name_cap, "%s", r->has_name ? r->name : "");
+    if (!name_out[0]) snprintf(name_out, name_cap, "%.12s", r->id);
+}
+
+void mux_identify_first_sock(const char *record_dir, const char *first_sock,
+                             char *id_out, size_t id_cap,
+                             char *name_out, size_t name_cap) {
+    if (!id_cap || !name_cap) return;
+    id_out[0] = '\0';
+    name_out[0] = '\0';
+    if (!record_dir || !first_sock || !first_sock[0]) return;
+    struct backmux_run_record r;
+    const char *base = strrchr(first_sock, '/');
+    base = base ? base + 1 : first_sock;
+    size_t bl = strlen(base);
+    if (bl > 5 && !strcmp(base + bl - 5, ".sock") && bl - 5 < id_cap) {
+        char cand[ID_STR_LEN];
+        snprintf(cand, sizeof(cand), "%.*s", (int)(bl - 5), base);
+        char path[BACKMUX_PATH_MAX];
+        if (backmux_load_record_by_id(record_dir, cand, &r, path, sizeof(path)) == 0) {
+            if (r.has_console && !strcmp(r.console_sock, first_sock))
+                fill_first_match(&r, id_out, id_cap, name_out, name_cap);
+            backmux_free_run_record(&r);
+            if (id_out[0]) return;
+        }
+    }
+    DIR *d = opendir(record_dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        size_t l = strlen(e->d_name);
+        if (l < 6 || strcmp(e->d_name + l - 5, ".json") || l - 5 >= id_cap) continue;
+        char id[ID_STR_LEN];
+        snprintf(id, sizeof(id), "%.*s", (int)(l - 5), e->d_name);
+        char path[BACKMUX_PATH_MAX];
+        if (backmux_load_record_by_id(record_dir, id, &r, path, sizeof(path)) != 0) continue;
+        if (r.has_console && !strcmp(r.console_sock, first_sock))
+            fill_first_match(&r, id_out, id_cap, name_out, name_cap);
+        backmux_free_run_record(&r);
+        if (id_out[0]) break;
+    }
+    if (d) closedir(d);
+}

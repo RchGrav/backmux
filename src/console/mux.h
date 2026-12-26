@@ -422,6 +422,9 @@ void mux_pane_fit(struct pane *p, int rows, int cols);
 void mux_open_size(const struct mux *m, const char *id, int *rows, int *cols);
 void mux_pane_free(struct pane *p);
 void mux_pane_forget(struct mux *m, struct pane *p);
+void mux_identify_first_sock(const char *record_dir, const char *first_sock,
+                             char *id_out, size_t id_cap,
+                             char *name_out, size_t name_cap);
 struct pane *mux_pane_open(const char *id, const char *name, const char *sock, int rows, int cols, const char **why);
 /* The pane over a console connection that is open already (fd to read, w
  * to write): the attach handshake, then up to refusal_ms for a refusal.
