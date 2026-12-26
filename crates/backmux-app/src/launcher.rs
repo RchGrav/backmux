@@ -36,6 +36,7 @@ pub struct BmLauncherOutcome {
     pub machine: *const c_char,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(core::mem::size_of::<BmLauncherSpan>() == 24);
     assert!(core::mem::align_of::<BmLauncherSpan>() == 8);
@@ -43,6 +44,16 @@ const _: () = {
     assert!(core::mem::align_of::<BmLauncherFrame>() == 8);
     assert!(core::mem::size_of::<BmLauncherOutcome>() == 40);
     assert!(core::mem::align_of::<BmLauncherOutcome>() == 8);
+};
+
+#[cfg(target_pointer_width = "32")]
+const _: () = {
+    assert!(core::mem::size_of::<BmLauncherSpan>() == 12);
+    assert!(core::mem::align_of::<BmLauncherSpan>() == 4);
+    assert!(core::mem::size_of::<BmLauncherFrame>() == 16);
+    assert!(core::mem::align_of::<BmLauncherFrame>() == 4);
+    assert!(core::mem::size_of::<BmLauncherOutcome>() == 20);
+    assert!(core::mem::align_of::<BmLauncherOutcome>() == 4);
 };
 
 impl Default for BmLauncherOutcome {

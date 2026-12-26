@@ -19,22 +19,33 @@ Key invariants:
 
 ---
 
-## 2. Timing Model: `16 Hz` Beats & `256 Hz` Sub-Beats
+## 2. Timing Model: `16 Hz` Beats & Unindexed Ordered Sub-Beats
 
 All timestamps use exact integer nanosecond ratios (no floating-point accumulation):
 
 | Unit | Rate | Duration | Representation |
 |---|---:|---:|---|
-| Beat | `16 Hz` | `62.5 ms` (`62,500,000 ns`) | `beat = abs_tick >> 4` |
-| Sub-beat | `256 Hz` | `3.90625 ms` (`3,906,250 ns`) | `sub = abs_tick & 15` |
+| Beat | `16 Hz` | `62.5 ms` (`62,500,000 ns`) | Deepest indexed unit (`beat = elapsed_ns / 62,500,000`) |
+| Sub-beat | Unindexed | Smoothed across `62.5 ms` | Ordered `SubBeatEntry` list paced at playback refresh rate |
 | Block (`PNK2`) | `1 / 15 s` | `15 s` (`240` beats) | `block_index = beat / 240` |
 | Chunk window | `1 / 240 s` | `4 min` (`3,840` beats) | `window = beat / 3840` |
 
-### High-Frequency Spinner Coalescing (`twiddle()`)
-Unthrottled console spinners such as FreeBSD's `twiddle()` can emit at `~2,560 Hz` (roughly one `putchar()` pair every `390,625 ns`). Pinot samples sub-beats at `3.90625 ms` (`256 Hz` max FPS), coalescing ~10 writes per sub-beat into a single `~2 B` cell XOR entry while preserving smooth visible motion and bounding worst-case frame rates.
+### Unindexed Sub-Beats (`0x13`)
+Beats are the deepest indexed unit. Each `SubBeatEntry` inside `BeatOp::SubBeat` (`0x13`) stores zero `subtick` index byte:
+- `[0x13][varint(count)]` followed by `count` ordered entries `[varint((payload.len() << 1) | is_run)][payload]`.
+- `is_run` marks a progressive contiguous glyph run (`a -> ab -> abc`) so it costs one XOR packet while still unwinding glyph-by-glyph.
+- During playback (`< 8×`), all `N` ordered steps inside a beat yield `P = N + 1` evenly spaced pictures smoothed continuously across `62.5 ms` (`k = floor(rem_ns * P / BEAT_NS)`) at the target display's refresh rate, caching each beat's end state to avoid per-frame keyframe rebuilds.
+
+### `0 B`-Steady-State Temporal Spinner Glyphs (`twiddle()`, Waves & Larson Scanners)
+Unthrottled console spinners such as FreeBSD's `twiddle()` can emit at `~5,400 FPS` (~338 writes per `62.5 ms` beat) in memory, while multi-cell traveling waves and bouncing Larson scanners cycle across multiple beats. Rather than dropping frames or flooding sub-beats, Pinot detects repeating single-cell cycles (`2 <= K <= 32`, up to `64` tracked cells) on the same `(active_buf, row, col)` with identical style and interns a **Temporal Spinner Glyph** in a fixed slot of the 2-keyframe `GlyphTable` (`id >= 96`):
+- Wire string format: `"\x1f{rate}:{phase_q10}:{frame_0}\x1f...\x1f{frame_{K-1}}"` where `{rate}` is `"{steps_num}"` (`beat_den == 1`) or `"{steps_num}/{beat_den}"`, and `phase_q10` is in `0 .. K * 1024` (`1024` sub-step phase intervals per frame).
+- **Steady state (`0 B`):** While a cell keeps cycling in order (including silent resting beats of Larson scanners and multi-beat holds), `L_GLYPH` stays pinned to `spinner_id` and emits `0 B` across every subsequent beat — resolved purely from absolute playback time `elapsed_ns`, identical to cursor blinking (`pos_q10 = (phase_q10 + floor((elapsed_ns % (K * beat_den * BEAT_NS)) * steps_num * 1024 / (beat_den * BEAT_NS))) % (K * 1024)`, `idx = pos_q10 >> 10`).
+- **Staggered multi-cell phase lock:** Cross-beat waves preserve each cell's relative intra-beat `onset_q10` (`1/1024`-beat precision) inside `phase_q10`, so `1×` vs `1/2×` doubles wall-clock beat spread and halves wave speed in lockstep, and `O(1)` seeks to future Keyframes preserve every cell's staggered phase without replaying Beat 0.
+- **Disruption / stall:** A non-matching overwrite, style change, erase, resize, or silent beat past the resting hold emits a single normal `Cell-XOR` retiring `L_GLYPH` back to the static disrupting/resting glyph.
+- **Full slow-motion fidelity:** Playing back at `1/128×`–`1/1024×` reveals every captured revolution smoothly forward and reverse without bloating wire or disk transport.
 
 ### Playback Modes
-- **Smooth playback (`1/128× .. 64×`):** Advances up to display refresh / `240–256 Hz` (`MUX_PLAY_FRAME_MS = 4 ms`, `250 Hz` compositor cadence bypassing the `16 ms` live output throttle while actively playing).
+- **Smooth playback (`1/128× .. 64×`):** Advances continuously up to display refresh / `240–256 Hz` (`MUX_PLAY_FRAME_MS = 4 ms`, `250 Hz` compositor cadence bypassing the `16 ms` live output throttle while actively playing).
 - **Seek / scrub / high-speed (`128× .. 1024×`):** Wraps viewport updates in DEC Mode `?2026h ... ?2026l` synchronized output so jumping anywhere across a recording renders atomically without showing intermediate frames.
 
 ---

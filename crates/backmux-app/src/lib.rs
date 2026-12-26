@@ -186,6 +186,22 @@ mod entry {
                 }
             }
         }
+        #[cfg(unix)]
+        {
+            for loc in [c"C.UTF-8", c"UTF-8", c"en_US.UTF-8", c""] {
+                let p = libc::setlocale(libc::LC_CTYPE, loc.as_ptr());
+                if !p.is_null() {
+                    let cs = libc::nl_langinfo(libc::CODESET);
+                    if !cs.is_null()
+                        && CStr::from_ptr(cs)
+                            .to_bytes()
+                            .eq_ignore_ascii_case(b"UTF-8")
+                    {
+                        break;
+                    }
+                }
+            }
+        }
         #[cfg(feature = "api-core")]
         {
             if argc == 1

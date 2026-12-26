@@ -35,6 +35,7 @@ pub struct BmWebOutcome {
     pub notice: *const c_char,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(core::mem::size_of::<BmWebSpan>() == 24);
     assert!(core::mem::align_of::<BmWebSpan>() == 8);
@@ -42,6 +43,16 @@ const _: () = {
     assert!(core::mem::align_of::<BmWebFrame>() == 8);
     assert!(core::mem::size_of::<BmWebOutcome>() == 16);
     assert!(core::mem::align_of::<BmWebOutcome>() == 8);
+};
+
+#[cfg(target_pointer_width = "32")]
+const _: () = {
+    assert!(core::mem::size_of::<BmWebSpan>() == 12);
+    assert!(core::mem::align_of::<BmWebSpan>() == 4);
+    assert!(core::mem::size_of::<BmWebFrame>() == 24);
+    assert!(core::mem::align_of::<BmWebFrame>() == 4);
+    assert!(core::mem::size_of::<BmWebOutcome>() == 8);
+    assert!(core::mem::align_of::<BmWebOutcome>() == 4);
 };
 
 impl Default for BmWebOutcome {

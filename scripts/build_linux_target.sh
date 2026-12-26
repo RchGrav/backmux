@@ -89,7 +89,9 @@ fi
 
 if [[ -n $rust_target ]]; then
   export "CC_${rust_target//-/_}=$cc"
+  export "CARGO_TARGET_$(printf '%s' "$rust_target" | tr 'a-z-' 'A-Z_')_LINKER=$cc"
 fi
+cargo_flags="${cargo_flags:+$cargo_flags }--lib"
 
 
 # BUILD_SHIM=0: the binary embeds the shims in remote-builds/ (the release

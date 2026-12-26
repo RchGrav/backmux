@@ -42,9 +42,15 @@ fn limits() -> io::Result<()> {
     // The interpreter's allocator must never impose a memory ceiling on
     // the whole compositor. Keep even compiler failures inside this process.
     #[cfg(target_os = "macos")]
-    let specs = [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_CPU, 5)];
+    let specs = [
+        (libc::RLIMIT_CORE, 0 as libc::rlim_t),
+        (libc::RLIMIT_CPU, 5 as libc::rlim_t),
+    ];
     #[cfg(not(target_os = "macos"))]
-    let mut specs = vec![(libc::RLIMIT_CORE, 0), (libc::RLIMIT_CPU, 5)];
+    let mut specs = vec![
+        (libc::RLIMIT_CORE, 0 as libc::rlim_t),
+        (libc::RLIMIT_CPU, 5 as libc::rlim_t),
+    ];
     // Darwin arm64 XNU maps the dyld shared cache above 512 MiB of virtual
     // address space and rejects RLIMIT_AS with EINVAL. Under Linux ASan,
     // shadow memory already reserves ~20 TiB of virtual space.
@@ -55,7 +61,7 @@ fn limits() -> io::Result<()> {
         #[cfg(not(target_os = "linux"))]
         let skip_as = false;
         if !skip_as {
-            specs.push((libc::RLIMIT_AS, RLIMIT_AS_BYTES));
+            specs.push((libc::RLIMIT_AS, RLIMIT_AS_BYTES as libc::rlim_t));
         }
     }
     for (resource, limit) in specs {

@@ -61,7 +61,7 @@ FEAT_FX=1
 FEAT_PLAYER=1
 SHIMS="all"
 make_shim_args=()
-if [ "${#variant_args[@]}" -gt 0 ]; then
+if [ "${variant_args[0]+x}" = x ]; then
   BUILD_SHIM=0
   REMOTE_BUILDS=""
   eval "$(bash scripts/build_matrix.sh "${variant_args[@]}" --print-flags)" || exit 2
@@ -128,7 +128,7 @@ case "$os" in
 Darwin)
   section "macOS native ($hostm, variant=$VARIANT)"
   make clean >/dev/null
-  if make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' "${make_shim_args[@]}" \
+  if make CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' ${make_shim_args[@]+"${make_shim_args[@]}"} \
        CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' >"$log" 2>&1; then
     show backmux; verify_emit "macos-$hostm" backmux 1
   else bfail; fi
@@ -143,13 +143,13 @@ Linux)
 
   section "Linux gnu native ($hostm -> $gnu_arch) static"
   make clean >/dev/null
-  if make backmux STATIC_LDFLAGS='-static' RELEASE_SIZE=1 "${make_shim_args[@]}" >"$log" 2>&1; then
+  if make backmux STATIC_LDFLAGS='-static' RELEASE_SIZE=1 ${make_shim_args[@]+"${make_shim_args[@]}"} >"$log" 2>&1; then
     show backmux; verify_emit "linux-$gnu_arch-gnu-static" backmux 1
   else bfail; fi
 
   section "Linux gnu native ($gnu_arch) dynamic"
   make clean >/dev/null
-  if make backmux-dynamic STATIC_LDFLAGS='' RELEASE_SIZE=1 "${make_shim_args[@]}" >"$log" 2>&1; then
+  if make backmux-dynamic STATIC_LDFLAGS='' RELEASE_SIZE=1 ${make_shim_args[@]+"${make_shim_args[@]}"} >"$log" 2>&1; then
     show backmux-dynamic; verify_emit "linux-$gnu_arch-gnu-dynamic" backmux-dynamic 1
   else bfail; fi
 
