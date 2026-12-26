@@ -5,10 +5,15 @@ use backmux_engine::compositor::{
     CapabilityOutcome, CapabilityReport, Compositor, DisruptionPreset, EffectConfig,
     EffectDeclaration, UserRestrictions, VisualOverlay,
 };
-use backmux_engine::effects::{DolphinEffect, Effect, SnowEffect, SnowballEffect};
+use backmux_engine::effects::{
+    DisintegrateEffect, DolphinEffect, Effect, SnowEffect, SnowballEffect, WaveEffect, WaveMode,
+};
 use backmux_engine::pixel_art::{blit_inverse_rotated, LayerStack, PixelSurface};
 use backmux_engine::sim::{ClockId, EffectAuthoringContext, SimWorld};
-use backmux_engine::snow_scene::{FixedSnowRng, HandController, LooseDrift, SnowPiles, SnowSceneEffect, SnowSeverity, Vec2};
+use backmux_engine::snow_scene::{
+    FixedSnowRng, HandController, LooseDrift, SgrMouseEvent, SgrMousePhase, SnowPiles,
+    SnowSceneEffect, SnowSeverity, SplitMixSnowRng, Vec2,
+};
 use backmux_engine::vt::{CellBgState, GroundTruthCell, Rgb, VtGrid, VtParser};
 use std::time::Instant;
 
@@ -236,9 +241,236 @@ pub fn run_self_test() -> Result<(), String> {
     Ok(())
 }
 
-fn median_us(mut v: Vec<u128>) -> u128 {
+fn median_u64(v: &mut [u64]) -> u64 {
     v.sort_unstable();
     v[v.len() / 2]
+}
+
+fn populate_bench_vt(vt: &mut VtGrid) {
+    let mut parser = VtParser::new();
+    let lines: &[&[u8]] = &[
+        b"\x1b[1;3;4;7;38;2;200;220;255mStyled header\x1b[m  \xe9\x9b\xaae\xcc\x81 wide+combining",
+        b"\x1b[48;2;16;64;176m\x1b[38;2;235;242;255m EXPLICIT BLUE \x1b[m  dark effects keep blue backing",
+        b"\x1b[40m\x1b[38;2;195;200;210m EXPLICIT BLACK \x1b[m  SGR 40 stays distinct",
+        b"\x1b[38;2;128;128;128m GRAY-ON-GRAY  \x1b[m  OKLab lifts foreground",
+        b"\x1b[38;2;255;255;255m WHITE-ON-WHITE \x1b[m  cushions text region smoothly",
+    ];
+    for r in 0..vt.rows() {
+        let line = lines[r % lines.len()];
+        if r % 6 == 0 {
+            let seq = format!("\x1b[{};1H", r + 1);
+            parser.feed(vt, seq.as_bytes());
+            parser.feed(vt, line);
+        }
+    }
+    if vt.rows() > 10 && vt.cols() > 12 {
+        vt.set(
+            10,
+            6,
+            GroundTruthCell {
+                ch: 'T',
+                fg: Rgb::WHITE,
+                fg_is_default: false,
+                bg: CellBgState::Transparent,
+                attrs: Default::default(),
+                width: 1,
+            },
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bench_report(
+    name: &str,
+    mut sim: Vec<u64>,
+    mut rast: Vec<u64>,
+    mut comp: Vec<u64>,
+    mut emit: Vec<u64>,
+    mut total: Vec<u64>,
+    px_chg: usize,
+    eval: usize,
+    emitted: usize,
+    obj: usize,
+) {
+    println!(
+        "[bench {name:<23}] sim={:<4} rast={:<4} comp={:<4} emit={:<4} total={:<4}us px={px_chg:<5} eval={eval:<5} em={emitted:<4} obj={obj}",
+        median_u64(&mut sim),
+        median_u64(&mut rast),
+        median_u64(&mut comp),
+        median_u64(&mut emit),
+        median_u64(&mut total),
+    );
+}
+
+fn run_snow_bench(
+    name: &str,
+    rows: usize,
+    cols: usize,
+    inject_wakes: bool,
+    excavate: bool,
+) {
+    let (sw, sh) = (cols * 2, (rows - 1) * 4);
+    let vt = VtGrid::new(rows, cols);
+    let mut surf = PixelSurface::new(sw, sh);
+    let mut comp = Compositor::new(rows, cols);
+    let mut emitter = AnsiEmitter::new(rows, cols);
+    let cfg = EffectConfig::default();
+    let rest = UserRestrictions::default();
+    let mut scene = SnowSceneEffect::new(sw, sh, 2026);
+    scene.set_severity(SnowSeverity::Blizzard);
+    scene.prewarm_seconds(if excavate { 3600.0 } else { 45.0 });
+    scene.spawn_demo_snowman(0.72);
+    scene.throw_demo_snowball();
+    if inject_wakes {
+        for i in 0..170usize {
+            let ev = SgrMouseEvent {
+                col_0: (i * 11) % cols,
+                row_0: 5 + (i * 7) % rows.saturating_sub(10).max(1),
+                button: 3,
+                mods: 0,
+                phase: SgrMousePhase::Move,
+            };
+            scene.handle_sgr_mouse(ev, sw, sh, (i as u64) * 16, cols, rows - 1);
+        }
+    }
+    if excavate {
+        let mut rng = SplitMixSnowRng::new(99);
+        for k in 0..4usize {
+            scene.hand.balls.make(
+                180.0 + k as f64 * 180.0,
+                160.0,
+                0.0,
+                -560.0,
+                1800.0,
+                0.0,
+                &mut scene.drift,
+                &mut rng,
+            );
+        }
+        scene.piles.on_box.dig(0.0, (sw * 4) as f64, 4.0);
+        scene.piles.ground.dig(0.0, (sw * 4) as f64, 4.0);
+    }
+    let mut world = SimWorld::new(sw, sh, 2026);
+    let mut ov = VisualOverlay::default();
+    let (mut sim_s, mut rast_s, mut comp_s, mut emit_s, mut tot_s) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut px_chg, mut eval, mut emitted) = (0usize, 0usize, 0usize);
+    for i in 0..24usize {
+        let t0 = Instant::now();
+        let mut ctx = EffectAuthoringContext {
+            now_ms: (i as u64) * 16 + 3000,
+            dt_s: 0.016,
+            world: &mut world,
+            pointer_px: None,
+            last_key: None,
+            reported_damage: Vec::new(),
+        };
+        scene.tick(&mut ctx);
+        let t1 = Instant::now();
+        surf.damage.clear();
+        scene.rasterize(&mut surf, &mut ov, &vt);
+        let t2 = Instant::now();
+        let _ = comp.compose(&vt, &surf, &BrailleAdapter, scene.declaration(), cfg, rest, None, false);
+        let t3 = Instant::now();
+        let (_, em) = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
+        let t4 = Instant::now();
+        if i >= 3 {
+            sim_s.push((t1 - t0).as_micros() as u64);
+            rast_s.push((t2 - t1).as_micros() as u64);
+            comp_s.push((t3 - t2).as_micros() as u64);
+            emit_s.push((t4 - t3).as_micros() as u64);
+            tot_s.push((t4 - t0).as_micros() as u64);
+            px_chg = surf.damage.pixels_changed;
+            eval = comp.telemetry.cells_evaluated;
+            emitted = em;
+        }
+    }
+    let obj = scene.active_objects() + scene.piles.grains.len();
+    bench_report(name, sim_s, rast_s, comp_s, emit_s, tot_s, px_chg, eval, emitted, obj);
+}
+
+fn run_multi_fx_bench() {
+    let (rows, cols) = (60, 200);
+    let (sw, sh) = (cols * 2, rows * 4);
+    let mut vt = VtGrid::new(rows, cols);
+    populate_bench_vt(&mut vt);
+    let mut stack = LayerStack::new(sw, sh);
+    let lw = stack.add_layer("wave");
+    let ls = stack.add_layer("snow-scene");
+    let ld = stack.add_layer("dolphin");
+    let lb = stack.add_layer("snowball");
+    let lx = stack.add_layer("disintegrate");
+    let mut wave = WaveEffect::new();
+    wave.set_mode(WaveMode::White);
+    wave.set_phase(0.32);
+    let mut snow = SnowSceneEffect::new(sw, sh, 2026);
+    snow.set_severity(SnowSeverity::Blizzard);
+    snow.prewarm_seconds(45.0);
+    snow.spawn_demo_snowman(0.72);
+    let mut dolphin = DolphinEffect::new(sw, sh);
+    let mut ball = SnowballEffect::new(sw, sh);
+    let mut disint = DisintegrateEffect::new(6);
+    let mut comp = Compositor::new(rows, cols);
+    let mut emitter = AnsiEmitter::new(rows, cols);
+    let mut world = SimWorld::new(sw, sh, 2026);
+    let mut ov = VisualOverlay::default();
+    let cfg = EffectConfig {
+        allow_visual_text_displacement: true,
+        allow_visual_text_disintegration: true,
+        ..Default::default()
+    };
+    let rest = UserRestrictions::from_preset(DisruptionPreset::VisualEffects);
+    let decl = EffectDeclaration::union([
+        wave.declaration(),
+        snow.declaration(),
+        dolphin.declaration(),
+        ball.declaration(),
+        disint.declaration(),
+    ]);
+    let (mut sim_s, mut rast_s, mut comp_s, mut emit_s, mut tot_s) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut px_chg, mut eval, mut emitted, mut obj) = (0usize, 0usize, 0usize, 0usize);
+    for i in 0..24usize {
+        ov.clear();
+        let t0 = Instant::now();
+        let mut ctx = EffectAuthoringContext {
+            now_ms: (i as u64) * 16,
+            dt_s: 0.016,
+            world: &mut world,
+            pointer_px: None,
+            last_key: None,
+            reported_damage: Vec::new(),
+        };
+        wave.tick(&mut ctx);
+        snow.tick(&mut ctx);
+        dolphin.tick(&mut ctx);
+        ball.tick(&mut ctx);
+        disint.tick(&mut ctx);
+        let t1 = Instant::now();
+        wave.rasterize(stack.layer_mut(lw), &mut ov, &vt);
+        snow.rasterize(stack.layer_mut(ls), &mut ov, &vt);
+        dolphin.rasterize(stack.layer_mut(ld), &mut ov, &vt);
+        ball.rasterize(stack.layer_mut(lb), &mut ov, &vt);
+        disint.rasterize(stack.layer_mut(lx), &mut ov, &vt);
+        let composite = stack.compose_dirty();
+        let t2 = Instant::now();
+        let _ = comp.compose(&vt, composite, &BrailleAdapter, decl, cfg, rest, Some(&ov), false);
+        let t3 = Instant::now();
+        let (_, em) = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
+        let t4 = Instant::now();
+        if i >= 3 {
+            sim_s.push((t1 - t0).as_micros() as u64);
+            rast_s.push((t2 - t1).as_micros() as u64);
+            comp_s.push((t3 - t2).as_micros() as u64);
+            emit_s.push((t4 - t3).as_micros() as u64);
+            tot_s.push((t4 - t0).as_micros() as u64);
+            px_chg = composite.damage.pixels_changed;
+            eval = comp.telemetry.cells_evaluated;
+            emitted = em;
+            obj = snow.active_objects() + disint.active_objects() + 4;
+        }
+    }
+    bench_report("200x60_multi_fx_wave", sim_s, rast_s, comp_s, emit_s, tot_s, px_chg, eval, emitted, obj);
 }
 
 pub fn run_bench() {
@@ -251,31 +483,36 @@ pub fn run_bench() {
     let cfg = EffectConfig::default();
     let rest = UserRestrictions::default();
 
-    // Warm initial frame.
     let _ = comp.compose(&vt, &surf, &BrailleAdapter, decl, cfg, rest, None, false);
     let _ = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
 
-    // 1. Nothing changed.
-    let mut samples = Vec::with_capacity(21);
-    let mut last_eval = 0;
-    let mut last_emit = 0;
-    for _ in 0..21 {
+    // 1. 500k_idle
+    let (mut c_s, mut e_s, mut t_s) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut eval, mut em_last) = (0, 0);
+    for i in 0..24 {
         let t0 = Instant::now();
         let _ = comp.compose(&vt, &surf, &BrailleAdapter, decl, cfg, rest, None, false);
+        let t1 = Instant::now();
         let (_, em) = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
-        samples.push(t0.elapsed().as_micros());
-        last_eval = comp.telemetry.cells_evaluated;
-        last_emit = em;
+        let t2 = Instant::now();
+        if i >= 3 {
+            c_s.push((t1 - t0).as_micros() as u64);
+            e_s.push((t2 - t1).as_micros() as u64);
+            t_s.push((t2 - t0).as_micros() as u64);
+            eval = comp.telemetry.cells_evaluated;
+            em_last = em;
+        }
     }
-    println!("[bench 500k px / idle      ] eval={last_eval:<5} emit={last_emit:<4} median={}us", median_us(samples));
+    bench_report("500k_idle", vec![0], vec![0], c_s, e_s, t_s, 0, eval, em_last, 0);
 
-    // 2. One moving pixel.
-    let mut samples = Vec::with_capacity(21);
+    // 2. 500k_1px
     surf.set(100, 100, Rgb::WHITE, 255);
     let _ = comp.compose(&vt, &surf, &BrailleAdapter, decl, cfg, rest, None, false);
     let _ = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
     let (mut px, mut py) = (100usize, 100usize);
-    for _ in 0..21 {
+    let (mut c_s, mut e_s, mut t_s) = (Vec::new(), Vec::new(), Vec::new());
+    let mut px_chg = 0;
+    for i in 0..24 {
         surf.damage.clear();
         surf.set(px, py, Rgb::BLACK, 0);
         px = (px + 13) % 990 + 4;
@@ -283,80 +520,47 @@ pub fn run_bench() {
         surf.set(px, py, Rgb::WHITE, 255);
         let t0 = Instant::now();
         let _ = comp.compose(&vt, &surf, &BrailleAdapter, decl, cfg, rest, None, false);
+        let t1 = Instant::now();
         let (_, em) = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
-        samples.push(t0.elapsed().as_micros());
-        last_eval = comp.telemetry.cells_evaluated;
-        last_emit = em;
+        let t2 = Instant::now();
+        if i >= 3 {
+            c_s.push((t1 - t0).as_micros() as u64);
+            e_s.push((t2 - t1).as_micros() as u64);
+            t_s.push((t2 - t0).as_micros() as u64);
+            px_chg = surf.damage.pixels_changed;
+            eval = comp.telemetry.cells_evaluated;
+            em_last = em;
+        }
     }
-    println!("[bench 500k px / 1 pixel   ] eval={last_eval:<5} emit={last_emit:<4} median={}us", median_us(samples));
+    bench_report("500k_1px", vec![0], vec![0], c_s, e_s, t_s, px_chg, eval, em_last, 1);
 
-    // 3. Unchanged full-screen background effect.
+    // 3. 500k_static_bg
     surf.damage.clear();
     surf.fill_bg_rect(0, 0, 1000, 500, Rgb::new(40, 55, 80), 255);
     let _ = comp.compose(&vt, &surf, &BrailleAdapter, decl, cfg, rest, None, false);
     let _ = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
-    let mut samples = Vec::with_capacity(21);
-    for _ in 0..21 {
+    let (mut c_s, mut e_s, mut t_s) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..24 {
         let t0 = Instant::now();
         let _ = comp.compose(&vt, &surf, &BrailleAdapter, decl, cfg, rest, None, false);
+        let t1 = Instant::now();
         let (_, em) = emitter.emit_dirty(comp.composed(), comp.dirty_cells(), None);
-        samples.push(t0.elapsed().as_micros());
-        last_eval = comp.telemetry.cells_evaluated;
-        last_emit = em;
+        let t2 = Instant::now();
+        if i >= 3 {
+            c_s.push((t1 - t0).as_micros() as u64);
+            e_s.push((t2 - t1).as_micros() as u64);
+            t_s.push((t2 - t0).as_micros() as u64);
+            eval = comp.telemetry.cells_evaluated;
+            em_last = em;
+        }
     }
-    println!("[bench 500k px / static bg ] eval={last_eval:<5} emit={last_emit:<4} median={}us", median_us(samples));
+    bench_report("500k_static_bg", vec![0], vec![0], c_s, e_s, t_s, 0, eval, em_last, 0);
 
-    // 4. Full interactive SnowScene blizzard + 3-tier snowman (110x34 terminal).
-    let (dr, dc) = (34, 110);
-    let dvt = VtGrid::new(dr, dc);
-    let mut dsurf = PixelSurface::new(dc * 2, (dr - 1) * 4);
-    let mut dcomp = Compositor::new(dr, dc);
-    let mut demit = AnsiEmitter::new(dr, dc);
-    let mut scene = SnowSceneEffect::new(dc * 2, (dr - 1) * 4, 2026);
-    scene.set_severity(SnowSeverity::Blizzard);
-    scene.prewarm_seconds(45.0);
-    scene.spawn_demo_snowman(0.72);
-    scene.throw_demo_snowball();
-    let mut sworld = SimWorld::new(dc * 2, (dr - 1) * 4, 2026);
-    let mut ov = VisualOverlay::default();
-    let mut samples = Vec::with_capacity(15);
-    for i in 0..15 {
-        let t0 = Instant::now();
-        let mut ctx = EffectAuthoringContext {
-            now_ms: (i as u64) * 16,
-            dt_s: 0.016,
-            world: &mut sworld,
-            pointer_px: None,
-            last_key: None,
-            reported_damage: Vec::new(),
-        };
-        scene.tick(&mut ctx);
-        dsurf.damage.clear();
-        scene.rasterize(&mut dsurf, &mut ov, &dvt);
-        let _ = dcomp.compose(&dvt, &dsurf, &BrailleAdapter, scene.declaration(), cfg, rest, None, false);
-        let (_, em) = demit.emit_dirty(dcomp.composed(), dcomp.dirty_cells(), None);
-        samples.push(t0.elapsed().as_micros());
-        last_eval = dcomp.telemetry.cells_evaluated;
-        last_emit = em;
-    }
-    println!("[bench 110x34 snow blizzard] eval={last_eval:<5} emit={last_emit:<4} median={}us obj={}", median_us(samples), scene.active_objects());
+    // 4-6. SnowScene workloads.
+    run_snow_bench("110x34_blizzard", 34, 110, false, false);
+    run_snow_bench("200x60_blizzard_wakes", 60, 200, true, false);
+    run_snow_bench("200x60_excavation_burst", 60, 200, false, true);
 
-    // 5. Articulated-mesh dolphin + procedural snowball.
-    let mut small_surf = PixelSurface::new(240, 120);
-    let mut mworld = SimWorld::new(240, 120, 99);
-    let mut dolphin = DolphinEffect::new(240, 120);
-    let mut ball = SnowballEffect::new(240, 120);
-    for (label, fx) in [("dolphin mesh", &mut dolphin as &mut dyn Effect), ("snowball proc", &mut ball)] {
-        small_surf.damage.clear();
-        let a = Instant::now();
-        let mut ctx = EffectAuthoringContext {
-            now_ms: 33, dt_s: 0.033, world: &mut mworld,
-            pointer_px: None, last_key: None, reported_damage: Vec::new(),
-        };
-        fx.tick(&mut ctx);
-        let b = Instant::now();
-        fx.rasterize(&mut small_surf, &mut ov, &dvt);
-        let c = Instant::now();
-        println!("[bench {:<20}] sim={}us rast={}us px_changed={}", label, (b - a).as_micros(), (c - b).as_micros(), small_surf.damage.pixels_changed);
-    }
+    // 7. Multi-effect + wave over rich text.
+    run_multi_fx_bench();
 }

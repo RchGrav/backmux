@@ -1,5 +1,6 @@
-//! Retained dual-plane pixel surface with `8×8` dirty-tile damage tracking
-//! separating foreground (`fg_words`) and explicit background (`bg_words`) damage.
+//! Retained dual-plane pixel surface with `8×8` dirty-tile damage tracking,
+//! `2×4` cell-aligned sub-tile bitmasks (`fg_sub`/`bg_sub`), and separate
+//! foreground (`fg_words`) and explicit background (`bg_words`) damage bitmaps.
 use crate::vt::Rgb;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -7,8 +8,15 @@ pub const TILE_SIZE: usize = 8;
 
 static NEXT_SURFACE_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Dirty-tile bitmap tracking changed `8×8` pixel tiles in O(1) bit operations.
-/// `words` is the union of `fg_words` and `bg_words`.
+#[inline]
+fn subblock_bit(x: usize, y: usize) -> u8 {
+    1u8 << ((((y >> 2) & 1) << 2) | ((x >> 1) & 3))
+}
+
+/// Dirty-tile bitmap tracking changed `8×8` pixel tiles and `2×4` sub-blocks
+/// in O(1) bit operations. `words` is the union of `fg_words` and `bg_words`.
+/// Sub-masks are lazily initialized on the first touch of a clean tile bit, so
+/// `clear()` never scans `fg_sub` or `bg_sub`.
 #[derive(Clone, Debug)]
 pub struct TileDamage {
     tiles_x: usize,
@@ -16,6 +24,8 @@ pub struct TileDamage {
     words: Vec<u64>,
     fg_words: Vec<u64>,
     bg_words: Vec<u64>,
+    fg_sub: Vec<u8>,
+    bg_sub: Vec<u8>,
     any_fg: bool,
     any_bg: bool,
     pub pixels_changed: usize,
@@ -33,6 +43,8 @@ impl TileDamage {
             words: vec![0u64; nw],
             fg_words: vec![0u64; nw],
             bg_words: vec![0u64; nw],
+            fg_sub: vec![0u8; n_tiles],
+            bg_sub: vec![0u8; n_tiles],
             any_fg: false,
             any_bg: false,
             pixels_changed: 0,
@@ -44,8 +56,34 @@ impl TileDamage {
     pub fn words(&self) -> &[u64] { &self.words }
     pub fn fg_words(&self) -> &[u64] { &self.fg_words }
     pub fn bg_words(&self) -> &[u64] { &self.bg_words }
+    pub fn fg_sub_masks(&self) -> &[u8] { &self.fg_sub }
+    pub fn bg_sub_masks(&self) -> &[u8] { &self.bg_sub }
     pub fn has_fg_damage(&self) -> bool { self.any_fg }
     pub fn has_bg_damage(&self) -> bool { self.any_bg }
+
+    #[inline]
+    pub fn fg_sub_mask(&self, tile_idx: usize) -> u8 {
+        if tile_idx >= self.fg_sub.len() {
+            return 0;
+        }
+        if (self.fg_words[tile_idx / 64] & (1u64 << (tile_idx % 64))) == 0 {
+            0
+        } else {
+            self.fg_sub[tile_idx]
+        }
+    }
+
+    #[inline]
+    pub fn bg_sub_mask(&self, tile_idx: usize) -> u8 {
+        if tile_idx >= self.bg_sub.len() {
+            return 0;
+        }
+        if (self.bg_words[tile_idx / 64] & (1u64 << (tile_idx % 64))) == 0 {
+            0
+        } else {
+            self.bg_sub[tile_idx]
+        }
+    }
 
     #[inline]
     pub fn mark_pixel(&mut self, x: usize, y: usize) {
@@ -54,24 +92,44 @@ impl TileDamage {
 
     #[inline]
     pub fn mark_fg_pixel(&mut self, x: usize, y: usize) {
-        let tx = (x / TILE_SIZE).min(self.tiles_x - 1);
-        let ty = (y / TILE_SIZE).min(self.tiles_y - 1);
+        let raw_tx = x / TILE_SIZE;
+        let raw_ty = y / TILE_SIZE;
+        let oob = raw_tx >= self.tiles_x || raw_ty >= self.tiles_y;
+        let tx = raw_tx.min(self.tiles_x - 1);
+        let ty = raw_ty.min(self.tiles_y - 1);
         let idx = ty * self.tiles_x + tx;
+        let wi = idx / 64;
         let bit = 1u64 << (idx % 64);
-        self.words[idx / 64] |= bit;
-        self.fg_words[idx / 64] |= bit;
+        let sbit = if oob { 0xFF } else { subblock_bit(x, y) };
+        if (self.fg_words[wi] & bit) == 0 {
+            self.fg_sub[idx] = sbit;
+        } else {
+            self.fg_sub[idx] |= sbit;
+        }
+        self.words[wi] |= bit;
+        self.fg_words[wi] |= bit;
         self.any_fg = true;
         self.pixels_changed += 1;
     }
 
     #[inline]
     pub fn mark_bg_pixel(&mut self, x: usize, y: usize) {
-        let tx = (x / TILE_SIZE).min(self.tiles_x - 1);
-        let ty = (y / TILE_SIZE).min(self.tiles_y - 1);
+        let raw_tx = x / TILE_SIZE;
+        let raw_ty = y / TILE_SIZE;
+        let oob = raw_tx >= self.tiles_x || raw_ty >= self.tiles_y;
+        let tx = raw_tx.min(self.tiles_x - 1);
+        let ty = raw_ty.min(self.tiles_y - 1);
         let idx = ty * self.tiles_x + tx;
+        let wi = idx / 64;
         let bit = 1u64 << (idx % 64);
-        self.words[idx / 64] |= bit;
-        self.bg_words[idx / 64] |= bit;
+        let sbit = if oob { 0xFF } else { subblock_bit(x, y) };
+        if (self.bg_words[wi] & bit) == 0 {
+            self.bg_sub[idx] = sbit;
+        } else {
+            self.bg_sub[idx] |= sbit;
+        }
+        self.words[wi] |= bit;
+        self.bg_words[wi] |= bit;
         self.any_bg = true;
         self.pixels_changed += 1;
     }
@@ -83,6 +141,7 @@ impl TileDamage {
             let bit = 1u64 << (idx % 64);
             self.words[idx / 64] |= bit;
             self.fg_words[idx / 64] |= bit;
+            self.fg_sub[idx] = 0xFF;
             self.any_fg = true;
         }
     }
@@ -94,6 +153,7 @@ impl TileDamage {
             let bit = 1u64 << (idx % 64);
             self.words[idx / 64] |= bit;
             self.bg_words[idx / 64] |= bit;
+            self.bg_sub[idx] = 0xFF;
             self.any_bg = true;
         }
     }
@@ -156,6 +216,7 @@ pub struct PixelSurface {
     height: usize,
     pixels: Vec<(Rgb, u8)>,
     bg_pixels: Vec<(Rgb, u8)>,
+    non_zero_fg: usize,
     non_zero_bg: usize,
     pub damage: TileDamage,
 }
@@ -169,6 +230,7 @@ impl Clone for PixelSurface {
             height: self.height,
             pixels: self.pixels.clone(),
             bg_pixels: self.bg_pixels.clone(),
+            non_zero_fg: self.non_zero_fg,
             non_zero_bg: self.non_zero_bg,
             damage: self.damage.clone(),
         }
@@ -186,6 +248,7 @@ impl PixelSurface {
             height,
             pixels: vec![(Rgb::BLACK, 0); width * height],
             bg_pixels: vec![(Rgb::BLACK, 0); width * height],
+            non_zero_fg: 0,
             non_zero_bg: 0,
             damage: TileDamage::new(width, height),
         }
@@ -200,17 +263,26 @@ impl PixelSurface {
     #[inline]
     pub fn height(&self) -> usize { self.height }
     #[inline]
+    pub fn has_any_fg(&self) -> bool { self.non_zero_fg > 0 }
+    #[inline]
     pub fn has_any_bg(&self) -> bool { self.non_zero_bg > 0 }
     #[inline]
     pub(crate) fn fg_row(&self, y: usize) -> &[(Rgb, u8)] {
         let start = y * self.width;
         &self.pixels[start..start + self.width]
     }
+    #[inline]
+    pub(crate) fn bg_row(&self, y: usize) -> &[(Rgb, u8)] {
+        let start = y * self.width;
+        &self.bg_pixels[start..start + self.width]
+    }
 
     pub fn memory_bytes(&self) -> usize {
         (self.pixels.len() + self.bg_pixels.len()) * std::mem::size_of::<(Rgb, u8)>()
             + (self.damage.words.len() + self.damage.fg_words.len() + self.damage.bg_words.len())
                 * std::mem::size_of::<u64>()
+            + self.damage.fg_sub.len()
+            + self.damage.bg_sub.len()
     }
 
     #[inline]
@@ -229,7 +301,13 @@ impl PixelSurface {
         }
         let idx = y * self.width + x;
         let next = (color, alpha);
-        if self.pixels[idx] != next {
+        let prev = self.pixels[idx];
+        if prev != next {
+            if prev.1 == 0 && alpha != 0 {
+                self.non_zero_fg += 1;
+            } else if prev.1 != 0 && alpha == 0 {
+                self.non_zero_fg = self.non_zero_fg.saturating_sub(1);
+            }
             self.pixels[idx] = next;
             self.damage.mark_fg_pixel(x, y);
             self.generation = self.generation.wrapping_add(1);
@@ -265,6 +343,60 @@ impl PixelSurface {
         }
     }
 
+    #[inline]
+    pub(crate) fn write_fg_span(&mut self, x0: usize, y: usize, src: &[(Rgb, u8)]) {
+        if y >= self.height || x0 >= self.width || src.is_empty() {
+            return;
+        }
+        let len = src.len().min(self.width - x0);
+        let start = y * self.width + x0;
+        let dst = &mut self.pixels[start..start + len];
+        let mut any = false;
+        for (k, &next) in src[..len].iter().enumerate() {
+            let prev = dst[k];
+            if prev != next {
+                if prev.1 == 0 && next.1 != 0 {
+                    self.non_zero_fg += 1;
+                } else if prev.1 != 0 && next.1 == 0 {
+                    self.non_zero_fg = self.non_zero_fg.saturating_sub(1);
+                }
+                dst[k] = next;
+                self.damage.mark_fg_pixel(x0 + k, y);
+                any = true;
+            }
+        }
+        if any {
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_bg_span(&mut self, x0: usize, y: usize, src: &[(Rgb, u8)]) {
+        if y >= self.height || x0 >= self.width || src.is_empty() {
+            return;
+        }
+        let len = src.len().min(self.width - x0);
+        let start = y * self.width + x0;
+        let dst = &mut self.bg_pixels[start..start + len];
+        let mut any = false;
+        for (k, &next) in src[..len].iter().enumerate() {
+            let prev = dst[k];
+            if prev != next {
+                if prev.1 == 0 && next.1 != 0 {
+                    self.non_zero_bg += 1;
+                } else if prev.1 != 0 && next.1 == 0 {
+                    self.non_zero_bg = self.non_zero_bg.saturating_sub(1);
+                }
+                dst[k] = next;
+                self.damage.mark_bg_pixel(x0 + k, y);
+                any = true;
+            }
+        }
+        if any {
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
     pub fn fill_bg_rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: Rgb, alpha: u8) {
         let x1 = x.saturating_add(w).min(self.width);
         let y1 = y.saturating_add(h).min(self.height);
@@ -291,12 +423,15 @@ impl PixelSurface {
 
     pub fn clear_all(&mut self) {
         let mut any = false;
-        for (i, px) in self.pixels.iter_mut().enumerate() {
-            if px.1 != 0 {
-                *px = (Rgb::BLACK, 0);
-                self.damage.mark_fg_pixel(i % self.width, i / self.width);
-                any = true;
+        if self.non_zero_fg > 0 {
+            for (i, px) in self.pixels.iter_mut().enumerate() {
+                if px.1 != 0 {
+                    *px = (Rgb::BLACK, 0);
+                    self.damage.mark_fg_pixel(i % self.width, i / self.width);
+                    any = true;
+                }
             }
+            self.non_zero_fg = 0;
         }
         if self.non_zero_bg > 0 {
             for (i, px) in self.bg_pixels.iter_mut().enumerate() {
@@ -323,7 +458,7 @@ impl PixelSurface {
         let h = self.height;
         let tx_count = self.damage.tiles_x();
         let mut changed = false;
-        for (wi, &word) in self.damage.words.clone().iter().enumerate() {
+        for (wi, &word) in self.damage.words.iter().enumerate() {
             let mut bits = word;
             let base = wi * 64;
             while bits != 0 {
@@ -340,6 +475,7 @@ impl PixelSurface {
                         let i = y * w + x;
                         if self.pixels[i].1 != 0 {
                             self.pixels[i] = (Rgb::BLACK, 0);
+                            self.non_zero_fg = self.non_zero_fg.saturating_sub(1);
                             changed = true;
                         }
                         if self.bg_pixels[i].1 != 0 {

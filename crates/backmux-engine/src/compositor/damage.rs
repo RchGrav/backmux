@@ -1,4 +1,5 @@
-//! Shared compositor overlay, capability flags, and tile-to-cell damage helpers.
+//! Shared compositor overlay, O(1) overlay scratch index, capability flags,
+//! and sub-tile-to-cell damage helpers.
 use super::permissions::{Capability, CapabilityReport};
 use crate::adapter::OutputAdapter;
 use crate::pixel_art::{PixelSurface, TILE_SIZE};
@@ -23,6 +24,114 @@ impl VisualOverlay {
         self.row_shift.is_empty()
             && self.hidden_cells.is_empty()
             && self.substituted_glyphs.is_empty()
+    }
+}
+
+/// Per-compositor scratch structure turning `VisualOverlay` lookups into O(1)
+/// array and bitset checks without altering the public `VisualOverlay` API.
+pub(crate) struct OverlayScratch {
+    row_shifts: Vec<i32>,
+    hidden_bits: CellBitset,
+    sub_bits: CellBitset,
+    has_shifts: bool,
+    has_hidden: bool,
+    has_sub: bool,
+}
+
+impl OverlayScratch {
+    pub(crate) fn new(rows: usize, cols: usize) -> Self {
+        Self {
+            row_shifts: vec![0; rows],
+            hidden_bits: CellBitset::new(rows * cols),
+            sub_bits: CellBitset::new(rows * cols),
+            has_shifts: false,
+            has_hidden: false,
+            has_sub: false,
+        }
+    }
+
+    pub(crate) fn prepare(&mut self, ov: Option<&VisualOverlay>, rows: usize, cols: usize) {
+        if self.has_shifts {
+            self.row_shifts.fill(0);
+            self.has_shifts = false;
+        }
+        if self.has_hidden {
+            self.hidden_bits.clear();
+            self.has_hidden = false;
+        }
+        if self.has_sub {
+            self.sub_bits.clear();
+            self.has_sub = false;
+        }
+        let Some(o) = ov else { return; };
+        if !o.row_shift.is_empty() {
+            for &(r, s) in &o.row_shift {
+                if r < rows && s != 0 && self.row_shifts[r] == 0 {
+                    self.row_shifts[r] = s;
+                    self.has_shifts = true;
+                }
+            }
+        }
+        if !o.hidden_cells.is_empty() {
+            for &(r, c) in &o.hidden_cells {
+                if r < rows && c < cols {
+                    self.hidden_bits.mark(r * cols + c);
+                    self.has_hidden = true;
+                }
+            }
+        }
+        if !o.substituted_glyphs.is_empty() {
+            for &(r, c, _) in &o.substituted_glyphs {
+                if r < rows && c < cols {
+                    self.sub_bits.mark(r * cols + c);
+                    self.has_sub = true;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn row_shift(&self, allow_disp: bool, r: usize) -> i32 {
+        if allow_disp && self.has_shifts {
+            self.row_shifts[r]
+        } else {
+            0
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub(crate) fn effective_char(
+        &self,
+        vt: &dyn TerminalSource,
+        cols: usize,
+        r: usize,
+        c: usize,
+        shift_x: i32,
+        allow_sub: bool,
+        allow_disint: bool,
+        overlay: Option<&VisualOverlay>,
+    ) -> (usize, char) {
+        let src_c = (c as i64 - i64::from(shift_x)) as usize;
+        if src_c >= cols {
+            return (cols, ' ');
+        }
+        let cell = vt.cell(r, src_c).unwrap_or_default();
+        if (cell.width == 2 && c + 1 == cols) || (cell.width == 0 && c == 0) {
+            return (cols, ' ');
+        }
+        let mut ch = cell.ch;
+        if allow_sub && self.has_sub && self.sub_bits.is_set(r * cols + c) {
+            if let Some((_, _, g)) = overlay
+                .and_then(|o| o.substituted_glyphs.iter().find(|&&(rr, cc, _)| rr == r && cc == c))
+            {
+                ch = *g;
+            }
+        }
+        if allow_disint && self.has_hidden && self.hidden_bits.is_set(r * cols + src_c) {
+            ch = ' ';
+        }
+        (src_c, ch)
     }
 }
 
@@ -54,50 +163,6 @@ impl ComposeFlags {
 }
 
 #[inline]
-pub(crate) fn row_shift(allow_disp: bool, overlay: Option<&VisualOverlay>, r: usize) -> i32 {
-    if allow_disp {
-        overlay
-            .and_then(|o| o.row_shift.iter().find(|&&(rr, _)| rr == r).map(|&(_, s)| s))
-            .unwrap_or(0)
-    } else {
-        0
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(crate) fn effective_char(
-    vt: &dyn TerminalSource,
-    cols: usize,
-    r: usize,
-    c: usize,
-    shift_x: i32,
-    allow_sub: bool,
-    allow_disint: bool,
-    overlay: Option<&VisualOverlay>,
-) -> (usize, char) {
-    let src_c = (c as i64 - i64::from(shift_x)) as usize;
-    if src_c >= cols { return (cols, ' '); }
-    let cell = vt.cell(r, src_c).unwrap_or_default();
-    if (cell.width == 2 && c + 1 == cols) || (cell.width == 0 && c == 0) {
-        return (cols, ' ');
-    }
-    let mut ch = cell.ch;
-    if allow_sub {
-        if let Some((_, _, g)) = overlay
-            .and_then(|o| o.substituted_glyphs.iter().find(|&&(rr, cc, _)| rr == r && cc == c))
-        {
-            ch = *g;
-        }
-    }
-    if allow_disint
-        && overlay.is_some_and(|o| o.hidden_cells.iter().any(|&(rr, cc)| rr == r && cc == src_c))
-    {
-        ch = ' ';
-    }
-    (src_c, ch)
-}
-
 pub(crate) fn sample_cell_eff_bg(
     vt: &dyn TerminalSource,
     fx_surface: &PixelSurface,
@@ -107,55 +172,47 @@ pub(crate) fn sample_cell_eff_bg(
     r: usize,
     c: usize,
 ) -> Option<Rgb> {
-    let (x0, y0, x1, y1) = adapter.cell_pixel_rect(fx_surface.width(), fx_surface.height(), rows, cols, r, c);
-    let mut any = false;
-    'outer: for py in y0..y1 {
-        for px in x0..x1 {
-            if fx_surface.get_bg(px, py).1 > 0 {
-                any = true;
-                break 'outer;
-            }
-        }
-    }
-    if !any {
-        return None;
-    }
-    let default_bg = vt.default_bg();
-    let base_bg = vt
-        .cell(r, c)
-        .and_then(|cell| cell.bg.resolved_rgb(default_bg))
-        .unwrap_or(default_bg);
-    adapter
-        .encode_cell_for_grid(fx_surface, rows, cols, r, c, base_bg)
-        .explicit_bg
+    adapter.sample_explicit_bg_for_grid(fx_surface, rows, cols, r, c, vt.default_bg())
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
-pub(crate) fn tile_to_cells(
-    tx: usize,
-    ty: usize,
+pub(crate) fn pixel_rect_to_cells(
+    px0: usize,
+    py0: usize,
+    px1: usize,
+    py1: usize,
     surf_w: usize,
     surf_h: usize,
     rows: usize,
     cols: usize,
+    direct_braille_2x4: bool,
 ) -> (usize, usize, usize, usize) {
-    let px0 = tx * TILE_SIZE;
-    let py0 = ty * TILE_SIZE;
-    let px1 = (px0 + TILE_SIZE).min(surf_w).saturating_sub(1);
-    let py1 = (py0 + TILE_SIZE).min(surf_h).saturating_sub(1);
-    let c0 = (px0 * cols / surf_w.max(1)).min(cols - 1);
-    let c1 = (px1 * cols / surf_w.max(1)).min(cols - 1);
-    let r0 = (py0 * rows / surf_h.max(1)).min(rows - 1);
-    let r1 = (py1 * rows / surf_h.max(1)).min(rows - 1);
+    if direct_braille_2x4 {
+        let r0 = (py0 / 4).min(rows - 1);
+        let r1 = (py1 / 4).min(rows - 1);
+        let c0 = (px0 / 2).min(cols - 1);
+        let c1 = (px1 / 2).min(cols - 1);
+        return (r0, r1, c0, c1);
+    }
+    let sw = surf_w.max(1);
+    let sh = surf_h.max(1);
+    let c0 = (px0 * cols / sw).min(cols - 1);
+    let c1 = (((px1 + 1) * cols).saturating_sub(1) / sw).min(cols - 1);
+    let r0 = (py0 * rows / sh).min(rows - 1);
+    let r1 = (((py1 + 1) * rows).saturating_sub(1) / sh).min(rows - 1);
     (r0, r1, c0, c1)
 }
 
 #[inline]
-pub(crate) fn for_each_dirty_tile(
+pub(crate) fn for_each_dirty_subblock(
     words: &[u64],
+    sub_masks: &[u8],
     tx_count: usize,
     ty_count: usize,
-    mut f: impl FnMut(usize, usize),
+    surf_w: usize,
+    surf_h: usize,
+    mut f: impl FnMut(usize, usize, usize, usize),
 ) {
     let total = tx_count * ty_count;
     for (wi, &word) in words.iter().enumerate() {
@@ -167,7 +224,21 @@ pub(crate) fn for_each_dirty_tile(
             if tidx >= total {
                 return;
             }
-            f(tidx % tx_count, tidx / tx_count);
+            let tx0 = (tidx % tx_count) * TILE_SIZE;
+            let ty0 = (tidx / tx_count) * TILE_SIZE;
+            let mut sub = sub_masks[tidx];
+            while sub != 0 {
+                let sb = sub.trailing_zeros() as usize;
+                sub &= sub - 1;
+                let px0 = tx0 + (sb & 3) * 2;
+                let py0 = ty0 + (sb >> 2) * 4;
+                if px0 >= surf_w || py0 >= surf_h {
+                    continue;
+                }
+                let px1 = (px0 + 1).min(surf_w - 1);
+                let py1 = (py0 + 3).min(surf_h - 1);
+                f(px0, py0, px1, py1);
+            }
         }
     }
 }

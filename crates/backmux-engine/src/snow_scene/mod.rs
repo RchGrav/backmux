@@ -349,6 +349,8 @@ impl SnowSceneEffect {
             p.cut_to[i] = p.cut_to[i].min(g.cut_to[i]);
             g.cut_to[i] = f64::INFINITY;
         }
+        p.has_cuts |= g.has_cuts;
+        g.has_cuts = false;
         p.recompute_max();
     }
 
@@ -454,13 +456,20 @@ impl SnowSceneEffect {
         if self.exposure > 600.0 {
             self.split_profiles();
         }
-        self.wisps.retain_mut(|w| {
+        let mut wi = 0;
+        while wi < self.wisps.len() {
+            let mut w = self.wisps[wi];
             w.vz -= 13.0 * wdt;
             w.x += w.vx * wdt;
             w.z += w.vz * wdt;
             w.seconds_left -= wdt;
-            w.seconds_left > 0.0
-        });
+            if w.seconds_left > 0.0 {
+                self.wisps[wi] = w;
+                wi += 1;
+            } else {
+                self.wisps.swap_remove(wi);
+            }
+        }
     }
 }
 
