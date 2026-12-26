@@ -8,7 +8,7 @@ use super::api::WebState;
 use super::auth::{
     can_auto_bootstrap_loopback, AuthOrigin, Role, SESSION_COOKIE, SESSION_TTL_SECS,
 };
-use super::proxy_proto::ClientAddr;
+use super::proxy_proto::RequestProvenance;
 use super::sessions::list_session_json;
 use axum::extract::{Extension, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -26,25 +26,27 @@ pub(super) struct TermIndexQuery {
 /// Side-effect-free: never spawns a PTY during `GET`.
 pub(super) async fn serve_terminal_index(
     State(state): State<WebState>,
-    client_ext: Option<Extension<ClientAddr>>,
+    prov_ext: Option<Extension<RequestProvenance>>,
     headers: HeaderMap,
     Query(q): Query<TermIndexQuery>,
 ) -> Response {
-    if !state.is_allowed_listener_host(&headers) {
+    let prov = prov_ext.map(|e| e.0);
+    if !state.is_allowed_listener_host_for(&headers, prov) {
         return (StatusCode::FORBIDDEN, "Invalid Host header on loopback listener.").into_response();
     }
     let mut set_cookie: Option<String> = None;
     let mut details = state.auth.session_details(&headers);
     if details.is_none()
         && can_auto_bootstrap_loopback(
-            state.listener_is_loopback,
-            state.proxy_protocol,
-            client_ext.map(|e| e.0 .0.ip()),
+            prov.map_or(state.listener_is_loopback, |p| p.listener_is_loopback),
+            prov.map_or(state.proxy_protocol, |p| p.proxy_enabled),
+            prov.map(|p| p.peer_ip),
+            prov.map(|p| p.client_ip),
             &headers,
         )
     {
         let (sid, csrf) = state.auth.create_session_with_origin(Role::Operator, AuthOrigin::LoopbackAuto);
-        let secure = if state.secure_cookies { "; Secure" } else { "" };
+        let secure = if state.secure_cookies && !prov.is_some_and(|p| p.listener_is_loopback) { "; Secure" } else { "" };
         set_cookie = Some(format!(
             "{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECS}{secure}"
         ));

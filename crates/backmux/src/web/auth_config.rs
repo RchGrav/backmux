@@ -100,6 +100,10 @@ impl WebAuthConfig {
         Ok(p)
     }
 
+    pub fn has_any_auth(&self) -> bool {
+        self.spake2.is_some() || self.oidc_configured() || !self.webauthn_creds.is_empty()
+    }
+
     pub fn oidc_configured(&self) -> bool {
         self.oidc.enabled
             && !self.oidc.issuer.trim().is_empty()
@@ -200,7 +204,9 @@ pub fn is_lan_or_loopback(ip: IpAddr) -> bool {
 }
 
 /// Fail-closed startup bind gate:
-/// - Refuse plain `--http-only` on any non-loopback address.
+/// - Refuse plain `--http-only` / `--local-http` on any non-loopback address.
+/// - Refuse `--proxy-protocol` without at least one `--trusted-proxy` IP.
+/// - Refuse proxy listeners (`--proxy-protocol` or `--trusted-proxy`) without configured auth.
 /// - Refuse HTTPS on any non-loopback address until a Vault/SPAKE2+ password is set.
 pub fn validate_bind_policy(cfg: &ServerConfig, auth_cfg: &WebAuthConfig) -> Result<(), String> {
     if let Some(plain) = cfg.http_only {
@@ -209,9 +215,36 @@ pub fn validate_bind_policy(cfg: &ServerConfig, auth_cfg: &WebAuthConfig) -> Res
                 "Refusing unencrypted --http-only on non-loopback address {plain}. Bind 127.0.0.1 / ::1 or use HTTPS."
             ));
         }
-        return Ok(());
     }
-    if !is_loopback_ip(cfg.https_addr.ip()) && auth_cfg.spake2.is_none() {
+    if let Some(local) = cfg.local_http {
+        if !is_loopback_ip(local.ip()) {
+            return Err(format!(
+                "Refusing unencrypted --local-http on non-loopback address {local}. Bind 127.0.0.1 / ::1."
+            ));
+        }
+    }
+    if cfg.proxy_protocol && cfg.trusted_proxies.is_empty() {
+        return Err(
+            "Refusing --proxy-protocol without at least one --trusted-proxy IP.".into(),
+        );
+    }
+    let proxy_active = cfg.proxy_protocol
+        || !cfg.trusted_proxies.is_empty()
+        || cfg.proxy_http.is_some()
+        || cfg.proxy_https.is_some();
+    if proxy_active && !auth_cfg.has_any_auth() {
+        return Err(
+            "Refusing proxy mode without authentication configured. Set a password first with 'backmux web password'.".into(),
+        );
+    }
+    if cfg.http_only.is_none() && cfg.local_http.is_none() && cfg.proxy_http.is_none() && cfg.proxy_https.is_none() {
+        if !is_loopback_ip(cfg.https_addr.ip()) && auth_cfg.spake2.is_none() {
+            return Err(format!(
+                "Refusing to bind non-loopback address {} without a password. Set one first with 'backmux web password'.",
+                cfg.https_addr
+            ));
+        }
+    } else if cfg.remote_enabled && !is_loopback_ip(cfg.https_addr.ip()) && auth_cfg.spake2.is_none() {
         return Err(format!(
             "Refusing to bind non-loopback address {} without a password. Set one first with 'backmux web password'.",
             cfg.https_addr
@@ -285,6 +318,12 @@ mod tests {
         assert!(validate_bind_policy(&cfg, &auth).is_err());
         cfg.https_addr = "127.0.0.1:8443".parse().unwrap();
         assert!(validate_bind_policy(&cfg, &auth).is_ok());
+
+        // --proxy-protocol requires --trusted-proxy and configured auth even on loopback.
+        cfg.proxy_protocol = true;
+        assert!(validate_bind_policy(&cfg, &auth).is_err());
+        cfg.trusted_proxies = vec!["127.0.0.1".parse().unwrap()];
+        assert!(validate_bind_policy(&cfg, &auth).is_err());
 
         cfg.https_addr = "0.0.0.0:8443".parse().unwrap();
         auth.spake2 = Some(Spake2Verifier {

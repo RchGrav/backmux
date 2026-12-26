@@ -349,6 +349,17 @@ def main():
         # Cross-site fetch does NOT mint cookie
         st, hdrs, _ = raw_http(p1, "GET", "/", {"Accept": "text/html", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
         assert cookie_kv(hdrs) is None, "cross-site must not bootstrap loopback cookie"
+        # Forwarding headers on loopback listener must NEVER mint LoopbackAuto cookie!
+        for fh in [
+            {"X-Forwarded-For": "203.0.113.9"},
+            {"X-Forwarded-For": "127.0.0.1"},
+            {"Forwarded": "for=203.0.113.9"},
+            {"X-Real-IP": "203.0.113.9"},
+            {"X-Forwarded-Host": "127.0.0.1"},
+        ]:
+            h = {"Accept": "text/html", "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", **fh}
+            st, hdrs, _ = raw_http(p1, "GET", "/board", h)
+            assert cookie_kv(hdrs) is None, f"forwarding header {fh} must block LoopbackAuto"
         # Normal browser navigation auto-bootstraps LoopbackAuto
         st, hdrs, _ = raw_http(p1, "GET", "/board", {"Accept": "text/html", "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"})
         assert st == 200
@@ -377,11 +388,15 @@ def main():
         assert st == 403, f"expected 403 agent approve fence, got {st}"
         proc.terminate(); proc.wait(timeout=5); proc = None
 
-        # --- Gate 2: Fail-Closed Non-Loopback Bind ---
+        # --- Gate 2: Fail-Closed Non-Loopback Bind & Proxy Prerequisites ---
         r_plain = subprocess.run([BIN, "web", "--http-only", f"0.0.0.0:{free_port()}", "--project", proj], env=env, capture_output=True, text=True)
         assert r_plain.returncode != 0, "must refuse non-loopback --http-only"
         r_nopw = subprocess.run([BIN, "web", "--https-addr", f"0.0.0.0:{free_port()}", "--self-signed", "--project", proj], env=env, capture_output=True, text=True)
         assert r_nopw.returncode != 0, "must refuse non-loopback HTTPS without password"
+        r_pp_no_trust = subprocess.run([BIN, "web", "--proxy-http", f"127.0.0.1:{free_port()}", "--proxy-protocol", "--project", proj], env=env, capture_output=True, text=True)
+        assert r_pp_no_trust.returncode != 0, "must refuse --proxy-protocol without --trusted-proxy"
+        r_pp_no_auth = subprocess.run([BIN, "web", "--proxy-http", f"127.0.0.1:{free_port()}", "--proxy-protocol", "--trusted-proxy", "127.0.0.1", "--project", proj], env=env, capture_output=True, text=True)
+        assert r_pp_no_auth.returncode != 0, "must refuse proxy mode without auth configured"
 
         # --- Gate 3 & 4: SPAKE2+ Password, Persistent LAN CA, & Off-LAN Gate ---
         pw = "correct-phase1-horse!"
@@ -395,7 +410,7 @@ def main():
         ca_bytes_1 = open(ca_path, "rb").read()
 
         p_tls = free_port()
-        proc = subprocess.Popen([BIN, "web", "--https-addr", f"0.0.0.0:{p_tls}", "--self-signed", "--proxy-protocol", "--project", proj], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen([BIN, "web", "--https-addr", f"0.0.0.0:{p_tls}", "--self-signed", "--proxy-protocol", "--trusted-proxy", "127.0.0.1", "--project", proj], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         wait_up(p_tls, tls_ca=ca_path, proxy_v1=f"PROXY TCP4 127.0.0.1 127.0.0.1 55550 {p_tls}\r\n")
 
         # LAN IP allowed on LAN CA; public IP rejected 403 on LAN CA.
@@ -403,6 +418,11 @@ def main():
         assert st_lan == 200, f"expected 200 LAN IP, got {st_lan}"
         st_pub, _, _ = raw_http(p_tls, "GET", "/healthz", tls_ca=ca_path, proxy_v1=f"PROXY TCP4 203.0.113.5 127.0.0.1 55555 {p_tls}\r\n")
         assert st_pub == 403, f"expected 403 off-LAN on LAN CA, got {st_pub}"
+        # Forged X-Forwarded-For & malformed X-Forwarded-For checks from trusted proxy:
+        st_bad_xff, _, _ = raw_http(p_tls, "GET", "/healthz", {"X-Forwarded-For": "not-an-ip, 127.0.0.1"}, tls_ca=ca_path, proxy_v1=f"PROXY TCP4 127.0.0.1 127.0.0.1 55555 {p_tls}\r\n")
+        assert st_bad_xff == 403, f"expected 403 malformed XFF, got {st_bad_xff}"
+        st_forg_xff, h_forg, _ = raw_http(p_tls, "GET", "/board", {"Accept": "text/html", "X-Forwarded-For": "127.0.0.1, 203.0.113.9"}, tls_ca=ca_path, proxy_v1=f"PROXY TCP4 127.0.0.1 127.0.0.1 55555 {p_tls}\r\n")
+        assert cookie_kv(h_forg) is None, "forged XFF must never bootstrap LoopbackAuto"
 
         # Fetch /spake2.js and run real Node SPAKE2+ handshake!
         _, _, js_bytes = raw_http(p_tls, "GET", "/spake2.js", tls_ca=ca_path, proxy_v1=f"PROXY TCP4 127.0.0.1 127.0.0.1 55556 {p_tls}\r\n")
@@ -420,10 +440,21 @@ def main():
         # Manual cert allows off-LAN IP!
         man_ca_crt, man_crt, man_key = make_ca_and_leaf(tmp, "manual")
         p_man = free_port()
-        proc = subprocess.Popen([BIN, "web", "--https-addr", f"127.0.0.1:{p_man}", "--tls-cert", man_crt, "--tls-key", man_key, "--proxy-protocol", "--project", proj], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen([BIN, "web", "--https-addr", f"127.0.0.1:{p_man}", "--tls-cert", man_crt, "--tls-key", man_key, "--proxy-protocol", "--trusted-proxy", "127.0.0.1", "--project", proj], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         wait_up(p_man, tls_ca=man_ca_crt, proxy_v1=f"PROXY TCP4 127.0.0.1 127.0.0.1 55550 {p_man}\r\n")
         st_pub_ok, _, _ = raw_http(p_man, "GET", "/healthz", tls_ca=man_ca_crt, proxy_v1=f"PROXY TCP4 203.0.113.5 127.0.0.1 55555 {p_man}\r\n")
         assert st_pub_ok == 200, f"expected 200 off-LAN with manual cert, got {st_pub_ok}"
+        proc.terminate(); proc.wait(timeout=5); proc = None
+
+        # Decoupled simultaneous Local + Proxy listeners: Local stays reachable by plain HTTP even with PROXY protocol on Proxy port!
+        p_lo, p_prx = free_port(), free_port()
+        proc = subprocess.Popen([BIN, "web", "--local-http", f"127.0.0.1:{p_lo}", "--proxy-http", f"127.0.0.1:{p_prx}", "--proxy-protocol", "--trusted-proxy", "127.0.0.1", "--project", proj], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        wait_up(p_lo)
+        wait_up(p_prx, proxy_v1=f"PROXY TCP4 127.0.0.1 127.0.0.1 55550 {p_prx}\r\n")
+        st_lo_ok, _, _ = raw_http(p_lo, "GET", "/healthz")
+        assert st_lo_ok == 200
+        st_prx_ok, h_prx, _ = raw_http(p_prx, "GET", "/board", {"Accept": "text/html"}, proxy_v1=f"PROXY TCP4 127.0.0.1 127.0.0.1 55550 {p_prx}\r\n")
+        assert cookie_kv(h_prx) is None, "proxy listener must never auto-bootstrap LoopbackAuto"
         proc.terminate(); proc.wait(timeout=5); proc = None
 
         # --- Gate 5: SPAKE2+ + Rate Limit + OIDC (PKCE S256 + ES256) + WebAuthn ---

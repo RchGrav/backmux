@@ -1,6 +1,7 @@
-//! Rendering for the floating Backmux Web & ACME Server panel (80x24 and 120x40).
+//! Rendering for the checkable Backmux Web & ACME Server panel and `?` help cards.
+use super::help_cards::{help_card_for, wrap_lines};
 use super::{
-    Field, RenderedWeb, Span, WebPanel, ROLE_ACCENT, ROLE_DIM, ROLE_ERR, ROLE_KEY, ROLE_NORMAL,
+    Page, RenderedWeb, Span, WebPanel, ROLE_ACCENT, ROLE_DIM, ROLE_ERR, ROLE_KEY, ROLE_NORMAL,
     ROLE_OK, ROLE_SELECTED, ROLE_WARN,
 };
 use crate::web::manage::local_base_url;
@@ -66,9 +67,7 @@ fn cert_line(label: &str, slot: &CertSlotStatus, max: usize) -> (String, u8) {
         .as_deref()
         .map(|r| format!("  last:{r}"))
         .unwrap_or_default();
-    let role = if slot.last_result.as_deref() == Some("ok")
-        || slot.last_result.as_deref() == Some("cached")
-    {
+    let role = if matches!(slot.last_result.as_deref(), Some("ok" | "cached")) {
         ROLE_OK
     } else if slot.last_result.is_some() {
         ROLE_WARN
@@ -79,6 +78,21 @@ fn cert_line(label: &str, slot: &CertSlotStatus, max: usize) -> (String, u8) {
 }
 
 impl WebPanel {
+    pub(super) fn tab_bar_text(&self) -> String {
+        let mk = |on: bool| if on { "✓" } else { " " };
+        let cur = |p: Page, lbl: &str| {
+            if self.page == p { format!(">{lbl}<") } else { format!(" {lbl} ") }
+        };
+        let help = if self.help_mode { "[? ON]" } else { "[?]" };
+        format!(
+            " {} {} {} {}  {help}",
+            cur(Page::Local, &format!("[{}] Local", mk(self.config.is_local_enabled()))),
+            cur(Page::Proxy, &format!("[{}] Proxy", mk(self.config.is_proxy_enabled()))),
+            cur(Page::Remote, &format!("[{}] Remote", mk(self.config.is_remote_enabled()))),
+            cur(Page::Advanced, "Advanced"),
+        )
+    }
+
     pub fn render(&mut self, rows: usize, cols: usize) -> RenderedWeb {
         self.last_rows = rows.max(1);
         self.last_cols = cols.max(1);
@@ -96,14 +110,9 @@ impl WebPanel {
             ..Default::default()
         };
 
-        let mut r: usize = 0;
         let push = |out: &mut RenderedWeb, row: usize, text: String, role: u8| {
             if row < rows {
-                out.spans.push(Span {
-                    text,
-                    role,
-                    row: row as u16,
-                });
+                out.spans.push(Span { text, role, row: row as u16 });
             }
         };
 
@@ -113,110 +122,104 @@ impl WebPanel {
         } else {
             "○ Stopped".into()
         };
-        let state_role = if self.status.running { ROLE_OK } else { ROLE_DIM };
         let url = local_base_url(&self.status, &self.config);
-        push(&mut out, r, clip(&format!(" {state_txt}  {url}"), w), state_role);
-        r += 1;
+        push(
+            &mut out,
+            0,
+            clip(&format!(" {state_txt}  {url}"), w),
+            if self.status.running { ROLE_OK } else { ROLE_DIM },
+        );
 
-        // Row 1: Action buttons bar
-        if r < rows {
+        // Row 1: Checkable mode tabs + [?] Help Mode switch
+        push(&mut out, 1, clip(&self.tab_bar_text(), w), ROLE_ACCENT);
+
+        // Row 2: Action buttons bar OR concise Help Mode banner
+        if self.help_mode {
+            push(
+                &mut out,
+                2,
+                clip(" Help mode: click any option for details (? to exit)", w),
+                ROLE_WARN,
+            );
+        } else {
             let btns = if self.status.running {
                 " [s] Stop  [R] Restart  [o] Open  [n] Renew  [r] Refresh"
             } else {
-                " [s] Start  [o] Open  [m] Mode  [a] ACME  [r] Refresh"
+                " [s] Start  [o] Open  [?] Help  [r] Refresh"
             };
-            push(&mut out, r, clip(btns, w), ROLE_KEY);
-            r += 1;
+            push(&mut out, 2, clip(btns, w), ROLE_KEY);
         }
 
-        // Editable config rows
-        for (idx, &field) in Field::ALL.iter().enumerate() {
-            if r + 3 >= rows {
-                break;
-            }
+        // Rows 3..: Active page fields (scrolled cleanly on Advanced / short terminals)
+        let fields = self.page.fields();
+        let reserved_bottom = if rows >= 14 { 4 } else { 1 };
+        let list_cap = rows.saturating_sub(3 + reserved_bottom).max(1);
+        if self.sel >= fields.len() {
+            self.sel = fields.len().saturating_sub(1);
+        }
+        if self.sel < self.scroll {
+            self.scroll = self.sel;
+        }
+        if self.sel >= self.scroll + list_cap {
+            self.scroll = self.sel + 1 - list_cap;
+        }
+        let mut r = 3;
+        for (idx, &field) in fields.iter().enumerate().skip(self.scroll).take(list_cap) {
             let selected = idx == self.sel;
+            let dimmed = self.field_dimmed(field);
             let val = if self.editing == Some(field) {
                 format!("{}_", self.edit_buf)
             } else {
                 let v = self.field_value(field);
-                if v.is_empty() {
-                    "(unset)".into()
-                } else {
-                    v
-                }
+                if v.is_empty() { "(unset)".into() } else { v }
             };
             let prefix = if selected { "▸" } else { " " };
-            let line = format!("{prefix} {:<11} {}", field.label(), val);
+            let note = if dimmed { "  (off)" } else { "" };
+            let line = format!("{prefix} {:<15} {val}{note}", field.label());
             let role = if self.editing == Some(field) {
                 ROLE_ACCENT
             } else if selected {
                 ROLE_SELECTED
+            } else if dimmed {
+                ROLE_DIM
             } else {
                 ROLE_NORMAL
             };
-            let clipped = clip(&line, w);
             if self.editing == Some(field) {
                 out.cursor_visible = true;
                 out.cursor_row = r as i16;
-                out.cursor_col = (14 + self.edit_buf.chars().count()).min(w.saturating_sub(1)) as i16;
+                out.cursor_col = (18 + self.edit_buf.chars().count()).min(w.saturating_sub(1)) as i16;
             }
-            push(&mut out, r, clipped, role);
+            push(&mut out, r, clip(&line, w), role);
             r += 1;
         }
 
-        // Certificate status lines (when space permits)
-        if r + 2 < rows {
+        // Certificate summary & token file path (never secrets)
+        if reserved_bottom >= 4 {
+            let base = rows - 4;
             let (ip_line, ip_role) = cert_line("IP", &self.status.ip_cert, w);
-            push(&mut out, r, ip_line, ip_role);
-            r += 1;
+            push(&mut out, base, ip_line, ip_role);
             let (fq_line, fq_role) = cert_line("FQDN", &self.status.fqdn_cert, w);
-            push(&mut out, r, fq_line, fq_role);
-            r += 1;
-        }
-
-        // Token FILE PATH only (never secret contents!); keep filename visible when clipped.
-        if r + 1 < rows {
+            push(&mut out, base + 1, fq_line, fq_role);
             let tok_path = self
                 .status
                 .operator_token_path
                 .clone()
                 .unwrap_or_else(|| self.store_dir.join("web/operator.token").display().to_string());
-            push(&mut out, r, clip_tail("  Token file: ", &tok_path, w), ROLE_DIM);
-            r += 1;
+            push(&mut out, base + 2, clip_tail("  Token file: ", &tok_path, w), ROLE_DIM);
         }
 
-        // Live project Todo summary
-        if r + 1 < rows && self.todo_summary.is_object() {
-            let proj = self.todo_summary["project"].as_str().unwrap_or("project");
-            let sup = if self.todo_summary["supervisor_active"].as_bool() == Some(true) {
-                "sup:on"
-            } else {
-                "sup:off"
-            };
-            let todo_n = self.todo_summary["counts"]["Todo"].as_i64().unwrap_or(0);
-            let prog_n = self.todo_summary["counts"]["In Progress"].as_i64().unwrap_or(0);
-            let rev_n = self.todo_summary["counts"]["Human Review"].as_i64().unwrap_or(0);
-            push(
-                &mut out,
-                r,
-                clip(
-                    &format!("  Todo ({proj}): {todo_n} Todo  {prog_n} Active  {rev_n} Review  {sup}"),
-                    w,
-                ),
-                ROLE_ACCENT,
-            );
-            r += 1;
-        }
-
-        // Footer hint pinned to bottom row
-        let _ = r;
         let footer = if self.editing.is_some() {
             " Enter Save  Esc Cancel"
+        } else if self.help_mode {
+            " Click or Enter any option for details  ? Exit help  Esc Close"
         } else {
-            " j/k Move  e/Enter Edit  s Start/Stop  o Open  n Renew  q Close"
+            " 1-4 Tabs  Space Toggle  Enter Edit  ? Help  s Start/Stop  q Close"
         };
         if rows > 0 {
-            let last_role = if self.notice.as_deref().is_some_and(|s| s.contains("fail") || s.contains("Invalid")) {
+            let last_role = if self.notice.as_deref().is_some_and(|s| {
+                s.contains("fail") || s.contains("Invalid") || s.contains("requires") || s.contains("Set ")
+            }) {
                 ROLE_ERR
             } else {
                 ROLE_DIM
@@ -224,5 +227,37 @@ impl WebPanel {
             push(&mut out, rows - 1, clip(footer, w), last_role);
         }
         out
+    }
+
+    pub fn render_help_card(&self, max_rows: usize, max_cols: usize) -> Option<RenderedWeb> {
+        let field = self.active_help?;
+        let card = help_card_for(field);
+        let inner_w = max_cols.saturating_sub(4).clamp(24, 74);
+        let wrapped = wrap_lines(card.body, inner_w);
+        let mut out = RenderedWeb {
+            title: card.title.into(),
+            title_right: "[×]".into(),
+            cursor_row: -1,
+            cursor_col: -1,
+            cursor_visible: false,
+            ..Default::default()
+        };
+        let cap = max_rows.saturating_sub(1).max(4);
+        for (i, line) in wrapped.into_iter().take(cap).enumerate() {
+            let role = if matches!(
+                line.as_str(),
+                "What it does" | "How the On/Off switch behaves" | "How it behaves" | "Security caveat"
+            ) {
+                ROLE_ACCENT
+            } else {
+                ROLE_NORMAL
+            };
+            out.spans.push(Span {
+                text: format!(" {line}"),
+                role,
+                row: i as u16,
+            });
+        }
+        Some(out)
     }
 }

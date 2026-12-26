@@ -29,6 +29,10 @@ pub struct ServerConfig {
     pub http_addr: SocketAddr,
     pub https_addr: SocketAddr,
     pub http_only: Option<SocketAddr>,
+    pub local_http: Option<SocketAddr>,
+    pub proxy_http: Option<SocketAddr>,
+    pub proxy_https: Option<SocketAddr>,
+    pub remote_enabled: bool,
     pub external_https_port: Option<u16>,
     pub no_http_redirect: bool,
     pub acme_directory: String,
@@ -58,6 +62,10 @@ impl Default for ServerConfig {
             http_addr: "0.0.0.0:80".parse().unwrap(),
             https_addr: "0.0.0.0:443".parse().unwrap(),
             http_only: None,
+            local_http: None,
+            proxy_http: None,
+            proxy_https: None,
+            remote_enabled: false,
             external_https_port: None,
             no_http_redirect: false,
             acme_directory: LetsEncrypt::Staging.url().to_string(),
@@ -105,6 +113,19 @@ pub fn parse_args(args: &[String]) -> Result<ServerConfig, String> {
                 let raw = next(&mut i)?;
                 cfg.http_only = Some(raw.parse().map_err(|e| format!("Invalid --http-only: {e}"))?);
             }
+            "--local-http" => {
+                let raw = next(&mut i)?;
+                cfg.local_http = Some(raw.parse().map_err(|e| format!("Invalid --local-http: {e}"))?);
+            }
+            "--proxy-http" => {
+                let raw = next(&mut i)?;
+                cfg.proxy_http = Some(raw.parse().map_err(|e| format!("Invalid --proxy-http: {e}"))?);
+            }
+            "--proxy-https" => {
+                let raw = next(&mut i)?;
+                cfg.proxy_https = Some(raw.parse().map_err(|e| format!("Invalid --proxy-https: {e}"))?);
+            }
+            "--remote-enabled" => cfg.remote_enabled = true,
             "--external-https-port" => {
                 cfg.external_https_port = Some(
                     next(&mut i)?
@@ -213,11 +234,14 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         });
     }
 
-    let tls_active = cfg.http_only.is_none();
+    let has_multi_proxy = cfg.local_http.is_some() || cfg.proxy_http.is_some() || cfg.proxy_https.is_some();
+    let tls_active = cfg.proxy_https.is_some() || cfg.remote_enabled || (cfg.http_only.is_none() && !has_multi_proxy);
     let listener_is_loopback = if let Some(plain) = cfg.http_only {
-        is_loopback_ip(plain.ip())
+        is_loopback_ip(plain.ip()) && !cfg.proxy_protocol && cfg.trusted_proxies.is_empty()
+    } else if has_multi_proxy && !cfg.remote_enabled {
+        false
     } else {
-        is_loopback_ip(cfg.https_addr.ip())
+        is_loopback_ip(cfg.https_addr.ip()) && !cfg.proxy_protocol && cfg.trusted_proxies.is_empty()
     };
     let tls_provenance = TlsProvenanceCell::new(if !tls_active {
         TlsProvenance::PlainHttp
@@ -225,6 +249,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         TlsProvenance::LanCaOrSelfSigned
     });
     let loop_gate = LoopGate {
+        listener_is_loopback,
         proxy_protocol: cfg.proxy_protocol,
         trusted_proxies: Arc::from(cfg.trusted_proxies.clone()),
         tls_provenance: tls_provenance.clone(),
@@ -317,6 +342,69 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         return res;
     }
 
+    if let Some(local_addr) = cfg.local_http {
+        let local_listener = TcpListener::bind(local_addr)
+            .await
+            .map_err(|e| format!("Failed to bind --local-http {local_addr}: {e}"))?;
+        let bound = local_listener.local_addr().map_err(|e| e.to_string())?;
+        let local_gate = LoopGate {
+            listener_is_loopback: true,
+            proxy_protocol: false,
+            trusted_proxies: Arc::from([]),
+            tls_provenance: TlsProvenanceCell::new(TlsProvenance::PlainHttp),
+        };
+        tracker.update(|st| {
+            st.running = true;
+            st.http_addr = Some(bound.to_string());
+            st.local_url = Some(format!("http://{bound}"));
+        });
+        eprintln!("backmux web: local listener on http://{bound} (never PROXY protocol)");
+        if !cfg.remote_enabled && cfg.proxy_http.is_none() && cfg.proxy_https.is_none() {
+            write_status_file(cfg.status_file.as_deref(), Some(bound), None, false);
+            let res = serve_plain_loop(local_listener, app, local_gate, shutdown_rx).await;
+            tracker.update(|st| st.running = false);
+            let _ = shutdown_tx.send(true);
+            for h in bg_tasks { let _ = h.await; }
+            return res;
+        }
+        let local_app = app.clone();
+        let local_rx = shutdown_rx.clone();
+        bg_tasks.push(tokio::spawn(async move {
+            let _ = serve_plain_loop(local_listener, local_app, local_gate, local_rx).await;
+        }));
+    }
+
+    if let Some(proxy_addr) = cfg.proxy_http {
+        let proxy_listener = TcpListener::bind(proxy_addr)
+            .await
+            .map_err(|e| format!("Failed to bind --proxy-http {proxy_addr}: {e}"))?;
+        let bound = proxy_listener.local_addr().map_err(|e| e.to_string())?;
+        let proxy_gate = LoopGate {
+            listener_is_loopback: false,
+            proxy_protocol: cfg.proxy_protocol,
+            trusted_proxies: Arc::from(cfg.trusted_proxies.clone()),
+            tls_provenance: TlsProvenanceCell::new(TlsProvenance::PlainHttp),
+        };
+        eprintln!("backmux web: proxy HTTP listener on http://{bound}");
+        if !cfg.remote_enabled && cfg.proxy_https.is_none() {
+            tracker.update(|st| {
+                st.running = true;
+                if st.local_url.is_none() { st.local_url = Some(format!("http://{bound}")); }
+            });
+            write_status_file(cfg.status_file.as_deref(), Some(bound), None, false);
+            let res = serve_plain_loop(proxy_listener, app, proxy_gate, shutdown_rx).await;
+            tracker.update(|st| st.running = false);
+            let _ = shutdown_tx.send(true);
+            for h in bg_tasks { let _ = h.await; }
+            return res;
+        }
+        let proxy_app = app.clone();
+        let proxy_rx = shutdown_rx.clone();
+        bg_tasks.push(tokio::spawn(async move {
+            let _ = serve_plain_loop(proxy_listener, proxy_app, proxy_gate, proxy_rx).await;
+        }));
+    }
+
     let resolver = Arc::new(DynamicCertResolver::new());
     let manual_tls = match (&cfg.tls_cert, &cfg.tls_key) {
         (Some(crt), Some(key)) => {
@@ -354,9 +442,14 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         (None, None) => false,
     };
 
-    let https_listener = TcpListener::bind(cfg.https_addr)
+    let tls_bind = if cfg.remote_enabled || cfg.proxy_https.is_none() {
+        cfg.https_addr
+    } else {
+        cfg.proxy_https.unwrap()
+    };
+    let https_listener = TcpListener::bind(tls_bind)
         .await
-        .map_err(|e| format!("Failed to bind HTTPS listener {}: {e}", cfg.https_addr))?;
+        .map_err(|e| format!("Failed to bind HTTPS listener {tls_bind}: {e}"))?;
     let https_bound = https_listener.local_addr().map_err(|e| e.to_string())?;
 
     let mut http_bound = None;

@@ -50,3 +50,5 @@ struct bm_web_outcome bm_web_key(struct bm_web *web, const unsigned char *key, s
 struct bm_web_outcome bm_web_mouse(struct bm_web *web, uint8_t button, int16_t body_row,
                                  int16_t body_col, bool release);
 struct bm_web_frame bm_web_render(struct bm_web *web, uint16_t body_rows, uint16_t body_cols);
+struct bm_web_frame bm_web_help_card(struct bm_web *web, uint16_t max_rows, uint16_t max_cols);
+void bm_web_close_help_card(struct bm_web *web);

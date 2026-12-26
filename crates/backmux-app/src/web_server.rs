@@ -59,6 +59,9 @@ pub struct BmWeb {
     title_right_buf: CString,
     span_texts: Vec<CString>,
     spans: Vec<BmWebSpan>,
+    help_title_buf: CString,
+    help_span_texts: Vec<CString>,
+    help_spans: Vec<BmWebSpan>,
     notice_buf: CString,
 }
 
@@ -112,6 +115,9 @@ pub unsafe extern "C" fn bm_web_open(
         title_right_buf: CString::default(),
         span_texts: Vec::new(),
         spans: Vec::new(),
+        help_title_buf: CString::default(),
+        help_span_texts: Vec::new(),
+        help_spans: Vec::new(),
         notice_buf: CString::default(),
     }))
 }
@@ -243,5 +249,58 @@ pub unsafe extern "C" fn bm_web_render(
         cursor_row: rendered.cursor_row,
         cursor_col: rendered.cursor_col,
         cursor_visible: rendered.cursor_visible,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_web_help_card(
+    web: *mut BmWeb,
+    max_rows: u16,
+    max_cols: u16,
+) -> BmWebFrame {
+    let empty = BmWebFrame {
+        title: std::ptr::null(),
+        title_right: std::ptr::null(),
+        spans: std::ptr::null(),
+        span_count: 0,
+        cursor_row: -1,
+        cursor_col: -1,
+        cursor_visible: false,
+    };
+    let Some(w) = web.as_mut() else {
+        return empty;
+    };
+    let Some(rendered) = w.panel.render_help_card(usize::from(max_rows), usize::from(max_cols)) else {
+        return empty;
+    };
+    w.help_title_buf = cstring_lossy(&rendered.title);
+    w.help_span_texts.clear();
+    w.help_spans.clear();
+    for sp in &rendered.spans {
+        w.help_span_texts.push(cstring_lossy(&sp.text));
+    }
+    for (sp, cstr) in rendered.spans.iter().zip(w.help_span_texts.iter()) {
+        w.help_spans.push(BmWebSpan {
+            text: cstr.as_ptr(),
+            len: cstr.as_bytes().len(),
+            role: sp.role,
+            row: sp.row,
+        });
+    }
+    BmWebFrame {
+        title: w.help_title_buf.as_ptr(),
+        title_right: c"[\u{00d7}]".as_ptr(),
+        spans: w.help_spans.as_ptr(),
+        span_count: w.help_spans.len(),
+        cursor_row: -1,
+        cursor_col: -1,
+        cursor_visible: false,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_web_close_help_card(web: *mut BmWeb) {
+    if let Some(w) = web.as_mut() {
+        w.panel.close_help_card();
     }
 }

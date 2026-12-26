@@ -1,4 +1,7 @@
-//! Optional HAProxy PROXY protocol v1 and v2 parser for TCP passthrough topologies.
+//! Optional HAProxy PROXY protocol v1 and v2 parser for TCP passthrough topologies,
+//! plus fail-closed right-to-left `X-Forwarded-For` resolution and listener provenance.
+use super::auth_config::canonical_ip;
+use axum::http::HeaderMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -10,7 +13,22 @@ const MAX_V1_LEN: usize = 108;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClientAddr(pub SocketAddr);
 
-/// Read an optional PROXY protocol v1 or v2 header from a freshly accepted TCP stream.
+/// Per-request listener provenance attached by `server_loops` before routing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequestProvenance {
+    pub peer_ip: IpAddr,
+    pub client_ip: IpAddr,
+    pub listener_is_loopback: bool,
+    pub proxy_enabled: bool,
+}
+
+/// True when `peer_ip` matches any explicitly authorized proxy IP (canonicalized).
+pub fn is_trusted_proxy(peer_ip: IpAddr, trusted_proxies: &[IpAddr]) -> bool {
+    let canon = canonical_ip(peer_ip);
+    trusted_proxies.iter().any(|p| canonical_ip(*p) == canon)
+}
+
+/// Read a PROXY protocol v1 or v2 header from a freshly accepted TCP stream.
 /// Returns the original `peer` address on `LOCAL` / `UNKNOWN` headers.
 pub async fn read_proxy_protocol<S: AsyncRead + Unpin>(
     stream: &mut S,
@@ -75,7 +93,7 @@ fn parse_v1_line(line: &str, peer: SocketAddr) -> io::Result<SocketAddr> {
     let src_port: u16 = parts[4]
         .parse()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid PROXY v1 port."))?;
-    Ok(SocketAddr::new(src_ip, src_port))
+    Ok(SocketAddr::new(canonical_ip(src_ip), src_port))
 }
 
 async fn read_v2<S: AsyncRead + Unpin>(
@@ -113,33 +131,76 @@ async fn read_v2<S: AsyncRead + Unpin>(
         0x20 if payload.len() >= 36 => {
             let octets: [u8; 16] = payload[0..16].try_into().unwrap();
             let port = u16::from_be_bytes([payload[32], payload[33]]);
-            Ok(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(octets)), port))
+            Ok(SocketAddr::new(canonical_ip(IpAddr::V6(Ipv6Addr::from(octets))), port))
         }
         _ => Ok(peer),
     }
 }
 
-/// Extract a client IP from `X-Forwarded-For` when the TCP peer is explicitly trusted.
+fn resolve_xff_tokens<'a>(
+    peer_ip: IpAddr,
+    trusted_proxies: &[IpAddr],
+    tokens: impl DoubleEndedIterator<Item = &'a str>,
+) -> Result<IpAddr, &'static str> {
+    let mut last_valid: Option<IpAddr> = None;
+    for raw in tokens.rev() {
+        let tok = raw.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        let ip = tok
+            .parse::<IpAddr>()
+            .map(canonical_ip)
+            .map_err(|_| "Malformed X-Forwarded-For header from trusted proxy.")?;
+        last_valid = Some(ip);
+        if !is_trusted_proxy(ip, trusted_proxies) {
+            return Ok(ip);
+        }
+    }
+    Ok(last_valid.unwrap_or(peer_ip))
+}
+
+/// Resolve client IP across all `X-Forwarded-For` header lines right-to-left
+/// when the TCP peer is explicitly trusted. Fails closed on malformed entries.
+pub fn resolve_client_ip_headers(
+    peer: SocketAddr,
+    trusted_proxies: &[IpAddr],
+    headers: &HeaderMap,
+) -> Result<IpAddr, &'static str> {
+    let peer_ip = canonical_ip(peer.ip());
+    if !is_trusted_proxy(peer_ip, trusted_proxies) {
+        return Ok(peer_ip);
+    }
+    let mut tokens: Vec<&str> = Vec::new();
+    for val in headers.get_all("x-forwarded-for") {
+        let s = val
+            .to_str()
+            .map_err(|_| "Malformed X-Forwarded-For header from trusted proxy.")?;
+        tokens.extend(s.split(','));
+    }
+    resolve_xff_tokens(peer_ip, trusted_proxies, tokens.into_iter())
+}
+
+/// Extract a client IP from a single `X-Forwarded-For` value right-to-left.
 pub fn resolve_client_ip(
     peer: SocketAddr,
     trusted_proxies: &[IpAddr],
     x_forwarded_for: Option<&str>,
 ) -> IpAddr {
-    if trusted_proxies.contains(&peer.ip()) {
-        if let Some(first) = x_forwarded_for
-            .and_then(|v| v.split(',').next())
-            .map(str::trim)
-            .and_then(|s| s.parse::<IpAddr>().ok())
-        {
-            return first;
-        }
+    let peer_ip = canonical_ip(peer.ip());
+    if !is_trusted_proxy(peer_ip, trusted_proxies) {
+        return peer_ip;
     }
-    peer.ip()
+    let Some(raw) = x_forwarded_for else {
+        return peer_ip;
+    };
+    resolve_xff_tokens(peer_ip, trusted_proxies, raw.split(',')).unwrap_or(peer_ip)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
 
     #[tokio::test]
     async fn parses_proxy_v1_and_v2_headers() {
@@ -152,7 +213,7 @@ mod tests {
 
         let mut v2 = Vec::new();
         v2.extend_from_slice(V2_SIGNATURE);
-        v2.extend_from_slice(&[0x21, 0x11, 0x00, 0x0c]); // v2 PROXY, TCPv4, 12 bytes
+        v2.extend_from_slice(&[0x21, 0x11, 0x00, 0x0c]);
         v2.extend_from_slice(&[198, 51, 100, 42, 127, 0, 0, 1]);
         v2.extend_from_slice(&51234u16.to_be_bytes());
         v2.extend_from_slice(&443u16.to_be_bytes());
@@ -163,15 +224,36 @@ mod tests {
     }
 
     #[test]
-    fn trusts_xff_only_from_configured_proxy() {
-        let proxy: SocketAddr = "10.0.0.2:40000".parse().unwrap();
+    fn resolves_xff_right_to_left_and_fails_closed() {
+        let proxy: SocketAddr = "127.0.0.1:40000".parse().unwrap();
         let direct: SocketAddr = "198.51.100.9:40000".parse().unwrap();
+        let trusted = [proxy.ip()];
+
+        // Forged client-prepended 127.0.0.1 must resolve to the rightmost untrusted hop.
+        let mut h = HeaderMap::new();
+        h.append("x-forwarded-for", HeaderValue::from_static("127.0.0.1, 203.0.113.9, 127.0.0.1"));
         assert_eq!(
-            resolve_client_ip(proxy, &[proxy.ip()], Some("203.0.113.7, 10.0.0.2")),
-            "203.0.113.7".parse::<IpAddr>().unwrap()
+            resolve_client_ip_headers(proxy, &trusted, &h).unwrap(),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
         );
+
+        // Multiple header lines concatenated in wire order.
+        let mut hm = HeaderMap::new();
+        hm.append("x-forwarded-for", HeaderValue::from_static("127.0.0.1"));
+        hm.append("x-forwarded-for", HeaderValue::from_static("203.0.113.42"));
         assert_eq!(
-            resolve_client_ip(direct, &[proxy.ip()], Some("203.0.113.7")),
+            resolve_client_ip_headers(proxy, &trusted, &hm).unwrap(),
+            "203.0.113.42".parse::<IpAddr>().unwrap()
+        );
+
+        // Malformed entry from trusted proxy fails closed.
+        let mut bad = HeaderMap::new();
+        bad.append("x-forwarded-for", HeaderValue::from_static("not-an-ip, 127.0.0.1"));
+        assert!(resolve_client_ip_headers(proxy, &trusted, &bad).is_err());
+
+        // Untrusted direct peer cannot spoof XFF.
+        assert_eq!(
+            resolve_client_ip_headers(direct, &trusted, &hm).unwrap(),
             direct.ip()
         );
     }

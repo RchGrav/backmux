@@ -121,8 +121,39 @@ void mux_web_key(struct mux *m, const unsigned char *k, size_t n) {
     m->dirty = true;
 }
 
+static void help_card_rect(const struct mux *m, int *x, int *y, int *w, int *h, int span_count) {
+    int cw = m->tcols < 78 ? m->tcols - 4 : 78;
+    if (cw < 32) cw = m->tcols;
+    int ch = span_count + 2;
+    if (ch > m->arows - 2) ch = m->arows - 2;
+    if (ch < 6) ch = m->arows;
+    int cx = m->web_win.x + 6;
+    int cy = m->web_win.y + 2;
+    if (cx + cw > m->tcols) cx = m->tcols - cw;
+    if (cy + ch > m->arows) cy = m->arows - ch;
+    if (cx < 0) cx = 0;
+    if (cy < 0) cy = 0;
+    *x = cx; *y = cy; *w = cw; *h = ch;
+}
+
 bool mux_web_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (m->fl != FL_NONE || !mux_web_open(m)) return false;
+    bool press = !release && (b & 32) == 0 && (b & 64) == 0;
+    if (press) {
+        struct bm_web_frame hc = bm_web_help_card(m->web, (uint16_t)(m->arows > 2 ? m->arows - 2 : 4),
+                                                  (uint16_t)(m->tcols > 4 ? m->tcols - 4 : 4));
+        if (hc.title && hc.title[0]) {
+            int hx, hy, hw, hh;
+            help_card_rect(m, &hx, &hy, &hw, &hh, (int)hc.span_count);
+            if (row >= hy && row < hy + hh && col >= hx && col < hx + hw) {
+                if (row == hy && col >= hx + hw - 4 && col <= hx + hw - 2) {
+                    bm_web_close_help_card(m->web);
+                    m->dirty = true;
+                }
+                return true;
+            }
+        }
+    }
     if (m->web_win.grab == FW_NONE &&
         (m->pn.held != PANEL_NONE || m->todo_win.grab != FW_NONE || m->changes_win.grab != FW_NONE ||
          (m->chat && chat_dragging(m->chat)) ||
@@ -206,5 +237,22 @@ void mux_web_draw(struct mux *m, struct comp_want *want) {
         }
     } else if (float_part_at(f, want->cursor_row, want->cursor_col) != FP_NONE) {
         want->cursor_visible = false;
+    }
+    struct bm_web_frame hc = bm_web_help_card(m->web, (uint16_t)(m->arows > 2 ? m->arows - 2 : 4),
+                                              (uint16_t)(m->tcols > 4 ? m->tcols - 4 : 4));
+    if (hc.title && hc.title[0]) {
+        int hx, hy, hw, hh;
+        help_card_rect(m, &hx, &hy, &hw, &hh, (int)hc.span_count);
+        mux_draw_frame(m, hy, hx, hh, hw, hc.title, NULL);
+        const struct comp_style *tst = float_title_style(true);
+        comp_fill(m->comp, hy, hx, hw, tst);
+        mux_put(m, hy, hx + 1, hw - 6, hc.title, tst);
+        mux_put(m, hy, hx + hw - 4, 3, "[\xc3\x97]", tst);
+        for (size_t i = 0; i < hc.span_count; i++) {
+            const struct bm_web_span *sp = &hc.spans[i];
+            int r = (int)sp->row;
+            if (r < 0 || r >= hh - 2 || !sp->text || !sp->len) continue;
+            comp_text(m->comp, hy + 1 + r, hx + 1, hw - 2, sp->text, sp->len, web_style(sp->role));
+        }
     }
 }
