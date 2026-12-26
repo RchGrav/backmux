@@ -44,7 +44,12 @@ impl WebMode {
 #[serde(default)]
 pub struct WebConfigFile {
     pub mode: WebMode,
+    pub local_enabled: Option<bool>,
+    pub proxy_enabled: Option<bool>,
+    pub remote_enabled: Option<bool>,
     pub http_only_addr: String,
+    pub proxy_addr: String,
+    pub proxy_tls: bool,
     pub http_addr: String,
     pub https_addr: String,
     pub external_https_port: Option<u16>,
@@ -65,7 +70,12 @@ impl Default for WebConfigFile {
     fn default() -> Self {
         Self {
             mode: WebMode::HttpOnly,
+            local_enabled: Some(true),
+            proxy_enabled: Some(false),
+            remote_enabled: Some(false),
             http_only_addr: "127.0.0.1:8787".into(),
+            proxy_addr: "127.0.0.1:8788".into(),
+            proxy_tls: false,
             http_addr: "0.0.0.0:80".into(),
             https_addr: "0.0.0.0:443".into(),
             external_https_port: None,
@@ -85,6 +95,28 @@ impl Default for WebConfigFile {
 }
 
 impl WebConfigFile {
+    pub fn is_local_enabled(&self) -> bool {
+        self.local_enabled.unwrap_or(self.mode == WebMode::HttpOnly)
+    }
+
+    pub fn is_proxy_enabled(&self) -> bool {
+        self.proxy_enabled.unwrap_or(self.mode == WebMode::ReverseProxy)
+    }
+
+    pub fn is_remote_enabled(&self) -> bool {
+        self.remote_enabled.unwrap_or(self.mode == WebMode::Edge)
+    }
+
+    pub fn sync_legacy_mode(&mut self) {
+        if self.is_remote_enabled() {
+            self.mode = WebMode::Edge;
+        } else if self.is_proxy_enabled() {
+            self.mode = WebMode::ReverseProxy;
+        } else {
+            self.mode = WebMode::HttpOnly;
+        }
+    }
+
     pub fn path(store_dir: &Path) -> PathBuf {
         store_dir.join("web").join(CONFIG_FILE)
     }
@@ -106,28 +138,29 @@ impl WebConfigFile {
     }
 
     /// Convert persisted settings into `backmux web` CLI arguments.
+    /// Unchecked modes emit no listener flags and have zero runtime effect.
     pub fn to_cli_args(&self, project_root: Option<&Path>) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(root) = project_root {
             args.push("--project".into());
             args.push(root.display().to_string());
         }
-        match self.mode {
-            WebMode::HttpOnly => {
-                args.push("--http-only".into());
+        let local = self.is_local_enabled();
+        let proxy = self.is_proxy_enabled();
+        let remote = self.is_remote_enabled();
+
+        if local && !proxy && !remote {
+            args.push("--http-only".into());
+            args.push(self.http_only_addr.clone());
+        } else {
+            if local {
+                args.push("--local-http".into());
                 args.push(self.http_only_addr.clone());
             }
-            WebMode::Edge => {
-                args.push("--http-addr".into());
-                args.push(self.http_addr.clone());
-                args.push("--https-addr".into());
-                args.push(self.https_addr.clone());
-            }
-            WebMode::ReverseProxy => {
-                args.push("--http-addr".into());
-                args.push(self.http_addr.clone());
-                args.push("--https-addr".into());
-                args.push(self.https_addr.clone());
+            if proxy {
+                let flag = if self.proxy_tls { "--proxy-https" } else { "--proxy-http" };
+                args.push(flag.into());
+                args.push(self.proxy_addr.clone());
                 if self.proxy_protocol {
                     args.push("--proxy-protocol".into());
                 }
@@ -139,49 +172,55 @@ impl WebConfigFile {
                     }
                 }
             }
-        }
-        if let Some(port) = self.external_https_port {
-            args.push("--external-https-port".into());
-            args.push(port.to_string());
-        }
-        if self.no_http_redirect {
-            args.push("--no-http-redirect".into());
-        }
-        if let Some(dir) = self.acme_directory.as_deref().filter(|s| !s.trim().is_empty()) {
-            args.push("--acme-dir".into());
-            args.push(dir.trim().to_string());
-        } else if self.acme_production {
-            args.push("--acme-production".into());
-        } else {
-            args.push("--acme-staging".into());
-        }
-        if let Some(ca) = self.acme_ca_cert.as_deref().filter(|s| !s.trim().is_empty()) {
-            args.push("--acme-ca-cert".into());
-            args.push(ca.trim().to_string());
-        }
-        if let Some(email) = self.acme_email.as_deref().filter(|s| !s.trim().is_empty()) {
-            args.push("--acme-email".into());
-            args.push(email.trim().to_string());
-        }
-        for d in &self.domains {
-            let s = d.trim();
-            if !s.is_empty() {
-                args.push("--domain".into());
-                args.push(s.to_string());
+            if remote {
+                args.push("--remote-enabled".into());
+                args.push("--http-addr".into());
+                args.push(self.http_addr.clone());
+                args.push("--https-addr".into());
+                args.push(self.https_addr.clone());
             }
         }
-        if let Some(ip) = self.public_ip.as_deref().filter(|s| !s.trim().is_empty()) {
-            args.push("--public-ip".into());
-            args.push(ip.trim().to_string());
-        }
-        if self.no_ip_cert {
-            args.push("--no-ip-cert".into());
-        }
-        if self.self_signed {
-            args.push("--self-signed".into());
-        }
-        if self.proxy_protocol && self.mode == WebMode::HttpOnly {
-            args.push("--proxy-protocol".into());
+        if remote || (proxy && self.proxy_tls) {
+            if let Some(port) = self.external_https_port {
+                args.push("--external-https-port".into());
+                args.push(port.to_string());
+            }
+            if self.no_http_redirect {
+                args.push("--no-http-redirect".into());
+            }
+            if let Some(dir) = self.acme_directory.as_deref().filter(|s| !s.trim().is_empty()) {
+                args.push("--acme-dir".into());
+                args.push(dir.trim().to_string());
+            } else if self.acme_production {
+                args.push("--acme-production".into());
+            } else {
+                args.push("--acme-staging".into());
+            }
+            if let Some(ca) = self.acme_ca_cert.as_deref().filter(|s| !s.trim().is_empty()) {
+                args.push("--acme-ca-cert".into());
+                args.push(ca.trim().to_string());
+            }
+            if let Some(email) = self.acme_email.as_deref().filter(|s| !s.trim().is_empty()) {
+                args.push("--acme-email".into());
+                args.push(email.trim().to_string());
+            }
+            for d in &self.domains {
+                let s = d.trim();
+                if !s.is_empty() {
+                    args.push("--domain".into());
+                    args.push(s.to_string());
+                }
+            }
+            if let Some(ip) = self.public_ip.as_deref().filter(|s| !s.trim().is_empty()) {
+                args.push("--public-ip".into());
+                args.push(ip.trim().to_string());
+            }
+            if self.no_ip_cert {
+                args.push("--no-ip-cert".into());
+            }
+            if self.self_signed {
+                args.push("--self-signed".into());
+            }
         }
         args
     }
@@ -189,7 +228,10 @@ impl WebConfigFile {
     pub fn validate(&self) -> Result<(), String> {
         self.http_only_addr
             .parse::<std::net::SocketAddr>()
-            .map_err(|e| format!("Invalid http_only_addr: {e}"))?;
+            .map_err(|e| format!("Invalid local address: {e}"))?;
+        self.proxy_addr
+            .parse::<std::net::SocketAddr>()
+            .map_err(|e| format!("Invalid proxy address: {e}"))?;
         self.http_addr
             .parse::<std::net::SocketAddr>()
             .map_err(|e| format!("Invalid http_addr: {e}"))?;
@@ -204,7 +246,13 @@ impl WebConfigFile {
         for p in &self.trusted_proxies {
             p.trim()
                 .parse::<IpAddr>()
-                .map_err(|e| format!("Invalid trusted_proxy '{p}': {e}"))?;
+                .map_err(|e| format!("Invalid authorized proxy IP '{p}': {e}"))?;
+        }
+        if self.is_proxy_enabled() && self.trusted_proxies.iter().all(|s| s.trim().is_empty()) {
+            return Err("Proxy mode requires at least one Authorized proxy IP.".into());
+        }
+        if self.is_proxy_enabled() && self.proxy_protocol && self.trusted_proxies.is_empty() {
+            return Err("PROXY protocol requires at least one Authorized proxy IP.".into());
         }
         Ok(())
     }
@@ -350,8 +398,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = WebConfigFile {
             mode: WebMode::ReverseProxy,
+            local_enabled: Some(true),
+            proxy_enabled: Some(true),
+            remote_enabled: Some(false),
             domains: vec!["todo.example.com".into()],
             proxy_protocol: true,
+            trusted_proxies: vec!["127.0.0.1".into()],
             ..Default::default()
         };
         cfg.validate().unwrap();
@@ -365,7 +417,9 @@ mod tests {
         assert_eq!(loaded.domains, vec!["todo.example.com"]);
         let args = loaded.to_cli_args(None);
         assert!(args.contains(&"--proxy-protocol".to_string()));
-        assert!(args.contains(&"--domain".to_string()));
+        assert!(args.contains(&"--local-http".to_string()));
+        assert!(args.contains(&"--proxy-http".to_string()));
+        assert!(args.contains(&"--trusted-proxy".to_string()));
 
         let tracker = StatusTracker::new(
             dir.path(),

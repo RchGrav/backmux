@@ -1,10 +1,13 @@
-//! Native floating Backmux Web & ACME Server window state and zero-polling watcher.
+//! Native floating Backmux Web & ACME Server window with checkable Local,
+//! Proxy, Remote, and Advanced pages plus non-modal `?` help cards.
+pub mod help_cards;
 mod input;
 mod render;
 
 use crate::events::DirWatcher;
+use crate::web::auth_config::WebAuthConfig;
 use crate::web::manage;
-use crate::web::state::{read_live_status, WebConfigFile, WebMode, WebStatusFile};
+use crate::web::state::{read_live_status, WebConfigFile, WebStatusFile};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::os::fd::RawFd;
@@ -46,46 +49,109 @@ pub enum WebAction {
     Notice(String),
 }
 
-/// Editable fields in the Server panel list.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Page {
+    #[default]
+    Local,
+    Proxy,
+    Remote,
+    Advanced,
+}
+
+impl Page {
+    pub const ALL: [Self; 4] = [Self::Local, Self::Proxy, Self::Remote, Self::Advanced];
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Local => Self::Proxy,
+            Self::Proxy => Self::Remote,
+            Self::Remote => Self::Advanced,
+            Self::Advanced => Self::Local,
+        }
+    }
+
+    pub fn fields(self) -> &'static [Field] {
+        match self {
+            Self::Local => &[Field::LocalEnabled, Field::LocalAddr],
+            Self::Proxy => &[
+                Field::ProxyEnabled,
+                Field::ProxyAddr,
+                Field::TrustedProxies,
+                Field::ProxyProtocol,
+                Field::ProxyTls,
+            ],
+            Self::Remote => &[
+                Field::RemoteEnabled,
+                Field::Listen,
+                Field::Domains,
+                Field::PublicIp,
+                Field::AcmeEnv,
+                Field::AcmeEmail,
+                Field::NoIpCert,
+                Field::NoHttpRedirect,
+            ],
+            Self::Advanced => Field::ADVANCED,
+        }
+    }
+}
+
+/// Editable fields across Local, Proxy, Remote, and Advanced views.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Field {
     Mode,
+    LocalEnabled,
+    LocalAddr,
+    ProxyEnabled,
+    ProxyAddr,
+    TrustedProxies,
+    ProxyProtocol,
+    ProxyTls,
+    RemoteEnabled,
     Listen,
     Domains,
     PublicIp,
     AcmeEnv,
     AcmeEmail,
-    TrustedProxies,
     NoIpCert,
-    ProxyProtocol,
     NoHttpRedirect,
 }
 
 impl Field {
-    pub const ALL: [Self; 10] = [
-        Self::Mode,
+    pub const ADVANCED: &'static [Self] = &[
+        Self::LocalEnabled,
+        Self::LocalAddr,
+        Self::ProxyEnabled,
+        Self::ProxyAddr,
+        Self::TrustedProxies,
+        Self::ProxyProtocol,
+        Self::ProxyTls,
+        Self::RemoteEnabled,
         Self::Listen,
         Self::Domains,
         Self::PublicIp,
         Self::AcmeEnv,
         Self::AcmeEmail,
-        Self::TrustedProxies,
         Self::NoIpCert,
-        Self::ProxyProtocol,
         Self::NoHttpRedirect,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Mode => "Mode",
-            Self::Listen => "Listen",
+            Self::Mode => "Modes",
+            Self::LocalEnabled => "Local mode",
+            Self::LocalAddr => "Local addr",
+            Self::ProxyEnabled => "Proxy mode",
+            Self::ProxyAddr => "Proxy addr",
+            Self::TrustedProxies => "Authorized IPs",
+            Self::ProxyProtocol => "PROXY proto",
+            Self::ProxyTls => "Proxy TLS",
+            Self::RemoteEnabled => "Remote mode",
+            Self::Listen => "HTTPS addr",
             Self::Domains => "Domains",
             Self::PublicIp => "Public IP",
             Self::AcmeEnv => "ACME",
             Self::AcmeEmail => "ACME Email",
-            Self::TrustedProxies => "Proxies",
             Self::NoIpCert => "IP Cert",
-            Self::ProxyProtocol => "PROXY Proto",
             Self::NoHttpRedirect => "HTTP->HTTPS",
         }
     }
@@ -93,7 +159,33 @@ impl Field {
     pub fn is_text(self) -> bool {
         matches!(
             self,
-            Self::Listen | Self::Domains | Self::PublicIp | Self::AcmeEmail | Self::TrustedProxies
+            Self::LocalAddr
+                | Self::ProxyAddr
+                | Self::Listen
+                | Self::Domains
+                | Self::PublicIp
+                | Self::AcmeEmail
+                | Self::TrustedProxies
+        )
+    }
+
+    pub fn is_proxy_setting(self) -> bool {
+        matches!(
+            self,
+            Self::ProxyAddr | Self::TrustedProxies | Self::ProxyProtocol | Self::ProxyTls
+        )
+    }
+
+    pub fn is_remote_setting(self) -> bool {
+        matches!(
+            self,
+            Self::Listen
+                | Self::Domains
+                | Self::PublicIp
+                | Self::AcmeEnv
+                | Self::AcmeEmail
+                | Self::NoIpCert
+                | Self::NoHttpRedirect
         )
     }
 }
@@ -105,10 +197,15 @@ pub struct WebPanel {
     pub(super) watcher: Option<DirWatcher>,
     pub(super) config: WebConfigFile,
     pub(super) status: WebStatusFile,
+    pub(super) auth_configured: bool,
     pub(super) todo_summary: Value,
+    pub(super) page: Page,
     pub(super) sel: usize,
+    pub(super) scroll: usize,
     pub(super) editing: Option<Field>,
     pub(super) edit_buf: String,
+    pub(super) help_mode: bool,
+    pub(super) active_help: Option<Field>,
     pub(super) last_rows: usize,
     pub(super) last_cols: usize,
     pub(super) notice: Option<String>,
@@ -123,10 +220,15 @@ impl WebPanel {
             watcher: Some(DirWatcher::new()),
             config: WebConfigFile::default(),
             status: WebStatusFile::default(),
+            auth_configured: false,
             todo_summary: Value::Null,
+            page: Page::Local,
             sel: 0,
+            scroll: 0,
             editing: None,
             edit_buf: String::new(),
+            help_mode: false,
+            active_help: None,
             last_rows: 20,
             last_cols: 76,
             notice: None,
@@ -195,43 +297,76 @@ impl WebPanel {
     pub fn hide(&mut self) {
         self.open = false;
         self.editing = None;
+        self.help_mode = false;
+        self.active_help = None;
+    }
+
+    pub fn close_help_card(&mut self) {
+        self.active_help = None;
     }
 
     pub fn refresh(&mut self) {
         self.config = WebConfigFile::load(&self.store_dir);
         self.status = read_live_status(&self.store_dir);
+        self.auth_configured = WebAuthConfig::load(&self.store_dir).has_any_auth();
         let snap = manage::read_status_snapshot(&self.store_dir, self.project_root.as_deref());
         self.todo_summary = snap["todo"].clone();
     }
 
+    pub(super) fn field_dimmed(&self, field: Field) -> bool {
+        if field == Field::LocalAddr && !self.config.is_local_enabled() {
+            return true;
+        }
+        if field.is_proxy_setting() && !self.config.is_proxy_enabled() {
+            return true;
+        }
+        if field.is_remote_setting() && !self.config.is_remote_enabled() {
+            return true;
+        }
+        false
+    }
+
     pub(super) fn field_value(&self, field: Field) -> String {
+        let onoff = |b: bool| if b { "[x] on" } else { "[ ] off" }.to_string();
         match field {
             Field::Mode => self.config.mode.as_str().into(),
-            Field::Listen => match self.config.mode {
-                WebMode::HttpOnly => self.config.http_only_addr.clone(),
-                WebMode::Edge | WebMode::ReverseProxy => self.config.https_addr.clone(),
-            },
+            Field::LocalEnabled => onoff(self.config.is_local_enabled()),
+            Field::LocalAddr => self.config.http_only_addr.clone(),
+            Field::ProxyEnabled => onoff(self.config.is_proxy_enabled()),
+            Field::ProxyAddr => self.config.proxy_addr.clone(),
+            Field::TrustedProxies => self.config.trusted_proxies.join(", "),
+            Field::ProxyProtocol => onoff(self.config.proxy_protocol),
+            Field::ProxyTls => onoff(self.config.proxy_tls),
+            Field::RemoteEnabled => onoff(self.config.is_remote_enabled()),
+            Field::Listen => self.config.https_addr.clone(),
             Field::Domains => self.config.domains.join(", "),
             Field::PublicIp => self.config.public_ip.clone().unwrap_or_default(),
-            Field::AcmeEnv => if self.config.acme_production {
-                "production".into()
-            } else {
-                "staging".into()
-            },
+            Field::AcmeEnv => if self.config.acme_production { "production" } else { "staging" }.into(),
             Field::AcmeEmail => self.config.acme_email.clone().unwrap_or_default(),
-            Field::TrustedProxies => self.config.trusted_proxies.join(", "),
-            Field::NoIpCert => if self.config.no_ip_cert { "off" } else { "on" }.into(),
-            Field::ProxyProtocol => if self.config.proxy_protocol { "on" } else { "off" }.into(),
-            Field::NoHttpRedirect => if self.config.no_http_redirect { "off" } else { "on" }.into(),
+            Field::NoIpCert => onoff(!self.config.no_ip_cert),
+            Field::NoHttpRedirect => onoff(!self.config.no_http_redirect),
         }
     }
 
-    pub(super) fn save_config(&mut self) -> WebAction {
+    pub(super) fn save_config(&mut self, restart_if_running: bool) -> WebAction {
+        self.config.sync_legacy_mode();
         if let Err(e) = self.config.validate() {
+            self.notice = Some(e.clone());
             return WebAction::Notice(e);
         }
         match self.config.save(&self.store_dir) {
             Ok(_) => {
+                if restart_if_running && self.status.running {
+                    let _ = manage::stop_service(&self.store_dir);
+                    if self.config.is_local_enabled()
+                        || self.config.is_proxy_enabled()
+                        || self.config.is_remote_enabled()
+                    {
+                        let _ = manage::start_service(&self.store_dir, self.project_root.as_deref(), None);
+                    }
+                    self.refresh();
+                    return WebAction::Notice("Server config applied".into());
+                }
                 self.refresh();
                 WebAction::Notice("Server config saved (restart to apply)".into())
             }

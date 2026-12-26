@@ -8,7 +8,7 @@ use super::auth::{
 use super::auth_config::{AuthConfigHandle, TlsProvenance, TlsProvenanceCell};
 use super::auth_handlers::AuthHandlersState;
 use super::events::EventHub;
-use super::proxy_proto::ClientAddr;
+use super::proxy_proto::RequestProvenance;
 #[cfg(feature = "ai")]
 use super::ui_html;
 use crate::api;
@@ -135,8 +135,14 @@ impl WebState {
         self
     }
 
-    pub fn is_allowed_listener_host(&self, headers: &HeaderMap) -> bool {
-        if !self.listener_is_loopback || self.proxy_protocol {
+    pub fn is_allowed_listener_host_for(
+        &self,
+        headers: &HeaderMap,
+        prov: Option<RequestProvenance>,
+    ) -> bool {
+        let is_lo = prov.map_or(self.listener_is_loopback, |p| p.listener_is_loopback);
+        let proxied = prov.map_or(self.proxy_protocol, |p| p.proxy_enabled);
+        if !is_lo || proxied {
             return true;
         }
         if is_valid_loopback_host(headers) {
@@ -147,6 +153,10 @@ impl WebState {
         };
         let host = super::auth::extract_host_only(raw);
         self.allowed_domains.iter().any(|d| d.eq_ignore_ascii_case(host))
+    }
+
+    pub fn is_allowed_listener_host(&self, headers: &HeaderMap) -> bool {
+        self.is_allowed_listener_host_for(headers, None)
     }
 
     pub fn call_action(&self, role: Role, action: &str, args: Value, background: Option<bool>) -> ActionCallResult {
@@ -237,23 +247,25 @@ pub fn build_app_router(state: WebState) -> Router {
 #[cfg(feature = "ai")]
 async fn serve_index(
     State(state): State<WebState>,
-    client_ext: Option<Extension<ClientAddr>>,
+    prov_ext: Option<Extension<RequestProvenance>>,
     headers: HeaderMap,
 ) -> Response {
-    if !state.is_allowed_listener_host(&headers) {
+    let prov = prov_ext.map(|e| e.0);
+    if !state.is_allowed_listener_host_for(&headers, prov) {
         return (StatusCode::FORBIDDEN, "Invalid Host header on loopback listener.").into_response();
     }
     let mut set_cookie: Option<String> = None;
     if state.auth.session_role(&headers).is_none()
         && can_auto_bootstrap_loopback(
-            state.listener_is_loopback,
-            state.proxy_protocol,
-            client_ext.map(|e| e.0 .0.ip()),
+            prov.map_or(state.listener_is_loopback, |p| p.listener_is_loopback),
+            prov.map_or(state.proxy_protocol, |p| p.proxy_enabled),
+            prov.map(|p| p.peer_ip),
+            prov.map(|p| p.client_ip),
             &headers,
         )
     {
         let (sid, _csrf) = state.auth.create_session_with_origin(Role::Operator, AuthOrigin::LoopbackAuto);
-        let secure = if state.secure_cookies { "; Secure" } else { "" };
+        let secure = if state.secure_cookies && !prov.is_some_and(|p| p.listener_is_loopback) { "; Secure" } else { "" };
         set_cookie = Some(format!(
             "{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECS}{secure}"
         ));

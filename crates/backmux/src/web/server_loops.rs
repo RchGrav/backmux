@@ -1,7 +1,9 @@
 //! Plain HTTP and TLS accept loops with PROXY protocol parsing, `ClientAddr`
 //! injection, and universal off-LAN verified-TLS enforcement.
-use super::auth_config::{check_offlan_tls_gate, TlsProvenanceCell};
-use super::proxy_proto::{read_proxy_protocol, resolve_client_ip, ClientAddr};
+use super::auth_config::{canonical_ip, check_offlan_tls_gate, TlsProvenanceCell};
+use super::proxy_proto::{
+    is_trusted_proxy, read_proxy_protocol, resolve_client_ip_headers, ClientAddr, RequestProvenance,
+};
 use axum::http::StatusCode;
 use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
@@ -17,6 +19,7 @@ use tokio_rustls::TlsAcceptor;
 /// Shared gate configuration checked on every HTTP/WebSocket request.
 #[derive(Clone)]
 pub struct LoopGate {
+    pub listener_is_loopback: bool,
     pub proxy_protocol: bool,
     pub trusted_proxies: Arc<[IpAddr]>,
     pub tls_provenance: TlsProvenanceCell,
@@ -24,17 +27,21 @@ pub struct LoopGate {
 
 fn check_request_gate(
     req: &mut HyperRequest<Incoming>,
+    peer_addr: SocketAddr,
     client_addr: SocketAddr,
     gate: &LoopGate,
 ) -> Result<(), &'static str> {
-    let xff = req
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok());
-    let via_trusted_proxy = gate.trusted_proxies.contains(&client_addr.ip());
-    let effective_ip = resolve_client_ip(client_addr, &gate.trusted_proxies, xff);
+    let via_trusted_proxy = is_trusted_proxy(client_addr.ip(), &gate.trusted_proxies);
+    let effective_ip = resolve_client_ip_headers(client_addr, &gate.trusted_proxies, req.headers())?;
+    let proxy_enabled = gate.proxy_protocol || !gate.trusted_proxies.is_empty();
     req.extensions_mut()
         .insert(ClientAddr(SocketAddr::new(effective_ip, client_addr.port())));
+    req.extensions_mut().insert(RequestProvenance {
+        peer_ip: canonical_ip(peer_addr.ip()),
+        client_ip: effective_ip,
+        listener_is_loopback: gate.listener_is_loopback && !proxy_enabled,
+        proxy_enabled,
+    });
     check_offlan_tls_gate(Some(effective_ip), gate.tls_provenance.get(), via_trusted_proxy)
 }
 
@@ -61,6 +68,11 @@ pub async fn serve_plain_loop(
                 let conn_gate = gate.clone();
                 tokio::spawn(async move {
                     let client_addr = if conn_gate.proxy_protocol {
+                        if conn_gate.trusted_proxies.is_empty()
+                            || !is_trusted_proxy(peer.ip(), &conn_gate.trusted_proxies)
+                        {
+                            return;
+                        }
                         match read_proxy_protocol(&mut stream, peer).await {
                             Ok(addr) => addr,
                             Err(_) => return,
@@ -71,7 +83,7 @@ pub async fn serve_plain_loop(
                     let io = TokioIo::new(stream);
                     let service = TowerToHyperService::new(svc_app);
                     let hyper_svc = hyper::service::service_fn(move |mut req: HyperRequest<Incoming>| {
-                        let denied = check_request_gate(&mut req, client_addr, &conn_gate).err();
+                        let denied = check_request_gate(&mut req, peer, client_addr, &conn_gate).err();
                         let s = service.clone();
                         async move {
                             if let Some(msg) = denied {
@@ -107,6 +119,11 @@ pub async fn serve_tls_loop(
                 let conn_gate = gate.clone();
                 tokio::spawn(async move {
                     let client_addr = if conn_gate.proxy_protocol {
+                        if conn_gate.trusted_proxies.is_empty()
+                            || !is_trusted_proxy(peer.ip(), &conn_gate.trusted_proxies)
+                        {
+                            return;
+                        }
                         match read_proxy_protocol(&mut tcp, peer).await {
                             Ok(addr) => addr,
                             Err(_) => return,
@@ -120,7 +137,7 @@ pub async fn serve_tls_loop(
                     let io = TokioIo::new(tls_stream);
                     let service = TowerToHyperService::new(svc_app);
                     let hyper_svc = hyper::service::service_fn(move |mut req: HyperRequest<Incoming>| {
-                        let denied = check_request_gate(&mut req, client_addr, &conn_gate).err();
+                        let denied = check_request_gate(&mut req, peer, client_addr, &conn_gate).err();
                         let s = service.clone();
                         async move {
                             if let Some(msg) = denied {

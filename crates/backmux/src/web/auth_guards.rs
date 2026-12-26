@@ -89,17 +89,39 @@ pub fn is_valid_loopback_host(headers: &HeaderMap) -> bool {
         || host == "[::1]"
 }
 
-/// True only for direct browser HTML navigations to a loopback listener with valid loopback `Host`.
+const FORWARDING_HEADERS: [&str; 9] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-forwarded-port",
+    "x-real-ip",
+    "via",
+    "true-client-ip",
+    "cf-connecting-ip",
+];
+
+/// True when any reverse-proxy forwarding header is present on the request.
+pub fn has_forwarding_headers(headers: &HeaderMap) -> bool {
+    FORWARDING_HEADERS.iter().any(|h| headers.contains_key(*h))
+}
+
+/// True only for direct browser HTML navigations to a pure loopback listener
+/// (no proxy mode, loopback TCP peer & client IP, no forwarding headers, valid loopback `Host`).
 pub fn can_auto_bootstrap_loopback(
     listener_is_loopback: bool,
-    proxy_protocol: bool,
+    proxy_enabled: bool,
+    peer_ip: Option<IpAddr>,
     client_ip: Option<IpAddr>,
     headers: &HeaderMap,
 ) -> bool {
-    if !listener_is_loopback || proxy_protocol {
+    if !listener_is_loopback || proxy_enabled || has_forwarding_headers(headers) {
         return false;
     }
-    if !client_ip.is_some_and(is_loopback_ip) || !is_valid_loopback_host(headers) {
+    if !peer_ip.is_some_and(is_loopback_ip)
+        || !client_ip.is_some_and(is_loopback_ip)
+        || !is_valid_loopback_host(headers)
+    {
         return false;
     }
     if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {

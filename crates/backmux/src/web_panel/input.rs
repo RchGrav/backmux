@@ -1,25 +1,116 @@
-//! Keyboard and pointer handling for the floating Backmux Web & ACME Server panel.
-use super::{Field, WebAction, WebPanel};
-use crate::web::state::WebMode;
+//! Keyboard and pointer handling for the checkable Server panel and `?` help cards.
+use super::{Field, Page, WebAction, WebPanel};
+use crate::web::state::WebConfigFile;
 
 impl WebPanel {
+    fn switch_page(&mut self, page: Page) -> WebAction {
+        self.page = page;
+        self.sel = 0;
+        self.scroll = 0;
+        self.editing = None;
+        WebAction::Redraw
+    }
+
+    fn toggle_proxy_enabled(&mut self) -> WebAction {
+        if self.config.is_proxy_enabled() {
+            self.config.proxy_enabled = Some(false);
+            return self.save_config(true);
+        }
+        let has_ips = self.config.trusted_proxies.iter().any(|s| !s.trim().is_empty());
+        if !has_ips {
+            let msg = "Set Authorized proxy IPs before enabling Proxy mode.".to_string();
+            self.notice = Some(msg.clone());
+            return WebAction::Notice(msg);
+        }
+        if !self.auth_configured {
+            let msg = "Set a web password first ('backmux web password') before enabling Proxy mode.".to_string();
+            self.notice = Some(msg.clone());
+            return WebAction::Notice(msg);
+        }
+        self.config.proxy_enabled = Some(true);
+        self.save_config(true)
+    }
+
+    fn toggle_proxy_protocol(&mut self) -> WebAction {
+        if self.config.proxy_protocol {
+            self.config.proxy_protocol = false;
+            return self.save_config(true);
+        }
+        let has_ips = self.config.trusted_proxies.iter().any(|s| !s.trim().is_empty());
+        if !has_ips {
+            let msg = "Set Authorized proxy IPs before enabling PROXY protocol.".to_string();
+            self.notice = Some(msg.clone());
+            return WebAction::Notice(msg);
+        }
+        self.config.proxy_protocol = true;
+        self.save_config(true)
+    }
+
+    fn toggle_current_mode(&mut self) -> WebAction {
+        match self.page {
+            Page::Local => {
+                self.config.local_enabled = Some(!self.config.is_local_enabled());
+                self.save_config(true)
+            }
+            Page::Proxy => self.toggle_proxy_enabled(),
+            Page::Remote => {
+                if !self.config.is_remote_enabled() && !self.auth_configured {
+                    let msg = "Set a web password first ('backmux web password') before enabling Remote.".to_string();
+                    self.notice = Some(msg.clone());
+                    return WebAction::Notice(msg);
+                }
+                self.config.remote_enabled = Some(!self.config.is_remote_enabled());
+                self.save_config(true)
+            }
+            Page::Advanced => self.activate_selected(),
+        }
+    }
+
     pub fn handle_key(&mut self, key: &[u8]) -> WebAction {
         if let Some(field) = self.editing {
             return self.handle_edit_key(field, key);
         }
+        if key == b"\x1b" {
+            if self.active_help.is_some() {
+                self.active_help = None;
+                return WebAction::Redraw;
+            }
+            if self.help_mode {
+                self.help_mode = false;
+                return WebAction::Redraw;
+            }
+            self.open = false;
+            return WebAction::Close;
+        }
+        let fields = self.page.fields();
         match key {
-            b"q" | b"\x1b" => {
+            b"q" => {
                 self.open = false;
+                self.active_help = None;
+                self.help_mode = false;
                 WebAction::Close
             }
+            b"?" => {
+                self.help_mode = !self.help_mode;
+                if !self.help_mode {
+                    self.active_help = None;
+                }
+                WebAction::Redraw
+            }
+            b"1" => self.switch_page(Page::Local),
+            b"2" => self.switch_page(Page::Proxy),
+            b"3" => self.switch_page(Page::Remote),
+            b"4" => self.switch_page(Page::Advanced),
+            b"\t" => self.switch_page(self.page.next()),
             b"j" | b"\x1b[B" => {
-                self.sel = (self.sel + 1).min(Field::ALL.len() - 1);
+                self.sel = (self.sel + 1).min(fields.len().saturating_sub(1));
                 WebAction::Redraw
             }
             b"k" | b"\x1b[A" => {
                 self.sel = self.sel.saturating_sub(1);
                 WebAction::Redraw
             }
+            b" " => self.activate_selected(),
             b"s" => self.toggle_service(),
             b"R" => self.restart_service(),
             b"o" => self.open_browser(),
@@ -28,60 +119,66 @@ impl WebPanel {
                 self.refresh();
                 WebAction::Notice("Status refreshed".into())
             }
-            b"m" => {
-                self.config.mode = self.config.mode.next();
-                self.save_config()
+            b"e" | b"\r" | b"\n" => {
+                if self.help_mode {
+                    let f = fields.get(self.sel).copied().unwrap_or(Field::Mode);
+                    self.active_help = Some(f);
+                    WebAction::Redraw
+                } else {
+                    self.activate_selected()
+                }
             }
-            b"a" => {
-                self.config.acme_production = !self.config.acme_production;
-                self.save_config()
-            }
-            b"i" => {
-                self.config.no_ip_cert = !self.config.no_ip_cert;
-                self.save_config()
-            }
-            b"p" => {
-                self.config.proxy_protocol = !self.config.proxy_protocol;
-                self.save_config()
-            }
-            b"h" => {
-                self.config.no_http_redirect = !self.config.no_http_redirect;
-                self.save_config()
-            }
-            b"e" | b"\r" | b"\n" => self.activate_selected(),
             _ => WebAction::None,
         }
     }
 
     fn activate_selected(&mut self) -> WebAction {
-        let field = Field::ALL[self.sel];
+        let fields = self.page.fields();
+        let Some(&field) = fields.get(self.sel) else {
+            return WebAction::None;
+        };
+        if self.help_mode {
+            self.active_help = Some(field);
+            return WebAction::Redraw;
+        }
         match field {
-            Field::Mode => {
-                self.config.mode = self.config.mode.next();
-                self.save_config()
+            Field::LocalEnabled => {
+                self.config.local_enabled = Some(!self.config.is_local_enabled());
+                self.save_config(true)
+            }
+            Field::ProxyEnabled => self.toggle_proxy_enabled(),
+            Field::ProxyProtocol => self.toggle_proxy_protocol(),
+            Field::ProxyTls => {
+                self.config.proxy_tls = !self.config.proxy_tls;
+                self.save_config(true)
+            }
+            Field::RemoteEnabled => {
+                if !self.config.is_remote_enabled() && !self.auth_configured {
+                    let msg = "Set a web password first ('backmux web password') before enabling Remote.".to_string();
+                    self.notice = Some(msg.clone());
+                    return WebAction::Notice(msg);
+                }
+                self.config.remote_enabled = Some(!self.config.is_remote_enabled());
+                self.save_config(true)
             }
             Field::AcmeEnv => {
                 self.config.acme_production = !self.config.acme_production;
-                self.save_config()
+                self.save_config(false)
             }
             Field::NoIpCert => {
                 self.config.no_ip_cert = !self.config.no_ip_cert;
-                self.save_config()
-            }
-            Field::ProxyProtocol => {
-                self.config.proxy_protocol = !self.config.proxy_protocol;
-                self.save_config()
+                self.save_config(false)
             }
             Field::NoHttpRedirect => {
                 self.config.no_http_redirect = !self.config.no_http_redirect;
-                self.save_config()
+                self.save_config(false)
             }
             _ if field.is_text() => {
                 self.edit_buf = self.field_value(field);
                 self.editing = Some(field);
                 WebAction::Redraw
             }
-            _ => WebAction::None,
+            _ => self.toggle_current_mode(),
         }
     }
 
@@ -97,35 +194,24 @@ impl WebPanel {
                 self.editing = None;
                 self.edit_buf.clear();
                 match field {
-                    Field::Listen => match self.config.mode {
-                        WebMode::HttpOnly => self.config.http_only_addr = raw,
-                        WebMode::Edge | WebMode::ReverseProxy => self.config.https_addr = raw,
-                    },
+                    Field::LocalAddr => self.config.http_only_addr = raw,
+                    Field::ProxyAddr => self.config.proxy_addr = raw,
+                    Field::Listen => self.config.https_addr = raw,
                     Field::Domains => {
-                        self.config.domains = raw
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(String::from)
-                            .collect();
+                        self.config.domains = raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
                     }
-                    Field::PublicIp => {
-                        self.config.public_ip = (!raw.is_empty()).then_some(raw);
-                    }
-                    Field::AcmeEmail => {
-                        self.config.acme_email = (!raw.is_empty()).then_some(raw);
-                    }
+                    Field::PublicIp => self.config.public_ip = (!raw.is_empty()).then_some(raw),
+                    Field::AcmeEmail => self.config.acme_email = (!raw.is_empty()).then_some(raw),
                     Field::TrustedProxies => {
-                        self.config.trusted_proxies = raw
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(String::from)
-                            .collect();
+                        self.config.trusted_proxies = raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+                        if self.config.trusted_proxies.is_empty() {
+                            self.config.proxy_protocol = false;
+                            self.config.proxy_enabled = Some(false);
+                        }
                     }
                     _ => {}
                 }
-                self.save_config()
+                self.save_config(false)
             }
             b"\x7f" | b"\x08" => {
                 self.edit_buf.pop();
@@ -149,39 +235,60 @@ impl WebPanel {
         }
         let r = row as usize;
         if r == 1 {
-            // Simple row-1 action bar hit regions.
-            if self.status.running {
-                if col < 11 {
-                    return self.toggle_service();
-                } else if col < 24 {
-                    return self.restart_service();
-                } else if col < 33 {
-                    return self.open_browser();
-                } else if col < 44 {
-                    return self.renew_certs();
-                } else {
-                    self.refresh();
-                    return WebAction::Notice("Status refreshed".into());
+            let tabs = self.tab_bar_text();
+            let c = col as usize;
+            if let Some(hpos) = tabs.find("[?").map(|b| tabs[..b].chars().count()) {
+                if c >= hpos {
+                    self.help_mode = !self.help_mode;
+                    if !self.help_mode {
+                        self.active_help = None;
+                    }
+                    return WebAction::Redraw;
                 }
-            } else if col < 12 {
-                return self.toggle_service();
-            } else if col < 21 {
-                return self.open_browser();
-            } else if col < 30 {
-                self.config.mode = self.config.mode.next();
-                return self.save_config();
-            } else if col < 39 {
-                self.config.acme_production = !self.config.acme_production;
-                return self.save_config();
+            }
+            if c < 13 {
+                let was = self.page == Page::Local;
+                let act = self.switch_page(Page::Local);
+                return if was && c <= 4 { self.toggle_current_mode() } else { act };
+            } else if c < 25 {
+                let was = self.page == Page::Proxy;
+                let act = self.switch_page(Page::Proxy);
+                return if was && (13..=17).contains(&c) { self.toggle_proxy_enabled() } else { act };
+            } else if c < 38 {
+                let was = self.page == Page::Remote;
+                let act = self.switch_page(Page::Remote);
+                return if was && (25..=29).contains(&c) { self.toggle_current_mode() } else { act };
             } else {
+                return self.switch_page(Page::Advanced);
+            }
+        }
+        if r == 2 && !self.help_mode {
+            if self.status.running {
+                if col < 11 { return self.toggle_service(); }
+                if col < 24 { return self.restart_service(); }
+                if col < 33 { return self.open_browser(); }
+                if col < 44 { return self.renew_certs(); }
+                self.refresh();
+                return WebAction::Notice("Status refreshed".into());
+            } else {
+                if col < 12 { return self.toggle_service(); }
+                if col < 21 { return self.open_browser(); }
+                if col < 31 {
+                    self.help_mode = true;
+                    return WebAction::Redraw;
+                }
                 self.refresh();
                 return WebAction::Notice("Status refreshed".into());
             }
         }
-        if r >= 2 && r < 2 + Field::ALL.len() {
-            self.sel = r - 2;
-            return self.activate_selected();
+        if r >= 3 {
+            let idx = self.scroll + (r - 3);
+            if idx < self.page.fields().len() {
+                self.sel = idx;
+                return self.activate_selected();
+            }
         }
+        let _ = WebConfigFile::default();
         WebAction::Redraw
     }
 }
@@ -191,7 +298,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_cleanly_at_80x24_without_secrets() {
+    fn checkable_pages_prerequisites_and_verbatim_proxy_help_card() {
         let dir = tempfile::tempdir().unwrap();
         let web_dir = dir.path().join("web");
         std::fs::create_dir_all(&web_dir).unwrap();
@@ -201,15 +308,29 @@ mod tests {
         let mut panel = WebPanel::new(dir.path().to_path_buf(), None);
         panel.show(None);
         let frame = panel.render(18, 74);
-        assert!(frame.title.contains("Server"));
+        assert!(frame.title.contains("Server — Web & ACME"));
         let joined: String = frame.spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n");
-        assert!(joined.contains("Stopped"));
-        assert!(joined.contains("operator.token"));
+        assert!(joined.contains("Stopped") && joined.contains("operator.token"));
         assert!(!joined.contains(secret), "secret leaked in rendered frame");
 
-        // Toggle mode via keyboard and verify config persisted.
-        let _ = panel.handle_key(b"m");
-        assert_eq!(panel.config.mode, WebMode::Edge);
-        assert_eq!(crate::web::state::WebConfigFile::load(dir.path()).mode, WebMode::Edge);
+        // Proxy prerequisite blocks enabling without authorized proxy IPs.
+        let _ = panel.handle_key(b"2");
+        assert_eq!(panel.page, Page::Proxy);
+        let act = panel.handle_key(b" ");
+        assert!(matches!(act, WebAction::Notice(m) if m.contains("Authorized proxy IPs")));
+        assert!(!panel.config.is_proxy_enabled());
+
+        // Help mode opens verbatim PROXY protocol card.
+        let _ = panel.handle_key(b"?");
+        let help_frame = panel.render(18, 74);
+        assert!(help_frame.spans.iter().any(|s| s.text.contains("Help mode: click any option")));
+        panel.sel = 3; // Field::ProxyProtocol
+        let _ = panel.handle_key(b"\r");
+        let card = panel.render_help_card(32, 78).unwrap();
+        assert_eq!(card.title, "PROXY protocol");
+        let ctxt: String = card.spans.iter().map(|s| s.text.trim()).collect::<Vec<_>>().join(" ");
+        assert!(ctxt.contains("HAProxy or NGINX"));
+        assert!(ctxt.contains("Security caveat"));
+        assert!(ctxt.contains("forged PROXY header"));
     }
 }

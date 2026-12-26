@@ -66,17 +66,25 @@ fn loopback_bootstrap_csrf_step_up_and_agent_fencing() {
     nav.insert(header::ACCEPT, "text/html,application/xhtml+xml".parse().unwrap());
     nav.insert("sec-fetch-site", "none".parse().unwrap());
     nav.insert("sec-fetch-mode", "navigate".parse().unwrap());
-    assert!(can_auto_bootstrap_loopback(true, false, Some(lo), &nav));
-    assert!(!can_auto_bootstrap_loopback(false, false, Some(lo), &nav));
-    assert!(!can_auto_bootstrap_loopback(true, true, Some(lo), &nav));
+    assert!(can_auto_bootstrap_loopback(true, false, Some(lo), Some(lo), &nav));
+    assert!(!can_auto_bootstrap_loopback(false, false, Some(lo), Some(lo), &nav));
+    assert!(!can_auto_bootstrap_loopback(true, true, Some(lo), Some(lo), &nav));
+    assert!(!can_auto_bootstrap_loopback(true, false, Some("203.0.113.9".parse().unwrap()), Some(lo), &nav));
+    assert!(!can_auto_bootstrap_loopback(true, false, Some(lo), Some("203.0.113.9".parse().unwrap()), &nav));
+
+    for hdr in ["x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host", "x-forwarded-proto", "via"] {
+        let mut fwd = nav.clone();
+        fwd.insert(hdr, "127.0.0.1".parse().unwrap());
+        assert!(!can_auto_bootstrap_loopback(true, false, Some(lo), Some(lo), &fwd), "header {hdr} must block loopback auto");
+    }
 
     let mut rebind = nav.clone();
     rebind.insert(header::HOST, "evil.example:8787".parse().unwrap());
-    assert!(!can_auto_bootstrap_loopback(true, false, Some(lo), &rebind));
+    assert!(!can_auto_bootstrap_loopback(true, false, Some(lo), Some(lo), &rebind));
 
     let mut xsite = nav.clone();
     xsite.insert("sec-fetch-site", "cross-site".parse().unwrap());
-    assert!(!can_auto_bootstrap_loopback(true, false, Some(lo), &xsite));
+    assert!(!can_auto_bootstrap_loopback(true, false, Some(lo), Some(lo), &xsite));
 
     let (sid, csrf) = store.create_session_with_origin(Role::Operator, AuthOrigin::LoopbackAuto);
     let mut hdrs = HeaderMap::new();
