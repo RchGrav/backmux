@@ -51,7 +51,10 @@ fn local_wss_url(store_dir: &Path) -> Option<String> {
             }
         }
     }
-    let u = val["local_url"].as_str()?;
+    let u = val["public_url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| val["local_url"].as_str())?;
     Some(format!(
         "{}/ws/peer",
         u.replacen("https://", "wss://", 1)

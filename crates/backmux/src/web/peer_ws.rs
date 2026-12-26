@@ -30,14 +30,20 @@ pub fn local_server_card(state: &WebState, id: &NodeIdentity) -> ApprovedJoinCar
         public_key_b64: id.public_key_b64.clone(),
         key_epoch: id.key_epoch,
         capabilities: crate::peer_mesh::PeerCapabilities::full_operator(),
-        wss_url: state.status.snapshot().local_url.map(|u| {
-            format!(
-                "{}/ws/peer",
-                u.replacen("https://", "wss://", 1)
-                    .replacen("http://", "ws://", 1)
-                    .trim_end_matches('/')
-            )
-        }),
+        wss_url: {
+            let snap = state.status.snapshot();
+            snap.public_url
+                .filter(|s| !s.is_empty())
+                .or(snap.local_url)
+                .map(|u| {
+                    format!(
+                        "{}/ws/peer",
+                        u.replacen("https://", "wss://", 1)
+                            .replacen("http://", "ws://", 1)
+                            .trim_end_matches('/')
+                    )
+                })
+        },
         lan_ca_pem,
         tls_spki_sha256: None,
     }

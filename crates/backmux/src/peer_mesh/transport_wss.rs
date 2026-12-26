@@ -166,7 +166,12 @@ pub async fn join_over_https(
             )
         };
     let id = NodeIdentity::load_or_create(store_dir)?;
-    let req = sign_https_join(&id, caps, local_wss_url, token)?;
+    let advertised_wss = if super::roster::is_loopback_ws_url(&target_url) {
+        local_wss_url
+    } else {
+        local_wss_url.filter(|u| !super::roster::is_loopback_ws_url(u))
+    };
+    let req = sign_https_join(&id, caps, advertised_wss, token)?;
     let body = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
     let (status, resp_body, spki) =
         http_json_call(&target_url, "POST", "/api/peer/join", Some(&body), &trust, tofu).await?;

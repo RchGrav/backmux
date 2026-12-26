@@ -133,7 +133,20 @@ pub fn join_over_ssh(
     caps: PeerCapabilities,
 ) -> Result<TrustedPeer, String> {
     let local_id = NodeIdentity::load_or_create(store_dir)?;
-    let req_card = sign_exchange_card(&local_id, caps, local_wss_url, load_lan_ca_pem(store_dir))?;
+    let ssh_host = ssh_target
+        .rsplit('@')
+        .next()
+        .unwrap_or(ssh_target)
+        .trim_matches(['[', ']']);
+    let advertised_wss = if matches!(
+        ssh_host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    ) {
+        local_wss_url
+    } else {
+        local_wss_url.filter(|u| !super::roster::is_loopback_ws_url(u))
+    };
+    let req_card = sign_exchange_card(&local_id, caps, advertised_wss, load_lan_ca_pem(store_dir))?;
     let body = serde_json::to_vec(&req_card).map_err(|e| e.to_string())?;
     let argv = [
         "backmux".to_string(),

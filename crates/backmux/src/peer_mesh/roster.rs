@@ -259,6 +259,26 @@ fn random_token_b64() -> Result<String, String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf))
 }
 
+pub fn is_loopback_ws_url(url: &str) -> bool {
+    let rest = url
+        .trim()
+        .strip_prefix("wss://")
+        .or_else(|| url.trim().strip_prefix("ws://"))
+        .or_else(|| url.trim().strip_prefix("https://"))
+        .or_else(|| url.trim().strip_prefix("http://"))
+        .unwrap_or(url.trim());
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(after) = authority.strip_prefix('[') {
+        after.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1" | "0.0.0.0" | "::"
+    )
+}
+
 impl PeerRoster {
     pub fn roster_path(store_dir: &Path) -> PathBuf {
         peers_dir(store_dir).join(ROSTER_FILE)
@@ -363,8 +383,14 @@ impl PeerRoster {
             if peer.remote_cwd.is_some() {
                 existing.remote_cwd = peer.remote_cwd;
             }
-            if peer.wss_url.is_some() {
-                existing.wss_url = peer.wss_url;
+            if let Some(new_u) = peer.wss_url {
+                let keep_existing = existing
+                    .wss_url
+                    .as_deref()
+                    .is_some_and(|old| !is_loopback_ws_url(old) && is_loopback_ws_url(&new_u));
+                if !keep_existing {
+                    existing.wss_url = Some(new_u);
+                }
             }
             if !matches!(peer.tls_trust, TlsTrustPolicy::SystemOrLanCa { ca_pem: None }) {
                 existing.tls_trust = peer.tls_trust;

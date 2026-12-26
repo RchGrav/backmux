@@ -443,3 +443,36 @@ async fn auto_dial_falls_back_from_dead_wss_to_ssh_diagnostic() {
     };
     assert!(err.contains("wss:") && err.contains("ssh:"), "unexpected err: {err}");
 }
+
+#[test]
+fn upsert_trusted_preserves_lan_wss_url_against_loopback_overwrite() {
+    use super::roster::is_loopback_ws_url;
+    assert!(is_loopback_ws_url("wss://127.0.0.1:18443/ws/peer"));
+    assert!(is_loopback_ws_url("https://localhost:8443"));
+    assert!(is_loopback_ws_url("wss://[::1]:18443/ws/peer"));
+    assert!(is_loopback_ws_url("wss://0.0.0.0:18443/ws/peer"));
+    assert!(!is_loopback_ws_url("wss://192.168.72.91:18443/ws/peer"));
+    assert!(!is_loopback_ws_url("https://mac.example.com/ws/peer"));
+
+    let mut roster = PeerRoster::default();
+    let peer_id = NodeIdentity::generate("mac", now_ms()).unwrap();
+    let mut lan = make_peer_entry(&peer_id, PeerCapabilities::default_member());
+    lan.wss_url = Some("wss://192.168.72.91:18443/ws/peer".into());
+    roster.upsert_trusted(lan).unwrap();
+
+    let mut loopback = make_peer_entry(&peer_id, PeerCapabilities::default_member());
+    loopback.wss_url = Some("wss://127.0.0.1:18443/ws/peer".into());
+    roster.upsert_trusted(loopback).unwrap();
+    assert_eq!(
+        roster.resolve_trusted("mac").unwrap().wss_url.as_deref(),
+        Some("wss://192.168.72.91:18443/ws/peer")
+    );
+
+    let mut updated = make_peer_entry(&peer_id, PeerCapabilities::default_member());
+    updated.wss_url = Some("wss://192.168.72.91:19443/ws/peer".into());
+    roster.upsert_trusted(updated).unwrap();
+    assert_eq!(
+        roster.resolve_trusted("mac").unwrap().wss_url.as_deref(),
+        Some("wss://192.168.72.91:19443/ws/peer")
+    );
+}
