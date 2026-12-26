@@ -1,6 +1,6 @@
 //! Full interactive snow physics & snowmen engine ported from
 //! `Backmux-Snow-Physics-and-Interactions.md` (continuous `f64`, zero Braille
-//! dependency in Layer 1, sparse dirty-pixel rasterization into `PixelSurface`).
+//! dependency in Layer 1, retained generation-stamped rasterization).
 pub mod ball_physics;
 pub mod ball_stacks;
 pub mod balls;
@@ -8,6 +8,7 @@ pub mod bank_and_slump;
 pub mod hand;
 pub mod math;
 pub mod piles;
+mod render;
 pub mod terrain;
 
 pub use balls::{BallId, BallSystem, SnowBall};
@@ -25,7 +26,6 @@ use crate::effects::Effect;
 use crate::pixel_art::PixelSurface;
 use crate::sim::EffectAuthoringContext;
 use crate::vt::{Rgb, VtGrid};
-use std::f64::consts::PI;
 
 /// Weather severity bias coefficients from §3.2.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,11 +99,12 @@ struct WindWisp {
 /// Interactive snow scene operating in logical `8×16 p` cell coordinates
 /// (`4 p` per Braille dot on each axis).
 pub struct SnowSceneEffect {
-    ref_w: f64,
-    ref_h: f64,
+    pub(crate) scene_px_h: usize,
+    pub(crate) ref_w: f64,
+    pub(crate) ref_h: f64,
     pub severity: SnowSeverity,
     pub signed_wind: f64,
-    sim_time_s: f64,
+    pub(crate) sim_time_s: f64,
     pub drift: LooseDrift,
     pub piles: SnowPiles,
     pub hand: HandController,
@@ -112,13 +113,18 @@ pub struct SnowSceneEffect {
     wisps: Vec<WindWisp>,
     wake_anchor: Option<(f64, f64, u64)>,
     rng: SplitMixSnowRng,
-    prev_pixels: Vec<(usize, usize)>,
+    pub(crate) stamp_gen: u32,
+    pub(crate) stamped: Vec<u32>,
+    pub(crate) scratch_rgb: Vec<Rgb>,
+    pub(crate) prev_pixels: Vec<(usize, usize)>,
+    pub(crate) next_pixels: Vec<(usize, usize)>,
 }
 
 impl SnowSceneEffect {
     pub fn new(surf_w: usize, surf_h: usize, seed: u64) -> Self {
+        let scene_px_h = surf_h.max(8);
         let ref_w = (surf_w.max(8) as f64) * 4.0;
-        let ref_h = (surf_h.max(8) as f64) * 4.0;
+        let ref_h = (scene_px_h as f64) * 4.0;
         let w_cols = ref_w.floor() as usize;
         let mut piles = SnowPiles::new();
         piles.fit_box(w_cols);
@@ -126,6 +132,7 @@ impl SnowSceneEffect {
         let drift = LooseDrift::new((w_cols + 5) as f64, 0.0, 0.0);
         let hand = HandController::new(drift.width);
         let mut scene = Self {
+            scene_px_h,
             ref_w,
             ref_h,
             severity: SnowSeverity::Ordinary,
@@ -139,7 +146,11 @@ impl SnowSceneEffect {
             wisps: Vec::new(),
             wake_anchor: None,
             rng: SplitMixSnowRng::new(seed),
+            stamp_gen: 0,
+            stamped: Vec::new(),
+            scratch_rgb: Vec::new(),
             prev_pixels: Vec::with_capacity(4096),
+            next_pixels: Vec::with_capacity(4096),
         };
         scene.sync_flake_population();
         scene
@@ -160,6 +171,18 @@ impl SnowSceneEffect {
     pub fn set_severity(&mut self, sev: SnowSeverity) {
         self.severity = sev;
         self.sync_flake_population();
+    }
+
+    pub fn clear_airborne_for_test(&mut self) {
+        self.flakes.clear();
+        self.wakes.clear();
+        self.wisps.clear();
+        self.drift.crumbs.clear();
+        self.piles.grains.clear();
+        for b in &mut self.hand.balls.all {
+            b.vx = 0.0;
+            b.vz = 0.0;
+        }
     }
 
     pub fn prewarm_seconds(&mut self, secs: f64) {
@@ -197,7 +220,15 @@ impl SnowSceneEffect {
     }
 
     /// Feed a terminal SGR mouse event converted into surface pixel coordinates.
-    pub fn handle_sgr_mouse(&mut self, ev: SgrMouseEvent, surf_w: usize, surf_h: usize, now_ms: u64, cols: usize, rows: usize) {
+    pub fn handle_sgr_mouse(
+        &mut self,
+        ev: SgrMouseEvent,
+        surf_w: usize,
+        surf_h: usize,
+        now_ms: u64,
+        cols: usize,
+        rows: usize,
+    ) {
         let sx = (ev.col_0 as f64 + 0.5) * (surf_w as f64 / cols.max(1) as f64) * 4.0;
         let sy = (ev.row_0 as f64 + 0.5) * (surf_h as f64 / rows.max(1) as f64) * 4.0;
         let z = self.ref_h - sy;
@@ -207,7 +238,6 @@ impl SnowSceneEffect {
         self.hand.point(Vec2::new(sx, z), entry, &mut self.drift);
 
         match ev.phase {
-            // Observe secondary button per spec AND allow primary drag in standalone demo.
             SgrMousePhase::Down if ev.button == 2 || ev.button == 0 => {
                 if self.hand.can_grab(&self.drift) {
                     self.hand.grab(&mut self.drift, &mut self.rng);
@@ -281,7 +311,6 @@ impl SnowSceneEffect {
         let (_, v_mult, _, g_rate, storm_bias) = self.severity.coeffs();
         let w_len = self.drift.width;
 
-        // Decay wakes.
         self.wakes.retain_mut(|w| {
             w.strength *= (-dt / 1.05).exp();
             w.strength > 0.03
@@ -298,7 +327,6 @@ impl SnowSceneEffect {
         let rh = self.ref_h;
         self.piles.step_grains(dt, self.sim_time_s, 0.0, rh, rh, &mut self.rng, |_, gy| gy >= rh);
 
-        // Update airborne flakes.
         let air_x = self.signed_wind * self.signed_wind.abs() * (62.0 + 24.0 * (self.sim_time_s / 2.3).sin());
         let rw = self.ref_w;
         for idx in 0..self.flakes.len() {
@@ -325,7 +353,6 @@ impl SnowSceneEffect {
             self.flakes[idx] = Flake { x, y, vx, vy, u: fl.u, f: fl.f };
         }
 
-        // Update wind wisps off high crests.
         let wdt = dt.min(0.05);
         let peak = self.piles.on_box.depth.iter().copied().fold(0.0f64, f64::max);
         if peak > 28.0 {
@@ -354,84 +381,6 @@ impl SnowSceneEffect {
             w.seconds_left > 0.0
         });
     }
-
-    #[inline]
-    fn plot(&mut self, surface: &mut PixelSurface, px: isize, py: isize, color: Rgb) {
-        if px < 0 || py < 0 {
-            return;
-        }
-        let (x, y) = (px as usize, py as usize);
-        if x < surface.width() && y < surface.height() {
-            surface.set(x, y, color, 255);
-            self.prev_pixels.push((x, y));
-        }
-    }
-
-    fn draw_ball(&mut self, surface: &mut PixelSurface, b: &SnowBall, parent: Option<&SnowBall>) {
-        let r_ref = b.radius();
-        let r = r_ref / 4.0;
-        let cx = b.x / 4.0;
-        let cy = (self.ref_h - b.z) / 4.0;
-        let settled = b.settled;
-        let squash_y = 1.0 - 0.1 * b.flatness;
-        let stretch_x = 1.0 + 0.14 * b.flatness;
-        let ri = r.ceil() as isize + 1;
-        for dy in -ri..=ri {
-            for dx in -ri..=ri {
-                let fx = dx as f64 / stretch_x;
-                let fy = dy as f64 / squash_y;
-                let ang = fy.atan2(fx);
-                let rim = r * (1.0 + 0.025 * (3.0 * (ang + b.angle)).sin() + 0.018 * (5.0 * (ang + b.angle) + 1.0).sin());
-                let dist = fx.hypot(fy);
-                if dist <= rim {
-                    let shade = (0.72 + 0.28 * (-dx as f64 / r.max(1.0) * 0.4 - dy as f64 / r.max(1.0) * 0.5).clamp(0.0, 1.0))
-                        * (1.0 - 0.08 * settled * (dy as f64 / r.max(1.0)).max(0.0));
-                    let v = (242.0 * shade).clamp(155.0, 248.0) as u8;
-                    self.plot(surface, (cx + dx as f64).round() as isize, (cy + dy as f64).round() as isize, Rgb::new(v, v, v.saturating_add(4)));
-                }
-            }
-        }
-        // Snowman face, carrot nose, scarf, and twig arms.
-        if b.seconds_as_head > 0.25 {
-            let ex_off = (r_ref * 0.32 / 4.0).round() as isize;
-            let gx = (b.gaze.x * 1.0).round() as isize;
-            let ey = (cy - r_ref * 0.30 / 4.0).round() as isize;
-            let eye_c = Rgb::new(50, 52, 56);
-            self.plot(surface, cx.round() as isize - ex_off + gx, ey, eye_c);
-            self.plot(surface, cx.round() as isize + ex_off + gx, ey, eye_c);
-            let ny = (cy - r_ref * 0.02 / 4.0).round() as isize;
-            let nose_c = Rgb::new(235, 128, 82);
-            self.plot(surface, cx.round() as isize + gx, ny, nose_c);
-            self.plot(surface, cx.round() as isize + gx + if b.gaze.x < 0.0 { -1 } else { 1 }, ny, nose_c);
-            if b.has_scarf {
-                let scarf_y = (cy + r * 0.85).round() as isize;
-                let sc_w = (r * 0.95).round() as isize;
-                let sc_c = Rgb::new(217, 119, 87);
-                for sx in -sc_w..=sc_w {
-                    self.plot(surface, cx.round() as isize + sx, scarf_y, sc_c);
-                }
-                self.plot(surface, cx.round() as isize + sc_w.saturating_sub(1), scarf_y + 1, Rgb::new(198, 97, 70));
-                self.plot(surface, cx.round() as isize + sc_w.saturating_sub(1), scarf_y + 2, Rgb::new(198, 97, 70));
-            }
-            if let Some(p) = parent {
-                let pr = p.radius() / 4.0;
-                let pcx = (p.x / 4.0).round() as isize;
-                let pcy = ((self.ref_h - p.z) / 4.0).round() as isize;
-                let arm_c = Rgb::new(138, 108, 84);
-                let t = b.seconds_as_head - 0.25;
-                let wave = ((t / 1.9).min(1.0) * PI).sin() * (0.3 + 0.27 * (t * 15.0).sin());
-                for side in [-1.0f64, 1.0] {
-                    let ang = 0.52 + if side > 0.0 { wave } else { 0.0 };
-                    for step in 1..=3 {
-                        let s = step as f64;
-                        let ax = pcx + (side * (pr * 0.9 + s * 1.1 * ang.cos())).round() as isize;
-                        let ay = pcy - (s * 1.1 * ang.sin()).round() as isize;
-                        self.plot(surface, ax, ay, arm_c);
-                    }
-                }
-            }
-        }
-    }
 }
 
 impl Effect for SnowSceneEffect {
@@ -455,120 +404,7 @@ impl Effect for SnowSceneEffect {
     }
 
     fn rasterize(&mut self, surface: &mut PixelSurface, _overlay: &mut VisualOverlay, _vt: &VtGrid) {
-        // Clear strictly the pixels written on the previous frame (sparse!).
-        for (x, y) in self.prev_pixels.drain(..) {
-            surface.set(x, y, Rgb::BLACK, 0);
-        }
-
-        let sw = surface.width();
-        let sh = surface.height();
-        let rh = self.ref_h;
-
-        // 1. Falling airborne flakes with depth-cued tone.
-        let flakes: Vec<(isize, isize, Rgb)> = self
-            .flakes
-            .iter()
-            .map(|fl| {
-                let draw_x = fl.x + (self.sim_time_s * (0.3 + fl.f * 0.04) + fl.f).sin() * (7.0 + fl.u * 12.0);
-                let luma = (155.0 + fl.u * 95.0).round() as u8;
-                ((draw_x / 4.0).round() as isize, (fl.y / 4.0).round() as isize, Rgb::new(luma, luma.saturating_add(3), 255))
-            })
-            .collect();
-        for (px, py, c) in flakes {
-            self.plot(surface, px, py, c);
-        }
-
-        // 2. Collapsing snowman slumps.
-        let slumps: Vec<(f64, f64, f64)> = self
-            .hand
-            .balls
-            .plops
-            .iter()
-            .flat_map(|p| {
-                p.balls.iter().map(move |b| {
-                    (b.x, b.z, ball_radius_from_mass(b.mass) * (1.0 - 0.35 * p.slumped))
-                })
-            })
-            .collect();
-        for (bx, bz, r) in slumps {
-            let cx = (bx / 4.0).round() as isize;
-            let cy = ((rh - bz) / 4.0).round() as isize;
-            let ri = (r / 4.0).ceil() as isize;
-            for dy in -ri..=ri {
-                for dx in -ri..=ri {
-                    if dx * dx + dy * dy <= ri * ri {
-                        self.plot(surface, cx + dx, cy + dy, Rgb::new(226, 232, 240));
-                    }
-                }
-            }
-        }
-
-        // 3. Live snowballs sorted by ascending height.
-        let mut order: Vec<usize> = (0..self.hand.balls.all.len()).collect();
-        order.sort_by(|&a, &b| self.hand.balls.all[a].z.total_cmp(&self.hand.balls.all[b].z));
-        let snapshot = self.hand.balls.all.clone();
-        for idx in order {
-            let b = &snapshot[idx];
-            let parent = b.on.and_then(|pid| snapshot.iter().find(|p| p.id == pid));
-            self.draw_ball(surface, b, parent);
-        }
-
-        // 4. Visible drift + ridge + slow pile surface (shaded two-tone snowbank).
-        let cols = self.drift.width;
-        if cols > 0 {
-            let mut heights = vec![0usize; sw];
-            for (x, slot) in heights.iter_mut().enumerate() {
-                let sc = (x * 4 + 2).min(cols - 1);
-                let h = visible_height(&self.drift, &self.hand.bank.depth, &self.piles.on_box, sc);
-                *slot = (h / 4.0).ceil().min(sh as f64) as usize;
-            }
-            for (x, &h_px) in heights.iter().enumerate() {
-                if h_px == 0 {
-                    continue;
-                }
-                let y0 = sh.saturating_sub(h_px);
-                for y in y0..sh {
-                    let depth = y - y0;
-                    let c = if depth == 0 {
-                        Rgb::new(244, 248, 255)
-                    } else if depth < 3 {
-                        Rgb::new(210, 222, 238)
-                    } else {
-                        Rgb::new(168, 184, 206)
-                    };
-                    self.plot(surface, x as isize, y as isize, c);
-                }
-            }
-        }
-
-        // 5. Crumbs, wisps, and excavation grains.
-        let crumbs: Vec<(isize, isize)> = self
-            .drift
-            .crumbs
-            .iter()
-            .map(|c| ((c.x / 4.0).round() as isize, ((rh - c.z) / 4.0).round() as isize))
-            .collect();
-        for (px, py) in crumbs {
-            self.plot(surface, px, py, Rgb::new(235, 240, 248));
-        }
-        let wisps: Vec<(isize, isize, f64)> = self
-            .wisps
-            .iter()
-            .map(|w| ((w.x / 4.0).round() as isize, ((rh - w.z) / 4.0).round() as isize, w.seed))
-            .collect();
-        for (px, py, seed) in wisps {
-            let v = (206.0 + seed * 32.0).round() as u8;
-            self.plot(surface, px, py, Rgb::new(v, v.saturating_add(6), 244));
-        }
-        let grains: Vec<(isize, isize)> = self
-            .piles
-            .grains
-            .iter()
-            .map(|g| ((g.x / 4.0).round() as isize, (g.y / 4.0).round() as isize))
-            .collect();
-        for (px, py) in grains {
-            self.plot(surface, px, py, Rgb::new(232, 236, 242));
-        }
+        self.rasterize_retained(surface);
     }
 
     fn active_objects(&self) -> usize {
