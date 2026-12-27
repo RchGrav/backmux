@@ -5,17 +5,32 @@
 #include "backmux/recording.h"
 #include "th_rec.h"
 
+static int moves_errno(th_status status) {
+    if (status == TH_ERR_UNSUPPORTED) return EPROTONOSUPPORT;
+    if (status == TH_ERR_CORRUPT) return EILSEQ;
+    if (status == TH_ERR_NOT_FOUND) return ENOENT;
+    return EIO;
+}
+
 void backmux_moves_open(struct backmux_moves *moves, const char *archive_path) {
     char path[BACKMUX_PATH_MAX];
     size_t len = strlen(archive_path);
     *moves = (struct backmux_moves){0};
     if (len < 6 || strcmp(archive_path + len - 5, ".runs") != 0 ||
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.pinot", (int)(len - 5), archive_path) != 0)
+        backmux_checked_snprintf(path, sizeof(path), "%.*s.pinot", (int)(len - 5), archive_path) != 0) {
+        moves->error = EINVAL;
         return;
+    }
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        moves->error = errno;
+        return;
+    }
     th_status status = th_play_open(path, &moves->play);
     if (status != TH_OK) {
         moves->play = NULL;
         moves->unsupported = (status == TH_ERR_UNSUPPORTED);
+        moves->error = moves_errno(status);
     }
 }
 
@@ -23,12 +38,15 @@ void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_rec
     th_play_io calls = {io->ctx, io->size, io->read_at};
     *moves = (struct backmux_moves){0};
     uint64_t size;
-    if (io->size(io->ctx, BACKMUX_RECORDING_PINOT, &size) == 0) {
-        th_status status = th_play_open_chunks(&calls, size, &moves->play);
-        if (status != TH_OK) {
-            moves->play = NULL;
-            moves->unsupported = (status == TH_ERR_UNSUPPORTED);
-        }
+    if (io->size(io->ctx, BACKMUX_RECORDING_PINOT, &size) != 0) {
+        moves->error = ENOENT;
+        return;
+    }
+    th_status status = th_play_open_chunks(&calls, size, &moves->play);
+    if (status != TH_OK) {
+        moves->play = NULL;
+        moves->unsupported = (status == TH_ERR_UNSUPPORTED);
+        moves->error = moves_errno(status);
     }
 }
 

@@ -431,6 +431,10 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             fputs("Export failed. Unsupported recording format.\n", stderr);
             return 1;
         }
+        if (error == EILSEQ) {
+            fputs("Export failed. Recording data is unreadable or from an incompatible build.\n", stderr);
+            return 1;
+        }
         if (error == EEXIST) {
             fputs("File exists. Choose another name.\n", stderr);
             return 1;
