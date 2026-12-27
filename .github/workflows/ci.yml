@@ -7,6 +7,10 @@ on:
   pull_request:
     branches: [main, dev]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # Linux lanes use ubuntu-24.04, not ubuntu-latest: on 2026-12-10 some ubuntu-26.04
 # runners fetched no Ubuntu package archive, so apt could not find micro.
 jobs:
@@ -29,10 +33,10 @@ jobs:
       - name: Build static and dynamic with strict warnings, then run regression suite
         run: |
           make clean
-          make CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
+          make -j"$(nproc)" CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
           make clean
-          make backmux-dynamic CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
-          make test CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
+          make -j"$(nproc)" backmux-dynamic CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
+          make -j"$(nproc)" test CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
 
   privilege-delegation-test:
     name: Linux privilege-delegation lane (non-root, elevates per-test)
@@ -137,7 +141,7 @@ jobs:
           # on it, so the reports below are printed even when a test failed.
           rc=0
           UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$logs/ubsan" ASAN_OPTIONS="log_path=$logs/asan" \
-            make test CC=gcc CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -O1 -g -fsanitize=address,undefined" STATIC_LDFLAGS='' LDFLAGS='-fsanitize=address,undefined' TEST_LDFLAGS='-fsanitize=address,undefined' || rc=$?
+            make -j"$(nproc)" test CC=gcc CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -O1 -g -fsanitize=address,undefined" STATIC_LDFLAGS='' LDFLAGS='-fsanitize=address,undefined' TEST_LDFLAGS='-fsanitize=address,undefined' || rc=$?
           if ls "$logs"/* >/dev/null 2>&1; then cat "$logs"/*; rc=1; fi
           exit "$rc"
 

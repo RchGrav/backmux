@@ -95,11 +95,15 @@ version=$(bash .github/scripts/resolve_version.sh --base)
 make_args=(
   CC=clang
   STATIC_LDFLAGS=
+  TH_CARGOFLAGS=--lib
   CFLAGS=-std=c11\ -Wall\ -Wextra\ -Wpedantic\ -Werror\ -O2
 )
 
-make clean
-make "${make_args[@]}"
+jobs=$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+if [ "${BACKMUX_SKIP_REBUILD:-0}" != 1 ]; then
+  make clean
+  make -j"$jobs" "${make_args[@]}"
+fi
 
 file_out=$(file ./backmux)
 printf '%s\n' "$file_out"
@@ -115,7 +119,7 @@ esac
 run_native_smoke
 run_screen_smoke
 
-make screen-test "${make_args[@]}"
+make -j"$jobs" screen-test "${make_args[@]}"
 echo "Checking version selection"
 bash tests/test_version_makefile.sh
 echo "Checking release installation"
