@@ -70,6 +70,7 @@ static void scroll_by(struct mux *m, int n) {
 void mux_scroll_leave(struct mux *m) {
     struct mux_scroll *s = m->scroll;
     if (!s) return;
+    mux_th_wait_close(&s->wait, NULL);
     backmux_moves_close(&s->moves);
     if (s->r) th_reader_close(s->r);
     mux_th_close(&s->src);
@@ -81,19 +82,25 @@ void mux_scroll_leave(struct mux *m) {
     m->dirty = true;
 }
 
+static bool wait_initial_beat(struct mux_scroll *s) {
+    return mux_th_wait_begin(&s->wait, &s->pending, s->pane->ended, s->src.link != NULL, s->moves.unsupported);
+}
+
 static void start_scrolling(struct mux *m) {
     struct mux_scroll *s = m->scroll;
     if (!refresh(s)) {
-        if (s->pending.deadline) return;
+        if (s->pending.deadline || wait_initial_beat(s)) return;
         mux_scroll_leave(m);
         mux_notice(m, "No recorded text. Try prefix , for playback.");
         return;
     }
     if (s->spatial_max == 0) {
+        if (!s->terminal_owned && (s->pending.deadline || wait_initial_beat(s))) return;
         /* No scrollback history yet in this application: leave display unchanged. */
         mux_scroll_leave(m);
         return;
     }
+    mux_th_wait_close(&s->wait, &s->pending);
     s->ready = true;
     s->spatial_up = 0;
     /* Transfer the drag whenever the pane enters spatial history. The
@@ -114,7 +121,7 @@ static void start_scrolling(struct mux *m) {
 /* The reader, or the stream to the pane's machine connecting. */
 static void opened(struct mux *m) {
     struct mux_scroll *s = m->scroll;
-    if (!s->r && !s->moves.play && s->pending.deadline) return;
+    if (!s->r && !s->moves.play && (s->pending.deadline || wait_initial_beat(s))) return;
     if (!s->r && !s->moves.play) {
         mux_scroll_leave(m);
         mux_notice(m, "Cannot open recording. Check Records.");
@@ -148,6 +155,7 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     s->cols = p->cols;
     s->rows = p->rows;
     s->src.fd = -1;
+    backmux_event_watch_init(&s->wait.watch);
     m->scroll = s;
     s->initial_step = -(rows_up < 0 ? (s->rows > 1 ? s->rows - 1 : 1) : rows_up);
     if (p->live_rows && modes.mouse == BACKMUX_MOUSE_NONE) {
@@ -155,6 +163,7 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
         start_scrolling(m);
         return;
     }
+    mux_th_wait_arm(&s->wait, m, p);
     if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
     s->r = s->view ? mux_th_open(m, p, &s->src, &s->pending) : NULL;
     if (s->view && !s->pending.connecting) mux_th_moves(m, p, &s->src, &s->moves);
@@ -293,11 +302,42 @@ bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up) {
     return true;
 }
 
+int mux_scroll_watch_fd(const struct mux *m) {
+    const struct mux_scroll *s = m ? m->scroll : NULL;
+    return s && s->pending.deadline && !s->pending.connecting && s->wait.watching ? s->wait.watch.watch_fd : -1;
+}
+
+static void scroll_retry_local(struct mux *m, struct mux_scroll *s) {
+    if (!s->r && s->view) {
+        struct mux_history_pending tmp = {0};
+        s->r = mux_th_open(m, s->pane, &s->src, &tmp);
+    }
+    if (!s->moves.play && s->view) mux_th_moves(m, s->pane, &s->src, &s->moves);
+    if (refresh(s) && s->spatial_max > 0) start_scrolling(m);
+}
+
+void mux_scroll_growth(struct mux *m) {
+    struct mux_scroll *s = m ? m->scroll : NULL;
+    if (!s || !s->pending.deadline || s->pending.connecting) return;
+    mux_th_wait_rearm(&s->wait);
+    scroll_retry_local(m, s);
+}
+
 /* Also lets go of the scrollback of a pane that was closed. */
 int64_t mux_scroll_due(struct mux *m) {
     bool there = false;
     for (int i = 0; m->scroll && i < MUX_SLOTS; i++) there = there || m->base[i] == m->scroll->pane;
     if (m->scroll && !there) mux_scroll_leave(m);
+    if (m->scroll && m->scroll->pending.deadline && !m->scroll->pending.connecting) {
+        struct mux_scroll *s = m->scroll;
+        scroll_retry_local(m, s);
+        if (!m->scroll || !m->scroll->pending.deadline) return 0;
+        if (m->now < s->pending.deadline && !s->pane->ended)
+            return mux_th_local_due(&s->pending, &s->wait.watch, m->now);
+        mux_th_wait_close(&s->wait, &s->pending);
+        opened(m);
+        return 0;
+    }
     if (m->scroll && m->scroll->pending.deadline) {
         if (mux_th_waiting(&m->scroll->pending, &m->scroll->src, m->scroll->r, m->now)) return 10;
         if (!m->scroll->r) { /* the stream is up, or failed */

@@ -351,7 +351,8 @@ assert(written > 0 && written <= want.length, 'identical overwrites generated ex
 JS
   "$BACKMUX_TEST_BIN" -dt --name line-view --size 80 10 -- "$BACKMUX_TEST_REAL_BIN" manager play lines >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait line-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send line-view -k Home -k Right -k Right -k Right -k Right -k Right -k Right || return 1
+  # At 1/128x minimum, three presses select 1/32x (~100 ms per edit step).
+  "$BACKMUX_TEST_BIN" send line-view -k Home -k Right -k Right -k Right || return 1
   "$BACKMUX_TEST_BIN" wait line-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send line-view ' ' || return 1
   "$BACKMUX_TEST_BIN" wait line-view --match PAUSED --timeout 5000 >/dev/null || return 1

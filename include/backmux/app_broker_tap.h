@@ -38,7 +38,6 @@ void bm_broker_tap_push_resize(struct bm_broker_tap *tap, uint16_t rows, uint16_
 /* log_path is borrowed only for this call. The observer owns the recording.
  * Exit waits for the final frame and returns false on a recording error. */
 bool bm_broker_tap_record(struct bm_broker_tap *tap, const char *log_path, uint64_t origin_ns);
-bool bm_broker_tap_flush(struct bm_broker_tap *tap);
 bool bm_broker_tap_push_exit(struct bm_broker_tap *tap, int32_t exit_code);
 
 /* Peek the front queued action without dropping remaining input bytes.

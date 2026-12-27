@@ -4,6 +4,8 @@
 #include "mux_th.h"
 #include "link_files.h"
 #include "th_rec.h"
+#include <ctype.h>
+#include <dirent.h>
 
 static int io_read_at(void *ctx, uint64_t offset, void *data, size_t len) {
     int fd = *(int *)ctx;
@@ -39,14 +41,123 @@ static int io_nothing(void *ctx) {
 
 bool mux_th_linked(const struct mux_th_src *src) { return src->link != NULL; }
 
-static th_reader *open_here(const struct mux *m, const struct pane *p, struct mux_th_src *src) {
-    if (!p->ended && p->sock[0]) {
-        unsigned char *rep = NULL;
-        size_t rep_len = 0;
-        struct backmux_control ctl = {.deadline = mux_mono_ms() + 500, .wake = -1};
-        (void)backmux_console_exchange(p->sock, "flush\n", 6, &rep, &rep_len, &ctl);
-        free(rep);
+static bool parse_origin_hex(const char *name, uint64_t *out) {
+    if (strlen(name) != 16) return false;
+    for (int i = 0; i < 16; i++)
+        if (!isxdigit((unsigned char)name[i])) return false;
+    char *end = NULL;
+    uint64_t v = strtoull(name, &end, 16);
+    if (!end || *end != '\0') return false;
+    *out = v;
+    return true;
+}
+
+static bool parse_chunk_idx(const char *name, unsigned long *out) {
+    if (!isdigit((unsigned char)name[0])) return false;
+    char *end = NULL;
+    unsigned long idx = strtoul(name, &end, 10);
+    if (!end || end == name || *end != '_' || !isxdigit((unsigned char)end[1])) return false;
+    *out = idx;
+    return true;
+}
+
+void mux_th_watch(struct backmux_event_watch *w, const char *runs_path) {
+    backmux_event_watch_init(w);
+    if (!runs_path || !*runs_path) return;
+    (void)backmux_event_watch_add_file(w, -1, runs_path);
+    size_t n = strlen(runs_path);
+    if (n < 6 || strcmp(runs_path + n - 5, ".runs") != 0) return;
+    char pinot_dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(pinot_dir, sizeof(pinot_dir), "%.*s.pinot", (int)(n - 5), runs_path) != 0) return;
+    if (!backmux_event_watch_add_dir_updates(w, pinot_dir)) {
+        char *slash = strrchr(pinot_dir, '/');
+        if (slash) *slash = '\0';
+        (void)backmux_event_watch_add_dir_create(w, slash ? pinot_dir : ".");
+        if (slash) *slash = '/';
+        if (!backmux_event_watch_add_dir_updates(w, pinot_dir)) return;
     }
+    DIR *d = opendir(pinot_dir);
+    if (!d) return;
+    bool have_origin = false;
+    uint64_t best_origin = 0;
+    char best_name[24] = "";
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        uint64_t v = 0;
+        if (parse_origin_hex(e->d_name, &v) && (!have_origin || v > best_origin)) {
+            have_origin = true;
+            best_origin = v;
+            memcpy(best_name, e->d_name, 17);
+        }
+    }
+    closedir(d);
+    if (!have_origin) return;
+    char origin_dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(origin_dir, sizeof(origin_dir), "%s/%s", pinot_dir, best_name) != 0) return;
+    (void)backmux_event_watch_add_dir_updates(w, origin_dir);
+    DIR *od = opendir(origin_dir);
+    if (!od) return;
+    bool have_chunk = false;
+    unsigned long best_idx = 0;
+    char best_chunk[64] = "";
+    while ((e = readdir(od)) != NULL) {
+        unsigned long idx = 0;
+        size_t len = strlen(e->d_name);
+        if (len < sizeof(best_chunk) && parse_chunk_idx(e->d_name, &idx) && (!have_chunk || idx > best_idx)) {
+            have_chunk = true;
+            best_idx = idx;
+            memcpy(best_chunk, e->d_name, len + 1);
+        }
+    }
+    closedir(od);
+    if (!have_chunk) return;
+    char chunk_path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(chunk_path, sizeof(chunk_path), "%s/%s", origin_dir, best_chunk) == 0)
+        (void)backmux_event_watch_add_file(w, -1, chunk_path);
+}
+
+void mux_th_wait_arm(struct mux_th_wait *wt, const struct mux *m, const struct pane *p) {
+    if (wt->watching) backmux_event_watch_close(&wt->watch);
+    backmux_event_watch_init(&wt->watch);
+    wt->watching = false;
+    wt->waited_beat = false;
+    wt->runs_path[0] = '\0';
+    if (!p->machine[0] && !p->ended &&
+        backmux_checked_snprintf(wt->runs_path, sizeof(wt->runs_path), "%s/%s.runs", m->store->log_dir, p->id) == 0) {
+        mux_th_watch(&wt->watch, wt->runs_path);
+        wt->watching = true;
+    }
+}
+
+void mux_th_wait_rearm(struct mux_th_wait *wt) {
+    if (wt->watching) backmux_event_watch_close(&wt->watch);
+    mux_th_watch(&wt->watch, wt->runs_path);
+    wt->watching = wt->runs_path[0] != '\0';
+}
+
+bool mux_th_wait_begin(struct mux_th_wait *wt, struct mux_history_pending *pending,
+                       bool ended, bool linked, bool unsupported) {
+    if (ended || linked || unsupported || wt->waited_beat) return false;
+    wt->waited_beat = true;
+    pending->deadline = mux_mono_ms() + 150;
+    return true;
+}
+
+void mux_th_wait_close(struct mux_th_wait *wt, struct mux_history_pending *pending) {
+    if (pending && !pending->connecting) pending->deadline = 0;
+    if (wt->watching) backmux_event_watch_close(&wt->watch);
+    else backmux_event_watch_init(&wt->watch);
+    wt->watching = false;
+}
+
+int64_t mux_th_local_due(const struct mux_history_pending *pending, const struct backmux_event_watch *w, int64_t now) {
+    if (!pending->deadline || pending->connecting) return -1;
+    int64_t rem = pending->deadline > now ? pending->deadline - now : 0;
+    /* Kernel file watches wake immediately; poll only where OS file events are unavailable. */
+    return w->watching_path ? rem : (rem < 16 ? rem : 16);
+}
+
+static th_reader *open_here(const struct mux *m, const struct pane *p, struct mux_th_src *src) {
     char path[BACKMUX_PATH_MAX];
     th_reader *r = NULL;
     if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.runs", m->store->log_dir, p->id) != 0) return NULL;

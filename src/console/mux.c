@@ -84,7 +84,7 @@ static bool last_is_linked(const struct mux *m) {
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, changes_fd, web_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, changes_fd, web_fd, scroll_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons, image;
 };
 
@@ -173,7 +173,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     m->watermarks = bm_watermarks_new();
-    *fd_cap = 18 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 19 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     char init_cwd[BACKMUX_PATH_MAX] = "";
@@ -345,6 +345,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     console->web_fd = -1;
     int wfd = m->web ? bm_web_watch_fd(m->web) : -1;
     if (wfd >= 0) { console->web_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = wfd, .events = POLLIN}; }
+    console->scroll_fd = -1;
+    int sfd = mux_scroll_watch_fd(m);
+    if (sfd >= 0) { console->scroll_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = sfd, .events = POLLIN}; }
     console->link_start = (int)nf;
     console->link_count = mux_link_wait_poll_fds(m, pfds + nf, 8);
     nf += console->link_count;
@@ -372,6 +375,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->refresh = play_moving ? MUX_PLAY_FRAME_MS : moving ? MUX_FRAME_MS : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
     if (mux_export_needs_probe(m)) fold_due(&wait->refresh, MUX_LOOK_MS);
     if (m->todo) fold_due(&wait->refresh, bm_todo_due_ms(m->todo));
+    fold_due(&wait->refresh, mux_play_due(m));
     if (m->me[0]) fold_due(&wait->refresh, m->next_look > m->now ? m->next_look - m->now : 0);
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m))
         fold_due(&wait->refresh, m->next_stats > m->now ? m->next_stats - m->now : 0);
@@ -428,6 +432,8 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     if (ready && console->web_fd >= 0 && (pfds[console->web_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
         if (m->web && bm_web_on_ready(m->web)) m->dirty = true;
     }
+    if (ready && console->scroll_fd >= 0 && (pfds[console->scroll_fd].revents & (POLLIN | POLLERR | POLLHUP)))
+        mux_scroll_growth(m);
     if (ready && console->todo_count > 0 && m->todo) {
         bool hit = false;
         for (int ti = 0; ti < console->todo_count; ti++)

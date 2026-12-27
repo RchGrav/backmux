@@ -375,6 +375,7 @@ int mux_play_watch_fd(struct mux *m);
 int mux_manager_watch_fd(struct mux *m);
 void mux_manager_growth(struct mux *m);
 void mux_play_growth(struct mux *m);
+int64_t mux_play_due(const struct mux *m);
 void mux_play_leave(struct mux *m);
 void mux_play_scroll(struct mux *m, int delta);
 bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release);
@@ -414,6 +415,8 @@ static inline bool mux_selecting(const struct mux *m) {
     return m && (m->copying.pane != NULL || mux_scroll_dragging(m));
 }
 int64_t mux_scroll_due(struct mux *m);
+int mux_scroll_watch_fd(const struct mux *m);
+void mux_scroll_growth(struct mux *m);
 int mux_pane_frame(struct pane *p, unsigned char type, const void *payload, uint16_t len);
 bool mux_pane_writing(const struct pane *p);
 void mux_pane_flush(struct pane *p);

@@ -29,6 +29,7 @@ struct mux_scroll {
     bool drawn;
     int end_cols, end_rows;
     struct mux_history_pending pending;
+    struct mux_th_wait wait;
     int initial_step;
     bool initial_home; /* Home came before the recording was read */
 };

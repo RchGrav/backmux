@@ -1,4 +1,5 @@
 #include "mux.h"
+#include "mux_th.h"
 #include "play_search.h"
 #include "backmux/recording.h"
 
@@ -18,23 +19,10 @@ void play_search_watch(struct play_search *s) {
     if (!s->path) return;
     if (s->watching) {
         backmux_event_watch_close(&s->watch);
-        // More than one write can land in the same final beat.
         s->source_changed = true;
     }
-    backmux_event_watch_init(&s->watch);
+    mux_th_watch(&s->watch, s->path);
     s->watching = true;
-    (void)backmux_event_watch_add_file(&s->watch, -1, s->path);
-    size_t n = strlen(s->path);
-    if (n < 6 || strcmp(s->path + n - 5, ".runs")) return;
-    char file[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(file, sizeof(file), "%.*s.pinot", (int)(n - 5), s->path)) return;
-    if (!backmux_event_watch_add_dir_updates(&s->watch, file)) {
-        char *slash = strrchr(file, '/');
-        if (slash) *slash = '\0';
-        (void)backmux_event_watch_add_dir_create(&s->watch, slash ? file : ".");
-        if (slash) *slash = '/';
-        (void)backmux_event_watch_add_dir_updates(&s->watch, file);
-    }
 }
 
 static void edit(struct play_search *s, int action, const th_hit *hit) {

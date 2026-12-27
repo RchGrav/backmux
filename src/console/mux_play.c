@@ -32,6 +32,7 @@ struct mux_play {
     th_cursor cursor;
     struct backmux_moves moves; /* the recording's screens */
     struct mux_history_pending pending;
+    struct mux_th_wait wait;
     bool start_at_first, start_search, initial_enter;
     unsigned char initial_query[512];
     size_t initial_len;
@@ -98,6 +99,7 @@ void mux_play_leave(struct mux *m) {
     struct mux_play *pl = m->play;
     if (!pl) return;
     play_search_close(&pl->search);
+    mux_th_wait_close(&pl->wait, NULL);
     if (pl->r) th_reader_close(pl->r);
     backmux_moves_close(&pl->moves);
     mux_th_close(&pl->src); /* after the readers that read through it */
@@ -128,17 +130,13 @@ static void load_playback(struct mux *m) {
     m->dirty = true;
 }
 
-/* The reader, or the stream to the pane's machine connecting. */
 static void opened(struct mux *m) {
     struct mux_play *pl = m->play;
     if (!pl->r && pl->pending.deadline) return;
-    if (!pl->r) {
-        mux_play_leave(m);
-        mux_notice(m, "No recording is available for this pane.");
-        return;
-    }
+    if (!pl->r) { mux_play_leave(m); mux_notice(m, "No recording is available for this pane."); return; }
     mux_th_moves(m, pl->pane, &pl->src, &pl->moves);
-    if (!pl->pending.deadline) load_playback(m);
+    if (!pl->moves.play && mux_th_wait_begin(&pl->wait, &pl->pending, pl->pane->ended, pl->src.link != NULL, pl->moves.unsupported)) return;
+    if (!pl->pending.deadline) { mux_th_wait_close(&pl->wait, &pl->pending); load_playback(m); }
 }
 
 void mux_play_enter(struct mux *m) {
@@ -150,6 +148,7 @@ void mux_play_enter(struct mux *m) {
     if (!pl) return;
     pl->pane = p; pl->src.fd = -1; m->play = pl;
     pl->vcr = (vcr_transport){.mode = VCR_PLAYING, .dir = -1, .v = 8.0};
+    mux_th_wait_arm(&pl->wait, m, p);
     pl->r = mux_th_open(m, p, &pl->src, &pl->pending);
     opened(m);
     m->dirty = true;
@@ -191,8 +190,10 @@ void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want
 
 /* While the playhead moves, the next frame is due at the frame rate. */
 bool mux_play_moving(const struct mux *m) {
-    return m->play && (m->play->pending.deadline || m->play->vcr.mode == VCR_PLAYING);
+    return m->play && ((m->play->pending.deadline && m->play->pending.connecting) ||
+                       (!m->play->pending.deadline && m->play->vcr.mode == VCR_PLAYING));
 }
+int64_t mux_play_due(const struct mux *m) { return m->play ? mux_th_local_due(&m->play->pending, &m->play->wait.watch, m->now) : -1; }
 
 static void reset_scroll(struct mux_play *pl) {
     if (pl->moves.history_up && pl->moves.play) {
@@ -249,11 +250,18 @@ static void toggle_play(struct mux *m, struct mux_play *pl) {
 
 int mux_play_watch_fd(struct mux *m) {
     struct mux_play *p = m->play;
+    if (p && p->wait.watching && p->wait.watch.watch_fd >= 0) return p->wait.watch.watch_fd;
     return p && p->search.open && p->search.watching ? p->search.watch.watch_fd : -1;
 }
 
 void mux_play_growth(struct mux *m) {
     struct mux_play *p = m->play;
+    if (p && p->pending.deadline && !p->pending.connecting) {
+        mux_th_wait_rearm(&p->wait);
+        if (!p->moves.play) mux_th_moves(m, p->pane, &p->src, &p->moves);
+        if (p->moves.play) { mux_th_wait_close(&p->wait, &p->pending); load_playback(m); }
+        return;
+    }
     play_search_watch(&p->search);
     (void)refresh_range(p);
     m->dirty = true;
@@ -508,12 +516,14 @@ void mux_play_tick(struct mux *m) {
         return;
     }
     if (pl->pending.deadline) {
+        if (!pl->pending.connecting) {
+            if (!pl->moves.play) mux_th_moves(m, pl->pane, &pl->src, &pl->moves);
+            if (pl->moves.play || m->now >= pl->pending.deadline || pl->pane->ended) { mux_th_wait_close(&pl->wait, &pl->pending); load_playback(m); }
+            return;
+        }
         if (mux_th_waiting(&pl->pending, &pl->src, pl->r, m->now)) return;
         if (pl->r) load_playback(m);
-        else { /* the stream is up, or failed */
-            pl->r = mux_th_open(m, pl->pane, &pl->src, &pl->pending);
-            opened(m);
-        }
+        else { pl->r = mux_th_open(m, pl->pane, &pl->src, &pl->pending); opened(m); }
         return;
     }
     /* The open recording covers every earlier timestamp. Refresh at

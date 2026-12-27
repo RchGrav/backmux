@@ -35,4 +35,19 @@ void mux_th_moves(const struct mux *m, const struct pane *p, struct mux_th_src *
  * that no longer change. */
 bool mux_th_refresh(struct mux_th_src *src, th_reader *r, struct backmux_moves *moves);
 bool mux_th_linked(const struct mux_th_src *src);
+struct mux_th_wait {
+    struct backmux_event_watch watch;
+    bool watching, waited_beat;
+    char runs_path[BACKMUX_PATH_MAX];
+};
+/* Arm kernel watches on <id>.runs, <id>.pinot, the latest <origin> dir, and
+ * the latest chunk file so readers wake passively when a natural beat lands.
+ * Callers must close an already-armed watch only when their watching flag is true. */
+void mux_th_watch(struct backmux_event_watch *w, const char *runs_path);
+void mux_th_wait_arm(struct mux_th_wait *wt, const struct mux *m, const struct pane *p);
+void mux_th_wait_rearm(struct mux_th_wait *wt);
+bool mux_th_wait_begin(struct mux_th_wait *wt, struct mux_history_pending *pending,
+                       bool ended, bool linked, bool unsupported);
+void mux_th_wait_close(struct mux_th_wait *wt, struct mux_history_pending *pending);
+int64_t mux_th_local_due(const struct mux_history_pending *pending, const struct backmux_event_watch *w, int64_t now);
 void mux_th_close(struct mux_th_src *src);
