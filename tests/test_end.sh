@@ -137,6 +137,20 @@ test_modal_shortcuts() {
   "$b" wait first --match 'STILL-11' --timeout 5000 || { "$b" screenshot term >&2; "$b" screenshot first >&2; return 1; }
   start_term reconnect "$second" 100 30 || return 1
   "$b" wait reconnect --match 'SHELL-9' --timeout 5000 || return 1
+
+  # Help names the destination layout, including after a saved preference changes.
+  local x y
+  "$b" resize term 202 85 || return 1
+  "$b" send term -k C-Space --text '?' || return 1
+  "$b" wait term --match '[Tall]' --timeout 5000 || return 1
+  read -r x y < <(screen_pos term '[Tall]') || return 1
+  "$b" send term --mouse "click,$((x + 4)),$y" || return 1
+  "$b" wait term --match '[Wide]' --timeout 5000 || return 1
+  test "$("$b" config get help-layout)" = tall || return 1
+  read -r x y < <(screen_pos term '[Wide]') || return 1
+  "$b" send term --mouse "click,$x,$y" || return 1
+  "$b" wait term --match '[Tall]' --timeout 5000 || return 1
+  test "$("$b" config get help-layout)" = wide || return 1
 }
 
 test_attach_ctrl_shortcuts() {

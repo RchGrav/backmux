@@ -252,7 +252,8 @@ with status 1 and describes the default.
   help-layout wide|tall
     Preferred layout for the floating Help window (default: wide). Used
     when both wide and tall layouts fit the terminal; falls back to the
-    layout that fits otherwise.
+    layout that fits otherwise. The title bar button names the layout
+    that clicking it opens.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

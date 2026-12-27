@@ -244,12 +244,12 @@ void mux_draw_help(struct mux *m) {
     const struct comp_style *tst = float_title_style(active);
     if (w > 8) {
         comp_fill(m->comp, y, x, w, tst);
-        mux_put(m, y, x + 1, w - (both_fit ? 10 : 6), title, tst);
+        mux_put(m, y, x + 1, w - (both_fit ? 13 : 6), title, tst);
         m->help_ui.close_x = x + w - 4;
         mux_put(m, y, m->help_ui.close_x, 3, "[\xc3\x97]", tst);
         if (both_fit) {
-            m->help_ui.toggle_x = x + w - 8;
-            mux_put(m, y, m->help_ui.toggle_x, 3, use_wide ? "[|]" : "[-]", tst);
+            m->help_ui.toggle_x = x + w - 11;
+            mux_put(m, y, m->help_ui.toggle_x, 6, use_wide ? "[Tall]" : "[Wide]", tst);
         } else {
             m->help_ui.toggle_x = -1;
         }
@@ -303,7 +303,7 @@ bool mux_help_mouse(struct mux *m, int b, int row, int col, bool release) {
             m->dismiss_press = true;
             return true;
         }
-        if (u->toggle_fits && u->toggle_x >= 0 && col >= u->toggle_x && col <= u->toggle_x + 2) {
+        if (u->toggle_fits && u->toggle_x >= 0 && col >= u->toggle_x && col <= u->toggle_x + 5) {
             u->tall = !u->tall;
             save_help_layout(u->tall);
             return true;
