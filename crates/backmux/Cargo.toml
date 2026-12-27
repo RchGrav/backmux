@@ -47,13 +47,14 @@ web = [
     "api-core",
 ]
 monty = ["api-core"]
-fx = ["http"]
+fx = ["http", "dep:backmux-engine"]
 player = ["th/player"]
 holder-tls = ["dep:rustls", "dep:rustls-pki-types"]
 http = ["holder-tls", "dep:tokio-rustls", "dep:reqwest", "dep:tokio", "dep:time", "dep:ring", "dep:x509-parser"]
 api-core = []
 
 [dependencies]
+backmux-engine = { path = "../backmux-engine", optional = true }
 aho-corasick = "1"
 base64 = "0.23"
 chacha20poly1305 = "0.10"

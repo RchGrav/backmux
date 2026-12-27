@@ -1,6 +1,7 @@
 /* The terminal keeps receiving output while the user reads history.
  * Only the rows below the history boundary follow the live primary grid. */
 #include "mux_scroll_internal.h"
+#include "mux_fx.h"
 
 static bool mixed(const struct mux_scroll *s) {
     return s && s->ready && s->spatial_up + s->pushed < (uint64_t)s->rows &&
@@ -21,6 +22,9 @@ struct feed {
     struct mux *m;
     struct pane *p;
     struct mux_scroll *view;
+    struct fx *snow;
+    unsigned lines;
+    int left, right, top, bottom;
 };
 
 static void clear_history(void *ctx);
@@ -31,8 +35,26 @@ static void clear_view(void *ctx) {
      * in the terminal recording. Leave an active selection intact. */
     if (!f->view && f->p->live_cols) clear_history(ctx);
 }
+/* Observe upward terminal moves, including wraps. A byte count would
+ * mistake line feeds above the scroll margin for moving rows. Coalesce
+ * before crossing into the effect, and preserve normal damage delivery. */
+static bool lifted(void *ctx, const struct backmux_screen_move *move) {
+    struct feed *f = ctx;
+    int delta = move->src_top - move->dest_top;
+    if (!f->snow || f->view || delta <= 0) return false;
+    if (!f->lines || move->left < f->left) f->left = move->left;
+    if (!f->lines || move->dest_top < f->top) f->top = move->dest_top;
+    if (move->right > f->right) f->right = move->right;
+    if (move->src_top + move->count > f->bottom) f->bottom = move->src_top + move->count;
+    if (f->lines < 64) f->lines += (unsigned)delta;
+    return false;
+}
+
 static const struct backmux_screen_hooks watch = {.clear_history = clear_history, .clear_view = clear_view};
 static const struct backmux_screen_hooks collect = {.clear_view = clear_view, .clear_history = clear_history, .pushline = push_row};
+static const struct backmux_screen_hooks snow_watch = {.clear_history = clear_history, .clear_view = clear_view, .moverows = lifted};
+static const struct backmux_screen_hooks snow_collect = {
+    .clear_view = clear_view, .clear_history = clear_history, .pushline = push_row, .moverows = lifted};
 
 static void clear_history(void *ctx) {
     struct feed *f = ctx;
@@ -42,7 +64,7 @@ static void clear_history(void *ctx) {
     f->p->live_rows = bm_live_rows_new();
     f->p->live_cols = 0;
     /* The first new rows can be in the same read as ED3. */
-    backmux_screen_set_hooks(f->p->scr, &collect, f);
+    backmux_screen_set_hooks(f->p->scr, f->snow ? &snow_collect : &collect, f);
 }
 
 static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
@@ -64,10 +86,15 @@ static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
 }
 
 void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t len) {
-    struct feed f = {m, p, m && m->scroll && m->scroll->pane == p ? m->scroll : NULL};
-    backmux_screen_set_hooks(p->scr, p->live_cols >= 0 || mixed(f.view) ? &collect : &watch, &f);
+    struct feed f = {.m = m, .p = p, .view = m && m->scroll && m->scroll->pane == p ? m->scroll : NULL,
+                     .snow = m && p->visible ? mux_fx_snow(m) : NULL};
+    bool rows = p->live_cols >= 0 || mixed(f.view);
+    const struct backmux_screen_hooks *hooks = f.snow ? (rows ? &snow_collect : &snow_watch) : (rows ? &collect : &watch);
+    backmux_screen_set_hooks(p->scr, hooks, &f);
     backmux_screen_feed(p->scr, bytes, len);
     backmux_screen_set_hooks(p->scr, NULL, NULL);
+    if (f.lines) fx_snow_scroll(f.snow, p->col + f.left, p->row + f.top, f.right - f.left + 1,
+                                f.bottom - f.top, f.lines);
     if (mixed(f.view)) f.view->live_dirty = true;
 }
 

@@ -23,9 +23,6 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     if ((motion || press) && m->fl == FL_NONE && row >= 0 && row < m->arows && col >= 0 && col < m->tcols &&
         m->fx && m->fx->fx_enabled) {
         if (mux_fx_scene_kind(m) == FX_SAND) fx_key(m->fx->scene->fx, row, col);
-        struct pane *p = mux_pane_at(m, row, col);
-        struct mux_fx_slot *s = p ? mux_fx_slot_for_pane(m->fx, p->id) : NULL;
-        if (s && s->role == MUX_FX_PANE && s->kind == FX_SAND) fx_key(s->fx, row - p->row, col - p->col);
     }
     /* A divider owns its drag even when the pointer crosses a history
      * view, playback controls or a floating panel. */
@@ -433,6 +430,9 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 if (sscanf(tmp, "%d;%d;%d", &mb, &mx, &my) == 3) {
                     flush_keys(m);
                     bool release = s[k - 1] == 'm';
+                    struct fx *snow = mux_fx_snow(m);
+                    if (snow && mx > 0 && my > 0 && (release || my <= m->arows))
+                        fx_snow_pointer(snow, mb, mx - 1, my - 1, release, m->now);
                     if (m->comp_cap) bm_comp_capture_mouse(m->comp_cap, mb, mx, my, release);
                     if (!release && !(mb & 32)) mux_fx_skip_on_input(m);
                     if (!release && !(mb & 32) && mux_sliding(m)) mux_slide_stop(m);

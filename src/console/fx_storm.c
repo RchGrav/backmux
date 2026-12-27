@@ -100,7 +100,7 @@ static int cloud_alloc(struct storm *s, int rows, int cols) {
     uint8_t *solid = realloc(s->solid, (size_t)rows * cols * 3);
     if (!solid) return -1;
     // Obstacles, bubble paths and submerged rules bypassed by the drain.
-    memset(solid + (size_t)rows * cols * 2, 0, (size_t)rows * cols);
+    memset(solid, 0, (size_t)rows * cols * 3);
     s->solid = solid;
     s->water = (struct bm_water){0};
     size_t sky = (size_t)s->pw * rows * sizeof(float);
@@ -468,14 +468,14 @@ static bool storm_active(const struct fx *f, const struct storm *s) {
 
 static bool storm_busy(const struct fx *f) {
     const struct storm *s = f->st;
-    if (!s || storm_active(f, s)) return true;
+    if (f->sky.snow || !s || storm_active(f, s)) return true;
     if (!f->weather || f->sky.source == 0) return false;
     return f->sky.cloud > 0.01f || f->sky.daylight < 1.0f || f->life_on;
 }
 
 static int64_t storm_cadence_ms(const struct fx *f) {
     const struct storm *s = f->st;
-    return (f->weather && s && !storm_active(f, s)) ? 250 : FX_STEP_MS;
+    return (f->weather && !f->sky.snow && s && !storm_active(f, s)) ? 250 : FX_STEP_MS;
 }
 
 const struct fx_ops fx_storm_ops = {

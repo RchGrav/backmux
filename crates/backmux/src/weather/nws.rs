@@ -59,6 +59,7 @@ pub(super) struct Report {
     pub wind: f32,
     pub rain: f32,
     pub snow: bool,
+    pub snow_strength: u8,
     pub thunder: bool,
     pub forecast: bool,
     pub expires: i64,
@@ -138,23 +139,64 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         .split("/day/")
         .nth(1)
         .or_else(|| path.split("/night/").nth(1))
-        .or_else(|| p["presentWeather"].as_array().filter(|v| !v.is_empty()).map(|_| ""))?
+        .or_else(|| {
+            p["presentWeather"]
+                .as_array()
+                .filter(|v| !v.is_empty())
+                .map(|_| "")
+        })?
         .split([',', '/'])
         .next()?;
     let windy = code.starts_with("wind_");
     let code = code.strip_prefix("wind_").unwrap_or(code);
     let air = atmosphere(code, windy, p);
-    let storm_icon = code.starts_with("tsra") || p["presentWeather"].as_array()
-        .is_some_and(|items| items.iter().any(|item| item["weather"] == "thunderstorm"));
+    let storm_icon = code.starts_with("tsra")
+        || p["presentWeather"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["weather"] == "thunderstorm"));
     let thunder = storm_icon
         && (!forecast
             || p["shortForecast"]
                 .as_str()
                 .is_none_or(|text| text.to_ascii_lowercase().contains("thunder")));
-    let snow = matches!(
-        code,
-        "snow" | "rain_snow" | "snow_sleet" | "snow_fzra" | "blizzard" | "sleet"
-    );
+    // Icon probabilities describe likelihood. Only reported intensity or
+    // an explicit qualifier changes the snowfall and accumulation rates.
+    let observation = p["presentWeather"].as_array().and_then(|items| {
+        items.iter().find(|w| {
+            matches!(
+                w["weather"].as_str(),
+                Some("snow" | "snow_grains" | "snow_showers")
+            )
+        })
+    });
+    let description = p[if forecast {
+        "shortForecast"
+    } else {
+        "textDescription"
+    }]
+    .as_str()
+    .unwrap_or_default()
+    .to_ascii_lowercase();
+    let intensity = observation
+        .and_then(|w| w["intensity"].as_str())
+        .unwrap_or_default();
+    let snow_strength = if air == Air::Blizzard || description.contains("blizzard") {
+        3
+    } else if intensity == "heavy" || description.contains("heavy snow") {
+        2
+    } else if intensity == "light"
+        || description.contains("light snow")
+        || description.contains("flurr")
+    {
+        1
+    } else {
+        0
+    };
+    let snow = observation.is_some()
+        || matches!(
+            code,
+            "snow" | "rain_snow" | "snow_sleet" | "snow_fzra" | "blizzard" | "sleet"
+        );
     let wet = storm_icon
         || code.starts_with("rain")
         || matches!(
@@ -212,6 +254,7 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         wind,
         rain,
         snow,
+        snow_strength,
         thunder,
         forecast,
         expires,
@@ -257,7 +300,10 @@ pub(super) fn get(url: &str) -> Option<Value> {
     crate::http_client::get_json(
         url,
         &[
-            ("User-Agent", "Backmux/0.6.3 (https://github.com/RchGrav/backmux)"),
+            (
+                "User-Agent",
+                "Backmux/0.6.3 (https://github.com/RchGrav/backmux)",
+            ),
             ("Accept", "application/geo+json"),
         ],
         &[],
@@ -320,6 +366,28 @@ fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snow_intensity_is_independent_of_probability() {
+        for (text, expected) in [
+            ("Light Snow", 1),
+            ("Flurries", 1),
+            ("Snow", 0),
+            ("Heavy Snow", 2),
+            ("Blizzard", 3),
+        ] {
+            let p = serde_json::json!({"shortForecast":text, "icon":"/day/snow,90",
+                 "startTime":"2026-01-01T12:00:00Z","endTime":"2026-01-01T13:00:00Z"});
+            let r = parse(&p, timestamp(&p["startTime"]).unwrap(), true).unwrap();
+            assert!(r.snow);
+            assert_eq!(r.snow_strength, expected);
+        }
+        let p = serde_json::json!({"timestamp":"2026-01-01T12:00:00Z",
+             "presentWeather":[{"weather":"snow","intensity":"heavy"}]});
+        let r = parse(&p, timestamp(&p["timestamp"]).unwrap(), false).unwrap();
+        assert!(r.snow);
+        assert_eq!(r.snow_strength, 2);
+    }
+
     #[test]
     fn rain_strength_and_direction() {
         for (angle, side) in [(90, -1.), (270, 1.), (0, 0.), (180, 0.)] {

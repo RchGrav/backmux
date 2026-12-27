@@ -31,7 +31,6 @@ enum mux_fx_role {
     MUX_FX_CLOSE,
     MUX_FX_TUI,
     MUX_FX_SCENE,
-    MUX_FX_PANE,
     MUX_FX_PREVIEW,
     MUX_FX_WEATHER, /* the weather's rain, lightning and puddles (mux_fx_weather.c) */
 };
@@ -41,7 +40,6 @@ struct mux_fx_slot {
     enum fx_kind kind;
     enum mux_fx_role role;
     char pane_id[ID_STR_LEN]; /* pane targeted, or "" for closed-pane rect / screen */
-    bool hidden;
     bool fixed_rect;          /* true: use rect_* (closed pane) rather than live pane geometry */
     int rect_row, rect_col, rect_rows, rect_cols;
     int64_t real_anchor;
@@ -78,8 +76,6 @@ struct mux_fx {
     struct mux_fx_zone zones[MUX_ZONES];
     struct mux_fx_slot *slots, *world, *scene; /* borrowed from the active zone */
     struct mux_fx_slot screen;
-    float *depth;
-    size_t depth_capacity;
     struct backmux_cell *scratch[4]; /* reusable frame/crop buffers for mux_fx_draw.c */
     size_t scratch_cap[4];
 
@@ -105,9 +101,20 @@ struct mux_fx {
     int preview_idx;
 };
 
-/* Automatic weather already renders the Sun scene with the same local sky. */
+/* Automatic weather owns the sky and its single snow simulation. */
 static inline bool mux_fx_shared_sun(const struct mux_fx *f) {
-    return f->world->fx && f->world->role == MUX_FX_WEATHER && f->scene->kind == FX_SUN;
+    return f->world->fx && f->world->role == MUX_FX_WEATHER && (f->scene->kind == FX_SUN || f->scene->kind == FX_SNOW);
+}
+
+/* Manual snow uses the weather surface when it is present. */
+static inline struct fx *mux_fx_snow(const struct mux *m) {
+    struct mux_fx *f = m->fx;
+    if (!f || !f->fx_enabled) return NULL;
+    if (f->scene->fx && f->scene->kind == FX_SNOW)
+        return mux_fx_shared_sun(f) ? f->world->fx : f->scene->fx;
+    if (!f->sky.snow) return NULL;
+    if (f->world->role == MUX_FX_WEATHER) return f->world->fx;
+    return f->scene->kind == FX_SUN ? f->scene->fx : NULL;
 }
 
 struct mux_fx *mux_fx_new(struct mux *m);
@@ -170,8 +177,6 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save);
 bool mux_fx_has_water_scene(const struct mux *m);
 bool mux_fx_drain(struct mux *m, int left, bool toggle);
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]);
-int mux_fx_active_pane_kind(const struct mux *m);
-void mux_fx_start_pane_effect(struct mux *m, int kind);
 void mux_fx_start_scene(struct mux *m, int kind);
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind);
 void mux_fx_stop_all(struct mux *m);

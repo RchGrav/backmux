@@ -62,7 +62,7 @@ mod fx_stubs {
     pub struct Sky {
         pub arc: f32, pub daylight: f32, pub cloud: f32, pub wind: f32, pub rain: f32,
         pub latitude: f32, pub sidereal: f32, pub moon: f32,
-        pub snow: u8, pub thunder: u8, pub source: u8, pub air: u8,
+        pub snow: u8, pub snow_strength: u8, pub thunder: u8, pub source: u8, pub air: u8,
     }
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -101,6 +101,8 @@ mod fx_stubs {
     #[no_mangle] pub extern "C" fn bm_scene_free(_: *mut c_void) {}
     #[no_mangle] pub extern "C" fn bm_scene_set_sky(_: *mut c_void, _: Sky) {}
     #[no_mangle] pub extern "C" fn bm_scene_set_life(_: *mut c_void, _: bool) {}
+    #[no_mangle] pub extern "C" fn bm_scene_pointer(_: *mut c_void, _: i32, _: i32, _: i32, _: bool, _: u64) {}
+    #[no_mangle] pub extern "C" fn bm_scene_scroll(_: *mut c_void, _: i32, _: i32, _: i32, _: i32, _: u32) {}
     #[no_mangle] pub extern "C" fn bm_scene_disturb(_: *mut c_void, _: i32, _: i32) {}
     #[no_mangle] pub extern "C" fn bm_scene_stars(_: *mut c_void, _: Sky, _: u16, _: u16, _: f32) -> *const c_void { ptr::null() }
     #[no_mangle] pub extern "C" fn bm_scene_advance(_: *mut c_void, _: i32, _: i32, _: *const u8, _: *const f32, _: u32) -> *const c_void { ptr::null() }

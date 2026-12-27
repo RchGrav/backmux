@@ -52,6 +52,8 @@ impl SnowSceneEffect {
             fl.x = (fl.x * sx).rem_euclid(new_ref_w);
             fl.y = (fl.y * (new_ref_h / old_ref_h)).clamp(-20.0, new_ref_h);
         }
+        self.workspace = Default::default();
+        self.wakes.clear();
         self.scene_px_h = new_px_h;
         self.ref_w = new_ref_w;
         self.ref_h = new_ref_h;

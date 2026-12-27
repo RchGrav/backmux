@@ -192,10 +192,19 @@ impl SnowSceneEffect {
         let stamped = &mut self.stamped;
         let next = &mut self.next_pixels;
 
+        // Caps share the same damage history as every other sprite. Erasing
+        // an old cap separately would punch a hole through the bank below it.
+        self.ledges.caps(|x, y, color| {
+            plot_buf(scratch, stamped, next, sw, sh, x as isize, y as isize, color, gen);
+        });
+        for (x, y) in self.workspace.particles() {
+            plot_buf(scratch, stamped, next, sw, sh, (x / 4.) as isize, (y / 4.) as isize, Rgb::new(212,228,252), gen);
+        }
         // 1. Falling airborne flakes with depth-cued tone (zero-alloc).
+        let size = self.severity.coeffs().2;
         for fl in &self.flakes {
             let draw_x = fl.x + (sim_t * (0.3 + fl.f * 0.04) + fl.f).sin() * (7.0 + fl.u * 12.0);
-            let luma = (155.0 + fl.u * 95.0).round() as u8;
+            let luma = ((155.0 + fl.u * 95.0) * size).round() as u8;
             plot_buf(
                 scratch,
                 stamped,
@@ -336,6 +345,5 @@ impl SnowSceneEffect {
         }
         self.painted = (surface.id(), surface.generation());
         std::mem::swap(&mut self.prev_pixels, &mut self.next_pixels);
-        self.ledges.draw(surface, sh);
     }
 }

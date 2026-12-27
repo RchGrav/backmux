@@ -73,12 +73,8 @@ void mux_fx_after_feed(struct mux *m, struct pane *p, struct mux_fx_pre_feed *pr
 int64_t mux_fx_weather_due(const struct mux *m) {
     const struct mux_fx *f = m ? m->fx : NULL;
     if (!f || mux_selecting(m)) return -1;
-    bool whole_fx_cap = m->comp_cap && bm_comp_capture_mode(m->comp_cap) == 2;
-    if (!m->term_focused && !whole_fx_cap && !mux_fx_exiting(m) && !f->close_hold) return -1;
     bool visible = f->fx_enabled && f->fx_weather;
     bool manual = f->scene->fx || f->world->role == MUX_FX_SCENE;
-    if (!manual && f->fx_enabled)
-        for (int i = 0; i < MUX_FX_SLOTS; i++) manual |= f->slots[i].role == MUX_FX_PANE && !f->slots[i].hidden;
     if (!visible && !manual && !f->monitoring && m->fl != FL_WEATHER) return -1;
     if (!f->sky_at) return 0;
     if (!strcmp(f->location, "off") && !f->monitoring && m->fl != FL_WEATHER && !f->details.unread && !f->details.emergency)
@@ -96,7 +92,7 @@ void mux_fx_sync_zone(struct mux *m) {
     if (!f || f->zone == zone || zone < 0 || zone >= MUX_ZONES) return;
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
         struct mux_fx_slot *s = &f->slots[i];
-        if (i >= MUX_FX_WORLD_SLOT || s->role == MUX_FX_PANE) s->virt_anchor = mux_fx_virt_now(s, m->now);
+        if (i >= MUX_FX_WORLD_SLOT) s->virt_anchor = mux_fx_virt_now(s, m->now);
         else mux_fx_slot_clear(s);
     }
     f->zone = zone;

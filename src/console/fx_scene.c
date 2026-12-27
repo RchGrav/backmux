@@ -13,6 +13,7 @@ struct scene {
     int rows, cols, kind;
     uint32_t steps;
     float opacity;
+    bool manual_snow;
 };
 
 static int scene_begin(struct fx *f, const struct backmux_snapshot *in) {
@@ -22,7 +23,7 @@ static int scene_begin(struct fx *f, const struct backmux_snapshot *in) {
               f->ops == &fx_sand_ops ? BM_SAND :
               f->ops == &fx_sun_ops ? BM_SUN :
               f->ops == &fx_fog_ops ? BM_FOG_SCENE :
-              f->ops == &fx_breeze_ops ? BM_BREEZE_SCENE : BM_FLOCK;
+              BM_BREEZE_SCENE;
     s->sim = bm_scene_create(s->kind, fx_rand(f));
     return 0;
 }
@@ -82,7 +83,6 @@ static struct fx_rgb cell_kind_color(uint8_t kind, uint8_t tone, const struct fx
     case BM_CELL_METEOR:    return fx_lerp((struct fx_rgb){125, 215, 255}, (struct fx_rgb){255, 255, 255}, t);
     case BM_CELL_FIREFLY:   return fx_lerp((struct fx_rgb){124, 196, 48}, (struct fx_rgb){228, 255, 112}, t);
     case BM_CELL_BAT:       return fx_lerp((struct fx_rgb){92, 84, 128}, (struct fx_rgb){154, 146, 192}, t);
-    case BM_CELL_SPARROW:   return fx_lerp((struct fx_rgb){136, 96, 66}, (struct fx_rgb){228, 186, 138}, t);
     case BM_CELL_LEAF:      return fx_lerp((struct fx_rgb){168, 92, 42}, (struct fx_rgb){238, 192, 84}, t);
     case BM_CELL_FROST:     return fx_lerp((struct fx_rgb){135, 196, 238}, (struct fx_rgb){232, 250, 255}, t);
     case BM_CELL_MIST:      return fx_lerp((struct fx_rgb){124, 142, 164}, (struct fx_rgb){204, 218, 232}, t);
@@ -112,13 +112,15 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
         s->cols = f->cols;
         s->cells = NULL;
     }
+    /* A manual stop can make the sky idle immediately. Drop the cached
+     * snow even if there will be no subsequent scheduled frame. */
+    if (s->manual_snow && !f->sky.snow && !s->steps) s->steps = 1;
     if (s->steps) {
-        if (s->kind != BM_FLOCK) {
-            for (size_t i = 0; i < n; i++) {
-                const struct backmux_cell *c = &base[i];
-                bool border = f->borders && f->borders[i];
-                s->mask[i] = !border && (fx_has_text(c) || !c->width || (c->attrs & BACKMUX_ATTR_REVERSE));
-            }
+        s->manual_snow = f->sky.snow == 2;
+        for (size_t i = 0; i < n; i++) {
+            const struct backmux_cell *c = &base[i];
+            bool border = f->borders && f->borders[i];
+            s->mask[i] = border ? 2 : (fx_has_text(c) || !c->width || (c->attrs & BACKMUX_ATTR_REVERSE));
         }
         bm_scene_set_sky(s->sim, f->sky);
         bm_scene_set_life(s->sim, f->life_on);
@@ -129,7 +131,6 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
     static const struct fx_rgb colors[][2] = {
         [BM_SNOW] = {{53, 87, 136}, {222, 246, 255}},
         [BM_SAND] = {{103, 49, 26}, {255, 210, 114}},
-        [BM_FLOCK] = {{106, 85, 187}, {132, 255, 240}},
         [BM_SUN] = {{120, 72, 38}, {255, 231, 147}},
         [BM_FOG_SCENE] = {{116, 134, 156}, {206, 220, 234}},
         [BM_BREEZE_SCENE] = {{152, 98, 46}, {236, 198, 96}},
@@ -172,7 +173,7 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
                 fx_set_bg(c, fx_lerp(fx_bg_of(f, c), cloud, cover * s->opacity * 0.36f));
             }
             if (p->flakes && !fx_has_text(c) && c->width == 1 && !(c->attrs & BACKMUX_ATTR_REVERSE)) {
-                fx_glyph(out, y, x, 0x2800u + p->flakes, colors[BM_SNOW][1], NULL);
+                fx_glyph(out, y, x, 0x2800u + p->flakes, fx_lerp(colors[BM_SNOW][0], colors[BM_SNOW][1], p->snow_tone / 255.0f), NULL);
                 continue;
             }
             if (cover > 0.35f && s->kind == BM_SUN && p->kind <= BM_CELL_METEOR) continue;
@@ -199,7 +200,7 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
 const struct fx_ops fx_snow_ops = SCENE("snow");
 const struct fx_ops fx_sand_ops = SCENE("sand");
 const struct fx_ops fx_sun_ops = SCENE("sun");
-const struct fx_ops fx_flock_ops = SCENE("flock");
+
 const struct fx_ops fx_fog_ops = SCENE("fog");
 const struct fx_ops fx_breeze_ops = SCENE("breeze");
 
@@ -263,3 +264,19 @@ const struct fx_ops fx_dust_ops = {
     .name = "disintegrate", .state_size = sizeof(struct dust), .per_cell = true,
     .begin = dust_begin, .step = dust_step, .paint = dust_paint, .release = dust_release,
 };
+
+static struct bm_scene *snow_scene(struct fx *f) {
+    if (f && f->ops == &fx_storm_ops) f = f->background;
+    if (!f || !f->begun || (f->ops != &fx_sun_ops && f->ops != &fx_snow_ops)) return NULL;
+    return ((struct scene *)f->st)->sim;
+}
+
+void fx_snow_pointer(struct fx *f, int b, int x, int y, bool release, uint64_t now) {
+    struct bm_scene *sim = snow_scene(f);
+    if (sim) bm_scene_pointer(sim, b, x, y, release, now);
+}
+
+void fx_snow_scroll(struct fx *f, int left, int top, int width, int height, unsigned lines) {
+    struct bm_scene *sim = snow_scene(f);
+    if (sim) bm_scene_scroll(sim, left, top, width, height, lines);
+}

@@ -24,7 +24,7 @@
  *   ripple   while typing: each fx_key drops a pebble in water.
  *   storm    drifting clouds, lightning and rain that collects on text.
  *   snow and sand settle on text and fall through gaps.
- *   sun and flock animate birds across the screen.
+ *   sun draws daylight, stars and moonlight.
  *   fog and breeze drift valley mist, wind eddies and leaves across the screen.
  *   disintegrate scatters a captured frame into Braille dots.
  *
@@ -42,7 +42,7 @@
 #define FX_STEP_MS 16
 
 enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA,
-               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_FOG, FX_BREEZE, FX_KINDS };
+               FX_SNOW, FX_SAND, FX_SUN, FX_DUST, FX_FOG, FX_BREEZE, FX_KINDS };
 
 static inline bool fx_is_water(int kind) { return kind == FX_STORM; }
 
@@ -84,6 +84,8 @@ void fx_stop(struct fx *f, int64_t now);
 /* A key typed at (row, col) of the frame: ripple drops a pebble there. The
  * host decides which keys count, for example printable characters, at the
  * cursor. Storm also accepts keys where water covers the cursor. */
+void fx_snow_pointer(struct fx *f, int b, int x, int y, bool release, uint64_t now);
+void fx_snow_scroll(struct fx *f, int left, int top, int width, int height, unsigned lines);
 void fx_key(struct fx *f, int row, int col);
 /* The bottom bar owns the outlet position. Borders are borrowed for one draw. */
 void fx_world(struct fx *f, const uint8_t *borders, bool weather);
@@ -94,7 +96,7 @@ void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH
 /* For the effects a weather drives, which keep these across fx_start:
  * how strong it is, 0 to 1 (1 until set): storm's rain, where 0 is
  * lightning from a dry sky; ripple's water depth; how soft melt's ground
- * is, softer falling sooner and faster. For sun, flock, sand and snow,
+ * is, softer falling sooner and faster. For sun, sand and snow,
  * the level controls opacity. */
 void fx_set_level(struct fx *f, float level);
 /* Select the report or a manual storm after supplying the current sky. */

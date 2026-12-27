@@ -21,7 +21,6 @@ static const struct fx_ops *const kinds[FX_KINDS] = {
     [FX_SNOW] = &fx_snow_ops,
     [FX_SAND] = &fx_sand_ops,
     [FX_SUN] = &fx_sun_ops,
-    [FX_FLOCK] = &fx_flock_ops,
     [FX_DUST] = &fx_dust_ops,
     [FX_FOG] = &fx_fog_ops,
     [FX_BREEZE] = &fx_breeze_ops,

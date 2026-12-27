@@ -542,7 +542,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         /* Reports would otherwise be queued as keystrokes for the caller. */
         want->mouse = BACKMUX_MOUSE_NONE;
         want->focus_report = false;
-    } else if (cap_mode) {
+    } else if (cap_mode || mux_fx_snow(m)) {
         want->mouse = BACKMUX_MOUSE_MOVE;
     }
     if (comp_flush(m->comp, want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);

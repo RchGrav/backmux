@@ -234,12 +234,8 @@ Ctrl-Space e opens the Effects menu. Special effects are off by default.
 Select Special effects and press Enter to enable them. Use Up and Down
 to select a row. Use Left and Right to change the setting.
 
-  Screen effect Choose ripple, storm, fog, breeze, snow, sand, sun,
-                flock or Off.
-  Active pane   Choose an effect for the focused pane. Press F to
-                move it to Screen effect. If Active pane is Off, F
-                moves the screen effect to this pane only.
-                Choosing a screen effect clears matching pane effects.
+  Screen effect Choose ripple, storm, fog, breeze, snow, sand, sun
+                or Off. One effect spans all visible panes.
   Storm intensity
                 Choose Varying, Weather report, Drizzle, Light,
                 Moderate, Heavy or Torrential for manual storms.
@@ -270,7 +266,7 @@ water to make waves on both sides.
 
 Weather follows the latest observation or hourly forecast.
 With no current report, automatic rain stops. Manual storms use
-Storm intensity in both scopes. Weather report uses the same rain
+Storm intensity. Weather report uses the same rain
 and lightning as Weather. Varying alternates quiet and heavy spells.
 Changing intensity preserves the water already in the zone.
 
@@ -282,10 +278,11 @@ the water simulation. Return to the zone to resume it. Turning off Weather
 clears the automatic simulation.
 
 Move the pointer to pour sand. Grains drift in air and sink through
-water. Snow sticks to ledges. Fog
-rolls in layered banks near the floor. Breeze carries leaves and wind
-streaks across the screen. In flock, each arrowhead points in the direction
-of flight. Nearby birds turn together and spread out when they get close.
+water. Snow settles on text and dividers. Scroll output lifts loose
+snow. Sweep slowly through a drift to roll a ball. Right-drag a ball
+to lift it and release to throw or stack it. Mouse input still reaches
+the program. Fog rolls near the floor. Breeze carries leaves and wind
+streaks across the screen.
 
 The disintegrate preview scatters the letters into colored dots and
 reassembles them. Aurora sweeps two bands of color across the screen.

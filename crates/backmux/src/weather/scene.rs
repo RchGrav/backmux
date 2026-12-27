@@ -2,15 +2,14 @@
 use std::slice;
 
 mod air;
-mod boids;
 mod catalog;
 mod daylight;
+mod snow;
 mod wildlife;
 use super::local::Sky;
 
 const SNOW: i32 = 0;
 const SAND: i32 = 1;
-const FLOCK: i32 = 2;
 const SUN: i32 = 3;
 const FOG: i32 = 4;
 const BREEZE: i32 = 5;
@@ -25,6 +24,7 @@ struct Cell {
     flakes: u8,
     kind: u8,
     tint: u8,
+    snow_tone: u8,
 }
 
 struct Scene {
@@ -37,11 +37,10 @@ struct Scene {
     cells: Vec<Cell>,
     grains: Vec<u8>,
     hops: Vec<(usize, u8)>,
-    birds: Vec<boids::Boid>,
+    snow: Option<snow::Snow>,
     leaves: Vec<air::Leaf>,
     life: bool,
     sand_source: Option<(usize, usize)>,
-    sparrow: wildlife::Sparrow,
 }
 
 pub(super) fn hash(mut x: u32) -> u32 {
@@ -82,7 +81,7 @@ impl Scene {
 
     fn size(&mut self, w: usize, h: usize) {
         self.cells.resize(w * h / 8, Cell::default());
-        if self.kind == SNOW || self.kind == SAND || !self.grains.is_empty() {
+        if self.kind == SAND {
             let mut next = vec![0; w * h];
             for x in 0..self.w.min(w) {
                 let mut ceiling = h;
@@ -98,9 +97,6 @@ impl Scene {
                 }
             }
             self.grains = next;
-        }
-        if self.kind == FLOCK {
-            self.resize_flock(w, h);
         }
         if self.kind == BREEZE {
             self.leaves.clear();
@@ -120,8 +116,8 @@ impl Scene {
             self.tick = self.tick.wrapping_add(1);
             let draw = k + 1 == steps;
             match self.kind {
-                SNOW | SAND => self.granular(mask, depth, draw),
-                FLOCK => self.fly(depth, draw),
+                SAND => self.sand(mask, depth, draw),
+                SNOW => self.step_snow(mask, depth, draw),
                 FOG => {
                     if draw {
                         let t = self.tick as f32 * 0.016;
@@ -140,11 +136,8 @@ impl Scene {
                     if draw {
                         self.sun(mask, depth);
                     }
-                    if self.sky.snow != 0 || !self.grains.is_empty() {
-                        if self.grains.is_empty() {
-                            self.grains.resize(self.w * self.h, 0);
-                        }
-                        self.granular(mask, depth, draw);
+                    if self.sky.snow != 0 || self.snow.is_some() {
+                        self.step_snow(mask, depth, draw);
                     }
                 }
                 _ => {}
@@ -172,32 +165,21 @@ impl Scene {
         y
     }
 
-    fn granular(&mut self, mask: &[u8], depth: &[f32], draw: bool) {
+    fn sand(&mut self, mask: &[u8], depth: &[f32], draw: bool) {
         let (w, h) = (self.w, self.h);
         if w == 0 || h == 0 {
             return;
         }
-        let sand = self.kind == SAND;
         let time = self.tick as f32 * 0.016;
         let gust = (time * 0.87).sin() + 0.6 * (time * 1.73).cos() + self.sky.wind * 1.8;
-        let amount = if self.kind == SUN && self.sky.snow == 0 {
-            0
-        } else if self.sky.air == super::nws::Air::Blizzard {
-            (w / 24).clamp(4, 30)
-        } else if sand {
-            (w / 18).clamp(1, 32)
-        } else {
-            (w / 100).clamp(1, 10)
-        };
+        let amount = (w / 18).clamp(1, 32);
         let origin = (0.5 + 0.38 * (time * 0.62).sin()) * w as f32;
         let source = self.sand_source.map(|(x, y)| (x.min(w - 1), y.min(h - 1)));
         for _ in 0..amount {
             let x = if let Some((x, _)) = source {
                 (x + self.random() % 5).saturating_sub(2).min(w - 1)
-            } else if sand {
-                (origin as usize + self.random() % 9).min(w - 1)
             } else {
-                self.random() % w
+                (origin as usize + self.random() % 9).min(w - 1)
             };
             let y = source.map_or(0, |(_, y)| y);
             self.grains[y * w + x] = 100 + (self.random() % 150) as u8;
@@ -226,18 +208,13 @@ impl Scene {
                 let falling = y + 1 < h && !wall(i + w) && self.grains[i + w] == 0;
                 // The pool stores two depths per cell, measured up from the bottom.
                 let wet = !depth.is_empty() && depth[y / 4 * w + x] > 3.5 - (y % 4) as f32;
-                if wet && !sand {
-                    // Snow leaves the frozen layer on contact. Only rain feeds the pool.
-                    self.grains[i] = 0;
-                    continue;
-                }
                 if wet && falling {
                     if self.tick.is_multiple_of(3) {
                         j = i + w;
                     }
-                } else if falling && (sand || (random & 255) < tone as usize / 2) {
+                } else if falling {
                     j = i + w;
-                    let wind_push = if sand { 45 } else { 115 };
+                    let wind_push = 45;
                     if (random >> 8 & 255) < wind_push {
                         let right = (random >> 16 & 255) as f32 + gust * 85. > 128.;
                         let side = if right && x + 1 < w {
@@ -251,7 +228,7 @@ impl Scene {
                             j = side;
                         }
                     }
-                } else if !falling && y + 1 < h && (sand || random & 31 == 0) {
+                } else if y + 1 < h {
                     for right in [random & 32 == 0, random & 32 != 0] {
                         if (right && x + 1 == w) || (!right && x == 0) {
                             continue;
@@ -267,8 +244,7 @@ impl Scene {
                         }
                     }
                     // Wind-driven dune saltation: gusts hop exposed crest grains downwind!
-                    if sand
-                        && !wet
+                    if !wet
                         && gust.abs() > 1.2
                         && j == i
                         && y > 1
@@ -284,13 +260,6 @@ impl Scene {
                         }
                     }
                 }
-                if !sand
-                    && !depth.is_empty()
-                    && depth[j / w / 4 * w + j % w] > 3.5 - (j / w % 4) as f32
-                {
-                    self.grains[i] = 0;
-                    continue;
-                }
                 if j != i {
                     self.grains[i] = 0;
                     if j < i {
@@ -302,24 +271,14 @@ impl Scene {
                     }
                     self.grains[j] = tone;
                 }
-                if !falling && random.is_multiple_of(if sand { 1100 } else { 3200 }) {
+                if !falling && random.is_multiple_of(1100) {
                     self.grains[j] = 0;
                     continue;
                 }
                 if !draw {
                     continue;
                 }
-                if self.kind == SUN {
-                    let (x, y) = (j % w, j / w);
-                    self.cells[y / 4 * (w / 2) + x / 2].flakes |= DOT[y % 4 * 2 + x % 2];
-                    continue;
-                }
                 self.dot((j % w) as i32, (j / w) as i32, tone);
-                if !sand && falling && tone > 243 && y > 0 {
-                    self.dot(x as i32 - 1, y as i32, tone);
-                    self.dot(x as i32 + 1, y as i32, tone);
-                    self.dot(x as i32, y as i32 - 1, tone);
-                }
             }
         }
         for k in 0..self.hops.len() {
@@ -327,11 +286,7 @@ impl Scene {
             self.grains[j] = tone;
             if draw {
                 let (x, y) = (j % w, j / w);
-                if self.kind == SUN {
-                    self.cells[y / 4 * (w / 2) + x / 2].flakes |= DOT[y % 4 * 2 + x % 2];
-                } else {
-                    self.dot(x as i32, y as i32, tone);
-                }
+                self.dot(x as i32, y as i32, tone);
             }
         }
         self.hops.clear();
@@ -362,6 +317,11 @@ extern "C" fn bm_scene_stars(
 
 #[no_mangle]
 extern "C" fn bm_scene_set_sky(s: &mut Scene, sky: Sky) {
+    // Ending an explicit effect clears its surface. A natural change in
+    // precipitation preserves the real snowpack and airborne flakes.
+    if s.sky.snow == 2 && sky.snow == 0 {
+        s.snow = None;
+    }
     s.sky = sky;
 }
 
@@ -375,8 +335,6 @@ extern "C" fn bm_scene_disturb(s: &mut Scene, row: i32, col: i32) {
     let (x, y) = (col * 2 + 1, row * 4 + 2);
     if s.kind == SAND {
         s.sand_source = Some((x as usize, y as usize));
-    } else {
-        s.startle_sparrow(x as f32, y as f32);
     }
 }
 
@@ -392,11 +350,10 @@ extern "C" fn bm_scene_create(kind: i32, seed: u32) -> *mut Scene {
         cells: vec![],
         grains: vec![],
         hops: vec![],
-        birds: vec![],
+        snow: None,
         leaves: vec![],
         life: true,
         sand_source: None,
-        sparrow: wildlife::Sparrow::Absent,
     }))
 }
 
@@ -440,7 +397,7 @@ mod tests {
 
     #[test]
     fn fast_frames_match_separate_steps() {
-        for kind in [SNOW, SAND, SUN, FLOCK, FOG, BREEZE] {
+        for kind in [SNOW, SAND, SUN, FOG, BREEZE] {
             let mut a = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
             let mut b = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
             for (w, h) in [(84, 72), (48, 84), (100, 52)] {
@@ -485,10 +442,9 @@ mod tests {
         depth[6 * 80..].fill(4.);
         let mut s = unsafe { Box::from_raw(bm_scene_create(SNOW, 42)) };
         s.size(80, 48);
-        s.grains[28 * 80] = 250;
         s.advance_over(&[], &depth, 200);
-        assert!(s.grains[..24 * 80].iter().any(|&g| g != 0));
-        assert!(s.grains[24 * 80..].iter().all(|&g| g == 0));
+        assert!(s.cells[..6 * 40].iter().any(|c| c.dots != 0));
+        assert!(s.cells[6 * 40..].iter().all(|c| c.dots == 0));
         let mut b = unsafe { Box::from_raw(bm_scene_create(BREEZE, 42)) };
         b.size(80, 48);
         b.advance_over(&[], &depth, 200);
@@ -521,62 +477,47 @@ mod tests {
     }
 
     #[test]
-    fn sun_draws_moving_gulls_without_running_the_flock() {
+    fn clear_day_has_light_but_no_birds() {
         let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 42)) };
         s.size(200, 120);
-        s.advance(&[], 1);
-        let gulls = |s: &Scene| {
-            s.cells
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.tone > 0 && c.tone < 255)
-                .map(|(i, c)| (i, c.dots))
-                .collect::<Vec<_>>()
-        };
-        assert!(s.cells.iter().any(|c| c.light > 0));
-        assert!(s.cells.iter().all(|c| c.tone < 255));
-        let before = gulls(&s);
-        assert!(!before.is_empty());
-        s.advance(&[], 60);
-        assert!(s.birds.is_empty());
-        assert_ne!(before, gulls(&s));
+        for _ in 0..60 {
+            s.advance(&[], 1);
+            assert!(s.cells.iter().any(|c| c.light > 0));
+            assert!(s.cells.iter().all(|c| c.dots == 0));
+        }
     }
 
     #[test]
     fn lowering_the_floor_releases_the_pile() {
-        for kind in [SNOW, SAND] {
-            let mut s = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
-            s.size(32, 24);
-            s.grains[23 * 32..].fill(240);
-            s.size(32, 144);
-            assert!(s.grains[24 * 32..].iter().all(|&v| v == 0));
-            s.advance(&[0; 576], 8);
-            assert!(s.grains[24 * 32..32 * 32].contains(&240));
-            assert!(s.grains[32 * 32..].iter().all(|&v| v == 0));
-            s.size(32, 24);
-            assert!(s.grains[23 * 32..].contains(&240));
-        }
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SAND, 42)) };
+        s.size(32, 24);
+        s.grains[23 * 32..].fill(240);
+        s.size(32, 144);
+        assert!(s.grains[24 * 32..].iter().all(|&v| v == 0));
+        s.advance(&[0; 576], 8);
+        assert!(s.grains[24 * 32..32 * 32].contains(&240));
+        assert!(s.grains[32 * 32..].iter().all(|&v| v == 0));
+        s.size(32, 24);
+        assert!(s.grains[23 * 32..].contains(&240));
     }
 
     #[test]
     fn grains_stop_at_a_ledge_and_fall_when_it_scrolls_away() {
-        for kind in [SNOW, SAND] {
-            let mut s = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
-            s.size(32, 24);
-            let mut mask = [0; 96];
-            mask[48..64].fill(1);
-            for _ in 0..160 {
-                s.advance(&mask, 1);
-            }
-            assert!(s.grains[11 * 32..12 * 32].iter().any(|&g| g > 0));
-            assert!(s.grains[12 * 32..].iter().all(|&g| g == 0));
-            mask.fill(0);
-            for _ in 0..160 {
-                s.advance(&mask, 1);
-            }
-            assert!(s.grains[23 * 32..].iter().any(|&g| g > 0));
-            s.size(16, 16);
-            assert!(s.grains[15 * 16..].iter().any(|&g| g > 0));
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SAND, 42)) };
+        s.size(32, 24);
+        let mut mask = [0; 96];
+        mask[48..64].fill(1);
+        for _ in 0..160 {
+            s.advance(&mask, 1);
         }
+        assert!(s.grains[11 * 32..12 * 32].iter().any(|&g| g > 0));
+        assert!(s.grains[12 * 32..].iter().all(|&g| g == 0));
+        mask.fill(0);
+        for _ in 0..160 {
+            s.advance(&mask, 1);
+        }
+        assert!(s.grains[23 * 32..].iter().any(|&g| g > 0));
+        s.size(16, 16);
+        assert!(s.grains[15 * 16..].iter().any(|&g| g > 0));
     }
 }

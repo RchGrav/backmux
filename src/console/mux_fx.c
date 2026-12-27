@@ -2,7 +2,7 @@
  *
  * Manages persisted effect preferences (fx, fx-speed, fx-attach, fx-detach,
  * fx-tui, fx-weather), motion speed (prefix + p),
- * concurrent per-pane effect slots (so closing pane B never interrupts an
+ * concurrent pane transition slots (so closing pane B never interrupts an
  * effect on pane A), full-screen attach/detach/last-pane transitions, and
  * strictly event-driven poll scheduling (fx_due_in == -1 when idle). */
 #include "mux.h"
@@ -10,7 +10,6 @@
 #include "motion.h"
 #include "mux_fx.h"
 int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now) {
-    if (s->hidden) return s->virt_anchor;
     int64_t dt = real_now - s->real_anchor;
     if (dt < 0) dt = 0;
     return s->virt_anchor + dt * g_motion_percent / 100;
@@ -130,7 +129,6 @@ void mux_fx_free(struct mux_fx *f) {
         for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_slot_clear(&f->zones[z].slots[i]);
     }
     mux_fx_slot_clear(&f->screen);
-    free(f->depth);
     for (int i = 0; i < 4; i++) free(f->scratch[i]);
     free(f);
 }
@@ -255,29 +253,6 @@ int mux_fx_scene_kind(const struct mux *m) {
     return f->scene->fx ? (int)f->scene->kind : -1;
 }
 
-int mux_fx_active_pane_kind(const struct mux *m) {
-    if (!m->fx || !m->active) return -1;
-    struct mux_fx_slot *s = mux_fx_slot_for_pane(m->fx, m->active->id);
-    return s && s->role == MUX_FX_PANE ? (int)s->kind : -1;
-}
-
-void mux_fx_start_pane_effect(struct mux *m, int kind) {
-    struct mux_fx *f = m->fx;
-    struct pane *p = m->active;
-    if (!p || !p->visible || !f || !f->fx_enabled) return;
-    if (kind >= 0 && kind == mux_fx_scene_kind(m)) return;
-    struct mux_fx_slot *s = mux_fx_slot_for_pane(f, p->id);
-    if (kind < 0) {
-        if (s && s->role == MUX_FX_PANE) mux_fx_slot_clear(s);
-    } else {
-        s = mux_fx_slot_alloc(f, p->id);
-        snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
-        if (!mux_fx_slot_start(m, s, (enum fx_kind)kind, MUX_FX_PANE)) mux_fx_slot_clear(s);
-    }
-    f->sky_at = 0;
-    m->dirty = true;
-}
-
 void mux_fx_start_scene(struct mux *m, int kind) {
     struct mux_fx *f = m->fx;
     if (!f) return;
@@ -301,12 +276,6 @@ void mux_fx_start_scene(struct mux *m, int kind) {
             else mux_fx_slot_clear(world);
             f->sky_at = 0;
         }
-    }
-    /* One simulation per screen effect. A second one would replace its
-     * part of the shared water with a different level. */
-    for (int i = 0; kind >= 0 && i < MUX_FX_SLOTS; i++) {
-        struct mux_fx_slot *s = &f->slots[i];
-        if (s->role == MUX_FX_PANE && (int)s->kind == kind) mux_fx_slot_clear(s);
     }
     m->dirty = true;
 }
@@ -372,47 +341,28 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save) {
 bool mux_fx_has_water_scene(const struct mux *m) {
     if (!m || !m->fx) return false;
     for (int i = 0; i < MUX_FX_TOTAL; i++)
-        if (m->fx->slots[i].fx && !m->fx->slots[i].hidden && fx_is_water(m->fx->slots[i].kind)) return true;
+        if (m->fx->slots[i].fx && fx_is_water(m->fx->slots[i].kind)) return true;
     return false;
-}
-
-/* The bar controls the water visible in the focused pane. */
-static struct fx *drain_target(struct mux *m, int *left) {
-    struct pane *p = m->active;
-    if (p && p->visible && fx_is_water(mux_fx_active_pane_kind(m))) {
-        if (left && *left > 0) {
-            *left -= p->col;
-            if (*left < 1 || *left + BM_DRAIN_WIDTH > p->cols)
-                *left = p->cols > BM_DRAIN_WIDTH + 1 ? (p->cols - BM_DRAIN_WIDTH) / 2 : 1;
-        }
-        return mux_fx_slot_for_pane(m->fx, p->id)->fx;
-    }
-    return m->fx->world->fx;
 }
 
 bool mux_fx_drain(struct mux *m, int left, bool toggle) {
     if (!m || !m->fx) return false;
-    struct fx *target = drain_target(m, &left);
+    struct fx *target = m->fx->world->fx;
     return fx_drain(target, left, toggle, NULL);
 }
 
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]) {
-    fx_drain_cells(drain_target(m, NULL), cells);
+    fx_drain_cells(m->fx->world->fx, cells);
 }
 
 void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_fx *f = m->fx;
     if (!f || !m->active || !m->active->visible) return;
-    struct mux_fx_slot *local = mux_fx_slot_for_pane(f, m->active->id);
-    if (!f->scene->fx && !f->world->fx && !local) return;
+    if (!f->scene->fx && !f->world->fx) return;
     bool printable = (n == 1 && k[0] >= 0x20 && k[0] < 0x7f) || (n > 1 && k[0] >= 0xc0);
     if (!printable) return;
     int row, col;
     backmux_screen_cursor(m->active->scr, &row, &col);
-    if (local && local->role == MUX_FX_PANE && local->kind != FX_SAND) {
-        fx_key(local->fx, row, col);
-        m->dirty = true;
-    }
     for (int i = MUX_FX_WORLD_SLOT; i < MUX_FX_TOTAL; i++) {
         struct mux_fx_slot *s = &f->slots[i];
         if (!s->fx || s->kind == FX_SAND || fx_phase(s->fx) != FX_RUNNING) continue;
@@ -450,7 +400,7 @@ bool mux_fx_keeps_mux(const struct mux *m) {
 }
 
 static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
-    if (!s->fx || s->hidden) return -1;
+    if (!s->fx) return -1;
     int64_t due = fx_due_in(s->fx, mux_fx_virt_now(s, now));
     if (due > 0) {
         due = (due * 100 + g_motion_percent - 1) / g_motion_percent;
@@ -459,22 +409,9 @@ static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
     return due;
 }
 
-/* When the next frame is due for an effect. */
+/* Host focus changes never suspend the visible console clock. */
 void mux_fx_on_focus(struct mux *m, bool focused) {
     if (!m || m->term_focused == focused) return;
-    struct mux_fx *f = m->fx;
-    if (f) {
-        for (int i = 0; i < MUX_FX_TOTAL; i++) {
-            if (!f->slots[i].fx) continue;
-            if (!focused) f->slots[i].virt_anchor = mux_fx_virt_now(&f->slots[i], m->now);
-            f->slots[i].real_anchor = m->now;
-        }
-        if (f->screen.fx) {
-            if (!focused) f->screen.virt_anchor = mux_fx_virt_now(&f->screen, m->now);
-            f->screen.real_anchor = m->now;
-        }
-        if (focused) f->sky_at = 0;
-    }
     m->term_focused = focused;
     if (focused) m->dirty = true;
 }
@@ -482,12 +419,10 @@ void mux_fx_on_focus(struct mux *m, bool focused) {
 static int64_t frames_due(const struct mux *m) {
     if (!m || !m->fx) return -1;
     const struct mux_fx *f = m->fx;
-    bool whole_fx_cap = m->comp_cap && bm_comp_capture_mode(m->comp_cap) == 2;
-    if (!m->term_focused && !whole_fx_cap && !mux_fx_exiting(m) && !f->close_hold) return -1;
     int64_t best = slot_due(&f->screen, m->now);
     bool hold = mux_sliding(m) || mux_selecting(m);
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
-        if (hold && i < MUX_FX_WORLD_SLOT && f->slots[i].role != MUX_FX_PANE) continue;
+        if (hold && i < MUX_FX_WORLD_SLOT) continue;
         if (i == MUX_FX_SCENE_SLOT && mux_fx_shared_sun(f)) continue;
         int64_t d = slot_due(&f->slots[i], m->now);
         if (d >= 0 && (best < 0 || d < best)) best = d;

@@ -17,7 +17,7 @@ struct bm_rain bm_rain_option(int index);
 
 struct bm_sky {
     float arc, daylight, cloud, wind, rain, latitude, sidereal, moon;
-    uint8_t snow, thunder, source, air;
+    uint8_t snow, snow_strength, thunder, source, air; /* snow 0 dry, 1 reported, 2 manual */
 };
 struct bm_weather_details {
     char place[96], conditions[96], alert[128], id[256];
@@ -94,14 +94,13 @@ void bm_pool_disturb(struct bm_pool *, int row, int col, float strength, bool bu
 
 /* One visual sample per cell. A call borrows the mask for rows*cols bytes,
  * then lends its result until the next update or destruction. */
-enum bm_scene_kind { BM_SNOW, BM_SAND, BM_FLOCK, BM_SUN, BM_FOG_SCENE, BM_BREEZE_SCENE };
+enum bm_scene_kind { BM_SNOW, BM_SAND, BM_SUN = 3, BM_FOG_SCENE, BM_BREEZE_SCENE };
 enum bm_cell_kind {
     BM_CELL_DEFAULT = 0,
     BM_CELL_MOON = 1,
     BM_CELL_METEOR = 2,
     BM_CELL_FIREFLY = 3,
     BM_CELL_BAT = 4,
-    BM_CELL_SPARROW = 5,
     BM_CELL_LEAF = 6,
     BM_CELL_FROST = 7,
     BM_CELL_MIST = 8,
@@ -122,11 +121,14 @@ enum bm_cell_tint {
 };
 struct bm_scene;
 struct bm_sky_cell {
-    uint8_t dots, tone, light, flakes, kind, tint;
+    uint8_t dots, tone, light, flakes, kind, tint, snow_tone;
 };
 struct bm_scene *bm_scene_create(int kind, uint32_t seed);
 void bm_scene_set_sky(struct bm_scene *, struct bm_sky);
 void bm_scene_set_life(struct bm_scene *, bool enabled);
+/* The scene borrows coordinates and motion only. No input bytes are consumed. */
+void bm_scene_pointer(struct bm_scene *, int button, int col, int row, bool release, uint64_t now);
+void bm_scene_scroll(struct bm_scene *, int left, int top, int width, int height, unsigned lines);
 void bm_scene_disturb(struct bm_scene *, int row, int col);
 const struct bm_sky_cell *bm_scene_stars(struct bm_scene *, struct bm_sky, uint16_t rows, uint16_t cols, float time);
 void bm_scene_free(struct bm_scene *);

@@ -393,6 +393,10 @@ static void storm_idle_and_calm_cadence(void) {
     int64_t calm_due = fx_due_in(f, 1000);
     assert(calm_due > FX_STEP_MS && calm_due <= 250);
 
+    /* Snow alone must wake the weather scene at the physics cadence. */
+    fx_set_sky(f, (struct bm_sky){.source = 3, .snow = 1, .daylight = 1.0f}, NULL, 0);
+    assert(fx_due_in(f, 1000) == FX_STEP_MS);
+
     /* Active reported rain switches back to active FX_STEP_MS cadence. */
     fx_set_sky(f, (struct bm_sky){.source = 3, .cloud = 0.8f, .daylight = 1.0f, .rain = 0.8f}, NULL, 0);
     fx_set_rain(f, BM_RAIN_REPORT);
