@@ -37,7 +37,7 @@ effects=${1:-off}
 "$bm" detach --size 80 18 --name host -- "$bm" shell --name primary /bin/bash --norc
 see 'bash-'
 if [[ $effects == on ]]; then
-    send -k C-Space e --keys 'Down Down Down Down Down Down Right Right'
+    send -k C-Space e --keys 'Down Down Down Down Down Right Right'
     see 'Screen effect +storm'
     send -k Escape
     see 'bash-'

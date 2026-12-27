@@ -156,7 +156,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   # Open a second split pane (Ctrl-Space Enter) and activate live ripple effect on active pane
   "$b" send comp-clean -k C-Space -k Enter || return 1
   sleep 0.3
-  "$b" send comp-clean -k C-Space e --keys "Down Down Down Down Down Down Space" -k Escape || return 1
+  "$b" send comp-clean -k C-Space e --keys "Down Down Down Down Down Space" -k Escape || return 1
 
   # Scroll right pane (30 lines) and left pane (30 lines)
   "$b" send comp-clean 'for i in $(seq 1 30); do printf "RPANE-LINE-%03d\n" "$i"; sleep 0.02; done; printf "%s-%s\n" RPANE DONE' -k Enter || return 1
@@ -177,7 +177,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   # Mode A (--record-compositor-fx): Whole compositor WITH effects overlay (session-only)
   "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-fx --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-fx >&2; return 1; }
-  "$b" send comp-fx -k C-Space e --keys "Down Down Down Down Down Down Space" -k Escape || return 1
+  "$b" send comp-fx -k C-Space e --keys "Down Down Down Down Down Space" -k Escape || return 1
   "$b" send comp-fx 'echo FX-OVERLAY-ACTIVE' -k Enter || return 1
   "$b" wait comp-fx --match 'FX-OVERLAY-ACTIVE' --timeout 5000 >/dev/null || return 1
   sleep 0.8
