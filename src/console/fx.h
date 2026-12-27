@@ -118,6 +118,8 @@ enum fx_phase fx_phase(const struct fx *f);
  * or -1 when nothing moves (stopped, still water, a transition waiting in
  * FX_COVERED). */
 int64_t fx_due_in(const struct fx *f, int64_t now);
+/* Real time to the next paint at a positive speed percentage. */
+int64_t fx_frame_due_in(const struct fx *f, int64_t now, int speed);
 /* Whether an effect keeps the live frame in place at the cursor.
  * The compositor retains the program's cursor settings in both cases. */
 bool fx_cursor_shown(const struct fx *f);

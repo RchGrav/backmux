@@ -403,7 +403,6 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 continue;
             }
             if (k == 3 && s[1] == '[' && (s[2] == 'I' || s[2] == 'O')) {
-                mux_fx_on_focus(m, s[2] == 'I');
                 if (m->active && !m->panel && m->fl == FL_NONE) {
                     struct backmux_screen_modes pmodes = {0};
                     backmux_screen_modes(m->active->scr, &pmodes);

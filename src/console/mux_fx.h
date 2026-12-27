@@ -144,7 +144,6 @@ bool mux_fx_close_holding(const struct mux *m);
 bool mux_fx_exiting(const struct mux *m);
 void mux_fx_on_pane_gone(struct mux *m, const char *pane_id);
 void mux_fx_on_resize(struct mux *m);
-void mux_fx_on_focus(struct mux *m, bool focused);
 void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_fx_skip_on_input(struct mux *m);
 

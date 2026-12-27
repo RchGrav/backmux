@@ -387,6 +387,13 @@ static void storm_idle_and_calm_cadence(void) {
     free(out.cells);
     assert(fx_due_in(f, 1000) == FX_STEP_MS);
     assert(fx_due_in(f, 1000 + FX_STEP_MS) == 0);
+    assert(fx_frame_due_in(f, 1000 + FX_STEP_MS - 1, 100) == 1);
+    assert(fx_frame_due_in(f, 1000, 200) == FX_STEP_MS / 2);
+    f->interpolate_rain = true;
+    assert(fx_frame_due_in(f, 1000, 100) == FX_STEP_MS);
+    assert(fx_frame_due_in(f, 1000, 25) == FX_STEP_MS);
+    assert(fx_frame_due_in(f, 1000 + FX_STEP_MS / 4, 25) == 0);
+    f->interpolate_rain = false;
     fx_world(f, NULL, false);
     assert(fx_due_in(f, 1000) == -1);
     fx_world(f, NULL, true);

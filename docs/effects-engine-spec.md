@@ -238,16 +238,19 @@ No single strategy is universally fastest; choose based on workload and measure 
 
 ## 6. Multidimensional Scheduling, Lifecycle & Resource Limits
 
-Independent clocks ensure a fast particle never forces stationary or slow systems to wake up:
+The attached terminal owns the animation clock. Start at the selected speed
+on the first frame and keep it through host focus changes. Only the displayed
+workspace schedules animation. Hidden panes and detached programs have no
+independent animation clocks. Static layers can wait for changes.
 
-| Process | Example Cadence | Behavior When Idle / Unfocused |
+| Process | Example Cadence | Scheduling |
 |---|---|---|
 | Collision integration | Up to 240 Hz substeps (only while active objects move) | Suspended (`None`) when `active_objects == 0` |
-| Active sprite / mesh animation | 30–60 Hz | Frozen on host focus loss |
+| Active sprite / mesh animation | 30–60 Hz | Runs while displayed |
 | Slow snowfall | Driven by sub-pixel visible motion | Skips redundant ticks |
 | Accumulation (snowbank) | Analytical / event-driven on flake landing | **0 recurring simulation work** |
-| Cloud / drift layers | Multi-second | Paused when unfocused |
-| Solar / ambient sky | Minutes | Event/deadline driven |
+| Cloud / drift layers | Driven by visible motion | Runs while displayed |
+| Solar position | Minutes | Animated light follows frame deadlines |
 | Seasonal / calendar | Hours or days | On boundary event |
 | Stationary assets | On damage only | Never scheduled |
 

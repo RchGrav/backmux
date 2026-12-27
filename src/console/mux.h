@@ -234,7 +234,6 @@ struct mux {
     bool help, confirm_end, actions_popup;
     struct mux_help_ui help_ui;
     struct mux_settings_ui settings_ui;
-    bool term_focused; /* host terminal focus via DEC ?1004 (default true) */
     bool sync_probed;  /* sent DECRQM ?2026$p once on attach/start */
     bool dismiss_press; /* the press that closed help or the Record Manager is held: its motion and release are dropped */
     enum prompt prompt;

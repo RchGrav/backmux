@@ -24,12 +24,10 @@ change input routing, selection, clipboard text, scrollback or the pane recordin
 ## Storm controls
 
 Click Effects (FX on a narrow bar) or press Ctrl-Space e.
-Screen effect covers the active zone. Active pane adds an independent effect in the focused pane.
-Press F to move the focused pane’s effect to all panes. When Active pane is Off, F moves the screen effect into the focused pane.
-Choosing a screen effect clears matching copies in this zone. The pane selector skips the running screen effect.
-Different effects can still run together. Zoom pauses effects on hidden panes.
-Returning to the split resumes them. Screen effects continue across the visible area.
-Both rows offer ripple, storm, fog, breeze, snow, sand, sun and flock.
+Screen effect covers all visible panes in the active zone. Choose ripple,
+storm, fog, breeze, snow, sand or sun. Animation starts immediately and
+continues when another application has keyboard focus. Hidden zones keep
+their state until you return. Detached programs run without a compositor.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
 
@@ -43,7 +41,7 @@ Varying alternates quiet and heavy rain. Choose a steady intensity from Drizzle 
 or select Weather report to follow the most recent observation or current hourly forecast.
 Weather always follows the report. Location off, missing data and expired reports produce no automatic rain.
 The controls use relative rates for display. They do not measure local rainfall or predict flooding.
-The zone shares one intensity preference across manual screen and pane storms.
+Each zone stores its own storm intensity.
 
 ## Water and its inhabitants
 
@@ -117,7 +115,6 @@ consonants and solid bars. A pane wall stays closed.
 
 The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
-Active pane adds a separate effect in one pane.
 DRAIN controls the water in the focused pane. The button shows OPEN while draining, even between drops.
 The hole and the funnel open above the button. Drag DRAIN along the bar to put them
 under a clear path to the surface. The other buttons keep their places. An open whirlpool
@@ -134,7 +131,7 @@ already receives, including clicks and drags.
 
 Sand sinks through water and settles on the floor or on terminal text.
 Snow melts out of the snow layer on contact with the pool. It adds no rain units.
-Leaves drift on the surface. The flock banks above the water and drifts with the wind.
+Leaves drift on the surface.
 The weather layer supplies one sky and one population when a screen effect runs over it.
 A rainbow can appear in sunlight during light rain and for up to 20 simulation seconds
 after rain. Clear nights can show a meteor or a passing pair of navigation lights.

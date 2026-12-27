@@ -163,10 +163,21 @@ int64_t fx_due_in(const struct fx *f, int64_t now) {
     if (!f->begun) return 0; /* it takes its size from the first frame */
     if (f->ops->busy && !f->ops->busy(f)) return -1;
     int64_t d = f->clock + FX_STEP_MS - now;
-    // Show the in-between positions at low animation speeds without
-    // advancing the solver more often or scheduling frames for dry air.
-    if (f->interpolate_rain && d > FX_STEP_MS / 4) d = FX_STEP_MS / 4;
     return d < 0 ? 0 : d;
+}
+
+/* Slow rain can paint intermediate positions between solver steps. Anchor
+ * that deadline to the previous paint so repeated queries reach zero. */
+int64_t fx_frame_due_in(const struct fx *f, int64_t now, int speed) {
+    int64_t due = fx_due_in(f, now);
+    if (due <= 0) return due;
+    if (f->interpolate_rain && speed < 100) {
+        int64_t last = f->clock + (int64_t)(f->fraction * FX_STEP_MS);
+        int64_t next = last + (FX_STEP_MS * speed + 99) / 100;
+        if (next <= now) return 0;
+        if (next - now < due) due = next - now;
+    }
+    return (due * 100 + speed - 1) / speed;
 }
 
 bool fx_cursor_shown(const struct fx *f) {

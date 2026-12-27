@@ -108,7 +108,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->prefix = two ? keys[0] : KEY_PREFIX;
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
-    m->term_focused = true;
     m->feedback = bm_feedback_new();
     m->chat_hist = bm_chat_history_open();
     m->zoom_peek = bm_zoom_peek_open();
@@ -313,6 +312,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
             wait->requested_zone = 0;
         }
     }
+    if (hold && mux_fx_needs_frame(m)) hold = 0;
     if (!hold) mux_render(m);
 
     size_t nf = 0;
@@ -399,7 +399,13 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->hold = hold ? hold : -1;
     wait->bus = bus_due_in(m->bus, m->now);
     wait->approval = mux_approval_due(m);
-    wait->effect = hold ? -1 : mux_fx_due_in(m);
+    wait->effect = mux_fx_due_in(m);
+    /* Deadlines start at frame preparation. Rendering already spent part
+     * of that interval. Pane output batching must not delay animation. */
+    if (wait->effect > 0) {
+        int64_t elapsed = mux_mono_ms() - m->now;
+        wait->effect = elapsed < wait->effect ? wait->effect - elapsed : 0;
+    }
     wait->motion = bm_feedback_due(m->feedback, m->now);
     return BM_WAIT;
 }

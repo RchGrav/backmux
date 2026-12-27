@@ -401,19 +401,7 @@ bool mux_fx_keeps_mux(const struct mux *m) {
 
 static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
     if (!s->fx) return -1;
-    int64_t due = fx_due_in(s->fx, mux_fx_virt_now(s, now));
-    if (due > 0) {
-        due = (due * 100 + g_motion_percent - 1) / g_motion_percent;
-        if (due < MUX_FRAME_MS) due = MUX_FRAME_MS;
-    }
-    return due;
-}
-
-/* Host focus changes never suspend the visible console clock. */
-void mux_fx_on_focus(struct mux *m, bool focused) {
-    if (!m || m->term_focused == focused) return;
-    m->term_focused = focused;
-    if (focused) m->dirty = true;
+    return fx_frame_due_in(s->fx, mux_fx_virt_now(s, now), g_motion_percent);
 }
 
 static int64_t frames_due(const struct mux *m) {
