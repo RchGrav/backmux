@@ -184,7 +184,7 @@ bool backmux_managed_agent_id(char id[ID_STR_LEN]) {
                 struct stat st;
                 ok = backmux_read_proc_exe(pid, &d, &n) == 0 && dev == d && ino == n &&
                      p->console_sock[0] &&
-                     !lstat(p->console_sock, &st) && S_ISSOCK(st.st_mode);
+                     !lstat(p->console_sock, &st) && (S_ISSOCK(st.st_mode) || S_ISFIFO(st.st_mode));
                 if (ok) {
                     if (id) {
                         memcpy(id, p->id, ID_STR_LEN);

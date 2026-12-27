@@ -90,16 +90,18 @@ jobs:
 
   macos-runtime:
     name: macOS runtime test (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && matrix.self_hosted || matrix.hosted) }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - self_hosted: '["self-hosted", "macOS", "ARM64", "mac-studio-arm64"]'
+            hosted: '"macos-15"'
             arch: arm64
             uname_m: arm64
-          - runner: macos-15-intel
+          - self_hosted: '["self-hosted", "macOS", "X64", "mac-studio-x64"]'
+            hosted: '"macos-15-intel"'
             arch: x86_64
             uname_m: x86_64
     steps:

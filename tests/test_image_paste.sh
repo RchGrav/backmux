@@ -91,7 +91,7 @@ test_image_paste_no_image() {
 tty.setraw(0); print(\"\\033[?2004hREADY\", flush=True); d = b\"\"
 while len(d) < 12: d += os.read(0, 12)
 print(\"GOT\", d.hex(), \"END\", flush=True); os.read(0, 1)'" --enter || return 1
-  "$b" wait view --match READY --timeout 5000 || return 1
+  "$b" wait view --regex '^READY' --timeout 5000 || return 1
   "$b" send view --text "$begin$end" || return 1
   "$b" wait app --match 'GOT 1b5b3230307e1b5b3230317e END' --timeout 5000 || return 1
   "$b" wait view --match 'No image on the clipboard' --timeout 5000

@@ -78,7 +78,7 @@ jobs:
             runner: ubuntu-24.04
             targets: linux-x86_64 linux-aarch64
           - system: darwin
-            runner: macos-15
+            runner: [self-hosted, macOS, ARM64, mac-studio-arm64]
             targets: darwin-aarch64 darwin-x86_64
     steps:
       - uses: actions/checkout@v5
@@ -92,7 +92,10 @@ jobs:
           bash .github/scripts/ubuntu_packages.sh gcc-aarch64-linux-gnu libc6-dev-arm64-cross
 
       - name: Build the shims
-        run: bash scripts/build_remote_builds.sh ${{ matrix.targets }}
+        run: |
+          rm -rf remote-builds
+          make clean
+          bash scripts/build_remote_builds.sh ${{ matrix.targets }}
 
       - name: Upload the shims
         uses: actions/upload-artifact@v6
@@ -183,11 +186,11 @@ jobs:
       matrix:
         include:
           - target: macos-arm64
-            runner: macos-15
+            runner: [self-hosted, macOS, ARM64, mac-studio-arm64]
             arch: arm64
             uname_m: arm64
           - target: macos-x86_64
-            runner: macos-15-intel
+            runner: [self-hosted, macOS, X64, mac-studio-x64]
             arch: x86_64
             uname_m: x86_64
     steps:
@@ -204,6 +207,9 @@ jobs:
           BACKMUX_EXPECT_UNAME_M: ${{ matrix.uname_m }}
         run: bash ./.github/scripts/test_macos_ci.sh
 
+      - name: Clear stale build outputs
+        run: rm -rf dist remote-builds
+
       - name: Download the shims
         uses: actions/download-artifact@v7
         with:
@@ -217,7 +223,7 @@ jobs:
       - name: Build macOS binary
         run: |
           make clean
-          make -j2 CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' BUILD_SHIM=0 CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
+          make -j8 CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' BUILD_SHIM=0 CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
           file backmux
 
       - name: Check that the binary embeds all four shims

@@ -256,7 +256,8 @@ int mux_play_watch_fd(struct mux *m) {
 
 void mux_play_growth(struct mux *m) {
     struct mux_play *p = m->play;
-    if (p && p->pending.deadline && !p->pending.connecting) {
+    if (!p) return;
+    if (p->pending.deadline && !p->pending.connecting) {
         mux_th_wait_rearm(&p->wait);
         if (!p->moves.play) mux_th_moves(m, p->pane, &p->src, &p->moves);
         if (p->moves.play) { mux_th_wait_close(&p->wait, &p->pending); load_playback(m); }
