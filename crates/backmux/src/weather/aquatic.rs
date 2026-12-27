@@ -119,14 +119,9 @@ impl Pool {
 
     fn step_minnows(&mut self, solid: &[u8]) {
         let (w, h) = (self.w, self.h);
-        if self.draining || w < 36 || h < 7 {
-            // Disperse gracefully when draining or in tiny panes.
-            if self.draining && !self.fish.is_empty() && (self.tick & 7) == 0 {
-                self.fish.pop();
-            } else if w < 36 || h < 7 {
-                self.fish.clear();
-            }
-        } else if self.fish.len() < MAX_FISH && self.tick > 90 && self.tick.is_multiple_of(95) {
+        if w < 36 || h < 7 {
+            self.fish.clear();
+        } else if !self.draining && self.fish.len() < MAX_FISH && self.tick > 90 && self.tick.is_multiple_of(95) {
             // Look for a deep, unobstructed underwater habitat (`>= 15` dots deep).
             let target_count = (w / 56).clamp(2, MAX_FISH);
             if self.fish.len() < target_count {
@@ -235,13 +230,9 @@ impl Pool {
                 ay -= 0.18;
             }
 
-            // Swim away from any active vortex axis!
-            if self.vortex.axis() != 0 {
-                let vx_dist = f.x - self.vortex.axis() as f32;
-                if vx_dist.abs() < 26. {
-                    ax += vx_dist.signum() * 0.25;
-                }
-            }
+            let current = self.current(f.x, f.y);
+            ax += (f.x - self.vortex.axis() as f32).signum() * current.grip * 0.16;
+            ay -= current.grip * 0.08;
 
             f.phase += 0.18 + f.speed * 0.45;
             if f.cooldown > 0 {
@@ -279,8 +270,8 @@ impl Pool {
             f.dy /= norm;
             f.speed = (f.speed * 0.955).max(0.08);
 
-            let nx = (f.x + f.dx * f.speed).clamp(2.0, w as f32 - 3.0);
-            let ny = (f.y + f.dy * f.speed).clamp(sy + 3.0, floor_y + 0.5);
+            let nx = (f.x + f.dx * f.speed + current.vx).clamp(2.0, w as f32 - 3.0);
+            let ny = (f.y + f.dy * f.speed + current.vy).clamp(sy + 3.0, floor_y + 0.5);
             let nix = (nx as usize).min(w - 1);
             let niy = ((ny / 4.) as usize).min(h - 1);
             if solid[(niy * w + nix) / 2] == 0 && self.depth[niy * w + nix] >= 3.2 {
@@ -373,6 +364,8 @@ impl Pool {
             self.fowl.active = false;
             return;
         };
+        let current = self.current(self.fowl.x, sy);
+        self.fowl.x += 0.45 * current.vx;
         if col < 8.0 || sy < 6.0 {
             self.fowl.active = false;
             return;

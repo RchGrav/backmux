@@ -103,7 +103,7 @@ void mux_fx_sync_zone(struct mux *m) {
     }
     if (!f->fx_enabled) mux_fx_stop_all(m);
     else {
-        if (!f->fx_weather && f->world->role == MUX_FX_WEATHER) mux_fx_slot_clear(f->world);
+        if (!f->fx_weather && f->world->role == MUX_FX_WEATHER) f->world->role = MUX_FX_POOL;
         mux_fx_ask_colors(m);
     }
     f->speed_drag = f->preview_pressed = false;
@@ -123,6 +123,7 @@ void mux_fx_weather_tick(struct mux *m) {
     if (!visible) return;
     struct mux_fx_slot *s = f->world;
     if (s->role == MUX_FX_SCENE) return;
+    if (s->role == MUX_FX_POOL) s->role = MUX_FX_WEATHER;
     if (!s->fx && !mux_fx_slot_start(m, s, FX_STORM, MUX_FX_WEATHER)) return;
 
     m->dirty = true;

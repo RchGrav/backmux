@@ -197,6 +197,12 @@ impl Octopus {
                 }
             }
         }
+        let current = p.current(self.x, self.y);
+        self.vx += 0.2 * (current.vx - current.grip * self.vx);
+        self.vy += 0.2 * (current.vy - current.grip * self.vy);
+        if current.grip > 0.45 && self.age.is_multiple_of(2) {
+            self.heading = (self.heading + 2).rem_euclid(24);
+        }
         let nx = self.x + self.vx;
         let ny = self.y + self.vy;
         if p.open_water(solid, nx, self.y) {

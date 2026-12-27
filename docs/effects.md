@@ -61,8 +61,10 @@ It turns tentacles first to catch a fish. After a catch it releases two bubbles.
 
 A dolphin can swim in from the edge when the water is about eight rows deep. It breathes at
 the surface, dives and leaps. A leap goes as high as its speed carries it, and the water it
-throws up comes out of the pool. It passes behind text. When the pool drains it swims away
-from the funnel and out of the window. Without water it hops to the edge.
+throws up comes out of the pool. It passes behind text. Moving DRAIN near a swimmer can pull it into the whirlpool. The dolphin
+tries to turn away, but strong circulation can spin it around and leave
+it unsteady for a few seconds. It heads for the edge as the water gets
+shallow. Without water it hops to the edge.
 
 ## Water budget
 
@@ -93,8 +95,10 @@ The solver carries fractional depth through flow, seepage and resizing.
 It reconciles the samples against a double-precision volume each step and carries sub-sample roundoff forward.
 Water above the available capacity spills out, including after a resize.
 On a dry floor, Drizzle and Light leave damp dots that fade as the ground
-absorbs the drops. Moderate, Heavy and Torrential build a pool. Manual holds
-standing water until you open DRAIN, even if you turn the rain down.
+absorbs the drops. Moderate, Heavy and Torrential build a pool. Stopping Storm or turning Weather off leaves collected water in place.
+Manual holds standing water until you open DRAIN. Turning Special effects
+off clears the simulation. Wider pools feed the outlet from the sides
+so a seven-cell button can drain a large workspace.
 Soil also absorbs standing water at the floor.
 Each half-column takes up to 0.018 dots per step when dry and 0.006 when saturated.
 Light rain averages 0.0044 dots per half-column per step. Torrential rain averages 0.022.

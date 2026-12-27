@@ -31,7 +31,11 @@ fn a_level_swimmer_shows_the_drawn_pixels_exactly() {
                 mirrored,
                 ..Dolphin::default()
             };
-            let mut p = Pool { w: W, h: H, ..Pool::default() };
+            let mut p = Pool {
+                w: W,
+                h: H,
+                ..Pool::default()
+            };
             p.clear_overlay();
             d.draw(&mut p);
             for (y, row) in pose.iter().enumerate() {
@@ -61,16 +65,27 @@ fn it_leaps_by_its_own_speed_and_the_pool_keeps_every_drop() {
         leaps += i32::from(flying && !clear);
         flying = clear;
         highest = highest.max(line - d.y);
-        assert!((-30. ..270.).contains(&d.x) && d.y <= 156., "{} {}", d.x, d.y);
+        assert!(
+            (-30. ..270.).contains(&d.x) && d.y <= 156.,
+            "{} {}",
+            d.x,
+            d.y
+        );
     }
-    assert!(leaps >= 2 && highest > 12. && highest < 60., "{leaps} leaps, {highest} dots");
+    assert!(
+        leaps >= 2 && highest > 12. && highest < 60.,
+        "{leaps} leaps, {highest} dots"
+    );
 }
 
 #[test]
 fn it_swims_or_hops_out_of_a_drained_pool_and_never_vanishes() {
     let mask = [0; W / 2 * H];
     let mut p = visited(26, &mask);
-    let mut outlet = Outlet { left: 56, ..Outlet::default() };
+    let mut outlet = Outlet {
+        left: 56,
+        ..Outlet::default()
+    };
     let mut last = 0.;
     for _ in 0..30_000 {
         outlet = p.discharge(&mask, outlet);
@@ -101,4 +116,45 @@ fn a_resize_keeps_it_and_a_shallow_pool_never_calls_one() {
         p.step(W, H, &mask);
         assert!(p.dolphin.is_none());
     }
+}
+
+#[test]
+fn moving_drain_captures_spins_and_releases_a_swimmer() {
+    let mask = [0; W / 2 * H];
+    let mut p = visited(14, &mask);
+    let mut d = p.dolphin.take().unwrap();
+    let mut outlet = Outlet {
+        left: 56,
+        ..Outlet::default()
+    };
+    for _ in 0..55 {
+        outlet = p.discharge(&mask, outlet);
+        p.step(W, H, &mask);
+    }
+    d.x = 131.;
+    d.y = 110.;
+    d.vx = 0.7;
+    d.vy = 0.;
+    let mut rotation = 0.;
+    let start = d.x;
+    for _ in 0..85 {
+        outlet = p.discharge(&mask, outlet);
+        assert!(d.step(&mut p, &mask));
+        rotation += d.spin;
+        p.step(W, H, &mask);
+    }
+    assert!(d.x < start && rotation > TAU, "x {} spin {rotation}", d.x);
+    assert!(d.daze > 0.7);
+    let spun = d.spin;
+    for _ in 0..12 {
+        p.discharge(&mask, Outlet::default());
+        assert!(d.step(&mut p, &mask));
+        p.step(W, H, &mask);
+    }
+    assert!(d.spin > 0. && d.spin < spun && d.daze > 0.4);
+    for _ in 0..260 {
+        assert!(d.step(&mut p, &mask));
+        p.step(W, H, &mask);
+    }
+    assert!(d.spin < 0.01 && d.daze < 0.05);
 }

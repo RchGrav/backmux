@@ -272,8 +272,7 @@ void mux_fx_start_scene(struct mux *m, int kind) {
         if (kind < 0) mux_fx_slot_clear(f->scene);
         else if (!mux_fx_slot_start(m, f->scene, (enum fx_kind)kind, MUX_FX_SCENE)) return;
         if (world->role == MUX_FX_SCENE) {
-            if (f->fx_weather && world->kind == FX_STORM) world->role = MUX_FX_WEATHER;
-            else mux_fx_slot_clear(world);
+            world->role = f->fx_weather ? MUX_FX_WEATHER : MUX_FX_POOL;
             f->sky_at = 0;
         }
     }

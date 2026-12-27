@@ -32,6 +32,7 @@ enum mux_fx_role {
     MUX_FX_TUI,
     MUX_FX_SCENE,
     MUX_FX_PREVIEW,
+    MUX_FX_POOL, /* Existing water and airborne drops after precipitation stops. */
     MUX_FX_WEATHER, /* the weather's rain, lightning and puddles (mux_fx_weather.c) */
 };
 

@@ -30,6 +30,8 @@ pub(super) struct Dolphin {
     vy: f32,
     heading: f32,
     turn: f32,
+    spin: f32,
+    daze: f32,
     phase: f32,
     mirrored: bool,
     roll: u8,
@@ -210,11 +212,14 @@ impl Dolphin {
                 self.want(Wish::Cruise);
             }
         }
+        self.daze *= 0.987;
+        self.spin *= if wet { 0.965 } else { 0.99 };
         if wet {
             self.swim(p, line, wide, floor);
         } else {
             self.fall(p, wide, floor);
         }
+        self.heading = wrap(self.heading + self.spin);
         self.x += self.vx;
         self.y += self.vy;
         if self.y > floor - 4. {
@@ -239,9 +244,11 @@ impl Dolphin {
             self.breath = 1.;
         }
 
-        if p.draining || axis != 0 || p.hostile() || deep < LEAST_DEPTH || self.stay == 0 {
+        let current = p.current(self.x, self.y);
+        let caught = current.grip;
+        if caught > 0.05 || (p.draining && deep < LEAP_DEPTH) || p.hostile() || deep < LEAST_DEPTH || self.stay == 0 {
             if self.wish != Wish::Leave {
-                // Never through the funnel. Otherwise the nearer edge.
+                // Try to swim away from the throat. The current may overpower that stroke.
                 let from = if axis != 0 { axis as f32 } else { wide / 2. };
                 self.side = if self.x < from { -1. } else { 1. };
             }
@@ -291,7 +298,12 @@ impl Dolphin {
 
         // It can only turn as sharply as the water moving past it allows.
         let speed = self.vx.hypot(self.vy);
-        let limit = 0.014 + 0.05 * speed;
+        // The body retains angular momentum. Once clear of the throat,
+        // balance and steering recover more slowly than rotation decays.
+        self.spin += 0.13 * caught * (0.32 - self.spin);
+        self.daze = (self.daze + 0.045 * caught * self.spin.abs() / 0.24).min(1.);
+        let control = 1. - 0.82 * self.daze;
+        let limit = (0.014 + 0.05 * speed) * control;
         let bearing = wrap(dy.atan2(dx) - self.heading);
         self.turn += 0.2 * ((0.09 * bearing).clamp(-limit, limit) - self.turn);
         self.heading = wrap(self.heading + self.turn);
@@ -299,14 +311,13 @@ impl Dolphin {
         let (sin, cos) = self.heading.sin_cos();
         let mut along = self.vx * cos + self.vy * sin;
         let slip = 0.86 * (self.vy * cos - self.vx * sin);
-        along += 0.055 * effort * effort - 0.0244 * along * along.abs();
+        along += 0.055 * control * effort * effort - 0.0244 * along * along.abs();
         self.vx = along * cos - slip * sin;
         self.vy = along * sin + slip * cos;
-        if axis != 0 {
-            let away = axis as f32 - self.x;
-            let pull = 0.05 * (-away.abs() / 22.).exp();
-            self.vx += pull * away.signum();
-            self.vy += 0.4 * pull;
+        self.vx += 0.23 * (current.vx - caught * self.vx);
+        self.vy += 0.23 * (current.vy - caught * self.vy);
+        if self.daze > 0.12 && self.age.is_multiple_of(10) {
+            p.spawn_bubble(self.x + 4. * cos, self.y + 4. * sin);
         }
         // A back near the surface lifts it ahead and lowers it behind.
         let shallow = (1. - (self.y - line) / 9.).clamp(0., 1.);
@@ -317,8 +328,8 @@ impl Dolphin {
 
         // Swimming the other way, it rolls until its back is up again.
         let over = cos < 0.;
-        self.roll = if over != self.mirrored && cos.abs() > 0.55 { self.roll + 1 } else { 0 };
-        if self.roll > 9 {
+        self.roll = if over != self.mirrored && cos.abs() > 0.55 { self.roll.saturating_add(1) } else { 0 };
+        if self.roll > 9 && self.spin < 0.05 {
             self.mirrored = over;
         }
     }

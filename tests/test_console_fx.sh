@@ -276,6 +276,7 @@ seq=$("$BM" send fxhost --seq -k C-Space -k Enter)
 # 5. Click opposite ends of the seven-column outlet. The two maps
 # immediately before it stay in place while the label disappears.
 "$BM" config set zone1-fx-attach off >/dev/null
+"$BM" config set zone1-fx-weather off >/dev/null
 "$BM" detach --name drainhost --size 120 30 -- "$BM" shell /bin/sh
 "$BM" wait drainhost --match '≡' --timeout 8000
 "$BM" send drainhost -k C-Space e
@@ -333,6 +334,7 @@ seq=$("$BM" send drainhost --seq --mouse drag,28,12)
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
 "$BM" send drainhost --keys 'Down Down Down Down Down Right Right Right Right Right'
 "$BM" wait drainhost --regex 'Screen effect +sun' --timeout 5000 || fail "Sun did not start"
+"$BM" wait drainhost --match DRAIN --timeout 3000 || fail "Switching away from Storm discarded water"
 if "$BM" screenshot drainhost | grep -q 'Active pane'; then fail "Pane effects still enabled"; fi
 "$BM" send drainhost -k Escape
 "$BM" send drainhost --mouse click,90,12

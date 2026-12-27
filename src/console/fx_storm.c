@@ -420,7 +420,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     fx_dots_clear(&s->dots);
     if (f->weather && f->t < s->rainbow_until && !f->sky.snow && !f->sky.thunder && f->sky.air == BM_NORMAL)
         fx_rainbow_paint(f, out, bm_pool_has_water(s->pool), f->level, fade);
-    clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
+    clouds(f, s, out, f->level ? cov : 0, flash);
     fx_rain_paint(f, &s->rain, &s->dots, s->surge, flash);
     for (int i = 0; i < SPARKS; i++) {
         const struct spark *p = &s->spark[i];
@@ -513,6 +513,12 @@ const struct fx_ops fx_storm_ops = {
     .busy = storm_busy,
     .release = storm_release,
 };
+
+bool fx_storm_has_water(const struct fx *f) {
+    if (!f || f->ops != &fx_storm_ops || !f->begun) return false;
+    const struct storm *s = f->st;
+    return s->rain.live || bm_pool_has_water(s->pool);
+}
 
 const float *fx_storm_depth(const struct fx *f, int rows, int cols) {
     if (!f || f->ops != &fx_storm_ops || !f->begun) return NULL;

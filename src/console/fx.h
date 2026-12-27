@@ -124,6 +124,7 @@ int64_t fx_frame_due_in(const struct fx *f, int64_t now, int speed);
  * The compositor retains the program's cursor settings in both cases. */
 bool fx_cursor_shown(const struct fx *f);
 
+bool fx_storm_has_water(const struct fx *f);
 /* Borrow until the next storm update. A resize can precede that update. */
 const float *fx_storm_depth(const struct fx *f, int rows, int cols);
 /* Restore terminal and pane controls after painting a same-size layer.

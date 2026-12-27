@@ -87,7 +87,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
                 return;
             }
             rows = full_live.rows = m->arows;
-            struct bm_sky sky = f->sky;
+            struct bm_sky sky = s->role == MUX_FX_POOL ? (struct bm_sky){.daylight = 1} : f->sky;
             if (!f->fx_weather) sky.thaw_f = 0;
             if (s->kind == FX_SNOW || (s == f->world && s->role == MUX_FX_WEATHER &&
                                        f->scene->fx && f->scene->kind == FX_SNOW)) {
@@ -134,7 +134,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     }
     const struct backmux_snapshot *live = scoped && !world ? &sub_live : &full_live;
     if (s->kind == FX_STORM)
-        fx_set_rain(s->fx, s->role == MUX_FX_WEATHER ? BM_RAIN_REPORT : f->fx_rain);
+        fx_set_rain(s->fx, (s->role == MUX_FX_POOL || s->role == MUX_FX_WEATHER) ? BM_RAIN_REPORT : f->fx_rain);
     fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain,
                        f->fx_life && (!f->world->fx || !terminal || fx_is_water(s->kind)));
     int64_t vnow = mux_fx_virt_now(s, m->now);
@@ -159,7 +159,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         return;
     }
     enum fx_phase after = fx_phase(s->fx);
-    if (after == FX_OFF) {
+    if (after == FX_OFF || (s->role == MUX_FX_POOL && !fx_storm_has_water(s->fx))) {
         bool was_detach = !scoped && s->role == MUX_FX_DETACH;
         mux_fx_slot_clear(s);
         if (!scoped) f->close_hold = false;

@@ -337,7 +337,7 @@ static void change_row(struct mux *m, int dir, bool activate) {
         f->sky_at = 0;
         f->fx_weather = !f->fx_weather;
         if (!f->fx_weather) {
-            if (f->world->role == MUX_FX_WEATHER) mux_fx_slot_clear(f->world);
+            if (f->world->role == MUX_FX_WEATHER) f->world->role = MUX_FX_POOL;
             f->sky_at = 0;
         }
         mux_fx_save_key(m, "fx-weather", f->fx_weather ? "on" : "off");
