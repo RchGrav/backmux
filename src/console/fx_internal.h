@@ -51,8 +51,7 @@ struct fx_ops {
                   struct backmux_snapshot *out);
     /* Something moves: the host needs frames. NULL: always while not OFF. */
     bool (*busy)(const struct fx *f);
-    /* Optional dynamic frame cadence in ms. NULL: FX_STEP_MS. */
-    int64_t (*cadence_ms)(const struct fx *f);
+
     /* Free what begin allocated. The core frees the state itself. */
     void (*release)(struct fx *f);
 };

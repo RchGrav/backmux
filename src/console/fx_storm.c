@@ -469,13 +469,8 @@ static bool storm_active(const struct fx *f, const struct storm *s) {
 static bool storm_busy(const struct fx *f) {
     const struct storm *s = f->st;
     if (f->sky.snow || !s || storm_active(f, s)) return true;
-    if (!f->weather || f->sky.source == 0) return false;
-    return f->sky.cloud > 0.01f || f->sky.daylight < 1.0f || f->life_on;
-}
-
-static int64_t storm_cadence_ms(const struct fx *f) {
-    const struct storm *s = f->st;
-    return (f->weather && !f->sky.snow && s && !storm_active(f, s)) ? 250 : FX_STEP_MS;
+    /* Even a dry, clock-only sky animates sunlight or stars. */
+    return f->weather;
 }
 
 const struct fx_ops fx_storm_ops = {
@@ -488,7 +483,6 @@ const struct fx_ops fx_storm_ops = {
     .paint = storm_paint,
     .key = storm_key,
     .busy = storm_busy,
-    .cadence_ms = storm_cadence_ms,
     .release = storm_release,
 };
 

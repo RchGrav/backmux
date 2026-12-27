@@ -15,6 +15,13 @@ static inline void recolor(struct backmux_cell *c, struct fx_rgb fg, struct fx_r
     fx_set_bg(c, bg);
 }
 
+static void copy_background(struct backmux_cell *c, struct backmux_cell was) {
+    c->flags = (uint8_t)((c->flags & ~(BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED)) |
+                         (was.flags & (BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED)));
+    c->bg_idx = was.bg_idx;
+    for (int i = 0; i < 3; i++) c->bg[i] = was.bg[i];
+}
+
 void fx_glyph(struct backmux_snapshot *out, int row, int col, uint32_t ch, struct fx_rgb fg, const struct fx_rgb *bg) {
     struct backmux_cell *c = fx_at(out, row, col);
     if (!c) return;
@@ -24,10 +31,7 @@ void fx_glyph(struct backmux_snapshot *out, int row, int col, uint32_t ch, struc
     fx_set_fg(c, fg);
     if (bg) fx_set_bg(c, *bg);
     else if (!(was.attrs & BACKMUX_ATTR_REVERSE)) { /* keep the background it had */
-        c->flags = (uint8_t)((c->flags & ~(BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED)) |
-                             (was.flags & (BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED)));
-        c->bg_idx = was.bg_idx;
-        for (int i = 0; i < 3; i++) c->bg[i] = was.bg[i];
+        copy_background(c, was);
     } else {
         c->flags &= (uint8_t)~BACKMUX_CELL_BG_DEFAULT;
         for (int i = 0; i < 3; i++) c->bg[i] = was.fg[i];
@@ -135,6 +139,14 @@ void fx_restore_pane(const struct backmux_snapshot *live, struct backmux_snapsho
             out->cells[i] = live->cells[i];
     if ((unsigned)cursor_row < out->rows && (unsigned)cursor_col < out->cols) {
         size_t i = (size_t)cursor_row * out->cols + cursor_col;
-        out->cells[i] = live->cells[i];
+        /* The hardware cursor blinks over the composited background. */
+        if (cursor_col && live->cells[i].width == 0) i--;
+        int width = live->cells[i].width == 2 && i % out->cols + 1 < out->cols ? 2 : 1;
+        for (int n = 0; n < width; n++, i++) {
+            struct backmux_cell painted = out->cells[i];
+            out->cells[i] = live->cells[i];
+            if (!((painted.attrs | live->cells[i].attrs) & BACKMUX_ATTR_REVERSE))
+                copy_background(&out->cells[i], painted);
+        }
     }
 }

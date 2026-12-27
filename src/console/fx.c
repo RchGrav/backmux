@@ -162,8 +162,7 @@ int64_t fx_due_in(const struct fx *f, int64_t now) {
     if (f->phase == FX_OFF) return -1;
     if (!f->begun) return 0; /* it takes its size from the first frame */
     if (f->ops->busy && !f->ops->busy(f)) return -1;
-    int64_t step_ms = f->ops->cadence_ms ? f->ops->cadence_ms(f) : FX_STEP_MS;
-    int64_t d = f->clock + step_ms - now;
+    int64_t d = f->clock + FX_STEP_MS - now;
     // Show the in-between positions at low animation speeds without
     // advancing the solver more often or scheduling frames for dry air.
     if (f->interpolate_rain && d > FX_STEP_MS / 4) d = FX_STEP_MS / 4;
@@ -176,14 +175,6 @@ bool fx_cursor_shown(const struct fx *f) {
 
 /* Take the effect to now, one step at a time. */
 static void advance(struct fx *f, const struct backmux_snapshot *in, int64_t now) {
-    int64_t cadence = f->ops->cadence_ms ? f->ops->cadence_ms(f) : FX_STEP_MS;
-    if (cadence > FX_STEP_MS) {
-        if (now < f->clock + cadence) return;
-        f->t += (float)(now - f->clock) / 1000.0f;
-        if (f->ops->step) f->ops->step(f, in);
-        f->clock = now;
-        return;
-    }
     int64_t steps = (now - f->clock) / FX_STEP_MS;
     if (steps < 0) { /* the clock went back: start counting again from now */
         f->clock = now;
