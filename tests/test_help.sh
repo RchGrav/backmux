@@ -136,7 +136,7 @@ for name, alias in commands:
 
 # The complete reference and the Ctrl-Space ? panel read the
 # same pages, and every key there is one the prefix code handles.
-order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more", "mouse"]
+order = ["about", "prefix", "playback", "scrollback", "windows", "custom-layouts", "terminal", "more", "mouse"]
 assert help_output("help", "--full", "keys") == b"".join(whole(pages / "keys" / (n + ".txt")) for n in order)
 keys = help_output("help", "keys")
 assert keys == person(pages / "menus/keyboard.txt")
@@ -144,7 +144,7 @@ vault = help_output("help", "vault")
 assert vault == person(pages / "commands/vault.txt") and len(vault.splitlines()) <= 24
 assert b"backmux vault create openrouter" in vault and b"backmux vault create venice" in vault
 assert len(help_output("help", "keyboard").splitlines()) <= 12
-for topic in ["prefix", "scrollback", "playback", "windows", "zones"]:
+for topic in ["prefix", "scrollback", "playback", "windows", "custom-layouts", "zones"]:
     source = "terminal" if topic == "zones" else topic
     assert help_output("help", topic) == person(pages / "keys" / (source + ".txt"))
 for query in ("key", "credentials", "token", "secret", "apikey", "API-KEY"):
@@ -175,7 +175,7 @@ listed = set()
 for line in lines(pages / "keys" / "prefix.txt"):
     if line.startswith("  "):
         key = line.strip().split("  ")[0]
-        if key in ("Alt-arrows", "arrows", "Alt-1 to 5", "PgUp", "Ctrl-Space", "]", "1-9"):
+        if key in ("Alt-arrows", "arrows", "0", "PgUp", "Ctrl-Space", "]", "1-9"):
             continue  # no prefix; sequences, read before the keys (mux_input.c); the prefix; the detach key; the default case
         for k in key.split():
             listed.add("\r" if k == "Enter" else k)

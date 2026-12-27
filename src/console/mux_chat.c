@@ -508,42 +508,23 @@ void mux_advertise(struct mux *m) {
     free(buf);
 }
 
-/* The window off pane p - if it covers it, or always - at the size chat
- * starts at, to the corner of the screen nearest it that is clear of p: top
- * right, where chat starts, with one pane; the other side with two side by
- * side. Why corners of the screen and that size: a window that grew, shrank
- * or stopped mid-screen with the pane it went to read as broken. */
+/* Chat owns its slide and drag state. Use the same placement as the other
+ * windows, measured from the saved position even mid-slide. */
 void mux_chat_avoid(struct mux *m, struct pane *p, bool always) {
     struct chat *c = m->chat;
     if (!c || !chat_visible(c) || !p || !p->visible) return;
     if (m->floats && bm_float_is_pinned(m->floats, BM_FLOAT_CHAT)) return;
-    int cx, cy, cw, ch, top = mux_info_on(m) ? p->brow : p->row;
-    chat_rect(c, &cx, &cy, &cw, &ch);
-    if (!always && (cx >= p->col + p->cols || cx + cw <= p->col || cy >= p->row + p->rows || cy + ch <= top)) return;
-    int x, y, w, h;
-    chat_start_place(c, &x, &y, &w, &h); /* the top right corner */
-    int right = x, left = 1, high = y, low = m->arows - h - 1 > y ? m->arows - h - 1 : y;
-    const int corner[4][2] = {{right, high}, {left, high}, {right, low}, {left, low}};
-    long best = -1;
-    for (int i = 0; i < 4; i++) {
-        int kx = corner[i][0], ky = corner[i][1];
-        if (!(kx >= p->col + p->cols || kx + w <= p->col || ky >= p->row + p->rows || ky + h <= top)) continue;
-        long d = (long)(kx - cx) * (kx - cx) + (long)(ky - cy) * (ky - cy);
-        if (best < 0 || d < best) best = d, x = kx, y = ky;
-    }
-    /* Keep the interface readable even when a split is narrower than chat.
-     * Hiding chat keeps the draft. The prefix followed by c reopens it. */
-    if (best < 0 && p->interface) chat_put_away(c);
-    else chat_step_aside(c, x, y, w, h, m->now);
+    if (!always && chat_has_keyboard(c)) return;
+    int top = mux_info_on(m) ? p->brow : p->row;
+    struct bm_float_area home;
+    chat_home_rect(c, &home.x, &home.y, &home.w, &home.h);
+    struct bm_float_area pos = bm_float_place(home, (struct bm_float_area){0},
+        (struct bm_float_area){p->col, top, p->cols, p->row + p->rows - top}, m->tcols, m->arows);
+    if (pos.x == home.x && pos.y == home.y) chat_come_back(c, m->now);
+    else chat_step_aside(c, pos.x, pos.y, pos.w, pos.h, m->now);
     m->dirty = true;
 }
 
-/* A click in a pane is the person leaving chat for it: the window goes to
- * the size chat starts at, out of that pane's way (mux_chat_avoid), and
- * stays open. The focus moving to a pane the window covers moves it too
- * (mux_set_focus). A click on the window brings it back to the place and
- * size the person gave it. Both moves slide (chat_window.c), so
- * the person sees where it went. */
 void mux_chat_click(struct mux *m, int row, int col) {
     struct chat *c = m->chat;
     if (!c || !chat_visible(c)) return;

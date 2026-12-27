@@ -91,6 +91,8 @@ test_modal_shortcuts() {
   "$b" wait term --match '┥ first ┝' --timeout 5000 || return 1
   "$b" send term -k C-Space --text '?' || return 1
   "$b" wait term --match 'Press a key   Esc to dismiss' --timeout 5000 || return 1
+  "$b" wait term --regex '1-9 +Custom Layouts' --timeout 5000 || return 1
+  "$b" wait term --regex '0 +Base Layout' --timeout 5000 || return 1
   "$b" send term --text $'\033[I\033[200~x\r\033[201~?' || return 1
   wait_gone term 'Press a key   Esc to dismiss' || return 1
   "$b" send term 'printf "\033[2J\033[H" && echo ACTIVE-$((3+4))' --enter || return 1
@@ -116,7 +118,7 @@ test_modal_shortcuts() {
   "$b" wait term --match '┲' --timeout 5000 || return 1
   "$b" wait term --match 'Press a key   Esc to dismiss' --timeout 5000 || return 1
   # Clicking outside Help (on the right-hand new shell pane) unfocuses Help without closing it.
-  "$b" send term --mouse click,95,2 || return 1
+  "$b" send term --mouse click,99,2 || return 1
   "$b" wait term --match 'Press Ctrl-Space + key' --timeout 5000 || return 1
   second=$(slot_name 11D)
   [ -n "$second" ] || return 1
@@ -151,6 +153,26 @@ test_modal_shortcuts() {
   "$b" send term --mouse "click,$x,$y" || return 1
   "$b" wait term --match '[Tall]' --timeout 5000 || return 1
   test "$("$b" config get help-layout)" = wide || return 1
+  read -r x y < <(screen_pos term '◇ [×]') || return 1
+  test "$y" = 1 || return 1
+  "$b" send term --mouse "click,$x,$y" || return 1
+  "$b" wait term --match '◈ [×]' --timeout 3000 || return 1
+  "$b" send term --mouse "click,$x,$y" || return 1
+  "$b" wait term --match '◇ [×]' --timeout 3000 || return 1
+
+  # Keep Help open without keyboard focus. A cursor behind its body must
+  # disappear even on a blank cell, then come back outside the window.
+  "$b" -dt --name cover --size 202 85 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh -c \
+    'printf "\033[10;170HUNDER"; read -r x; printf "\033[60;8HEXPOSED"; read -r y' || return 1
+  "$b" wait cover --match UNDER --timeout 5000 || return 1
+  "$b" send cover -k C-Space '?' || return 1
+  "$b" wait cover --match '◇ [×]' --timeout 3000 || return 1
+  "$b" send cover --mouse click,4,53 || return 1
+  "$b" wait cover --match 'Press Ctrl-Space + key' --timeout 3000 || return 1
+  "$b" screenshot cover --json | python3 -c 'import json,sys; assert not json.load(sys.stdin)["cursor"]["visible"]' || return 1
+  "$b" send cover -k Enter || return 1
+  "$b" wait cover --match EXPOSED --timeout 3000 || return 1
+  "$b" screenshot cover --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["cursor"]["visible"]' || return 1
 }
 
 test_attach_ctrl_shortcuts() {

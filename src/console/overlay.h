@@ -57,6 +57,8 @@ void comp_forget(struct compositor *c, int row, int col, int n);
 /* Start a frame with the shell's screen as the base layer, clipped or padded
  * to the terminal. */
 void comp_begin(struct compositor *c, const struct backmux_snapshot *base);
+/* Borrow the current cursor while painting overlays. Pass NULL to end the borrow. */
+void comp_overlay_cursor(struct compositor *c, struct comp_want *want);
 /* A pane: snap's top-left rows x cols drawn at (row, col), clipped. */
 void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int row, int col, int rows, int cols);
 /* Draw over the base. Cells outside the terminal are dropped; a wide
@@ -176,6 +178,7 @@ void chat_rect(const struct chat *c, int *x, int *y, int *w, int *h);
 void chat_start_place(const struct chat *c, int *x, int *y, int *w, int *h);
 void chat_step_aside(struct chat *c, int x, int y, int w, int h, int64_t now);
 void chat_come_back(struct chat *c, int64_t now);
+void chat_home_rect(const struct chat *c, int *x, int *y, int *w, int *h);
 bool chat_is_aside(const struct chat *c);
 bool chat_moving(const struct chat *c);
 bool chat_dragging(const struct chat *c);

@@ -46,7 +46,8 @@ sending either byte to the program.
 | Command help | Ctrl-Space ? | Display the prefix-command reference. |
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move process | Ctrl-Space m | The arrows move the active process one subquad, into the next zone at a zone's edge, and 1–9 send it to a pane, until Enter, Esc, or another key. |
-| Show a pane | Ctrl-Space 1–9 | Show that pane of the zone on screen, if it has processes. |
+| Custom Layouts | Ctrl-Space 1–9 | Apply a slot in this zone. An empty or already active slot opens the Layout Panel. |
+| Base Layout | Ctrl-Space 0 | Return to the Window Panel arrangement. |
 | Select a zone | Ctrl-Space t | Open or close Terminal zones; arrows go to the zone beside, and 1–9 to that zone. Click a zone to switch. An occupied zone asks for confirmation. |
 | Go to a pane | Ctrl-Space g | Open the list of panes and go to one by name. |
 | Open a pane | `backmux open [--name N] [--cwd DIR] CMD` or `backmux open TARGET` | Launch a terminal process or attach/relaunch an existing terminal record into the next free pane slot of the active terminal (works outside a pane too, targeting the only or primary terminal). |
@@ -59,7 +60,6 @@ sending either byte to the program.
 | Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-tui`, `fx-weather`), animation speed, or one-shot pane previews such as `disintegrate`. Screen effect offers `ripple`, `storm`, `fog`, `breeze`, `snow`, `sand` and `sun`. Previews return to the same selection. Weather and screen effects cover all panes in the current zone. Weather estimates the console host’s location by public IP. Press W in the menu for local weather and alerts. Set `fx-location` to a US city, ZIP code or coordinates to override it or `off` for clock-only lighting. Sweep the pointer through snow to roll it. Right-drag to lift and throw a snowball. Use the wheel to select a row. Click a setting to change it. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. When the title shows a broker, Rename view changes the interface process name and leaves the broker name intact. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
-| tmux layouts | Ctrl-Space Alt-1 to Alt-5 | Arrange the active process’s pane as tmux's preset layouts do, with the active process as the main one: Alt-1 even-horizontal (2 processes side by side), Alt-2 even-vertical (2 stacked), Alt-3 main-horizontal (the main process across the top, up to 2 below), Alt-4 main-vertical (the main process on the left, up to 2 stacked on the right), Alt-5 tiled (up to 4). The pane's dividers go to its middle. A process stays in its pane, so a pane with more processes than the layout shows is left as it is, with a notice. Zoom turns off. |
 | Equal splits | Ctrl-Space = | Divide the expanded area of each pane evenly at its internal dividers. Press again to restore custom splits. |
 | Pane lock | Ctrl-Space \\ | With lock on, pass Alt-arrows, Ctrl-Alt-arrows, and Shift-PgUp to the pane's program. Prefix commands remain available. |
 
@@ -334,7 +334,8 @@ program directly, so your terminal's own link handling applies
 | Ctrl-Alt-arrows | Move the active process one subquad, into the next zone at a zone's edge; a process in the way trades homes with it (base layout only). |
 | Ctrl-Space, then arrows | Select as Alt-arrows do, until Enter, Esc, or another key. |
 | Ctrl-Space m, then arrows | Move as Ctrl-Alt-arrows do, until Enter, Esc, or another key. 1–9 send the process to that pane of the zone on screen, if it has a free subquad. |
-| Ctrl-Space 1–9 | Show that pane of the zone on screen. An empty pane is not shown. |
+| Ctrl-Space 1–9 | Select a custom layout. Select it again to edit it. Closing the Layout Panel saves it. |
+| Ctrl-Space 0 | Return to layout 0. Right-click a number on the bar or press Delete in the Layout Panel to remove a slot immediately. |
 | Ctrl-Space t | Open or close Terminal zones, as its map on the bar does; arrows and 1–9 go to a zone, and Esc closes the panel. |
 | Ctrl-Space w | Open or close the Window Panel, as its map on the bar does. |
 

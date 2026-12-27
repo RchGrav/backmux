@@ -81,7 +81,22 @@ processes passed along the way return to their saved homes.
 
 Ctrl-Space followed by an arrow starts selection mode. Ctrl-Space m
 starts move mode. Use the arrows until Enter, Esc or another key ends
-the mode. Ctrl-Space 1-9 shows the numbered pane in the current zone.
+the mode. In the Window Panel, type a pane number and press Enter
+to move the window there.
+
+CUSTOM LAYOUTS
+Each zone has its own slots 1-9. Ctrl-Space 0 returns to layout 0,
+the arrangement in the Window Panel. Named layouts load and save
+layout 0. Ctrl-Space and a digit from 1 to 9 selects a custom layout.
+
+An empty slot opens the Layout Panel. Drag the markers or use the
+Window Panel keys. The number above the letter identifies the original
+position in layout 0. Close the panel to save. Selecting a saved slot
+applies it immediately. Select it again to edit it.
+
+Click a saved number on the bar to select it. Right-click the number
+or press Delete inside the Layout Panel to remove the slot immediately.
+Removing the active slot returns to layout 0. Processes keep running.
 
 Ctrl-Space z zooms the active process or shell. Zoom follows selection.
 Resizing the terminal keeps the zoomed pane in view. Effects on hidden

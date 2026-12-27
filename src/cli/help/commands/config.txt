@@ -253,7 +253,9 @@ with status 1 and describes the default.
     Preferred layout for the floating Help window (default: wide). Used
     when both wide and tall layouts fit the terminal; falls back to the
     layout that fits otherwise. The title bar button names the layout
-    that clicking it opens.
+    that clicking it opens. Help opens unpinned near the upper right.
+    Click ◇ to pin it or ◈ to unpin it. Unpinned Help can temporarily
+    switch layouts to leave more of the active pane visible.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

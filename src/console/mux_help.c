@@ -1,5 +1,5 @@
 /* console/mux_help.c - Actions popup (when actions-popup is on) and the
- * non-modal draggable Help floating window (wide/tall toggle, [×], never shelves). */
+ * non-modal draggable Help floating window (layout, pin, close). */
 #include "mux.h"
 #include "backmux/help_text.h"
 
@@ -170,10 +170,6 @@ static void clamp_help(struct mux *m, int w, int h) {
     struct mux_help_ui *u = &m->help_ui;
     u->w = w;
     u->h = h;
-    if (!u->placed) {
-        u->x = (m->tcols - w) / 2;
-        u->y = (m->arows - h) / 2;
-    }
     if (u->x + w > m->tcols) u->x = m->tcols - w;
     if (u->y + h > m->arows) u->y = m->arows - h;
     if (u->x < 0) u->x = 0;
@@ -208,7 +204,7 @@ void mux_draw_help(struct mux *m) {
     mux_key_label(m->detach_key, dk);
     static const char *const pages[] = {"keys/prefix", "keys/windows", "keys/terminal", "keys/playback", "keys/scrollback"};
     enum key_page which = help_page(m);
-    const char *page = pages[which];
+    const char *page = which == WINDOW_KEYS && mux_slot_editing(m) ? "keys/custom-layouts" : pages[which];
     int n = load_keys(page, pk, dk, false);
     const struct help_line *l = g_keys;
     if (n == 0) return;
@@ -223,13 +219,40 @@ void mux_draw_help(struct mux *m) {
     struct help_layout tall = compute_layout(m, l, n, false);
     bool both_fit = wide.two_col && wide.fits && tall.fits;
     m->help_ui.toggle_fits = both_fit;
-    bool use_wide = wide.two_col && (wide.fits || !tall.fits) && !(m->help_ui.tall && tall.fits);
+    bool prefer_tall = m->help_ui.pinned ? m->help_ui.pin_tall : m->help_ui.tall;
+    bool use_wide = wide.two_col && (wide.fits || !tall.fits) && !(prefer_tall && tall.fits);
     struct help_layout lay = use_wide ? wide : tall;
     int w = lay.w > m->tcols ? m->tcols : lay.w;
     int h = lay.h > m->arows ? m->arows : lay.h;
     if (w < 20 || h < 3 + 2 * lay.pad) return;
+    struct mux_help_ui *u = &m->help_ui;
+    u->x = u->placed ? u->home_x : m->tcols - w - 2;
+    u->y = u->placed ? u->home_y : 1;
+    if (u->pinned) {
+        u->x = u->pin_left;
+        u->y = u->pin_y;
+    }
     clamp_help(m, w, h);
-    int x = m->help_ui.x, y = m->help_ui.y;
+    const struct pane *p = m->active;
+    if (!u->focused && !u->pinned && !u->drag && p && p->visible) {
+        int top = mux_info_on(m) ? p->brow : p->row;
+        struct help_layout alt = use_wide ? tall : wide;
+        struct bm_float_area other = {0};
+        if (both_fit) other = (struct bm_float_area){0, 0, alt.w, alt.h};
+        struct bm_float_area pos = bm_float_place((struct bm_float_area){u->x, u->y, w, h}, other,
+            (struct bm_float_area){p->col, top, p->cols, p->row + p->rows - top}, m->tcols, m->arows);
+        if (pos.w != w || pos.h != h) {
+            lay = alt;
+            use_wide = !use_wide;
+        }
+        u->x = pos.x;
+        u->y = pos.y;
+        w = pos.w;
+        h = pos.h;
+        clamp_help(m, w, h);
+    }
+    u->shown_wide = use_wide;
+    int x = u->x, y = u->y;
     int lw = lay.left.width > w - 4 ? w - 4 : lay.left.width;
     int kw = lay.left.key_width > lw / 2 ? lw / 2 : lay.left.key_width;
     int top = y + 1 + lay.pad, last = y + h - 2 - lay.pad;
@@ -244,11 +267,13 @@ void mux_draw_help(struct mux *m) {
     const struct comp_style *tst = float_title_style(active);
     if (w > 8) {
         comp_fill(m->comp, y, x, w, tst);
-        mux_put(m, y, x + 1, w - (both_fit ? 13 : 6), title, tst);
+        mux_put(m, y, x + 1, w - (both_fit ? 15 : 8), title, tst);
+        u->pin_x = x + w - 6;
+        comp_put(m->comp, y, u->pin_x, u->pinned ? 0x25c8 : 0x25c7, tst);
         m->help_ui.close_x = x + w - 4;
         mux_put(m, y, m->help_ui.close_x, 3, "[\xc3\x97]", tst);
         if (both_fit) {
-            m->help_ui.toggle_x = x + w - 11;
+            m->help_ui.toggle_x = x + w - 13;
             mux_put(m, y, m->help_ui.toggle_x, 6, use_wide ? "[Tall]" : "[Wide]", tst);
         } else {
             m->help_ui.toggle_x = -1;
@@ -269,6 +294,8 @@ bool mux_help_mouse(struct mux *m, int b, int row, int col, bool release) {
             u->y = row - u->dy;
             u->placed = true;
             clamp_help(m, u->w, u->h);
+            u->home_x = u->pin_left = u->x;
+            u->home_y = u->pin_y = u->y;
             m->dirty = true;
             return true;
         }
@@ -303,12 +330,24 @@ bool mux_help_mouse(struct mux *m, int b, int row, int col, bool release) {
             m->dismiss_press = true;
             return true;
         }
+        if (col == u->pin_x) {
+            u->pinned = !u->pinned;
+            if (u->pinned) {
+                u->pin_left = u->x;
+                u->pin_y = u->y;
+                u->pin_tall = !u->shown_wide;
+            }
+            return true;
+        }
         if (u->toggle_fits && u->toggle_x >= 0 && col >= u->toggle_x && col <= u->toggle_x + 5) {
-            u->tall = !u->tall;
+            u->tall = u->pin_tall = u->shown_wide;
             save_help_layout(u->tall);
             return true;
         }
         u->drag = true;
+        u->home_x = u->x;
+        u->home_y = u->y;
+        u->placed = true;
         u->dx = col - u->x;
         u->dy = row - u->y;
         return true;

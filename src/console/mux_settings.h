@@ -11,7 +11,9 @@ struct mux;
 struct comp_want;
 
 struct mux_help_ui {
-    bool tall, focused, placed, drag, toggle_fits;
+    bool tall, focused, placed, drag, toggle_fits, pinned, shown_wide;
+    bool pin_tall;
+    int home_x, home_y, pin_x, pin_y, pin_left;
     int x, y, w, h, dx, dy, close_x, toggle_x;
 };
 
