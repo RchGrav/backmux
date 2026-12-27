@@ -140,7 +140,7 @@ int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, 
                                    const char *path, FILE *progress) {
     uint8_t palette[256][3];
     if (!r->moves.play) {
-        errno = r->moves.unsupported ? EPROTONOSUPPORT : ENOENT;
+        errno = r->moves.unsupported ? EPROTONOSUPPORT : (r->moves.error ? r->moves.error : ENOENT);
         return -1;
     }
     if (end < start || !export_palette(palette)) return -1;

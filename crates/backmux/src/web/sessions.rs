@@ -56,12 +56,12 @@ pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
         let ppid = v.get("pid").and_then(Value::as_i64).unwrap_or(0);
         let state = v.get("state").and_then(Value::as_str).unwrap_or("");
         let pinot_sock = console_dir.join(format!("{id}.pinot.sock"));
-        let has_pinot_sock = pinot_sock.exists();
-        let live = has_pinot_sock || (state != "exited" && (pid_alive(bpid) || pid_alive(ppid)));
-        if !live {
+        let proc_alive = state != "exited" && state != "lost" && (pid_alive(bpid) || pid_alive(ppid));
+        if !proc_alive {
             continue;
         }
-        out.push(LocalSessionInfo { id, name, pinot_sock, has_pinot_sock, live });
+        let has_pinot_sock = pinot_sock.exists() && (bpid <= 1 || pid_alive(bpid));
+        out.push(LocalSessionInfo { id, name, pinot_sock, has_pinot_sock, live: true });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     out
@@ -189,4 +189,39 @@ pub fn spawn_managed_shell(
     }
     let display = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| id.clone());
     Ok((id, display))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_local_sessions_excludes_stale_pinot_sockets_from_dead_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let console = dir.path().join("console");
+        fs::create_dir_all(&console).unwrap();
+        let my_pid = unsafe { libc::getpid() };
+
+        for (id, name, state, bpid) in [
+            ("dead_lost001", "a_lost", "lost", 999_999_991i64),
+            ("dead_exit002", "b_exited", "exited", my_pid as i64),
+            ("live_run0003", "c_live", "running", my_pid as i64),
+        ] {
+            let rec = json!({
+                "id": id,
+                "name": name,
+                "state": state,
+                "broker_pid": bpid,
+                "pid": bpid,
+            });
+            fs::write(dir.path().join(format!("{id}.json")), rec.to_string()).unwrap();
+            fs::write(console.join(format!("{id}.pinot.sock")), b"").unwrap();
+        }
+
+        let got = list_local_sessions(dir.path());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, "live_run0003");
+        assert!(got[0].has_pinot_sock);
+        assert!(got[0].live);
+    }
 }

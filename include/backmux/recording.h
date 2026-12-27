@@ -23,6 +23,7 @@ struct backmux_moves {
     th_state *state;      /* the screen of the last moment asked for */
     bool spatial;
     bool unsupported;     /* true when an older/unsupported recording format was rejected */
+    int error;            /* errno describing why play failed to open, or 0 */
     uint64_t history_rows, history_up;
 };
 void backmux_moves_open(struct backmux_moves *moves, const char *archive_path);
