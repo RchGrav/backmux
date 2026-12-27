@@ -2,7 +2,7 @@
  *
  * The core starts and stops effects, steps them at FX_STEP_MS, and copies
  * the frame for them to paint on. What an effect does to the frame is in
- * its own file (fx_ripple.c, fx_storm.c, fx_burn.c, fx_vortex.c), through
+ * its own file (fx_ripple.c, fx_storm.c, fx_burn.c), through
  * struct fx_ops. */
 #include "fx_internal.h"
 #include <stdlib.h>
@@ -13,7 +13,6 @@ static const struct fx_ops *const kinds[FX_KINDS] = {
     [FX_RIPPLE] = &fx_ripple_ops,
     [FX_STORM] = &fx_storm_ops,
     [FX_BURN] = &fx_burn_ops,
-    [FX_VORTEX] = &fx_vortex_ops,
     [FX_CRT_ON] = &fx_crt_on_ops,
     [FX_CRT_OFF] = &fx_crt_off_ops,
     [FX_DECRYPT] = &fx_decrypt_ops,

@@ -27,7 +27,6 @@ static void test_names(void) {
         [FX_RIPPLE] = "ripple",
         [FX_STORM] = "storm",
         [FX_BURN] = "burn",
-        [FX_VORTEX] = "vortex",
         [FX_CRT_ON] = "crt-on",
         [FX_CRT_OFF] = "crt-off",
         [FX_DECRYPT] = "decrypt",
@@ -85,7 +84,7 @@ static void test_self_ending(enum fx_kind kind) {
     free(in.cells);
 }
 
-static void test_transition(enum fx_kind kind, bool bursts_out) {
+static void test_transition(enum fx_kind kind) {
     struct backmux_snapshot in = make_snap(24, 80, 'X');
     struct backmux_snapshot under = make_snap(24, 80, 'Y');
     struct backmux_snapshot out;
@@ -121,16 +120,6 @@ static void test_transition(enum fx_kind kind, bool bursts_out) {
     }
 
     fx_stop(f, now);
-    if (bursts_out) {
-        assert(fx_phase(f) == FX_ENDING);
-        steps = 0;
-        while (fx_phase(f) != FX_OFF && steps < 300) {
-            assert(fx_draw(f, &under, NULL, &out, now) == 0);
-            free(out.cells);
-            now += FX_STEP_MS;
-            steps++;
-        }
-    }
     assert(fx_phase(f) == FX_OFF);
     assert(fx_due_in(f, now) == -1);
 
@@ -350,7 +339,7 @@ static void test_resize_behavior(void) {
     }
 
     /* Non-per-cell effects follow the new size without failing. */
-    enum fx_kind flex[] = {FX_RIPPLE, FX_STORM, FX_VORTEX, FX_DECRYPT, FX_SAND, FX_SUN, FX_SNOW, FX_FLOCK, FX_FOG, FX_BREEZE};
+    enum fx_kind flex[] = {FX_RIPPLE, FX_STORM, FX_DECRYPT, FX_SAND, FX_SUN, FX_SNOW, FX_FLOCK, FX_FOG, FX_BREEZE};
     for (size_t i = 0; i < sizeof(flex) / sizeof(flex[0]); i++) {
         struct fx *f = fx_new(flex[i], 13);
         assert(f != NULL);
@@ -575,10 +564,10 @@ int main(void) {
     test_self_ending(FX_DECRYPT);
     test_self_ending(FX_AURORA);
     test_self_ending(FX_DUST);
-    test_transition(FX_CRT_OFF, false);
-    test_transition(FX_MELT, false);
-    test_transition(FX_BURN, false);
-    test_transition(FX_VORTEX, true);
+    test_transition(FX_CRT_OFF);
+    test_transition(FX_MELT);
+    test_transition(FX_BURN);
+    assert(fx_kind_of("vortex") == -1);
     test_ripple();
     test_storm();
     test_storm_immediate_stop();

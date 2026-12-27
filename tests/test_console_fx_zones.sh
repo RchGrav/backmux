@@ -33,7 +33,7 @@ trap cleanup EXIT
 "$BM" -dt --name zonetest --size 110 34 -- "$BM" shell /bin/sh
 "$BM" wait zonetest --match '≡' --timeout 5000
 # Start a storm, visit all the other zones and return to the same scene.
-"$BM" send zonetest -k C-Space e --keys 'Down Down Down Down Down Down Right Right'
+"$BM" send zonetest -k C-Space e --keys 'Down Down Down Down Down Right Right'
 "$BM" wait zonetest --regex 'Screen effect +storm' --timeout 3000
 "$BM" send zonetest -k Escape
 for z in 2 3 4 5 6 7 8 9 1; do
@@ -47,7 +47,7 @@ for z in 2 3 4 5 6 7 8 9 1; do
  if [[ $z == 1 ]]; then scene=storm; fi
  "$BM" wait zonetest --regex "Screen effect +$scene" --timeout 3000
  "$BM" wait zonetest --regex "Animation speed +100%" --timeout 3000
- "$BM" send zonetest --keys 'Down Down Down Down Down Enter'
+ "$BM" send zonetest --keys 'Down Down Down Down Enter'
  "$BM" wait zonetest --regex 'Weather +Off' --timeout 3000
  test "$("$BM" config get "zone$z-fx-weather")" = off
  "$BM" send zonetest --keys "Down Down Down Down Down Down Down Down Right"

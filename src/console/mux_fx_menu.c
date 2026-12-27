@@ -11,7 +11,6 @@ enum fx_menu_row {
     FX_ROW_ENABLED,
     FX_ROW_ATTACH,
     FX_ROW_DETACH,
-    FX_ROW_KILL,
     FX_ROW_TUI,
     FX_ROW_WEATHER,
     FX_ROW_SCENE,
@@ -29,7 +28,7 @@ enum fx_menu_row {
 static const int scene_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
 static const int flow_opts[] = {BM_FLOW_ZONE, BM_FLOW_PANE, BM_FLOW_POROUS};
 static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN, BM_DRAIN_SOIL};
-static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF, FX_DUST};
+static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_CRT_OFF, FX_DUST};
 
 #define SPEED_RANGE ((double)BACKMUX_FX_MAX_PERCENT / BACKMUX_FX_MIN_PERCENT)
 
@@ -87,7 +86,7 @@ static const char *drain_label(int mode, bool compact) {
 
 static const char *row_label(int row, int width) {
     static const char *const compact[] = {
-        "Effects", "Attach", "Detach", "End", "Program", "Weather",
+        "Effects", "Attach", "Detach", "Program", "Weather",
         "Screen", "Pane", "Storm rain", "Flow", "Drain", "Life", "Preview", "Speed", "Local (w)"
     };
     if (row == FX_ROW_PREVIEW && width < 8) return "Play";
@@ -96,7 +95,6 @@ static const char *row_label(int row, int width) {
     case FX_ROW_ENABLED: return "Special effects";
     case FX_ROW_ATTACH:  return "Attach effect";
     case FX_ROW_DETACH:  return "Detach effect";
-    case FX_ROW_KILL:    return "Kill effect";
     case FX_ROW_TUI:     return "Full-screen switch";
     case FX_ROW_WEATHER: return "Weather";
     case FX_ROW_PANE:    return "Active pane";
@@ -145,7 +143,6 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_ENABLED: snprintf(buf, n, "%s", f->fx_enabled ? "On" : "Off"); break;
     case FX_ROW_ATTACH:  snprintf(buf, n, "%s", f->fx_attach ? "On" : "Off"); break;
     case FX_ROW_DETACH:  snprintf(buf, n, "%s", f->fx_detach ? "On" : "Off"); break;
-    case FX_ROW_KILL:    snprintf(buf, n, "%s", f->fx_kill ? "On" : "Off"); break;
     case FX_ROW_TUI:     snprintf(buf, n, "%s", f->fx_tui ? "On" : "Off"); break;
     case FX_ROW_WEATHER:
         snprintf(buf, n, "%s", !f->fx_weather ? "Off" : f->fx_enabled ? "On" :
@@ -238,7 +235,6 @@ void mux_fx_menu_draw(struct mux *m) {
         "Enter toggles effects for this zone.",
         "Local panes use crt-on. Remote panes use decrypt.",
         "Play crt-off when detaching a pane.",
-        "Play vortex when ending or killing a process.",
         "Use burn and melt for full-screen programs.",
         "Press w for local weather, alerts and location.",
         "Choose one effect for all panes in this zone.",
@@ -338,10 +334,6 @@ static void change_row(struct mux *m, int dir, bool activate) {
     case FX_ROW_DETACH:
         f->fx_detach = !f->fx_detach;
         mux_fx_save_key(m, "fx-detach", f->fx_detach ? "on" : "off");
-        break;
-    case FX_ROW_KILL:
-        f->fx_kill = !f->fx_kill;
-        mux_fx_save_key(m, "fx-kill", f->fx_kill ? "on" : "off");
         break;
     case FX_ROW_TUI:
         f->fx_tui = !f->fx_tui;

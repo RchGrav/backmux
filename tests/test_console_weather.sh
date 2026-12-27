@@ -23,9 +23,9 @@ see '≡'
 if "$bm" screenshot host | grep -Eq 'Weather| WX |ALERT'; then exit 1; fi
 send -k C-Space e
 see 'Weather +On .*needs Special effects'
-send --keys 'Down Down Down Down Down'
+send --keys 'Down Down Down Down'
 see 'Weather appears when Special effects is on'
-send --keys 'Up Up Up Up Up Enter'
+send --keys 'Up Up Up Up Enter'
 see 'Special effects +On'
 if "$bm" screenshot host | grep -q 'needs Special effects'; then exit 1; fi
 send -k Escape
@@ -55,7 +55,7 @@ send w
 see 'Local weather'
 send -k Escape
 see '≡'
-send -k C-Space e --keys 'Down Down Down Down Down Enter Escape'
+send -k C-Space e --keys 'Down Down Down Down Enter Escape'
 see '≡'
 test "$("$bm" config get zone1-fx-weather)" = off
 send --mouse 'click,2,25'

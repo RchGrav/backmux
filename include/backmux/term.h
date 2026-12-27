@@ -132,6 +132,9 @@ struct backmux_term_saved {
 /* Put fd (a terminal; anything else is left alone, returning 0) in mode,
  * remembering how it was. -1 when the terminal refused the change. */
 int backmux_term_input_enter(int fd, enum backmux_term_input_mode mode, struct backmux_term_saved *saved);
+/* Match the caller's newline handling while queued input belongs to it.
+ * Pass false to resume raw input if the console stays open. */
+void backmux_term_input_handoff(const struct backmux_term_saved *saved, bool leaving);
 void backmux_term_input_restore(struct backmux_term_saved *saved);
 
 /* Track SIGWINCH and SIGTERM/SIGHUP for the client loop, ignore SIGPIPE, and

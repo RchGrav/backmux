@@ -23,7 +23,7 @@ const char backmux_config_usage[] =
     "          export-speed N, export-font-size fit|8..128,\n"
     "          export-autoplay on|off, export-loop on|off,\n"
     "          export-controls 0..127, fx on|off, fx-speed 20..500,\n"
-    "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
+    "          fx-attach on|off, fx-detach on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,\n"
     "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
     "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
@@ -250,10 +250,6 @@ static int parse_fx_attach_value(int argc, char **argv, char *out, size_t n, FIL
 
 static int parse_fx_detach_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     return parse_one_of("fx-detach", "on", "off", argc, argv, out, n, diagnostics);
-}
-
-static int parse_fx_kill_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
-    return parse_one_of("fx-kill", "on", "off", argc, argv, out, n, diagnostics);
 }
 
 static int parse_fx_tui_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
@@ -542,7 +538,6 @@ static const struct config_setting settings[] = {
     {"fx-speed", parse_fx_speed_value, "fx-speed is unset: animation speed is 100%"},
     {"fx-attach", parse_fx_attach_value, "fx-attach is unset: attach effects (crt-on/decrypt) run when fx is on"},
     {"fx-detach", parse_fx_detach_value, "fx-detach is unset: detach effect (crt-off) runs when fx is on"},
-    {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
     {"fx-tui", parse_fx_tui_value, "fx-tui is unset: burn and melt on full-screen program start/end run when fx is on"},
     {"fx-weather", parse_fx_weather_value, "fx-weather is unset: weather runs when fx is on"},
     {"fx-rain", parse_fx_rain_value, "fx-rain is unset: manual storms vary in intensity (bands)"},
@@ -567,7 +562,7 @@ const struct config_setting *backmux_config_setting(const char *name) {
         if (strcmp(name, "slide") && strcmp(name, "fx") && strcmp(name, "fx-speed") &&
             strcmp(name, "fx-weather") && strcmp(name, "fx-flow") && strcmp(name, "fx-drain") && strcmp(name, "fx-drain-at") &&
             strcmp(name, "fx-rain") && strcmp(name, "fx-life") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
-            strcmp(name, "fx-kill") && strcmp(name, "fx-tui")) return NULL;
+            strcmp(name, "fx-tui")) return NULL;
     }
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++)
         if (!strcmp(settings[i].name, name)) return &settings[i];

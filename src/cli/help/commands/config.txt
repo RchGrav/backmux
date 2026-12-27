@@ -10,7 +10,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           export-speed <n>, export-font-size fit|8..128,
           export-autoplay on|off, export-loop on|off,
           export-controls 0..127, fx on|off, fx-speed 20..500,
-          fx-attach on|off, fx-detach on|off, fx-kill on|off,
+          fx-attach on|off, fx-detach on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
           fx-drain manual|overflow|open|soil, fx-life on|off,
@@ -125,7 +125,7 @@ with status 1 and describes the default.
     crt=64.
 
   Zone settings
-    Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui,
+    Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-tui,
     fx-weather, fx-rain, fx-flow, fx-drain, fx-drain-at or fx-life with
     zone1- through zone9- to override the shared setting. For example,
     backmux config set zone3-fx-weather off turns off automatic weather in
@@ -154,10 +154,6 @@ with status 1 and describes the default.
 
   fx-detach on|off
     Whether every pane detach plays crt-off while fx is on (on when unset).
-
-  fx-kill on|off
-    Whether End process (k, x on the name bar) and Kill play vortex while
-    fx is on (on when unset).
 
   fx-tui on|off
     Whether burn runs when a full-screen program starts and melt when one

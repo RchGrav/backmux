@@ -47,8 +47,6 @@ static void drop_ended(struct mux *m) {
             } else if (detached) {
                 mux_fx_on_pane_detach(m, p);
             } else {
-                if (p->detach_ms == 0 && p->visible && m->fx && m->fx->fx_enabled && m->fx->fx_kill)
-                    mux_fx_on_close(m, p);
                 /* A missing endpoint confirms console closure, not process exit.
                  * An existing endpoint may belong to a replacement attach. A
                  * linked machine's process says only that its connection ended:
@@ -86,6 +84,7 @@ struct bm_console {
     struct backmux_term_signals signals;
     int input, requests, changes_fd, web_fd, scroll_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons, image;
+    bool input_handed_off;
 };
 
 static void fold_due(int64_t *slot, int64_t due) {
@@ -239,7 +238,15 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
     drop_ended(m);
     if (mux_fx_detach_ready(m)) return BM_DETACH;
-    if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
+    bool leaving = !m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m);
+    if (leaving && !mux_fx_close_holding(m)) return 0;
+    /* Only a terminal exit hands input to the caller. A pane closing in a
+     * resident console or another shared zone must leave raw input intact. */
+    bool handoff = leaving || (m->fx && m->fx->screen.role == MUX_FX_DETACH);
+    if (console->input_handed_off != handoff) {
+        backmux_term_input_handoff(&g_console_term.saved, handoff);
+        console->input_handed_off = handoff;
+    }
     /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->settings_ui.open && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&

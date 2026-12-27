@@ -21,8 +21,6 @@
  *   aurora   preview: curved bands of color pass across the pane.
  *   melt     switching views: the frame melts down in strips over under.
  *   burn     switching views: the frame burns like paper, showing under.
- *   vortex   switching views: a black hole swallows the frame; after
- *            fx_stop the frame it is given bursts out of it.
  *   ripple   while typing: each fx_key drops a pebble in water.
  *   storm    drifting clouds, lightning and rain that collects on text.
  *   snow and sand settle on text and fall through gaps.
@@ -30,7 +28,7 @@
  *   fog and breeze drift valley mist, wind eddies and leaves across the screen.
  *   disintegrate scatters a captured frame into Braille dots.
  *
- * A transition (crt-off, melt, burn, vortex) ends in FX_COVERED: the frame
+ * A transition (crt-off, melt, burn) ends in FX_COVERED: the frame
  * is gone and the effect waits, and the host changes what it shows and
  * calls fx_stop. While a transition runs from one view to another, in is
  * the view being left, as it was when the transition began, and under is
@@ -43,7 +41,7 @@
 
 #define FX_STEP_MS 16
 
-enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA,
+enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA,
                FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_FOG, FX_BREEZE, FX_KINDS };
 
 static inline bool fx_is_water(int kind) { return kind == FX_STORM; }
@@ -81,8 +79,7 @@ int fx_kind_of(const char *name);
  * the next frame fx_draw is given. */
 void fx_start(struct fx *f, int64_t now);
 /* Ask the effect to end. ripple lets the water settle and storm lets the
- * last rain fall (FX_ENDING); vortex bursts the frame back out (FX_ENDING);
- * the others end at once. */
+ * last rain fall (FX_ENDING). The others end at once. */
 void fx_stop(struct fx *f, int64_t now);
 /* A key typed at (row, col) of the frame: ripple drops a pebble there. The
  * host decides which keys count, for example printable characters, at the

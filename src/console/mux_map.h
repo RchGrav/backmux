@@ -139,9 +139,9 @@ int mux_replace_pane(struct mux *m, struct pane *old, struct pane *next);
 bool mux_pane_idle_shell(struct mux *m, struct pane *p);
 void mux_pane_let_go(struct mux *m, struct pane *p);    /* it leaves; its process runs on */
 void mux_end_pane(struct mux *m, struct pane *p);       /* direct end without waiting for backmux end */
-void mux_end_ask(struct mux *m, struct pane *p);        /* idle shell ends (with vortex if fx and fx-kill are on); else asks */
+void mux_end_ask(struct mux *m, struct pane *p);        /* idle shell ends; else asks */
 void mux_end_answer(struct mux *m, bool yes);
-void mux_kill_pane(struct mux *m, struct pane *p);      /* leaves (with vortex if fx and fx-kill are on); backmux kill */
+void mux_kill_pane(struct mux *m, struct pane *p);      /* leaves; backmux kill */
 void mux_pane_detach(struct mux *m, struct pane *p);    /* mux_keys.c: it lets go, as the prefix then ] */
 
 #endif

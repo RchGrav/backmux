@@ -292,13 +292,12 @@ reassembles them. Aurora sweeps two bands of color across the screen.
 When the preview ends, the menu returns to the same selection.
 The screen effect continues underneath. Press Esc or click
 in the console to end a preview early. The program receives no key.
-At 100%, Aurora lasts about 1.15 seconds and Vortex about 4.3 seconds.
+At 100%, Aurora lasts about 1.15 seconds.
 
 Automatic effects
 
 Each trigger has its own switch. Local and remote attachments use
-crt-on and decrypt respectively. Detach uses crt-off. End process
-and Kill use vortex.
+crt-on and decrypt respectively. Detach uses crt-off.
 
 Weather spans the console. Backmux estimates the location from the
 console host's public IP address using ipwho.is or IPinfo. It sends

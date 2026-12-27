@@ -69,7 +69,6 @@ void mux_end_pane(struct mux *m, struct pane *p) {
 void mux_kill_pane(struct mux *m, struct pane *p) {
     char id[ID_STR_LEN + ALIAS_MAX_LEN + 2];
     mux_links_target(p, id, sizeof(id)); /* another machine's is killed there */
-    mux_fx_on_close(m, p);
     mux_pane_let_go(m, p);
     if (id[0]) run_apart("kill", id);
     mux_settle(m); /* the next pane on screen becomes active */
@@ -82,7 +81,6 @@ void mux_end_ask(struct mux *m, struct pane *p) {
         return;
     }
     if (!m->confirm_end || mux_pane_idle_shell(m, p)) {
-        mux_fx_on_close(m, p);
         mux_end_pane(m, p);
         mux_settle(m); /* the next pane on screen becomes active */
         return;
@@ -102,7 +100,6 @@ void mux_end_answer(struct mux *m, bool yes) {
     if (!yes || !p || mux_base_slot(m, p) < 0) {
         return;
     }
-    mux_fx_on_close(m, p);
     mux_end_pane(m, p);
     mux_settle(m);
 }

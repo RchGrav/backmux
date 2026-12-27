@@ -64,7 +64,6 @@ struct mux_fx {
     bool fx_enabled; /* fx: on|off (default off) */
     bool fx_attach;  /* fx-attach: on|off (default on when fx is on) */
     bool fx_detach;  /* fx-detach: on|off (default on when fx is on) */
-    bool fx_kill;    /* fx-kill: on|off (default on when fx is on) */
     bool fx_tui;     /* fx-tui: on|off (default on when fx is on) */
     bool fx_weather; /* fx-weather: on|off (default on when fx is on) */
     bool fx_life;    /* fx-life: on|off (default on) */
@@ -84,7 +83,7 @@ struct mux_fx {
     struct backmux_cell *scratch[4]; /* reusable frame/crop buffers for mux_fx_draw.c */
     size_t scratch_cap[4];
 
-    /* Visual hold flags (never delay end/kill delivery). */
+    /* Hold the terminal only during final detach. */
     bool detach_ready;
     bool close_hold;
 
@@ -136,7 +135,6 @@ void mux_fx_on_pane_detach(struct mux *m, struct pane *p);
 bool mux_fx_detach_ready(const struct mux *m);
 bool mux_fx_close_holding(const struct mux *m);
 bool mux_fx_exiting(const struct mux *m);
-void mux_fx_on_close(struct mux *m, struct pane *p);
 void mux_fx_on_pane_gone(struct mux *m, const char *pane_id);
 void mux_fx_on_resize(struct mux *m);
 void mux_fx_on_focus(struct mux *m, bool focused);

@@ -1,7 +1,7 @@
 /* console/mux_fx.c - console visual effects wiring for the compositor.
  *
  * Manages persisted effect preferences (fx, fx-speed, fx-attach, fx-detach,
- * fx-kill, fx-tui, fx-weather), motion speed (prefix + p),
+ * fx-tui, fx-weather), motion speed (prefix + p),
  * concurrent per-pane effect slots (so closing pane B never interrupts an
  * effect on pane A), full-screen attach/detach/last-pane transitions, and
  * strictly event-driven poll scheduling (fx_due_in == -1 when idle). */
@@ -9,18 +9,6 @@
 #include "mux_share.h"
 #include "motion.h"
 #include "mux_fx.h"
-#include <termios.h>
-
-/* Re-enable ICRNL (with ECHO still off) while an exit animation runs so Enter
- * (\r) typed for the outer shell is queued as \n without echoing over the fx. */
-static void prepare_exit_stdin(void) {
-    struct termios t;
-    if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &t) == 0) {
-        t.c_iflag |= ICRNL;
-        (void)tcsetattr(STDIN_FILENO, TCSANOW, &t);
-    }
-}
-
 int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now) {
     if (s->hidden) return s->virt_anchor;
     int64_t dt = real_now - s->real_anchor;
@@ -93,7 +81,6 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
     f->fx_enabled = enabled(f, home, "fx", false);
     f->fx_attach = enabled(f, home, "fx-attach", true);
     f->fx_detach = enabled(f, home, "fx-detach", true);
-    f->fx_kill = enabled(f, home, "fx-kill", true);
     f->fx_tui = enabled(f, home, "fx-tui", true);
     f->fx_weather = enabled(f, home, "fx-weather", true);
     f->fx_life = enabled(f, home, "fx-life", true);
@@ -216,7 +203,6 @@ bool mux_fx_begin_detach(struct mux *m) {
         mux_fx_slot_clear(&f->screen);
         return false;
     }
-    prepare_exit_stdin();
     return true;
 }
 
@@ -231,7 +217,6 @@ void mux_fx_on_last_detach(struct mux *m) {
         return;
     }
     f->close_hold = true;
-    prepare_exit_stdin();
 }
 
 void mux_fx_on_pane_detach(struct mux *m, struct pane *p) {
@@ -261,39 +246,6 @@ bool mux_fx_close_holding(const struct mux *m) {
 bool mux_fx_exiting(const struct mux *m) {
     if (!m || !m->fx) return false;
     return m->fx->screen.role == MUX_FX_DETACH || m->fx->close_hold;
-}
-
-/* Snapshot the closing pane for vortex before immediate removal + end/kill.
- * Never touches active effects on other panes (separate slot per pane). */
-void mux_fx_on_close(struct mux *m, struct pane *p) {
-    struct mux_fx *f = m->fx;
-    if (!f || !f->fx_enabled || !f->fx_kill || m->dry || m->panel) return;
-    if (!p || !p->visible || f->screen.role == MUX_FX_DETACH) return;
-    if (m->tcols < 10 || m->arows < 4) return;
-    bool last = mux_pane_here(m) <= 1;
-    if (!last && (p->rows < 2 || p->cols < 4)) return;
-    /* Drop any effect currently running on this specific pane only. */
-    struct mux_fx_slot *own = mux_fx_slot_for_pane(f, p->id);
-    if (own) mux_fx_slot_clear(own);
-    if (last) {
-        mux_fx_slot_clear(&f->screen);
-        if (!mux_fx_capture_rect(m, false, 0, 0, 0, 0, &f->screen.snap_from)) return;
-        if (!mux_fx_slot_start(m, &f->screen, FX_VORTEX, MUX_FX_CLOSE)) {
-            mux_fx_slot_clear(&f->screen);
-            return;
-        }
-        f->close_hold = true;
-        prepare_exit_stdin();
-        return;
-    }
-    struct mux_fx_slot *s = mux_fx_slot_alloc(f, NULL);
-    if (!mux_fx_capture_rect(m, true, p->row, p->col, p->rows, p->cols, &s->snap_from)) return;
-    if (!mux_fx_slot_start(m, s, FX_VORTEX, MUX_FX_CLOSE)) {
-        mux_fx_slot_clear(s);
-        return;
-    }
-    s->fixed_rect = true;
-    s->rect_row = p->row, s->rect_col = p->col, s->rect_rows = p->rows, s->rect_cols = p->cols;
 }
 
 int mux_fx_scene_kind(const struct mux *m) {
@@ -368,7 +320,7 @@ void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
     if (m->arows < 2 || m->tcols < 4) return;
     struct mux_fx_slot *s = &f->slots[MUX_FX_PREVIEW_SLOT];
     mux_fx_slot_clear(s);
-    if (kind == FX_DUST || kind == FX_MELT || kind == FX_BURN || kind == FX_VORTEX || kind == FX_CRT_OFF) {
+    if (kind == FX_DUST || kind == FX_MELT || kind == FX_BURN || kind == FX_CRT_OFF) {
         if (!mux_fx_capture_rect(m, true, 0, 0, m->arows, m->tcols, &s->snap_from)) return;
     }
     if (!mux_fx_slot_start(m, s, kind, MUX_FX_PREVIEW)) mux_fx_slot_clear(s);

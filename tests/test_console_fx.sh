@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Exercise console visual effects and pane animation speed:
-# - config validation & defaults (fx, fx-speed 20..500, fx-attach/detach/kill/tui/weather)
+# - config validation & defaults (fx, fx-speed 20..500, fx-attach/detach/tui/weather)
 # - Ctrl-Space p opens the speed slider
 # - prefix + e Effects menu (single-key persistence, never touching slide, Screen effect gated by fx)
 # - full-screen ripple + resize + formatted output (printf, never matching command echo)
 # - separate altscreen enter (burn) and leave (melt) transitions
-# - user-requested Ctrl-Space k (vortex) on a second pane
+# - user-requested Ctrl-Space k on a second pane
 # - Record Manager attach beside the idle shell without terminating it
 # - detach crt-off exit animation preserving unread stdin typed for the outer shell (TCSADRAIN)
 # - zero leaked processes checked BEFORE purge all
@@ -46,6 +46,8 @@ if "$BM" config set fx-speed 2x >/dev/null 2>&1; then fail "fx-speed accepted in
 if "$BM" config set fx-attach crt-on >/dev/null 2>&1; then fail "fx-attach accepted invalid value"; fi
 if "$BM" config set fx-detach crt-off >/dev/null 2>&1; then fail "fx-detach accepted invalid value"; fi
 if "$BM" config set fx-kill vortex >/dev/null 2>&1; then fail "fx-kill accepted invalid value"; fi
+if "$BM" config set zone1-fx-kill on >/dev/null 2>&1; then fail "removed zone fx-kill still accepted"; fi
+if "$BM" config set fx-kill on >/dev/null 2>&1; then fail "removed fx-kill still accepted"; fi
 if "$BM" config set fx-tui burn >/dev/null 2>&1; then fail "fx-tui accepted invalid value"; fi
 if "$BM" config set fx-weather storm >/dev/null 2>&1; then fail "fx-weather accepted invalid value"; fi
 if "$BM" config set fx-flow river >/dev/null 2>&1; then fail "fx-flow accepted invalid value"; fi
@@ -136,25 +138,26 @@ seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
 "$BM" wait fxhost --since "$seq" --match 'Special effects' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "Effects menu did not open"; }
 "$BM" screenshot fxhost | grep -q 'Special effects[[:space:]]*Off' || { "$BM" screenshot fxhost >&2; fail "Special effects should default Off"; }
 
+if "$BM" screenshot fxhost | grep -q 'Kill effect'; then fail "obsolete Kill effect row"; fi
 "$BM" wait fxhost --match 'aurora' --timeout 5000 >/dev/null || fail "missing aurora preview"
 seq="$("$BM" send fxhost --seq --keys "Up Right")"
 "$BM" wait fxhost --since "$seq" --regex 'Animation speed +33%' --timeout 5000 >/dev/null || fail "speed menu"
 [ "$("$BM" config get zone1-fx-speed)" = 33 ] || fail "speed menu did not save the change"
 "$BM" send fxhost --keys "Left Down"
 # Attempting to enable ripple while Special effects is Off must keep Screen effect off.
-"$BM" send fxhost --keys "Down Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
+"$BM" send fxhost --keys "Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
 if "$BM" screenshot fxhost | grep -q 'Screen effect[[:space:]]*ripple'; then
   fail "ripple activated while Special effects was Off"
 fi
 
 # Toggle Special effects On, then enable ripple across the screen.
-seq="$("$BM" send fxhost --seq --keys "Up Up Up Up Up Up Enter")" || fail "toggle Special effects On failed"
+seq="$("$BM" send fxhost --seq --keys "Up Up Up Up Up Enter")" || fail "toggle Special effects On failed"
 "$BM" wait fxhost --since "$seq" --regex 'Special effects[[:space:]]+On' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "Special effects did not toggle On"; }
 "$BM" wait fxhost --match '(clock)' --timeout 3000 >/dev/null || fail "Missing local clock"
 [ "$("$BM" config get zone1-fx)" = "on" ] || fail "fx not persisted as on"
 if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wrote slide"; fi
 
-seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
+seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Space")" || fail "enable ripple failed"
 "$BM" wait fxhost --since "$seq" --regex 'Screen effect[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "Screen effect did not switch to ripple"; }
 for effect in storm fog breeze snow sand sun flock Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
@@ -266,6 +269,17 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 
 "$BM" send fxhost --text 'exit' -k Enter >/dev/null || fail "exit fxhost inner shell failed"
 "$BM" wait fxhost --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "fxhost did not show empty workspace"; }
+
+# Closing the last shell leaves the resident console in raw mode. A new
+# program must receive CR LF unchanged, even with effects enabled.
+seq=$("$BM" send fxhost --seq -k C-Space -k Enter)
+"$BM" wait fxhost --since "$seq" --regex '[$#%>]' --timeout 5000 || fail "new shell after last close"
+"$BM" send fxhost --text "stty raw -echo; printf '%s_%s' RAW READY; dd bs=1 count=2 2>/dev/null | od -An -tx1; stty sane" -k Enter
+"$BM" wait fxhost --match RAW_READY --timeout 5000 || fail "raw input probe"
+"$BM" send fxhost --text $'\r\n'
+"$BM" wait fxhost --match '0d 0a' --timeout 5000 || { "$BM" screenshot fxhost >&2; fail "console changed CR LF"; }
+"$BM" send fxhost --text exit -k Enter
+"$BM" wait fxhost --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 || fail "raw probe shell exit"
 "$BM" send fxhost -k C-Space x >/dev/null || fail "exit fxhost failed"
 "$BM" wait fxhost --exit --timeout 8000 >/dev/null || fail "fxhost did not exit cleanly"
 
@@ -276,7 +290,7 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 "$BM" wait drainhost --match '≡' --timeout 8000
 "$BM" send drainhost -k C-Space e
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
-"$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right'
+"$BM" send drainhost --keys 'Down Down Down Down Down Right Right'
 "$BM" wait drainhost --regex 'Screen effect +storm' --timeout 5000
 "$BM" send drainhost -k Escape
 "$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain"
@@ -310,7 +324,7 @@ seq=$("$BM" send drainhost --seq -k C-Space -k Enter)
 split_pane=$(comm -13 <(printf '%s\n' "$before_split") <("$BM" ps -q | sort))
 "$BM" send drainhost -k C-Space e
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
-"$BM" send drainhost --keys 'Down Down Down Down Down Down Down Down Down Right'
+"$BM" send drainhost --keys 'Down Down Down Down Down Down Down Down Right'
 "$BM" wait drainhost --regex 'Water flow +Per pane' --timeout 5000 || fail "Per pane mode did not activate"
 "$BM" send drainhost -k Escape
 "$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain in Per pane mode"
@@ -327,7 +341,7 @@ seq=$("$BM" send drainhost --seq --mouse drag,28,12)
 # Manual sun must remain selected when focus changes across the split.
 "$BM" send drainhost -k C-Space e
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
-"$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right Right Right Right'
+"$BM" send drainhost --keys 'Down Down Down Down Down Right Right Right Right Right'
 "$BM" wait drainhost --regex 'Screen effect +sun' --timeout 5000 || fail "Sun did not start"
 # Add a separate effect to the left pane. Keep the screen selection.
 "$BM" send drainhost --keys 'Down Right Right Right'
@@ -355,7 +369,7 @@ fi
 "$BM" send drainhost -k C-Space x
 "$BM" wait drainhost --exit --timeout 8000 >/dev/null
 
-# 6. Attach key passthrough, Record Manager placement with fx-kill on, and
+# 6. Attach key passthrough, Record Manager placement, and
 #    detach crt-off preserving unread stdin typed DURING the exit animation.
 "$BM" config set fx-speed fast >/dev/null || fail "set fx-speed fast failed"
 "$BM" detach --name target_proc -- /bin/sh -c 'printf "%s_%s\n" TARGET READY; sleep 30' >/dev/null || fail "launch target_proc failed"
@@ -391,6 +405,21 @@ sleep 0.1
 "$BM" end nested target_proc >/dev/null || fail "Failed to end detached processes"
 "$BM" send outer --text 'exit' -k Enter >/dev/null || fail "exit outer failed"
 "$BM" wait outer --exit --timeout 8000 >/dev/null || fail "outer did not exit"
+
+# A raw caller expects exactly CR LF, even if input arrives during CRT-off.
+"$BM" detach --name rawouter --size 100 30 -- /bin/sh -c '
+    stty raw -echo
+    "$1" shell --name rawinner /bin/sh
+    dd bs=1 count=2 2>/dev/null | od -An -tx1
+    stty sane
+' sh "$BM"
+"$BM" wait rawouter --match 'Records' --timeout 8000 || fail "raw caller did not start"
+seq=$("$BM" send rawouter --seq -k C-Space x)
+"$BM" wait rawouter --since "$seq" --regex "." --timeout 3000 || fail "CRT-off did not start"
+"$BM" send rawouter --text $'\r\n'
+"$BM" wait rawouter --match '0d 0a' --timeout 8000 || { "$BM" screenshot rawouter >&2; fail "detach translated raw caller input"; }
+"$BM" wait rawouter --exit --timeout 5000 || fail "raw caller did not exit"
+"$BM" end rawinner || fail "raw inner shell did not detach"
 
 # BM-18: Escape coalesced with text or SGR mouse in one PTY read closes the FX modal.
 "$BM" detach --name esc_repro --size 100 28 -- "$BM" shell /bin/sh
