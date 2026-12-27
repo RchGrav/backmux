@@ -86,7 +86,7 @@ static const char *drain_label(int mode, bool compact) {
 static const char *row_label(int row, int width) {
     static const char *const compact[] = {
         "Effects", "Attach", "Detach", "Program", "Weather",
-        "Screen", "Storm rain", "Flow", "Drain", "Life", "Preview", "Speed", "Local (w)"
+        "Screen", "Intensity", "Flow", "Drain", "Life", "Preview", "Speed", "Local (w)"
     };
     if (row == FX_ROW_PREVIEW && width < 8) return "Play";
     if (width < 19) return compact[row];
@@ -154,6 +154,10 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
         const char *label = bm_rain_option(f->fx_rain).label;
         if (f->fx_rain == BM_RAIN_REPORT && narrow) label = "Report";
         if (f->fx_rain == BM_RAIN_BANDS && !narrow) label = "Varying (automatic)";
+        if (mux_fx_scene_kind(m) == FX_SNOW) {
+            if (f->fx_rain == BM_RAIN_TORRENT) label = "Blizzard";
+            if (f->fx_rain == BM_RAIN_DRIZZLE) label = "Dusting";
+        }
         snprintf(buf, n, "%s", label);
         break;
     }
@@ -232,7 +236,7 @@ void mux_fx_menu_draw(struct mux *m) {
         "Use burn and melt for full-screen programs.",
         "Press w for local weather, alerts and location.",
         "Choose one effect for all panes in this zone.",
-        "R adjusts intensity while you watch Storm.",
+        "R adjusts intensity while you watch Storm or Snow.",
         "Choose pane boundaries or immediate seepage.",
         "Storm only. Soil absorbs rain. Puddles can form.",
         "Show wildlife and grass on soil.",
@@ -269,7 +273,8 @@ void mux_fx_menu_draw(struct mux *m) {
             case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
             }
         } else if (f->menu_sel == FX_ROW_RAIN && f->fx_rain == BM_RAIN_BANDS) {
-            hint = "R adjusts rain. Left selects Torrential.";
+            hint = mux_fx_scene_kind(m) == FX_SNOW ? "R adjusts snow. Left selects Blizzard."
+                                                  : "R adjusts rain. Left selects Torrential.";
         } else if (f->menu_sel == FX_ROW_RAIN && f->fx_rain == BM_RAIN_REPORT) {
             hint = f->sky.source == 3 || f->sky.source == 4
                 ? "Storm follows the report. Press w for details."

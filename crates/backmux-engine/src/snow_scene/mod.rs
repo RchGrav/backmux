@@ -14,6 +14,7 @@ mod resize;
 pub mod terrain;
 mod wakes;
 mod workspace;
+mod precipitation;
 
 pub use balls::{BallId, BallSystem, SnowBall};
 pub use bank_and_slump::{ball_radius_from_mass, BaseTug, PlowBank, SnowmanSlump};
@@ -364,7 +365,8 @@ impl SnowSceneEffect {
 
     pub(crate) fn sync_flake_population(&mut self) {
         let (a_mult, _, _, _, _) = self.severity.coeffs();
-        let target = round_js((self.ref_w * self.ref_h / 11_000.0 * a_mult).min(4000.0)) as usize;
+        let density = self.workspace.snowfall.unwrap_or(a_mult);
+        let target = round_js((self.ref_w * self.ref_h / 11_000.0 * density).min(8000.0)) as usize;
         self.target = target;
         while self.flakes.len() < target {
             self.flakes.push(Flake {
@@ -379,7 +381,7 @@ impl SnowSceneEffect {
     }
 
     fn grow_snow(&mut self, dt: f64) {
-        let growth = self.severity.coeffs().3;
+        let growth = self.workspace.snowfall.unwrap_or(self.severity.coeffs().3);
         let delayed = (self.exposure + dt - 600.0).clamp(0.0, dt);
         self.exposure += dt;
         self.drift.build_up(dt * growth);
@@ -452,14 +454,15 @@ impl SnowSceneEffect {
                 self.piles.on_box.spare(b.x, b.radius() + 8., b.z - b.radius() - 1.);
             }
         }
-        self.piles.step_grains(dt, self.sim_time_s, rh, air_for(self.signed_wind, self.sim_time_s),
-                               &mut self.drift, &mut self.rng);
+
         if has_balls {
             self.hand.balls.sink_with_pile(&self.old_pile, &self.drift, &self.piles.on_box);
         }
 
         self.wakes.index(self.ref_w, self.ref_h);
         let air_x = air_for(self.signed_wind, self.sim_time_s);
+        self.piles.step_grains(dt, self.sim_time_s, rh, air_x, &mut self.drift, &mut self.rng,
+                               &self.wakes, &self.workspace, &mut self.ledges);
         self.settle_powder(dt, air_x);
         let rw = self.ref_w;
         let mut idx = 0;
@@ -479,14 +482,20 @@ impl SnowSceneEffect {
             let old_y = fl.y;
             let mut y = (fl.y + ((15.0 + fl.u * 20.0) * v_mult + vy) * dt).max(-20.0);
             let col = (round_js(draw_x) as usize).min(w_len.saturating_sub(1));
-            let px_col = (draw_x / 4.0).floor().max(0.0) as usize;
-            let landed_ledge = old_y >= 0.0 && self.ledges.try_land(px_col, old_y / 4.0, y / 4.0);
+            let px_col = ((draw_x + vx * dt) / 4.0).round();
+            let landed_ledge = px_col >= 0. && self.ledges.try_land(px_col as usize, old_y / 4. + 0.5, y / 4. + 0.5);
             let ground_y = if w_len > 0 {
                 rh - visible_height(&self.drift, &self.hand.bank.depth, &self.piles.on_box, col)
             } else {
                 rh
             };
             if landed_ledge || y > rh || y > ground_y {
+                if !landed_ledge && self.workspace.snowfall.is_some() && y > ground_y {
+                    // Deposit a local mound alongside the slow drift profile.
+                    if self.drift.depth[col] < 0.15 * rh {
+                        self.drift.heap(10. + 10. * fl.u, draw_x, 9., 1.);
+                    }
+                }
                 if self.flakes.len() > self.target {
                     self.flakes.swap_remove(idx);
                     continue;

@@ -192,7 +192,7 @@ static void advance(struct fx *f, const struct backmux_snapshot *in, int64_t now
         return;
     }
     if (steps > FX_MAX_STEPS) {
-        f->clock = now - (int64_t)FX_MAX_STEPS * FX_STEP_MS;
+        f->clock += (steps - FX_MAX_STEPS) * FX_STEP_MS;
         steps = FX_MAX_STEPS;
     }
     for (int64_t i = 0; i < steps && f->phase != FX_OFF; i++) {

@@ -18,10 +18,9 @@
 
 #define FX_PI 3.14159265358979323846f
 #define FX_STEP_S (FX_STEP_MS / 1000.0f)
-/* The most steps one fx_draw takes. Why: after a long pause (a suspended
- * process, a busy machine) the effect skips ahead instead of replaying
- * every step at once. */
-#define FX_MAX_STEPS 6
+/* Allow six display intervals at the highest speed (500%). Keep
+ * fractional time across paints, even after a process suspension. */
+#define FX_MAX_STEPS (6 * 5)
 /* A cell's height over its width. Effects that draw circles measure rows
  * this many times longer than columns, so circles look round. */
 #define FX_ASPECT 2.0f

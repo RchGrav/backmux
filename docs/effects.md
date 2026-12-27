@@ -31,7 +31,7 @@ their state until you return. Detached programs run without a compositor.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
 
-With Storm running, press R in Effects to watch the rain with the menu
+With Storm or Snow running, press R in Effects to watch the scene with the menu
 out of the way. Left and Right change the intensity. Esc returns to the
 menu. Varying changes automatically. Drizzle through Torrential hold a
 steady rate. Changing intensity keeps the water already collected.
@@ -41,7 +41,13 @@ Varying alternates quiet and heavy rain. Choose a steady intensity from Drizzle 
 or select Weather report to follow the most recent observation or current hourly forecast.
 Weather always follows the report. Location off, missing data and expired reports produce no automatic rain.
 The controls use relative rates for display. They do not measure local rainfall or predict flooding.
-Each zone stores its own storm intensity.
+Each zone stores its own storm intensity. With Snow selected, the fixed
+settings are Dusting, Light, Moderate, Heavy and Blizzard. Higher settings
+increase both the number of flakes and accumulation. Snow lands on exposed
+letters and dividers. Scrolling text and sweeping the pointer lift loose snow
+and carry it along with nearby flakes. Weather supplies wind and, when a
+current temperature is available above 32 °F, gradually melts the snowpack.
+Without a temperature reading, the simulation skips thermal melting.
 
 ## Water and its inhabitants
 

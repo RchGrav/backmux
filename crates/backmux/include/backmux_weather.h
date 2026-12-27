@@ -9,7 +9,7 @@ enum bm_flow_mode { BM_FLOW_ZONE = 0, BM_FLOW_PANE = 1, BM_FLOW_POROUS = 2 };
 enum bm_drain_mode { BM_DRAIN_MANUAL = 0, BM_DRAIN_OVERFLOW = 1, BM_DRAIN_OPEN = 2, BM_DRAIN_SOIL = 3 };
 
 /* Names and labels are static. The parser borrows a non-null C string. */
-enum { BM_RAIN_BANDS, BM_RAIN_REPORT };
+enum { BM_RAIN_BANDS, BM_RAIN_REPORT, BM_RAIN_DRIZZLE, BM_RAIN_LIGHT, BM_RAIN_MODERATE, BM_RAIN_HEAVY, BM_RAIN_TORRENT };
 struct bm_rain { const char *name, *label; float level; };
 int bm_rain_index(const char *name);
 int bm_rain_count(void);
@@ -17,6 +17,7 @@ struct bm_rain bm_rain_option(int index);
 
 struct bm_sky {
     float arc, daylight, cloud, wind, rain, latitude, sidereal, moon;
+    uint8_t thaw_f; /* Degrees above freezing, zero for missing or expired readings. */
     uint8_t snow, snow_strength, thunder, source, air; /* snow 0 dry, 1 reported, 2 manual */
 };
 struct bm_weather_details {

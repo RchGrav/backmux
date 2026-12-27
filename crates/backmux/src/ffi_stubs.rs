@@ -62,7 +62,7 @@ mod fx_stubs {
     pub struct Sky {
         pub arc: f32, pub daylight: f32, pub cloud: f32, pub wind: f32, pub rain: f32,
         pub latitude: f32, pub sidereal: f32, pub moon: f32,
-        pub snow: u8, pub snow_strength: u8, pub thunder: u8, pub source: u8, pub air: u8,
+        pub thaw_f: u8, pub snow: u8, pub snow_strength: u8, pub thunder: u8, pub source: u8, pub air: u8,
     }
     #[repr(C)]
     #[derive(Clone, Copy, Default)]

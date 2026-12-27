@@ -52,7 +52,7 @@ impl WakeGrid {
         if self.wakes.is_empty() {
             return;
         }
-        let factor = (-dt / 1.05).exp();
+        let factor = (-dt / 1.25).exp();
         let before = self.wakes.len();
         self.wakes.retain_mut(|w| {
             w.strength *= factor;
@@ -183,15 +183,16 @@ impl WakeGrid {
                 continue;
             }
             let wt = w.strength * (-(dx * dx + dy * dy) / (2.0 * denom)).exp();
-            let spin = (w.vx * dy - w.vy * dx) / denom;
+            // Clockwise circulation moves the upper arc to the right.
+            let spin = (w.vx * dy - w.vy * dx) / denom + w.vy.min(0.).abs() / 90.;
             sx += wt * (w.vx - spin * dy);
-            sy += wt * (w.vy + spin * dx);
+            sy += wt * (w.vy + spin * dx - w.vx.abs() * 0.36);
             any = true;
         }
         if !any {
             return (0.0, 0.0);
         }
-        let scale = (1.0f64.hypot(sx.hypot(sy) / 340.0)) / 0.4;
+        let scale = (1.0f64.hypot(sx.hypot(sy) / 440.0)) / 0.72;
         (sx / scale, sy / scale)
     }
 }

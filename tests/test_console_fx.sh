@@ -163,6 +163,14 @@ for effect in storm fog breeze snow sand sun Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
   "$BM" wait fxhost --since "$seq" --regex "Screen effect[[:space:]]+$effect" --timeout 5000 >/dev/null ||
     fail "Screen effect did not switch to $effect"
+  if [ "$effect" = snow ]; then
+    "$BM" send fxhost --keys 'Down Left'
+    "$BM" wait fxhost --regex 'Storm intensity +Blizzard' --timeout 5000 || fail "Blizzard label"
+    "$BM" send fxhost --keys 'Right Right Right'
+    "$BM" wait fxhost --regex 'Storm intensity +Dusting' --timeout 5000 || fail "Dusting label"
+    "$BM" send fxhost --keys 'Left Left Up'
+    "$BM" wait fxhost --regex 'Storm intensity +Varying' --timeout 5000 || fail "Reset snow intensity"
+  fi
 done
 if "$BM" screenshot fxhost | grep -Eq 'Active pane|flock'; then fail "Removed effect controls visible"; fi
 "$BM" send fxhost --keys 'Down'

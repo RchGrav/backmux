@@ -434,6 +434,7 @@ impl SnowPiles {
     pub(super) fn step_grains(
         &mut self, dt: f64, sim_s: f64, ground_y: f64, wind: f64,
         drift: &mut LooseDrift, rng: &mut dyn SnowRng,
+        wakes: &super::WakeGrid, space: &super::workspace::Workspace, ledges: &mut super::LedgeCaps,
     ) {
         if !self.on_box.has_cuts && !self.ground.has_cuts && self.grains.is_empty() {
             return;
@@ -455,13 +456,20 @@ impl SnowPiles {
         let mut i = 0;
         while i < self.grains.len() {
             let mut g = self.grains[i];
-            g.vx += (wind + 34.0 * (g.y / 37.0 + sim_s * 1.7).sin() - g.vx) * g.drag * a;
-            g.vy += ((26.0 * (g.x / 43.0 - sim_s).sin() - g.vy) * g.drag + 430.0) * a;
+            let (wx, wy) = wakes.sample(g.x, g.y, drift.width as f64 - 5.);
+            let (eddy, lift) = space.air(g.x, g.y, sim_s);
+            let old_y = g.y;
+            g.vx += (wx + eddy + wind + 34.0 * (g.y / 37.0 + sim_s * 1.7).sin() - g.vx) * g.drag * a;
+            g.vy += ((wy + lift + 26.0 * (g.x / 43.0 - sim_s).sin() - g.vy) * g.drag + 430.0) * a;
             g.x += g.vx * a;
             g.y += g.vy * a;
             g.seconds_left -= a;
             let col = g.x as usize;
             if g.x < 0.0 || col >= drift.width {
+                self.grains.swap_remove(i);
+                continue;
+            }
+            if ledges.try_land(col / 4, old_y / 4., g.y / 4.) {
                 self.grains.swap_remove(i);
                 continue;
             }
@@ -480,7 +488,7 @@ impl SnowPiles {
 
     fn throw_grain(&mut self, area: f64, x: f64, y: f64, spread: f64, rng: &mut dyn SnowRng) {
         let speed = self.hand.vx.hypot(self.hand.vy);
-        self.unthrown_area += area * 0.14;
+        self.unthrown_area += area * 0.23;
         while self.unthrown_area > 0.0 && self.grains.len() < 7000 {
             let r1 = rng.next_f64();
             let n = (1.0 + r1 * r1 * r1 * 12.0).floor();
@@ -500,7 +508,7 @@ impl SnowPiles {
                     x,
                     y: gy,
                     vx: gvx * 0.32,
-                    vy: gvy * 0.32,
+                    vy: gvy * 0.53,
                     drag,
                     seconds_left: life,
                 });

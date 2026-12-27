@@ -439,7 +439,35 @@ static void cursor_background(void) {
     assert(!memcmp(live, painted, sizeof(live[0])));
 }
 
+static void snow_speed_under_slow_paints(void) {
+    struct backmux_cell cells[W * H];
+    for (int i = 0; i < W * H; i++) cells[i] = fx_blank();
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out[2];
+    for (int mode = 0; mode < 2; mode++) {
+        struct fx *f = start(FX_SNOW);
+        fx_set_sky(f, (struct bm_sky){.daylight = 1, .snow = 2, .snow_strength = 3}, NULL, 0);
+        int duration = mode ? 1000 : 5000;
+        int speed = mode ? 5 : 1;
+        for (int ms = 0; ms < duration; ms += mode ? 32 : 16) {
+            assert(!fx_draw(f, &in, NULL, &out[mode], ms * speed));
+            free(out[mode].cells);
+        }
+        assert(!fx_draw(f, &in, NULL, &out[mode], duration * speed));
+        assert(f->clock == 4992);
+        fx_free(f);
+    }
+    int dots = 0;
+    for (int i = 0; i < W * H; i++) {
+        assert(out[0].cells[i].ch == out[1].cells[i].ch);
+        if (out[0].cells[i].ch > 0x2800) dots++;
+    }
+    assert(dots > 50);
+    free(out[0].cells);
+    free(out[1].cells);
+}
+
 void test_effect_layers(void) {
+    snow_speed_under_slow_paints();
     cursor_background();
     storm_idle_and_calm_cadence();
     submerged_selection();

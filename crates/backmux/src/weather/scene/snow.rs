@@ -17,13 +17,13 @@ impl Scene {
             return;
         }
         let severity = match self.sky.snow_strength {
-            1 => SnowSeverity::Light,
+            1 | 4 => SnowSeverity::Light,
             2 => SnowSeverity::Heavy,
             3 => SnowSeverity::Blizzard,
             _ => SnowSeverity::Ordinary,
         };
         let snow = self.snow.get_or_insert_with(|| Snow {
-            scene: SnowSceneEffect::with_severity(w, h, self.seed.into(), severity),
+            scene: SnowSceneEffect::with_severity(w, h, self.seed.into(), SnowSeverity::Off),
             surface: PixelSurface::new(w, h),
             mask: vec![0; w * h / 8],
             lines: vec![0; w / 2],
@@ -40,8 +40,12 @@ impl Scene {
             snow.mask.copy_from_slice(mask);
         }
         let falling = self.kind == SNOW || self.sky.snow != 0;
-        snow.scene
-            .apply_report(falling.then_some(severity), self.sky.wind.into());
+        snow.scene.workspace_weather(
+            falling.then_some(severity),
+            self.sky.snow_strength == 4,
+            self.sky.wind.into(),
+            self.sky.thaw_f,
+        );
         snow.scene
             .step_workspace(&snow.mask, &snow.lines, w / 2, h / 4);
         snow.lines.fill(0);

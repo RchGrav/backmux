@@ -88,8 +88,20 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             }
             rows = full_live.rows = m->arows;
             struct bm_sky sky = f->sky;
-            if (s == f->world && s->role == MUX_FX_WEATHER && f->scene->fx &&
-                f->scene->kind == FX_SNOW && !sky.snow) sky.snow = 2; /* manual */
+            if (!f->fx_weather) sky.thaw_f = 0;
+            if (s->kind == FX_SNOW || (s == f->world && s->role == MUX_FX_WEATHER &&
+                                       f->scene->fx && f->scene->kind == FX_SNOW)) {
+                if (!sky.snow) sky.snow = 2;
+                /* Automatic weather keeps its reported severity. Explicit
+                 * Snow uses the same zone intensity control as Storm. */
+                switch (f->fx_rain) {
+                case BM_RAIN_DRIZZLE:  sky.snow_strength = 4; break;
+                case BM_RAIN_LIGHT:    sky.snow_strength = 1; break;
+                case BM_RAIN_MODERATE: sky.snow_strength = 0; break;
+                case BM_RAIN_HEAVY:    sky.snow_strength = 2; break;
+                case BM_RAIN_TORRENT:  sky.snow_strength = 3; break;
+                }
+            }
             if (s == f->world && s->role == MUX_FX_SCENE && f->fx_rain != BM_RAIN_REPORT) sky.thunder = 1;
             size_t count = 0;
             for (int i = 0; !mux_is_zoomed(m) && i < m->ndiv && count < MUX_VIEW_CELLS; i++) {

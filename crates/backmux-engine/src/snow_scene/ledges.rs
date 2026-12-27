@@ -176,10 +176,26 @@ impl LedgeCaps {
         }
     }
 
+    pub(super) fn strip(&mut self, mut lift: impl FnMut(usize, usize, f64) -> bool) {
+        for (x, list) in self.cols.iter_mut().enumerate() {
+            for l in list {
+                if l.accum > 0. && lift(x, l.y_base, l.accum as f64) {
+                    l.accum = 0.;
+                }
+            }
+        }
+    }
+
+    pub(super) fn thaw(&mut self, dots: f32) {
+        for l in self.cols.iter_mut().flatten() {
+            l.accum = (l.accum - dots).max(0.);
+        }
+    }
+
     pub(super) fn caps(&self, mut plot: impl FnMut(usize, usize, Rgb)) {
         for (x, list) in self.cols.iter().enumerate() {
             for l in list {
-                let h = (l.accum.round() as usize).min(l.y_base);
+                let h = (l.accum.ceil() as usize).min(l.y_base);
                 for d in 0..h {
                     plot(
                         x,
