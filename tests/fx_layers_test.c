@@ -466,7 +466,40 @@ static void snow_speed_under_slow_paints(void) {
     free(out[1].cells);
 }
 
+int fx_test_cloud_path(const struct fx *, float *, int);
+
+static void sheet_lightning_changes_altitude(void) {
+    enum { COLS = 252, ROWS = 70 };
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS}, out;
+    in.cells = calloc(ROWS * COLS, sizeof(*in.cells));
+    assert(in.cells);
+    for (int i = 0; i < ROWS * COLS; i++) in.cells[i] = fx_blank();
+    struct fx *f = start(FX_STORM);
+    int bolts = 0;
+    for (int frame = 0; frame < 160 && bolts < 12; frame++) {
+        if (frame) fx_strike(f);
+        assert(!fx_draw(f, &in, NULL, &out, frame * FX_STEP_MS));
+        free(out.cells);
+        float y[256];
+        int n = fx_test_cloud_path(f, y, 256);
+        if (!n) continue;
+        bool rises = false, dips = false;
+        for (int i = 1; i < n; i++) {
+            assert(y[i] > 0 && y[i] < 40);
+            rises |= y[i] < y[i-1];
+            dips |= y[i] > y[i-1];
+            if (i > 2) assert(y[i] != y[i-1] || y[i] != y[i-2]);
+        }
+        assert(rises && dips);
+        bolts++;
+    }
+    assert(bolts == 12);
+    fx_free(f);
+    free(in.cells);
+}
+
 void test_effect_layers(void) {
+    sheet_lightning_changes_altitude();
     snow_speed_under_slow_paints();
     cursor_background();
     storm_idle_and_calm_cadence();

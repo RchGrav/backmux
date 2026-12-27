@@ -72,6 +72,26 @@ static float stroke(const struct storm *s, float t) {
     return fmaxf(0.0f, 0.6f * (1.0f - (u - 0.26f) / 0.35f));
 }
 
+static float cloud_rows(const struct fx *f) {
+    return fminf(fmaxf((float)f->rows * 0.3f, 2.0f), (float)CLOUD_MAX);
+}
+
+/* Favor dense pockets in the last painted cloud field. The random
+ * component also gives a new storm a path before its first cloud frame. */
+static float cloud_anchor(struct fx *f, const struct storm *s, float x) {
+    float best = -1, y = 0;
+    int col = fx_floor(x / 4);
+    for (int i = 0; i < 6; i++) {
+        float candidate = fx_randr(f, 0.12f, 0.91f) * cloud_rows(f) * 4;
+        int row = fx_floor(candidate / 4);
+        float score = fx_randf(f);
+        if (col >= 0 && col < s->pw && row < CLOUD_MAX)
+            score += fx_cloud_cover(s->layers[row * s->pw + col]);
+        if (score > best) best = score, y = candidate;
+    }
+    return y;
+}
+
 static void zigzag(struct fx *f, struct storm *s, float x0, float y0, float x1, float y1, int depth, float level) {
     if (depth == 0 || s->nbolt >= BOLT_MAX - 1) {
         if (s->nbolt < BOLT_MAX) s->bolt[s->nbolt++] = (struct seg){x0, y0, x1, y1, level};
@@ -81,17 +101,21 @@ static void zigzag(struct fx *f, struct storm *s, float x0, float y0, float x1, 
     float offset = fx_randr(f, -0.225f, 0.225f);
     float mx = (x0 + x1) * 0.5f + offset * (y1 - y0);
     float my = (y0 + y1) * 0.5f - offset * (x1 - x0);
+    if (s->sheet) {
+        /* Scale the displacement before subdivision. Clipping finished
+         * segments against a cloud ceiling produces horizontal shelves. */
+        float mid = (y0 + y1) * 0.5f;
+        float room = my < mid ? mid : cloud_rows(f) * 4 - mid;
+        my = mid + room * 0.85f * tanhf((my - mid) / fmaxf(room, 0.1f));
+    }
     zigzag(f, s, x0, y0, mx, my, depth - 1, level);
     zigzag(f, s, mx, my, x1, y1, depth - 1, level);
     if (depth >= 3 && level > 0.5f && fx_randf(f) < 0.35f) {
         float dir = fx_randf(f) < 0.5f ? -1.0f : 1.0f;
-        zigzag(f, s, mx, my, mx + dir * len * fx_randr(f, 0.4f, 0.8f), my + len * fx_randr(f, 0.4f, 0.7f), depth - 2,
-               level * 0.55f);
+        float bx = mx + dir * len * fx_randr(f, 0.4f, 0.8f);
+        float by = s->sheet ? cloud_anchor(f, s, bx) : my + len * fx_randr(f, 0.4f, 0.7f);
+        zigzag(f, s, mx, my, bx, by, depth - 2, level * 0.55f);
     }
-}
-
-static float cloud_rows(const struct fx *f) {
-    return fminf(fmaxf((float)f->rows * 0.3f, 2.0f), (float)CLOUD_MAX);
 }
 
 static int cloud_alloc(struct storm *s, int rows, int cols) {
@@ -153,10 +177,6 @@ static void strike(struct fx *f, struct storm *s) {
     float y1 = fx_randr(f, 0.55f, 0.95f) * (float)f->rows * 4.0f;
     s->sheet = fx_randf(f) < 0.29f;
     s->strength = fx_randr(f, 0.66f, 1.0f);
-    if (s->sheet) {
-        x1 = x0 < f->cols ? f->cols * 1.9f : f->cols * 0.1f;
-        y1 = cloud_rows(f) * 2.4f;
-    }
     int x = fx_floor(x1), hit_water_row = -1;
     if (!s->sheet && s->water.depth && x >= 0 && x < f->cols * 2) {
         for (int y = 0; y < f->rows && y * 4 < y1; y++) {
@@ -168,13 +188,21 @@ static void strike(struct fx *f, struct storm *s) {
         }
     }
     s->nbolt = 0;
-    zigzag(f, s, x0, cloud_rows(f) * 4.0f * fx_randr(f, 0.3f, 0.6f), x1, y1, 7, 1.0f);
     if (s->sheet) {
-        for (int i = 0; i < s->nbolt; i++) {
-            struct seg *g = &s->bolt[i];
-            g->y0 = fminf(cloud_rows(f) * 4, g->y0 + 5 * sinf(g->x0 * 0.09f));
-            g->y1 = fminf(cloud_rows(f) * 4, g->y1 + 5 * sinf(g->x1 * 0.09f));
+        float end = f->cols * fx_randr(f, 0.08f, 0.60f);
+        if (x0 < f->cols) end = 2 * f->cols - end;
+        float start = x0, y0 = cloud_anchor(f, s, x0);
+        int spans = 3 + (int)fminf(7, fabsf(end - start) / 42);
+        for (int k = 1; k <= spans; k++) {
+            float u = (k == spans ? (float)k : k + fx_randr(f, -0.28f, 0.28f)) / spans;
+            x1 = start + (end - start) * u;
+            y1 = cloud_anchor(f, s, x1);
+            zigzag(f, s, x0, y0, x1, y1, 4, 1.0f);
+            x0 = x1;
+            y0 = y1;
         }
+    } else {
+        zigzag(f, s, x0, cloud_rows(f) * 4.0f * fx_randr(f, 0.3f, 0.6f), x1, y1, 7, 1.0f);
     }
     light_map(f, s);
     s->bolt_at = f->t;
@@ -515,6 +543,14 @@ void fx_test_fill_row(struct fx *f, int row, float depth) {
 
 void fx_test_fill(struct fx *f, float depth) {
     fx_test_fill_row(f, f->rows - 1, depth);
+}
+
+int fx_test_cloud_path(const struct fx *f, float *heights, int capacity) {
+    const struct storm *s = f->st;
+    int n = 0;
+    for (int i = 0; s->sheet && i < s->nbolt && n < capacity; i++)
+        if (s->bolt[i].level == 1) heights[n++] = s->bolt[i].y1;
+    return n;
 }
 
 float fx_test_rain_band(struct fx *f, bool *sheet) {
