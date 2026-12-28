@@ -2,6 +2,21 @@
 
 **Current decision** • Continue the isolated Linux integration at host commit db380184. The two short ASCII pairs put its CPU near the native test build. The first [unpublished prototype](live.md) was much more expensive. Neither result qualifies the whole engine. Keep native cursor repair 62561241 independent. No release dependency, effects change, install or production switch.
 
+## Phase 2 verification on Linux
+
+Retested host d1e328eb against unmodified FluiTTY `c3b57ad9cf9c49c81804ffddbafd90416eefd436`. Substitute this SHA in the reproduction below. No changes to scene-api or host-adapter since 6e0b9f4. Formatter, strict all-targets workspace Clippy including scene-lab, 52 workspace tests, the no-default host adapter test, three capture sizes, two grid tests and 28 focused Backmux tests passed. This supersedes the earlier lint failures. The rebuilt libdemo.so SHA-256 is `af993f59ab3662ce7f1983ea82fe51fc7cf96ffe6fc8b7ea111f618192a5302b`.
+
+Same 252×70 ASCII workload and native test control as below. Raw case phase2 in [runs.jsonl](runs.jsonl). These two pairs do not establish a speed advantage.
+
+| Test client in run order | Client % | Program broker % | Outer holder % | Client write bytes |
+|---|---:|---:|---:|---:|
+| Existing Backmux | 5.189 | 1.297 | 7.585 | 332980 |
+| FluiTTY | 5.291 | 1.298 | 7.886 | 334357 |
+| FluiTTY | 5.291 | 1.198 | 7.887 | 334357 |
+| Existing Backmux | 5.391 | 1.198 | 7.687 | 332980 |
+
+**Reconnect question sent to square_earth.** A separate probe used CleanFramePresenter endpoint 7, wrote and acknowledged revision 42 in epoch 1, called invalidate_endpoint(2), then wrote and acknowledged revision 1 in epoch 2. shown_revision returned 1 while last_acked_revision still returned 42. Confirm whether revision numbering must remain monotonic across epochs before consuming this as a current-session receipt. The Backmux test bridge discards the session on invalidation and only reports accepted bytes.
+
 ## What now runs
 
 Private RchGrav/FluiTTY branch feat/fluitty-1.0-architecture, **6e0b9f459e4f074d0e971b03179cae7675de57ec**, unmodified locked workspace. Host 58023ffc changed the experimental full-grid path to `HostOutputSession` without default features. db380184 retains CellRecord and ClusterTable, compares the current frame against the last accepted C shadow, projects only changed cells, emits half-open row runs and reuses unchanged cells. Invalidate on reset, resize or sink failure. Rebuild the projection when the cluster table exceeds one screen of entries to bound churn. All presentation uses the published Rust adapter. The clean build has only scene-api and present as FluiTTY dependencies. No effects world or engine pacing. Backmux still owns the reactor.
