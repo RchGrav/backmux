@@ -21,8 +21,9 @@ def wait_for_welcome(w, sock, buf, timeout=4.0):
     dl = time.monotonic() + timeout
     while time.monotonic() < dl:
         for tag, payload in w.recv_frames(sock, buf, max(0.05, dl - time.monotonic())):
-            if tag == 0x01 and len(payload) == 20:
-                return struct.unpack_from("<HHHHQI", payload, 0)
+            if tag == 0x01:
+                # PNSTRM02 adds active_thalt after epoch. Require the exact wire size.
+                return struct.unpack("<HHHHQII", payload)
     raise AssertionError("DN_WELCOME not seen")
 
 
