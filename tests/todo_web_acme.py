@@ -9,6 +9,8 @@ import http.server
 import ipaddress
 import json
 import os
+import secrets
+import select
 import shutil
 import socket
 import ssl
@@ -484,8 +486,14 @@ def main():
 
         # 7. Verify --http-only + --proxy-protocol v1 & v2.
         plain_port = free_port()
-        proc = start_web(env, ["--http-only", f"127.0.0.1:{plain_port}", "--proxy-protocol", "--project", tmp])
-        time.sleep(0.5)
+        # Proxy listeners require authentication and explicit trust of the TCP peer.
+        subprocess.run([BIN, "web", "password"], input=secrets.token_urlsafe(32) + "\n",
+                       env=env, check=True, capture_output=True, text=True, timeout=15)
+        proc = start_web(env, ["--http-only", f"127.0.0.1:{plain_port}", "--proxy-protocol",
+                               "--trusted-proxy", "127.0.0.1", "--project", tmp])
+        assert select.select([proc.stderr], [], [], 8)[0], "No proxy startup message"
+        message = proc.stderr.readline()
+        assert "listening on" in message, message
         ws_plain = WsClient(
             plain_port,
             f"127.0.0.1:{plain_port}",
