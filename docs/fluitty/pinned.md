@@ -1,0 +1,49 @@
+# Pinned FluiTTY clean presentation • BM-94
+
+**Current decision** • Continue the isolated Linux integration at host commit db380184. The two short ASCII pairs put its CPU near the native test build. The first [unpublished prototype](live.md) was much more expensive. Neither result qualifies the whole engine. Keep native cursor repair 62561241 independent. No release dependency, effects change, install or production switch.
+
+## What now runs
+
+Private RchGrav/FluiTTY branch feat/fluitty-1.0-architecture, **6e0b9f459e4f074d0e971b03179cae7675de57ec**, unmodified locked workspace. Host 58023ffc changed the experimental full-grid path to `HostOutputSession` without default features. db380184 retains CellRecord and ClusterTable, compares the current frame against the last accepted C shadow, projects only changed cells, emits half-open row runs and reuses unchanged cells. Invalidate on reset, resize or sink failure. Rebuild the projection when the cluster table exceeds one screen of entries to bound churn. All presentation uses the published Rust adapter. The clean build has only scene-api and present as FluiTTY dependencies. No effects world or engine pacing. Backmux still owns the reactor.
+
+This path still scans the complete composed host frame and copies it after successful output. Native panes still prepare whole grids. The integration is **not** sparse end to end. The [initial experiment's limitations](live.md) around synchronous output, single client lifetime, flattened layers and missing link resolution remain. Do not derive material support, semantic roles or pick identities from these frames.
+
+The published source includes HistoricalSpanPayload, ordered PushLine, Scroll and WriteRun, OpDrainResult::GapNeedResync, extended wrap validation and protected payloads. These are engine-side facilities. Backmux has yet to provide a loss-aware event journal, input mapping and versioned layer publications at that boundary. The owner reported the scene-api and host-adapter contracts frozen. Keep this SHA as the reference until retesting the next revision.
+
+## Reproduction
+
+Use a private checkout in `engine`, isolated Backmux worktrees, `capture` from [acceptance](acceptance.md) and the same native test build for both pairs. Use host 58023ffc for full projection and db380184 for spans. Build release dependencies separately from debug projection tests. The Rust bridge uses -O panic abort. FluiTTY uses release level 3 thin LTO. No Mac measurements.
+
+```bash
+(
+  cd "$engine"
+  test "$(git rev-parse HEAD)" = 6e0b9f459e4f074d0e971b03179cae7675de57ec || exit 1
+  cargo build --locked --release --no-default-features -p fluitty-host-adapter -p fluitty-scene-api
+  cargo tree --locked --no-default-features -p fluitty-host-adapter
+  cargo test --locked --workspace
+  cargo test --locked --no-default-features -p fluitty-host-adapter
+  cargo build --locked --workspace
+)
+make -j16 backmux backmux-test
+bash experiments/fluitty/check.sh "$engine/target/debug" "$capture"
+out=$(mktemp -d)/live
+make -f Makefile -f experiments/fluitty/live.mk live-check ENGINE="$engine/target/release" OUT="$out"
+BACKMUX_TEST_BIN="$out/mux-demo" BACKMUX_TEST_ONLY='test_(cursor_control|send_keys_follow_cursor|compositor_|slide_shows|motion_alt_resize|zoomed_terminal_resize|modal_shortcuts|windows_panel_|scrollback_of_a_pane|live_rows_in_scrollback|terminal_owned_prompt_scrollback|scroll_focus|help_pages_fit|recording_overwritten_wide|screenshot_last_alt|screenshot_image_draws_cjk|idle_recording_markers|fields_edit|attach_repaints|layout_keeps|zone_swap_keeps)' bash tests/test_backmux.sh
+python3 scripts/bench_tui_output.py --pairs 2 ./backmux-test "$out/mux-demo"
+```
+
+All 30 workspace tests passed and one no-default adapter test passed. Offline checks passed on the three Window Panel sizes, including ANSI reconstruction and damage restoration. Added and passed two tests for incremental versus cold projection, erasure, shape reset, wide pairs, style changes and cluster handle churn. All 28 focused Backmux tests passed on the incremental executable. The full workspace strict Clippy check on Linux 1.99 flagged needless_range_loop at physics.rs:324. On 3b5f2aa4cfb856b91b347b26a2f9ea479b6d2fd4 that issue cleared and scene-lab tui.rs:251,253 failed approx_constant. Clippy passed for the six library crates with scene-lab excluded on 3b5f2aa. Both findings were sent to square_earth. Their subsequent local fix has not been verified here.
+
+## Raw comparisons
+
+Same [continuous workload and accounting](performance.md), full native test build a981ff40, 252×70 terminal, 252×68 pane, 600 numbered lines at 60/s, ten seconds per run, runtime FX off, no compositor recording, ordinary broker recording active. [JSONL](runs.jsonl) cases pin1 and pin2 in AB BA order, pinunicode in native/full/spans order and pinprofile measured separately. Keep each native control with its pair. Dynamic libdemo.so SHA-256 for pin1 `4b004389ec9bc8ca26415bf47670b5e2285a66f5c86f9f2f8e8ef5df0fe63565` and pin2 `baa0ba28fafde38c14c1f5db7efcd58feb56c2edc9d1aca51bdd0138fd73ee61`.
+
+| Case | Native client % | FluiTTY client % | Native broker % | FluiTTY broker % |
+|---|---|---|---|---|
+| pin1 full | 5.390, 5.390 | 6.588, 7.087 | 1.298, 1.198 | 1.198, 1.298 |
+| pin2 changed runs | 5.689, 5.091 | 5.490, 5.191 | 1.497, 1.198 | 1.397, 1.198 |
+| Unicode one pass | 5.690 | 8.284 full, 5.789 spans | 1.397 | 1.397 both |
+
+ASCII client writes 332980 native versus 334357 bytes for both integrations. Unicode 505309 native versus 363620 for both integrations. Different encoders need not emit identical bytes. In an additional isolated unpaced 600-line Unicode replay with a final marker and blocking input, Backmux screenshots matched for all 66 visible numbered lines, including 3960 wide glyphs and 3960 combining accents. This checks final text, not every intermediate frame or style.
+
+Incremental client cpu-clock:u 997 Hz, 486 samples, zero lost. vterm_screen_get_cell 122, comp_blit 71, demo_frame 43, backmux_screen_cell_of 33, comp_begin 27. The bridge total includes inlined work. No evidence of a speed advantage over native given 100 Hz process counters and short runs. Next instrument source damage at commit, count touched cells through final output, compare a single moving dot at multiple sizes, reconnect and force one-byte writes before moving beyond the isolated executable.

@@ -4,7 +4,8 @@ Backmux task 94 • Linux worktree `feature/render-performance` • host baselin
 
 **Decision for review.** Keep the process manager, PTY interpretation, logical layout, UI state, interaction rules, recording and transport in Backmux. Give FluiTTY one read-only projection of the displayed terminal with ordered mutations, protected layers and a separate sink per viewer. Treat source continuity, proper output completion and the B0 weather split as release gates. A linkable crate alone cannot demonstrate interface parity.
 
-* [Live FluiTTY test build and regression](live.md) through the real ANSI presenter
+* [Current pinned integration and paired measurements](pinned.md) using HostOutputSession and changed spans
+* [Historical FluiTTY test build and regression](live.md) through the real ANSI presenter
 * [Measurements and reproduction](performance.md) and [raw run data](runs.jsonl)
 * [Operations and ownership](contract.md) including error and lifetime rules
 * [UI reconstruction matrix](surfaces.md) including ordering, routes and validation

@@ -1,5 +1,7 @@
 # Validation and integration gates
 
+See [pinned integration](pinned.md) for current code, tests and build instructions. The initial workspace snapshots below document the development sequence.
+
 ## Actual status on 2026-12-28
 
 **Implemented in this worktree** • Cursor metadata fix and regression coverage 62561241. Reusable Linux measurements and recorder-free oracle 84a8defd. These are independently reviewable. C changes maintain existing screen internals and exercise the actual C rendering path. The [measurements](performance.md) are host baselines only.
@@ -35,7 +37,7 @@ Ran cargo test --offline --locked --workspace in that copy. Seven core and five 
 
 ## Reproduce checks
 
-Linux, from host worktree. Build the matching external scene-api separately with `cargo build --offline -p fluitty-scene-api -p fluitty-present -p fluitty-render` from its complete workspace or a private temporary copy restricted as above. Set `engine` to that project's absolute path. The initial isolated crate had zero upstream tests. The final host experiment supplies three checks against the four-crate snapshot.
+Linux, from host worktree. Build the matching external scene-api separately with `cargo build --locked --workspace` from its complete workspace or a private temporary copy restricted as above. Set `engine` to that project's absolute path. The initial isolated crate had zero upstream tests. The final host experiment supplies three checks against the four-crate snapshot.
 
 ```bash
 make -j16 backmux backmux-test screen-test

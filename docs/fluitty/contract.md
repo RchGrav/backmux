@@ -1,5 +1,7 @@
 # Host contract for review with square_earth
 
+See [pinned integration](pinned.md) for current code, tests and build instructions. The initial workspace snapshots below document the development sequence.
+
 E and B refer to the [RC archive](README.md). This describes required behavior and **proposed call flows**. The inventory below and the [live test](live.md) identify inspected FluiTTY declarations. Short verbs in the tables are pseudocode for adapter responsibilities. They do not establish a second engine API.
 
 * Provisional `fluitty-scene-api` host.rs provides `TerminalSource::snapshot(&self) -> TerminalSnapshotView<'_>` and `drain_ops_since(&self, after_commit_seq: u64) -> OpDrainResult`. The updated result distinguishes Ops with a high-water mark from GapNeedResync. `DamageRun::new(row,start,end,rows,cols)` validates a half-open span. `ClusterTable::intern` accepts base and marks. See [the projection experiment](../../experiments/fluitty/projection.rs).

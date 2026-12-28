@@ -1,4 +1,6 @@
-# Live FluiTTY presenter experiment
+# First live FluiTTY presenter experiment at f4c073c5
+
+See [pinned integration](pinned.md) for current code, tests and build instructions. The initial workspace snapshots below document the development sequence.
 
 **Review decision** • Retain this as a separate Linux test build. The native cursor fix stands alone. The experimental clean output path reconstructs the visible mux from Backmux's composed cells using the real FluiTTY presenter. It is slower on the measured workload. It does not complete the semantic layer migration, engine effects or B0. No installed program uses this path.
 
