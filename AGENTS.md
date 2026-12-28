@@ -8,6 +8,15 @@ The user sets project goals, scope, and policy. Agents implement changes, verify
 - **Dogfood Backmux natively:** Coordinate tasks and multi-agent work through `backmux` and `backmux todo`—do not invent external locking scripts, wrapper harnesses, or manual `AGENTS.md` workarounds to compensate for product gaps. Report missing coordination primitives as Backmux defects.
 - **Naming and attribution:** The native task and orchestration system is `backmux todo`, built on Backmux's own mechanisms. While external inspiration may credit Symphony in attribution docs, Backmux does not implement Symphony's spec or internals—do not refer to Backmux components as Symphony or assume Symphony behaviors.
 
+# Backmux is a process manager first
+
+The core process manager owns the lifetime of managed programs and services. The TUI, web interface, and CLI are clients of that manager. Panes and layouts are views of running programs.
+
+- Use the existing launch, process record, supervision, logging, and stop/restart mechanisms for long-lived services, including Backmux's own web server. If a capability is missing, extend the core so every interface can use it. Avoid a second supervisor or a separate PID file as the authority for process identity.
+- Keep process lifetime independent of the view. Changing layouts, detaching, or closing a client leaves running programs and services alone. Typing `exit` ends that shell. When the last shell in the session exits, return control to the caller without stopping unrelated work.
+- Use the existing privilege and ownership model. Scope elevation to the operation that needs it, preserve the invoking user's identity, and keep the management interface unprivileged. Selecting a store does not grant privileges.
+- Verify lifecycle changes through Backmux itself. Start a service, close the client, reconnect from a fresh client, confirm the same process is running, then stop it through the manager.
+
 # Branches, submodules, and builds
 
 - Reserve `main` for user-requested releases. Keep `/home/rich/backmux` clean on `dev` for integration and user testing; do task development in separate worktrees on `feature/<topic>` branches.
