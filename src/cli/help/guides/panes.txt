@@ -223,102 +223,27 @@ Switching zones is immediate.
 
 Ctrl-Space p opens the animation speed slider. Drag it or press Left
 or Right. Backmux saves the percentage (20 to 500) for this zone.
-Each of the nine zones has its own settings for Slide, speed and effects.
+Each of the nine zones has its own settings for Slide and speed.
 The logarithmic slider has its midpoint at the default speed of 100%.
-The setting also affects zoom, chat movement, the agent pointer
-and visual effects, including Weather.
+The setting also affects zoom, chat movement and the agent pointer.
 
-Effects menu
+Local weather
 
-Ctrl-Space e opens the Effects menu. Special effects are off by default.
-Select Special effects and press Enter to enable them. Use Up and Down
-to select a row. Use Left and Right to change the setting.
-
-  Screen effect Choose ripple, storm, fog, breeze, snow, sand, sun,
-                flock or Off.
-  Active pane   Choose an effect for the focused pane. Press F to
-                move it to Screen effect. If Active pane is Off, F
-                moves the screen effect to this pane only.
-                Choosing a screen effect clears matching pane effects.
-  Storm intensity
-                Choose Varying, Weather report, Drizzle, Light,
-                Moderate, Heavy or Torrential for manual storms.
-  Water flow    Choose Across panes, Per pane or Through text.
-  Drain         Choose Manual, Auto-level, Open or Soil.
-  Inhabitants   Toggle wildlife and grass.
-  Preview       Press Enter to play the selected effect once.
-  Weather       Toggle automatic weather for this zone.
-  Weather here  Check the light, conditions and data source.
-
-With Storm running, press R in Effects to watch the rain with the menu
-out of the way. Left and Right change the intensity. Esc returns to the
-menu. Varying changes automatically. Drizzle through Torrential hold a
-steady rate. Changing intensity keeps the water already collected.
-
-DRAIN opens a hole above the button and empties the pool. Drag it
-along the bar to put the whirlpool where you want it.
-Inhabitants adds fish, ducks and a visiting octopus to deep water.
-
-Use the wheel to select a row. Click a setting to change it.
-Click < or > to change the preview. Click its name to play it.
-The narrowest menus label Screen effect as Screen and Preview as Play.
-
-The screen effect spans all panes in this zone. It stays visible when
-you change focus or select text. Typing ripples cross text and dividers.
-Water flow controls where storm water goes. Drag a divider through shared
-water to make waves on both sides.
-
-Weather follows the latest observation or hourly forecast.
-With no current report, automatic rain stops. Manual storms use
-Storm intensity in both scopes. Weather report uses the same rain
-and lightning as Weather. Varying alternates quiet and heavy spells.
-Changing intensity preserves the water already in the zone.
-
-Rain varies in intensity. Each drop carries one dot of water. Text and
-reversed spaces hold water, snow and sand. Drag a divider to make waves.
-Submerged text takes on a blue background that deepens with depth.
-Type underwater to make ripples and rising bubbles. Switching zones pauses
-the water simulation. Return to the zone to resume it. Turning off Weather
-clears the automatic simulation.
-
-Move the pointer to pour sand. Grains drift in air and sink through
-water. Snow sticks to ledges. Fog
-rolls in layered banks near the floor. Breeze carries leaves and wind
-streaks across the screen. In flock, each arrowhead points in the direction
-of flight. Nearby birds turn together and spread out when they get close.
-
-The disintegrate preview scatters the letters into colored dots and
-reassembles them. Aurora sweeps two bands of color across the screen.
-When the preview ends, the menu returns to the same selection.
-The screen effect continues underneath. Press Esc or click
-in the console to end a preview early. The program receives no key.
-At 100%, Aurora lasts about 1.15 seconds and Vortex about 4.3 seconds.
-
-Automatic effects
-
-Each trigger has its own switch. Local and remote attachments use
-crt-on and decrypt respectively. Detach uses crt-off. End process
-and Kill use vortex.
-
-Weather spans the console. Backmux estimates the location from the
-console host's public IP address using ipwho.is or IPinfo. It sends
+Backmux estimates the location from the console host's
+public IP address using ipwho.is or IPinfo. It sends
 coordinates to the U.S. National Weather Service (NWS).
-Weather here shows NWS for observations or forecast for the current hour.
-After a report expires, the sky uses daylight alone. Local weather
-labels the last report as expired.
+Local weather shows the source and marks expired reports.
 Without coordinates, daylight follows the system clock.
 
-Choose Weather in the ≡ menu or press Ctrl-Space e, then w.
+Choose Weather in the ≡ menu.
 To keep Weather on the bar, enable it in Buttons...
 Press L to edit the location for all zones. Clear the field with Ctrl-U.
 Enter a US city such as Cambridge, MA or a ZIP code such as 02139.
 Press Enter to save. Check the matching place in Local weather.
 Open-Meteo uses GeoNames data for city and ZIP searches.
 
-Backmux checks NWS alerts for a saved city, ZIP or coordinates even
-when effects are off. Automatic checks continue after you turn Weather
-off in this console. An urgent severe or extreme alert or an urgent
-warning makes ALERT (!WX) alternate red on the bar.
+Backmux checks NWS alerts unless the location is off. An urgent severe or
+extreme alert or an urgent warning makes ALERT (!WX) alternate red on the bar.
 Press A in Local weather to acknowledge the displayed alert.
 The star marks an acknowledged alert. Esc closes without acknowledging.
 A new alert can restart the pulse. When the emergency ends, the button
@@ -326,51 +251,8 @@ returns to Weather or disappears if the button is hidden.
 Use weather.gov for official warnings and instructions.
 
 Use backmux config set fx-location LAT,LON to override the estimate.
-Use backmux config set fx-location off for clock-only lighting.
+Use backmux config set fx-location off for the local clock without network requests.
 Use backmux config unset fx-location to restore automatic lookup.
 Start a new console after changing fx-location from the command line.
-
-Sunbeams move from the lower right at sunrise to overhead at noon.
-They reach the lower left at sunset. Clouds dim the rays.
-At night, stars and the moon follow the time and location. North is in
-the center and east is on the right. Thick clouds hide stars as they pass.
-Weather also renders reported fog, haze, smoke, dust, heat shimmer, frost,
-sleet and wind near the sky and ground. Higher animation speeds make rain
-fall and water collect and drain faster. Weather reports and daylight
-still follow the real clock.
-
-Across panes lets storm water spill over horizontal splits, arc off ledges
-in waterfalls and level across connected basins. Per pane contains storm
-water inside each pane. Water collects on letters and spills off their edges.
-One dot of water leaves the background unchanged. After 60 simulation
-seconds, water can seep through punctuation, letters and bars.
-Opening DRAIN lets drops through sooner, especially at vowels and
-punctuation. Through text starts seepage immediately.
-Weather report follows the reported rain intensity and wind.
-A west wind carries drops to the right.
-
-Choose Effects in the ≡ menu or press Ctrl-Space e.
-
-Drizzle and Light leave damp dots on a dry floor. Moderate and heavier
-rain can fill the console. For manual control, enable Drain in Buttons...
-It appears in water scenes. Click DRAIN to open the outlet. Click the
-opening marked OPEN to keep the remaining water. Auto-level drains
-water above 28% of basin height (at least two rows). Open
-drains standing water continuously. When DRAIN is on the bottom bar,
-the outlet and its funnel open above it and follow it when dragged.
-Separate basins that cannot reach the button drain where they stand.
-
-Soil absorbs light rain. Heavy rain can fall faster than the ground
-absorbs it. Puddles recede when rain eases. Turn Inhabitants on to
-see grass bend in the wind and crickets hop in dim light.
-
-In deep, unobstructed water, a funnel can form above an active outlet.
-Water flows down the sides as the center opens. Shallow water drains
-without a funnel. Text or a divider can interrupt the funnel.
-The full-screen program switch controls burn on entry and melt on exit.
-
-Pane effects appear behind floating windows. Program recordings and
-output logs exclude effects. To capture effects, start a console with
-backmux shell --record-compositor-fx. See backmux help manager.
 
 See backmux help keyboard, layout, swap, attach, shell, and config.

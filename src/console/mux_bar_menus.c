@@ -2,7 +2,6 @@
  * (' ☰ '), Button Manager, Shelf (N) popup, and floating-window lifecycle /
  * obstruction-dodge syncing (crates/backmux-app/src/{bar,bar_menu,float_mgr}.rs). */
 #include "mux.h"
-#include "mux_fx.h"
 #include "backmux/app_features.h"
 
 void mux_ui_managers_open(struct mux *m) {
@@ -239,13 +238,6 @@ static void dispatch_menu_action(struct mux *m, int act) {
         }
         break;
     case BM_MENU_WEATHER: mux_weather_open(m); break;
-    case BM_MENU_EFFECTS:
-        if (bm_has_feature(BM_FEAT_FX)) {
-            mux_fx_menu_open(m, false);
-        } else {
-            mux_notice(m, "Effects are not enabled in this build.");
-        }
-        break;
     case BM_MENU_VAULT:   mux_notice(m, "Vault: run 'backmux vault' or use the CLI"); break;
     case BM_MENU_SERVER:
         if (bm_has_feature(BM_FEAT_WEB)) {

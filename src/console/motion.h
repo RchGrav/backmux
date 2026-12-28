@@ -6,7 +6,7 @@
 #include <math.h>
 #include <stdbool.h>
 
-/* One slider controls navigation, chat, the pointer and visual effects. */
+/* One slider controls navigation, chat, the pointer. */
 extern int g_motion_percent;
 
 static inline double motion_rate(void) {

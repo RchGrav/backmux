@@ -1,6 +1,6 @@
 //! Unified `' ☰ '` Menu and Button Manager dialog models backed by `BmBar`.
 use crate::bar::{btn_enabled, btn_label_cstr, BmBar, BTN_COUNT, BTN_NONE, F_BTNS_OPEN, F_MENU_OPEN};
-use crate::features::{compiled_features, BM_FEAT_AI, BM_FEAT_FX, BM_FEAT_WEB};
+use crate::features::{compiled_features, BM_FEAT_AI, BM_FEAT_WEB};
 use libc::c_char;
 use std::ffi::CStr;
 use std::slice;
@@ -50,7 +50,7 @@ fn item_enabled(act: MenuAction) -> bool {
     let f = compiled_features();
     match act {
         MenuAction::Todo | MenuAction::Agents | MenuAction::Launcher => (f & BM_FEAT_AI) != 0,
-        MenuAction::Effects | MenuAction::Weather => (f & BM_FEAT_FX) != 0,
+        MenuAction::Effects => false,
         MenuAction::Server => (f & BM_FEAT_WEB) != 0,
         _ => true,
     }
@@ -382,7 +382,7 @@ mod tests {
             assert_eq!(bm_menu_key(bar, b"p".as_ptr(), 1, &mut close), MenuAction::PrefixKey as u8);
             assert!(close);
 
-            let expect_fx = if cfg!(feature = "fx") { MenuAction::Effects as u8 } else { MenuAction::None as u8 };
+            let expect_fx = MenuAction::None as u8;
             bm_menu_open(bar, 1);
             assert_eq!(bm_menu_key(bar, b"e".as_ptr(), 1, &mut close), expect_fx);
 

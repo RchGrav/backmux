@@ -30,7 +30,6 @@ View, active process, chat and help
   b           Toggle the bottom bar
   i           Toggle name bars
   p           Adjust animation speed
-  e           Open Effects menu
   R           Record compositor
   ;           Save, or update if saved
   \           Toggle pane key passthrough

@@ -8,7 +8,6 @@
 #include "mux_share.h"
 #include "mux_approval.h"
 #include "mux_links.h"
-#include "mux_fx.h"
 
 bool g_bar = true;  /* prefix b: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
@@ -42,13 +41,8 @@ static void drop_ended(struct mux *m) {
             if (!detached && mux_play_on(m, p)) continue;
             if (!m->resident && detached && mux_pane_here(m) == 1) {
                 /* the last pane let go: leave the terminal cleanly */
-                mux_fx_on_last_detach(m);
                 backmux_console_note_detached(NULL);
-            } else if (detached) {
-                mux_fx_on_pane_detach(m, p);
-            } else {
-                if (p->detach_ms == 0 && p->visible && m->fx && m->fx->fx_enabled && m->fx->fx_kill)
-                    mux_fx_on_close(m, p);
+            } else if (!detached) {
                 /* A missing endpoint confirms console closure, not process exit.
                  * An existing endpoint may belong to a replacement attach. A
                  * linked machine's process says only that its connection ended:
@@ -60,7 +54,6 @@ static void drop_ended(struct mux *m) {
             char restore[ID_STR_LEN] = "";
             if (p->id[0] && bm_zoom_on_pane_gone(m->zoom_peek, p->id, restore, sizeof(restore)) && restore[0])
                 snprintf(back, sizeof(back), "%s", restore);
-            mux_fx_on_pane_gone(m, p->id);
             mux_base_remove(m, p);
             mux_pane_forget(m, p);
             mux_pane_free(p);
@@ -114,7 +107,8 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->chat_hist = bm_chat_history_open();
     m->zoom_peek = bm_zoom_peek_open();
     mux_ui_managers_open(m);
-    m->fx = mux_fx_new(m);
+    mux_weather_init(m);
+    mux_motion_load(m);
     m->now = mux_mono_ms();
     m->resident = backmux_console_is_resident();
     m->sys_cpu = -1;
@@ -162,7 +156,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         bm_chat_history_close(m->chat_hist);
         bm_zoom_peek_close(m->zoom_peek);
         mux_ui_managers_close(m);
-        mux_fx_free(m->fx);
         comp_free(m->comp);
         bm_feedback_free(m->feedback);
         for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
@@ -172,7 +165,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     }
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
-    m->watermarks = bm_watermarks_new();
     *fd_cap = 19 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
@@ -191,6 +183,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     mux_refresh_stats(m);
     mux_relayout(m); /* resident: the bar and the name bar from the first frame */
     if (!first->agent[0]) m->app = first;
+    m->watermarks = bm_watermarks_new();
     if (m->chat) chat_set_screen(m->chat, first->scr, first->name);
     /* Inline, the terminal shows this pane's screen already (and the
      * person's lines above where the launch began): start from that, so
@@ -210,8 +203,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
     if (m->resident && m->chat) chat_put_away(m->chat);
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) return BM_DETACH;
-    if (m->fx && m->fx->fx_enabled) mux_fx_ask_colors(m);
-    if (m->resident || !cmd) mux_fx_on_attach(m, first->machine[0] != '\0');
     return BM_WAIT;
 }
 
@@ -234,16 +225,14 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         comp_set_size(m->comp, m->trows, m->tcols);
         mux_fit_zoom_on_resize(m);
         mux_relayout(m); /* chat too, clear of the bar */
-        mux_fx_on_resize(m);
     }
     (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
     drop_ended(m);
-    if (mux_fx_detach_ready(m)) return BM_DETACH;
-    if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
+    if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m)) return 0;
     /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->settings_ui.open && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&
-        !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && !mux_launcher_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+        !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && !mux_launcher_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
          * be in the first */
         struct pane *p = NULL;
@@ -287,7 +276,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     mux_links_follow(m);
     m->chat_dirty = false;
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
-    if (!mux_selecting(m)) mux_fx_weather_tick(m);
+    mux_weather_tick(m);
     int hold = 0;
     if (!m->dirty && was_dirty) {
         m->dirty = true;
@@ -318,16 +307,13 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     pfds[nf++] = (struct pollfd){.fd = backmux_term_signal_fd(&console->signals), .events = POLLIN};
     mux_export_fds(m, pfds + nf);
     nf += 2;
-    pfds[nf++] = (struct pollfd){.fd = m->fx && m->fx->monitoring ? bm_weather_fd() : -1, .events = POLLIN};
+    pfds[nf++] = (struct pollfd){.fd = m->weather.monitoring ? bm_weather_fd() : -1, .events = POLLIN};
     console->image = (int)nf;
     pfds[nf++] = (struct pollfd){.fd = bm_image_fd(m->image), .events = POLLIN};
     console->icons = (int)nf;
     pfds[nf++] = (struct pollfd){.fd = bm_watermarks_fd(m->watermarks), .events = POLLIN};
-    console->input = -1;
-    if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
-        console->input = (int)nf;
-        pfds[nf++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
-    }
+    console->input = (int)nf;
+    pfds[nf++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
     console->requests = -1;
     if (m->requests.watch_fd >= 0) {
         console->requests = (int)nf;
@@ -392,7 +378,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->hold = hold ? hold : -1;
     wait->bus = bus_due_in(m->bus, m->now);
     wait->approval = mux_approval_due(m);
-    wait->effect = hold ? -1 : mux_fx_due_in(m);
+    fold_due(&wait->refresh, mux_weather_due(m));
+    wait->effect = -1;
     wait->motion = bm_feedback_due(m->feedback, m->now);
     return BM_WAIT;
 }
@@ -405,13 +392,10 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     if (ready && pfds[3].revents) mux_manager_growth(m);
     if (ready && pfds[4].revents) backmux_term_signal_drain(&console->signals);
     mux_export_ready(m, pfds + 5);
-    if (ready && pfds[console->icons].revents && bm_watermarks_ready(m->watermarks)) {
-        mux_fx_ask_colors(m);
-        m->dirty = true;
-    }
-    if (ready && pfds[7].revents && m->fx) {
+    if (ready && pfds[console->icons].revents && bm_watermarks_ready(m->watermarks)) m->dirty = true;
+    if (ready && pfds[7].revents) {
         bm_weather_received();
-        m->fx->sky_at = 0;
+        m->weather.sky_at = 0;
     }
     if (ready && (pfds[0].revents || pfds[1].revents)) m->dirty = true;
     if (m->bus) bus_poll_done(m->bus, pfds + console->bus_start, ready ? console->bus_count : 0, m->now);
@@ -530,13 +514,12 @@ void bm_console_close(struct bm_console *console, int result) {
     m->zoom_peek = NULL;
     mux_ui_managers_close(m);
     mux_approval_free(m);
-    mux_fx_free(m->fx);
     backmux_event_watch_close(&m->requests);
     mux_share_close(m);
     bus_activity_close(store, console->activity, console->activity_guard);
+    bm_watermarks_free(m->watermarks);
     comp_free(m->comp);
     bm_feedback_free(m->feedback);
-    bm_watermarks_free(m->watermarks);
     char mux_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d", store->base, (int)getpid()) == 0)
         unlink(mux_path);
@@ -576,6 +559,5 @@ void bm_console_inject_resize(struct bm_console *console, int rows, int cols) {
     comp_set_size(m->comp, m->trows, m->tcols);
     mux_fit_zoom_on_resize(m);
     mux_relayout(m);
-    mux_fx_on_resize(m);
     m->dirty = true;
 }

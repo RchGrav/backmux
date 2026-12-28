@@ -99,7 +99,7 @@ pub(crate) fn btn_enabled(id: u8) -> bool {
     let f = crate::features::compiled_features();
     match id {
         11 | 12 => (f & crate::features::BM_FEAT_AI) != 0,
-        13 | 18 | 19 => (f & crate::features::BM_FEAT_FX) != 0,
+        13 | 19 => false,
         15 => (f & crate::features::BM_FEAT_WEB) != 0,
         _ => (id as usize) < BTN_COUNT,
     }

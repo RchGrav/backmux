@@ -2,7 +2,6 @@
  * close), what its process is and how busy, and running backmux itself for
  * verbs the compositor borrows (rename, save, starting a process). */
 #include "mux.h"
-#include "mux_fx.h"
 #include "mux_self.h"
 #include "backmux/app.h"
 
@@ -525,10 +524,7 @@ bool mux_pane_drain(struct mux *m, struct pane *p) {
         ssize_t k = read(p->rfd, buf, sizeof(buf));
         if (k > 0) {
             total += (size_t)k;
-            struct mux_fx_pre_feed pre;
-            mux_fx_before_feed(m, p, buf, (size_t)k, &pre);
             mux_scroll_feed(m, p, buf, (size_t)k);
-            mux_fx_after_feed(m, p, &pre);
             backmux_screen_discard_output(p->scr); /* its broker answers queries */
             (void)backmux_screen_take_bells(p->scr);
             mux_pane_take_clipboard(m, p);

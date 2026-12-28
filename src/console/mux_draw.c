@@ -2,7 +2,6 @@
  * framed floating windows, then chat, help and the bar over them. */
 #include "mux.h"
 #include "backmux/app.h"
-#include "mux_fx.h"
 #include "mux_agent_color.h"
 #include "mux_links.h"
 #include "mux_approval.h"
@@ -379,9 +378,9 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
 
 /* The bar along the bottom, with a new chat name's cursor in it, or a
  * notice when no pane is on screen to say it in. */
-static void draw_bar_line(struct mux *m, struct comp_want *want, bool effects) {
+static void draw_bar_line(struct mux *m, struct comp_want *want) {
     if (mux_bar_on(m)) {
-        mux_draw_bar(m, effects);
+        mux_draw_bar(m);
         for (int i = 0; m->prompt == PROMPT_CHAT && i < m->nhits; i++) /* a new chat name: its cursor */
             if (m->hits[i].act == BA_CHAT)
                 mux_field_draw(m, want, m->trows - 1, m->hits[i].x0 + 1, m->hits[i].x1 - m->hits[i].x0 - 1, m->in, m->in_cur,
@@ -424,8 +423,8 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         mux_manager_draw(m, want);
     } else if (m->fl == FL_WEATHER) {
         mux_weather_draw(m, want);
-    } else if (m->fl == FL_FX) {
-        mux_fx_menu_draw(m);
+    } else if (m->fl == FL_SPEED) {
+        mux_speed_draw(m);
         want->cursor_visible = false;
     } else if (m->fl == FL_MENU) {
         mux_menu_draw(m);
@@ -449,10 +448,8 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     mux_approval_draw(m);
 }
 
-/* Give Rust the visible live panes. Effects have already painted their
- * backgrounds, and the panels and dialogs will cover the result. */
 static size_t logo_panes(struct mux *m, struct bm_logo_pane *panes) {
-    if (!m->fx || mux_sliding(m)) return 0;
+    if (!m->watermarks || mux_sliding(m)) return 0;
     size_t count = 0;
     for (int i = 0; i < m->nparts; i++) {
         const struct pane *p = m->part[i].pane;
@@ -466,53 +463,22 @@ static size_t logo_panes(struct mux *m, struct bm_logo_pane *panes) {
     return count;
 }
 
-/* Over the panes: chat and the map panels, the one pressed last on top;
- * the pane list or the Record Manager, which are up alone; the keys, the
- * bar; then the frame goes out. The attach effect is the terminal coming
- * on: it plays over the panes and the bar, under what floats over them.
- * Why: chat and the panels float over the terminal, not in it. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
+    if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
     struct bm_logo_pane logos[MUX_VIEW_CELLS];
     size_t nlogos = logo_panes(m, logos);
-    bool fx_active = cap_mode == 1 && (nlogos || mux_fx_keeps_mux(m));
-    if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
-    if (cap_mode == 1 && fx_active) {
-        struct backmux_snapshot panes_snap = {0};
-        if (comp_take_frame(m->comp, &panes_snap) == 0) {
-            struct comp_want clean = *want;
-            mux_copy_draw(m);
-            draw_gui_chrome(m, &clean);
-            draw_bar_line(m, &clean, false);
-            if (m->prompt == PROMPT_END) mux_end_draw(m, &clean);
-            bm_comp_capture_frame(m->comp_cap, false, m->trows, m->tcols, comp_frame_cells(m->comp),
-                                  clean.cursor_row, clean.cursor_col, clean.cursor_visible, clean.cursor_style, clean.title);
-            comp_begin(m->comp, &panes_snap);
-            backmux_snapshot_free(&panes_snap);
-        }
-    }
     if (nlogos) {
-        struct bm_logo_theme theme;
-        memcpy(theme.fg, m->fx->term_fg, sizeof(theme.fg));
-        memcpy(theme.bg, m->fx->term_bg, sizeof(theme.bg));
+        const struct bm_logo_theme theme = {{0xd8, 0xda, 0xdf}, {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B}};
         int rows, cols;
         comp_size(m->comp, &rows, &cols);
         bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme);
     }
-    mux_fx_apply_pane(m, want);
     mux_copy_draw(m);
-    bool coming_on = mux_fx_attaching(m);
-    if (coming_on) {
-        draw_bar_line(m, want, true);
-        mux_fx_apply_screen(m, want);
-    }
     draw_gui_chrome(m, want);
-    if (!coming_on) {
-        draw_bar_line(m, want, true);
-        mux_fx_apply_screen(m, want);
-    }
+    draw_bar_line(m, want);
     if (m->prompt == PROMPT_END) mux_end_draw(m, want);
-    if (cap_mode == 1 && !fx_active)
+    if (cap_mode == 1)
         bm_comp_capture_frame(m->comp_cap, false, m->trows, m->tcols, comp_frame_cells(m->comp),
                               want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
     char *buf = NULL;
@@ -529,9 +495,6 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         comp_size(m->comp, &rows, &cols);
         bm_feedback_draw(m->feedback, comp_frame_cells(m->comp), rows, cols, m->arows,
                          panes, count, m->now, g_slide);
-    }
-    if (mux_fx_attaching(m) || mux_fx_exiting(m) || (m->fx && m->fx->slots[MUX_FX_PREVIEW_SLOT].fx)) {
-        want->cursor_visible = false;
     }
     if (cap_mode == 2)
         bm_comp_capture_frame(m->comp_cap, true, m->trows, m->tcols, comp_frame_cells(m->comp),
@@ -550,7 +513,7 @@ void mux_render(struct mux *m) {
     }
     mux_advertise(m);
     if (m->fl != FL_MANAGER && !m->records_background && m->manager) mux_manager_close(m);
-    if (mux_manager_moving(m) || mux_fx_needs_frame(m)) m->dirty = true;
+    if (mux_manager_moving(m)) m->dirty = true;
     if (!m->dirty) return;
     m->dirty = false;
     m->output_only_dirty = false;

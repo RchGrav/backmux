@@ -1,6 +1,5 @@
 #include "mux.h"
 #include "mux_links.h"
-#include "mux_fx.h"
 #include <sys/wait.h>
 
 static int count_child(pid_t child, void *ctx) {
@@ -26,7 +25,6 @@ bool mux_pane_idle_shell(struct mux *m, struct pane *p) {
 /* The connection is closed, not sent the detach keys: those would reach an
  * attach running inside the pane's process first. */
 void mux_pane_let_go(struct mux *m, struct pane *p) {
-    mux_fx_on_pane_gone(m, p->id);
     mux_base_remove(m, p);
     mux_pane_forget(m, p);
     mux_pane_free(p);
@@ -69,7 +67,6 @@ void mux_end_pane(struct mux *m, struct pane *p) {
 void mux_kill_pane(struct mux *m, struct pane *p) {
     char id[ID_STR_LEN + ALIAS_MAX_LEN + 2];
     mux_links_target(p, id, sizeof(id)); /* another machine's is killed there */
-    mux_fx_on_close(m, p);
     mux_pane_let_go(m, p);
     if (id[0]) run_apart("kill", id);
     mux_settle(m); /* the next pane on screen becomes active */
@@ -82,7 +79,6 @@ void mux_end_ask(struct mux *m, struct pane *p) {
         return;
     }
     if (!m->confirm_end || mux_pane_idle_shell(m, p)) {
-        mux_fx_on_close(m, p);
         mux_end_pane(m, p);
         mux_settle(m); /* the next pane on screen becomes active */
         return;
@@ -102,7 +98,6 @@ void mux_end_answer(struct mux *m, bool yes) {
     if (!yes || !p || mux_base_slot(m, p) < 0) {
         return;
     }
-    mux_fx_on_close(m, p);
     mux_end_pane(m, p);
     mux_settle(m);
 }

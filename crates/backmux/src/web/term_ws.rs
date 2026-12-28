@@ -108,7 +108,7 @@ pub async fn list_terminals_handler(State(state): State<WebState>, headers: Head
             "ai": cfg!(feature = "ai"),
             "web": true,
             "monty": cfg!(feature = "monty"),
-            "fx": cfg!(feature = "fx"),
+            "fx": false,
             "player": cfg!(feature = "player"),
         },
         "terminals": terminals,

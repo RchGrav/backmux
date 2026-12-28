@@ -1,0 +1,26 @@
+#pragma once
+#include "backmux_weather.h"
+
+struct mux;
+struct comp_want;
+struct mux_weather {
+    char location[64], draft[64];
+    size_t location_cursor;
+    bool editing, location_error, monitoring;
+    struct bm_weather_details details;
+    struct bm_sky sky;
+    int64_t sky_at;
+};
+
+void mux_weather_init(struct mux *m);
+int64_t mux_weather_due(const struct mux *m);
+void mux_weather_tick(struct mux *m);
+void mux_motion_load(struct mux *m);
+void mux_motion_save(struct mux *m, const char *key, const char *val);
+void mux_speed_draw(struct mux *m);
+void mux_speed_key(struct mux *m, const unsigned char *seq, size_t n);
+void mux_speed_mouse(struct mux *m, int b, int col, int row, bool release);
+void mux_weather_open(struct mux *m);
+void mux_weather_draw(struct mux *m, struct comp_want *want);
+void mux_weather_key(struct mux *m, const unsigned char *seq, size_t n);
+void mux_weather_mouse(struct mux *m, int col, int row);

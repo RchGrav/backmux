@@ -13,12 +13,12 @@ default = ["ai", "web", "monty", "fx", "player"]
 ai = ["backmux/ai", "api-core"]
 web = ["backmux/web", "api-core"]
 monty = ["backmux/monty", "dep:monty", "dep:monty-types", "api-core"]
-fx = ["backmux/fx", "dep:resvg"]
+fx = ["dep:resvg"] # Static registry artwork only.
 player = ["backmux/player"]
 api-core = ["backmux/api-core"]
 
 [dependencies]
-backmux = { path = "../backmux", default-features = false }
+backmux = { path = "../backmux", default-features = false, features = ["weather"] }
 libc = "0.2"
 png = "0.17.16"
 serde_json = "1"
