@@ -1,0 +1,86 @@
+/* Scoped to the standalone libth document, never the native compositor. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #16181d;
+}
+body > [data-th-recording] [data-show-controls] {
+  display: none;
+}
+body > [data-th-recording] {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  font-family: system-ui, sans-serif;
+}
+body > [data-th-recording][data-live='yes'] {
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+body > [data-th-recording][data-live='yes'] :is(nav, [data-search-ui]) {
+  position: relative;
+  inset: auto;
+  max-width: none;
+  width: 100%;
+  border-radius: 0;
+  border: 0;
+  border-top: 1px solid #303740;
+  background: #171e26;
+  padding: 6px 9px;
+}
+body > [data-th-recording] [data-search-ui] {
+  flex-wrap: wrap;
+}
+body > [data-th-recording] [data-search-input] {
+  flex: 1;
+  min-width: 70px;
+}
+body > [data-th-recording] [data-search-status] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+body > [data-th-recording] nav {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+body > [data-th-recording] [data-options] {
+  right: 5px;
+  max-width: calc(100% - 10px);
+}
+body > [data-th-recording] [data-scrub] {
+  position: static;
+}
+@media (max-width: 680px) {
+  body > [data-th-recording] [data-scrub] {
+    flex-basis: 100%;
+    order: -3;
+  }
+  body > [data-th-recording] figure {
+    margin: 0;
+  }
+}
+@media (max-width: 500px) {
+  body > [data-th-recording] [data-controls-row] {
+    gap: 3px;
+  }
+  body > [data-th-recording] [data-scrub] {
+    min-width: 50px;
+  }
+}
+@media (max-width: 400px) {
+  body > [data-th-recording][data-live='yes'] nav {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  body > [data-th-recording] [data-time] {
+    font-size: 10px;
+    min-width: 0;
+    margin: 0 2px;
+  }
+  body > [data-th-recording] [data-playback] {
+    width: 28px;
+  }
+}

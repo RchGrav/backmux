@@ -1,0 +1,412 @@
+:root {
+  color-scheme: dark;
+  --base: #0e1218;
+  --side: #151b23;
+  --lift: #202934;
+  --line: #2b3542;
+  --text: #edf2f7;
+  --soft: #a6b3c3;
+  --dim: #8696a9;
+  --mint: #86e7c4;
+  --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font:
+    14px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body,
+#desktop {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  color: var(--text);
+  background: var(--base);
+  font: inherit;
+}
+#desktop {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+button,
+a,
+select,
+summary {
+  cursor: pointer;
+}
+button,
+a,
+input,
+select,
+summary {
+  font: inherit;
+  color: inherit;
+}
+button,
+a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  text-decoration: none;
+  padding: 8px 11px;
+  font-weight: 500;
+  min-height: 34px;
+  white-space: nowrap;
+}
+button:hover:not(:disabled),
+a:hover {
+  background: #283442;
+  color: white;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button[aria-pressed='true'],
+button[aria-current='true'] {
+  color: var(--mint);
+  background: #1c3937;
+}
+input:not([type='checkbox']),
+select {
+  width: 100%;
+  background: #10161d;
+  border: 1px solid #344151;
+  border-radius: 7px;
+  padding: 9px 11px;
+}
+input::placeholder {
+  color: var(--dim);
+}
+input {
+  accent-color: var(--mint);
+}
+:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 21px;
+  letter-spacing: -0.5px;
+  font-weight: 650;
+}
+h2 {
+  font-size: 14px;
+}
+p {
+  color: var(--soft);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+code {
+  font: 13px var(--mono);
+  color: var(--mint);
+}
+strong,
+nav span,
+.pane-name,
+#connection {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.spacer {
+  flex: 1;
+}
+.icon {
+  padding: 7px;
+  width: 34px;
+  flex: none;
+  color: var(--soft);
+}
+.primary {
+  background: var(--mint);
+  color: #0c2c25;
+  font-weight: 650;
+}
+.primary:hover:not(:disabled) {
+  background: #a5f4d7;
+  color: #0b3025;
+}
+#top,
+.heading,
+.actions,
+#toolbar,
+footer,
+.account,
+.pane-bar,
+#error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+#top {
+  height: 52px;
+  background: #11171e;
+  border-bottom: 1px solid var(--line);
+  padding: 0 14px;
+  gap: 10px;
+}
+.brand {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 16px;
+  letter-spacing: -0.5px;
+}
+.brand i,
+.mark {
+  display: grid;
+  place-content: center;
+  border: 1px solid #387a6c;
+  background: #153531;
+  color: var(--mint);
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
+  font: 700 17px var(--mono);
+}
+.crumb {
+  color: #455162;
+  margin: 0 3px;
+}
+#project {
+  font-weight: 500;
+  color: var(--soft);
+}
+#connection {
+  color: var(--soft);
+  font: 12px var(--mono);
+}
+#connection svg {
+  color: var(--mint);
+}
+#error {
+  padding: 6px 14px;
+  background: #402728;
+  color: #ffcbc6;
+  overflow-wrap: anywhere;
+  max-height: 25vh;
+  overflow: auto;
+}
+#error span {
+  flex: 1;
+}
+#layout {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  position: relative;
+}
+#rail {
+  width: 242px;
+  border-right: 1px solid var(--line);
+  background: var(--side);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 16px 12px 0;
+  overflow-y: auto;
+}
+.focus #rail {
+  display: none;
+}
+#rail .actions {
+  gap: 1px;
+  margin-bottom: 14px;
+}
+#new {
+  flex: 1;
+  border-radius: 7px 0 0 7px;
+}
+#launch {
+  border-radius: 0 7px 7px 0;
+  align-self: stretch;
+}
+#rail h2,
+output {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 1.15px;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+#rail h2 {
+  padding-left: 9px;
+}
+output {
+  color: var(--dim);
+  font-family: var(--mono);
+}
+#filter {
+  margin: 6px 0;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+#sessions {
+  overflow: auto;
+  flex: 1 0 88px;
+  padding: 3px 0;
+}
+#sessions p {
+  font-size: 13px;
+  padding: 10px;
+}
+nav button,
+nav a {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  color: #c2cedc;
+  gap: 10px;
+  padding: 9px;
+  font-size: 13px;
+}
+nav svg {
+  color: var(--dim);
+}
+nav [aria-current='true'] svg {
+  color: inherit;
+}
+nav small,
+.dot {
+  margin-left: auto;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--mint);
+}
+#tools,
+.account {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+#tools h2 {
+  padding: 6px 0;
+}
+.account {
+  justify-content: space-between;
+  font-size: 12px;
+  padding: 8px;
+  color: var(--soft);
+}
+#logout {
+  padding: 4px 6px;
+}
+.compact nav button,
+.compact nav a {
+  padding: 4px 9px;
+  min-height: 27px;
+}
+@media (max-width: 720px) {
+  #top {
+    height: 46px;
+    gap: 4px;
+    padding: 0 5px;
+  }
+  .brand {
+    font-size: 14px;
+  }
+  #connection,
+  .crumb {
+    display: none;
+  }
+  #project {
+    font-size: 12px;
+    margin-left: 5px;
+  }
+  #rail {
+    display: none;
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 5;
+    box-shadow: 10px 0 40px #0006;
+    width: min(280px, 90vw);
+  }
+  #layout.open #rail {
+    display: flex;
+  }
+  #toolbar {
+    height: 43px;
+    padding: 0 5px;
+    gap: 1px;
+  }
+  #toolbar button {
+    font-size: 12px;
+    padding: 5px;
+  }
+  #grid {
+    margin: 0 4px;
+    overflow: auto;
+  }
+  #layout #grid:not([data-count='1']) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(240px, 1fr);
+  }
+  #layout #grid .pane:first-child {
+    grid-row: auto;
+    grid-column: auto;
+  }
+  footer {
+    height: 23px;
+  }
+}
+#access {
+  color: var(--soft);
+  font-size: 12px;
+}
+@media (max-width: 940px) {
+  #toolbar #find,
+  #toolbar #timeline {
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media (max-width: 480px) {
+  #toolbar #split,
+  #toolbar #export {
+    font-size: 0;
+    gap: 0;
+  }
+  #toolbar button {
+    width: 32px;
+  }
+  #access {
+    display: none;
+  }
+}

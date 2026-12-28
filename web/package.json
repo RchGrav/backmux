@@ -1,0 +1,18 @@
+{
+  "name": "backmux-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "vite build --mode check",
+    "test": "node --test tests/*.test.js",
+    "browser": "node tests/browser.js",
+    "lint": "prettier --check src tests vite.config.js",
+    "format": "prettier --write src tests vite.config.js"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3",
+    "vite": "8.4.6"
+  }
+}

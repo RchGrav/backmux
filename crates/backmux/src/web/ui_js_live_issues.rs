@@ -536,6 +536,8 @@ async function boot() {
       state.authenticated = true;
       state.role = s.role;
       BM.showApp();
+      const view = new URLSearchParams(location.search).get("view");
+      if (view) Array.from(document.querySelectorAll(".nav-item")).find(b => b.dataset.view === view)?.click();
     } else {
       BM.showAuthGate(authErr);
     }

@@ -12,6 +12,7 @@ New to Backmux? [Install it](install.md), then run the
 
 | Goal | Terminal help | Guide |
 | --- | --- | --- |
+| Use browser terminals and panes | `backmux help web` | [Browser workspace](browser-workspace.md) |
 | Install or update Backmux | `backmux help install` | [Installation](install.md) |
 | Navigate panes, windows, and chat | `backmux help panes` | [Interactive controls](backmux.md) |
 | Troubleshoot a terminal UI | `backmux help tui` | [Drive a TUI](../src/cli/help/guides/tui.txt) |

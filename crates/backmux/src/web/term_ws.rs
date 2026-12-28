@@ -96,11 +96,14 @@ pub async fn list_terminals_handler(State(state): State<WebState>, headers: Head
     let store = state.store_dir.clone();
     let cords = Arc::clone(&state.cords);
     let terminals = tokio::task::spawn_blocking(move || {
-        let c = cords.list();
-        list_session_json(&store, &c)
-    })
-    .await
-    .unwrap_or_default();
+        let mut rows = list_session_json(&store, &cords.list());
+        for row in &mut rows {
+            let id = row["id"].as_str().unwrap_or_default();
+            let free = !state.terms.has_resize_owner(id) && !cords.has_resize_owner(id);
+            row["resize_available"] = json!(role == Role::Operator && free);
+        }
+        rows
+    }).await.unwrap_or_default();
     (StatusCode::OK, Json(json!({
         "ok": true,
         "role": role.as_str(),
@@ -127,6 +130,8 @@ pub struct CreateTermReq {
     cwd: Option<String>,
     #[serde(default)]
     command: Option<Vec<String>>,
+    #[serde(default)]
+    console: bool,
 }
 
 pub async fn create_terminal_handler(
@@ -146,7 +151,8 @@ pub async fn create_terminal_handler(
     let store = state.store_dir.clone();
     let cwd = req.cwd.map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| state.project_root.clone());
     let res = tokio::task::spawn_blocking(move || {
-        spawn_managed_shell(&store, req.name, req.rows.unwrap_or(30), req.cols.unwrap_or(120), &cwd, req.command.unwrap_or_default())
+        spawn_managed_shell(&store, req.name, req.rows.unwrap_or(30), req.cols.unwrap_or(120),
+                            &cwd, req.command, req.console)
     })
     .await;
     match res {
