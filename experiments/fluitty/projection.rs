@@ -194,11 +194,24 @@ fn cold_grid() {
         clusters: &clusters,
         layout: &layout,
     };
+    let links = Osc8LinkTable::new();
+    let frame = ComposedCellFrame {
+        revision: view.source.commit_seq,
+        rows,
+        cols,
+        cells: view.cells,
+        clusters: view.clusters,
+        links: &links,
+        row_lineage: &[],
+        protected_layers: &[],
+    };
+    frame.validate().unwrap();
     let mut text = String::new();
     for y in 0..rows {
         let mut trail = false;
         for x in 0..cols {
             let r = view.cell(y, x).unwrap();
+            assert_eq!(frame.cell(y, x), Some(r));
             let c = raw[usize::from(y) * usize::from(cols) + usize::from(x)];
             assert_eq!(
                 (r.width, r.attrs.0, r.fg.rgb, r.bg.rgb),
@@ -231,4 +244,23 @@ fn cold_grid() {
     assert!(text.contains("Window Panel"));
     assert!(view.cell(rows, 0).is_none());
     eprintln!("{cols}x{rows} checked {} cells", raw.len());
+}
+
+#[test]
+fn scroll_across_mask_boundary() {
+    // A 65-row displacement in a 70-row terminal. Mirror the borrowed
+    // more_wraps word before returning from the movement callback.
+    let mut extra = [1];
+    let m =
+        ScrollMoveRect::from_inclusive_bounds(70, 252, false, 0, 251, 65, 0, 5, 1 << 63, &extra)
+            .unwrap();
+    extra[0] = 0;
+    assert_eq!(extra[0], 0);
+    assert_eq!(m.right_excl, 252);
+    assert!(m.displaced_row_wraps(63));
+    assert!(m.displaced_row_wraps(64));
+    assert!(!m.displaced_row_wraps(65));
+    assert!(
+        ScrollMoveRect::from_inclusive_bounds(70, 252, false, 0, 252, 65, 0, 5, 0, &[]).is_none()
+    );
 }
