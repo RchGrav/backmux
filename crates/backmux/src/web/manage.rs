@@ -102,10 +102,12 @@ pub fn local_base_url(status: &WebStatusFile, cfg: &WebConfigFile) -> String {
     if let Some(url) = status.local_url.as_deref().filter(|s| !s.is_empty()) {
         return url.trim_end_matches('/').to_string();
     }
-    if status.tls {
+    if status.tls || (!status.running && cfg.is_local_enabled() && cfg.lan_addr.is_some()) {
+        let configured = cfg.lan_addr.map(|a| a.to_string());
         let addr = status
             .https_addr
             .as_deref()
+            .or(configured.as_deref())
             .unwrap_or(cfg.https_addr.as_str());
         let host = if let Ok(sa) = addr.parse::<std::net::SocketAddr>() {
             let ip = if sa.ip().is_unspecified() {
@@ -201,6 +203,7 @@ pub fn start_service(
         None => WebConfigFile::load(store_dir),
     };
     cfg.validate()?;
+    super::listeners::check(store_dir, &cfg, &current)?;
     let web_dir = store_dir.join("web");
     std::fs::create_dir_all(&web_dir)
         .map_err(|e| format!("Failed to create {}: {e}", web_dir.display()))?;
@@ -466,7 +469,7 @@ pub fn apply_config_patch(cfg: &mut WebConfigFile, args: &Value) -> Result<(), S
             other => return Err(format!("Unknown mode '{other}'.")),
         };
     }
-    if let Some(v) = args["http_only_addr"].as_str() { cfg.http_only_addr = v.into(); }
+    if let Some(v) = args["http_only_addr"].as_str() { cfg.http_only_addr = v.into(); cfg.lan_addr = None; }
     if let Some(v) = args["http_addr"].as_str() { cfg.http_addr = v.into(); }
     if let Some(v) = args["https_addr"].as_str() { cfg.https_addr = v.into(); }
     if args.get("external_https_port").is_some() {

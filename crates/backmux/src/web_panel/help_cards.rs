@@ -26,24 +26,30 @@ pub fn help_card_for(field: Field) -> HelpCard {
                 "Never enable it on a port exposed directly to the public internet without firewall restrictions, as any external client could spoof their own IP address by manually sending a forged PROXY header.",
             ],
         },
-        Field::LocalEnabled | Field::LocalAddr => HelpCard {
+        Field::Password => HelpCard {
+            title: "Web password",
+            body: &["Choose a password of at least eight characters and enter it twice.",
+                    "Local access on this computer works without a password. LAN access uses HTTPS and a password.",
+                    "Press Esc to cancel without saving."],
+        },
+        Field::LocalEnabled | Field::Lan | Field::LocalPort | Field::LocalAddr => HelpCard {
             title: "Local machine",
             body: &[
-                "Serves the web UI and terminal directly to browsers on this computer over plain loopback HTTP (127.0.0.1).",
+                "Local access uses HTTP on this computer. Turn on LAN access for HTTPS from another device.",
                 "",
                 "What it does",
-                "• Keeps localhost access working even when Proxy or Remote modes are enabled on separate ports.",
+                "• LAN access listens on all IPv4 interfaces by default. Enter a specific IP to choose one interface.",
                 "• Never expects PROXY protocol headers and rejects requests carrying forwarding headers.",
                 "",
                 "How the On/Off switch behaves",
-                "• ON: Binds the Local address (default 127.0.0.1:8787) for direct local browser access.",
-                "• OFF: Stops listening on the local loopback port. Other checked modes continue independently.",
+                "• Edit the IP and port separately. A LAN IP enables HTTPS. A loopback IP restores local HTTP.",
+                "• Use the server’s actual LAN IP in your browser. Export the LAN certificate with backmux web ca-export.",
                 "",
                 "Security caveat",
                 "Only loopback addresses (127.0.0.1 or ::1) are allowed without TLS. Sensitive actions still require step-up verification.",
             ],
         },
-        Field::ProxyEnabled | Field::ProxyAddr | Field::ProxyTls => HelpCard {
+        Field::ProxyEnabled | Field::ProxyAddr | Field::ProxyPort | Field::ProxyTls => HelpCard {
             title: "Reverse proxy",
             body: &[
                 "Listens on a dedicated port for traffic forwarded by an upstream reverse proxy such as NGINX, Caddy, or HAProxy.",
@@ -77,7 +83,15 @@ pub fn help_card_for(field: Field) -> HelpCard {
                 "Listing an untrusted host lets it forge client IP addresses and bypass off-LAN TLS or rate-limit checks.",
             ],
         },
-        Field::RemoteEnabled | Field::Listen => HelpCard {
+        Field::Certificate => HelpCard {
+            title: "HTTPS certificate",
+            body: &[
+                "Choose LAN for a private network. Backmux uses its local certificate authority and only opens the HTTPS port for Remote.",
+                "Browsers need to trust the Backmux LAN certificate authority. Export it with backmux web ca-export.",
+                "ACME uses an additional HTTP listener for certificate validation, normally on port 80.",
+            ],
+        },
+        Field::RemoteEnabled | Field::Listen | Field::HttpsPort => HelpCard {
             title: "Remote HTTPS",
             body: &[
                 "Exposes Backmux directly over HTTPS (TLS) on a LAN or public address.",

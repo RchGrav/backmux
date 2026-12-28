@@ -356,7 +356,8 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             tls_resolver: None,
         };
         tracker.update(|st| {
-            st.running = true;
+            // Don't announce readiness until all requested listeners are bound.
+            st.running = !cfg.remote_enabled && cfg.proxy_http.is_none() && cfg.proxy_https.is_none();
             st.http_addr = Some(bound.to_string());
             st.local_url = Some(format!("http://{bound}"));
         });

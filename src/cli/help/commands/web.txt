@@ -17,6 +17,13 @@ TODO AND CHAT
   This leaves other machines, delivery inboxes, recordings and agent context
   unchanged. Deletion cannot be undone.
 
+LAN ACCESS
+  In the Server panel, turn on Local > LAN access. Set the IP and port
+  separately. Press s to start and set a password when prompted. Use the
+  displayed HTTPS address. The browser must trust the Backmux LAN CA.
+  For an existing Remote listener, choose Certificate > LAN to skip ACME
+  and its HTTP port. Press R to apply changes to a running server.
+
 SUBCOMMANDS
   open [--board|--terminal] [--no-start]
                               Open browser via one-time link (or print OSC 52)

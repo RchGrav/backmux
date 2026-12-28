@@ -249,6 +249,18 @@ body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
     return;
   }}
 
+  if (isControl && activeId) {{
+    // Selection cancels pointerdown, which can suppress the mousedown
+    // that normally focuses the live terminal's input.
+    const focusTerminal = () => document.querySelector('[data-pinot-ime]')?.focus({{preventScroll:true}});
+    document.addEventListener('pointerdown', event => {{
+      if (event.button === 0 && event.target.closest('[data-frame]')) focusTerminal();
+    }}, true);
+    window.addEventListener('load', () => {{
+      if (document.activeElement === document.body) focusTerminal();
+    }}, {{once:true}});
+  }}
+
   for (const s of sessions) {{
     const opt = document.createElement('option');
     opt.value = s.id;

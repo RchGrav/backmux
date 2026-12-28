@@ -17,6 +17,7 @@ mod cord_registry;
 pub mod cord_ws;
 pub mod events;
 pub mod lan_ca;
+pub(crate) mod listeners;
 pub mod manage;
 #[cfg(feature = "ai")]
 pub mod mcp_http;

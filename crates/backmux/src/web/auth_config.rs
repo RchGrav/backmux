@@ -80,6 +80,13 @@ pub struct WebAuthConfig {
 }
 
 impl WebAuthConfig {
+    pub(crate) fn set_password(store_dir: &Path, password: &str) -> Result<PathBuf, String> {
+        let verifier = super::spake2p::create_verifier(password)?;
+        let mut cfg = Self::load(store_dir);
+        cfg.spake2 = Some(verifier);
+        cfg.save(store_dir)
+    }
+
     pub fn path(store_dir: &Path) -> PathBuf {
         store_dir.join("web").join(AUTH_CONFIG_FILE)
     }

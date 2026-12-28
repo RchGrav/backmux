@@ -4,6 +4,8 @@ use crate::web::state::WebConfigFile;
 
 impl WebPanel {
     fn switch_page(&mut self, page: Page) -> WebAction {
+        self.cancel_edit();
+        self.notice = None;
         self.page = page;
         self.sel = 0;
         self.scroll = 0;
@@ -23,9 +25,7 @@ impl WebPanel {
             return WebAction::Notice(msg);
         }
         if !self.auth_configured {
-            let msg = "Set a web password first ('backmux web password') before enabling Proxy mode.".to_string();
-            self.notice = Some(msg.clone());
-            return WebAction::Notice(msg);
+            return self.begin_password(None);
         }
         self.config.proxy_enabled = Some(true);
         self.save_config(true)
@@ -54,10 +54,8 @@ impl WebPanel {
             }
             Page::Proxy => self.toggle_proxy_enabled(),
             Page::Remote => {
-                if !self.config.is_remote_enabled() && !self.auth_configured {
-                    let msg = "Set a web password first ('backmux web password') before enabling Remote.".to_string();
-                    self.notice = Some(msg.clone());
-                    return WebAction::Notice(msg);
+                if !self.config.is_remote_enabled() && !self.setup.password_set {
+                    return self.begin_password(None);
                 }
                 self.config.remote_enabled = Some(!self.config.is_remote_enabled());
                 self.save_config(true)
@@ -67,6 +65,8 @@ impl WebPanel {
     }
 
     pub fn handle_key(&mut self, key: &[u8]) -> WebAction {
+        if self.setup.fd().is_some() && !matches!(key,b"q" | b"\x1b") { return WebAction::None; }
+        if self.editing == Some(Field::Password) { return self.password_key(key); }
         if let Some(field) = self.editing {
             return self.handle_edit_key(field, key);
         }
@@ -142,6 +142,11 @@ impl WebPanel {
             return WebAction::Redraw;
         }
         match field {
+            Field::Lan => {
+                let addr = if self.config.lan_addr.is_some() { "127.0.0.1" } else { "0.0.0.0" };
+                self.update_endpoint(Field::Lan, addr)
+            }
+            Field::Password => self.begin_password(None),
             Field::LocalEnabled => {
                 self.config.local_enabled = Some(!self.config.is_local_enabled());
                 self.save_config(true)
@@ -153,13 +158,15 @@ impl WebPanel {
                 self.save_config(true)
             }
             Field::RemoteEnabled => {
-                if !self.config.is_remote_enabled() && !self.auth_configured {
-                    let msg = "Set a web password first ('backmux web password') before enabling Remote.".to_string();
-                    self.notice = Some(msg.clone());
-                    return WebAction::Notice(msg);
+                if !self.config.is_remote_enabled() && !self.setup.password_set {
+                    return self.begin_password(None);
                 }
                 self.config.remote_enabled = Some(!self.config.is_remote_enabled());
                 self.save_config(true)
+            }
+            Field::Certificate => {
+                self.config.self_signed = !self.config.self_signed;
+                self.save_config(false)
             }
             Field::AcmeEnv => {
                 self.config.acme_production = !self.config.acme_production;
@@ -174,6 +181,8 @@ impl WebPanel {
                 self.save_config(false)
             }
             _ if field.is_text() => {
+                self.notice = None;
+                self.setup.replace = field.is_endpoint();
                 self.edit_buf = self.field_value(field);
                 self.editing = Some(field);
                 WebAction::Redraw
@@ -191,12 +200,13 @@ impl WebPanel {
             }
             b"\r" | b"\n" => {
                 let raw = self.edit_buf.trim().to_string();
+                if field.is_endpoint() {
+                    self.setup.replace = true;
+                    return self.update_endpoint(field, &raw);
+                }
                 self.editing = None;
                 self.edit_buf.clear();
                 match field {
-                    Field::LocalAddr => self.config.http_only_addr = raw,
-                    Field::ProxyAddr => self.config.proxy_addr = raw,
-                    Field::Listen => self.config.https_addr = raw,
                     Field::Domains => {
                         self.config.domains = raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
                     }
@@ -214,12 +224,21 @@ impl WebPanel {
                 self.save_config(false)
             }
             b"\x7f" | b"\x08" => {
+                self.setup.replace = false;
                 self.edit_buf.pop();
+                WebAction::Redraw
+            }
+            b"\x15" => {
+                self.edit_buf.clear();
                 WebAction::Redraw
             }
             bytes => {
                 if let Ok(text) = std::str::from_utf8(bytes) {
                     if text.chars().all(|c| !c.is_control()) {
+                        if self.setup.replace {
+                            self.edit_buf.clear();
+                            self.setup.replace = false;
+                        }
                         self.edit_buf.push_str(text);
                         return WebAction::Redraw;
                     }
@@ -233,6 +252,8 @@ impl WebPanel {
         if release || (button & 96) != 0 || row < 0 || col < 0 {
             return WebAction::None;
         }
+        if self.setup.fd().is_some() { return WebAction::None; }
+        if self.editing.is_some() { self.cancel_edit(); }
         let r = row as usize;
         if r == 1 {
             let tabs = self.tab_bar_text();
@@ -324,7 +345,7 @@ mod tests {
         let _ = panel.handle_key(b"?");
         let help_frame = panel.render(18, 74);
         assert!(help_frame.spans.iter().any(|s| s.text.contains("Help mode: click any option")));
-        panel.sel = 3; // Field::ProxyProtocol
+        panel.sel = panel.page.fields().iter().position(|f| *f == Field::ProxyProtocol).unwrap();
         let _ = panel.handle_key(b"\r");
         let card = panel.render_help_card(32, 78).unwrap();
         assert_eq!(card.title, "PROXY protocol");
