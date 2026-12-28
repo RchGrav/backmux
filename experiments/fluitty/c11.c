@@ -23,9 +23,25 @@ static FluittyStatus submit(FluittyOutputSession *session, uint64_t rev, const F
                                        NULL, 0, want, span);
 }
 
+_Static_assert(FLUITTY_STATUS_STALE_BATCH_OR_EPOCH == 12, "stale completion ABI");
+
+static void check_late_receipt(FluittyOutputSession *session, uint64_t retired,
+                               uint64_t active, const char *wire, size_t len) {
+    FluittyFfiByteSpan retry = {0};
+    assert(fluitty_output_write_accepted(session, retired, 1, &retry) ==
+           FLUITTY_STATUS_STALE_BATCH_OR_EPOCH);
+    assert(retry.batch_id == active && retry.len == len);
+    if (len) {
+        assert(retry.ptr && retry.is_in_flight_retry);
+        assert(memcmp(retry.ptr, wire, len) == 0);
+    } else {
+        assert(!retry.ptr && !retry.is_in_flight_retry);
+    }
+}
+
 int main(int argc, char **argv) {
-    bool check_stale = argc == 2 && strcmp(argv[1], "--stale-batch") == 0;
-    if (argc != 1 && !check_stale) return 2;
+    // Retain the original reproducer invocation. The regression always runs.
+    if (argc != 1 && !(argc == 2 && strcmp(argv[1], "--stale-batch") == 0)) return 2;
     FluittyOutputSession *session = NULL;
     assert(fluitty_output_session_new(2048, 2048, &session) == FLUITTY_STATUS_CAPACITY_OVERFLOW);
     assert(fluitty_output_session_new(COLS, ROWS, &session) == FLUITTY_STATUS_OK);
@@ -71,7 +87,6 @@ int main(int argc, char **argv) {
     assert(submit(session, 42, cells, pool, &bad, &want, &span) == FLUITTY_STATUS_INVALID_LINK);
 
     uint64_t previous = 0;
-    int result = 0;
     for (unsigned pass = 0; pass < 2; ++pass) {
         uint64_t rev = pass ? 1 : 42;
         if (pass) assert(fluitty_output_session_invalidate(session, 2) == FLUITTY_STATUS_OK);
@@ -83,31 +98,31 @@ int main(int argc, char **argv) {
         assert(wire);
         memcpy(wire, span.ptr, n);
         uint64_t batch = span.batch_id;
-        if (pass && check_stale) {
-            // A late completion must never label the current suffix with a retired ID.
-            FluittyFfiByteSpan retry = {0};
-            FluittyStatus status = fluitty_output_write_accepted(session, previous, 1, &retry);
-            if (status == FLUITTY_STATUS_OK &&
-                (retry.batch_id != batch || retry.len != n || !retry.ptr || memcmp(retry.ptr, wire, n))) {
-                fprintf(stderr, "Stale write receipt returned batch %llu, expected %llu\n",
-                        (unsigned long long)retry.batch_id, (unsigned long long)batch);
-                result = 1;
-            }
-        }
-        previous = batch;
+        assert(batch && batch != previous);
+        if (pass) check_late_receipt(session, previous, batch, wire, n);
         assert(fluitty_output_write_accepted(session, batch, 1, &span) == FLUITTY_STATUS_OK);
         assert(span.len == n - 1 && span.batch_id == batch && span.is_in_flight_retry);
         assert(memcmp(span.ptr, wire + 1, span.len) == 0);
+        if (pass) check_late_receipt(session, previous, batch, wire + 1, n - 1);
         assert(fluitty_output_write_accepted(session, batch, n - 1, &span) == FLUITTY_STATUS_OK);
         assert(span.len == 0);
+        check_late_receipt(session, batch, 0, NULL, 0);
+        previous = batch;
         assert(fixture_compare(&snap, wire, n) == 0);
         free(wire);
         assert(fluitty_output_presentation_ack(session, rev) == FLUITTY_STATUS_OK);
     }
+    // Disconnect while a byte suffix is still outstanding.
+    assert(fluitty_output_session_invalidate(session, 3) == FLUITTY_STATUS_OK);
+    assert(submit(session, 1, cells, pool, NULL, &want, &span) == FLUITTY_STATUS_OK);
+    previous = span.batch_id;
+    assert(fluitty_output_write_accepted(session, previous, 1, &span) == FLUITTY_STATUS_OK);
+    assert(span.len > 0);
+    assert(fluitty_output_session_invalidate(session, 4) == FLUITTY_STATUS_OK);
+    check_late_receipt(session, previous, 0, NULL, 0);
     assert(fluitty_output_session_free(session) == FLUITTY_STATUS_OK);
     backmux_snapshot_free(&snap);
     backmux_screen_free(screen);
-    if (result) return result;
     puts("C11 static adapter and Backmux screen round trip passed");
     return 0;
 }
