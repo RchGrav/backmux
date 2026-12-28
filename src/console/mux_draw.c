@@ -504,7 +504,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     }
     /* Capture unpressed motion over every pane and dialog. mux_handle_mouse
      * still filters reports according to each program's own mouse mode. */
-    if (cap_mode) want->mouse = BACKMUX_MOUSE_MOVE;
+    if (cap_mode || m->scene.mode) want->mouse = BACKMUX_MOUSE_MOVE;
     if (mux_present(m, want) != 0) m->output_failed = true;
     else if (cap_mode == 2) {
         /* Presentation pixels must never become the source of a later slide. */

@@ -21,11 +21,14 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     int button = b & 3;
     bool press = !motion && !release && !wheel;
     if (m->scene.grabbed && button == 2 && !wheel && (motion || release)) {
-        bm_scene_pointer(m->presenter, release ? 2 : 1, col, row);
+        bm_scene_pointer(m->presenter, release ? 2 : 1, col, row, m->now);
         if (release) m->scene.grabbed = false;
         m->dirty = true;
         return;
     }
+    if (m->scene.mode && motion && !wheel && button == 3 && m->fl == FL_NONE &&
+        m->prompt == PROMPT_NONE && row >= 0 && row < m->arows && col >= 0 && col < m->tcols)
+        bm_scene_pointer(m->presenter, 3, col, row, m->now);
     /* A divider owns its drag even when the pointer crosses a history
      * view, playback controls or a floating panel. */
     if (m->adj_drag && (motion || release) && mux_adjust_mouse(m, b, row, col, release)) return;
@@ -125,7 +128,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     if (press && b == 2 && m->scene.percent && p && !mux_scroll_on(m, p)) {
         struct backmux_screen_modes mouse;
         backmux_screen_modes(p->scr, &mouse);
-        if (mouse.mouse == BACKMUX_MOUSE_NONE && bm_scene_pointer(m->presenter, 0, col, row)) {
+        if (mouse.mouse == BACKMUX_MOUSE_NONE && bm_scene_pointer(m->presenter, 0, col, row, m->now)) {
             m->scene.grabbed = m->dirty = true;
             return;
         }

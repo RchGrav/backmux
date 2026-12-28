@@ -1,65 +1,9 @@
 //! Plan controls for one displayed terminal. Only FluiTTY owns material,
 //! particles, glyph leases, simulation time and presentation damage.
 use super::*;
+#[path = "environment.rs"]
+mod environment;
 use fluitty_host_adapter::HostEngineSession;
-
-#[derive(Default, Copy, Clone, PartialEq, Debug)]
-struct Weather {
-    rate: f64,
-    rain: f64,
-    speed: f64,
-    wind: f64,
-    ambient: f64,
-}
-
-impl Weather {
-    fn target(input: &Input, cols: u16) -> Self {
-        let intensity = match input.severity {
-            1 => 0.5,
-            2 => 1.75,
-            3 => 3.0,
-            _ => 1.0,
-        };
-        let w = f64::from(input.wind).clamp(-1., 1.);
-        Self {
-            rate: if input.snow {
-                f64::from(cols) * intensity * f64::from(input.percent.clamp(20, 500)) / 100.
-            } else {
-                0.
-            },
-            rain: f64::from(cols) * 3. * f64::from(input.rain.clamp(0., 1.)),
-            speed: 2.6
-                * match input.severity {
-                    1 => 0.90,
-                    2 => 1.05,
-                    3 => 1.10,
-                    _ => 1.,
-                },
-            wind: w * w.abs() * 4.,
-            ambient: if input.celsius.is_finite() {
-                f64::from(input.celsius)
-            } else {
-                -1.5
-            },
-        }
-    }
-
-    fn between(self, end: Self, elapsed: i64) -> Self {
-        if elapsed >= 1600 {
-            return end;
-        }
-        let x = elapsed.max(0) as f64 / 1600.;
-        let t = x * x * (3. - 2. * x);
-        let mix = |a: f64, b: f64| a + (b - a) * t;
-        Self {
-            rate: mix(self.rate, end.rate),
-            rain: mix(self.rain, end.rain),
-            speed: mix(self.speed, end.speed),
-            wind: mix(self.wind, end.wind),
-            ambient: mix(self.ambient, end.ambient),
-        }
-    }
-}
 
 #[repr(C)]
 pub(super) struct Input {
@@ -73,6 +17,13 @@ pub(super) struct Input {
     living: bool,
     clear: bool,
     snowman: bool,
+    bar: bool,
+    names: bool,
+    local: bool,
+    thunder: bool,
+    air: u8,
+    sky: [f32; 6],
+    borders: *const u8,
 }
 
 pub(super) struct Scene {
@@ -82,11 +33,11 @@ pub(super) struct Scene {
     changes: Vec<SemanticOp>,
     shape: (u16, u16),
     revision: SourceRevision,
-    weather: InstanceId,
+    environment: bool,
     living: Option<InstanceId>,
-    start: Weather,
-    current: Weather,
-    target: Weather,
+    start: EnvironmentReport,
+    current: EnvironmentReport,
+    target: EnvironmentReport,
     onset: i64,
     last: i64,
     due: Option<i64>,
@@ -96,7 +47,7 @@ impl Scene {
     fn new(mut profile: ViewProfile, rows: u16, cols: u16, now: i64) -> Option<Self> {
         profile.rows = rows;
         profile.cols = cols;
-        let mut engine = HostEngineSession::new(
+        let engine = HostEngineSession::new(
             1,
             profile,
             WorldConfig {
@@ -107,14 +58,9 @@ impl Scene {
             },
         )
         .ok()?;
-        let mut plan = fluitty_effects::weather_memory_plan();
-        let emit = plan.nodes.iter_mut().find(|n| n.label == "snow_emit")?;
-        emit.params
-            .insert("rate_per_sec".into(), ParamValue::Float(0.));
-        let weather = engine.install_plan(plan).ok()?;
-        let calm = Weather {
-            speed: 2.6,
-            ambient: -1.5,
+        let calm = EnvironmentReport {
+            ambient_c: -1.5,
+            precip_rate_scale: 0.,
             ..Default::default()
         };
         Some(Self {
@@ -127,7 +73,7 @@ impl Scene {
                 pane_id: 1,
                 ..Default::default()
             },
-            weather,
+            environment: false,
             living: None,
             start: calm,
             current: calm,
@@ -145,6 +91,7 @@ impl Scene {
         raw: &[BackmuxCell],
         mask: &[bool],
         marks: GetMarks,
+        borders: &[u8],
     ) -> Option<()> {
         let resized = self.shape != (rows, cols);
         if !resized
@@ -175,31 +122,47 @@ impl Scene {
         // feed_semantic_ops refreshes the whole canvas once per call.
         // Keep row order, but submit at most one batch per source commit.
         self.changes.clear();
-        self.changes.try_reserve(usize::from(rows)).ok()?;
-        let mut last_row = None;
+        self.changes.try_reserve(self.source.runs.len()).ok()?;
         for &run in &self.source.runs {
             let i = usize::from(run.row) * usize::from(cols);
             let span = i + usize::from(run.col_start)..i + usize::from(run.col_end);
-            for c in &mut self.source.cells[span.clone()] {
+            for j in span.clone() {
+                let c = &mut self.source.cells[j];
+                // Only host-tagged divider cells may influence flow.
+                // Their visible glyph remains in protected chrome.
+                if mask[j] && borders.get(j).is_some_and(|b| *b != 0) && run.row > 0 {
+                    *c = self.source.chrome[j];
+                    c.semantic = SemanticFlags(SemanticFlags::DIVIDER);
+                    continue;
+                }
                 match c.glyph {
                     GlyphRef::Blank | GlyphRef::Scalar(' ') => c.glyph = GlyphRef::Blank,
                     _ => c.semantic = SemanticFlags(SemanticFlags::TEXT_GLYPH),
                 }
             }
-            // This engine releases supports by row. Attribute-only redraws
-            // and protected popups must never dislodge accumulated snow.
-            if !resized
-                && last_row != Some(run.row)
-                && span
-                    .into_iter()
-                    .any(|j| self.shadow[j].ch != raw[j].ch || self.shadow[j].marks != raw[j].marks)
-            {
+            // The engine releases only the half-open columns in a run.
+            // Never widen a hole through an intact or color-only support.
+            if resized {
+                continue;
+            }
+            let mut changed = span
+                .filter(|&j| self.shadow[j].ch != raw[j].ch || self.shadow[j].marks != raw[j].marks)
+                .peekable();
+            while let Some(start) = changed.next() {
+                let mut end = start + 1;
+                while changed.next_if_eq(&end).is_some() {
+                    end += 1;
+                }
+                self.changes.try_reserve(1).ok()?;
                 self.changes.push(SemanticOp::WriteRun {
                     revision: self.revision,
-                    run,
+                    run: DamageRun {
+                        row: run.row,
+                        col_start: (start - i) as u16,
+                        col_end: (end - i) as u16,
+                    },
                     payload: None,
                 });
-                last_row = Some(run.row);
             }
         }
         if !self.changes.is_empty() {
@@ -233,11 +196,15 @@ impl Scene {
 
     fn advance(&mut self, input: &Input) -> Option<()> {
         let now = input.now;
-        let target = Weather::target(input, self.shape.1);
+        let target = input.report();
         if target != self.target {
             self.start = self.current;
             self.target = target;
             self.onset = now;
+        }
+        if !self.environment && (input.local || input.snow || input.rain > 0. || input.snowman) {
+            self.engine.apply_environment_report(&self.current);
+            self.environment = true;
         }
         if input.snowman && self.engine.snowman_count() == 0 {
             self.engine.spawn_snowman(0.7);
@@ -275,34 +242,9 @@ impl Scene {
         if self.due.is_none() {
             self.last = now;
         }
-        let next = self.start.between(self.target, now - self.onset);
-        for (label, key, a, b) in [
-            (
-                "snow_emit",
-                "snow_rate_per_sec",
-                self.current.rate,
-                next.rate,
-            ),
-            (
-                "snow_emit",
-                "rain_rate_per_sec",
-                self.current.rain,
-                next.rain,
-            ),
-            ("snow_emit", "snow_speed", self.current.speed, next.speed),
-            ("snow_emit", "wind_x", self.current.wind, next.wind),
-            (
-                "solar_thaw",
-                "ambient_c",
-                self.current.ambient,
-                next.ambient,
-            ),
-        ] {
-            if a != b {
-                self.engine
-                    .set_plan_param(self.weather, label, key, ParamValue::Float(b))
-                    .ok()?;
-            }
+        let next = environment::between(self.start, self.target, now - self.onset);
+        if self.environment && self.current != next {
+            self.engine.apply_environment_report(&next);
         }
         self.current = next;
         // Limit suspended-client debt. Ordinary late frames retain elapsed time.
@@ -354,7 +296,7 @@ unsafe extern "C" fn bm_scene_prepare(
             return None;
         }
         if s.scene.is_none() {
-            if !input.snow && input.rain <= 0. && !input.living && !input.snowman {
+            if !input.local && !input.snow && input.rain <= 0. && !input.living && !input.snowman {
                 return Some(());
             }
             s.scene = Some(Scene::new(
@@ -366,12 +308,28 @@ unsafe extern "C" fn bm_scene_prepare(
         }
         let len = usize::from(rows) * usize::from(cols);
         let scene = s.scene.as_mut()?;
+        let bottom = rows.saturating_sub(u16::from(input.bar)).max(1);
+        scene.engine.set_ground_bounds(Some(PlayableBounds {
+            row_start: u16::from(input.names && bottom > 1),
+            row_end: bottom,
+            col_start: 0,
+            col_end: cols,
+        }));
+        let borders = if input.borders.is_null() {
+            &[][..]
+        } else {
+            // SAFETY: C supplies a borrowed cols × playable rows line grid.
+            unsafe {
+                std::slice::from_raw_parts(input.borders, usize::from(cols) * usize::from(bottom))
+            }
+        };
         scene.sync(
             rows,
             cols,
             unsafe { std::slice::from_raw_parts(raw, len) },
             unsafe { std::slice::from_raw_parts(mask, len) },
             marks,
+            borders,
         )?;
         scene.advance(input)
     };
@@ -388,23 +346,46 @@ unsafe extern "C" fn bm_scene_prepare(
 // Synchronous, ordered SGR events from the console thread. A down
 // over empty terrain must leave the program's secondary button alone.
 #[no_mangle]
-unsafe extern "C" fn bm_scene_pointer(handle: *mut c_void, phase: u8, col: i32, row: i32) -> bool {
+unsafe extern "C" fn bm_scene_pointer(
+    handle: *mut c_void,
+    phase: u8,
+    col: i32,
+    row: i32,
+    now: i64,
+) -> bool {
     let Some(scene) = (unsafe { handle.cast::<Sink>().as_mut() }).and_then(|s| s.scene.as_mut())
     else {
         return false;
     };
     let engine = &mut scene.engine;
     let phase = match phase {
-        0 if engine.snowball_count() > 0 || engine.world().pool().dormant_count() > 0 => {
+        3 => PointerPhase::Move,
+        0 if scene.environment
+            || engine.snowball_count() > 0
+            || engine.world().pool().dormant_count() > 0 =>
+        {
             PointerPhase::Down
         }
         1 if engine.is_secondary_grabbed() => PointerPhase::Drag,
         2 if engine.is_secondary_grabbed() => PointerPhase::Up,
         _ => return false,
     };
-    engine.handle_pointer_event(true, phase, col as f32, row as f32);
-    if phase == PointerPhase::Down && !engine.world().snowballs().balls().iter().any(|b| b.held) {
-        engine.handle_pointer_event(true, PointerPhase::Up, col as f32, row as f32);
+    let stamp = now.max(0) as u64;
+    engine.handle_pointer_event_timed(
+        phase != PointerPhase::Move,
+        phase,
+        col as f32,
+        row as f32,
+        stamp,
+    );
+    if phase == PointerPhase::Move {
+        return false;
+    }
+    if phase == PointerPhase::Down
+        && engine.world().snow_ref().hand.balls.held.is_none()
+        && !engine.world().snowballs().balls().iter().any(|b| b.held)
+    {
+        engine.handle_pointer_event_timed(true, PointerPhase::Up, col as f32, row as f32, stamp);
         return false;
     }
     true

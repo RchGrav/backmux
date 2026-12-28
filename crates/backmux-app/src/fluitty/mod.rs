@@ -4,7 +4,10 @@ mod cells;
 mod scene;
 #[cfg(not(feature = "fx"))]
 #[no_mangle]
-extern "C" fn bm_scene_pointer(_: *mut c_void, _: u8, _: i32, _: i32) -> bool {
+extern "C" fn bm_scene_scroll(_: *mut c_void, _: i32, _: i32, _: i32, _: i32, _: i32) {}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_pointer(_: *mut c_void, _: u8, _: i32, _: i32, _: i64) -> bool {
     false
 }
 

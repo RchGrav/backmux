@@ -4,13 +4,13 @@
 #include "backmux/app.h"
 #include <math.h>
 
-enum { MANUAL_OFF, MANUAL_LIGHT, MANUAL_SNOW, MANUAL_HEAVY, MANUAL_BLIZZARD, RAIN, THAW, LOCAL };
+enum { MANUAL_OFF, MANUAL_LIGHT, MANUAL_SNOW, MANUAL_HEAVY, MANUAL_BLIZZARD, RAIN, THAW, LOCAL, STORM };
 static const char *const choices[] = {
-    "End precipitation", "Flurries", "Snow", "Heavy snow", "Blizzard", "Rain", "Thaw", "Local weather", "Snowman",
+    "End precipitation", "Flurries", "Snow", "Heavy snow", "Blizzard", "Rain", "Thaw", "Local weather", "Thunderstorm", "Snowman",
     "Living Type", "Clear scene"
 };
-static const char keys[] = "ofshbrtwmlx";
-enum { HEIGHT = 14, WIDTH = 33 };
+static const char keys[] = "ofshbrtwdmlx";
+enum { HEIGHT = 15, WIDTH = 33 };
 
 static int left(const struct mux *m) { return (m->tcols - WIDTH) / 2; }
 static int top(const struct mux *m) { return (m->arows - HEIGHT) / 2; }
@@ -19,11 +19,11 @@ void mux_scene_draw(struct mux *m) {
     int x = left(m), y = top(m);
     if (m->tcols < WIDTH || m->arows < HEIGHT) {
         m->fl = FL_NONE;
-        mux_notice(m, "Effects need 33 columns and 14 rows.");
+        mux_notice(m, "Effects need 33 columns and 15 rows.");
         return;
     }
     mux_draw_frame(m, y, x, HEIGHT, WIDTH, "Effects", "Esc Close");
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < 12; i++) {
         char label[48];
         snprintf(label, sizeof(label), "%c   %s", keys[i], choices[i]);
         if (i == m->scene.mode) mux_put(m, y + i + 1, x + 2, 1, "●", &ST_KEY);
@@ -31,7 +31,7 @@ void mux_scene_draw(struct mux *m) {
     }
     char value[40];
     snprintf(value, sizeof(value), "−    Snowfall %3d%%    +", m->scene.percent);
-    mux_put(m, y + 12, x + 4, WIDTH - 6, value, &ST_KEY);
+    mux_put(m, y + 13, x + 4, WIDTH - 6, value, &ST_KEY);
 }
 
 void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n) {
@@ -49,7 +49,7 @@ void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n) {
         int i = (int)(choice - keys);
         if (i == LOCAL && !m->weather.monitoring) {
             mux_notice(m, "Set a weather location first.");
-        } else if (i <= LOCAL) m->scene.mode = i;
+        } else if (i <= STORM) m->scene.mode = i;
         else if (key == 'm') m->scene.snowman = true;
         else if (key == 'l') m->scene.living = true;
         else m->scene.mode = MANUAL_OFF, m->scene.clear = true, m->scene.grabbed = false;
@@ -61,8 +61,8 @@ void mux_scene_mouse(struct mux *m, int col, int row) {
     int x = col - left(m), y = row - top(m);
     unsigned char key = 27;
     if (x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT) {
-        if (y >= 1 && y <= 11) key = keys[y - 1];
-        else if (y == 12) key = x < WIDTH / 2 ? '-' : '+';
+        if (y >= 1 && y <= 12) key = keys[y - 1];
+        else if (y == 13) key = x < WIDTH / 2 ? '-' : '+';
         else return;
     }
     mux_scene_key(m, &key, 1);
@@ -74,18 +74,25 @@ void mux_scene_prepare(struct mux *m) {
     int mode = m->scene.mode;
     bool local = mode == LOCAL;
     bool valid = m->weather.monitoring && (sky->source == 3 || sky->source == 4);
+    bool storm = mode == STORM;
+    struct compositor *c = m->comp;
+    bool bar = mux_bar_on(m);
     struct bm_scene_input input = {
         .now = m->now, .percent = m->scene.percent,
         .wind = local ? (valid ? sky->wind : 0) : mode == MANUAL_BLIZZARD ? 0.85f : 0,
-        .celsius = local && valid ? sky->celsius : mode == THAW ? 8.f : mode == RAIN ? 3.f : NAN,
-        .rain = local && valid ? sky->rain : mode == RAIN ? 0.55f : 0.f,
+        .celsius = local && valid ? sky->celsius : mode == THAW ? 8.f : storm ? 16.f : mode == RAIN ? 3.f : NAN,
+        .rain = local && valid ? sky->rain : storm ? 0.8f : mode == RAIN ? 0.55f : 0.f,
         .severity = local ? sky->snow_severity : mode == MANUAL_LIGHT ? 1 :
                     mode == MANUAL_HEAVY ? 2 : mode == MANUAL_BLIZZARD ? 3 : 0,
         .snow = local ? valid && sky->snow : mode >= MANUAL_LIGHT && mode <= MANUAL_BLIZZARD,
+        .bar = bar, .names = mux_info_on(m), .local = storm || (local && valid),
+        .thunder = storm || sky->thunder, .air = storm ? BM_NORMAL : sky->air,
+        .sky = {sky->arc, sky->daylight, storm ? 1.f : sky->cloud, sky->latitude, sky->sidereal, sky->moon},
+        .borders = !m->dry && m->borders.w == c->cols && m->borders.h == c->rows - (int)bar &&
+                   m->borders.h > 0 ? m->borders.cell : NULL,
         .snowman = m->scene.snowman, .living = m->scene.living, .clear = m->scene.clear,
     };
     m->scene.living = m->scene.clear = m->scene.snowman = false;
-    struct compositor *c = m->comp;
     if (c->rows <= 0 || c->cols <= 0 || c->rows > UINT16_MAX || c->cols > UINT16_MAX) return;
     if (!bm_scene_prepare(m->presenter, &input, c->rows, c->cols, c->frame, c->chrome, backmux_marks)) {
         m->scene.mode = MANUAL_OFF;

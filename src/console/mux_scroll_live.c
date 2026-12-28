@@ -1,6 +1,7 @@
 /* The terminal keeps receiving output while the user reads history.
  * Only the rows below the history boundary follow the live primary grid. */
 #include "mux_scroll_internal.h"
+#include "backmux/app_fluitty.h"
 
 static bool mixed(const struct mux_scroll *s) {
     return s && s->ready && s->spatial_up + s->pushed < (uint64_t)s->rows &&
@@ -21,6 +22,7 @@ struct feed {
     struct mux *m;
     struct pane *p;
     struct mux_scroll *view;
+    int left, right, lines;
 };
 
 static void clear_history(void *ctx);
@@ -47,6 +49,17 @@ static void clear_history(void *ctx) {
 
 static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
     struct feed *f = ctx;
+    /* One updraft per feed, scoped to the nonblank displaced text. */
+    if (f->m && f->m->scene.mode && f->p->visible && !f->view && !mux_play_on(f->m, f->p)) {
+        int l = 0, r = cols;
+        while (l < r && (!cells[l].ch || cells[l].ch == ' ')) l++;
+        while (r > l && (!cells[r - 1].ch || cells[r - 1].ch == ' ')) r--;
+        if (l < r) {
+            if (!f->lines || l < f->left) f->left = l;
+            if (r > f->right) f->right = r;
+            if (f->lines < UINT16_MAX) f->lines++;
+        }
+    }
     if (!f->p->live_cols) {
         f->p->live_cols = cols;
         if (!f->p->live_rows) f->p->live_rows = bm_live_rows_new();
@@ -64,10 +77,12 @@ static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
 }
 
 void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t len) {
-    struct feed f = {m, p, m && m->scroll && m->scroll->pane == p ? m->scroll : NULL};
+    struct feed f = {.m = m, .p = p, .view = m && m->scroll && m->scroll->pane == p ? m->scroll : NULL};
     backmux_screen_set_hooks(p->scr, p->live_cols >= 0 || mixed(f.view) ? &collect : &watch, &f);
     backmux_screen_feed(p->scr, bytes, len);
     backmux_screen_set_hooks(p->scr, NULL, NULL);
+    if (f.lines)
+        bm_scene_scroll(m->presenter, p->col + f.left, p->col + f.right, p->row, p->row + p->rows, f.lines);
     if (mixed(f.view)) f.view->live_dirty = true;
 }
 

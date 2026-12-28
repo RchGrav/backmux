@@ -11,6 +11,13 @@ fn request() -> Input {
         celsius: f32::NAN,
         rain: 0.,
         snowman: false,
+        bar: false,
+        names: false,
+        local: false,
+        thunder: false,
+        air: 0,
+        sky: [0.; 6],
+        borders: std::ptr::null(),
         percent: 100,
         severity: 0,
         snow: true,
@@ -62,7 +69,7 @@ fn fixture() -> (Scene, Vec<BackmuxCell>) {
     for c in &mut raw[240..279] {
         c.ch = 65;
     }
-    s.sync(12, 40, &raw, &[false; 480], marks).unwrap();
+    s.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
     (s, raw)
 }
 
@@ -93,10 +100,20 @@ fn reversing_a_front_preserves_stock_and_sleeps_until_source_changes() {
     assert!(s.engine.world().pool().dormant_count() >= before);
     assert_eq!(s.due, None);
     raw[240].attrs = 1;
-    s.sync(12, 40, &raw, &[false; 480], marks).unwrap();
+    s.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
     assert_eq!(s.engine.next_deadline_ns(), None);
-    raw[241].ch = 32;
-    s.sync(12, 40, &raw, &[false; 480], marks).unwrap();
+    // Choose an occupied support, now that release is column-scoped.
+    let pool = s.engine.world().pool();
+    let x = pool
+        .dormant_page_indices()
+        .iter()
+        .filter_map(|&i| pool.page(i))
+        .find(|page| page.support_row == Some(6) && page.count > 0)
+        .expect("parked on text")
+        .x[0] as usize;
+    assert!(x < 39);
+    raw[240 + x].ch = 32;
+    s.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
     assert!(s.engine.next_deadline_ns().is_some());
     s.advance(&q).unwrap();
     assert_eq!(s.due, Some(q.now + 16));
@@ -111,7 +128,7 @@ fn live_type_returns_after_edit_and_resize() {
     s.advance(&q).unwrap();
     assert!(!s.engine.all_active_leases().is_empty());
     raw[255].ch = 66;
-    s.sync(12, 40, &raw, &[false; 480], marks).unwrap();
+    s.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
     q.living = false;
     for frame in 1..=50 {
         q.now = frame * 16;
@@ -122,7 +139,7 @@ fn live_type_returns_after_edit_and_resize() {
     assert_eq!(s.source.cells[255].glyph, GlyphRef::Scalar('B'));
     q.living = true;
     s.advance(&q).unwrap();
-    s.sync(15, 32, &raw, &[false; 480], marks).unwrap();
+    s.sync(15, 32, &raw, &[false; 480], marks, &[]).unwrap();
     assert!(s.engine.all_active_leases().is_empty());
 }
 #[test]
@@ -214,12 +231,12 @@ fn snow_rain_reversal_roll_and_thaw_use_one_world() {
     };
     let handle = std::ptr::from_mut(&mut sink).cast();
     unsafe {
-        assert!(!bm_scene_pointer(handle, 1, 5, 11));
-        assert!(bm_scene_pointer(handle, 0, 5, 11));
+        assert!(!bm_scene_pointer(handle, 1, 5, 11, q.now));
+        assert!(bm_scene_pointer(handle, 0, 5, 11, q.now));
         for x in 6..25 {
-            assert!(bm_scene_pointer(handle, 1, x, 11));
+            assert!(bm_scene_pointer(handle, 1, x, 11, q.now));
         }
-        assert!(bm_scene_pointer(handle, 2, 25, 11));
+        assert!(bm_scene_pointer(handle, 2, 25, 11, q.now));
     }
     let mut s = sink.scene.take().unwrap();
     assert!(!s.engine.is_secondary_grabbed());
@@ -244,23 +261,129 @@ fn snow_rain_reversal_roll_and_thaw_use_one_world() {
 }
 
 #[test]
-fn many_scattered_edits_produce_one_ordered_batch_with_one_wake_per_row() {
+fn many_scattered_edits_produce_one_ordered_batch_with_every_changed_span() {
     let (mut scene, mut raw) = fixture();
     for y in 0..12 {
         for x in [1, 5, 24] {
             raw[y * 40 + x].ch = 'Z' as u32;
         }
     }
-    scene.sync(12, 40, &raw, &[false; 480], marks).unwrap();
-    assert_eq!(scene.changes.len(), 12);
+    scene.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
+    assert_eq!(scene.changes.len(), 36);
     for (y, op) in scene.changes.iter().enumerate() {
         let SemanticOp::WriteRun { revision, run, .. } = op else {
             panic!("unexpected source change")
         };
-        assert_eq!(usize::from(run.row), y);
+        assert_eq!(usize::from(run.row), y / 3);
+        assert_eq!(run.col_start, [1, 5, 24][y % 3]);
+        assert_eq!(run.col_end, run.col_start + 1);
         assert_eq!(*revision, scene.revision);
     }
     raw[0].fg = [1, 2, 3];
-    scene.sync(12, 40, &raw, &[false; 480], marks).unwrap();
+    scene.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
     assert!(scene.changes.is_empty());
+}
+
+#[test]
+fn reports_drive_environment_without_duplicate_plan_precipitation() {
+    let (mut scene, _) = fixture();
+    let mut q = request();
+    q.local = true;
+    q.celsius = -6.;
+    q.wind = -0.3;
+    q.severity = 3;
+    for frame in 0..=150 {
+        q.now = frame * 16;
+        scene.advance(&q).unwrap();
+    }
+    let snow = scene.engine.environment_stock();
+    assert!(snow.airborne_flakes > 0);
+    assert_eq!(scene.engine.environment_report().wind_x, -0.3);
+    assert_eq!(scene.engine.world().pool().total_particles(), 0);
+    q.snow = false;
+    q.rain = 0.8;
+    q.celsius = 16.;
+    q.thunder = true;
+    scene.advance(&q).unwrap();
+    assert_eq!(
+        scene.engine.environment_stock().airborne_flakes,
+        snow.airborne_flakes
+    );
+    let mut lightning = false;
+    for _ in 0..250 {
+        q.now += 16;
+        scene.advance(&q).unwrap();
+        lightning |= scene.engine.environment_stock().active_lightning_segments > 0;
+    }
+    assert!(lightning);
+    assert!(scene.engine.environment_stock().airborne_raindrops > 0);
+    assert_eq!(scene.engine.world().pool().total_particles(), 0);
+    q.local = false;
+    q.rain = 0.;
+    scene.advance(&q).unwrap();
+    let report = scene.engine.environment_report();
+    assert_eq!(report.snow_severity, SnowSeverity::Off);
+    assert_eq!(report.thunder_intensity, 0.);
+    assert_eq!(report.rain_flux, 0.);
+    assert!(scene.engine.environment_stock().airborne_raindrops > 0);
+}
+
+#[test]
+fn geometry_hover_and_updraft_reach_the_engine() {
+    let (scene, mut raw) = fixture();
+    let mut sink = Sink {
+        scene: Some(scene),
+        grid: Grid::default(),
+        revision: 1,
+        presenter: HostOutputSession::new(ViewProfile::default(), PerformancePolicy::Uncapped),
+    };
+    let handle = std::ptr::from_mut(&mut sink).cast();
+    let mut mask = [false; 480];
+    let mut grid = [0u8; 440];
+    mask[84] = true;
+    grid[84] = 1;
+    raw[84].ch = '│' as u32;
+    let mut q = request();
+    q.local = true;
+    q.borders = grid.as_ptr();
+    q.bar = true;
+    q.names = true;
+    unsafe {
+        assert!(bm_scene_prepare(
+            handle,
+            &q,
+            12,
+            40,
+            raw.as_ptr(),
+            mask.as_ptr(),
+            marks
+        ));
+        assert!(!bm_scene_pointer(handle, 3, 2, 8, 20));
+        assert!(!bm_scene_pointer(handle, 3, 24, 5, 40));
+        environment::bm_scene_scroll(handle, -1, 10, 0, 12, 6);
+        q.now = 48;
+        assert!(bm_scene_prepare(
+            handle,
+            &q,
+            12,
+            40,
+            raw.as_ptr(),
+            mask.as_ptr(),
+            marks
+        ));
+    }
+    let scene = sink.scene.unwrap();
+    assert_eq!(
+        scene.engine.ground_bounds(),
+        PlayableBounds::new(1, 11, 0, 40)
+    );
+    assert!(scene.source.cells[84]
+        .semantic
+        .contains(SemanticFlags::DIVIDER));
+    assert!(scene.source.chrome[84]
+        .semantic
+        .contains(SemanticFlags::PROTECTED_CHROME));
+    let stock = scene.engine.environment_stock();
+    assert!(stock.updraft_energy > 0.);
+    assert!(stock.wake_count > 0);
 }

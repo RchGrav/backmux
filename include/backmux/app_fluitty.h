@@ -22,10 +22,16 @@ struct bm_scene_input {
     uint16_t percent;
     uint8_t severity;
     bool snow, living, clear, snowman;
+    bool bar, names, local, thunder;
+    uint8_t air;
+    float sky[6];
+    const uint8_t *borders; /* borrowed cols × (rows - bar) line grid or NULL */
 };
 bool bm_scene_prepare(void *session, const struct bm_scene_input *input, uint16_t rows, uint16_t cols,
                       const struct backmux_cell *cells, const bool *chrome, const uint32_t *(*marks)(uint32_t));
-/* Secondary button only, phases 0 down, 1 drag, 2 up. Returns consumed. */
-bool bm_scene_pointer(void *session, uint8_t phase, int col, int row);
+/* Secondary button phases 0 down, 1 drag, 2 up. Phase 3 observes hover. Returns consumed. */
+bool bm_scene_pointer(void *session, uint8_t phase, int col, int row, int64_t now);
+/* Half-open screen coordinates of live primary output. */
+void bm_scene_scroll(void *session, int left, int right, int top, int bottom, int lines);
 int64_t bm_scene_due(const void *session, int64_t now);
 void bm_scene_capture(const void *session, struct backmux_cell *copy, size_t len);
