@@ -107,6 +107,7 @@ export async function showPanel(key, ws) {
         pinot: 'Pinot recording',
         archive: 'Archive',
         log: 'Output log',
+        raw: 'Raw log',
         text: 'Plain text',
         html: 'HTML player',
         video: 'MP4 video',

@@ -127,7 +127,17 @@ await fixture(async ({ page, browser, origin, bm, api, token }) => {
   await watch.locator('#auth-form button').click()
   await watch.locator('.pane[data-state=Viewing]').waitFor()
   assert.ok(await watch.locator('#new').isHidden())
-  assert.ok(await watch.locator('#export').isHidden())
+  await watch.locator('#export').click()
+  const downloads = watch.locator('#content a[download]')
+  await downloads.first().waitFor()
+  const formats = await downloads.evaluateAll((links) =>
+    links.map((link) => new URL(link.href).searchParams.get('format')),
+  )
+  assert.deepEqual(formats.sort(), ['log', 'text'])
+  const exportUrl = origin + '/api/terminal/' + id + '/export?format='
+  for (const format of formats) assert.equal((await viewer.request.get(exportUrl + format)).status(), 200)
+  for (const format of ['pinot', 'archive', 'raw', 'html', 'video'])
+    assert.equal((await viewer.request.get(exportUrl + format)).status(), 403)
   const forbidden = await viewer.request.post(origin + '/api/terminals', { data: { console: true } })
   assert.equal(forbidden.status(), 403)
   assert.equal(terminals().length, 2)
@@ -222,4 +232,63 @@ await fixture(async ({ page, browser, origin, bm, api, token }) => {
   })
   assert.deepEqual(errors, [])
   console.log('PASS sign out without stopping managed programs')
+})
+
+await fixture(async ({ page, origin, bm }) => {
+  await page.goto(origin)
+  const panes = page.locator('.pane[data-state=Connected]')
+  for (const index of [0, 1]) {
+    await page.click('#new')
+    await panes.nth(index).waitFor()
+  }
+
+  // Delay only the response. The manager has already started a real shell.
+  let release, ready
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  const started = new Promise((resolve) => {
+    ready = resolve
+  })
+  await page.route('**/api/terminals', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    ready()
+    await pending
+    await route.fulfill({ response })
+  })
+  await page.click('#new')
+  await started
+  await page.frameLocator('iframe').first().locator('[data-frame]').click()
+  release()
+  await panes.nth(2).waitFor()
+  await page.unroute('**/api/terminals')
+  const ids = new URL(page.url()).searchParams.getAll('session')
+  assert.equal(new URL(page.url()).searchParams.get('active'), ids[0])
+  assert.ok(await panes.first().evaluate((n) => n.contains(document.activeElement)))
+  await page.keyboard.type('echo $((40+825))')
+  await page.keyboard.press('Enter')
+  bm('wait', ids[0], '--match', '865', '--timeout', '5000')
+  assert.ok(!bm('screenshot', ids[2], '--text').includes('865'))
+  console.log('PASS delayed launch respects pane selection and keyboard destination')
+
+  await page.setViewportSize({ width: 760, height: 520 })
+  const third = page.frameLocator('iframe').nth(2)
+  await third.locator('[data-frame]').click()
+  await page.click('#find')
+  await third.locator('[data-search-input]').waitFor()
+  const figure = third.locator('figure')
+  await figure.click({ trial: true })
+  assert.ok((await figure.boundingBox()).height >= 80)
+  for (const selector of ['[data-search-input]', '[data-scrub]', '[data-settings]'])
+    await third.locator(selector).click({ trial: true })
+  await page.keyboard.press('Escape')
+  await page.frameLocator('iframe').nth(1).locator('[data-frame]').click()
+  await page.reload()
+  await panes.nth(2).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('active'), ids[1])
+  const restored = await panes.nth(1).boundingBox()
+  const grid = await page.locator('#grid').boundingBox()
+  assert.ok(restored.y >= grid.y && restored.y + restored.height <= grid.y + grid.height)
+  console.log('PASS small split keeps terminal, Find controls and restored selection reachable')
 })

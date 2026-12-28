@@ -26,7 +26,9 @@
   display: grid;
   gap: 7px;
   margin: 0 12px;
-  grid-auto-rows: minmax(0, 1fr);
+  /* Leave space for a terminal above wrapped playback and search controls. */
+  overflow: auto;
+  grid-auto-rows: minmax(320px, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 #grid:is([data-count='2'], [data-count='3'], [data-count='4']) {
@@ -266,6 +268,9 @@ label select {
    original grid allocation while expanding only the selected view. */
 #grid {
   position: relative;
+}
+#grid.zoom {
+  overflow: clip;
 }
 #grid.zoom .pane:not(.active) {
   visibility: hidden;

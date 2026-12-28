@@ -20,6 +20,7 @@ class Workspace {
   settings = { ...defaults }
   zoom = false
   busy = false
+  selection = 0
 
   constructor(session) {
     this.api = api
@@ -39,7 +40,7 @@ class Workspace {
     $('#role').textContent = this.operator ? 'Operator' : 'Viewer · read only'
     $('#connection').append(location.host)
     $('#context').textContent = location.protocol === 'https:' ? 'HTTPS' : 'HTTP'
-    $('#create').hidden = $('#export').hidden = !this.operator
+    $('#create').hidden = !this.operator
     $('#new').onclick = () => this.launch()
     $('#launch').onclick = () => showPanel('launch', this)
     $('#refresh').onclick = () => this.refresh(true)
@@ -161,7 +162,10 @@ class Workspace {
         if (ids.length) {
           for (const id of ids) this.open(this.item(id) || { id, name: id, missing: true })
           const current = this.panes.find((pane) => pane.id === query.get('active'))
-          if (current) this.activate(current)
+          if (current) {
+            this.activate(current)
+            current.reveal()
+          }
         } else if (!query.has('empty')) {
           const first = this.items.find((item) => !unavailable(item))
           if (first) this.open(first)
@@ -193,6 +197,7 @@ class Workspace {
   async launch(options = {}, replace = null) {
     if (!this.operator || this.busy) return
     if (this.panes.length >= 4 && !replace) replace = this.active
+    const selection = this.selection
     this.busy = true
     this.hideMobile()
     this.render()
@@ -209,7 +214,8 @@ class Workspace {
       }
       if (this.lifecycle.signal.aborted) return
       const item = this.item(id)
-      this.open(item || { id, name: result.name, live: true, resize_available: true }, replace)
+      const foreground = selection === this.selection
+      this.open(item || { id, name: result.name, live: true, resize_available: true }, replace, foreground)
     } catch (error) {
       failure(error, () => this.refresh())
     } finally {
@@ -259,18 +265,24 @@ class Workspace {
     if (!options.length && !this.operator) body.append(el('p', 'There are no other terminals to view.'))
   }
 
-  open(item, replace = null) {
-    this.hideMobile()
+  open(item, replace = null, foreground = true) {
     const found = this.panes.find((p) => p.id === item.id)
+    // A delayed launch may add a view, but never replace or focus a pane
+    // after the user made another selection. The shell stays in the list.
+    if (!foreground && (found || replace || !this.active || this.panes.length >= 4)) return
+    if (foreground) {
+      this.selection++
+      this.hideMobile()
+    }
     if (found) {
       this.activate(found)
       if (!found.frame) this.reconnect(found)
       else found.focus()
+      found.reveal()
       return
     }
     if (!replace && this.panes.length >= 4) replace = this.active
     const pane = new Pane(item, this)
-    this.zoom = false
     if (replace && this.panes.includes(replace)) {
       replace.clear()
       replace.node.replaceWith(pane.node)
@@ -279,38 +291,40 @@ class Workspace {
       this.panes.push(pane)
       $('#grid').append(pane.node)
     }
-    this.active = pane
+    if (foreground) {
+      this.active = pane
+      this.zoom = false
+    }
     this.render()
+    if (foreground) pane.reveal()
     pane.connect(item)
-    pane.frame?.addEventListener(
-      'load',
-      () => {
-        if (document.activeElement === $('#filter') || $('dialog').open) return
-        pane.focus()
-      },
-      { once: true },
-    )
   }
 
   remove(pane) {
+    this.selection++
     pane.clear()
     pane.node.remove()
     this.panes = this.panes.filter((p) => p !== pane)
     this.zoom = false
     if (this.active === pane) this.active = this.panes.at(-1)
     this.render()
+    this.active?.reveal()
     this.active?.focus()
   }
 
   activate(pane) {
-    if (this.active === pane || !this.panes.includes(pane)) return
+    if (!this.panes.includes(pane)) return
+    this.selection++
+    if (this.active === pane) return
     this.active = pane
     this.render()
   }
 
   maximize() {
+    this.selection++
     this.zoom = !this.zoom
     this.render()
+    this.active?.reveal()
     this.active?.focus()
   }
 
@@ -345,7 +359,7 @@ class Workspace {
   updateToolbar() {
     const ready = ['Connected', 'Viewing'].includes(this.active?.node.dataset.state)
     $('#find').disabled = $('#timeline').disabled = !ready
-    $('#export').disabled = !this.active || !this.operator
+    $('#export').disabled = !this.active
   }
 
   render() {

@@ -376,7 +376,6 @@ nav small,
   }
   #layout #grid:not([data-count='1']) {
     grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: minmax(240px, 1fr);
   }
   #layout #grid .pane:first-child {
     grid-row: auto;
