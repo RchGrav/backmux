@@ -9,6 +9,7 @@ use std::ffi::c_void;
 struct Sink {
     presenter: HostOutputSession,
     revision: u64,
+    grid: Grid,
 }
 
 #[no_mangle]
@@ -22,34 +23,83 @@ unsafe extern "C" fn demo_drop(ptr: *mut c_void) {
 type GetMarks = unsafe extern "C" fn(u32) -> *const u32;
 type WriteAll = unsafe extern "C" fn(i32, *const c_void, usize) -> i32;
 
-fn convert(
-    raw: &[BackmuxCell],
-    marks: GetMarks,
-    table: &mut ClusterTable,
-) -> Option<Vec<CellRecord>> {
-    let mut out = Vec::new();
-    out.try_reserve_exact(raw.len()).ok()?;
-    for c in raw {
-        let mut buf = ['\0'; MAX_COMBINING_MARKS];
-        let mut n = 0;
-        if c.marks != 0 {
-            // SAFETY: process-interned sequence, terminated by zero.
-            let p = unsafe { marks(c.marks) };
-            if p.is_null() {
-                return None;
-            }
-            for ch in &mut buf {
-                let v = unsafe { *p.add(n) };
-                if v == 0 {
-                    break;
+// The C shadow is valid only after successful output. Scan it once until
+// the host publishes damage. No C references survive this call.
+#[derive(Default)]
+struct Grid {
+    cells: Vec<CellRecord>,
+    clusters: ClusterTable,
+    runs: Vec<DamageRun>,
+}
+
+impl Grid {
+    fn update(
+        &mut self,
+        raw: &[BackmuxCell],
+        previous: Option<&[BackmuxCell]>,
+        cols: u16,
+        marks: GetMarks,
+    ) -> Option<()> {
+        self.runs.clear();
+        // Limit the lifetime of interned clusters under continuous text churn.
+        let rebuild =
+            previous.is_none() || self.cells.len() != raw.len() || self.clusters.len() > raw.len();
+        if rebuild {
+            self.clusters.clear();
+            self.cells.clear();
+            self.cells.try_reserve_exact(raw.len()).ok()?;
+            self.cells.resize(raw.len(), CellRecord::default());
+        }
+        let stride = usize::from(cols);
+        for (y, row) in raw.chunks_exact(stride).enumerate() {
+            let start = y * stride;
+            let mut span = None;
+            for (x, c) in row.iter().enumerate() {
+                let index = start + x;
+                if !rebuild && previous?.get(index) == Some(c) {
+                    if let Some(left) = span.take() {
+                        self.runs.push(DamageRun {
+                            row: y as u16,
+                            col_start: left,
+                            col_end: x as u16,
+                        });
+                    }
+                    continue;
                 }
-                *ch = char::from_u32(v)?;
-                n += 1;
+                span.get_or_insert(x as u16);
+                self.cells[index] = convert(c, marks, &mut self.clusters)?;
+            }
+            if let Some(left) = span {
+                self.runs.push(DamageRun {
+                    row: y as u16,
+                    col_start: left,
+                    col_end: cols,
+                });
             }
         }
-        out.push(project(c, &buf[..n], SemanticFlags::NONE, table)?);
+        Some(())
     }
-    Some(out)
+}
+
+fn convert(c: &BackmuxCell, marks: GetMarks, table: &mut ClusterTable) -> Option<CellRecord> {
+    let mut buf = ['\0'; MAX_COMBINING_MARKS];
+    let mut n = 0;
+    if c.marks != 0 {
+        // SAFETY: process-interned sequence, terminated by zero.
+        let p = unsafe { marks(c.marks) };
+        if p.is_null() {
+            return None;
+        }
+        for ch in &mut buf {
+            let v = unsafe { *p.add(n) };
+            if v == 0 {
+                break;
+            }
+            *ch = char::from_u32(v)?;
+            n += 1;
+        }
+    }
+    project(c, &buf[..n], SemanticFlags::NONE, table)
 }
 
 // Input arrays and callbacks come from live.c in this test binary only.
@@ -57,6 +107,7 @@ fn convert(
 unsafe extern "C" fn demo_frame(
     handle: *mut *mut c_void,
     raw: *const BackmuxCell,
+    previous: *const BackmuxCell,
     dims: *const u16,
     modes: *const u8,
     title: *const u8,
@@ -82,10 +133,10 @@ unsafe extern "C" fn demo_frame(
     }
     // SAFETY: the caller borrows the complete row-major frame for this call.
     let raw = unsafe { std::slice::from_raw_parts(raw, usize::from(rows) * usize::from(cols)) };
-    let mut clusters = ClusterTable::new();
-    let Some(cells) = convert(raw, marks, &mut clusters) else {
-        return -1;
-    };
+    // SAFETY: live.c supplies NULL on invalidation or resize, otherwise
+    // the same-sized immutable comp_shown shadow.
+    let previous =
+        (!previous.is_null()).then(|| unsafe { std::slice::from_raw_parts(previous, raw.len()) });
     let links = Osc8LinkTable::new();
     let slot = unsafe { &mut *handle };
     if slot.is_null() {
@@ -101,11 +152,15 @@ unsafe extern "C" fn demo_frame(
                 PerformancePolicy::Uncapped,
             ),
             revision: 0,
+            grid: Grid::default(),
         }))
         .cast();
     }
     // SAFETY: UI thread alone owns the handle until demo_drop.
     let sink = unsafe { &mut *(*slot).cast::<Sink>() };
+    if sink.grid.update(raw, previous, cols, marks).is_none() {
+        return -1;
+    }
     let profile = sink.presenter.profile_mut();
     profile.rows = rows;
     profile.cols = cols;
@@ -115,8 +170,8 @@ unsafe extern "C" fn demo_frame(
         revision: sink.revision,
         rows,
         cols,
-        cells: &cells,
-        clusters: &clusters,
+        cells: &sink.grid.cells,
+        clusters: &sink.grid.clusters,
         links: &links,
         row_lineage: &[],
         protected_layers: &[],
@@ -136,7 +191,10 @@ unsafe extern "C" fn demo_frame(
         bell_count: u32::from(m[8]),
         title: String::from_utf8_lossy(title).into_owned(),
     };
-    let Ok(slice) = sink.presenter.present_clean_frame(&frame, None, &want) else {
+    let Ok(slice) = sink
+        .presenter
+        .present_clean_frame(&frame, Some(&sink.grid.runs), &want)
+    else {
         return -1;
     };
     if slice.bytes.is_empty() {
@@ -155,4 +213,84 @@ unsafe extern "C" fn demo_frame(
     };
     sink.presenter.on_output_progress(progress);
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn marks(id: u32) -> *const u32 {
+        static ACCENT: [u32; 2] = [0x301, 0];
+        if id == 1 {
+            ACCENT.as_ptr()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    #[test]
+    fn cold_edit_erase_and_invalidate() {
+        let mut g = Grid::default();
+        let blank = BackmuxCell {
+            width: 1,
+            ..Default::default()
+        };
+        let a = [blank; 12];
+        g.update(&a, None, 6, marks).unwrap();
+        assert_eq!(g.runs.len(), 2);
+        g.update(&a, Some(&a), 6, marks).unwrap();
+        assert!(g.runs.is_empty());
+        let mut b = a;
+        b[0].attrs = 0x80;
+        b[4].ch = '界' as u32;
+        b[4].width = 2;
+        b[5].width = 0;
+        b[6].ch = 'e' as u32;
+        b[6].marks = 1;
+        b[11].bg = [1, 2, 3];
+        g.update(&b, Some(&a), 6, marks).unwrap();
+        let bounds: Vec<_> = g
+            .runs
+            .iter()
+            .map(|r| (r.row, r.col_start, r.col_end))
+            .collect();
+        assert_eq!(bounds, [(0, 0, 1), (0, 4, 6), (1, 0, 1), (1, 5, 6)]);
+        let mut cold = Grid::default();
+        cold.update(&b, None, 6, marks).unwrap();
+        assert_eq!(g.cells, cold.cells);
+        assert_eq!(g.clusters, cold.clusters);
+        g.update(&a, Some(&b), 6, marks).unwrap();
+        cold.update(&a, None, 6, marks).unwrap();
+        assert_eq!(g.cells, cold.cells);
+        g.update(&a, None, 4, marks).unwrap();
+        assert_eq!(g.runs.len(), 3);
+        assert!(g.clusters.is_empty());
+    }
+
+    #[test]
+    fn cluster_churn_cannot_reuse_stale_handles() {
+        let mut g = Grid::default();
+        let mut prev = None;
+        for ch in 'a'..='z' {
+            let next = [BackmuxCell {
+                width: 1,
+                ch: ch as u32,
+                marks: 1,
+                ..Default::default()
+            }];
+            g.update(
+                &next,
+                prev.as_ref().map(|a: &[BackmuxCell; 1]| a.as_slice()),
+                1,
+                marks,
+            )
+            .unwrap();
+            let GlyphRef::Cluster(h) = g.cells[0].glyph else {
+                panic!()
+            };
+            assert_eq!(g.clusters.get(h).unwrap().base, ch);
+            assert!(g.clusters.len() <= 2);
+            prev = Some(next);
+        }
+    }
 }

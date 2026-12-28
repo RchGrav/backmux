@@ -9,7 +9,7 @@ fi
 d=$1
 shift
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/fixture.o" "$tmp/check"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/fixture.o" "$tmp/check" "$tmp/grid"; rmdir "$tmp"' EXIT
 cc -O2 -std=c11 -Wall -Wextra -Werror -Iinclude -Ithird_party/libvterm/include \
     -Icrates/libth/include -Icrates/backmux/include -c experiments/fluitty/fixture.c -o "$tmp/fixture.o"
 objects=( "$tmp/fixture.o" obj/screen/{snapshot_format,marks,screen,links,screen_hooks,snapshot_text}.o obj/vterm/*.o )
@@ -24,3 +24,7 @@ rustc --edition 2021 --test experiments/fluitty/projection.rs \
 for file in "$@"; do
     BM_SNAPSHOT="$file" "$tmp/check" --nocapture
 done
+rustc --edition 2021 --test experiments/fluitty/live.rs \
+    --extern fluitty_host_adapter="$d/libfluitty_host_adapter.rlib" \
+    --extern fluitty_scene_api="$d/libfluitty_scene_api.rlib" -L dependency="$d/deps" -o "$tmp/grid"
+"$tmp/grid"

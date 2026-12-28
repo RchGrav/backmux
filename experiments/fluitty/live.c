@@ -2,7 +2,8 @@
 // maintain the comp_shown snapshot without exporting private fields.
 #include "../../src/console/compose.c"
 
-extern int demo_frame(void **, const struct backmux_cell *, const uint16_t *, const uint8_t *,
+extern int demo_frame(void **, const struct backmux_cell *, const struct backmux_cell *,
+                      const uint16_t *, const uint8_t *,
                       const char *, size_t, const uint32_t *(*)(uint32_t),
                       int (*)(int, const void *, size_t));
 extern void demo_drop(void *);
@@ -31,7 +32,7 @@ int demo_flush(struct compositor *c, const struct comp_want *w, char **buf, size
                        w->bracketed_paste, w->focus_report, w->mouse, c->sync_output, w->bell};
     char title[256];
     sanitize_title(w->title, title, sizeof(title));
-    if (demo_frame(&sink, c->frame, dims, modes, title, strlen(title), backmux_marks, backmux_write_all)) {
+    if (demo_frame(&sink, c->frame, sink ? c->shown : NULL, dims, modes, title, strlen(title), backmux_marks, backmux_write_all)) {
         comp_invalidate(c);
         release_sink();
         fprintf(stderr, "FluiTTY test frame rejected\n");
