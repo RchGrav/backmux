@@ -2,6 +2,7 @@
 //! Proxy, Remote, and Advanced pages plus non-modal `?` help cards.
 pub mod help_cards;
 mod input;
+mod edit;
 mod setup;
 mod render;
 
@@ -237,6 +238,7 @@ pub struct WebPanel {
     pub(super) scroll: usize,
     pub(super) editing: Option<Field>,
     pub(super) edit_buf: String,
+    edit_cursor: usize,
     pub(super) help_mode: bool,
     pub(super) active_help: Option<Field>,
     pub(super) last_rows: usize,
@@ -261,6 +263,7 @@ impl WebPanel {
             scroll: 0,
             editing: None,
             edit_buf: String::new(),
+            edit_cursor: 0,
             help_mode: false,
             active_help: None,
             last_rows: 20,
