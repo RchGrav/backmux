@@ -7,6 +7,7 @@ name = "backmux-engine"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "portable-atomic",
 ]
 
 [[package]]
@@ -14,3 +15,9 @@ name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"

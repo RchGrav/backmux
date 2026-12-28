@@ -262,12 +262,17 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 
 # Closing the last shell leaves the resident console in raw mode. A new
 # program must receive CR LF unchanged, even with effects enabled.
+before=$("$BM" ps -q | sort)
 seq=$("$BM" send fxhost --seq -k C-Space -k Enter)
 "$BM" wait fxhost --since "$seq" --regex '[$#%>]' --timeout 5000 || fail "new shell after last close"
 "$BM" send fxhost --text "stty raw -echo; printf '%s_%s' RAW READY; dd bs=1 count=2 2>/dev/null | od -An -tx1; stty sane" -k Enter
-"$BM" wait fxhost --match RAW_READY --timeout 5000 || fail "raw input probe"
+# Inspect the receiving PTY. The outer weather layer can paint a glyph
+# in the space between od's two hex bytes.
+probe=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
+[ -n "$probe" ] && [[ "$probe" != *$'\n'* ]] || fail "expected one new raw probe shell"
+"$BM" wait "$probe" --match RAW_READY --timeout 5000 || fail "raw input probe"
 "$BM" send fxhost --text $'\r\n'
-"$BM" wait fxhost --match '0d 0a' --timeout 5000 || { "$BM" screenshot fxhost >&2; fail "console changed CR LF"; }
+"$BM" wait "$probe" --match '0d 0a' --timeout 5000 || { "$BM" screenshot "$probe" >&2; fail "console changed CR LF"; }
 "$BM" send fxhost --text exit -k Enter
 "$BM" wait fxhost --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 || fail "raw probe shell exit"
 "$BM" send fxhost -k C-Space x >/dev/null || fail "exit fxhost failed"

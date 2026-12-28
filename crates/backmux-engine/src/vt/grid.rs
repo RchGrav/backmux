@@ -3,7 +3,8 @@
 use super::source::{
     char_display_width, CellAttrs, CellBitset, CellBgState, GroundTruthCell, Rgb, TerminalSource,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::AtomicU64;
+use std::sync::atomic::Ordering;
 
 static NEXT_VT_ID: AtomicU64 = AtomicU64::new(1);
 

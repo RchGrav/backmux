@@ -2,7 +2,8 @@
 //! `2×4` cell-aligned sub-tile bitmasks (`fg_sub`/`bg_sub`), and separate
 //! foreground (`fg_words`) and explicit background (`bg_words`) damage bitmaps.
 use crate::vt::Rgb;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::AtomicU64;
+use std::sync::atomic::Ordering;
 
 pub const TILE_SIZE: usize = 8;
 

@@ -87,7 +87,8 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
                 return;
             }
             rows = full_live.rows = m->arows;
-            struct bm_sky sky = s->role == MUX_FX_POOL ? (struct bm_sky){.daylight = 1} : f->sky;
+            struct bm_sky sky = f->sky;
+            if (s->role == MUX_FX_POOL) sky = (struct bm_sky){.daylight = 1};
             if (!f->fx_weather) sky.thaw_f = 0;
             if (s->kind == FX_SNOW || (s == f->world && s->role == MUX_FX_WEATHER &&
                                        f->scene->fx && f->scene->kind == FX_SNOW)) {
