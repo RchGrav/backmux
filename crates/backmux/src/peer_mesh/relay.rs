@@ -85,9 +85,12 @@ async fn dispatch_request(
             let res = if !caps.messaging {
                 Err("capability_denied: messaging not granted".into())
             } else {
-                let peer_alias = handle.peer_alias().to_string();
+                let peer_id = handle.peer_node_id().to_string();
                 tokio::task::spawn_blocking(move || {
-                    deliver_local_msg(&store_dir, project_root.as_deref(), &target, &sender, &peer_alias, &text)
+                    let roster = super::PeerRoster::load(&store_dir)?;
+                    let peer = roster.trusted_peers.iter().find(|p| p.node_id == peer_id && p.capabilities.messaging)
+                        .ok_or("Peer is no longer authorized for messaging.")?;
+                    deliver_local_msg(&store_dir, &target, &sender, &peer.alias, &text)
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("msg worker failed: {e}")))
@@ -161,50 +164,48 @@ fn run_local_api(
 
 fn deliver_local_msg(
     store_dir: &Path,
-    project_root: Option<&Path>,
     target: &str,
     sender: &str,
     peer_alias: &str,
     text: &str,
 ) -> Result<Value, String> {
     let clean_target = target.trim();
-    if clean_target.is_empty() {
-        return Err("message target is empty".into());
+    let sender = if sender.is_empty() { "peer" } else { sender };
+    let valid = |s: &str| !s.is_empty() && s.len() <= 64 && !s.starts_with('-')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    let valid_alias = |alias: &str| !alias.is_empty() && alias.len() <= 64
+        && alias.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if !valid_alias(sender) || !valid_alias(peer_alias) {
+        return Err("Invalid peer sender address.".into());
     }
-    let from = if sender.trim().is_empty() {
-        format!("peer@{peer_alias}")
-    } else {
-        format!("{}@{peer_alias}", sender.trim())
-    };
+    if !valid(clean_target) && clean_target != ":user" {
+        return Err("Peer messages require a local process or inbox.".into());
+    }
+    let from = format!("{sender}@{peer_alias}");
+    // These reserved channels explicitly request a history entry. A named
+    // recipient must acknowledge delivery through the native message path.
     if matches!(clean_target, "chat" | "console" | "inbox") {
         append_peer_chat_log(store_dir, &from, clean_target, text)?;
         return Ok(json!({
-            "delivered": true,
-            "target": clean_target,
-            "from": from,
-            "channel": "chat_log",
+            "delivered": true, "target": clean_target, "from": from, "channel": "chat_log",
         }));
     }
     #[cfg(feature = "api-core")]
     {
-        let params = json!({ "target": clean_target, "text": text });
-        if let Ok(val) = run_local_api(store_dir, project_root, "message.send", params) {
-            return Ok(json!({
-                "delivered": true,
-                "target": clean_target,
-                "from": from,
-                "channel": "api",
-                "receipt": val,
-            }));
-        }
+        let mut host = crate::api::Host::open(crate::api::Config {
+            store_dir: store_dir.to_owned(),
+            control: false,
+            ..Default::default()
+        }).map_err(|e| e.to_string())?;
+        let receipt = host.receive_peer_message(clean_target, text, &from)
+            .map_err(|r| r.body["error"]["message"].as_str().unwrap_or("Delivery failed.").to_owned())?;
+        Ok(json!({
+            "delivered": true, "target": clean_target, "from": from,
+            "channel": "api", "receipt": {"delivery": receipt},
+        }))
     }
-    append_peer_chat_log(store_dir, &from, clean_target, text)?;
-    Ok(json!({
-        "delivered": true,
-        "target": clean_target,
-        "from": from,
-        "channel": "chat_log",
-    }))
+    #[cfg(not(feature = "api-core"))]
+    Err("This build cannot deliver to a named message recipient.".into())
 }
 
 fn append_peer_chat_log(store_dir: &Path, from: &str, target: &str, text: &str) -> Result<(), String> {

@@ -1,11 +1,11 @@
 //! Local senders are resolved by the native host, never supplied by a tool.
 use crate::{
-    util::sys::is_valid_msg_id,
     api::{
         native::Runner, terminal::Limit, Host, ProcessObservation, ProcessRef, ProcessSource,
         ProcessState, Reply, StoreRef,
     },
     events::Notification,
+    util::sys::is_valid_msg_id,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -65,6 +65,42 @@ fn failure(code: &str, message: &str) -> Reply {
 }
 
 impl Host {
+    #[cfg(feature = "http")]
+    pub(crate) fn receive_peer_message(
+        &mut self,
+        target: &str,
+        text: &str,
+        from: &str,
+    ) -> Result<MessageReceipt, Reply> {
+        self.config
+            .validate(ACTION, &json!({"target":target,"text":text}))
+            .map_err(|e| failure("invalid_argument", &e.to_string()))?;
+        self.refresh_mask()?;
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        let source = runner
+            .local_processes(target)
+            .ok_or_else(|| failure("unsupported", "Peer messages require a local destination."))?;
+        let inbox = source
+            .message_destination(&self.config.store_dir, target)
+            .map_err(|_| failure("no_inbox", "Cannot resolve a live destination inbox."))?;
+        // Keep the reply target stable even if the linked process changes
+        // its display name before the inbox is read.
+        let links = crate::chat_addresses::ChatAddresses::load(&self.config.store_dir);
+        let from = links.resolve(from).map_or(from, |(key, _)| key);
+        let route = MessageRoute {
+            from_id: None,
+            label: Some(from.to_owned()),
+            console_from: Some(from.to_owned()),
+            console_operator: true,
+            inbox,
+            operator: true,
+            reply: true,
+        };
+        let receipt = runner.deliver(source, target, text, route)?;
+        self.output_guard().check()?;
+        Ok(receipt)
+    }
+
     pub fn send_message(&mut self, target: &str, text: &str) -> Result<MessageReceipt, Reply> {
         self.config
             .validate(ACTION, &json!({"target":target,"text":text}))
@@ -114,6 +150,17 @@ impl Runner<'_> {
                     ),
                     _ => failure("sender_unavailable", "Cannot resolve the message sender."),
                 })?;
+        self.deliver(source, target, text, route)
+    }
+
+    fn deliver(
+        &self,
+        source: &dyn ProcessSource,
+        target: &str,
+        text: &str,
+        route: MessageRoute,
+    ) -> Result<MessageReceipt, Reply> {
+        let dir = &self.config.store_dir;
         let mut receipt = MessageReceipt {
             status: DeliveryStatus::Sent,
             reply_inbox: route
@@ -250,8 +297,7 @@ impl Runner<'_> {
             }
             (Some("ok"), Some("queued")) => {
                 receipt.status = DeliveryStatus::Queued;
-                receipt.note =
-                    Some("queued until the user finishes typing in the terminal".into());
+                receipt.note = Some("queued until the user finishes typing in the terminal".into());
             }
             (Some("ok"), Some("delivered")) => {}
             _ => return Err(unknown(&observed.id)),

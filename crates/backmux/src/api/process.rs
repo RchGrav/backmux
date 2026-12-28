@@ -155,6 +155,7 @@ pub trait ProcessSource: Sync + super::RecordSource {
         target: &str,
         admit: &dyn Fn() -> bool,
     ) -> Result<super::RemovedRecord, super::RecordFailure>;
+    fn message_destination(&self, dir: &Path, target: &str) -> io::Result<Option<String>>;
     fn message_route(
         &self,
         dir: &Path,

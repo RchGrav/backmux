@@ -14,6 +14,11 @@ struct Route {
 }
 
 extern "C" {
+    fn bm_message_destination(
+        dir: *const c_char,
+        target: *const c_char,
+        inbox: *mut c_char,
+    ) -> c_int;
     fn bm_message_prepare(
         dir: *const c_char,
         session: *const c_char,
@@ -37,6 +42,15 @@ extern "C" {
         out: *mut *mut c_char,
         size: *mut usize,
     ) -> c_int;
+}
+
+pub(super) fn destination(dir: &Path, target: &str) -> io::Result<Option<String>> {
+    let path = CString::new(dir.as_os_str().as_bytes())?;
+    let target = CString::new(target)?;
+    let mut inbox = [0; 65];
+    ok(unsafe { bm_message_destination(path.as_ptr(), target.as_ptr(), inbox.as_mut_ptr()) })?;
+    let name = unsafe { CStr::from_ptr(inbox.as_ptr()) };
+    Ok((!name.is_empty()).then(|| name.to_string_lossy().into_owned()))
 }
 
 pub(super) fn prepare(dir: &Path, session: Option<&str>, target: &str) -> io::Result<MessageRoute> {
