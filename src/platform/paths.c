@@ -2,6 +2,24 @@
 #include "backmux/types.h"
 #include "backmux/platform.h"
 #include "backmux/core.h"
+#include "backmux/app.h"
+
+#if defined(BACKMUX_STATIC_LINK) && defined(__GLIBC__)
+#include <nss.h>
+#endif
+
+/* A host NSS plug-in can load a second, incompatible libc into a static
+ * program. Only the glibc static object needs explicit built-in providers.
+ * Configure once, before Rust workers or libc lookups start. */
+int backmux_platform_init_resolver(void) {
+#if defined(BACKMUX_STATIC_LINK) && defined(__GLIBC__)
+    if (__nss_configure_lookup("hosts", "files dns") != 0 ||
+        __nss_configure_lookup("services", "files") != 0 ||
+        __nss_configure_lookup("passwd", "files") != 0 ||
+        __nss_configure_lookup("group", "files") != 0) return -1;
+#endif
+    return 0;
+}
 
 static int realpath_copy(const char *path, char *out, size_t n) {
     char *resolved = realpath(path, NULL);

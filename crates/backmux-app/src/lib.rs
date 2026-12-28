@@ -88,6 +88,7 @@ mod entry {
     use std::ffi::CStr;
 
     extern "C" {
+        fn backmux_platform_init_resolver() -> c_int;
         fn backmux_cli_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
         #[cfg(feature = "api-core")]
         fn backmux_show_help(topic: *const c_char) -> c_int;
@@ -167,6 +168,10 @@ mod entry {
 
     #[no_mangle]
     unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
+        if backmux_platform_init_resolver() != 0 {
+            eprintln!("backmux: failed to initialize the static name resolver");
+            return 1;
+        }
         // SSH_ASKPASS runs before the CLI acquires any other resources.
         let from = libc::getenv(c"BACKMUX_ASKPASS".as_ptr());
         if argc == 2 && !from.is_null() {

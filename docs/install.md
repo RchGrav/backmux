@@ -153,7 +153,7 @@ The installer stops with an error when the platform is unsupported, or when it c
 
 Artifact names give the libc and the link mode separately:
 
-- `linux-*-gnu-static`: built against glibc and linked with `-static`.
+- `linux-*-gnu-static`: uses built-in glibc lookups for `/etc/hosts` and DNS. It skips host NSS plug-ins to prevent startup crashes when their glibc differs. Choose `gnu-dynamic` for mDNS, LDAP or other host plug-ins.
 - `linux-*-gnu-dynamic`: dynamically linked against the host glibc, so it uses the host's NSS and glibc security updates. Available for amd64, arm64, and armhf.
 - `linux-*-musl-static`: statically linked with musl. It has no runtime library dependencies, so it suits minimal containers, rescue systems, and copying one binary between Linux systems.
 

@@ -35,13 +35,14 @@ jobs:
           fetch-depth: 0
           submodules: true
       - name: Install the TUIs the screen tests drive
-        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro strace
       - name: Check user namespaces for sandbox tests
         run: bash .github/scripts/test_namespaces.sh
       - name: Build static and dynamic
         run: |
           make clean
           make
+          bash tests/test_static_resolver.sh
           make clean
           make backmux-dynamic
       - name: Assert release tests run as non-root

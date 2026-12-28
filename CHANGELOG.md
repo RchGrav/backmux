@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.2
+
+- Fix a Linux startup crash during hostname lookups on machines with mDNS or other NSS plug-ins. GNU static builds use built-in files and DNS resolution. Choose GNU dynamic for host NSS integration.
+- Set up LAN HTTPS, the web password, IP and port directly in the Server panel. LAN certificates avoid the additional ACME listener on port 80. Startup errors remain visible in the panel.
+- Fix browser password login over HTTP/2 and keyboard focus in live browser terminals.
+- Return to the calling shell when the last shell exits. Preserve raw terminal input with effects enabled and keep animations moving without mouse input.
+- Add per-zone custom layouts, update Help and improve snow, lightning and water effects.
+
 ## 0.7.0
 
 ### Pinot v8 recording, transport and HTML player
