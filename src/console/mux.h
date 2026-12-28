@@ -88,7 +88,7 @@ static inline const char *mux_pane_harness(const struct pane *p) {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_SPEED, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_SCENE, FL_SPEED, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -248,6 +248,7 @@ struct mux {
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
     void *presenter;
+    struct { int mode, percent; bool living, clear, snowman, grabbed; } scene;
     bool output_failed;
     int trows, tcols;
     struct bm_feedback *feedback;

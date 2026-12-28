@@ -287,6 +287,7 @@ name = "backmux-app"
 version = "0.1.0"
 dependencies = [
  "backmux",
+ "fluitty-effects",
  "fluitty-host-adapter",
  "fluitty-scene-api",
  "libc",
@@ -759,11 +760,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
+name = "fluitty-core"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=de9d8db554156f22886e9b9ca926f8bf4c61c87c#de9d8db554156f22886e9b9ca926f8bf4c61c87c"
+dependencies = [
+ "fluitty-scene-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fluitty-effects"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=de9d8db554156f22886e9b9ca926f8bf4c61c87c#de9d8db554156f22886e9b9ca926f8bf4c61c87c"
+dependencies = [
+ "fluitty-scene-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fluitty-host-adapter"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=2237b7c2b89f06e7e2be05375876bf3ea3726f49#2237b7c2b89f06e7e2be05375876bf3ea3726f49"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=de9d8db554156f22886e9b9ca926f8bf4c61c87c#de9d8db554156f22886e9b9ca926f8bf4c61c87c"
 dependencies = [
+ "fluitty-core",
  "fluitty-present",
+ "fluitty-render",
  "fluitty-scene-api",
  "serde",
 ]
@@ -771,8 +794,18 @@ dependencies = [
 [[package]]
 name = "fluitty-present"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=2237b7c2b89f06e7e2be05375876bf3ea3726f49#2237b7c2b89f06e7e2be05375876bf3ea3726f49"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=de9d8db554156f22886e9b9ca926f8bf4c61c87c#de9d8db554156f22886e9b9ca926f8bf4c61c87c"
 dependencies = [
+ "fluitty-scene-api",
+ "serde",
+]
+
+[[package]]
+name = "fluitty-render"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=de9d8db554156f22886e9b9ca926f8bf4c61c87c#de9d8db554156f22886e9b9ca926f8bf4c61c87c"
+dependencies = [
+ "fluitty-core",
  "fluitty-scene-api",
  "serde",
 ]
@@ -780,7 +813,7 @@ dependencies = [
 [[package]]
 name = "fluitty-scene-api"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=2237b7c2b89f06e7e2be05375876bf3ea3726f49#2237b7c2b89f06e7e2be05375876bf3ea3726f49"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=de9d8db554156f22886e9b9ca926f8bf4c61c87c#de9d8db554156f22886e9b9ca926f8bf4c61c87c"
 dependencies = [
  "serde",
  "serde_json",

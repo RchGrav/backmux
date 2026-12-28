@@ -382,6 +382,9 @@ folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c sr
 
 # The full Rust suite also covers projection, receipts and cached weather.
 fluitty-test: backmux-test
+ifeq ($(FEAT_FX),1)
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_fluitty.sh
+endif
 	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_motion.sh
 	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_zones_motion.sh
 	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_weather.sh

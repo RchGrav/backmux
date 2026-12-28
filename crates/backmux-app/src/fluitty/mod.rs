@@ -1,5 +1,41 @@
 //! Display-local FluiTTY presenter. No application or recording state is writable here.
 mod cells;
+#[cfg(feature = "fx")]
+mod scene;
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_pointer(_: *mut c_void, _: u8, _: i32, _: i32) -> bool {
+    false
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_scene_capture(handle: *const c_void, cells: *mut BackmuxCell, len: usize) {
+    #[cfg(feature = "fx")]
+    if let Some(sink) = unsafe { handle.cast::<Sink>().as_ref() } {
+        // SAFETY: the caller supplies a private writable copy of the entire frame.
+        scene::capture(sink, unsafe { std::slice::from_raw_parts_mut(cells, len) });
+    }
+    #[cfg(not(feature = "fx"))]
+    let _ = (handle, cells, len);
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_due(_: *const c_void, _: i64) -> i64 {
+    -1
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_prepare(
+    _: *mut c_void,
+    _: *const c_void,
+    _: u16,
+    _: u16,
+    _: *const BackmuxCell,
+    _: *const bool,
+    _: GetMarks,
+) -> bool {
+    false
+}
 use crate::cell::BackmuxCell;
 use cells::project;
 use fluitty_host_adapter::HostOutputSession;
@@ -7,6 +43,8 @@ use fluitty_scene_api::*;
 use std::ffi::c_void;
 
 struct Sink {
+    #[cfg(feature = "fx")]
+    scene: Option<scene::Scene>,
     presenter: HostOutputSession,
     revision: u64,
     grid: Grid,
@@ -88,6 +126,10 @@ impl Grid {
                     self.chrome[index] = cell;
                     self.cells[index] = CellRecord::default();
                 } else {
+                    // A literal space is free for the engine only on the source plane.
+                    if cell.glyph == GlyphRef::Scalar(' ') {
+                        cell.glyph = GlyphRef::Blank;
+                    }
                     self.cells[index] = cell;
                     self.chrome[index] = CellRecord::default();
                 }
@@ -179,6 +221,8 @@ unsafe extern "C" fn bm_present_frame(
                 },
                 PerformancePolicy::Uncapped,
             ),
+            #[cfg(feature = "fx")]
+            scene: None,
             revision: 0,
             grid: Grid::default(),
         }))
@@ -268,24 +312,38 @@ unsafe extern "C" fn bm_present_frame(
         bell_count: u32::from(m[8]),
         title: String::from_utf8_lossy(title).into_owned(),
     };
-    let Ok(slice) = sink
+    // Move the same endpoint (including shown state) into the engine
+    // for this submission. There is only one byte stream and one ACK owner.
+    #[cfg(feature = "fx")]
+    let result = if let Some(scene) = &mut sink.scene {
+        std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
+        let result = scene
+            .engine
+            .present_composed(&frame, Some(&grid.runs), &want)
+            .map(|slice| send(slice.bytes, slice.batch_id, write));
+        std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
+        result
+    } else {
+        sink.presenter
+            .present_clean_frame(&frame, Some(&grid.runs), &want)
+            .map(|slice| send(slice.bytes, slice.batch_id, write))
+    };
+    #[cfg(not(feature = "fx"))]
+    let result = sink
         .presenter
         .present_clean_frame(&frame, Some(&grid.runs), &want)
-    else {
+        .map(|slice| send(slice.bytes, slice.batch_id, write));
+    let Ok(Some((batch_id, len))) = result else {
         return -1;
     };
-    if slice.bytes.is_empty() {
+    if len == 0 {
         return 0;
-    }
-    // SAFETY: the existing synchronous host writer consumes the borrowed slice here.
-    if unsafe { write(1, slice.bytes.as_ptr().cast(), slice.bytes.len()) } != 0 {
-        return -1;
     }
     let progress = OutputProgress::WriteAccepted {
         endpoint_id: 1,
         epoch,
-        batch_id: slice.batch_id,
-        bytes_written: slice.bytes.len(),
+        batch_id,
+        bytes_written: len,
         batch_complete: true,
     };
     sink.presenter.on_output_progress(progress);
@@ -294,3 +352,11 @@ unsafe extern "C" fn bm_present_frame(
 
 #[cfg(test)]
 mod tests;
+
+fn send(bytes: &[u8], batch: u64, write: WriteAll) -> Option<(u64, usize)> {
+    // SAFETY: synchronous callback accepts the borrowed bytes before returning.
+    if !bytes.is_empty() && unsafe { write(1, bytes.as_ptr().cast(), bytes.len()) } != 0 {
+        return None;
+    }
+    Some((batch, bytes.len()))
+}

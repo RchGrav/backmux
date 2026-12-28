@@ -13,7 +13,7 @@ default = ["ai", "web", "monty", "fx", "player"]
 ai = ["backmux/ai", "api-core"]
 web = ["backmux/web", "api-core"]
 monty = ["backmux/monty", "dep:monty", "dep:monty-types", "api-core"]
-fx = ["dep:resvg"] # Static registry artwork only.
+fx = ["dep:resvg", "fluitty-host-adapter/effects-engine", "dep:fluitty-effects"]
 player = ["backmux/player"]
 api-core = ["backmux/api-core"]
 
@@ -26,5 +26,6 @@ unicode-width = "0.2"
 monty = { version = "=1.7.0", optional = true }
 monty-types = { version = "=1.7.0", optional = true }
 resvg = { version = "0.45.1", default-features = false, optional = true }
-fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "2237b7c2b89f06e7e2be05375876bf3ea3726f49", default-features = false }
-fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "2237b7c2b89f06e7e2be05375876bf3ea3726f49", default-features = false }
+fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "de9d8db554156f22886e9b9ca926f8bf4c61c87c", default-features = false }
+fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "de9d8db554156f22886e9b9ca926f8bf4c61c87c", optional = true }
+fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "de9d8db554156f22886e9b9ca926f8bf4c61c87c", default-features = false }

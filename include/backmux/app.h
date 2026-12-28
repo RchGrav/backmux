@@ -9,17 +9,7 @@
 #include "backmux/app_todo.h"
 #include "backmux/app_live_rows.h"
 
-/* The console thread owns *session from first full-screen frame to drop.
- * The cells, rows*cols UI mask, previous shadow (NULL on reset), geometry, modes, title and
- * callback buffers are borrowed only during this synchronous submission.
- * Geometry is rows, columns, cursor row and column. Modes are visibility,
- * DECSCUSR, cursor keys, keypad, paste, focus, mouse, sync, bell and bar.
- * The writer returns zero only after accepting the entire span. */
-struct backmux_cell;
-void bm_present_drop(void *session);
-int bm_present_frame(void **session, const struct backmux_cell *cells, const struct backmux_cell *previous,
-                     const bool *chrome, const uint16_t geometry[4], const uint8_t modes[10], const char *title, size_t title_len,
-                     const uint32_t *(*marks)(uint32_t), int (*write_all)(int, const void *, size_t));
+#include "backmux/app_fluitty.h"
 
 /* Start reads this machine's clipboard image and puts it where the program
  * reads files. It copies target and argv, a NULL-ended list. NULL: the job

@@ -26,6 +26,6 @@ void mux_weather_tick(struct mux *m) {
     struct bm_weather_details old = f->details;
     f->sky_at = m->now;
     f->sky = bm_local_sky(f->monitoring ? f->location : "off", &f->details);
-    if (m->fl == FL_WEATHER || f->details.unread || memcmp(&old, &f->details, sizeof(old)))
+    if (m->scene.mode || m->fl == FL_WEATHER || f->details.unread || memcmp(&old, &f->details, sizeof(old)))
         m->dirty = true;
 }

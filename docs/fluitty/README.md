@@ -1,10 +1,13 @@
 # Backmux presentation and FluiTTY
 
+[Current production-path implementation, weather controls, verification and gaps](integration.md) supersedes earlier availability and rollout notes below.
+
+
 Backmux task 94 • Linux worktree `feature/render-performance` • host baseline `11e5352d06f82dbf1a2daafafe77344375e9b22c` • libth `f8bf887652fce2736d34ec402d96cfb2c76773a8`
 
 **Decision for review.** Keep the process manager, PTY interpretation, logical layout, UI state, interaction rules, recording and transport in Backmux. Give FluiTTY one read-only projection of the displayed terminal with ordered mutations, protected layers and a separate sink per viewer. Treat source continuity, proper output completion and the B0 weather split as release gates. A linkable crate alone cannot demonstrate interface parity.
 
-* [Current pinned integration and paired measurements](pinned.md) using HostOutputSession and changed spans
+* [Earlier test integration and paired measurements](pinned.md) using HostOutputSession and changed spans
 * [Historical FluiTTY test build and regression](live.md) through the real ANSI presenter
 * [Measurements and reproduction](performance.md) and [raw run data](runs.jsonl)
 * [Operations and ownership](contract.md) including error and lifetime rules
@@ -24,7 +27,7 @@ The primary input is `~/brain/Terminal-Engine-1.0-RC.zip`, SHA-256 `c3c95cf1e8f8
 
 The Mac handoff from square_earth in `~/backmux/FLUITTY-HANDOFF.md` describes a proposed Rust host adapter and plan types. The project path is `~/fluitty`, branch `feat/fluitty-1.0-architecture`. Backmux messages 5671c6, 5671c7 and 5671ca requested the revision and raised contract issues. See #95 for ownership, #96 engine, #97 docs, #98 benchmarks and #99 independent audit. The handoff's static snow findings describe a different build. They cannot explain CPU spent drawing ordinary text with FX off. See [the validation record](acceptance.md) for actual source availability.
 
-## Current path, before FluiTTY
+## Historical path before FluiTTY
 
 1. The process manager launches and supervises a program independently of views. The broker owns PTY bytes, its terminal and recording. [broker.c](../../src/console/broker.c) opens the tap and recorder for non-relay runs. [broker_sender.c](../../src/console/broker_sender.c) opens the run index and starts tap recording. Display changes must never feed back to the broker as program output.
 2. The [Rust poll loop](../../crates/backmux-app/src/compositor.rs) calls the C prepare, dispatch and close operations declared in [app.h](../../include/backmux/app.h). [mux.c](../../src/console/mux.c) handles readiness, input, output-only pacing, UI timers, reports and capture. [mux_pane_drain](../../src/console/mux_pane.c) feeds bytes into the local mirror through [mux_scroll_feed](../../src/console/mux_scroll_live.c). The client parser uses libvterm. The visible pane's publication generation tells dispatch whether to redraw. `MUX_FRAME_MS=16` gates some output-only work. It is neither a delivery guarantee nor a simulation clock.
@@ -33,6 +36,6 @@ The Mac handoff from square_earth in `~/backmux/FLUITTY-HANDOFF.md` describes a 
 5. [compose.c](../../src/console/compose.c) prepares the full frame, clips and repairs wide pairs, compares cells against `shown`, groups changes, emits positioning, style, erase, glyph, mode and cursor sequences and copies the frame to `shown`. This reduces output bytes but still scans the display. It advances its baseline before `mux_finish_frame` calls `backmux_write_all` and discards that return value. That contract cannot implement E12 partial-write recovery. Passing an unchanged frame through this writer after sparse rasterization would still violate P02.
 6. Source capture, GUI capture and final presentation are different products. [comp_capture.rs](../../crates/backmux-app/src/comp_capture.rs) and the C frame order distinguish GuiNoFx and WholeWithFx. Application screenshots, search, selection, copy and ordinary Pinot remain upstream. An ANSI display link can carry more bytes while ordinary program transport stays unchanged. Measure both directions separately.
 
-## Scope of this change
+## Active branch
 
-Host-side measurements, cursor metadata retrieval, tests, an offline scene-api projection, an isolated live test executable and integration documentation are part of this change. The earlier [effects design](../effects-engine-spec.md), excluded `crates/backmux-engine`, and 2×4 physics in [general-spec](../general-spec.md) are historical inputs. They do not define the new engine. The tag v0.7.2 wires the optional engine into the FX feature. This worktree has a different dependency graph and still contains legacy presentation. Disabling runtime FX here is a benchmark control. It does not fulfill B0. No release flags, process lifetime, recorder, PTY bytes, installed binaries or effects settings are changed.
+The old execution path was removed at b9ee6214. The earlier [design](../effects-engine-spec.md) and excluded `crates/backmux-engine` are historical inputs. Current full-screen console builds depend on the pinned Rust FluiTTY presenter and can run actual weather and text plans. See [integration and verification](integration.md) for the build, controls, evidence and remaining limits.

@@ -1,6 +1,7 @@
 /* console/mux_input.c - the terminal's input: keys split from escape
  * sequences, the prefix, the mouse, and keys passed to the focused pane. */
 #include "mux.h"
+#include "backmux/app_fluitty.h"
 #include "mux_utf8.h"
 #include "mux_approval.h"
 
@@ -19,6 +20,12 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
+    if (m->scene.grabbed && button == 2 && !wheel && (motion || release)) {
+        bm_scene_pointer(m->presenter, release ? 2 : 1, col, row);
+        if (release) m->scene.grabbed = false;
+        m->dirty = true;
+        return;
+    }
     /* A divider owns its drag even when the pointer crosses a history
      * view, playback controls or a floating panel. */
     if (m->adj_drag && (motion || release) && mux_adjust_mouse(m, b, row, col, release)) return;
@@ -66,6 +73,10 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         if (press && button == 0) mux_weather_mouse(m, col, row);
         return;
     }
+    if (m->fl == FL_SCENE) {
+        if (press && button == 0) mux_scene_mouse(m, col, row);
+        return;
+    }
     if (m->fl == FL_SPEED) {
         mux_speed_mouse(m, b, col, row, release);
         return;
@@ -109,6 +120,15 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         if (p != m->active) mux_set_focus(m, p);
         if (col >= p->box_col && col < p->box_col + p->box_w && p->id[0]) mux_prompt_open(m, PROMPT_RENAME);
         return; /* the name bar is not the program's */
+    }
+    /* Native controls and mouse-aware programs keep first refusal. */
+    if (press && b == 2 && m->scene.percent && p && !mux_scroll_on(m, p)) {
+        struct backmux_screen_modes mouse;
+        backmux_screen_modes(p->scr, &mouse);
+        if (mouse.mouse == BACKMUX_MOUSE_NONE && bm_scene_pointer(m->presenter, 0, col, row)) {
+            m->scene.grabbed = m->dirty = true;
+            return;
+        }
     }
     bool changed_focus = press && p && p != m->active;
     if (changed_focus) mux_set_focus(m, p);
@@ -247,7 +267,7 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
     if (key >= 0) {
         bool keep_help = m->help && (from_help || (lead && key != '?'));
         int rc = mux_command(m, (unsigned char)key);
-        if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_SPEED && m->prompt == PROMPT_NONE) {
+        if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_SCENE && m->fl != FL_SPEED && m->prompt == PROMPT_NONE) {
             m->help = true;
             if (from_help) {
                 m->help_ui.focused = true;

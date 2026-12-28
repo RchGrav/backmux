@@ -3,7 +3,7 @@
 pub const BM_FEAT_AI: u8 = 1 << 0;
 pub const BM_FEAT_WEB: u8 = 1 << 1;
 pub const BM_FEAT_MONTY: u8 = 1 << 2;
-// Bit 3 is reserved for the retired graphics engine.
+pub const BM_FEAT_FX: u8 = 1 << 3;
 pub const BM_FEAT_PLAYER: u8 = 1 << 4;
 
 pub const fn compiled_features() -> u8 {
@@ -16,6 +16,9 @@ pub const fn compiled_features() -> u8 {
     }
     if cfg!(feature = "monty") {
         mask |= BM_FEAT_MONTY;
+    }
+    if cfg!(feature = "fx") {
+        mask |= BM_FEAT_FX;
     }
     if cfg!(feature = "player") {
         mask |= BM_FEAT_PLAYER;

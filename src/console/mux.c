@@ -278,6 +278,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     m->chat_dirty = false;
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
     mux_weather_tick(m);
+    if (bm_scene_due(m->presenter, m->now) == 0) m->dirty = true;
     int hold = 0;
     if (!m->dirty && was_dirty) {
         m->dirty = true;
@@ -381,7 +382,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->bus = bus_due_in(m->bus, m->now);
     wait->approval = mux_approval_due(m);
     fold_due(&wait->refresh, mux_weather_due(m));
-    wait->effect = -1;
+    wait->effect = bm_scene_due(m->presenter, mux_mono_ms());
     wait->motion = bm_feedback_due(m->feedback, m->now);
     return BM_WAIT;
 }

@@ -1,6 +1,9 @@
 # Pinned FluiTTY clean presentation • BM-94
 
-**Current decision** • Continue the isolated Linux integration using FluiTTY 14e071a or a verified compatible successor. The two short ASCII pairs put its CPU near the native test build. The first [unpublished prototype](live.md) was much more expensive. Neither result qualifies the whole engine. Keep native cursor repair 62561241 independent. No release dependency, effects change, install or production switch.
+[Current production-path implementation, weather controls, verification and gaps](integration.md) supersedes earlier availability and rollout notes below.
+
+
+**Earlier decision** • Continue the isolated Linux integration using FluiTTY 14e071a or a verified compatible successor. The two short ASCII pairs put its CPU near the native test build. The first [unpublished prototype](live.md) was much more expensive. Neither result qualifies the whole engine. Keep native cursor repair 62561241 independent. No release dependency, effects change, install or production switch.
 
 ## Verified C11 receipt handling on Linux
 

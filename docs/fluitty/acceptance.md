@@ -1,6 +1,9 @@
 # Validation and integration gates
 
-See [pinned integration](pinned.md) for current code, tests and build instructions. The initial workspace snapshots below document the development sequence.
+[Current production-path implementation, weather controls, verification and gaps](integration.md) supersedes earlier availability and rollout notes below.
+
+
+The initial workspace snapshots below document the development sequence.
 
 ## Actual status on 2026-12-28
 

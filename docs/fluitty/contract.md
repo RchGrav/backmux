@@ -1,6 +1,9 @@
 # Host contract for review with square_earth
 
-See [pinned integration](pinned.md) for current code, tests and build instructions. The initial workspace snapshots below document the development sequence.
+[Current production-path implementation, weather controls, verification and gaps](integration.md) supersedes earlier availability and rollout notes below.
+
+
+The initial workspace snapshots below document the development sequence.
 
 E and B refer to the [RC archive](README.md). This describes required behavior and **proposed call flows**. The inventory below and the [live test](live.md) identify inspected FluiTTY declarations. Short verbs in the tables are pseudocode for adapter responsibilities. They do not establish a second engine API.
 

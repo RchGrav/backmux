@@ -15,7 +15,8 @@ struct bm_rain bm_rain_option(int index);
 
 struct bm_sky {
     float arc, daylight, cloud, wind, rain, latitude, sidereal, moon;
-    uint8_t snow, thunder, source, air;
+    float celsius; /* NaN when unavailable */
+    uint8_t snow_severity, snow, thunder, source, air;
 };
 struct bm_weather_details {
     char place[96], conditions[96], alert[128], id[256];

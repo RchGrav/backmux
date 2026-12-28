@@ -59,6 +59,7 @@ pub(super) struct Report {
     pub wind: f32,
     pub rain: f32,
     pub snow: bool,
+    pub snow_severity: u8,
     pub thunder: bool,
     pub forecast: bool,
     pub expires: i64,
@@ -77,6 +78,58 @@ pub(super) struct Grid {
 pub(super) fn timestamp(v: &Value) -> Option<i64> {
     let s = v.as_str()?;
     Some(crate::util::sys::parse_rfc3339_ms(s)? as i64 / 1000)
+}
+
+// Preserve the selected report's intensity independently of the rain
+// phrase and forecast probability. 0 ordinary, 1 light, 2 heavy, 3 blizzard.
+fn snow_severity(p: &Value, forecast: bool, blizzard: bool) -> u8 {
+    let label = p[if forecast {
+        "shortForecast"
+    } else {
+        "textDescription"
+    }]
+    .as_str()
+    .unwrap_or_default()
+    .to_ascii_lowercase();
+    if blizzard || label.contains("blizzard") {
+        return 3;
+    }
+    if let Some(item) = p["presentWeather"]
+        .as_array()
+        .and_then(|a| a.iter().find(|v| v["weather"] == "snow"))
+    {
+        match item["intensity"].as_str() {
+            Some("light") => return 1,
+            Some("heavy") => return 2,
+            Some("moderate") => return 0,
+            _ => {}
+        }
+    }
+    if label.contains("heavy snow") {
+        2
+    } else if label.contains("light snow") || label.contains("flurr") {
+        1
+    } else {
+        0
+    }
+}
+
+#[test]
+fn mixed_snow_severity() {
+    let mut p = serde_json::json!({"textDescription":"Heavy rain and light snow","shortForecast":"Heavy snow with light rain"});
+    assert_eq!(snow_severity(&p, false, false), 1);
+    assert_eq!(snow_severity(&p, true, false), 2);
+    p["presentWeather"] = serde_json::json!([{"weather":"snow","intensity":"heavy"}]);
+    assert_eq!(snow_severity(&p, false, false), 2);
+    assert_eq!(snow_severity(&p, false, true), 3);
+    assert_eq!(
+        snow_severity(
+            &serde_json::json!({"shortForecast":"Snow, 60% chance"}),
+            true,
+            false
+        ),
+        0
+    );
 }
 
 fn rain_intensity(p: &Value, forecast: bool, wet: bool) -> f32 {
@@ -138,14 +191,21 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         .split("/day/")
         .nth(1)
         .or_else(|| path.split("/night/").nth(1))
-        .or_else(|| p["presentWeather"].as_array().filter(|v| !v.is_empty()).map(|_| ""))?
+        .or_else(|| {
+            p["presentWeather"]
+                .as_array()
+                .filter(|v| !v.is_empty())
+                .map(|_| "")
+        })?
         .split([',', '/'])
         .next()?;
     let windy = code.starts_with("wind_");
     let code = code.strip_prefix("wind_").unwrap_or(code);
     let air = atmosphere(code, windy, p);
-    let storm_icon = code.starts_with("tsra") || p["presentWeather"].as_array()
-        .is_some_and(|items| items.iter().any(|item| item["weather"] == "thunderstorm"));
+    let storm_icon = code.starts_with("tsra")
+        || p["presentWeather"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["weather"] == "thunderstorm"));
     let thunder = storm_icon
         && (!forecast
             || p["shortForecast"]
@@ -154,7 +214,9 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
     let snow = matches!(
         code,
         "snow" | "rain_snow" | "snow_sleet" | "snow_fzra" | "blizzard" | "sleet"
-    );
+    ) || p["presentWeather"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item["weather"] == "snow"));
     let wet = storm_icon
         || code.starts_with("rain")
         || matches!(
@@ -212,6 +274,7 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         wind,
         rain,
         snow,
+        snow_severity: snow_severity(p, forecast, matches!(air, Air::Blizzard)),
         thunder,
         forecast,
         expires,
@@ -257,7 +320,10 @@ pub(super) fn get(url: &str) -> Option<Value> {
     crate::http_client::get_json(
         url,
         &[
-            ("User-Agent", "Backmux/0.6.3 (https://github.com/RchGrav/backmux)"),
+            (
+                "User-Agent",
+                "Backmux/0.6.3 (https://github.com/RchGrav/backmux)",
+            ),
             ("Accept", "application/geo+json"),
         ],
         &[],

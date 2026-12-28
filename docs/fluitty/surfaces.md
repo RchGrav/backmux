@@ -1,5 +1,8 @@
 # Reconstruction matrix
 
+[Current production-path implementation, weather controls, verification and gaps](integration.md) supersedes earlier availability and rollout notes below.
+
+
 Every row below is **required by Backmux**, P0 parity unless explicitly marked. Host modules are under `src/console` except where noted. These are current production behaviors to preserve or omissions to test. The operation names refer to the [proposed contract](contract.md). The last column gives acceptance fixtures, including proposed cases. See [acceptance](acceptance.md) for what ran.
 
 | Surface and evidence | Host facts supplied to FluiTTY | Operations and checks |

@@ -424,6 +424,9 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         mux_manager_draw(m, want);
     } else if (m->fl == FL_WEATHER) {
         mux_weather_draw(m, want);
+    } else if (m->fl == FL_SCENE) {
+        mux_scene_draw(m);
+        want->cursor_visible = false;
     } else if (m->fl == FL_SPEED) {
         mux_speed_draw(m);
         want->cursor_visible = false;
@@ -467,6 +470,7 @@ static size_t logo_panes(struct mux *m, struct bm_logo_pane *panes) {
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
     if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
+    mux_scene_prepare(m);
     m->comp->overlay = true;
     mux_copy_draw(m);
     draw_gui_chrome(m, want);
@@ -498,13 +502,20 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         bm_feedback_draw(m->feedback, comp_frame_cells(m->comp), rows, cols, m->arows,
                          panes, count, m->now, g_slide);
     }
-    if (cap_mode == 2)
-        bm_comp_capture_frame(m->comp_cap, true, m->trows, m->tcols, comp_frame_cells(m->comp),
-                              want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
     /* Capture unpressed motion over every pane and dialog. mux_handle_mouse
      * still filters reports according to each program's own mouse mode. */
     if (cap_mode) want->mouse = BACKMUX_MOUSE_MOVE;
     if (mux_present(m, want) != 0) m->output_failed = true;
+    else if (cap_mode == 2) {
+        /* Presentation pixels must never become the source of a later slide. */
+        struct backmux_snapshot copy;
+        if (comp_take_frame(m->comp, &copy) == 0) {
+            if (!m->assumed) bm_scene_capture(m->presenter, copy.cells, (size_t)copy.rows * copy.cols);
+            bm_comp_capture_frame(m->comp_cap, true, copy.rows, copy.cols, copy.cells,
+                                  want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
+            backmux_snapshot_free(&copy);
+        }
+    }
 }
 
 void mux_render(struct mux *m) {
