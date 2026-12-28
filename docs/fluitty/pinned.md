@@ -2,6 +2,21 @@
 
 **Current decision** • Continue the isolated Linux integration using FluiTTY b942025 or a verified compatible successor. The two short ASCII pairs put its CPU near the native test build. The first [unpublished prototype](live.md) was much more expensive. Neither result qualifies the whole engine. Keep native cursor repair 62561241 independent. No release dependency, effects change, install or production switch.
 
+## C11 boundary on Linux
+
+Backmux 83e5f4a6 with FluiTTY `b14c975f65db9e9aa403c9f79b70d22d37b15c21` passed formatting, strict workspace Clippy, 55 workspace tests, two no-default adapter tests, all three capture sizes, the three bridge tests and 28 focused live TUI tests. This pin adds a C header and static library. The experimental mux continues to use the Rust HostOutputSession. The C adapter decodes the full input array even for sparse damage.
+
+[Independent C11 test](../../experiments/fluitty/c11.c) links the no-default release archive against Backmux screen objects with GCC 13.3.0. Archive SHA-256 `070ea6809cfb2f0199777ff8e0729da8a1dac5aaf5b934030c38102e2411bd76`. Use the reproduction commands below and run both commands from the host root.
+
+```bash
+bash experiments/fluitty/c11.sh "$engine"
+bash experiments/fluitty/c11.sh "$engine" --stale-batch
+```
+
+The first passed. It projects a native 3×16 image including CJK, a combining mark, indexed foreground and true-color background. It checks the exact suffix after one accepted byte, decodes the presenter output through Backmux before and after epoch reset and checks scroll wrap length, cell capacity, excess marks and invalid link status. No allocation failure was forced.
+
+**The second fails on b14c975.** After batch 1 completes and epoch 2 starts, batch 2 has 214 bytes pending. A delayed write receipt for batch 1 leaves the bytes intact but returns success with the current suffix labeled batch 1. The diagnostic expects a correctly identified suffix or explicit rejection. The C caller must discard obsolete completions before calling the adapter. It must also filter old display acknowledgments because the C acknowledgment call has no epoch parameter. Reported to square_earth in message 5671f2. This finding applies to the C entry point. The Rust integration passes explicit epoch and batch IDs.
+
 ## Reconnect verification on Linux
 
 FluiTTY `b9420255da7c25307a094bd72d87aa2747808b36` resolves the stale acknowledgment reported below. Replaying the same endpoint 7 probe gave acknowledged revision 42 before reset, None immediately after reset and 1 after writing and acknowledging revision 1 in epoch 2. The experimental bridge now reuses HostOutputSession on host shadow invalidation or shape change. It advances the epoch, resets its local revision and rebuilds cell and cluster bindings. Successful writes report the current epoch. A failed frame still destroys the sink. There is no synthetic display acknowledgment in the live path.
@@ -40,7 +55,7 @@ Use a private checkout in `engine`, isolated Backmux worktrees, `capture` from [
 ```bash
 (
   cd "$engine"
-  test "$(git rev-parse HEAD)" = b9420255da7c25307a094bd72d87aa2747808b36 || exit 1
+  test "$(git rev-parse HEAD)" = b14c975f65db9e9aa403c9f79b70d22d37b15c21 || exit 1
   cargo build --locked --release --no-default-features -p fluitty-host-adapter -p fluitty-scene-api
   cargo tree --locked --no-default-features -p fluitty-host-adapter
   cargo test --locked --workspace
