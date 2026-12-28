@@ -1,5 +1,8 @@
-//! Linked-machine chat history cursor tracking, deduplication, and remote
-//! target parsing (`:user@<machine>`).
+//! Linked-machine chat history cursor tracking, deduplication, async tail
+//! loading, event-driven record cache, and remote target parsing (`:user@<machine>`).
+mod cache;
+mod loader;
+
 use libc::c_char;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CStr;
@@ -43,15 +46,17 @@ pub struct BmChatHistory {
     peers: HashMap<PeerKey, PeerCursor>,
     seen: HashSet<(PeerKey, u64)>,
     seen_order: VecDeque<(PeerKey, u64)>,
+    loader: loader::AsyncLoader,
 }
 
 impl BmChatHistory {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             flags: 0,
             peers: HashMap::new(),
             seen: HashSet::new(),
             seen_order: VecDeque::new(),
+            loader: loader::AsyncLoader::default(),
         }
     }
 

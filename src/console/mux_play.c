@@ -1,6 +1,7 @@
 /* Playback reconstructs the active pane's recording at the playhead.
  * The playback bar (play_bar.c) covers the pane's last row. */
 #include "mux_th.h"
+#include "mux_play_async.h"
 #include "play_search.h"
 #include "play_bar.h"
 #include "play_agent.h"
@@ -14,6 +15,7 @@ struct mux_play {
     struct pane *pane; /* whose recording */
     struct mux_th_src src;
     th_reader *r;
+    struct mux_play_async async;
     uint64_t first_ns, through_ns; /* what the recording covers */
     uint64_t at_ns;                /* the playhead */
     /* The progress bar's end: through_ns when playback opened, then the
@@ -74,7 +76,11 @@ static bool take_frame(struct mux_play *pl) {
 }
 
 static bool refresh_range(struct mux_play *pl) {
-    if (!pl->r || !mux_th_refresh(&pl->src, pl->r, &pl->moves)) return false;
+    if (!pl->r) return false;
+    if (pl->async.loader && !pl->src.link) {
+        mux_play_async_refresh(&pl->async, pl->moves.play);
+        if (th_reader_refresh(pl->r) != TH_OK) return false;
+    } else if (!mux_th_refresh(&pl->src, pl->r, &pl->moves)) return false;
     uint64_t runs = 0;
     if (pl->moves.play && th_reader_run_count(pl->r, &runs) == TH_OK && runs > 0 &&
         th_play_select_run(pl->r, pl->moves.play, runs, &pl->first_ns, &pl->through_ns) == TH_OK) {
@@ -97,6 +103,7 @@ static bool refresh_range(struct mux_play *pl) {
 void mux_play_leave(struct mux *m) {
     struct mux_play *pl = m->play;
     if (!pl) return;
+    mux_play_async_close(&pl->async);
     play_search_close(&pl->search);
     if (pl->r) th_reader_close(pl->r);
     backmux_moves_close(&pl->moves);
@@ -135,6 +142,13 @@ static void opened(struct mux *m) {
     if (!pl->r) {
         mux_play_leave(m);
         mux_notice(m, "No recording is available for this pane.");
+        return;
+    }
+    if (!pl->src.link) {
+        if (!mux_play_async_start(&pl->async, m->store->log_dir, pl->pane->id)) {
+            mux_play_leave(m);
+            mux_notice(m, "No recording is available for this pane.");
+        }
         return;
     }
     mux_th_moves(m, pl->pane, &pl->src, &pl->moves);
@@ -191,7 +205,7 @@ void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want
 
 /* While the playhead moves, the next frame is due at the frame rate. */
 bool mux_play_moving(const struct mux *m) {
-    return m->play && (m->play->pending.deadline || m->play->vcr.mode == VCR_PLAYING);
+    return m->play && (m->play->pending.deadline || (!m->play->async.loading && m->play->vcr.mode == VCR_PLAYING));
 }
 
 static void reset_scroll(struct mux_play *pl) {
@@ -249,18 +263,25 @@ static void toggle_play(struct mux *m, struct mux_play *pl) {
 
 int mux_play_watch_fd(struct mux *m) {
     struct mux_play *p = m->play;
-    return p && p->search.open && p->search.watching ? p->search.watch.watch_fd : -1;
+    if (p && p->search.open && p->search.watching) return p->search.watch.watch_fd;
+    return p ? mux_play_async_fd(&p->async) : -1;
 }
 
 void mux_play_growth(struct mux *m) {
     struct mux_play *p = m->play;
     play_search_watch(&p->search);
-    (void)refresh_range(p);
+    if (!p->async.loading) (void)refresh_range(p);
     m->dirty = true;
 }
 
 int mux_play_search_fd(struct mux *m) {
-    return m->play && m->play->pane->visible && m->play->search.open ? th_search_fd(m->play->search.worker) : -1;
+    struct mux_play *p = m->play;
+    if (p && p->pane->visible) {
+        if (p->search.open) return th_search_fd(p->search.worker);
+        int fd = mux_play_async_fd(&p->async);
+        if (fd >= 0) return fd;
+    }
+    return mux_scroll_loader_fd(m);
 }
 
 static void find(struct mux *m, int row, int col) {
@@ -277,7 +298,7 @@ void mux_play_find(struct mux *m) {
     if (!m->play) mux_play_enter(m);
     struct mux_play *p = m->play;
     if (!p) return;
-    if (p->pending.deadline) {
+    if (p->pending.deadline || p->async.loading) {
         p->start_search = true;
         return;
     }
@@ -322,7 +343,8 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         if (!pl->search.open && pl->search.landed) seek_search_hit(pl);
         return true;
     }
-    if (pl->pending.deadline && pl->start_search) {
+    bool waiting = pl->pending.deadline != 0 || pl->async.loading;
+    if (waiting && pl->start_search) {
         pl->initial_enter = n == 1 && (k[0] == 10 || k[0] == 13);
         if (n == 1 && (k[0] == 27 || k[0] == 3)) pl->start_search = false;
         else if (n == 1 && k[0] == 18) pl->initial_len = 0;
@@ -334,17 +356,11 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         }
         return true;
     }
-    if (n == 1 && k[0] == 'f' && pl->pending.deadline) {
-        pl->start_search = true;
-        return true;
-    }
-    if (n == 1 && k[0] == 'f') {
-        find(m, -1, -1);
-        return true;
-    }
+    if (n == 1 && k[0] == 'f' && waiting) { pl->start_search = true; return true; }
+    if (n == 1 && k[0] == 'f') { find(m, -1, -1); return true; }
     if (n == 1 && play_jog_key(&pl->jog, k[0])) return true;
     if (n == 1 && k[0] == '?') {
-        if (pl->pending.deadline) pl->start_at_first = false;
+        if (waiting) pl->start_at_first = false;
         else {
             if (pl->vcr.mode != VCR_PLAYING) reset_scroll(pl);
             if (pl->at_ns == pl->first_ns) jump_to(pl, pl->bar_end_ns);
@@ -356,41 +372,28 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     if (n != 1) {
         int mod, pdir = play_page_key(k, n);
         char arrow = mux_arrow_of(k, n, &mod, false);
-        if (pdir && !pl->pending.deadline) {
-            int page = content_rows(pl->pane) > 1 ? content_rows(pl->pane) - 1 : 1;
-            mux_play_scroll(m, pdir > 0 ? page : -page);
+        if (pdir && !waiting) {
+            mux_play_scroll(m, pdir * (content_rows(pl->pane) > 1 ? content_rows(pl->pane) - 1 : 1));
             return true;
         }
         if (arrow && mod == 1) {
-            if (arrow == 'C' || arrow == 'D')
-                vcr_step_direction(&pl->vcr, arrow == 'C' ? 1 : -1);
-            else if (!pl->pending.deadline) {
+            if (arrow == 'C' || arrow == 'D') vcr_step_direction(&pl->vcr, arrow == 'C' ? 1 : -1);
+            else if (!waiting) {
                 uint64_t step = play_bar_block(&pl->hit, pl->bar_end_ns - pl->first_ns);
-                if (arrow == 'A')
-                    jump_to(pl, pl->at_ns - pl->first_ns > step ? pl->at_ns - step : pl->first_ns);
-                else
-                    jump_to(pl, pl->bar_end_ns - pl->at_ns > step ? pl->at_ns + step : pl->bar_end_ns);
+                jump_to(pl, arrow == 'A' ? (pl->at_ns - pl->first_ns > step ? pl->at_ns - step : pl->first_ns)
+                                         : (pl->bar_end_ns - pl->at_ns > step ? pl->at_ns + step : pl->bar_end_ns));
             }
             pl->wall_ms = m->now;
         } else if (key_is(k, n, "\x1b[H") || key_is(k, n, "\x1bOH") || key_is(k, n, "\x1b[1~")) {
-            if (pl->pending.deadline) {
-                pl->start_at_first = true;
-                vcr_stop(&pl->vcr);
-            } else jump_to(pl, pl->first_ns);
+            if (waiting) { pl->start_at_first = true; vcr_stop(&pl->vcr); }
+            else jump_to(pl, pl->first_ns);
         } else if (key_is(k, n, "\x1b[F") || key_is(k, n, "\x1bOF") || key_is(k, n, "\x1b[4~")) {
-            if (pl->pending.deadline) { /* it opens at the end */
-                pl->start_at_first = false;
-                vcr_stop(&pl->vcr);
-            } else {
-                (void)refresh_range(pl);
-                jump_to(pl, pl->through_ns);
-            }
+            if (waiting) { pl->start_at_first = false; vcr_stop(&pl->vcr); }
+            else { (void)refresh_range(pl); jump_to(pl, pl->through_ns); }
         }
         return true;
     }
-    if (pl->pending.deadline && k[0] != 0x1b && k[0] != 'q' && k[0] != '\r' && k[0] != '\n') {
-        return true;
-    }
+    if (waiting && k[0] != 0x1b && k[0] != 'q' && k[0] != '\r' && k[0] != '\n') return true;
     switch (k[0]) {
     case ',':
     case '.': {
@@ -424,7 +427,7 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     const struct pane *p = pl->pane;
     bool inside = p->visible && row >= p->row && row < p->row + p->rows &&
                   col >= p->col && col < p->col + p->cols;
-    if (pl->pending.deadline) return inside;
+    if (pl->pending.deadline || pl->async.loading) return inside;
     if (!pl->dragging && play_jog_mouse(&pl->jog, &pl->vcr, b, row, col, release)) {
         pl->wall_ms = m->now;
         pl->search.landed = false;
@@ -507,6 +510,11 @@ void mux_play_tick(struct mux *m) {
         mux_play_leave(m);
         return;
     }
+    int loaded = mux_play_async_poll(&pl->async, &pl->moves);
+    if (loaded == 1) { load_playback(m); return; }
+    if (loaded == 2) { (void)refresh_range(pl); (void)take_frame(pl); m->dirty = true; }
+    else if (loaded < 0) { mux_play_leave(m); mux_notice(m, "No recording is available for this pane."); return; }
+    if (pl->async.loading) return;
     if (pl->pending.deadline) {
         if (mux_th_waiting(&pl->pending, &pl->src, pl->r, m->now)) return;
         if (pl->r) load_playback(m);
@@ -567,7 +575,12 @@ void mux_play_tick(struct mux *m) {
  * live pane, which the caller draws. */
 bool mux_play_blit(struct mux *m, const struct pane *p) {
     struct mux_play *pl = m->play;
-    if (!pl || pl->pane != p || !pl->have_frame) return false;
+    if (!pl || pl->pane != p) return false;
+    if (pl->async.loading) {
+        mux_play_draw_loading(m->comp, p->row, p->col, p->rows, p->cols, "Loading recording...");
+        return true;
+    }
+    if (!pl->have_frame) return false;
     if (play_search_update(&pl->search)) seek_search_hit(pl);
     int body = content_rows(p), r_off = 0, c_off = 0;
     play_agent_blit(m->comp, &pl->frame, &pl->cursor, pl->moves.play, pl->at_ns,

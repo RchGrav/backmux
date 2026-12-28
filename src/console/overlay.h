@@ -171,6 +171,11 @@ void chat_show_call(struct chat *c, const char *call_id, const char *label);
  * the window; a drag that started on the window is under way. */
 bool chat_has_keyboard(const struct chat *c);
 bool chat_covers(const struct chat *c, int row, int col);
+/* O(1) cached lookup of a process ID by sender name (event-driven cache). */
+bool chat_lookup_call_id(struct chat *c, const char *name, char *id_out, size_t cap);
+/* Attach the async chat history loader's wake pipe to chat_poll_fds. */
+struct bm_chat_history;
+void chat_bind_history(struct chat *c, struct bm_chat_history *hist, void (*on_ready)(void *app));
 /* The window off the pane a click went to, and back (chat_window.c). */
 void chat_rect(const struct chat *c, int *x, int *y, int *w, int *h);
 void chat_start_place(const struct chat *c, int *x, int *y, int *w, int *h);

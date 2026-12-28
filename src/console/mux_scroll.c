@@ -4,6 +4,7 @@
  * returns to live pane (any other key returns and forwards to program).
  * Bar: partial-row thumb on right column, hidden SCROLL_BAR_MS after scroll. */
 #include "mux_scroll_internal.h"
+#include "mux_play_async.h"
 
 #define SCROLL_BAR_MS 1500 /* the bar hides this long after the last scroll */
 #define SCROLL_WHEEL_ROWS 3
@@ -22,7 +23,18 @@ static bool refresh(struct mux_scroll *s) {
         count = bm_live_rows_count(s->pane->live_rows, s->cols);
     } else {
         if (!s->moves.play) return false;
-        (void)mux_th_refresh(&s->src, s->r, &s->moves);
+        if (s->loader && !s->src.link) {
+            bool needs_reload = false;
+            if (th_play_refresh_incremental(s->moves.play, &needs_reload) != TH_OK || needs_reload) {
+                if (!s->reloading) {
+                    s->reloading = true;
+                    s->load_gen = th_play_loader_open(s->loader, s->pinot_path, 0);
+                }
+            }
+            (void)th_reader_refresh(s->r);
+        } else {
+            (void)mux_th_refresh(&s->src, s->r, &s->moves);
+        }
         if (th_play_scrollback_size(s->moves.play, s->rows, s->cols, &count) != TH_OK) return false;
     }
     if (s->spatial_up > 0 && count > s->spatial_max) {
@@ -70,6 +82,7 @@ static void scroll_by(struct mux *m, int n) {
 void mux_scroll_leave(struct mux *m) {
     struct mux_scroll *s = m->scroll;
     if (!s) return;
+    if (s->loader) th_play_loader_free(s->loader);
     backmux_moves_close(&s->moves);
     if (s->r) th_reader_close(s->r);
     mux_th_close(&s->src);
@@ -123,6 +136,44 @@ static void opened(struct mux *m) {
     start_scrolling(m);
 }
 
+int mux_scroll_loader_fd(const struct mux *m) {
+    if (!m || !m->scroll || !m->scroll->loader) return -1;
+    if (!m->scroll->loading && !m->scroll->reloading) return -1;
+    return th_play_loader_fd(m->scroll->loader);
+}
+
+static void poll_loader(struct mux *m) {
+    struct mux_scroll *s = m->scroll;
+    if (!s || !s->loader || (!s->loading && !s->reloading)) return;
+    th_play *play = NULL;
+    th_status status = TH_OK;
+    uint64_t gen = 0;
+    if (th_play_loader_take(s->loader, &play, &status, &gen) != 1) return;
+    if (gen != s->load_gen) {
+        if (play) th_play_close(play);
+        return;
+    }
+    bool was_initial = s->loading;
+    s->loading = s->reloading = false;
+    if (status == TH_OK && play) {
+        if (s->moves.play) th_play_close(s->moves.play);
+        s->moves.play = play;
+        if (was_initial) {
+            opened(m);
+            return;
+        }
+        s->drawn = false;
+        (void)refresh(s);
+        m->dirty = true;
+    } else {
+        if (play) th_play_close(play);
+        if (was_initial) {
+            mux_scroll_leave(m);
+            mux_notice(m, "No recorded text. Try prefix , for playback.");
+        }
+    }
+}
+
 /* rows_up < 0 is a page. */
 void mux_scroll_enter(struct mux *m, int rows_up) {
     struct pane *p = m->active;
@@ -156,7 +207,20 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     }
     if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
     s->r = s->view ? mux_th_open(m, p, &s->src, &s->pending) : NULL;
-    if (s->view && !s->pending.connecting) mux_th_moves(m, p, &s->src, &s->moves);
+    if (s->view && !s->pending.connecting) {
+        if (!s->src.link && s->r) {
+            if (backmux_checked_snprintf(s->pinot_path, sizeof(s->pinot_path), "%s/%s.pinot",
+                                         m->store->log_dir, p->id) == 0 &&
+                backmux_path_exists(s->pinot_path) && (s->loader = th_play_loader_new())) {
+                s->loading = true;
+                s->load_gen = th_play_loader_open(s->loader, s->pinot_path, 0);
+                m->dirty = true;
+                return;
+            }
+        } else {
+            mux_th_moves(m, p, &s->src, &s->moves);
+        }
+    }
     opened(m);
     m->dirty = true;
 }
@@ -297,7 +361,10 @@ int64_t mux_scroll_due(struct mux *m) {
     bool there = false;
     for (int i = 0; m->scroll && i < MUX_SLOTS; i++) there = there || m->base[i] == m->scroll->pane;
     if (m->scroll && !there) mux_scroll_leave(m);
-    if (m->scroll && m->scroll->pending.deadline) {
+    if (m->scroll) poll_loader(m);
+    if (!m->scroll) return -1;
+    if (m->scroll->loading) return -1;
+    if (m->scroll->pending.deadline) {
         if (mux_th_waiting(&m->scroll->pending, &m->scroll->src, m->scroll->r, m->now)) return 10;
         if (!m->scroll->r) { /* the stream is up, or failed */
             m->scroll->r = mux_th_open(m, m->scroll->pane, &m->scroll->src, &m->scroll->pending);
@@ -344,7 +411,15 @@ static void draw_bar(struct mux *m, const struct mux_scroll *s, const struct pan
 
 bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     struct mux_scroll *s = m->scroll;
-    if (!s || s->pane != p || !s->ready) return false;
+    if (!s || s->pane != p) return false;
+    poll_loader(m);
+    s = m->scroll;
+    if (!s || s->pane != p) return false;
+    if (s->loading) {
+        mux_play_draw_loading(m->comp, p->row, p->col, p->rows, p->cols, "Loading scrollback...");
+        return true;
+    }
+    if (!s->ready) return false;
     /* Each intermediate width would reflow the entire recording. */
     if (m->adj_drag > 0 && s->drawn && s->frame.cells) {
         comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);

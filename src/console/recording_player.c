@@ -7,6 +7,7 @@
 #include "backmux/vcr.h"
 #include "recording_player.h"
 #include "link_files.h"
+#include "mux_play_async.h"
 #include "play_bar.h"
 #include "play_agent.h"
 #include "th_rec.h"
@@ -17,8 +18,15 @@ struct recording_player {
     struct play_search search;
     struct play_jog jog;
     char path[BACKMUX_PATH_MAX];
+    char pinot_path[BACKMUX_PATH_MAX];
     struct backmux_recording recording;
     struct link_files *link; /* a linked machine's recording is read through it */
+    th_play_loader *loader;  /* cancellable background loader for local .pinot */
+    uint64_t load_gen;
+    bool loading, reloading, load_failed;
+    bool has_pending_time;
+    uint64_t pending_at;
+    char pending_text[256];
     struct backmux_snapshot frame;
     uint64_t run, run_count, start, end, at;
     vcr_transport transport;
@@ -60,9 +68,89 @@ static int play_page_key(const unsigned char *k, size_t n) {
     return k[2] == '5' ? 1 : -1;
 }
 
+static void apply_pending_time(struct recording_player *p) {
+    if (!p->has_pending_time || !p->recording.moves.play) return;
+    p->has_pending_time = false;
+    uint64_t at = p->pending_at;
+    p->at = at < p->start ? p->start : at > p->end ? p->end : at;
+    if (p->pending_text[0]) {
+        th_scope scope = {p->start, p->end, p->at, -1, -1};
+        if (th_search_log_line(p->path, scope, p->pending_text, &p->search.hit)) {
+            p->search.landed = true;
+            p->at = th_search_time(p->recording.reader, p->recording.moves.play, p->search.hit, p->start, p->end);
+        }
+    }
+}
+
+static void poll_loader(struct recording_player *p, int64_t now) {
+    if (!p->loader || (!p->loading && !p->reloading)) return;
+    th_play *play = NULL;
+    th_status status = TH_OK;
+    uint64_t gen = 0;
+    if (th_play_loader_take(p->loader, &play, &status, &gen) != 1) return;
+    if (gen != p->load_gen) {
+        if (play) th_play_close(play);
+        return;
+    }
+    bool was_initial = p->loading;
+    p->loading = false;
+    p->reloading = false;
+    if (status != TH_OK || !play) {
+        if (play) th_play_close(play);
+        if (was_initial) {
+            p->recording.moves.unsupported = (status == TH_ERR_UNSUPPORTED);
+            p->load_failed = true;
+        }
+        return;
+    }
+    if (p->recording.moves.play) th_play_close(p->recording.moves.play);
+    p->recording.moves.play = play;
+    p->load_failed = false;
+    uint64_t start = p->start, end = p->end;
+    if (th_play_select_run(p->recording.reader, play, p->run, &start, &end) == TH_OK) {
+        p->start = start;
+        p->end = end;
+        if (was_initial) {
+            p->at = p->ranging && p->end_moving ? end : start;
+            if (p->ranging) p->from = start, p->to = end;
+        } else if (p->at < start) p->at = start;
+        else if (p->at > end) p->at = end;
+    }
+    p->painted = now;
+    apply_pending_time(p);
+}
+
 static bool select_run(struct recording_player *p, uint64_t run, int64_t now) {
     uint64_t start, end;
-    if (!run || th_play_select_run(p->recording.reader, p->recording.moves.play, run, &start, &end) != TH_OK)
+    if (!run) return false;
+    if (p->loader) {
+        if (th_play_select_run(p->recording.reader, NULL, run, &start, &end) != TH_OK) return false;
+        reset_scroll(p);
+        play_search_close(&p->search);
+        p->run = run;
+        p->start = p->at = start;
+        p->end = end;
+        p->painted = now;
+        vcr_stop(&p->transport);
+        if (p->ranging) {
+            p->from = start, p->to = end;
+            p->at = p->end_moving ? end : start;
+        }
+        uint64_t cur_origin = 0, cur_end = 0;
+        if (p->recording.moves.play && !p->loading &&
+            th_play_range(p->recording.moves.play, &cur_origin, &cur_end) == TH_OK &&
+            cur_origin == start &&
+            th_play_select_run(p->recording.reader, p->recording.moves.play, run, &start, &end) == TH_OK) {
+            p->end = end;
+            return true;
+        }
+        p->loading = true;
+        p->reloading = false;
+        p->load_failed = false;
+        p->load_gen = th_play_loader_open(p->loader, p->pinot_path, start);
+        return p->load_gen != 0;
+    }
+    if (th_play_select_run(p->recording.reader, p->recording.moves.play, run, &start, &end) != TH_OK)
         return false;
     reset_scroll(p);
     play_search_close(&p->search);
@@ -81,9 +169,21 @@ static bool select_run(struct recording_player *p, uint64_t run, int64_t now) {
 struct recording_player *recording_player_open(const char *path, uint64_t run, int64_t now) {
     struct recording_player *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
+    p->recording.fd = -1;
     snprintf(p->path, sizeof(p->path), "%s", path);
-    if (backmux_recording_open(&p->recording, path) != 0) { free(p); return NULL; }
-    if (p->recording.moves.play && th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
+    if (!mux_play_pinot_path(path, p->pinot_path, sizeof(p->pinot_path)) || !backmux_path_exists(p->pinot_path)) {
+        free(p);
+        errno = ENOENT;
+        return NULL;
+    }
+    p->recording.reader = mux_play_open_runs_file(path, &p->recording.fd);
+    if (!p->recording.reader) {
+        free(p);
+        errno = ENOENT;
+        return NULL;
+    }
+    p->loader = th_play_loader_new();
+    if (p->loader && th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
         select_run(p, run ? run : p->run_count, now)) return p;
     bool unsup = p->recording.moves.unsupported;
     recording_player_close(p);
@@ -114,6 +214,7 @@ struct recording_player *recording_player_open_link(struct link_files *link, uin
 
 void recording_player_close(struct recording_player *p) {
     if (!p) return;
+    if (p->loader) th_play_loader_free(p->loader);
     play_search_close(&p->search);
     backmux_recording_close(&p->recording);
     link_files_close(p->link); /* after the readers that read through it */
@@ -122,7 +223,7 @@ void recording_player_close(struct recording_player *p) {
 }
 
 bool recording_player_moving(const struct recording_player *p) {
-    return p && p->transport.mode == VCR_PLAYING;
+    return p && !p->loading && p->transport.mode == VCR_PLAYING;
 }
 
 uint64_t recording_player_run(const struct recording_player *p) { return p->run; }
@@ -171,6 +272,12 @@ bool recording_player_range_part(const struct recording_player *p, uint64_t *fro
 bool recording_player_time(struct recording_player *p, uint64_t at, const char *text) {
     if (!p || !at) return false;
     p->at = at < p->start ? p->start : at > p->end ? p->end : at;
+    if (p->loading || !p->recording.moves.play) {
+        p->has_pending_time = true;
+        p->pending_at = at;
+        snprintf(p->pending_text, sizeof(p->pending_text), "%s", text ? text : "");
+        return true;
+    }
     th_scope scope = {p->start, p->end, p->at, -1, -1};
     if (text && *text && th_search_log_line(p->path, scope, text, &p->search.hit)) {
         p->search.landed = true;
@@ -182,21 +289,41 @@ bool recording_player_time(struct recording_player *p, uint64_t at, const char *
 bool recording_player_searching(struct recording_player *p) { return p && p->search.open; }
 
 int recording_player_watch_fd(struct recording_player *p) {
-    return recording_player_searching(p) && p->search.watching ? p->search.watch.watch_fd : -1;
+    if (recording_player_searching(p) && p->search.watching) return p->search.watch.watch_fd;
+    if (p && p->loader && (p->loading || p->reloading)) return th_play_loader_fd(p->loader);
+    return -1;
 }
 
 void recording_player_growth(struct recording_player *p) {
+    if (!p) return;
+    poll_loader(p, p->painted);
     play_search_watch(&p->search);
     uint64_t start, end, runs;
     if (th_reader_refresh(p->recording.reader) != TH_OK ||
         th_reader_run_count(p->recording.reader, &runs) != TH_OK || p->run != runs) return;
+    if (p->loader) {
+        if (p->loading || !p->recording.moves.play) return;
+        bool needs_reload = false;
+        if (th_play_refresh_incremental(p->recording.moves.play, &needs_reload) != TH_OK || needs_reload) {
+            if (!p->reloading) {
+                p->reloading = true;
+                p->load_gen = th_play_loader_open(p->loader, p->pinot_path, p->start);
+            }
+            return;
+        }
+        if (th_play_select_run(p->recording.reader, p->recording.moves.play, p->run, &start, &end) == TH_OK)
+            p->end = end;
+        return;
+    }
     backmux_moves_refresh(&p->recording.moves);
     if (th_play_select_run(p->recording.reader, p->recording.moves.play, p->run, &start, &end) == TH_OK)
         p->end = end;
 }
 
 int recording_player_search_fd(struct recording_player *p) {
-    return recording_player_searching(p) ? th_search_fd(p->search.worker) : -1;
+    if (recording_player_searching(p)) return th_search_fd(p->search.worker);
+    if (p && p->loader && (p->loading || p->reloading)) return th_play_loader_fd(p->loader);
+    return -1;
 }
 
 void recording_player_find(struct recording_player *p, int row, int col) {
@@ -210,6 +337,15 @@ static void seek_search_hit(struct recording_player *p) {
 }
 
 bool recording_player_key(struct recording_player *p, const unsigned char *key, size_t len, int64_t now) {
+    if (p->loading) {
+        if (len == 1) {
+            if (key[0] == 27 || key[0] == '\r' || key[0] == '\n' || key[0] == 'q' || key[0] == 3) return false;
+            if (key[0] == '[' && p->run > 1) (void)select_run(p, p->run - 1, now);
+            else if (key[0] == ']' && p->run < p->run_count) (void)select_run(p, p->run + 1, now);
+        }
+        p->painted = now;
+        return true;
+    }
     if (p->search.open && !p->search.help && len == 1 && (key[0] == 16 || key[0] == 2 || key[0] == 14)) {
         p->search.pending_enter = false;
         p->search.landed = false;
@@ -335,6 +471,19 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     memset(want, 0, sizeof(*want));
     want->mouse = BACKMUX_MOUSE_DRAG;
     if (rows < 2 || cols < 3) return 0;
+    poll_loader(p, now);
+    if (p->loading || p->load_failed || !p->recording.moves.play) {
+        int body = rows - 1;
+        comp_begin(comp, NULL);
+        mux_play_draw_loading(comp, 0, 0, body, cols,
+                              p->loading ? "Loading recording..." : "Recording unavailable");
+        struct play_bar bar = {.done_ns = p->at - p->start, .total_ns = p->end - p->start,
+                               .remaining = p->remaining, .run = p->run, .run_count = p->run_count,
+                               .range = p->ranging, .from_ns = p->from - p->start, .to_ns = p->to - p->start};
+        play_bar_draw(comp, rows - 1, 0, cols, &bar, &p->hit);
+        p->painted = now;
+        return 0;
+    }
     if (play_search_update(&p->search)) seek_search_hit(p);
     if (recording_player_moving(p) && now > p->painted) {
         uint64_t step = vcr_elapsed(&p->transport, (uint64_t)(now - p->painted) * 1000000, &p->fraction);
