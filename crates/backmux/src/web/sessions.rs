@@ -33,6 +33,41 @@ fn pid_alive(pid: i64) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
+fn is_hex_session_id(s: &str) -> bool {
+    s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn parse_live_session(path: &Path, console_dir: &Path) -> Option<LocalSessionInfo> {
+    let raw = fs::read_to_string(path).ok()?;
+    let v = serde_json::from_str::<Value>(&raw).ok()?;
+    let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+    if id.is_empty() {
+        return None;
+    }
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&id)
+        .to_owned();
+    let bpid = v.get("broker_pid").and_then(Value::as_i64).unwrap_or(0);
+    let ppid = v.get("pid").and_then(Value::as_i64).unwrap_or(0);
+    let state = v.get("state").and_then(Value::as_str).unwrap_or("");
+    let pinot_sock = console_dir.join(format!("{id}.pinot.sock"));
+    let has_pinot_sock = pinot_sock.exists();
+    let live = has_pinot_sock || (state != "exited" && (pid_alive(bpid) || pid_alive(ppid)));
+    if !live {
+        return None;
+    }
+    Some(LocalSessionInfo {
+        id,
+        name,
+        pinot_sock,
+        has_pinot_sock,
+        live,
+    })
+}
+
 pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
     let (record_dir, _) = store_dirs(store);
     let console_dir = store.join("console");
@@ -45,29 +80,25 @@ pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
         if p.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&p) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(&raw) else { continue };
-        let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
-        if id.is_empty() {
-            continue;
+        if let Some(info) = parse_live_session(&p, &console_dir) {
+            out.push(info);
         }
-        let name = v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(&id).to_owned();
-        let bpid = v.get("broker_pid").and_then(Value::as_i64).unwrap_or(0);
-        let ppid = v.get("pid").and_then(Value::as_i64).unwrap_or(0);
-        let state = v.get("state").and_then(Value::as_str).unwrap_or("");
-        let pinot_sock = console_dir.join(format!("{id}.pinot.sock"));
-        let has_pinot_sock = pinot_sock.exists();
-        let live = has_pinot_sock || (state != "exited" && (pid_alive(bpid) || pid_alive(ppid)));
-        if !live {
-            continue;
-        }
-        out.push(LocalSessionInfo { id, name, pinot_sock, has_pinot_sock, live });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     out
 }
 
 pub fn find_local_session(store: &Path, target: &str) -> Option<LocalSessionInfo> {
+    if is_hex_session_id(target) {
+        let (record_dir, _) = store_dirs(store);
+        let console_dir = store.join("console");
+        let direct = record_dir.join(format!("{target}.json"));
+        if let Some(sess) = parse_live_session(&direct, &console_dir) {
+            if sess.id == target {
+                return Some(sess);
+            }
+        }
+    }
     list_local_sessions(store)
         .into_iter()
         .find(|s| s.id == target || s.name == target)
@@ -189,4 +220,80 @@ pub fn spawn_managed_shell(
     }
     let display = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| id.clone());
     Ok((id, display))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn write_live_record(record_dir: &Path, console_dir: &Path, id: &str, name: &str, has_sock: bool) {
+        fs::create_dir_all(record_dir).unwrap();
+        fs::create_dir_all(console_dir).unwrap();
+        let pid = std::process::id() as i64;
+        fs::write(
+            record_dir.join(format!("{id}.json")),
+            json!({ "id": id, "name": name, "pid": pid, "state": "running" }).to_string(),
+        )
+        .unwrap();
+        if has_sock {
+            fs::write(console_dir.join(format!("{id}.pinot.sock")), b"").unwrap();
+        }
+    }
+
+    #[test]
+    fn find_local_session_uses_o1_direct_hex_fast_path_without_dir_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        let (record_dir, _) = store_dirs(store);
+        let console_dir = store.join("console");
+        let id = "deadbeef1234";
+        write_live_record(&record_dir, &console_dir, id, "shell-main", true);
+
+        // Remove read permission on record_dir (execute-only 0o111) so fs::read_dir fails
+        // while direct open of <record_dir>/<id>.json still succeeds.
+        fs::set_permissions(&record_dir, fs::Permissions::from_mode(0o111)).unwrap();
+        let is_root = unsafe { libc::geteuid() } == 0;
+        let scan_len = list_local_sessions(store).len();
+        let found = find_local_session(store, id);
+        fs::set_permissions(&record_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        if !is_root {
+            assert_eq!(scan_len, 0, "directory scan should fail under mode 0o111");
+        }
+        let sess = found.expect("O(1) direct 12-hex lookup must succeed without read_dir");
+        assert_eq!(sess.id, id);
+        assert_eq!(sess.name, "shell-main");
+        assert!(sess.has_pinot_sock);
+
+        // Non-hex name lookup still falls back to directory scan.
+        let by_name = find_local_session(store, "shell-main").expect("name fallback must work");
+        assert_eq!(by_name.id, id);
+
+        // Exited session without pinot sock is not returned.
+        let dead_id = "001122334455";
+        fs::write(
+            record_dir.join(format!("{dead_id}.json")),
+            json!({ "id": dead_id, "name": "dead", "pid": 0, "state": "exited" }).to_string(),
+        )
+        .unwrap();
+        assert!(find_local_session(store, dead_id).is_none());
+    }
+
+    #[tokio::test]
+    async fn term_ws_lookup_local_session_runs_via_spawn_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().to_path_buf();
+        let (record_dir, _) = store_dirs(&store);
+        let console_dir = store.join("console");
+        let id = "abcdef012345";
+        write_live_record(&record_dir, &console_dir, id, "ws-pane", true);
+
+        let found = super::super::term_ws::lookup_local_session(store.clone(), id.to_owned())
+            .await
+            .expect("spawn_blocking lookup should resolve local session");
+        assert_eq!(found.id, id);
+        assert!(found.has_pinot_sock);
+        assert!(super::super::term_ws::lookup_local_session(store, "ffffffffffff".into()).await.is_none());
+    }
 }

@@ -162,6 +162,10 @@ pub struct TermWsQuery {
     catchup: Option<u8>,
 }
 
+pub(super) async fn lookup_local_session(store: PathBuf, target: String) -> Option<super::sessions::LocalSessionInfo> {
+    tokio::task::spawn_blocking(move || find_local_session(&store, &target)).await.ok().flatten()
+}
+
 pub async fn terminal_ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<WebState>,
@@ -177,11 +181,9 @@ pub async fn terminal_ws_handler(
     };
     let is_operator = role == Role::Operator;
     let want_catchup = q.catchup == Some(1);
-    if let Some(sess) = find_local_session(&state.store_dir, &target) {
+    if let Some(sess) = lookup_local_session(state.store_dir.clone(), target.clone()).await {
         if sess.has_pinot_sock {
-            let sock = sess.pinot_sock.clone();
-            let key = sess.id.clone();
-            return ws.on_upgrade(move |socket| proxy_unix_pinot(socket, state, key, sock, is_operator, want_catchup)).into_response();
+            return ws.on_upgrade(move |socket| proxy_unix_pinot(socket, state, sess.id, sess.pinot_sock, is_operator, want_catchup)).into_response();
         }
         return (
             StatusCode::CONFLICT,

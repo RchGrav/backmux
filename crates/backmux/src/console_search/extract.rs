@@ -9,9 +9,11 @@ use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use th::pinot::archive::PinotArchive;
+use th::pinot::block::{flags, opcode, BeatOp, BeatRecord};
 use th::pinot::clean_log::clean_vt_bytes;
-use th::pinot::layers::spatial_flags;
-use th::pinot::player::PinotPlayer;
+use th::pinot::glyphs::GlyphTable;
+use th::pinot::layers::{spatial_flags, Screen, SpatialState};
+use th::pinot::rle::{apply_spatial_xor, read_full_with_glyphs};
 use th::pinot::search_pinot::dump_screen_text;
 use th::pinot::spool::SpoolDir;
 use th::pinot::{Codec, BLOCK_BEATS};
@@ -122,13 +124,147 @@ fn flush_inline_rows(inline: &mut [Option<(u64, String)>], dedup: &mut SlidingDe
     }
 }
 
+fn apply_diff_from_kf(grid: &mut Screen, payload: &[u8]) -> th::Result<()> {
+    if payload.first() != Some(&opcode::SPATIAL_ROTATE) {
+        return apply_spatial_xor(grid, payload);
+    }
+    let (
+        BeatOp::SpatialRotate {
+            top,
+            bot,
+            k,
+            xor_payload,
+        },
+        n,
+    ) = BeatOp::decode(payload)?
+    else {
+        return Err(th::Error::Corrupt);
+    };
+    if n != payload.len() || top >= bot || bot >= grid.rows || k == 0 {
+        return Err(th::Error::Corrupt);
+    }
+    grid.rotate_rows(top, bot, i32::from(k));
+    apply_spatial_xor(grid, &xor_payload)
+}
+
+/// Lightweight spatial-only forward stepper that borrows `&PinotArchive`
+/// without cloning `LogicalArena`, `UndoArena`, or `PinotBlock`s.
+struct SpatialReplay {
+    spatial: SpatialState,
+    base: Option<Screen>,
+    glyphs: GlyphTable,
+    kf_ord: usize,
+}
+
+impl SpatialReplay {
+    fn new(rows: u16, cols: u16) -> Self {
+        Self {
+            spatial: SpatialState::new(rows, cols),
+            base: None,
+            glyphs: GlyphTable::new(),
+            kf_ord: 0,
+        }
+    }
+
+    fn apply_forward(&mut self, rec: &BeatRecord, kf_newcomers: &[Vec<String>]) -> th::Result<()> {
+        let explicit_snap = rec.glyphs.is_some();
+        if let Some(snap) = &rec.glyphs {
+            self.glyphs.restore_snapshot(snap);
+        } else if !rec.glyph_adds.is_empty() {
+            for (id, text) in &rec.glyph_adds {
+                self.glyphs.apply_additions(*id, std::slice::from_ref(text));
+            }
+        }
+        if let Some(kf) = &rec.keyframe {
+            let ord = self.kf_ord;
+            self.kf_ord += 1;
+            self.spatial.term_cols = kf.term_cols;
+            self.spatial.term_rows = kf.term_rows;
+            self.spatial.flags = kf.spatial_flags;
+            self.spatial.h_spatial = kf.spatial_h;
+            let mut grid = Screen::new(kf.spatial_h, kf.term_cols);
+            if explicit_snap {
+                read_full_with_glyphs(&mut grid, &kf.spatial_snapshot, &mut self.glyphs)?;
+            } else {
+                self.glyphs.clear_for_keyframe();
+                read_full_with_glyphs(&mut grid, &kf.spatial_snapshot, &mut self.glyphs)?;
+            }
+            self.glyphs.kf_major = kf.kf_major;
+            self.glyphs.kf_minor = kf.kf_minor;
+            self.glyphs.epoch = kf.kf_major;
+            if !explicit_snap {
+                if let Some(list) = kf_newcomers.get(ord) {
+                    self.glyphs.append_newcomers(list);
+                }
+                for (id, text) in &rec.glyph_adds {
+                    self.glyphs.apply_additions(*id, std::slice::from_ref(text));
+                }
+            }
+            self.spatial.grid.clone_from(&grid);
+            self.base = Some(grid);
+            return Ok(());
+        }
+        let can_restore_direct = (rec.flags & flags::LIVE_STEP) == 0
+            && self.base.is_some()
+            && rec.differential.as_ref().is_some_and(|d| {
+                d.base_kf_major == self.glyphs.kf_major && self.glyphs.kf_minor == 0
+            });
+        for op in &rec.ops {
+            if can_restore_direct
+                && matches!(op, BeatOp::SpatialXor(_) | BeatOp::SpatialRotate { .. })
+            {
+                continue;
+            }
+            match op {
+                BeatOp::SpatialResize {
+                    new_w,
+                    new_h_spatial,
+                    new_term_rows,
+                    flags,
+                    kf_planes,
+                    ..
+                } => {
+                    self.spatial
+                        .resize_spatial(*new_w, *new_h_spatial, *new_term_rows, *flags);
+                    if !kf_planes.is_empty() {
+                        apply_spatial_xor(&mut self.spatial.grid, kf_planes)?;
+                    }
+                }
+                BeatOp::SpatialXor(payload) => {
+                    apply_spatial_xor(&mut self.spatial.grid, payload)?;
+                }
+                BeatOp::SpatialRotate {
+                    top,
+                    bot,
+                    k,
+                    xor_payload,
+                } => {
+                    self.spatial.grid.rotate_rows(*top, *bot, i32::from(*k));
+                    if !xor_payload.is_empty() {
+                        apply_spatial_xor(&mut self.spatial.grid, xor_payload)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if can_restore_direct && self.spatial.h_spatial > 0 {
+            let base = self.base.as_ref().ok_or(th::Error::Corrupt)?;
+            self.spatial.grid.clone_from(base);
+            if let Some(d) = &rec.differential {
+                apply_diff_from_kf(&mut self.spatial.grid, &d.diff_from_kf)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Extract redacted `LOGICAL_ARENA` lines and spinner-coalesced `SPATIAL_ARENA`
-/// lines from a `PinotArchive`.
+/// lines from a `PinotArchive` without cloning the archive.
 pub fn extract_pinot_archive(
     archive: &PinotArchive,
     masker: &SecretMasker,
 ) -> Result<Vec<ExtractedLine>, String> {
-    let mut player = PinotPlayer::from_archive(archive.clone());
+    let mut replay = SpatialReplay::new(archive.initial_rows, archive.initial_cols);
     let mut spatial_dedup = SlidingDedup::<u64>::new(DEDUP_WINDOW);
     let mut spatial_prev: Vec<String> = Vec::new();
     let mut inline_latest: Vec<Option<(u64, String)>> = Vec::new();
@@ -136,11 +272,11 @@ pub fn extract_pinot_archive(
     for blk in &archive.blocks {
         let base = u64::from(blk.block_index) * u64::from(BLOCK_BEATS);
         for rec in &blk.records {
-            if player.apply_forward(rec).is_err() {
+            if replay.apply_forward(rec, &archive.kf_newcomers).is_err() {
                 continue;
             }
-            let alt = (player.spatial.flags & spatial_flags::ALT_SCREEN) != 0;
-            if player.spatial.h_spatial == 0 {
+            let alt = (replay.spatial.flags & spatial_flags::ALT_SCREEN) != 0;
+            if replay.spatial.h_spatial == 0 {
                 if !alt {
                     inline_latest.clear();
                 }
@@ -152,8 +288,8 @@ pub fn extract_pinot_archive(
                 flush_inline_rows(&mut inline_latest, &mut spatial_dedup);
             }
             let abs_beat = base + u64::from(rec.beat_in_block);
-            let frame = dump_screen_text(&player.spatial.grid, &player.glyphs);
-            let rows = player.spatial.grid.rows as usize;
+            let frame = dump_screen_text(&replay.spatial.grid, &replay.glyphs);
+            let rows = replay.spatial.grid.rows as usize;
             if spatial_prev.len() != rows {
                 spatial_prev.resize_with(rows, String::new);
             }
@@ -196,17 +332,19 @@ pub fn extract_pinot_archive(
     flush_inline_rows(&mut inline_latest, &mut spatial_dedup);
 
     let mut logical_dedup = SlidingDedup::<u64>::new(DEDUP_WINDOW);
-    for slot in (0..player.thalt_slot_count()).rev() {
-        let total = player.thalt_slot_len(slot);
+    for slot in (0..=archive.alts.len()).rev() {
+        let arena = if slot == 0 {
+            &archive.logical
+        } else {
+            &archive.alts[slot - 1]
+        };
+        let total = arena.lines.len();
         let skip = if slot == 0 {
             usize::from(archive.logical.inherited_rows).min(total)
         } else {
             0
         };
-        for id in skip..total {
-            let Some(line) = player.get_thalt_line(slot, id) else {
-                continue;
-            };
+        for (id, line) in arena.lines.iter().enumerate().skip(skip) {
             if line.truncated {
                 continue;
             }
@@ -340,5 +478,61 @@ pub fn extract_source(src: &DiscoveredSource, masker: &SecretMasker) -> Result<V
         SourceFormat::Pinot => extract_pinot_file(&src.path, masker),
         SourceFormat::Spool => extract_spool_dir(&src.path, masker),
         SourceFormat::Log => extract_log_file(&src.path, masker),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use th::pinot::{recorder::PinotRecorder, vt::PinotVt};
+
+    #[test]
+    fn extract_pinot_archive_borrows_without_cloning_and_masks_logical_and_spatial() {
+        let mut rec = PinotRecorder::new(8, 64, Codec::Stored);
+        let mut vt = PinotVt::new(8, 64);
+        let secret = "tok-zero-clone-secret-42";
+        vt.feed(&mut rec, format!("alpha logical {secret}\r\n").as_bytes());
+        vt.feed(&mut rec, b"\x1b[?1049h\x1b[2J\x1b[1;1Halt banner \xe2\x9c\x93");
+        vt.release_clear_hold(&mut rec);
+        rec.commit_beat(0);
+        vt.feed(&mut rec, format!("\x1b[2;1Halt token {secret}").as_bytes());
+        if vt.on_beat_boundary(&mut rec) {
+            rec.commit_beat(1);
+        }
+        let archive = rec.finish();
+        let masker = SecretMasker::from_pairs([("tok", secret)]).unwrap();
+        let extracted = extract_pinot_archive(&archive, &masker).unwrap();
+        assert!(extracted.iter().any(|l| l.kind == SourceKind::Logical && l.text.contains("alpha logical [secret:tok]")));
+        assert!(extracted.iter().any(|l| l.kind == SourceKind::Spatial && l.text.contains("alt banner ✓")));
+        assert!(extracted.iter().any(|l| l.kind == SourceKind::Spatial && l.text.contains("alt token [secret:tok]")));
+        assert!(!extracted.iter().any(|l| l.text.contains(secret)));
+    }
+
+    #[test]
+    fn extract_pinot_archive_handles_spatial_rotate_without_cloning() {
+        use th::pinot::recorder::PinotRecorder;
+        use th::pinot::vt::PinotVt;
+
+        let mut rec = PinotRecorder::new(14, 60, Codec::Stored);
+        let mut vt = PinotVt::new(14, 60);
+        vt.feed(&mut rec, b"\r\x1b[J\x1b[14;1Hfooter\x1b[Halpha-hdr row-00\r\nrow-01 beta-hdr");
+        vt.release_clear_hold(&mut rec);
+        rec.commit_beat(0);
+        let mut saw_rotate = false;
+        for i in 2..20u64 {
+            let filler: String = (0..40)
+                .map(|c| (b'a' + (((i as usize) * 5 + c * 3) % 26) as u8) as char)
+                .collect();
+            vt.feed(&mut rec, format!("\r\nrotate-needle-{i:02} {filler}").as_bytes());
+            if let Some(r) = rec.commit_beat(i) {
+                if r.ops.iter().any(|o| matches!(o, BeatOp::SpatialRotate { .. })) {
+                    saw_rotate = true;
+                }
+            }
+        }
+        assert!(saw_rotate);
+        let archive = rec.finish();
+        let extracted = extract_pinot_archive(&archive, &SecretMasker::default()).unwrap();
+        assert!(extracted.iter().any(|l| l.text.contains("rotate-needle-19")));
     }
 }

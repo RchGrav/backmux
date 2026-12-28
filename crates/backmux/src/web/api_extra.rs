@@ -25,27 +25,28 @@ pub(super) async fn handle_git_diff(
     if state.auth.session_role(&headers).is_none() {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Sign in required."}))).into_response();
     }
-    let root = q
-        .workspace
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .unwrap_or_else(|| state.project_root.clone());
+    let workspace = q.workspace.map(PathBuf::from);
+    let project_root = state.project_root.clone();
     let base = q
         .base
         .filter(|b| !b.is_empty() && !b.starts_with('-') && b.len() <= 128)
         .unwrap_or_else(|| state.integration_branch.clone());
-    if !is_safe_git_dir(&root, &state.project_root) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({"error": "Workspace path is outside permitted git checkouts."})),
-        )
-            .into_response();
-    }
-    let res = tokio::task::spawn_blocking(move || read_git_diff(&root, &base)).await;
+    let res = tokio::task::spawn_blocking(move || {
+        let root = workspace
+            .filter(|p| p.is_absolute() && p.is_dir())
+            .unwrap_or_else(|| project_root.clone());
+        if !is_safe_git_dir(&root, &project_root) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Workspace path is outside permitted git checkouts.".to_owned(),
+            ));
+        }
+        read_git_diff(&root, &base).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    })
+    .await;
     match res {
         Ok(Ok(val)) => (StatusCode::OK, Json(val)).into_response(),
-        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+        Ok(Err((code, e))) => (code, Json(json!({"error": e}))).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
     }
 }
@@ -197,4 +198,24 @@ fn export_run_player(store: &FsPath, target: &str, run: u64, at_ms: Option<u64>)
         }
     }
     Ok(html)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn is_safe_git_dir_accepts_project_subpaths_and_rejects_outside_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("proj");
+        let nested = project.join("sub");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        assert!(is_safe_git_dir(&project, &project));
+        assert!(is_safe_git_dir(&nested, &project));
+        assert!(!is_safe_git_dir(&outside, &project));
+    }
 }
