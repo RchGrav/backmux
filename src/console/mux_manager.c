@@ -9,6 +9,9 @@
 #include "mux_links.h"
 #include "link_files.h"
 #include "backmux/app_features.h"
+#include "backmux/app_record_index.h"
+
+bool mux_manager_refresh_from_index(struct mux *m, const char *selected);
 
 #define MANAGER_KINDS_MS 1000 /* how often the list reads again which processes run */
 #define MANAGER_LINKING_MS 20000 /* the machine's command connects first */
@@ -31,16 +34,38 @@ void mux_manager_selected(struct mux *m) {
     manager->detail.id[0] = '\0';
     if (!manager->count) return;
     const struct backmux_session_item *item = &manager->items[manager->selected];
-    if (item->has_record && mux_record_pick(m, item->id, &manager->detail) < 0) manager->detail.id[0] = '\0';
-    if (!item->recording) {
-        manager->runs_known = true;
+    struct mux_manager_row_meta *meta =
+        (manager->all_meta && manager->row_map && manager->row_map[manager->selected] < manager->all_count)
+            ? &manager->all_meta[manager->row_map[manager->selected]]
+            : NULL;
+    if (meta && meta->detail_cached) {
+        manager->detail = meta->detail;
+    } else {
+        if (item->has_record && mux_record_pick(m, item->id, &manager->detail) < 0)
+            manager->detail.id[0] = '\0';
+        if (meta) {
+            meta->detail = manager->detail;
+            meta->detail_cached = true;
+        }
+    }
+    if (meta && meta->runs_cached) {
+        manager->runs_known = meta->runs_known;
+        manager->run_count = meta->run_count;
         return;
     }
-    struct backmux_recording recording;
-    char path[BACKMUX_PATH_MAX];
-    if (!recording_path(m, item, path, sizeof(path)) || backmux_recording_open(&recording, path) != 0) return;
-    manager->runs_known = th_reader_run_count(recording.reader, &manager->run_count) == TH_OK;
-    backmux_recording_close(&recording);
+    if (!item->recording) {
+        manager->runs_known = true;
+    } else {
+        char path[BACKMUX_PATH_MAX];
+        if (recording_path(m, item, path, sizeof(path)) &&
+            backmux_recording_run_count(path, &manager->run_count) == 0)
+            manager->runs_known = true;
+    }
+    if (meta) {
+        meta->runs_known = manager->runs_known;
+        meta->run_count = manager->run_count;
+        meta->runs_cached = true;
+    }
 }
 
 struct listed {
@@ -66,14 +91,6 @@ static int by_kind(const void *a, const void *b) {
 /* Whether the filter shows a row: its name, with @machine for a linked
  * machine's, holds the filter's text, in any case. A row with no name is
  * matched by its short ID. */
-static bool shown(const struct mux_manager *manager, const struct backmux_session_item *item) {
-    if (!manager->filter[0]) return true;
-    char display[ID_DISPLAY_HEX_LEN + 1], whole[2 * ALIAS_MAX_LEN + 2];
-    const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
-    mux_links_label(name, item->machine, whole, sizeof(whole)); /* "@pi" shows the Pi's (section 11, rule 4) */
-    return mux_manager_matches_filter(manager, whole);
-}
-
 bool mux_manager_matches_filter(const struct mux_manager *manager, const char *name) {
     if (!manager->filter[0]) return true;
     size_t n = strlen(manager->filter);
@@ -85,9 +102,7 @@ bool mux_manager_matches_filter(const struct mux_manager *manager, const char *n
     return false;
 }
 
-/* What the next purge removes, in bytes: logs and recordings not kept, of
- * processes that are not running. */
-static uint64_t purge_frees(const struct backmux_session_item *items, const int *kinds, size_t count) {
+static uint64_t purge_frees_fallback(const struct backmux_session_item *items, const int *kinds, size_t count) {
     uint64_t bytes = 0;
     for (size_t i = 0; i < count; i++) {
         if (kinds[i] == PK_TTY || kinds[i] == PK_SCROLL || kinds[i] <= MUX_MANAGER_LAYOUT ||
@@ -98,46 +113,19 @@ static uint64_t purge_frees(const struct backmux_session_item *items, const int 
     return bytes;
 }
 
-/* Opening: the tab that holds the row to select, or with no such row and
- * an empty tab, the first tab with rows. */
-static void follow_row(struct mux *m, const struct backmux_session_item *items, const int *kinds, size_t count,
-                       const char *selected) {
-    struct mux_manager *g = m->manager;
-    int n = mux_manager_tabs(m);
-    if (!g->follow) return;
-    g->follow = false;
-    for (size_t i = 0; selected && *selected && i < count; i++) {
-        if (strcmp(items[i].id, selected) || mux_manager_in_tab(g->tab, kinds[i], &items[i])) continue;
-        for (int t = 0; t < n; t++)
-            if (mux_manager_in_tab(t, kinds[i], &items[i])) { g->tab = t; return; }
-    }
-    for (int t = 0; t < n && !g->tab_rows[g->tab]; t++)
-        if (g->tab_rows[t]) g->tab = t;
-}
-
 void mux_manager_refresh(struct mux *m, const char *selected) {
     struct mux_manager *manager = m->manager;
     if (manager->removing) return;
-    struct backmux_session_item *items;
-    size_t count;
     for (int s = 0; s < MUX_SLOTS; s++)
         if (m->base[s]) mux_pane_identify(m, m->base[s]);
-    char current[ID_STR_LEN] = "", layout[ALIAS_MAX_LEN + 1] = "", machine[ALIAS_MAX_LEN + 1] = "";
-    int named = 0; /* a layout's or a machine's row, selected by its name (and a linked layout's machine) */
-    if (!selected && manager->selected < manager->count) {
-        snprintf(current, sizeof(current), "%s", manager->items[manager->selected].id);
-        if (manager->kinds[manager->selected] <= MUX_MANAGER_LAYOUT) {
-            named = manager->kinds[manager->selected];
-            snprintf(layout, sizeof(layout), "%s", manager->items[manager->selected].name);
-            snprintf(machine, sizeof(machine), "%s", manager->items[manager->selected].machine);
-        }
-        selected = current;
-    }
+    if (mux_manager_refresh_from_index(m, selected)) return;
+    struct backmux_session_item *items;
+    size_t count;
     if (backmux_session_list(m->store, &items, &count) != 0) {
         snprintf(manager->status, sizeof(manager->status), "Could not read the process records.");
         return;
     }
-    struct mux_link_row *linked = NULL; /* linked machines' records, each with the same kind here */
+    struct mux_link_row *linked = NULL;
     size_t nlinked = m->panel ? 0 : mux_links_rows(m, &linked);
     struct backmux_session_item *grown = nlinked ? realloc(items, (count + nlinked) * sizeof(*items)) : items;
     if (grown) items = grown;
@@ -145,10 +133,7 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     struct listed *list = calloc(count + nlinked ? count + nlinked : 1, sizeof(*list));
     int *kinds = calloc(count + nlinked ? count + nlinked : 1, sizeof(*kinds));
     if (!list || !kinds) {
-        free(list);
-        free(kinds);
-        free(items);
-        free(linked);
+        free(list); free(kinds); free(items); free(linked);
         return;
     }
     for (size_t i = 0; i < count; i++) {
@@ -157,17 +142,12 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
             list[i].kind = mux_record_look_meta(m, items[i].id, list[i].command, sizeof(list[i].command),
                                                 &list[i].acp, list[i].view_broker, sizeof(list[i].view_broker));
     }
-    /* Hide disposable unnamed --rm `interface -r <broker>` view wrappers when
-     * the target ACP broker record itself is listed. */
     size_t unwrapped = 0;
     for (size_t i = 0; i < count; i++) {
         bool drop = false;
         if (list[i].view_broker[0]) {
             for (size_t j = 0; j < count; j++) {
-                if (j != i && !strcmp(list[j].item.id, list[i].view_broker)) {
-                    drop = true;
-                    break;
-                }
+                if (j != i && !strcmp(list[j].item.id, list[i].view_broker)) { drop = true; break; }
             }
         }
         if (!drop) list[unwrapped++] = list[i];
@@ -190,58 +170,30 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
         kinds[i] = list[i].kind;
     }
     size_t records = count;
-    mux_manager_add_layouts(m, &items, &kinds, &count); /* layouts after the records, with no command */
-    mux_manager_add_remotes(m, &items, &kinds, &count); /* then the machines, with theirs */
+    mux_manager_add_layouts(m, &items, &kinds, &count);
+    mux_manager_add_remotes(m, &items, &kinds, &count);
     char (*command)[MANAGER_COMMAND_MAX] = calloc(count ? count : 1, sizeof(*command));
+    struct mux_manager_row_meta *meta = calloc(count ? count : 1, sizeof(*meta));
     for (size_t i = 0; command && i < records; i++) memcpy(command[i], list[i].command, sizeof(command[i]));
     for (size_t i = records; command && i < count; i++)
         if (kinds[i] == MUX_MANAGER_REMOTE) mux_manager_remote_command(items[i].name, command[i], sizeof(command[i]));
     free(list);
-    manager->purge_frees = purge_frees(items, kinds, count);
-    size_t kept = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (!shown(manager, &items[i])) continue;
-        items[kept] = items[i];
-        if (command) memcpy(command[kept], command[i], sizeof(command[kept]));
-        kinds[kept++] = kinds[i];
-    }
-    count = kept;
-    for (int t = 0; t < TAB_COUNT; t++) {
-        manager->tab_rows[t] = 0;
-        for (size_t i = 0; t < mux_manager_tabs(m) && i < count; i++)
-            manager->tab_rows[t] += mux_manager_in_tab(t, kinds[i], &items[i]);
-    }
-    follow_row(m, items, kinds, count, selected);
-    kept = 0;
-    for (size_t i = 0; i < count; i++) { /* the open tab's rows */
-        if (!mux_manager_in_tab(manager->tab, kinds[i], &items[i])) continue;
-        items[kept] = items[i];
-        if (command) memcpy(command[kept], command[i], sizeof(command[kept]));
-        kinds[kept++] = kinds[i];
-    }
-    count = kept;
-    bool found = false;
-    for (size_t i = 0; i < count && !found; i++) {
-        found = layout[0] ? kinds[i] == named && !strcmp(items[i].name, layout) && !strcmp(items[i].machine, machine)
-                          : selected && *selected && !strcmp(items[i].id, selected);
-        if (found) manager->selected = i;
-    }
-    if (!found && manager->tab_moved) manager->selected = 0;
-    else if (!found && count && manager->selected >= count) manager->selected = count - 1;
-    manager->tab_moved = false;
-    free(manager->items);
-    free(manager->kinds);
-    free(manager->command);
-    manager->items = items;
-    manager->kinds = kinds;
-    manager->command = command;
-    manager->count = count;
+    free(manager->all_items);
+    free(manager->all_kinds);
+    free(manager->all_command);
+    free(manager->all_meta);
+    manager->all_items = items;
+    manager->all_kinds = kinds;
+    manager->all_command = command;
+    manager->all_meta = meta;
+    manager->all_count = count;
+    manager->purge_frees = purge_frees_fallback(items, kinds, count);
     manager->kinds_at = m->now;
-    mux_manager_selected(m);
+    mux_manager_apply_filter(m, selected);
 }
 
-/* A process started or ended while the list was up: read it again, at most
- * once every MANAGER_KINDS_MS. Not while a name or setting is typed. */
+/* Event-driven updates arrive via RecordIndexActor's wake pipe; never scan
+ * disk on a 1s timer when RecordIndexActor is active. */
 void mux_manager_look(struct mux *m) {
     struct mux_manager *manager = m->manager;
     if (manager && manager->linking) {
@@ -257,8 +209,12 @@ void mux_manager_look(struct mux *m) {
         return;
     }
     if (!manager || manager->playback_only || manager->player || manager->export_step || manager->editing || manager->naming) return;
-    /* Keep the chosen row stable until Enter rechecks its broker. */
-    if ((manager->attach_here && manager->tab == TAB_RUNNING) || m->now - manager->kinds_at < MANAGER_KINDS_MS) return;
+    if (manager->attach_here && manager->tab == TAB_RUNNING) return;
+    if (mux_record_index_get(m)) {
+        mux_manager_sync_snapshot(m);
+        return;
+    }
+    if (m->now - manager->kinds_at < MANAGER_KINDS_MS) return;
     mux_manager_refresh(m, NULL);
 }
 
@@ -272,6 +228,10 @@ void mux_manager_open(struct mux *m, const struct pane *here) {
     if (!m->manager) {
         m->fl = FL_NONE;
         return;
+    }
+    if (m->store && !mux_record_index_get(m)) {
+        mux_record_index_open(m);
+        m->manager->owns_index = mux_record_index_get(m) != NULL;
     }
     if (!m->panel && m->records_win.mgr) {
         struct float_win *f = &m->records_win;
@@ -329,9 +289,8 @@ void mux_manager_select_kind(struct mux *m, int kind) {
     for (size_t i = 0; manager && i < manager->count; i++) {
         bool match = manager->kinds[i] == kind;
         if (!match && kind == PK_TTY && manager->kinds[i] == PK_SCROLL && !manager->items[i].machine[0]) {
-            bool acp = false;
-            (void)mux_record_look_meta(m, manager->items[i].id, NULL, 0, &acp, NULL, 0);
-            match = acp;
+            const struct mux_manager_row_meta *rm = mux_manager_row_info(manager, i);
+            match = rm && rm->detail_cached ? rm->detail.acp : false;
         }
         if (match) {
             manager->selected = i;
@@ -351,6 +310,7 @@ bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run) {
 
 void mux_manager_close(struct mux *m) {
     if (!m->manager) return;
+    bool owns_index = m->manager->owns_index;
     float_close(&m->records_win);
     m->records_background = false;
     folder_browser_close(&m->manager->export_dlg.browser);
@@ -360,9 +320,15 @@ void mux_manager_close(struct mux *m) {
     free(m->manager->items);
     free(m->manager->kinds);
     free(m->manager->command);
+    free(m->manager->row_map);
+    free(m->manager->all_items);
+    free(m->manager->all_kinds);
+    free(m->manager->all_command);
+    free(m->manager->all_meta);
     free(m->manager->tags);
     free(m->manager);
     m->manager = NULL;
+    if (owns_index) mux_record_index_close(m);
 }
 
 int mux_manager_watch_fd(struct mux *m) {

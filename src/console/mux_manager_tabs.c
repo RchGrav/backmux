@@ -41,7 +41,7 @@ void mux_manager_open_tab(struct mux *m, int tab) {
     if (tab == g->tab) return;
     g->tab = tab;
     g->tab_moved = true;
-    mux_manager_refresh(m, NULL);
+    mux_manager_apply_filter(m, NULL);
 }
 
 bool mux_manager_tab_key(struct mux *m, const unsigned char *key, size_t len) {

@@ -8,6 +8,9 @@
 #include "backmux/console_internal.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/output.h"
+#include "backmux/recording.h"
+#include "backmux/app_record_index.h"
+#include "../src/console/mux_manager.h"
 #include "shim_relay.h"
 #include <assert.h>
 
@@ -200,6 +203,115 @@ static void legacy_gc(void) {
     assert(access("gc_store/deadbeef0001.th6", F_OK) < 0 && access("gc_store/deadbeef0001.th6.tail", F_OK) < 0);
 }
 
+static void scroll_perf_regression(void) {
+    /* #140: backmux_recording_run_count must read ONLY .runs without ever
+     * opening or decompressing .pinot. */
+    assert(!mkdir("scroll_store", 0700) && !mkdir("scroll_store/console", 0700));
+    struct backmux_store st = {
+        .kind = STORE_USER_LOCAL,
+        .base = "scroll_store",
+        .record_dir = "scroll_store",
+        .log_dir = "scroll_store",
+        .console_dir = "scroll_store/console",
+    };
+    struct backmux_screen *scr = backmux_screen_new(24, 80);
+    assert(scr);
+    /* Create 60 ended sessions; the first 2 carry real .runs recordings
+     * (2 runs each) plus a multi-MiB / unreadable .pinot fixture. */
+    for (int i = 0; i < 60; i++) {
+        char id[ID_STR_LEN], rpath[BACKMUX_PATH_MAX], lpath[BACKMUX_PATH_MAX];
+        snprintf(id, sizeof(id), "00000000%04x", i);
+        snprintf(rpath, sizeof(rpath), "scroll_store/%s.json", id);
+        FILE *f = fopen(rpath, "w");
+        assert(f);
+        fprintf(f, "{\"version\":1,\"id\":\"%s\",\"name\":\"sess%02d\",\"pid\":999999,"
+                   "\"pgid\":999999,\"sid\":999999,\"uid\":0,\"gid\":0,"
+                   "\"proc_starttime_ticks\":1,\"exe_dev\":1,\"exe_ino\":1,"
+                   "\"state\":\"exited\",\"exit_code\":0,\"created_unix_ns\":%lld,"
+                   "\"working\":\"/tmp\",\"argv\":[\"echo\",\"sess%02d\"]}\n",
+                id, i, (long long)(1000000 + i), i);
+        assert(!fclose(f));
+        if (i < 2) {
+            snprintf(lpath, sizeof(lpath), "scroll_store/%s.log", id);
+            int lfd = create(lpath);
+            for (int r = 0; r < 2; r++) {
+                struct backmux_recorder *rec = backmux_recorder_open(lpath, lfd, scr, true, false, NULL);
+                assert(rec);
+                assert(backmux_recorder_close(&rec, scr, true, 0));
+            }
+            close(lfd);
+            char runs_path[BACKMUX_PATH_MAX], pinot_path[BACKMUX_PATH_MAX];
+            snprintf(runs_path, sizeof(runs_path), "scroll_store/%s.runs", id);
+            snprintf(pinot_path, sizeof(pinot_path), "scroll_store/%s.pinot", id);
+            if (i == 0) {
+                /* Corrupt non-directory .pinot with 2 MiB garbage: if
+                 * backmux_recording_run_count touched .pinot it would fail/stall. */
+                (void)backmux_remove_pinot(AT_FDCWD, pinot_path);
+                int pfd = open(pinot_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+                assert(pfd >= 0);
+                char junk[65536];
+                memset(junk, 0xCC, sizeof(junk));
+                for (int k = 0; k < 32; k++) assert(write(pfd, junk, sizeof(junk)) == (ssize_t)sizeof(junk));
+                close(pfd);
+            } else {
+                /* Unreadable 0000 .pinot directory: proves .pinot is never opened. */
+                (void)backmux_remove_pinot(AT_FDCWD, pinot_path);
+                assert(!mkdir(pinot_path, 0000));
+            }
+            uint64_t rc = 99;
+            assert(backmux_recording_run_count(runs_path, &rc) == 0 && rc == 2);
+            if (i == 1) assert(!chmod(pinot_path, 0700));
+        }
+    }
+    backmux_screen_free(scr);
+
+    /* #140 + #142: Record Manager Up/Down navigation & in-memory `/` filtering
+     * across 60 sessions via RecordIndexActor. */
+    struct mux *m = calloc(1, sizeof(*m));
+    assert(m);
+    m->store = &st;
+    m->tcols = 100;
+    m->arows = m->trows = 30;
+    m->now = mux_mono_ms();
+    mux_record_index_open(m);
+    assert(mux_record_index_get(m) != NULL);
+    mux_manager_open(m, NULL);
+    assert(m->manager != NULL);
+    mux_manager_open_tab(m, TAB_ENDED);
+    assert(m->manager->count == 60);
+
+    int64_t t0 = mux_mono_ms();
+    for (int step = 0; step < 59; step++)
+        assert(mux_manager_grid_key(m, (const unsigned char *)"\x1b[B", 3));
+    assert(m->manager->selected == 59);
+    assert(m->manager->runs_known && m->manager->run_count == 2);
+    assert(strcmp(m->manager->detail.program, "echo") == 0);
+    for (int step = 0; step < 59; step++)
+        assert(mux_manager_grid_key(m, (const unsigned char *)"\x1b[A", 3));
+    assert(m->manager->selected == 0);
+    int64_t elapsed_ms = mux_mono_ms() - t0;
+    assert(elapsed_ms < 250); /* 118 steps must complete in a few ms (<1 ms/step) */
+
+    /* Pure in-memory `/` filtering + Esc clear. */
+    mux_manager_key(m, (const unsigned char *)"/", 1);
+    const char *q = "sess05";
+    for (size_t k = 0; q[k]; k++)
+        mux_manager_key(m, (const unsigned char *)&q[k], 1);
+    mux_manager_key(m, (const unsigned char *)"\r", 1);
+    assert(m->manager->count == 1 && strcmp(m->manager->items[0].name, "sess05") == 0);
+    mux_manager_key(m, (const unsigned char *)"\x1b", 1);
+    assert(m->manager->count == 60);
+
+    /* Event-driven mux_refresh_stats reads counts from RecordIndexActor. */
+    m->next_stats = 0;
+    mux_refresh_stats(m);
+    assert(m->n_ended == 60 && m->recording_bytes > 0);
+
+    mux_manager_close(m);
+    mux_record_index_close(m);
+    free(m);
+}
+
 int backmux_cli_main(int argc, char **argv) {
     assert(argc == 1);
     (void)argv;
@@ -207,5 +319,6 @@ int backmux_cli_main(int argc, char **argv) {
     captures();
     relay();
     legacy_gc();
+    scroll_perf_regression();
     return 0;
 }

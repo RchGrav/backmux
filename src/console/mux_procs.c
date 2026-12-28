@@ -4,10 +4,126 @@
  * Record Manager (mux_manager.c) lists the records and calls these. */
 #include "mux.h"
 #include "backmux/app.h"
+#include "backmux/app_record_index.h"
 #include "backmux/platform.h"
 #include "mux_links.h"
+#include "mux_manager.h"
 
 #define MUX_RECORDING_SIZE_MS 5000
+#define MUX_INDEX_SLOTS 16
+
+static struct {
+    const struct mux *owner;
+    struct bm_record_index *idx;
+    uint64_t last_pane_gen;
+} g_record_indices[MUX_INDEX_SLOTS];
+
+static int index_slot_find(const struct mux *m) {
+    for (int i = 0; m && i < MUX_INDEX_SLOTS; i++)
+        if (g_record_indices[i].owner == m) return i;
+    return -1;
+}
+
+struct bm_record_index *mux_record_index_get(const struct mux *m) {
+    int slot = index_slot_find(m);
+    return slot >= 0 ? g_record_indices[slot].idx : NULL;
+}
+
+void mux_record_index_open(struct mux *m) {
+    if (!m || !m->store || index_slot_find(m) >= 0) return;
+    int free_slot = -1;
+    for (int i = 0; i < MUX_INDEX_SLOTS; i++)
+        if (!g_record_indices[i].owner) { free_slot = i; break; }
+    if (free_slot < 0) return;
+    char boot[128];
+    const char *boot_id = backmux_boot_id_or_null(boot);
+    const char *self_id = getenv("BACKMUX_ID");
+    const char *home = backmux_console_home();
+    struct bm_record_index *idx = bm_record_index_open(
+        m->store->base, m->store->record_dir, m->store->log_dir, m->store->console_dir,
+        home, boot_id, self_id, backmux_current_pid_ns());
+    if (!idx) return;
+    g_record_indices[free_slot].owner = m;
+    g_record_indices[free_slot].idx = idx;
+    g_record_indices[free_slot].last_pane_gen = 0;
+}
+
+void mux_record_index_close(struct mux *m) {
+    int slot = index_slot_find(m);
+    if (slot < 0) return;
+    bm_record_index_close(g_record_indices[slot].idx);
+    g_record_indices[slot].owner = NULL;
+    g_record_indices[slot].idx = NULL;
+    g_record_indices[slot].last_pane_gen = 0;
+}
+
+int mux_record_index_fd(const struct mux *m) {
+    struct bm_record_index *idx = mux_record_index_get(m);
+    return idx ? bm_record_index_fd(idx) : -1;
+}
+
+static void apply_cached_layouts(struct mux *m, struct bm_record_index *idx) {
+    size_t nlay = bm_record_index_layout_count(idx);
+    if (nlay > MUX_LAYOUT_MAX) nlay = MUX_LAYOUT_MAX;
+    m->nlay = (int)nlay;
+    for (size_t i = 0; i < nlay; i++) {
+        struct bm_record_layout_row row = {0};
+        if (bm_record_index_layout_at(idx, i, &row) && row.name)
+            snprintf(m->lay_names[i], sizeof(m->lay_names[0]), "%s", row.name);
+        else m->lay_names[i][0] = '\0';
+    }
+    for (int z = 0; z < MUX_ZONES; z++) {
+        const char *al = bm_record_index_autoload(idx, z + 1);
+        snprintf(m->lay_autoload[z], sizeof(m->lay_autoload[0]), "%s", al ? al : "");
+    }
+}
+
+bool mux_record_index_on_ready(struct mux *m) {
+    struct bm_record_index *idx = mux_record_index_get(m);
+    if (!idx || !bm_record_index_on_ready(idx)) return false;
+    struct bm_record_stats st = {0};
+    if (bm_record_index_stats(idx, &st)) {
+        m->n_tty = st.n_tty;
+        m->n_scroll = st.n_scroll;
+        m->n_ended = st.n_ended;
+        m->recording_bytes = st.recording_bytes;
+        if (st.need_reconcile) {
+            backmux_reconcile_prior_boot(m->store);
+            bm_record_index_request_refresh(idx);
+        }
+    }
+    apply_cached_layouts(m, idx);
+    if (m->manager && !m->manager->playback_only && !m->manager->player && !m->manager->export_step &&
+        !m->manager->editing && !m->manager->naming && !m->manager->removing &&
+        !(m->manager->attach_here && m->manager->tab == TAB_RUNNING))
+        mux_manager_sync_snapshot(m);
+    return true;
+}
+
+/* Refresh a live pane's foreground program/agent via OS process queries only,
+ * performing zero store disk reads when store directories are unchanged. */
+static void refresh_pane_foreground(struct mux *m, struct pane *p) {
+    if (!p || p->ended || p->machine[0] || p->interface || p->pid <= 1) return;
+    char prev_prog[sizeof(p->program)], prev_agent[sizeof(p->agent)];
+    memcpy(prev_prog, p->program, sizeof(prev_prog));
+    memcpy(prev_agent, p->agent, sizeof(prev_agent));
+    char agent[AGENT_NAME_MAX] = "";
+    if (backmux_agent_in_foreground(-1, p->pid, agent, sizeof(agent)) && agent[0]) {
+        snprintf(p->agent, sizeof(p->agent), "%s", agent);
+    } else if (!p->agent[0]) {
+        pid_t fg = 0;
+        char **argv = NULL;
+        int argc = 0;
+        if (backmux_proc_foreground_group(p->pid, &fg) == 0 && fg > 0 &&
+            backmux_proc_argv(fg, &argv, &argc) == 0 && argc > 0 && argv[0] && argv[0][0]) {
+            const char *b = strrchr(argv[0], '/');
+            b = b ? b + 1 : argv[0];
+            snprintf(p->program, sizeof(p->program), "%s", b[0] == '-' ? b + 1 : b);
+        }
+        backmux_free_argv_alloc(argv, argc);
+    }
+    if (strcmp(prev_prog, p->program) != 0 || strcmp(prev_agent, p->agent) != 0) m->dirty = true;
+}
 
 /* Whether a record's process runs now. A console's broker and program must
  * both be there (backmux_console_record_alive); a process without a console is
@@ -146,21 +262,44 @@ static int count_cb(const char *id, const char *path, struct backmux_run_record 
     return 0;
 }
 
-/* Once a second while the bar or the name bars are up: the counts, the
- * machine's load, every pane's. */
+/* Once a second while the bar or the name bars are up: the counts (from the
+ * event-driven RecordIndexActor snapshot — zero store disk scans), the
+ * machine's load, and every pane's foreground/load stats. */
 void mux_refresh_stats(struct mux *m) {
     if (m->now < m->next_stats) return;
     m->next_stats = m->now + MUX_STATS_MS;
     int prev_tty = m->n_tty, prev_scroll = m->n_scroll, prev_ended = m->n_ended, prev_cpu = m->sys_cpu;
     uint64_t prev_rec = m->recording_bytes, prev_mem = m->mem_used;
-    m->n_tty = m->n_scroll = m->n_ended = 0;
-    char boot[128];
-    struct count_walk w = {.m = m, .boot_id = backmux_boot_id_or_null(boot)};
-    (void)backmux_for_each_record(m->store->record_dir, count_cb, &w);
-    if (w.need_reconcile) backmux_reconcile_prior_boot(m->store);
-    if (mux_bar_on(m) && m->now >= m->next_recording_size) {
-        m->next_recording_size = m->now + MUX_RECORDING_SIZE_MS;
-        if (backmux_recording_disk_bytes(m->store, &m->recording_bytes) != 0) m->recording_bytes = 0;
+    int slot = index_slot_find(m);
+    bool store_changed = false;
+    if (slot >= 0 && g_record_indices[slot].idx) {
+        struct bm_record_index *idx = g_record_indices[slot].idx;
+        struct bm_record_stats st = {0};
+        if (bm_record_index_stats(idx, &st)) {
+            m->n_tty = st.n_tty;
+            m->n_scroll = st.n_scroll;
+            m->n_ended = st.n_ended;
+            m->recording_bytes = st.recording_bytes;
+            if (st.need_reconcile) {
+                backmux_reconcile_prior_boot(m->store);
+                bm_record_index_request_refresh(idx);
+            }
+            if (st.generation != g_record_indices[slot].last_pane_gen) {
+                g_record_indices[slot].last_pane_gen = st.generation;
+                store_changed = true;
+            }
+        }
+    } else {
+        m->n_tty = m->n_scroll = m->n_ended = 0;
+        char boot[128];
+        struct count_walk w = {.m = m, .boot_id = backmux_boot_id_or_null(boot)};
+        (void)backmux_for_each_record(m->store->record_dir, count_cb, &w);
+        if (w.need_reconcile) backmux_reconcile_prior_boot(m->store);
+        if (mux_bar_on(m) && m->now >= m->next_recording_size) {
+            m->next_recording_size = m->now + MUX_RECORDING_SIZE_MS;
+            if (backmux_recording_disk_bytes(m->store, &m->recording_bytes) != 0) m->recording_bytes = 0;
+        }
+        store_changed = true;
     }
     uint64_t busy = 0, total = 0;
     if (backmux_system_cpu_times(&busy, &total) == 0) {
@@ -177,7 +316,8 @@ void mux_refresh_stats(struct mux *m) {
     }
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i]) {
-            mux_pane_identify(m, m->base[i]);
+            if (store_changed || m->base[i]->pid <= 0) mux_pane_identify(m, m->base[i]);
+            else refresh_pane_foreground(m, m->base[i]);
             mux_pane_load(m->base[i], m->now);
         }
     if (m->n_tty != prev_tty || m->n_scroll != prev_scroll || m->n_ended != prev_ended ||

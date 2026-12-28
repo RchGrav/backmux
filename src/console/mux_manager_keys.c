@@ -176,7 +176,7 @@ static void filter_key(struct mux *m, const unsigned char *key, size_t len) {
         if (r == FIELD_OTHER && !mux_manager_tab_key(m, key, len)) (void)mux_manager_grid_key(m, key, len);
         if (r != FIELD_CHANGED) return;
     }
-    mux_manager_refresh(m, NULL);
+    mux_manager_apply_filter(m, NULL);
 }
 
 void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
@@ -224,7 +224,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
             manager->status[0] = '\0';
         else if (manager->filter[0]) {
             manager->filter[0] = '\0';
-            mux_manager_refresh(m, NULL);
+            mux_manager_apply_filter(m, NULL);
         } else m->fl = FL_NONE;
         return;
     }
