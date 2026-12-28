@@ -1,7 +1,7 @@
 //! Check the requested listeners before replacing a running web service.
 use super::{
     auth_config::{is_lan_or_loopback, is_loopback_ip, validate_bind_policy, WebAuthConfig},
-    server::parse_args,
+    server::{parse_args, ServerConfig},
     state::{WebConfigFile, WebStatusFile},
 };
 use std::{
@@ -22,9 +22,11 @@ pub(crate) fn check(
     let args = parse_args(&cfg.to_cli_args(None))?;
     validate_bind_policy(&args, &WebAuthConfig::load(dir))?;
     let direct = cfg.is_remote_enabled() || (cfg.is_local_enabled() && cfg.lan_addr.is_some());
-    let http = (direct && !args.self_signed).then_some(args.http_addr);
+    let http =
+        ((direct || args.proxy_https.is_some()) && !args.self_signed).then_some(args.http_addr);
     let https = direct.then_some(args.https_addr);
     let mut sockets = Vec::new();
+    let mut requested = Vec::<SocketAddr>::new();
     for addr in [
         args.http_only,
         args.local_http,
@@ -36,11 +38,35 @@ pub(crate) fn check(
     .into_iter()
     .flatten()
     {
+        // Existing listeners are skipped below, so check for collisions among
+        // the requested addresses first, including wildcard binds.
+        if addr.port() != 0
+            && requested.iter().any(|other| {
+                addr.port() == other.port()
+                    && addr.is_ipv4() == other.is_ipv4()
+                    && (addr.ip() == other.ip()
+                        || addr.ip().is_unspecified()
+                        || other.ip().is_unspecified())
+            })
+        {
+            return Err(format!(
+                "Two listeners would use port {} on {}.",
+                addr.port(),
+                addr.ip()
+            ));
+        }
+        requested.push(addr);
         if current.running
-            && [current.http_addr.as_ref(), current.https_addr.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|s| s.parse::<SocketAddr>() == Ok(addr))
+            && [
+                current.local_http_addr.as_ref(),
+                current.proxy_http_addr.as_ref(),
+                current.proxy_https_addr.as_ref(),
+                current.http_addr.as_ref(),
+                current.https_addr.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|s| s.parse::<SocketAddr>() == Ok(addr))
         {
             continue;
         }
@@ -71,6 +97,18 @@ pub(crate) fn check(
     Ok(())
 }
 
+pub(super) fn public_url(cfg: &ServerConfig, bound_port: u16) -> Option<String> {
+    let host = cfg.domains.first().cloned().or_else(|| {
+        cfg.public_ip.map(|ip| match ip {
+            IpAddr::V4(ip) => ip.to_string(),
+            IpAddr::V6(ip) => format!("[{ip}]"),
+        })
+    })?;
+    match cfg.external_https_port.unwrap_or(bound_port) {
+        443 => Some(format!("https://{host}")),
+        port => Some(format!("https://{host}:{port}")),
+    }
+}
 pub(crate) fn lan_urls(status: &WebStatusFile, interfaces: &[IpAddr]) -> Vec<String> {
     let Some(addr) = status
         .https_addr
@@ -97,10 +135,30 @@ pub(crate) fn lan_urls(status: &WebStatusFile, interfaces: &[IpAddr]) -> Vec<Str
 }
 
 pub(crate) fn print_active(status: &WebStatusFile) {
+    if let Some(execution) = &status.execution {
+        println!("service_id={}", execution.process.id());
+    } else {
+        println!("managed=false");
+    }
     if let Some(bind) = status.https_addr.as_deref() {
         println!("https_bind={bind}");
         for url in lan_urls(status, &super::lan_ca::local_interface_ips(true)) {
             println!("lan_url={url}");
         }
     }
+}
+pub(super) fn write_status_file(
+    path: Option<&std::path::Path>,
+    http_addr: Option<SocketAddr>,
+    https_addr: Option<SocketAddr>,
+    tls: bool,
+) {
+    let Some(path) = path else { return };
+    let val = serde_json::json!({
+        "http_addr": http_addr.map(|a| a.to_string()),
+        "https_addr": https_addr.map(|a| a.to_string()),
+        "tls": tls,
+        "pid": std::process::id(),
+    });
+    let _ = super::acme::write_atomic_private(path, val.to_string().as_bytes());
 }

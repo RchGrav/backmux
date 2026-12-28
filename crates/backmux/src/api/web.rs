@@ -56,12 +56,9 @@ impl Runner<'_> {
                     "stop" => manage::stop_service(store)
                         .map(|_| Reply::ok(manage::read_status_snapshot(store, proj_root)))
                         .map_err(|e| Reply::fail("web_error", &e, name)),
-                    "restart" => {
-                        let _ = manage::stop_service(store);
-                        manage::start_service(store, proj_root, None)
-                            .map(|_| Reply::ok(manage::read_status_snapshot(store, proj_root)))
-                            .map_err(|e| Reply::fail("web_error", &e, name))
-                    }
+                    "restart" => manage::restart_service(store, proj_root)
+                        .map(|_| Reply::ok(manage::read_status_snapshot(store, proj_root)))
+                        .map_err(|e| Reply::fail("web_error", &e, name)),
                     "renew" => manage::trigger_renew(store)
                         .map(Reply::ok)
                         .map_err(|e| Reply::fail("web_error", &e, name)),

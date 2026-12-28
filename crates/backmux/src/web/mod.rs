@@ -26,6 +26,7 @@ pub mod peer_ws;
 pub mod proxy_proto;
 pub mod server;
 pub mod server_loops;
+mod service;
 pub mod sessions;
 pub mod spake2p;
 mod spake2p_field;

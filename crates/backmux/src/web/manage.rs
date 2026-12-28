@@ -3,8 +3,8 @@
 use super::api::WebState;
 use super::auth::{check_same_origin, Role};
 use super::browser::open_browser_url;
-use super::state::{pid_alive, read_live_status, status_path, WebConfigFile, WebMode, WebStatusFile};
-use crate::events::DirWatcher;
+use super::state::{read_live_status, WebConfigFile, WebMode, WebStatusFile};
+pub use super::service::{restart_service, start_service, stop_service};
 use crate::http_client::{post_json, RequestOpts};
 use crate::project::Project;
 use axum::extract::State;
@@ -12,10 +12,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn bearer_or_session_role(state: &WebState, headers: &HeaderMap) -> Option<Role> {
     state.auth.session_role(headers)
@@ -158,153 +156,20 @@ fn read_operator_token_internal(store_dir: &Path) -> Result<String, String> {
     Ok(token)
 }
 
-fn wait_for_web_dir(watcher: &mut DirWatcher, web_dir: &Path, deadline: Instant) -> bool {
-    let mut dirs = BTreeSet::new();
-    dirs.insert(web_dir.to_path_buf());
-    watcher.sync_dirs(&dirs);
-    let rem = deadline.saturating_duration_since(Instant::now());
-    if rem.is_zero() {
-        return false;
-    }
-    let timeout_ms = rem.as_millis().clamp(1, 500) as libc::c_int;
-    let mut pfd = libc::pollfd {
-        fd: watcher.fd(),
-        events: libc::POLLIN,
-        revents: 0,
+fn management_options(store_dir: &Path, status: &WebStatusFile) -> Result<RequestOpts, String> {
+    let root_ca_pem = if status.uses_lan_ca {
+        let (cert, _) = super::lan_ca::lan_ca_paths(store_dir);
+        Some(std::fs::read(&cert).map_err(|e| format!("Cannot read {}: {e}", cert.display()))?)
+    } else {
+        None
     };
-    if pfd.fd < 0 {
-        return false;
-    }
-    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
-    if rc > 0 {
-        watcher.drain();
-        return true;
-    }
-    false
-}
-
-/// Start a detached `backmux web` child using persisted (or overridden) config,
-/// watching `<store_dir>/web` BEFORE spawning so status updates are never missed.
-pub fn start_service(
-    store_dir: &Path,
-    project_root: Option<&Path>,
-    cfg_override: Option<WebConfigFile>,
-) -> Result<WebStatusFile, String> {
-    let current = read_live_status(store_dir);
-    if current.running {
-        return Ok(current);
-    }
-    let cfg = match cfg_override {
-        Some(c) => {
-            c.validate()?;
-            c.save(store_dir)?;
-            c
-        }
-        None => WebConfigFile::load(store_dir),
-    };
-    cfg.validate()?;
-    super::listeners::check(store_dir, &cfg, &current)?;
-    let web_dir = store_dir.join("web");
-    std::fs::create_dir_all(&web_dir)
-        .map_err(|e| format!("Failed to create {}: {e}", web_dir.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&web_dir, std::fs::Permissions::from_mode(0o700));
-    }
-
-    let mut watcher = DirWatcher::new();
-    let mut dirs = BTreeSet::new();
-    dirs.insert(web_dir.clone());
-    watcher.sync_dirs(&dirs);
-
-    let log_path = web_dir.join("server.log");
-    let mut log_opts = std::fs::OpenOptions::new();
-    log_opts.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        log_opts.mode(0o600);
-    }
-    let log_file = log_opts
-        .open(&log_path)
-        .map_err(|e| format!("Failed to open {}: {e}", log_path.display()))?;
-    let log_err = log_file
-        .try_clone()
-        .map_err(|e| format!("Failed to clone log handle: {e}"))?;
-
-    let exe = crate::executable::resolve_unchanged_self_exe()
-        .map_err(|e| format!("Cannot resolve backmux executable: {e}"))?;
-    let mut cmd = Command::new(exe);
-    cmd.arg("web")
-        .args(cfg.to_cli_args(project_root))
-        .env("BACKMUX_STORE", store_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log_file))
-        .stderr(Stdio::from(log_err));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start backmux web: {e}"))?;
-    let child_pid = child.id();
-
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        let st = read_live_status(store_dir);
-        if st.running && st.pid == Some(child_pid) {
-            return Ok(st);
-        }
-        if let Ok(Some(exit)) = child.try_wait() {
-            return Err(format!(
-                "backmux web exited immediately ({exit}). Check {}.",
-                log_path.display()
-            ));
-        }
-        if Instant::now() >= deadline {
-            return Err(format!(
-                "Timed out waiting for backmux web to become ready. Check {}.",
-                log_path.display()
-            ));
-        }
-        let _ = wait_for_web_dir(&mut watcher, &web_dir, deadline);
-    }
-}
-
-/// Gracefully stop the managed `backmux web` process via `SIGTERM` and wait on `DirWatcher`.
-pub fn stop_service(store_dir: &Path) -> Result<WebStatusFile, String> {
-    let mut st = read_live_status(store_dir);
-    let Some(pid) = st.pid.filter(|p| pid_alive(*p)) else {
-        st.running = false;
-        if let Ok(bytes) = serde_json::to_vec_pretty(&st) {
-            let _ = super::acme::write_atomic_private(&status_path(store_dir), &bytes);
-        }
-        return Ok(st);
-    };
-    let web_dir = store_dir.join("web");
-    let mut watcher = DirWatcher::new();
-    let mut dirs = BTreeSet::new();
-    dirs.insert(web_dir.clone());
-    watcher.sync_dirs(&dirs);
-
-    unsafe {
-        libc::kill(pid as libc::pid_t, libc::SIGTERM);
-    }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < deadline {
-        let _ = wait_for_web_dir(&mut watcher, &web_dir, deadline);
-    }
-    let mut final_st = read_live_status(store_dir);
-    final_st.running = pid_alive(pid);
-    if !final_st.running {
-        if let Ok(bytes) = serde_json::to_vec_pretty(&final_st) {
-            let _ = super::acme::write_atomic_private(&status_path(store_dir), &bytes);
-        }
-    }
-    Ok(final_st)
+    Ok(RequestOpts {
+        timeout: Duration::from_secs(5),
+        max_bytes: 16 * 1024,
+        no_proxy: true,
+        accept_invalid_loopback_tls: root_ca_pem.is_none(),
+        root_ca_pem,
+    })
 }
 
 /// Trigger immediate ACME renewal on the running `backmux web` server.
@@ -317,12 +182,7 @@ pub fn trigger_renew(store_dir: &Path) -> Result<Value, String> {
     let base = local_base_url(&st, &cfg);
     let token = read_operator_token_internal(store_dir)?;
     let auth = format!("Bearer {token}");
-    let opts = RequestOpts {
-        timeout: Duration::from_secs(5),
-        max_bytes: 16 * 1024,
-        no_proxy: true,
-        accept_invalid_loopback_tls: true,
-    };
+    let opts = management_options(store_dir, &st)?;
     let resp = post_json(&format!("{base}/api/acme/renew"), &[("Authorization", &auth)], &json!({}), &opts)
         .map_err(|e| format!("Failed to trigger ACME renewal: {e}"))?;
     Ok(json!({
@@ -353,12 +213,7 @@ pub fn mint_login_url(
     let clean_url = local_base_url(&st, &cfg);
     let token = read_operator_token_internal(store_dir)?;
     let auth = format!("Bearer {token}");
-    let opts = RequestOpts {
-        timeout: Duration::from_secs(5),
-        max_bytes: 16 * 1024,
-        no_proxy: true,
-        accept_invalid_loopback_tls: true,
-    };
+    let opts = management_options(store_dir, &st)?;
     let resp = post_json(
         &format!("{clean_url}/api/auth/mint-code"),
         &[("Authorization", &auth)],
@@ -468,6 +323,14 @@ pub fn apply_config_patch(cfg: &mut WebConfigFile, args: &Value) -> Result<(), S
             "reverse-proxy" => WebMode::ReverseProxy,
             other => return Err(format!("Unknown mode '{other}'.")),
         };
+        // The API selects a single mode. Existing panel toggles otherwise
+        // override this mode when building the child process arguments.
+        cfg.local_enabled = Some(cfg.mode == WebMode::HttpOnly);
+        cfg.remote_enabled = Some(cfg.mode == WebMode::Edge);
+        cfg.proxy_enabled = Some(cfg.mode == WebMode::ReverseProxy);
+        if cfg.mode == WebMode::HttpOnly {
+            cfg.lan_addr = None;
+        }
     }
     if let Some(v) = args["http_only_addr"].as_str() { cfg.http_only_addr = v.into(); cfg.lan_addr = None; }
     if let Some(v) = args["http_addr"].as_str() { cfg.http_addr = v.into(); }
@@ -504,6 +367,22 @@ pub fn apply_config_patch(cfg: &mut WebConfigFile, args: &Value) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_mode_selects_the_requested_listener_after_panel_changes() {
+        let mut cfg = WebConfigFile {
+            lan_addr: Some("127.0.0.1:8443".parse().unwrap()),
+            ..Default::default()
+        };
+        apply_config_patch(&mut cfg, &json!({"mode":"edge", "self_signed":true})).unwrap();
+        assert!(cfg.is_remote_enabled() && !cfg.is_local_enabled() && !cfg.is_proxy_enabled());
+        assert!(cfg.to_cli_args(None).iter().any(|arg| arg == "--remote-enabled"));
+        let proxy = json!({"mode":"reverse-proxy","trusted_proxies":["127.0.0.1"]});
+        apply_config_patch(&mut cfg, &proxy).unwrap();
+        assert!(cfg.is_proxy_enabled() && !cfg.is_local_enabled() && !cfg.is_remote_enabled());
+        apply_config_patch(&mut cfg, &json!({"mode":"http-only"})).unwrap();
+        assert_eq!(cfg.to_cli_args(None), ["--http-only", "127.0.0.1:8787"]);
+    }
 
     #[test]
     fn mint_code_and_open_never_leak_token_or_code() {

@@ -132,6 +132,33 @@ pub async fn serve_plain_loop(
     Ok(())
 }
 
+pub(super) async fn serve_tls_endpoints(
+    https_listener: TcpListener,
+    proxy_tls: Option<TcpListener>,
+    separate_http_proxy: bool,
+    acceptor: TlsAcceptor,
+    app: axum::Router,
+    mut gate: LoopGate,
+    shutdown: watch::Receiver<bool>,
+) -> Result<(), String> {
+    // A dedicated proxy listener owns the proxy protocol and its trust list.
+    // Direct HTTPS clients must never have to send proxy metadata.
+    let proxy_gate = gate.clone();
+    if separate_http_proxy || proxy_tls.is_some() {
+        gate.proxy_protocol = false;
+        gate.trusted_proxies = Arc::from([]);
+    }
+    let Some(listener) = proxy_tls else {
+        return serve_tls_loop(https_listener, acceptor, app, gate, shutdown).await;
+    };
+    let direct = serve_tls_loop(https_listener, acceptor.clone(), app.clone(), gate, shutdown.clone());
+    let proxy = serve_tls_loop(listener, acceptor, app, proxy_gate, shutdown);
+    tokio::select! {
+        result = direct => result,
+        result = proxy => result,
+    }
+}
+
 pub async fn serve_tls_loop(
     listener: TcpListener,
     acceptor: TlsAcceptor,

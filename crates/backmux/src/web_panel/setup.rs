@@ -307,21 +307,11 @@ impl WebPanel {
 }
 
 fn service(action: Service, dir: &std::path::Path, project: Option<&std::path::Path>) -> Outcome {
-    if action == Service::Restart {
-        use crate::web::{
-            listeners,
-            state::{read_live_status, WebConfigFile},
-        };
-        listeners::check(dir, &WebConfigFile::load(dir), &read_live_status(dir))?;
+    match action {
+        Service::Restart => manage::restart_service(dir, project).map(|_| "Server restarted".into()),
+        Service::Start => manage::start_service(dir, project, None).map(|_| "Server started".into()),
+        Service::Stop => manage::stop_service(dir).map(|_| "Server stopped".into()),
     }
-    if action != Service::Start {
-        manage::stop_service(dir)?;
-    }
-    if action == Service::Stop {
-        return Ok("Server stopped".into());
-    }
-    manage::start_service(dir, project, None)?;
-    Ok("Server started".into())
 }
 
 #[cfg(test)]

@@ -77,6 +77,8 @@ pub struct RequestOpts {
     /// Allow invalid TLS certificates ONLY when the URL host is literally
     /// `127.0.0.1` or `::1` / `[::1]` (used for local `backmux web` management).
     pub accept_invalid_loopback_tls: bool,
+    /// Optional private CA for this request only. Certificate and hostname checks stay enabled.
+    pub root_ca_pem: Option<Vec<u8>>,
 }
 
 impl Default for RequestOpts {
@@ -86,6 +88,7 @@ impl Default for RequestOpts {
             max_bytes: 1024 * 1024,
             no_proxy: false,
             accept_invalid_loopback_tls: false,
+            root_ca_pem: None,
         }
     }
 }
@@ -105,7 +108,11 @@ fn build_client(url: &str, opts: &RequestOpts) -> Result<Client, HttpError> {
     if opts.no_proxy {
         builder = builder.no_proxy();
     }
-    if opts.accept_invalid_loopback_tls && is_literal_loopback(url) {
+    if let Some(pem) = &opts.root_ca_pem {
+        let root = reqwest::Certificate::from_pem(pem)
+            .map_err(|e| HttpError::Transport(e.to_string()))?;
+        builder = builder.add_root_certificate(root);
+    } else if opts.accept_invalid_loopback_tls && is_literal_loopback(url) {
         builder = builder.danger_accept_invalid_certs(true);
     }
     builder
