@@ -4,8 +4,10 @@ usage: backmux web [open|link|token|password|ca-export|oauth|passkey|status]
 
 Serve web terminal and UI
 
-Serves the full-screen two-way browser terminal at / (with live rewind,
-search, and export) and, when built with FEAT_AI=1, the Todo board at /board.
+Open the browser workspace at / with backmux web open. Choose New shell
+or use Launch options for a native Backmux console. Split shows up to four
+panes. Closing a pane leaves its process running. Use Find, Playback and
+Export for terminal history. Builds with FEAT_AI=1 include /board.
 Sessions persist across restarts for 30 days (sliding on use).
 
 TODO AND CHAT

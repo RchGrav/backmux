@@ -57,7 +57,8 @@ pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
         let state = v.get("state").and_then(Value::as_str).unwrap_or("");
         let pinot_sock = console_dir.join(format!("{id}.pinot.sock"));
         let proc_alive = state != "exited" && state != "lost" && (pid_alive(bpid) || pid_alive(ppid));
-        if !proc_alive {
+        // A detached service also has a live PID, but no terminal to attach.
+        if !proc_alive || (v["mode"].is_object() && v["mode"]["tty"] != true && bpid <= 1) {
             continue;
         }
         let has_pinot_sock = pinot_sock.exists() && (bpid <= 1 || pid_alive(bpid));
@@ -153,9 +154,15 @@ pub fn spawn_managed_shell(
     rows: u16,
     cols: u16,
     cwd: &Path,
-    command: Vec<String>,
+    command: Option<Vec<String>>,
+    console: bool,
 ) -> Result<(String, String), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let command = match (console, command) {
+        (true, Some(_)) => return Err("Choose a console or a command.".to_owned()),
+        (true, None) => vec![exe.to_string_lossy().into_owned(), "shell".to_owned()],
+        (false, args) => args.unwrap_or_default(),
+    };
     let rows = rows.clamp(5, 200);
     let cols = cols.clamp(20, 400);
     let mut cmd = Command::new(exe);

@@ -1,0 +1,115 @@
+<header id="top">
+  <button
+    class="icon"
+    id="sidebar"
+    aria-label="Toggle sidebar"
+    title="Toggle sidebar"
+    aria-controls="rail"
+    data-icon="rail"
+  ></button>
+  <b class="brand"><i>›_</i> Backmux</b>
+  <span class="crumb">/</span><strong id="project"></strong>
+  <span class="spacer"></span>
+  <button id="connection" data-icon="network" data-panel="server" title="Connection details"></button>
+  <button
+    class="icon"
+    aria-label="Settings"
+    title="Settings"
+    data-icon="settings"
+    data-panel="settings"
+  ></button>
+  <button class="icon" aria-label="Help" title="Help" data-icon="help" data-panel="help"></button>
+</header>
+<div id="error" role="alert" hidden>
+  <span></span><button id="retry">Retry</button
+  ><button class="icon" data-icon="close" aria-label="Dismiss error"></button>
+</div>
+<div id="layout">
+  <aside id="rail">
+    <div class="actions" id="create">
+      <button class="primary" id="new" data-icon="add">New shell</button>
+      <button
+        class="icon primary"
+        id="launch"
+        aria-label="Launch options"
+        title="Launch options"
+        data-icon="down"
+      ></button>
+    </div>
+    <div class="heading">
+      <h2>Terminals</h2>
+      <output id="count"></output><span class="spacer"></span>
+      <button
+        class="icon"
+        id="refresh"
+        data-icon="refresh"
+        title="Refresh terminals"
+        aria-label="Refresh terminals"
+      ></button>
+    </div>
+    <input id="filter" type="search" placeholder="Filter terminals" aria-label="Filter terminals" />
+    <nav id="sessions" aria-label="Terminals"></nav>
+    <nav id="tools" aria-label="Workspace">
+      <h2>Workspace</h2>
+      <button data-icon="records" data-panel="records">Process records</button>
+      <button data-icon="network" data-panel="machines">Machines</button>
+      <button data-icon="server" data-panel="server">Server</button>
+      <div id="board" hidden>
+        <a data-icon="todo" data-view="issues">Todo</a>
+        <a data-icon="chat" data-view="chat">Chat &amp; Agents</a>
+        <a data-icon="clock" data-view="history">History</a>
+      </div>
+    </nav>
+    <div class="account"><span id="role"></span><button id="logout">Sign out</button></div>
+  </aside>
+  <section id="workspace" aria-label="Terminal workspace">
+    <div id="toolbar">
+      <strong id="title">Terminals</strong>
+      <span id="access"></span>
+      <span class="spacer"></span>
+      <button id="find" data-icon="find" title="Search terminal history" aria-label="Search terminal history">
+        Find
+      </button>
+      <button id="timeline" data-icon="clock" title="Playback controls" aria-label="Playback controls">
+        Playback
+      </button>
+      <button id="split" data-icon="split" title="Add a pane" aria-label="Split pane">Split</button>
+      <button
+        class="icon"
+        id="direction"
+        data-icon="rows"
+        title="Switch split direction"
+        aria-label="Switch split direction"
+      ></button>
+      <button
+        class="icon"
+        id="zoom"
+        data-icon="zoom"
+        title="Maximize pane"
+        aria-label="Maximize pane"
+      ></button>
+      <button id="export" data-icon="download">Export</button>
+    </div>
+    <div id="grid"></div>
+    <div id="empty">
+      <div class="intro">
+        <div class="mark">›_</div>
+        <h1></h1>
+        <p></p>
+        <div class="choices"></div>
+        <button data-panel="help" class="link">How do panes work?</button>
+      </div>
+    </div>
+    <footer>
+      <span id="summary" role="status"></span><span class="spacer"></span><span id="context"></span>
+    </footer>
+  </section>
+</div>
+<dialog aria-labelledby="modal-title">
+  <form method="dialog" class="heading">
+    <h1 id="modal-title"></h1>
+    <span class="spacer"></span>
+    <button class="icon" aria-label="Close dialog" data-icon="close"></button>
+  </form>
+  <div id="content"></div>
+</dialog>
