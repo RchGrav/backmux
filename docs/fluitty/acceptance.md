@@ -31,11 +31,11 @@ ed601d47c5a10dd0128fb5a1df3668a00dd1812a94a0a29c2981feee4eb999a1  types.rs
 
 Ran cargo test --offline --locked --workspace in that copy. Seven core and five scene checks passed. Also compared two default EngineWorld instances with set_worker_threads(1) and (4), spawn_deterministic_particles(4096, MaterialId(1), None) then 60 calls to step_ns(16_000_000). The state_hash sequences matched at each step and differed from initial state at the end (final 9361882096180838560). This limited repeatability check cannot qualify C12. Code inspection found step_one_tick's parallel branch traverses chunks of all pages to check dormancy and starts scoped threads within the tick. Reported the P03 risk for measurement. No speed claim for the core.
 
-**Awaiting engine** • No render, present or host-adapter implementation in the inspected tree. No end-to-end reconstruction, CPU engine comparison, delivery claim, demo signoff or RC qualification. A library declaration and a README describing intended behavior do not establish that behavior.
+**Live experimental integration** • [Subsequent renderer and presenter snapshot, live tests and blockers](live.md). The final adapter uses these additional crates and builds a separate live executable. Complete semantic reconstruction, production integration and RC qualification remain open.
 
 ## Reproduce checks
 
-Linux, from host worktree. Build the matching external scene-api separately with `cargo build --offline -p fluitty-scene-api` from its complete workspace or a private temporary copy restricted as above. Set `engine` to that project's absolute path. The initial isolated crate had zero upstream tests. The final host experiment supplies three checks against the second snapshot.
+Linux, from host worktree. Build the matching external scene-api separately with `cargo build --offline -p fluitty-scene-api -p fluitty-present -p fluitty-render` from its complete workspace or a private temporary copy restricted as above. Set `engine` to that project's absolute path. The initial isolated crate had zero upstream tests. The final host experiment supplies three checks against the four-crate snapshot.
 
 ```bash
 make -j16 backmux backmux-test screen-test
@@ -81,7 +81,7 @@ cp "$HOME/state/backmux/$id.altscreen" "$capture"
 bash experiments/fluitty/check.sh "$engine/target/debug" "$capture"
 ```
 
-Both native and last-alt screenshots showed the panel. Prefix x left the isolated UI. The three fixtures test different dimensions independently. Live resize was exercised in host tests only. Do not extrapolate from these fixtures to a working FluiTTY presenter.
+Both native and last-alt screenshots showed the panel. Prefix x left the isolated UI. The three fixtures test different dimensions independently. Live resize was also exercised in the separate presenter build. Do not extrapolate from these fixtures to a working FluiTTY presenter.
 
 ## Incoming implementation checklist
 

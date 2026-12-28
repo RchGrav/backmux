@@ -4,6 +4,7 @@ Backmux task 94 • Linux worktree `feature/render-performance` • host baselin
 
 **Decision for review.** Keep the process manager, PTY interpretation, logical layout, UI state, interaction rules, recording and transport in Backmux. Give FluiTTY one read-only projection of the displayed terminal with ordered mutations, protected layers and a separate sink per viewer. Treat source continuity, proper output completion and the B0 weather split as release gates. A linkable crate alone cannot demonstrate interface parity.
 
+* [Live FluiTTY test build and regression](live.md) through the real ANSI presenter
 * [Measurements and reproduction](performance.md) and [raw run data](runs.jsonl)
 * [Operations and ownership](contract.md) including error and lifetime rules
 * [UI reconstruction matrix](surfaces.md) including ordering, routes and validation
@@ -33,4 +34,4 @@ The Mac handoff from square_earth in `~/backmux/FLUITTY-HANDOFF.md` describes a 
 
 ## Scope of this change
 
-Host-side measurements, cursor metadata retrieval, tests, an offline scene-api projection and integration documentation are part of this change. The earlier [effects design](../effects-engine-spec.md), excluded `crates/backmux-engine`, and 2×4 physics in [general-spec](../general-spec.md) are historical inputs. They do not define the new engine. The tag v0.7.2 wires the optional engine into the FX feature. This worktree has a different dependency graph and still contains legacy presentation. Disabling runtime FX here is a benchmark control. It does not fulfill B0. No release flags, process lifetime, recorder, PTY bytes, installed binaries or effects settings are changed.
+Host-side measurements, cursor metadata retrieval, tests, an offline scene-api projection, an isolated live test executable and integration documentation are part of this change. The earlier [effects design](../effects-engine-spec.md), excluded `crates/backmux-engine`, and 2×4 physics in [general-spec](../general-spec.md) are historical inputs. They do not define the new engine. The tag v0.7.2 wires the optional engine into the FX feature. This worktree has a different dependency graph and still contains legacy presentation. Disabling runtime FX here is a benchmark control. It does not fulfill B0. No release flags, process lifetime, recorder, PTY bytes, installed binaries or effects settings are changed.
