@@ -15,6 +15,11 @@ Review work and run agents
   web [options]                     Serve the Todo HTTPS/WebSocket web UI.
   export [<file>]                   Write .backmux/tickets.json snapshot.
   import [<file>] [--replace]       Load .backmux/tickets.json snapshot.
+  share <machine>                   Share tickets over a linked SSH
+                                    connection. Remote agents can read,
+                                    comment, assign and update work.
+                                    Set BACKMUX_TODO_WORKSPACE there
+                                    as printed. Stop to end access.
   sync [<peer>] [--pull|--push]     Replicate events & quota over SSH cursor.
   master [status|set <peer>|promote [--force-detach]|recover --from <peer>]
                                     Manage todo cluster master and fencing.

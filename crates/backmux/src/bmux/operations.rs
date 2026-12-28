@@ -79,6 +79,10 @@ pub fn cli(args: &[String]) -> Result<i32> {
             .ok_or_else(|| "Cannot determine XDG_STATE_HOME.".to_string())?;
         Ok::<_, String>(base.join("backmux"))
     }?;
+    #[cfg(feature = "ai")]
+    if command == "todo" && args.get(1).is_some_and(|x| x == "share") {
+        return super::todo_share::run(Host::local_client(store), &args[2..]);
+    }
     if command == "web" {
         #[cfg(feature = "web")]
         return crate::web::run_cli_with_default(&args[1..], store, false);

@@ -109,6 +109,20 @@ def read_rel_file(path, relative):
 def main(request):
     os.umask(0o077)
     op = request["op"]
+    if op == "share":
+        import fcntl
+        import uuid
+
+        project = str(uuid.UUID(request["project"]))
+        path = Path.home() / ".local/state/backmux/todo-links" / project
+        directory = path / ".agents/skills/backmux-todo"
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure(directory.resolve() == directory)
+        ensure(path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077)
+        with open(path / ".owner", "a") as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            serve(path)
+        return
     raw = request["root"]
     if raw.startswith("$"):
         raw = os.environ[raw[1:]]
