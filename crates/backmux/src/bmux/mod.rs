@@ -21,6 +21,8 @@ pub(crate) mod provider_info;
 pub(crate) mod issues;
 #[cfg(feature = "ai")]
 pub(crate) mod todo;
+#[cfg(feature = "ai")]
+mod todo_share;
 pub mod operations;
 #[cfg(feature = "ai")]
 pub mod profiles;

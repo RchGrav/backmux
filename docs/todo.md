@@ -20,6 +20,27 @@ pre-existing checkouts, ignored files and unpublished commits. Backmux also
 cleans registered checkouts from earlier roots and hosts. Keep other work
 outside these directories.
 
+## Give remote agents access to this project's tickets
+
+Run `backmux todo share mac` from the project that owns the tickets.
+Replace `mac` with a linked machine from `backmux remote ls`. This currently
+requires a saved `ssh HOST` command, Python 3 and Backmux on the remote machine.
+The command stays in the foreground. To keep it running after you disconnect,
+use `backmux server --name studio-todo -w backmux todo share mac` and read
+the workspace setting with `backmux logs studio-todo`.
+
+On the remote machine, give the agent or its Backmux MCP server the
+printed `BACKMUX_TODO_WORKSPACE` environment variable. Expand `$HOME` to
+the remote account's home directory when entering a literal path.
+Processes under that account can list and read tickets, comment, assign
+work and move it into progress, review or rework. Changes are made as the
+sharing account on the original project. The remote journal stays separate.
+The connection does not grant access to launch jobs or approve merges.
+
+Stop the foreground command or run `backmux end studio-todo` to revoke
+live access. Clients with the setting fail when disconnected. Remove the
+setting to return to the remote machine's own tickets.
+
 ## Try it
 
 From a built feature checkout, use `export PATH="$PWD:$PATH"` before starting
