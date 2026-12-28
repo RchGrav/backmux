@@ -329,6 +329,16 @@ async fn real_tls_invite_tofu_mux_caps_and_oauth_callback_relay() {
     let chat_log = std::fs::read_to_string(srv_store.path().join("chat/chat.log")).unwrap();
     assert!(chat_log.contains(&hex_encode(b"hello-from-laptop")));
 
+    // A named target must never fall back to a successful log append.
+    for target in ["nobody", "other@machine", "../outside"] {
+        let rejected = mux_lap
+            .send_msg(target, "laptop", "not-delivered", Duration::from_secs(5))
+            .await;
+        assert!(rejected.is_err(), "{target}: {rejected:?}");
+    }
+    assert!(!srv_store.path().join("chat/nobody.log").exists());
+    assert!(mux_lap.send_msg("chat", "other@node", "bad-sender", Duration::from_secs(5)).await.is_err());
+
     // Shell must be DENIED because invite omitted shell_control.
     let denied = mux_lap
         .exec_shell(&["echo".into(), "nope".into()], None, None, Duration::from_secs(5))

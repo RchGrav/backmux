@@ -317,6 +317,9 @@ impl ProcessSource for Processes {
     ) -> Result<backmux::api::RemovedRecord, RecordFailure> {
         removal::remove(dir, system, action, target, admit)
     }
+    fn message_destination(&self, dir: &Path, target: &str) -> io::Result<Option<String>> {
+        delivery::destination(dir, target)
+    }
     fn message_route(
         &self,
         dir: &Path,

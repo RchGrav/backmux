@@ -30,5 +30,11 @@ SUBCOMMANDS
   relay <peer> <local>:<remote>
                              Forward 127.0.0.1:<local> to peer 127.0.0.1:<port>
 
+MESSAGE DELIVERY
+  Use a process name, process ID, live inbox name or :user for a local
+  recipient on the peer. A missing destination returns a delivery error.
+  The reserved targets chat, console and inbox only append to history.
+  Use :user to notify the person in their active chat window.
+
 CAPABILITIES
   todo_sync, messaging, shell_control, all

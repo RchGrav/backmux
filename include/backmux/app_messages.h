@@ -12,6 +12,9 @@ struct bm_message_route {
 };
 int bm_message_prepare(const char *user_dir, const char *session, const char *target,
                        struct bm_message_route *route);
+/* Borrow the two strings until return. The caller provides 65 bytes for
+ * the resolved inbox name, empty for a process destination. */
+int bm_message_destination(const char *user_dir, const char *target, char inbox[65]);
 int bm_message_inbox(const char *user_dir, const char *inbox, const char *from,
                      const char *text, size_t length);
 /* Read this outside sender's inbox. A negative wake_fd lists retained

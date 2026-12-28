@@ -71,6 +71,20 @@ static void resolve_sender_label(const struct backmux_store *user_store,
     *out_reply = false;
 }
 
+/* Peer delivery already has an authenticated remote sender. Only resolve
+ * the local destination, without claiming an inbox for the server. */
+static int message_destination(const struct backmux_store *store, const char *target, char *inbox) {
+    if (!strcmp(target, ":user")) {
+        if (backmux_operator_name_peek(store, true, inbox, ALIAS_MAX_LEN + 1) ||
+            !backmux_inbox_live(store, inbox)) {
+            return ENOENT;
+        }
+    } else if (backmux_inbox_target(store, &target)) {
+        snprintf(inbox, ALIAS_MAX_LEN + 1, "%s", target);
+    }
+    return 0;
+}
+
 int backmux_prepare_message(const struct backmux_store *store, const char *as, const char *target,
                             bool embedded, bool wait_reply, struct bm_message_route *route) {
     memset(route, 0, sizeof(*route));
@@ -101,15 +115,14 @@ int backmux_prepare_message(const struct backmux_store *store, const char *as, c
     }
     resolve_sender_label(store, id, name, route->operator_name, linked, route->label, sizeof(route->label),
                          &route->is_operator, &route->reply);
-    if (!strcmp(target, ":user")) {
-        if (backmux_operator_name_peek(store, true, route->inbox, sizeof(route->inbox)) ||
-            !backmux_inbox_live(store, route->inbox)) {
-            return ENOENT;
-        }
-    } else if (backmux_inbox_target(store, &target)) {
-        snprintf(route->inbox, sizeof(route->inbox), "%s", target);
-    }
-    return 0;
+    return message_destination(store, target, route->inbox);
+}
+
+int bm_message_destination(const char *user_dir, const char *target, char inbox[65]) {
+    struct backmux_store user;
+    if (!user_dir || !target || !inbox || backmux_init_user_store_dir(user_dir, &user)) return EINVAL;
+    inbox[0] = 0;
+    return message_destination(&user, target, inbox);
 }
 
 int bm_message_prepare(const char *user_dir, const char *session, const char *target,

@@ -24,6 +24,7 @@ pub mod api;
 pub mod bmux;
 #[cfg(feature = "ai")]
 pub mod changes_inbox;
+pub mod chat_addresses;
 #[cfg(feature = "ai")]
 pub mod console_search;
 pub mod diff;

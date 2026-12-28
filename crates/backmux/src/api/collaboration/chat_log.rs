@@ -27,14 +27,6 @@ fn ensure_private_dir(dir: &Path) {
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
 }
 
-fn pid_alive(pid: i32) -> bool {
-    if pid <= 1 {
-        return false;
-    }
-    let rc = unsafe { libc::kill(pid, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-}
-
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -134,70 +126,7 @@ pub fn linked_machines(store: &Path) -> Vec<String> {
     out
 }
 
-/// Read live linked-machine peers from `<store>/links/*.list`.
-pub fn linked_peers(store: &Path) -> Vec<Value> {
-    let Ok(entries) = std::fs::read_dir(store.join("links")) else {
-        return Vec::new();
-    };
-    let mut peers = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(machine) = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.strip_suffix(".list"))
-        else {
-            continue;
-        };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let mut lines = text.lines();
-        let keeper: i32 = lines
-            .next()
-            .and_then(|l| l.strip_prefix("pid "))
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0);
-        if !pid_alive(keeper) {
-            continue;
-        }
-        for line in lines {
-            let Some(rest) = line.strip_prefix("p ") else {
-                continue;
-            };
-            let mut parts = rest.splitn(6, ' ');
-            let (Some(id), Some(kind), Some(_saved), Some(name_raw), Some(agent_raw)) = (
-                parts.next(),
-                parts.next(),
-                parts.next(),
-                parts.next(),
-                parts.next(),
-            ) else {
-                continue;
-            };
-            // The link protocol publishes tty, run, and ended. Only live kinds
-            // may become message targets, even with older or unknown senders.
-            let running = matches!(kind, "tty" | "run" | "acp");
-            let cmd = parts.next().unwrap_or("");
-            let name = if name_raw == "-" { id } else { name_raw };
-            let harness = if agent_raw == "-" { "" } else { agent_raw };
-            peers.push(json!({
-                "id": id,
-                "name": name,
-                "address": format!("{name}@{machine}"),
-                "machine": machine,
-                "local": false,
-                "harness": (!harness.is_empty()).then_some(harness),
-                "kind": kind,
-                "cwd": Value::Null,
-                "status": if running { "running" } else { "ended" },
-                "command": cmd,
-                "messaging": running,
-            }));
-        }
-    }
-    peers
-}
+pub(crate) use crate::chat_addresses::{linked_peers, pid_alive};
 
 fn read_log_file(path: &Path, owner: &str, machine: Option<&str>, out: &mut Vec<Value>) {
     let Ok(raw) = std::fs::read_to_string(path) else {
@@ -351,6 +280,18 @@ impl Runner<'_> {
         let limit = args["limit"].as_u64().unwrap_or(50).clamp(1, 200) as usize;
 
         let mut items = read_all_chat_logs(store);
+        let addresses = crate::chat_addresses::ChatAddresses::load(store);
+        for row in &mut items {
+            if let Some((key, label)) = addresses.resolve(row["peer"].as_str().unwrap_or("")) {
+                row["address"] = json!(key);
+                row["peer"] = json!(label);
+                if row["from"] == ":user" {
+                    row["to"][0] = json!(label);
+                } else {
+                    row["from"] = json!(label);
+                }
+            }
+        }
         items.retain(|v| {
             if v["ts_ms"].as_i64().unwrap_or(0) < after_ms {
                 return false;

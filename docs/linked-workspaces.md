@@ -215,6 +215,14 @@ Step 3 (linking machines) is partly built:
   message from another machine's log as new; the history a link sends when
   it connects is marked `h` in place of `c`, and
   `<store>/links/chat-ID.past` holds where it ends, so it is not new.
+- Linked chat keeps the process ID and machine as the reply address.
+  The current name comes from the linked process list. Changing a name
+  leaves an open conversation attached to the same process. For peer
+  messages, a trusted peer alias can differ from the saved link name.
+  Backmux matches a unique saved `ssh HOST` command to the trusted SSH
+  target. If it cannot identify the process, it keeps the original address.
+  Named peer messages go through normal inbox or terminal delivery. Failed
+  delivery returns an error without adding a message to history.
 - The Remotes tab and colors (section 11, rules 5 and 6): the Record
   Manager's fifth tab lists the remote machines, then the machines that
   link this one (`src/console/mux_manager_remotes.c`). Enter lists the
