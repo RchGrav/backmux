@@ -39,7 +39,7 @@ with status 1 and describes the default.
     Example: backmux config set bar-layout 'L:windows,zones;R:server,records'
     Add chat on either side to always show your chat name. Omit it to
     show Chat automatically with agents. Append ;chat:off to hide it.
-    Weather and Drain are optional. Emergency alerts still appear.
+    Weather is optional. Emergency alerts still appear.
 
   chat-name <name>
     Your chat name, shared by your terminals. Setting it renames your chat

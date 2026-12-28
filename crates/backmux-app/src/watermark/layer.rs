@@ -29,7 +29,14 @@ impl Logo {
         }
     }
 
-    fn draw(&self, frame: &mut [BackmuxCell], cols: usize, pane: &Pane, theme: &Theme) {
+    fn draw(
+        &self,
+        frame: &mut [BackmuxCell],
+        cols: usize,
+        pane: &Pane,
+        theme: &Theme,
+        chrome: &[bool],
+    ) {
         if pane.width < 2 || pane.height < 1 {
             return;
         }
@@ -50,7 +57,11 @@ impl Logo {
             if x < 0 || y < 0 || x >= cols as i64 || y >= (frame.len() / cols) as i64 {
                 continue;
             }
-            let cell = &mut frame[y as usize * cols + x as usize];
+            let index = y as usize * cols + x as usize;
+            if chrome.get(index) == Some(&true) {
+                continue;
+            }
+            let cell = &mut frame[index];
             // Keep text, wide characters, decorations, links and effect glyphs intact.
             if !matches!(cell.ch, 0 | 32)
                 || cell.width != 1
@@ -185,7 +196,7 @@ pub unsafe extern "C" fn bm_watermarks_ready(state: *mut Watermarks) -> bool {
 
 /// # Safety
 /// The caller exclusively lends the frame of rows * cols cells and the
-/// handle. Pane descriptors and their C strings live through this call.
+/// handle, plus an immutable rows * cols chrome mask. Pane descriptors and their C strings live through this call.
 #[no_mangle]
 pub unsafe extern "C" fn bm_watermarks_draw(
     state: *mut Watermarks,
@@ -195,18 +206,20 @@ pub unsafe extern "C" fn bm_watermarks_draw(
     panes: *const Pane,
     count: usize,
     theme: &Theme,
+    chrome: *const bool,
 ) {
     let Some(state) = state.as_mut() else { return };
-    if rows <= 0 || cols <= 0 || cells.is_null() {
+    if rows <= 0 || cols <= 0 || cells.is_null() || chrome.is_null() {
         return;
     }
     let frame = std::slice::from_raw_parts_mut(cells, rows as usize * cols as usize);
+    let chrome = std::slice::from_raw_parts(chrome, frame.len());
     for pane in std::slice::from_raw_parts(panes, count) {
         let Ok(id) = CStr::from_ptr(pane.harness).to_str() else {
             continue;
         };
         if let Some(logo) = state.get(id) {
-            logo.draw(frame, cols as usize, pane, theme);
+            logo.draw(frame, cols as usize, pane, theme, chrome);
         }
     }
 }
@@ -250,7 +263,7 @@ mod tests {
             (300, 110),
         ] {
             let mut frame = vec![blank(); w * h];
-            logo.draw(&mut frame, w, &pane(w as i32, h as i32), &THEME);
+            logo.draw(&mut frame, w, &pane(w as i32, h as i32), &THEME, &[]);
             let ink: Vec<_> = frame
                 .iter()
                 .enumerate()
@@ -281,7 +294,7 @@ mod tests {
         frame[start + 6].flags = BACKMUX_CELL_FG_INDEXED;
         frame[start + 6].bg = [14, 42, 70];
         let before = frame;
-        solid().draw(&mut frame, 24, &p, &THEME);
+        solid().draw(&mut frame, 24, &p, &THEME, &[]);
         assert_eq!(&frame[start..start + 6], &before[start..start + 6]);
         assert_eq!(frame[start + 6].fg, [53, 76, 98]);
         assert_eq!(frame[start + 6].bg, before[start + 6].bg);

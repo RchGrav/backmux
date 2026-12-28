@@ -26,3 +26,5 @@ unicode-width = "0.2"
 monty = { version = "=1.7.0", optional = true }
 monty-types = { version = "=1.7.0", optional = true }
 resvg = { version = "0.45.1", default-features = false, optional = true }
+fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "2237b7c2b89f06e7e2be05375876bf3ea3726f49", default-features = false }
+fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "2237b7c2b89f06e7e2be05375876bf3ea3726f49", default-features = false }

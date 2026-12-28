@@ -247,6 +247,8 @@ struct mux {
     size_t in_cur; /* where typing goes in in (mux_field.h) */
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
+    void *presenter;
+    bool output_failed;
     int trows, tcols;
     struct bm_feedback *feedback;
     struct bm_watermarks *watermarks;
@@ -563,6 +565,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want);
 void mux_end_describe(struct mux *m, struct pane *p);
 void mux_end_draw(struct mux *m, struct comp_want *want);
 void mux_end_click(struct mux *m, int row, int col);
+int mux_present(struct mux *m, const struct comp_want *want);
 void mux_finish_frame(struct mux *m, struct comp_want *want);
 /* mux_help.c */
 void mux_draw_help(struct mux *m);

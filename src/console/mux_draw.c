@@ -1,6 +1,7 @@
 /* console/mux_draw.c - drawing a frame: panes, split lines, name bars,
  * framed floating windows, then chat, help and the bar over them. */
 #include "mux.h"
+#include "compose_internal.h"
 #include "backmux/app.h"
 #include "mux_agent_color.h"
 #include "mux_links.h"
@@ -466,14 +467,7 @@ static size_t logo_panes(struct mux *m, struct bm_logo_pane *panes) {
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
     if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
-    struct bm_logo_pane logos[MUX_VIEW_CELLS];
-    size_t nlogos = logo_panes(m, logos);
-    if (nlogos) {
-        const struct bm_logo_theme theme = {{0xd8, 0xda, 0xdf}, {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B}};
-        int rows, cols;
-        comp_size(m->comp, &rows, &cols);
-        bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme);
-    }
+    m->comp->overlay = true;
     mux_copy_draw(m);
     draw_gui_chrome(m, want);
     draw_bar_line(m, want);
@@ -481,8 +475,16 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     if (cap_mode == 1)
         bm_comp_capture_frame(m->comp_cap, false, m->trows, m->tcols, comp_frame_cells(m->comp),
                               want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
-    char *buf = NULL;
-    size_t len = 0, cap = 0;
+    /* Static artwork respects even opaque spaces in the completed UI.
+     * Only explicit whole-display capture includes this decoration. */
+    struct bm_logo_pane logos[MUX_VIEW_CELLS];
+    size_t nlogos = logo_panes(m, logos);
+    if (nlogos) {
+        const struct bm_logo_theme theme = {{0xd8, 0xda, 0xdf}, {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B}};
+        int rows, cols;
+        comp_size(m->comp, &rows, &cols);
+        bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme, m->comp->chrome);
+    }
     if (m->feedback) {
         struct bm_feedback_pane panes[MUX_VIEW_CELLS];
         size_t count = 0;
@@ -502,8 +504,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     /* Capture unpressed motion over every pane and dialog. mux_handle_mouse
      * still filters reports according to each program's own mouse mode. */
     if (cap_mode) want->mouse = BACKMUX_MOUSE_MOVE;
-    if (comp_flush(m->comp, want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);
-    free(buf);
+    if (mux_present(m, want) != 0) m->output_failed = true;
 }
 
 void mux_render(struct mux *m) {

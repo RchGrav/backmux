@@ -55,7 +55,7 @@ static void change_speed(struct mux *m, int percent, bool save) {
     m->dirty = true;
 }
 
-static int width(struct mux *m) { return m->tcols < 48 ? m->tcols : 48; }
+static int width(struct mux *m) { return m->tcols < 37 ? m->tcols : 37; }
 
 void mux_speed_draw(struct mux *m) {
     int w = width(m), x = (m->tcols - w) / 2, y = (m->arows - 5) / 2;

@@ -325,11 +325,8 @@ test: backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_options.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_fx.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_fx_zones.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_weather.sh
+	@$(MAKE) fluitty-test
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_last_alt.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_capture.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_screenshot_files.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_scroll_selection.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_scroll_selection.sh on
@@ -360,7 +357,6 @@ test: backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE)
 	@$(MAKE) lines-test
 	@$(MAKE) crt-frame-test
 	@$(MAKE) folder-browser-test
-	@$(MAKE) fx-test
 	@$(MAKE) viewer-test
 	@bash tests/test_version_makefile.sh
 	@bash tests/test_release_installer.sh
@@ -368,7 +364,7 @@ test: backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE)
 
 # The screen layer without the renderer and the recording frame.
 SCREEN_TEST_SRCS := src/screen/screen.c src/screen/snapshot_text.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/screen/snapshot_format.c
-screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/console/mux_utf8.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
+screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/compose_internal.h src/console/overlay.h src/console/mux_utf8.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o screen-test tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/term/line.c $(VTERM_OBJS) -lpthread
 	@./screen-test
 
@@ -384,11 +380,12 @@ folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c sr
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^)
 	@./folder-browser-test
 
-FX_SRCS := $(wildcard src/console/fx*.c)
-FX_SCREEN := $(TEST_OBJ)/screen/render.o $(TEST_OBJ)/screen/render_png.o $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SCREEN_TEST_SRCS)) $(VTERM_OBJS)
-fx-test: tests/fx_test.c tests/fx_water_test.c tests/fx_layers_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c tests/fx_water_test.c tests/fx_layers_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
-	@./fx-test
+# The full Rust suite also covers projection, receipts and cached weather.
+fluitty-test: backmux-test
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_motion.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_zones_motion.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_weather.sh
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_console_capture.sh
 
 $(TEST_OBJ)/history-sync.o: src/runtime/shim_apply.c
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -Dfsync=history_test_sync -c -o $@ $<
@@ -450,9 +447,9 @@ lint:
 -include $(wildcard $(OBJ)/*.d $(OBJ)/*/*.d $(TEST_OBJ)/*.d $(TEST_OBJ)/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test backmux-shim screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test viewer-demo shim-oauth-test home-test
+	rm -f backmux backmux-dynamic backmux-test backmux-shim screen-test marks-test lines-test crt-frame-test folder-browser-test viewer-test viewer-demo shim-oauth-test home-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test shim-oauth-test history-test home-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fluitty-test viewer-test shim-oauth-test history-test home-test print-version
 
 $(OBJ)/cli/main.o $(OBJ)/runtime/commands.o $(TEST_OBJ)/cli/main.o $(TEST_OBJ)/runtime/commands.o: $(VERSION_STAMP)

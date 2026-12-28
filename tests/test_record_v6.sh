@@ -148,15 +148,15 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" config set fx on >/dev/null || return 1
 
   # Mode B (--record-compositor): Full GUI WITHOUT effects overlay, with 2 split panes scrolling
-  # simultaneously while a live pane ripple/storm effect plays on the outer screen!
+  # A saved legacy preference must not launch an overlay or swallow input.
   rm -rf "$HOME"/.local/state/backmux/*.pinot "$HOME/.local/state/backmux/compositor-latest.path"
   "$b" -dt --name comp-clean --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-clean --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-clean >&2; return 1; }
 
-  # Open a second split pane (Ctrl-Space Enter) and activate live ripple effect on active pane
+  # Open a second split pane (Ctrl-Space Enter) and exercise an ordinary floating control
   "$b" send comp-clean -k C-Space -k Enter || return 1
   sleep 0.3
-  "$b" send comp-clean -k C-Space e --keys "Down Down Down Down Down Down Space" -k Escape || return 1
+  "$b" send comp-clean -k C-Space p -k Escape || return 1
 
   # Scroll right pane (30 lines) and left pane (30 lines)
   "$b" send comp-clean 'for i in $(seq 1 30); do printf "RPANE-LINE-%03d\n" "$i"; sleep 0.02; done; printf "%s-%s\n" RPANE DONE' -k Enter || return 1
@@ -164,7 +164,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" send comp-clean -k C-Space -k Left || return 1
   "$b" send comp-clean 'for i in $(seq 1 30); do printf "LPANE-LINE-%03d\n" "$i"; sleep 0.02; done; printf "%s-%s\n" LPANE DONE' -k Enter || return 1
   "$b" wait comp-clean --match 'LPANE-DONE' --timeout 8000 >/dev/null || return 1
-  # Let ripple animate for 0.6s while panes stand still: Mode B must NOT record the ripple frames!
+  # Keep the clean capture active over a quiet interval.
   sleep 0.6
   "$b" end comp-clean >/dev/null 2>&1 || return 1
   "$b" wait comp-clean --exit --timeout 5000 >/dev/null 2>&1 || true
@@ -177,7 +177,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   # Mode A (--record-compositor-fx): Whole compositor WITH effects overlay (session-only)
   "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-fx --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-fx >&2; return 1; }
-  "$b" send comp-fx -k C-Space e --keys "Down Down Down Down Down Down Space" -k Escape || return 1
+  "$b" send comp-fx -k C-Space p -k Escape || return 1
   "$b" send comp-fx 'echo FX-OVERLAY-ACTIVE' -k Enter || return 1
   "$b" wait comp-fx --match 'FX-OVERLAY-ACTIVE' --timeout 5000 >/dev/null || return 1
   sleep 0.8

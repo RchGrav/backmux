@@ -248,5 +248,6 @@ mod fx_stubs {
         _: *const c_void,
         _: usize,
         _: *const c_void,
+        _: *const bool,
     ) {}
 }

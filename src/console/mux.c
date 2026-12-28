@@ -247,6 +247,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
              * left on it */
             m->dirty = true;
             mux_render(m);
+            if (m->output_failed) return 1;
             snprintf(handback, hn, "%s", p->sock);
             backmux_console_set_attached_name(p->name); /* a detach names it */
             /* The mouse reporting this compositor asked for goes off
@@ -296,6 +297,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         }
     }
     if (!hold) mux_render(m);
+    if (m->output_failed) return 1;
 
     size_t nf = 0;
     pfds[nf++] = (struct pollfd){.fd = mux_play_search_fd(m), .events = POLLIN};
@@ -518,6 +520,7 @@ void bm_console_close(struct bm_console *console, int result) {
     mux_share_close(m);
     bus_activity_close(store, console->activity, console->activity_guard);
     bm_watermarks_free(m->watermarks);
+    bm_present_drop(m->presenter);
     comp_free(m->comp);
     bm_feedback_free(m->feedback);
     char mux_path[BACKMUX_PATH_MAX];

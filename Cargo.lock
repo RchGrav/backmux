@@ -287,6 +287,8 @@ name = "backmux-app"
 version = "0.1.0"
 dependencies = [
  "backmux",
+ "fluitty-host-adapter",
+ "fluitty-scene-api",
  "libc",
  "monty",
  "monty-types",
@@ -755,6 +757,34 @@ name = "float-cmp"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
+
+[[package]]
+name = "fluitty-host-adapter"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=2237b7c2b89f06e7e2be05375876bf3ea3726f49#2237b7c2b89f06e7e2be05375876bf3ea3726f49"
+dependencies = [
+ "fluitty-present",
+ "fluitty-scene-api",
+ "serde",
+]
+
+[[package]]
+name = "fluitty-present"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=2237b7c2b89f06e7e2be05375876bf3ea3726f49#2237b7c2b89f06e7e2be05375876bf3ea3726f49"
+dependencies = [
+ "fluitty-scene-api",
+ "serde",
+]
+
+[[package]]
+name = "fluitty-scene-api"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=2237b7c2b89f06e7e2be05375876bf3ea3726f49#2237b7c2b89f06e7e2be05375876bf3ea3726f49"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "fnv"

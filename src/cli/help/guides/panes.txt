@@ -84,8 +84,7 @@ starts move mode. Use the arrows until Enter, Esc or another key ends
 the mode. Ctrl-Space 1-9 shows the numbered pane in the current zone.
 
 Ctrl-Space z zooms the active process or shell. Zoom follows selection.
-Resizing the terminal keeps the zoomed pane in view. Effects on hidden
-panes pause until you return to the split.
+Resizing the terminal keeps the zoomed pane in view.
 
 Ctrl-Space Z opens the zoom bar to show more or fewer panes. Left and
 Right change the width. Up and Down change the height. Changing the
@@ -214,7 +213,7 @@ agent turns. Press Enter to confirm. Type your message and press Enter.
 Ctrl-S toggles Assist. Esc returns to the list. Esc there hides chat.
 Drag the title bar to move chat. See backmux help share for Assist.
 
-EFFECTS AND ANIMATION SPEED
+ANIMATION SPEED
 Click Slide on the bar to switch between animated movement and immediate
 changes. Set the preference with backmux config set slide on|off.
 With Slide on, Backmux sets each process's final size before moving it.
@@ -251,7 +250,7 @@ returns to Weather or disappears if the button is hidden.
 Use weather.gov for official warnings and instructions.
 
 Use backmux config set fx-location LAT,LON to override the estimate.
-Use backmux config set fx-location off for the local clock without network requests.
+Use backmux config set fx-location off to stop weather requests.
 Use backmux config unset fx-location to restore automatic lookup.
 Start a new console after changing fx-location from the command line.
 
