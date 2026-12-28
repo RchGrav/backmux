@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// Store one certified epoch transition in `todo_epoch_certs`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn store_epoch_cert(
     j: &super::super::Journal,
     epoch: i64,

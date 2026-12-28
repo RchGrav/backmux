@@ -1,6 +1,7 @@
 //! One project journal for manual issue work and supervised ACP attempts.
 mod activity;
 mod assets;
+pub(crate) mod auto_replicate;
 mod cluster;
 mod pool;
 mod queue;
@@ -12,7 +13,9 @@ mod replicate_tests;
 mod review_lane;
 mod skills;
 mod snapshot;
+pub(crate) mod state_norm;
 mod supervisor;
+mod supervisor_gate;
 mod sync;
 mod telemetry;
 mod tickets;
@@ -66,7 +69,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
         let ready: bool = j
             .db
             .query_row(
-                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_cluster_meta')",
+                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_cluster_meta') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_tickets') WHERE name='supervisor_id') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_sync_meta') WHERE name='project_id')",
                 [TODO_SCHEMA_VERSION],
                 |r| r.get(0),
             )
@@ -77,6 +80,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     }
     j.db.execute_batch(SCHEMA).map_err(failure)?;
     j.db.execute_batch(tickets::SCHEMA).map_err(failure)?;
+    supervisor_gate::ensure_schema(&j)?;
     j.db.execute_batch(assets::SCHEMA).map_err(failure)?;
     j.db.execute_batch(TABLES).map_err(failure)?;
     j.db.execute_batch(pool::SCHEMA).map_err(failure)?;
@@ -153,7 +157,7 @@ impl Runner<'_> {
         if relay.is_none() && self.operation.is_none_or(|op| op.admit_effect(name)) {
             let proj = project(self).ok();
             drop(j);
-            return cluster::route_todo_mutation(
+            let mut res = cluster::route_todo_mutation(
                 &self.config.store_dir,
                 path,
                 proj.as_ref(),
@@ -161,16 +165,41 @@ impl Runner<'_> {
                 &args,
                 &actor,
                 human,
-            );
+            )?;
+            if let Ok(j2) = open(path, false) {
+                supervisor_gate::maybe_award_on_done(
+                    &self.config.store_dir,
+                    proj.as_ref(),
+                    &j2,
+                    &args,
+                    &actor,
+                    human,
+                    &mut res,
+                );
+            }
+            auto_replicate::notify_local_commit();
+            return Ok(res);
         }
-        j.transaction(|| {
+        let mut out = j.transaction(|| {
             if self.operation.is_some_and(|op| !op.admit_effect(name)) {
                 return Err(Reply::fail("cancelled", "Ticket update cancelled.", name));
             }
             let out = j.write_ticket(name == "todo.create", &args, &actor, human)?;
             let _ = cluster::refresh_hash_chain(&j);
             Ok(out)
-        })
+        })?;
+        let proj = project(self).ok();
+        supervisor_gate::maybe_award_on_done(
+            &self.config.store_dir,
+            proj.as_ref(),
+            &j,
+            &args,
+            &actor,
+            human,
+            &mut out,
+        );
+        auto_replicate::notify_local_commit();
+        Ok(out)
     }
     fn tracker(&self, j: &Journal) -> Result<workflow::Tracker> {
         let saved: Option<String> =
@@ -201,6 +230,9 @@ impl Runner<'_> {
                 let j = open(&path, false)?;
                 let tracker = self.tracker(&j)?;
                 let mut args = x.clone();
+                if let Some(st) = args["state"].as_str() {
+                    args["state"] = json!(state_norm::normalize_list_state(st));
+                }
                 if let Some(mask) = self.masker {
                     mask_json_value(&mut args, mask);
                 }

@@ -61,6 +61,20 @@ pub enum TunnelEvent {
     Close,
 }
 
+/// Optional canonical sender identity metadata carried on `MuxChannel::Msg` (#130).
+/// Backward-compatible via `#[serde(default)]`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MsgEnvelopeMeta {
+    #[serde(default)]
+    pub sender_node_id: Option<String>,
+    #[serde(default)]
+    pub sender_run_id: Option<String>,
+    #[serde(default)]
+    pub sender_persona_id: Option<String>,
+    #[serde(default)]
+    pub sender_display_name: Option<String>,
+}
+
 /// Incoming request routed to `relay::serve_incoming_mux`.
 #[derive(Debug)]
 pub enum IncomingMuxRequest {
@@ -74,6 +88,7 @@ pub enum IncomingMuxRequest {
         target: String,
         sender: String,
         text: String,
+        meta: MsgEnvelopeMeta,
     },
     Shell {
         stream_id: u32,
@@ -118,6 +133,8 @@ struct MsgRequest {
     target: String,
     sender: String,
     text: String,
+    #[serde(flatten, default)]
+    meta: MsgEnvelopeMeta,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -300,6 +317,7 @@ async fn handle_incoming_frame(
                         target: req.target,
                         sender: req.sender,
                         text: req.text,
+                        meta: req.meta,
                     })
                     .await
                     .map_err(|_| ())?;
@@ -389,6 +407,10 @@ impl MuxHandle {
 
     pub fn shutdown_rx(&self) -> watch::Receiver<bool> {
         self.shared.shutdown_tx.subscribe()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        *self.shared.shutdown_tx.borrow() || self.shared.tx.is_closed()
     }
 
     pub fn shutdown(&self) {
@@ -486,10 +508,23 @@ impl MuxHandle {
         text: &str,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.send_msg_with_meta(target, sender, text, MsgEnvelopeMeta::default(), timeout)
+            .await
+    }
+
+    pub async fn send_msg_with_meta(
+        &self,
+        target: &str,
+        sender: &str,
+        text: &str,
+        meta: MsgEnvelopeMeta,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let payload = serde_json::to_vec(&MsgRequest {
             target: target.to_string(),
             sender: sender.to_string(),
             text: text.to_string(),
+            meta,
         })
         .map_err(|e| e.to_string())?;
         self.request(MuxChannel::Msg, payload, timeout).await

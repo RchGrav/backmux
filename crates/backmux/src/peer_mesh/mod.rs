@@ -6,18 +6,22 @@
 //! (Ed25519 + ephemeral X25519 + HKDF-SHA256 + ChaCha20-Poly1305 with optional
 //! TLS leaf SPKI channel binding), bounded async multiplexing across `Rpc`,
 //! `Msg`, `Shell`, and `Tunnel` channels, and seamless `WSS <-> SSH` transports.
+pub mod aliases;
 pub mod cli;
 pub mod handshake;
 pub mod identity;
 pub mod mux;
 pub mod relay;
 pub mod roster;
+pub mod session_pool;
 pub mod tls;
 pub mod transport_ssh;
 pub mod transport_wss;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_lan_sync;
 
 pub use identity::{node_id_from_pubkey, verify_domain, NodeIdentity, RotationProof};
 pub use mux::{MuxChannel, MuxFrame, MuxHandle, ShellOutput};

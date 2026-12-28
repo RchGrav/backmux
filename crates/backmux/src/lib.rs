@@ -45,6 +45,7 @@ mod history;
 pub mod http_client;
 #[cfg(feature = "http")]
 pub mod peer_mesh;
+pub mod personas;
 #[cfg(feature = "ai")]
 pub mod launcher_panel;
 pub mod project;

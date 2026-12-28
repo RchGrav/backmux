@@ -87,6 +87,10 @@ pub(super) fn ensure_schema(j: &Journal) -> Result<()> {
             .map_err(failure)?
         }
     };
+    if !has_column(j, "todo_sync_meta", "project_id")? {
+        j.db.execute("ALTER TABLE todo_sync_meta ADD COLUMN project_id TEXT", [])
+            .map_err(failure)?;
+    }
     if !has_column(j, "issue_events", "origin_store_id")? {
         j.db.execute("ALTER TABLE issue_events ADD COLUMN origin_store_id TEXT", [])
             .map_err(failure)?;
@@ -252,21 +256,92 @@ fn read_status(j: &Journal) -> Result<Value> {
     }))
 }
 
+fn canonical_cursor_key(store_dir: &Path, peer: &str) -> String {
+    if !store_dir.as_os_str().is_empty() {
+        if let Ok(roster) = crate::peer_mesh::roster::PeerRoster::load(store_dir) {
+            if let Some(tp) = roster.resolve_trusted(peer) {
+                return tp.node_id.clone();
+            }
+        }
+    }
+    peer.to_string()
+}
+
+/// Merge any legacy `32-hex` `peer_store_id` or alias cursor rows into the canonical `node_id` row
+/// so each peer appears exactly once in `backmux todo sync --status` (#131).
+fn merge_legacy_cursor_rows(
+    j: &Journal,
+    canonical_peer: &str,
+    peer_arg: &str,
+    peer_sid: Option<&str>,
+) -> Result<()> {
+    let mut legacy_keys: Vec<String> = Vec::new();
+    if peer_arg != canonical_peer {
+        legacy_keys.push(peer_arg.to_string());
+    }
+    if let Some(sid) = peer_sid.filter(|s| !s.is_empty() && *s != canonical_peer) {
+        legacy_keys.push(sid.to_string());
+    }
+    for old_key in legacy_keys {
+        let old: Option<(Option<String>, i64, i64)> = j
+            .db
+            .query_row(
+                "SELECT peer_store_id,last_pulled_seq,last_pushed_seq FROM todo_sync_cursors WHERE peer=?1",
+                [&old_key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(failure)?;
+        if let Some((old_sid, old_pul, old_psh)) = old {
+            j.db.execute(
+                "INSERT INTO todo_sync_cursors(peer,peer_store_id,last_pulled_seq,last_pushed_seq,updated_ms)
+                 VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(peer) DO UPDATE SET
+                   peer_store_id=COALESCE(todo_sync_cursors.peer_store_id,excluded.peer_store_id),
+                   last_pulled_seq=MAX(todo_sync_cursors.last_pulled_seq,excluded.last_pulled_seq),
+                   last_pushed_seq=MAX(todo_sync_cursors.last_pushed_seq,excluded.last_pushed_seq),
+                   updated_ms=excluded.updated_ms",
+                params![canonical_peer, old_sid.or_else(|| peer_sid.map(str::to_string)), old_pul, old_psh, now()],
+            )
+            .map_err(failure)?;
+            j.db.execute("DELETE FROM todo_sync_cursors WHERE peer=?1", [&old_key])
+                .map_err(failure)?;
+        }
+    }
+    Ok(())
+}
+
+/// Push incremental local deltas to a trusted peer over `PeerSessionPool` (used by `auto_replicate`).
+pub(super) fn push_delta_to_peer_id(
+    store_dir: &Path,
+    path: &Path,
+    peer_node_id: &str,
+    project_id: Option<&str>,
+) -> Result<Value> {
+    sync_one_peer(store_dir, path, peer_node_id, None, "push", project_id)
+}
+
 fn sync_one_peer(
     store_dir: &Path,
     path: &Path,
     peer: &str,
     remote_cwd: Option<&str>,
     direction: &str,
+    project_id: Option<&str>,
 ) -> Result<Value> {
+    let cursor_key = canonical_cursor_key(store_dir, peer);
+    let local_node_key = crate::peer_mesh::identity::NodeIdentity::load_or_create(store_dir)
+        .map(|id| id.node_id)
+        .ok();
     let (local_sid, mut last_pulled, mut last_pushed, mut peer_sid) = {
         let j = open(path, true)?;
         let sid = local_store_id(&j)?;
+        let _ = merge_legacy_cursor_rows(&j, &cursor_key, peer, None);
         let row: Option<(Option<String>, i64, i64)> = j
             .db
             .query_row(
                 "SELECT peer_store_id,last_pulled_seq,last_pushed_seq FROM todo_sync_cursors WHERE peer=?1",
-                [peer],
+                [&cursor_key],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
@@ -286,12 +361,15 @@ fn sync_one_peer(
                 store_dir,
                 peer,
                 remote_cwd,
-                &json!({
-                    "mode": "pull",
-                    "since_seq": last_pulled,
-                    "limit": DEFAULT_LIMIT,
-                    "exclude_origin": local_sid,
-                }),
+                &super::auto_replicate::attach_project_id(
+                    json!({
+                        "mode": "pull",
+                        "since_seq": last_pulled,
+                        "limit": DEFAULT_LIMIT,
+                        "exclude_origin": local_sid,
+                    }),
+                    project_id,
+                ),
             )?;
             if let Some(ps) = page["store_id"].as_str() {
                 peer_sid = Some(ps.to_owned());
@@ -299,10 +377,11 @@ fn sync_one_peer(
             let next_seq = page["next_seq"].as_i64().unwrap_or(last_pulled);
             let apply_res = {
                 let j = open(path, true)?;
+                let _ = merge_legacy_cursor_rows(&j, &cursor_key, peer, peer_sid.as_deref());
                 apply_delta(
                     &j,
                     &json!({
-                        "peer": peer,
+                        "peer": cursor_key,
                         "peer_store_id": peer_sid,
                         "events": page["events"],
                         "quota": page["quota"],
@@ -327,18 +406,22 @@ fn sync_one_peer(
             let next_seq = page["next_seq"].as_i64().unwrap_or(last_pushed);
             let has_events = page["events"].as_array().is_some_and(|a| !a.is_empty());
             if has_events {
+                let remote_peer_key = local_node_key.as_deref().unwrap_or(&local_sid);
                 let res = call_remote_sync(
                     store_dir,
                     peer,
                     remote_cwd,
-                    &json!({
-                        "mode": "apply",
-                        "peer": local_sid,
-                        "peer_store_id": local_sid,
-                        "events": page["events"],
-                        "quota": page["quota"],
-                        "cursor_seq": next_seq,
-                    }),
+                    &super::auto_replicate::attach_project_id(
+                        json!({
+                            "mode": "apply",
+                            "peer": remote_peer_key,
+                            "peer_store_id": local_sid,
+                            "events": page["events"],
+                            "quota": page["quota"],
+                            "cursor_seq": next_seq,
+                        }),
+                        project_id,
+                    ),
                 )?;
                 if let Some(ps) = res["store_id"].as_str() {
                     peer_sid = Some(ps.to_owned());
@@ -347,25 +430,25 @@ fn sync_one_peer(
                 pushed_skipped += res["skipped"].as_u64().unwrap_or(0);
             }
             last_pushed = last_pushed.max(next_seq);
-            open(path, true)?
-                .db
-                .execute(
-                    "INSERT INTO todo_sync_cursors(peer,peer_store_id,last_pulled_seq,last_pushed_seq,updated_ms)
-                     VALUES(?1,?2,?3,?4,?5)
-                     ON CONFLICT(peer) DO UPDATE SET
-                       peer_store_id=COALESCE(excluded.peer_store_id,todo_sync_cursors.peer_store_id),
-                       last_pushed_seq=MAX(todo_sync_cursors.last_pushed_seq,excluded.last_pushed_seq),
-                       updated_ms=excluded.updated_ms",
-                    params![peer, peer_sid, last_pulled, last_pushed, now()],
-                )
-                .map_err(failure)?;
+            let j = open(path, true)?;
+            let _ = merge_legacy_cursor_rows(&j, &cursor_key, peer, peer_sid.as_deref());
+            j.db.execute(
+                "INSERT INTO todo_sync_cursors(peer,peer_store_id,last_pulled_seq,last_pushed_seq,updated_ms)
+                 VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(peer) DO UPDATE SET
+                   peer_store_id=COALESCE(excluded.peer_store_id,todo_sync_cursors.peer_store_id),
+                   last_pushed_seq=MAX(todo_sync_cursors.last_pushed_seq,excluded.last_pushed_seq),
+                   updated_ms=excluded.updated_ms",
+                params![cursor_key, peer_sid, last_pulled, last_pushed, now()],
+            )
+            .map_err(failure)?;
             if page["has_more"] != true {
                 break;
             }
         }
     }
     Ok(json!({
-        "peer": peer,
+        "peer": cursor_key,
         "peer_store_id": peer_sid,
         "last_pulled_seq": last_pulled,
         "last_pushed_seq": last_pushed,
@@ -379,14 +462,21 @@ fn sync_one_peer(
 pub(super) fn dispatch(r: &Runner<'_>, path: &Path, project: &Project, x: &Value) -> Result<Value> {
     let mode = x["mode"].as_str().unwrap_or("sync");
     match mode {
-        "status" => read_status(&open(path, true)?),
+        "status" => {
+            let j = open(path, true)?;
+            let _ = super::auto_replicate::ensure_project_id(&j, &r.config.store_dir, Some(project));
+            read_status(&j)
+        }
         "pull" => {
+            let j = open(path, true)?;
+            let _ = super::auto_replicate::ensure_project_id(&j, &r.config.store_dir, Some(project));
             let since = x["since_seq"].as_i64().unwrap_or(0).max(0);
             let limit = x["limit"].as_u64().unwrap_or(u64::from(DEFAULT_LIMIT)) as u16;
-            pull_delta(&open(path, true)?, since, limit, x["exclude_origin"].as_str())
+            pull_delta(&j, since, limit, x["exclude_origin"].as_str())
         }
         "apply" => {
             let j = open(path, true)?;
+            let _ = super::auto_replicate::ensure_project_id(&j, &r.config.store_dir, Some(project));
             let out = apply_delta(&j, x)?;
             let _ = super::cluster::refresh_hash_chain(&j);
             Ok(out)
@@ -400,12 +490,23 @@ pub(super) fn dispatch(r: &Runner<'_>, path: &Path, project: &Project, x: &Value
             if peer.starts_with('-') || peer.chars().any(char::is_control) {
                 return Err(invalid("Invalid peer hostname."));
             }
+            let pid = {
+                let j = open(path, true)?;
+                super::auto_replicate::ensure_project_id(&j, &r.config.store_dir, Some(project)).ok()
+            };
             let _ = super::cluster::reconcile_outbox_with_master(&r.config.store_dir, path, Some(project));
-            let summary = sync_one_peer(&r.config.store_dir, path, peer, remote_cwd, direction)?;
+            let summary = sync_one_peer(
+                &r.config.store_dir,
+                path,
+                peer,
+                remote_cwd,
+                direction,
+                pid.as_deref(),
+            )?;
             let j = open(path, true)?;
             let _ = super::cluster::refresh_hash_chain(&j);
             let sid = local_store_id(&j)?;
-            Ok(json!({"mode": "sync", "store_id": sid, "peers": [summary]}))
+            Ok(json!({"mode": "sync", "store_id": sid, "project_id": pid, "peers": [summary]}))
         }
         _ => Err(invalid("Unknown todo.sync mode.")),
     }

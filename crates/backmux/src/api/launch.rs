@@ -340,9 +340,11 @@ impl Runner<'_> {
 
     pub(super) fn launch(
         &self,
-        plan: LaunchPlan,
+        #[allow(unused_mut)] mut plan: LaunchPlan,
         policy: Option<String>,
     ) -> Result<LaunchReceipt, Reply> {
+        #[cfg(feature = "ai")]
+        self.apply_persona_reincarnation(&mut plan);
         let mode = plan.mode;
         self.publish(
             Plan::Launch {
@@ -359,5 +361,53 @@ impl Runner<'_> {
             },
         )
         .map(|(receipt, _)| receipt)
+    }
+
+    #[cfg(feature = "ai")]
+    fn apply_persona_reincarnation(&self, plan: &mut LaunchPlan) {
+        if self.config.store_dir.as_os_str().is_empty() {
+            return;
+        }
+        let Some(prog) = plan.argv.first().map(String::as_str) else {
+            return;
+        };
+        let bin = Path::new(prog)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(prog)
+            .to_ascii_lowercase();
+        let known_harness = matches!(
+            bin.as_str(),
+            "claude" | "codex" | "gemini" | "agy" | "antigravity" | "aider" | "copilot" | "cursor" | "cursor-agent" | "opencode" | "goose" | "cline"
+        );
+        if !known_harness && !plan.env.contains_key("BACKMUX_HARNESS_THREAD_ID") {
+            return;
+        }
+        let thread_id = plan
+            .env
+            .get("CODEX_THREAD_ID")
+            .or_else(|| plan.env.get("CLAUDE_SESSION_ID"))
+            .or_else(|| plan.env.get("BACKMUX_HARNESS_THREAD_ID"))
+            .cloned();
+        let explicit_persona = plan.env.get("BACKMUX_PERSONA_ID").cloned();
+        let node_id = crate::peer_mesh::identity::NodeIdentity::load_or_create(&self.config.store_dir)
+            .map(|n| n.node_id)
+            .unwrap_or_else(|_| "local".into());
+        let run_hint = format!("launch_{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
+        if let Ok((persona, reincarnated)) = crate::personas::claim_or_reincarnate_on_launch(
+            &self.config.store_dir,
+            &run_hint,
+            &node_id,
+            plan.name.as_deref(),
+            thread_id.as_deref(),
+            explicit_persona.as_deref(),
+            None,
+        ) {
+            plan.env
+                .insert("BACKMUX_PERSONA_ID".into(), persona.persona_id);
+            if plan.name.is_none() && reincarnated {
+                plan.name = Some(persona.display_name);
+            }
+        }
     }
 }

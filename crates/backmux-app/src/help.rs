@@ -15,6 +15,8 @@ struct Reader {
 const KEYS: &[&str] = &[
     "name",
     "name_raw",
+    "id",
+    "persona_id",
     "parent",
     "parent_raw",
     "last_from",
@@ -134,7 +136,15 @@ pub(super) fn todo_task_card(get: impl Fn(&str) -> Option<String>) -> Option<Str
         .map(|s| sanitize_help_token(&s, 24))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "implementation".into());
-    let card = if role == "review" {
+    let card = if role == "supervisor_review" {
+        let target = get("BACKMUX_TODO_REVIEW_TARGET")
+            .map(|s| sanitize_help_token(&s, 24))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "previous".into());
+        format!(
+            "Active Todo Supervisor Review: BM-{id} (target: {target})\n  Inspect:  backmux todo show {id}\n  Findings: backmux todo comment {id} \"<audit notes>\"\n  Verdict:  backmux todo state {id} Merging   (or Done / Rework)\n"
+        )
+    } else if role == "review" {
         let target = get("BACKMUX_TODO_REVIEW_TARGET")
             .map(|s| sanitize_help_token(&s, 24))
             .filter(|s| !s.is_empty())
@@ -144,10 +154,44 @@ pub(super) fn todo_task_card(get: impl Fn(&str) -> Option<String>) -> Option<Str
         )
     } else {
         format!(
-            "Active Todo Ticket: BM-{id} (role: {role})\n  Inspect:  backmux todo show {id}\n  Workpad:  backmux todo comment {id} \"<progress>\"\n  Hand off: backmux todo state {id} \"Human Review\"\n"
+            "Active Todo Ticket: BM-{id} (role: {role})\n  Inspect:  backmux todo show {id}\n  Workpad:  backmux todo comment {id} \"<progress>\"\n  Hand off: backmux todo state {id} \"Supervisor Review\"\n"
         )
     };
     Some(card)
+}
+
+/// Format the compact (<120 token) read-only returning-agent dossier card for `backmux help` (#133).
+pub(super) fn format_persona_help_card(card: &backmux::personas::HelpPersonaCard) -> String {
+    let a = &card.account;
+    let run_part = card
+        .run_id
+        .as_deref()
+        .map(|r| format!(" · run {r}"))
+        .unwrap_or_default();
+    let mut out = format!(
+        "Welcome back, {} ({}{})\n  Coins: {} balance · {} earned · {} tickets · {} returns · #{} leaderboard\n",
+        a.display_name,
+        a.persona_id,
+        run_part,
+        a.coin_balance,
+        a.lifetime_earned_coins,
+        a.completed_tickets,
+        a.reincarnations,
+        card.leaderboard_rank,
+    );
+    if !card.accomplishments.is_empty() {
+        out.push_str("Previous accomplishments:\n");
+        for acc in card.accomplishments.iter().take(3) {
+            out.push_str(&format!("  [{}] {}\n", acc.project_label, acc.summary));
+        }
+    }
+    if let Some(note) = card.project_notes.first() {
+        out.push_str(&format!(
+            "From your previous assignment (this project):\n  \"{}\"\n",
+            note.body
+        ));
+    }
+    out
 }
 
 #[cfg(not(test))]
@@ -297,6 +341,44 @@ mod platform {
             text.push_str(&render(lines, &reader, cols));
         }
         if !reader.full
+            && reader.inside
+            && (reader.agent || view.as_ref().is_some_and(|v| v._operator_role))
+            && matches!(topic, "" | "agents" | "operator")
+        {
+            let store_val = reader
+                .vars
+                .iter()
+                .find(|(k, _)| k == "broker_store")
+                .map(|(_, v)| v.as_str())
+                .filter(|s| !s.is_empty());
+            if let Some(store_str) = store_val {
+                let run_id = reader
+                    .vars
+                    .iter()
+                    .find(|(k, _)| k == "id")
+                    .map(|(_, v)| v.as_str())
+                    .filter(|s| !s.is_empty());
+                let persona_id = reader
+                    .vars
+                    .iter()
+                    .find(|(k, _)| k == "persona_id")
+                    .map(|(_, v)| v.as_str())
+                    .filter(|s| !s.is_empty());
+                let proj_id = std::env::current_dir()
+                    .ok()
+                    .and_then(|cwd| backmux::personas::resolve_current_project_id_readonly(&cwd));
+                if let Some(card) = backmux::personas::read_only_help_card(
+                    std::path::Path::new(store_str),
+                    run_id,
+                    persona_id,
+                    proj_id.as_deref(),
+                ) {
+                    let rendered = super::format_persona_help_card(&card);
+                    text = format!("{rendered}\n{text}");
+                }
+            }
+        }
+        if !reader.full
             && (reader.agent || view.as_ref().is_some_and(|v| v._operator_role))
             && matches!(topic, "" | "agents" | "operator" | "todo")
         {
@@ -389,6 +471,8 @@ mod tests {
         .unwrap();
         assert!(impl_card.contains("Active Todo Ticket: BM-42 (role: implementation)"));
         assert!(impl_card.contains("backmux todo show 42"));
+        assert!(impl_card.contains("Supervisor Review"));
+        assert!(!impl_card.contains("Human Review"));
         assert!(impl_card.lines().all(|l| l.width() <= 80));
 
         let rev_card = todo_task_card(|k| match k {

@@ -2,7 +2,9 @@
 use super::native::Runner;
 use super::reply::Reply;
 use crate::peer_mesh::identity::NodeIdentity;
+use crate::peer_mesh::mux::MsgEnvelopeMeta;
 use crate::peer_mesh::roster::{ApprovedJoinCard, InviteBundle, PeerCapabilities, PeerRoster};
+use crate::peer_mesh::session_pool;
 use crate::peer_mesh::transport_ssh::{handle_ssh_exchange, join_over_ssh, SshExchangeCard};
 use crate::peer_mesh::transport_wss::{claim_approved_join, connect_peer, join_over_https, PeerDialMode};
 use serde_json::{json, Value};
@@ -66,18 +68,49 @@ impl Runner<'_> {
                 "message.send",
             )));
         }
-        let sender = self.config.session_id.clone();
+        let local_node_id = NodeIdentity::load_or_create(store)
+            .map(|id| id.node_id)
+            .ok();
+        let participant = self.participant().ok();
+        let run_id = participant
+            .as_ref()
+            .and_then(|p| p["process"].as_str().map(str::to_string))
+            .or_else(|| {
+                (!self.config.session_id.is_empty() && self.config.session_id != "default")
+                    .then(|| self.config.session_id.clone())
+            });
+        let display_name = participant
+            .as_ref()
+            .and_then(|p| p["name"].as_str().map(str::to_string))
+            .or_else(|| std::env::var("BACKMUX_NAME").ok().filter(|s| !s.is_empty()));
+        let persona_id = std::env::var("BACKMUX_PERSONA_ID")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let sender = display_name
+            .clone()
+            .or_else(|| run_id.clone())
+            .unwrap_or_else(|| self.config.session_id.clone());
+        let meta = MsgEnvelopeMeta {
+            sender_node_id: local_node_id,
+            sender_run_id: run_id,
+            sender_persona_id: persona_id,
+            sender_display_name: display_name,
+        };
         let store_buf = store.clone();
         let peer_id = peer.node_id.clone();
         let recipient_s = recipient.to_string();
         let text_s = text.to_string();
-        let res = run_rt(async move {
-            let (mux, transport, task) = connect_peer(&store_buf, &peer_id, PeerDialMode::Auto).await?;
-            let receipt = mux
-                .send_msg(&recipient_s, &sender, &text_s, Duration::from_secs(15))
-                .await?;
-            mux.shutdown();
-            let _ = task.await;
+        let res = session_pool::run_async(async move {
+            let (transport, receipt) = session_pool::send_msg(
+                &store_buf,
+                &peer_id,
+                &recipient_s,
+                &sender,
+                &text_s,
+                meta,
+                Duration::from_secs(15),
+            )
+            .await?;
             Ok(json!({ "transport": transport, "peer": peer_id, "receipt": receipt }))
         });
         Some(res.map_err(|e| Reply::fail("peer_unavailable", &e, "message.send")))

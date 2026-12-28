@@ -23,6 +23,7 @@ pub mod manage;
 pub mod mcp_http;
 pub mod oauth_oidc;
 pub mod peer_ws;
+pub mod port_diag;
 pub mod proxy_proto;
 pub mod server;
 pub mod server_loops;

@@ -53,7 +53,7 @@ pub fn json_from(get: impl Fn(&str) -> Option<String>) -> Value {
             ));
         } else {
             next_actions.push(format!(
-                "todo.state {{\"id\":{short_id},\"state\":\"Agent Review\"}} (or \"Supervisor Review\" / \"Human Review\")"
+                "todo.state {{\"id\":{short_id},\"state\":\"Supervisor Review\"}} (or \"Agent Review\")"
             ));
         }
     }
@@ -116,7 +116,7 @@ pub fn mcp_banner_from(get: impl Fn(&str) -> Option<String>) -> Option<String> {
             ));
         } else {
             lines.push(format!(
-                "Active task: BM-{short_id} (role: {role_label}). Use todo.show, todo.comment, and todo.state (Agent Review/Supervisor Review/Human Review)."
+                "Active task: BM-{short_id} (role: {role_label}). Use todo.show, todo.comment, and todo.state (Supervisor Review/Agent Review)."
             ));
         }
     }
@@ -164,10 +164,14 @@ mod tests {
         assert_eq!(val["harness"], "claude");
         let actions = val["next_actions"].as_array().unwrap();
         assert!(actions.iter().any(|v| v.as_str().unwrap().contains("todo.show")));
+        assert!(actions.iter().any(|v| v.as_str().unwrap().contains("Supervisor Review")));
         assert!(actions.iter().any(|v| v.as_str().unwrap().contains("Agent Review")));
+        assert!(!actions.iter().any(|v| v.as_str().unwrap().contains("Human Review")));
         let banner = mcp_banner_from(&env).unwrap();
         assert!(banner.contains("BM-42"));
         assert!(banner.contains("role: implementation"));
+        assert!(banner.contains("Supervisor Review"));
+        assert!(!banner.contains("Human Review"));
         assert!(!banner.contains("Parent:"));
     }
 

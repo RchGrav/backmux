@@ -105,6 +105,14 @@ impl Journal {
             .map_err(failure)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(failure)?);
+        let meta = supervisor_gate::ticket_meta(self, id)?;
+        item["supervisor_id"] = json!(meta.supervisor_id);
+        let priority = item["issue"]["priority"].as_str().unwrap_or("normal");
+        item["coin_bounty"] = json!(meta
+            .coin_bounty
+            .unwrap_or_else(|| supervisor_gate::default_priority_bounty(priority)));
+        item["bounty_pool_remaining"] = json!(meta.bounty_pool_remaining);
+        item["parent_issue"] = json!(meta.parent_issue);
         Ok(())
     }
 
@@ -124,7 +132,7 @@ impl Journal {
 
     pub(super) fn enroll(&self, id: i64) -> Result<()> {
         self.db.execute(
-            "INSERT INTO todo_tickets SELECT issue,note FROM issue_events WHERE issue=? AND action='create'",
+            "INSERT INTO todo_tickets(issue, description) SELECT issue,note FROM issue_events WHERE issue=? AND action='create'",
             [id],
         ).map_err(failure)?;
         Ok(())
@@ -149,19 +157,36 @@ impl Journal {
             if title.chars().any(char::is_control) {
                 return Err(invalid("Use a one-line title."));
             }
+            let priority = x["priority"].as_str().unwrap_or("normal");
+            let parent_issue = x["parent"].as_i64();
+            let related_issue = x["related"].as_i64();
+            let sup_id = supervisor_gate::resolve_inherited_supervisor(
+                self,
+                x["supervisor"].as_str(),
+                parent_issue,
+                related_issue,
+                human,
+            )?;
+            let (bounty, pool_rem) = supervisor_gate::allocate_bounty_on_create(
+                self,
+                priority,
+                x["coins"].as_i64(),
+                parent_issue.or(related_issue),
+                human,
+            )?;
             self.db.execute("INSERT INTO issues(title,priority,state,revision,updated_ms) VALUES(?,?,'Todo',0,?)",
-                params![title,x["priority"].as_str().unwrap_or("normal"),time]).map_err(failure)?;
+                params![title,priority,time]).map_err(failure)?;
             let id = self.db.last_insert_rowid();
             self.db
                 .execute(
-                    "INSERT INTO todo_tickets VALUES(?,?)",
-                    params![id, x["note"].as_str()],
+                    "INSERT INTO todo_tickets(issue,description,supervisor_id,coin_bounty,bounty_pool_remaining,parent_issue) VALUES(?,?,?,?,?,?)",
+                    params![id, x["note"].as_str(), sup_id, bounty, pool_rem, parent_issue],
                 )
                 .map_err(failure)?;
             if x.get("labels").is_some() {
                 self.set_labels(id, x)?;
             }
-            if let Some(other) = x["related"].as_i64() {
+            if let Some(other) = related_issue {
                 self.relate(id, other)?;
             }
             if let Some(other) = x["blockedBy"].as_i64() {
@@ -198,22 +223,34 @@ impl Journal {
         let mut comment_id = None;
         match action {
             "create" | "state" => {
-                let state = if create && x.get("state").is_none() {
+                let raw_state = if create && x.get("state").is_none() {
                     "Todo"
                 } else {
                     string(x, "state")?
                 };
-                let state = STATES
-                    .iter()
-                    .copied()
-                    .find(|s| s.eq_ignore_ascii_case(state))
-                    .ok_or_else(|| invalid("Unknown workflow state. See todo.show."))?;
+                let supervised_worker = !human
+                    && supervisor_gate::ticket_supervisor_id(self, id)?
+                        .is_some_and(|sup| !supervisor_gate::actor_canonical_tokens(actor).iter().any(|t| t.eq_ignore_ascii_case(&sup)));
+                let state = state_norm::normalize_todo_state(raw_state).ok_or_else(|| {
+                    invalid(&state_norm::invalid_state_message(raw_state, supervised_worker))
+                })?;
                 let prev_state = self
                     .summary(id)?
                     .get("state")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
+                if !create {
+                    supervisor_gate::enforce_transition(
+                        self,
+                        id,
+                        &prev_state,
+                        state,
+                        &note,
+                        actor,
+                        human,
+                    )?;
+                }
                 self.db
                     .execute(
                         "UPDATE issues SET state=?,duplicate_of=NULL WHERE id=?",
@@ -222,6 +259,33 @@ impl Journal {
                     .map_err(failure)?;
                 if !create {
                     telemetry::record_transition(self, id, &prev_state, state, actor, &note);
+                }
+            }
+            "supervisor" => {
+                if !human {
+                    return Err(Reply::fail(
+                        "supervisor_override_forbidden",
+                        "Only a human operator can reassign or clear a ticket's supervisor_id.",
+                        "todo",
+                    ));
+                }
+                let raw_sup = x["supervisor"].as_str().unwrap_or("").trim();
+                let next_sup = if raw_sup.is_empty() || raw_sup.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(raw_sup.to_string())
+                };
+                self.db
+                    .execute(
+                        "UPDATE todo_tickets SET supervisor_id=?1 WHERE issue=?2",
+                        params![next_sup, id],
+                    )
+                    .map_err(failure)?;
+                if note.is_empty() {
+                    note = format!(
+                        "supervisor={}",
+                        next_sup.as_deref().unwrap_or("none")
+                    );
                 }
             }
             "comment" => {

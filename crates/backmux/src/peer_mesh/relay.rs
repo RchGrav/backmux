@@ -3,8 +3,9 @@
 //! Enforces `PeerCapabilities` on every incoming `Rpc`, `Msg`, and `Shell`
 //! request. `Tunnel` connects strictly to `127.0.0.1:<port>` (never arbitrary
 //! remote hosts) so OAuth callbacks and localhost HTTP tools relay safely.
+use super::aliases::{record_alias_update, resolve_local_target, ResolvedLocalTarget};
 use super::identity::NodeIdentity;
-use super::mux::{IncomingMuxRequest, MuxChannel, MuxHandle, ShellOutput, TunnelEvent};
+use super::mux::{IncomingMuxRequest, MsgEnvelopeMeta, MuxChannel, MuxHandle, ShellOutput, TunnelEvent};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -66,6 +67,25 @@ async fn dispatch_request(
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("peer.info worker failed: {e}")))
+            } else if method == "peer.alias_updated" {
+                let peer_node = handle.peer_node_id().to_string();
+                tokio::task::spawn_blocking(move || {
+                    let run_id = params["run_id"].as_str().unwrap_or("");
+                    let display_name = params["display_name"].as_str().unwrap_or("");
+                    let persona_id = params["persona_id"].as_str();
+                    if run_id.is_empty() || display_name.is_empty() {
+                        return Err("peer.alias_updated requires run_id and display_name".into());
+                    }
+                    let node = params["node_id"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&peer_node);
+                    let entry =
+                        record_alias_update(&store_dir, node, run_id, persona_id, display_name)?;
+                    serde_json::to_value(entry).map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|e| Err(format!("peer.alias_updated worker failed: {e}")))
             } else if method == "todo.sync" || method.starts_with("todo.") {
                 if !caps.todo_sync {
                     Err("capability_denied: todo_sync not granted".into())
@@ -81,13 +101,29 @@ async fn dispatch_request(
             };
             let _ = handle.send_response(MuxChannel::Rpc, stream_id, res).await;
         }
-        IncomingMuxRequest::Msg { stream_id, target, sender, text } => {
+        IncomingMuxRequest::Msg {
+            stream_id,
+            target,
+            sender,
+            text,
+            meta,
+        } => {
             let res = if !caps.messaging {
                 Err("capability_denied: messaging not granted".into())
             } else {
                 let peer_alias = handle.peer_alias().to_string();
+                let peer_node = handle.peer_node_id().to_string();
                 tokio::task::spawn_blocking(move || {
-                    deliver_local_msg(&store_dir, project_root.as_deref(), &target, &sender, &peer_alias, &text)
+                    deliver_local_msg(
+                        &store_dir,
+                        project_root.as_deref(),
+                        &target,
+                        &sender,
+                        &peer_alias,
+                        &peer_node,
+                        &meta,
+                        &text,
+                    )
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("msg worker failed: {e}")))
@@ -130,6 +166,13 @@ fn run_local_api(
         .as_object_mut()
         .and_then(|m| m.remove("_remote_cwd"))
         .and_then(|v| v.as_str().filter(|s| !s.trim().is_empty()).map(PathBuf::from));
+    #[cfg(feature = "ai")]
+    let project_id_cwd = params
+        .get("project_id")
+        .and_then(Value::as_str)
+        .and_then(|pid| crate::api::tasks::issues::todo::auto_replicate::lookup_project_root(store_dir, pid));
+    #[cfg(not(feature = "ai"))]
+    let project_id_cwd: Option<PathBuf> = None;
     let mut cfg = crate::api::Config {
         store_dir: store_dir.to_path_buf(),
         session_id: "peer-mesh".to_string(),
@@ -137,7 +180,9 @@ fn run_local_api(
         ..crate::api::Config::default()
     };
     cfg.caller.operator = true;
-    cfg.caller.cwd = override_cwd.or_else(|| project_root.map(Path::to_path_buf));
+    cfg.caller.cwd = override_cwd
+        .or(project_id_cwd)
+        .or_else(|| project_root.map(Path::to_path_buf));
     let mut host = crate::api::Host::open(cfg).map_err(|e| format!("{e:?}"))?;
     let reply = host.call(method, params, Some(false)).map_err(|e| format!("{e:?}"))?;
     if reply.body["status"] != "ok" {
@@ -159,52 +204,99 @@ fn run_local_api(
     Err("api-core is disabled in this build".into())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn deliver_local_msg(
     store_dir: &Path,
     project_root: Option<&Path>,
     target: &str,
     sender: &str,
     peer_alias: &str,
+    peer_node_id: &str,
+    meta: &MsgEnvelopeMeta,
     text: &str,
 ) -> Result<Value, String> {
     let clean_target = target.trim();
     if clean_target.is_empty() {
         return Err("message target is empty".into());
     }
-    let from = if sender.trim().is_empty() {
-        format!("peer@{peer_alias}")
-    } else {
-        format!("{}@{peer_alias}", sender.trim())
-    };
-    if matches!(clean_target, "chat" | "console" | "inbox") {
-        append_peer_chat_log(store_dir, &from, clean_target, text)?;
-        return Ok(json!({
-            "delivered": true,
-            "target": clean_target,
-            "from": from,
-            "channel": "chat_log",
-        }));
+    if let (Some(run_id), Some(dname)) = (
+        meta.sender_run_id.as_deref().filter(|s| !s.is_empty()),
+        meta.sender_display_name.as_deref().filter(|s| !s.is_empty()),
+    ) {
+        let snode = meta
+            .sender_node_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(peer_node_id);
+        let _ = record_alias_update(store_dir, snode, run_id, meta.sender_persona_id.as_deref(), dname);
     }
-    #[cfg(feature = "api-core")]
-    {
-        let params = json!({ "target": clean_target, "text": text });
-        if let Ok(val) = run_local_api(store_dir, project_root, "message.send", params) {
-            return Ok(json!({
+    let sender_label = meta
+        .sender_display_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let s = sender.trim();
+            (!s.is_empty() && s != "peer-mesh").then_some(s)
+        })
+        .unwrap_or("peer");
+    let from = format!("{sender_label}@{peer_alias}");
+    let local_node_id = NodeIdentity::load_or_create(store_dir)
+        .map(|id| id.node_id)
+        .unwrap_or_default();
+    let resolved = resolve_local_target(store_dir, &local_node_id, clean_target);
+    match resolved {
+        Some(ResolvedLocalTarget::OperatorInbox { inbox_name }) => {
+            append_peer_chat_log(store_dir, &from, &inbox_name, text)?;
+            #[cfg(feature = "api-core")]
+            let api_receipt = run_local_api(
+                store_dir,
+                project_root,
+                "message.send",
+                json!({ "target": inbox_name, "text": format!("[from {from}] {text}") }),
+            )
+            .ok();
+            #[cfg(not(feature = "api-core"))]
+            let api_receipt: Option<Value> = None;
+            Ok(json!({
                 "delivered": true,
-                "target": clean_target,
+                "target": inbox_name,
                 "from": from,
-                "channel": "api",
-                "receipt": val,
-            }));
+                "sender_node_id": meta.sender_node_id.as_deref().unwrap_or(peer_node_id),
+                "sender_run_id": meta.sender_run_id,
+                "sender_persona_id": meta.sender_persona_id,
+                "sender_display_name": sender_label,
+                "channel": if api_receipt.is_some() { "operator_inbox" } else { "chat_log" },
+                "receipt": api_receipt,
+            }))
         }
+        Some(ResolvedLocalTarget::LiveProcess { run_id, display_name }) => {
+            #[cfg(feature = "api-core")]
+            {
+                let params = json!({ "target": run_id, "text": text });
+                if let Ok(val) = run_local_api(store_dir, project_root, "message.send", params) {
+                    return Ok(json!({
+                        "delivered": true,
+                        "target": run_id,
+                        "target_display_name": display_name,
+                        "from": from,
+                        "sender_node_id": meta.sender_node_id.as_deref().unwrap_or(peer_node_id),
+                        "sender_run_id": meta.sender_run_id,
+                        "sender_persona_id": meta.sender_persona_id,
+                        "sender_display_name": sender_label,
+                        "channel": "api",
+                        "receipt": val,
+                    }));
+                }
+            }
+            let _ = display_name;
+            Err(format!(
+                "target_unavailable: resolved '{clean_target}' to canonical run '{run_id}', but live delivery failed"
+            ))
+        }
+        None => Err(format!(
+            "target_not_found: no live process, alias tombstone, or operator inbox matches '{clean_target}'"
+        )),
     }
-    append_peer_chat_log(store_dir, &from, clean_target, text)?;
-    Ok(json!({
-        "delivered": true,
-        "target": clean_target,
-        "from": from,
-        "channel": "chat_log",
-    }))
 }
 
 fn append_peer_chat_log(store_dir: &Path, from: &str, target: &str, text: &str) -> Result<(), String> {

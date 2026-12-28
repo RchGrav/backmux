@@ -13,19 +13,40 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
             .map_err(|_| format!("Expected a number, got {s}."))
     };
     match op {
-        "state" | "edit-comment" | "resolve-comment" | "remove-comment" | "attach" | "related" => {
+        "leaderboard" | "lb" => return crate::personas::cli::parse_leaderboard(words),
+        "dossier" => return crate::personas::cli::parse_dossier(words),
+        "award" => return crate::personas::cli::parse_award(words),
+        "propose-independent" => return crate::personas::cli::parse_independent(words),
+        "state" | "edit-comment" | "resolve-comment" | "remove-comment" | "attach" | "related" | "supervisor" => {
             params["action"] = json!(op);
             params["id"] = number(words.next().ok_or("Supply the issue number.")?)?;
             let value = words
                 .next()
-                .ok_or("Supply the new state, comment id, URL or related issue.")?;
+                .ok_or("Supply the new state, supervisor, comment id, URL or related issue.")?;
             match op {
-                "state" => params["state"] = json!(value),
+                "state" => {
+                    let canon = crate::api::tasks::issues::todo::state_norm::normalize_todo_state(value)
+                        .unwrap_or(value);
+                    params["state"] = json!(canon);
+                }
+                "supervisor" => params["supervisor"] = json!(value),
                 "related" => params["related"] = number(value)?,
                 "attach" => params["url"] = json!(value),
                 _ => params["comment_id"] = number(value)?,
             }
-            let note = words.collect::<Vec<_>>().join(" ");
+            let mut rest_words: Vec<&str> = Vec::new();
+            let mut iter = words;
+            while let Some(w) = iter.next() {
+                if w == "--accomplishment" {
+                    let v = iter
+                        .next()
+                        .ok_or("Provide a 1-line summary for --accomplishment.")?;
+                    params["accomplishment"] = json!(v);
+                } else {
+                    rest_words.push(w);
+                }
+            }
+            let note = rest_words.join(" ");
             if !note.is_empty() {
                 params["note"] = json!(note);
             }
@@ -170,8 +191,28 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
             }
         }
         _ => {
+            let supervised = std::env::var("BACKMUX_SUPERVISOR_ID")
+                .ok()
+                .is_some_and(|s| !s.trim().is_empty());
+            if let Some(hint) = crate::api::tasks::issues::todo::state_norm::shorthand_verb_hint(
+                op,
+                args.get(1).map(String::as_str),
+                supervised,
+            ) {
+                return Err(hint);
+            }
             let mut req = issues::parse(args)?;
             req.method = req.method.replacen("issue.", "todo.", 1);
+            if let Some(st) = req.params["state"].as_str() {
+                let norm = if req.method == "todo.list" {
+                    crate::api::tasks::issues::todo::state_norm::normalize_list_state(st)
+                } else {
+                    crate::api::tasks::issues::todo::state_norm::normalize_todo_state(st)
+                        .unwrap_or(st)
+                        .to_string()
+                };
+                req.params["state"] = json!(norm);
+            }
             return Ok(req);
         }
     }
