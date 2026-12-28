@@ -2,12 +2,12 @@
 // Drop all C borrows before returning. Never touch the user's installed mux.
 mod cells;
 use cells::{cell::BackmuxCell, project};
-use fluitty_present::CleanFramePresenter;
+use fluitty_host_adapter::HostOutputSession;
 use fluitty_scene_api::*;
 use std::ffi::c_void;
 
 struct Sink {
-    presenter: CleanFramePresenter,
+    presenter: HostOutputSession,
     revision: u64,
 }
 
@@ -90,13 +90,26 @@ unsafe extern "C" fn demo_frame(
     let slot = unsafe { &mut *handle };
     if slot.is_null() {
         *slot = Box::into_raw(Box::new(Sink {
-            presenter: CleanFramePresenter::new(1, 1),
+            presenter: HostOutputSession::new(
+                ViewProfile {
+                    endpoint_id: 1,
+                    epoch: 1,
+                    preferred_protocol: ProtocolKind::AnsiCell,
+                    supported_protocols: vec![ProtocolKind::AnsiCell],
+                    ..Default::default()
+                },
+                PerformancePolicy::Uncapped,
+            ),
             revision: 0,
         }))
         .cast();
     }
     // SAFETY: UI thread alone owns the handle until demo_drop.
     let sink = unsafe { &mut *(*slot).cast::<Sink>() };
+    let profile = sink.presenter.profile_mut();
+    profile.rows = rows;
+    profile.cols = cols;
+    profile.sync_output_2026 = m[7] != 0;
     sink.revision = sink.revision.saturating_add(1);
     let frame = ComposedCellFrame {
         revision: sink.revision,
@@ -140,6 +153,6 @@ unsafe extern "C" fn demo_frame(
         bytes_written: slice.bytes.len(),
         batch_complete: true,
     };
-    sink.presenter.on_progress(progress);
+    sink.presenter.on_output_progress(progress);
     0
 }

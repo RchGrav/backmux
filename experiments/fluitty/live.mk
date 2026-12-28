@@ -6,7 +6,7 @@ live-check: $(TEST_OBJS) $(APP_LIB) $(TH_LIB)
 	@test -n "$(ENGINE)" && test -n "$(OUT)" && mkdir "$(OUT)"
 	rustc --edition 2021 --crate-type cdylib -C panic=abort -O $(demo)/live.rs \
 	    --extern fluitty_scene_api=$(ENGINE)/libfluitty_scene_api.rlib \
-	    --extern fluitty_present=$(ENGINE)/libfluitty_present.rlib \
+	    --extern fluitty_host_adapter=$(ENGINE)/libfluitty_host_adapter.rlib \
 	    -L dependency=$(ENGINE)/deps -o $(OUT)/libdemo.so
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) -c $(demo)/live.c -o $(OUT)/live.o
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) -Dcomp_flush=demo_flush -c src/console/mux_draw.c -o $(OUT)/draw.o
