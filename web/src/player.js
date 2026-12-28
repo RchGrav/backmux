@@ -69,7 +69,12 @@ export class Pane {
     if (doc) ($('[data-pinot-ime]', doc) || $('[data-th-recording]', doc))?.focus({ preventScroll: true })
   }
 
+  reveal() {
+    this.node.scrollIntoView({ block: 'nearest' })
+  }
+
   controls(find) {
+    this.reveal()
     const doc = this.frame?.contentDocument
     if (!doc) return
     const nav = $('nav', doc)
@@ -116,6 +121,7 @@ export class Pane {
     this.frame = frame
     frame.title = this.name
     frame.allowFullscreen = true
+    const previousFocus = document.activeElement
     frame.onload = () => {
       if (this.frame !== frame) return
       const doc = frame.contentDocument
@@ -165,7 +171,13 @@ export class Pane {
       )
       frame.contentWindow.addEventListener('focus', () => this.workspace.activate(this))
       onChange()
-      if (document.activeElement === document.body || document.activeElement === frame) this.focus()
+      const focused = document.activeElement
+      if (
+        focused === document.body ||
+        focused === frame ||
+        (focused === previousFocus && focused !== $('#filter'))
+      )
+        this.focus()
     }
     this.deadline = setTimeout(() => {
       if (this.frame === frame)

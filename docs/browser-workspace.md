@@ -19,7 +19,7 @@
    selected view. The previous program keeps running.
 5. Use **Find** for terminal history. **Playback** opens the timeline,
    display settings and speed controls. Choose **Go live** before sending
-   input. Operators can use **Export** for the formats the server offers.
+   input. Use **Export** to see the formats available for your role and terminal.
 
 Closing a pane, tab or browser does not stop its programs. Type `exit` in
 a shell to end it. A disconnected pane offers **Reconnect** for the same
@@ -61,7 +61,8 @@ browser navigation can sign in automatically.
 - If sign-in fails, request a fresh link with `backmux web link`. The page
   also shows the configured password, passkey and SSO methods and an
   access token fallback. Viewers cannot start terminals, send terminal
-  input, take resize ownership or download operator exports.
+  input or take resize ownership. They can download output logs and plain
+  text when available. Raw logs and recordings require operator access.
 - Use `backmux web restart` to apply saved listener changes and
   `backmux web stop` to stop the service. Stopping the service interrupts
   streams. The process manager retains the shells.
