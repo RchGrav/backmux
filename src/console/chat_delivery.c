@@ -216,7 +216,7 @@ void chat_send_message(struct chat *c) {
         }
         const char *body = copy ? copy : m->text;
         size_t size = copy ? strlen(copy) : m->len;
-        if (c->on_sent) c->on_sent(c->host.app, dest.label, body, size);
+        if (c->on_sent) c->on_sent(c->host.app, dest.inbox && strchr(dest.key, '@') ? dest.key : dest.label, body, size);
         char *assist = NULL;
         if (m->with_assist && !dest.copy) {
             assist = with_assist(c, dest.key, body, count || len ? size : 0, &size);

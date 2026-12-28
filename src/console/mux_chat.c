@@ -252,6 +252,7 @@ static int collect_peer_cb(const char *id, const char *path, struct backmux_run_
  * rule 8: one person). */
 static void replay_history(struct mux *m, struct hist *h, bool live) {
     struct peer_map pm = {0};
+    struct bm_chat_addresses *book = h->n ? bm_chat_addresses_open(m->store->base) : NULL;
     bool use_map = h->n > 1;
     if (use_map) (void)backmux_for_each_record(m->store->record_dir, collect_peer_cb, &pm);
     if (h->n) qsort(h->v, h->n, sizeof(*h->v), by_time);
@@ -259,7 +260,17 @@ static void replay_history(struct mux *m, struct hist *h, bool live) {
         struct hist_line *l = &h->v[i];
         char id[ID_STR_LEN];
         bool call = false;
-        if (use_map) {
+        if (backmux_valid_id(l->peer)) {
+            /* A linked log addressed this machine by process ID. */
+            struct backmux_run_record record;
+            char path[BACKMUX_PATH_MAX];
+            if (!backmux_load_record_by_id(m->store->record_dir, l->peer, &record, path, sizeof(path))) {
+                memcpy(id, record.id, sizeof(id));
+                if (record.has_name) snprintf(l->peer, sizeof(l->peer), "%s", record.name);
+                backmux_free_run_record(&record);
+                call = true;
+            }
+        } else if (use_map) {
             const char *found = peer_map_find(&pm, l->peer);
             if (found) {
                 snprintf(id, sizeof(id), "%s", found);
@@ -268,10 +279,15 @@ static void replay_history(struct mux *m, struct hist *h, bool live) {
         } else {
             call = call_id_of(m, l->peer, id, sizeof(id));
         }
-        if (m->chat && live && !l->mine && !l->past) chat_inbound(m->chat, call ? id : l->peer, l->peer, !call, l->text, l->len);
-        else if (m->chat) chat_replay(m->chat, l->mine, call ? id : l->peer, l->peer, !call, (time_t)l->at, l->text, l->len);
+        char key[130], display[130];
+        bool linked = bm_chat_address(book, l->peer, key, display);
+        const char *address = linked ? key : call ? id : l->peer;
+        const char *label = linked ? display : l->peer;
+        if (m->chat && live && !l->mine && !l->past) chat_inbound(m->chat, address, label, !call, l->text, l->len);
+        else if (m->chat) chat_replay(m->chat, l->mine, address, label, !call, (time_t)l->at, l->text, l->len);
         free(l->text);
     }
+    bm_chat_addresses_close(book);
     free(pm.v);
     free(h->v);
     if (h->n) m->dirty = true;
@@ -298,8 +314,20 @@ static void look_history(struct mux *m) {
     replay_history(m, &g.h, true);
 }
 
+struct inbox_batch {
+    struct mux *mux;
+    struct bm_chat_addresses *book;
+};
+
 static int inbox_cb(time_t at, const char *from, const char *text, size_t len, void *ctx) {
-    struct mux *m = ctx;
+    struct inbox_batch *batch = ctx;
+    struct mux *m = batch->mux;
+    char key[130], display[130];
+    if (bm_chat_address(batch->book, from, key, display)) {
+        if (m->chat) chat_inbound(m->chat, key, display, true, text, len);
+        m->dirty = true;
+        return 0;
+    }
     (void)at;
     char id[ID_STR_LEN];
     bool call = call_id_of(m, from, id, sizeof(id));
@@ -315,7 +343,9 @@ static void read_inbox(struct mux *m, const char *name, off_t *off) {
     backmux_inbox_touch(m->store, name);
     if (backmux_inbox_size(m->store, name) <= *off) return;
     backmux_chat_log_inbox(m->store, name, m->me, *off); /* once, by the first to read it */
-    (void)backmux_inbox_read(m->store, name, *off, &end, inbox_cb, m);
+    struct inbox_batch batch = {m, bm_chat_addresses_open(m->store->base)};
+    (void)backmux_inbox_read(m->store, name, *off, &end, inbox_cb, &batch);
+    bm_chat_addresses_close(batch.book);
     if (end > *off) {
         *off = end;
         (void)backmux_inbox_mark_seen(m->store, name, end);
@@ -382,7 +412,13 @@ static void take_draft(struct mux *m) {
     char *nl = n ? memchr(buf, '\n', n) : NULL, *tab = nl ? memchr(buf, '\t', (size_t)(nl - buf)) : NULL;
     if (tab) {
         *tab = *nl = '\0';
-        if (buf[0]) chat_open_on(m->chat, buf, tab + 1); /* the conversation it was written in */
+        if (buf[0]) {
+            struct bm_chat_addresses *book = strchr(buf, '@') ? bm_chat_addresses_open(m->store->base) : NULL;
+            char key[130], display[130];
+            bool linked = bm_chat_address(book, buf, key, display);
+            chat_open_on(m->chat, linked ? key : buf, linked ? display : tab + 1);
+            bm_chat_addresses_close(book);
+        }
         size_t text = n - (size_t)(nl + 1 - buf), here = chat_draft(m->chat, NULL, 0, NULL, 0, NULL, 0);
         memmove(buf, nl + 1, text);
         (void)chat_draft(m->chat, buf + text, DRAFT_MAX, NULL, 0, NULL, 0); /* typed here meanwhile: after it */

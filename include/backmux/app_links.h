@@ -9,6 +9,13 @@
  * Falls back to blue (75) for out-of-range values. */
 uint8_t bm_link_color_fg(uint8_t color);
 
+/* One owned snapshot per batch. Borrow strings during calls. Resolve
+ * writes two non-overlapping 130-byte caller buffers on success. */
+struct bm_chat_addresses;
+struct bm_chat_addresses *bm_chat_addresses_open(const char *store);
+bool bm_chat_address(const struct bm_chat_addresses *book, const char *address, char key[130], char label[130]);
+void bm_chat_addresses_close(struct bm_chat_addresses *book);
+
 /* Opaque cursor/deduplication state for linked-machine chat history. */
 struct bm_chat_history;
 struct bm_chat_history *bm_chat_history_open(void);
