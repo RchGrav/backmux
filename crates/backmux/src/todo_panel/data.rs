@@ -1,5 +1,6 @@
 //! Data loading and queue filtering for the native floating Todo panel.
-use super::{TodoPanel, ViewTab};
+use super::worker::{TodoJob, TodoResult};
+use super::{DetailSubTab, TodoPanel, ViewTab};
 use serde_json::{json, Value};
 
 const MAX_DETAIL_CACHE: usize = 64;
@@ -26,49 +27,141 @@ impl TodoPanel {
     }
 
     pub fn refresh(&mut self) {
-        self.show_cache.clear();
-        self.runs_cache.clear();
-        if let Ok(st) = self.call_api("todo.status", json!({ "limit": 50 }), false) {
-            self.status = st;
-        }
-        let prop_src = self.status["issues"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(self.issues.as_slice());
-        self.proposals.sync(&self.project_scope, prop_src);
-        self.pending_updates = 0;
-        if !self.open {
-            return;
-        }
+        self.worker.submit(TodoJob::Refresh {
+            open: self.open,
+            filter_query: self.filter_query.clone(),
+            selected_id: self.selected_id,
+            tab: self.tab,
+        });
+    }
 
-        let mut args = json!({ "state": "open", "limit": 50 });
-        if !self.filter_query.trim().is_empty() {
-            args["query"] = json!(self.filter_query.trim());
-        }
-        if let Ok(ls) = self.call_api("todo.list", args, false) {
-            self.issues = ls["issues"].as_array().cloned().unwrap_or_default();
-        }
-
-        let visible = self.current_list();
-        if self
-            .selected_id
-            .is_none_or(|id| !visible.iter().any(|i| i["id"].as_i64() == Some(id)))
-        {
-            self.selected_id = visible.first().and_then(|i| i["id"].as_i64()).or_else(|| {
-                self.review_items()
-                    .first()
-                    .and_then(|i| i["id"].as_i64())
-                    .or_else(|| self.issues.first().and_then(|i| i["id"].as_i64()))
-            });
-            self.list_sel = 0;
-        } else if let Some(id) = self.selected_id {
-            if let Some(idx) = visible.iter().position(|i| i["id"].as_i64() == Some(id)) {
-                self.list_sel = idx;
+    pub(super) fn apply_worker_result(&mut self, res: TodoResult) -> bool {
+        match res {
+            TodoResult::Refresh {
+                open,
+                status,
+                issues,
+                detail,
+            } => {
+                self.show_cache.clear();
+                self.runs_cache.clear();
+                if let Some(st) = status {
+                    self.status = st;
+                }
+                let prop_src = self.status["issues"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(self.issues.as_slice());
+                self.proposals.sync(&self.project_scope, prop_src);
+                self.pending_updates = 0;
+                if !open || !self.open {
+                    return true;
+                }
+                if let Some(list) = issues {
+                    self.issues = list;
+                }
+                let visible = self.current_list();
+                if self
+                    .selected_id
+                    .is_none_or(|id| !visible.iter().any(|i| i["id"].as_i64() == Some(id)))
+                {
+                    self.selected_id = visible
+                        .first()
+                        .and_then(|i| i["id"].as_i64())
+                        .or_else(|| {
+                            self.review_items()
+                                .first()
+                                .and_then(|i| i["id"].as_i64())
+                                .or_else(|| self.issues.first().and_then(|i| i["id"].as_i64()))
+                        });
+                    self.list_sel = 0;
+                } else if let Some(id) = self.selected_id {
+                    if let Some(idx) = visible.iter().position(|i| i["id"].as_i64() == Some(id)) {
+                        self.list_sel = idx;
+                    }
+                }
+                if let Some((id, show, runs)) = detail {
+                    self.show_cache.insert(id, show);
+                    self.runs_cache.insert(id, runs);
+                }
+                if let Some(id) = self.selected_id {
+                    if !self.show_cache.contains_key(&id) || !self.runs_cache.contains_key(&id) {
+                        self.load_detail(id);
+                    }
+                }
+                true
             }
-        }
-
-        if let Some(id) = self.selected_id {
-            self.load_detail(id);
+            TodoResult::Detail { id, show, runs } => {
+                if self.show_cache.len() >= MAX_DETAIL_CACHE {
+                    self.show_cache.clear();
+                    self.runs_cache.clear();
+                }
+                if let Some(s) = show {
+                    self.show_cache.insert(id, s);
+                }
+                if let Some(r) = runs {
+                    self.runs_cache.insert(id, r);
+                }
+                true
+            }
+            TodoResult::Duplicates { issues } => {
+                self.new_dups = issues;
+                true
+            }
+            TodoResult::ReplayAt { issue_id, outcome } => {
+                match outcome {
+                    Ok(d) if d["available"] == true => {
+                        let hdr = format!(
+                            "target {} run {} · event {}ms · frame {}ms (elapsed {}ms{})",
+                            d["target"].as_str().unwrap_or("?"),
+                            d["run"].as_u64().unwrap_or(0),
+                            d["event_time_ms"].as_i64().unwrap_or(0),
+                            d["frame_time_ms"].as_i64().unwrap_or(0),
+                            d["elapsed_ms"].as_u64().unwrap_or(0),
+                            if d["clamped"] == true { ", clamped" } else { "" },
+                        );
+                        let body = d["text"].as_str().unwrap_or("");
+                        self.replay_text = format!("{hdr}\n{body}");
+                        self.detail_tab = DetailSubTab::Replay;
+                        self.detail_scroll = 0;
+                        self.message = Some((format!("Opened recording for BM-{issue_id}."), false));
+                    }
+                    Ok(d) => {
+                        let reason = d["reason"]
+                            .as_str()
+                            .unwrap_or("Recording unavailable for this event.");
+                        self.replay_text = reason.to_string();
+                        self.detail_tab = DetailSubTab::Replay;
+                        self.detail_scroll = 0;
+                        self.message = Some((reason.to_string(), true));
+                    }
+                    Err(e) => self.message = Some((e, true)),
+                }
+                true
+            }
+            TodoResult::ReplaySearch { handle, text } => {
+                if handle.is_some() {
+                    self.replay_handle = handle;
+                }
+                self.replay_text = text;
+                true
+            }
+            TodoResult::ReplayEdit { text } => {
+                if let Some(t) = text {
+                    self.replay_text = t;
+                }
+                true
+            }
+            TodoResult::Preview { outcome } => {
+                match outcome {
+                    Ok(prompt) => self.preview_text = prompt,
+                    Err(e) => {
+                        self.preview_text = None;
+                        self.message = Some((e, true));
+                    }
+                }
+                true
+            }
         }
     }
 
@@ -102,21 +195,39 @@ impl TodoPanel {
     }
 
     pub(super) fn load_detail(&mut self, id: i64) {
-        if let Ok(show) = self.call_api("todo.show", json!({ "id": id }), false) {
-            self.show_cache.insert(id, show);
-        }
-        if let Ok(runs) = self.call_api("todo.runs", json!({ "id": id }), false) {
-            let list = runs["runs"].as_array().cloned().unwrap_or_default();
-            self.runs_cache.insert(id, list);
-        }
+        self.worker.submit(TodoJob::LoadDetail { id });
     }
 
-    fn all_known_issues(&self) -> Vec<Value> {
+    pub(super) fn pick_selected_id(
+        tab: ViewTab,
+        status: &Value,
+        issues: &[Value],
+        selected_id: Option<i64>,
+    ) -> Option<i64> {
+        let visible = Self::list_for_view(tab, status, issues);
+        if let Some(id) = selected_id {
+            if visible.iter().any(|i| i["id"].as_i64() == Some(id)) {
+                return Some(id);
+            }
+        }
+        visible
+            .first()
+            .and_then(|i| i["id"].as_i64())
+            .filter(|&v| v > 0)
+            .or_else(|| {
+                Self::review_items_from(status, issues)
+                    .first()
+                    .and_then(|i| i["id"].as_i64())
+            })
+            .or_else(|| issues.first().and_then(|i| i["id"].as_i64()))
+    }
+
+    fn all_known_issues_from(status: &Value, issues: &[Value]) -> Vec<Value> {
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for src in [
-            self.status["issues"].as_array().map(Vec::as_slice).unwrap_or(&[]),
-            self.issues.as_slice(),
+            status["issues"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+            issues,
         ] {
             for i in src {
                 if let Some(id) = i["id"].as_i64() {
@@ -129,32 +240,40 @@ impl TodoPanel {
         out
     }
 
-    pub(super) fn review_items(&self) -> Vec<Value> {
-        self.all_known_issues()
+    fn review_items_from(status: &Value, issues: &[Value]) -> Vec<Value> {
+        Self::all_known_issues_from(status, issues)
             .into_iter()
             .filter(|i| matches!(i["state"].as_str(), Some("proposed" | "Human Review")))
             .collect()
     }
 
-    pub(super) fn agent_review_items(&self) -> Vec<Value> {
-        self.all_known_issues()
+    pub(super) fn review_items(&self) -> Vec<Value> {
+        Self::review_items_from(&self.status, &self.issues)
+    }
+
+    fn agent_review_items_from(status: &Value, issues: &[Value]) -> Vec<Value> {
+        Self::all_known_issues_from(status, issues)
             .into_iter()
             .filter(|i| i["state"].as_str() == Some("Agent Review"))
             .collect()
     }
 
-    pub(super) fn supervisor_review_items(&self) -> Vec<Value> {
-        self.all_known_issues()
+    fn supervisor_review_items_from(status: &Value, issues: &[Value]) -> Vec<Value> {
+        Self::all_known_issues_from(status, issues)
             .into_iter()
             .filter(|i| i["state"].as_str() == Some("Supervisor Review"))
             .collect()
     }
 
     pub(super) fn current_list(&self) -> Vec<Value> {
-        match self.tab {
+        Self::list_for_view(self.tab, &self.status, &self.issues)
+    }
+
+    fn list_for_view(tab: ViewTab, status: &Value, issues: &[Value]) -> Vec<Value> {
+        match tab {
             ViewTab::Today => {
-                let mut out = self.review_items();
-                if let Some(runs) = self.status["running"].as_array() {
+                let mut out = Self::review_items_from(status, issues);
+                if let Some(runs) = status["running"].as_array() {
                     for r in runs {
                         let id = r["issue_id"].as_i64().unwrap_or_default();
                         if !out.iter().any(|x| x["id"].as_i64() == Some(id)) {
@@ -168,7 +287,7 @@ impl TodoPanel {
                         }
                     }
                 }
-                for i in &self.issues {
+                for i in issues {
                     let id = i["id"].as_i64();
                     if !out.iter().any(|x| x["id"].as_i64() == id) {
                         out.push(i.clone());
@@ -177,12 +296,12 @@ impl TodoPanel {
                 out
             }
             ViewTab::Review => {
-                let mut out = self.review_items();
-                out.extend(self.agent_review_items());
-                out.extend(self.supervisor_review_items());
+                let mut out = Self::review_items_from(status, issues);
+                out.extend(Self::agent_review_items_from(status, issues));
+                out.extend(Self::supervisor_review_items_from(status, issues));
                 out
             }
-            ViewTab::Live => self.status["running"]
+            ViewTab::Live => status["running"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -196,8 +315,8 @@ impl TodoPanel {
                     })
                 })
                 .collect(),
-            ViewTab::Issues => self.issues.clone(),
-            ViewTab::History => self.status["changes"]
+            ViewTab::Issues => issues.to_vec(),
+            ViewTab::History => status["changes"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -213,7 +332,7 @@ impl TodoPanel {
             ViewTab::Ops => vec![json!({
                 "id": 0,
                 "title": "Supervisor & workflow",
-                "state": if self.status["supervisor"]["active"] == true { "running" } else { "inactive" },
+                "state": if status["supervisor"]["active"] == true { "running" } else { "inactive" },
             })],
         }
     }
@@ -222,10 +341,9 @@ impl TodoPanel {
         let q = self.new_title.trim().to_string();
         if q.len() < 3 {
             self.new_dups.clear();
+            self.worker.cancel();
             return;
         }
-        if let Ok(res) = self.call_api("todo.list", json!({ "state": "all", "query": q, "limit": 5 }), false) {
-            self.new_dups = res["issues"].as_array().cloned().unwrap_or_default();
-        }
+        self.worker.submit(TodoJob::SearchDuplicates { query: q });
     }
 }

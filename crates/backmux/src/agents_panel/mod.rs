@@ -9,21 +9,22 @@ mod live;
 mod matrix;
 mod render;
 mod render_form;
+#[cfg(test)]
+mod tests;
+mod worker;
 
-use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::io::RawFd;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use crate::agent_registry::harness_label;
 use crate::bmux::gateway::harness;
 use crate::bmux::profiles::{self, AgentProfile};
 use crate::changes_inbox::{BarSummary, ChangesInbox, EditLaunch, InboxAction};
-use crate::util::sys::resolve_home_dir;
-use crate::vault::Vault;
 
 use self::form::AgentForm;
 use self::live::LiveBrokerRow;
 use self::matrix::{AgentsView, MatrixRow};
+use self::worker::{AgentsJob, AgentsResult, AgentsWorker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelTab {
@@ -37,14 +38,6 @@ enum AgentsMode {
     Rename { old: String, draft: String },
 }
 
-type CatalogFetchResult = Result<(Vec<crate::bmux::Model>, Option<String>), String>;
-
-struct CatalogFetch {
-    provider_id: String,
-    rx: Receiver<CatalogFetchResult>,
-    wake_rx: OwnedFd,
-}
-
 pub struct AgentsPanel {
     store: PathBuf,
     changes: ChangesInbox,
@@ -54,16 +47,20 @@ pub struct AgentsPanel {
     profiles: Vec<AgentProfile>,
     live: Vec<LiveBrokerRow>,
     matrix_rows: Vec<MatrixRow>,
+    matrix_loading: bool,
     global: Option<String>,
     selected: usize,
     mode: AgentsMode,
     notice: Option<String>,
     last_render_cols: Option<usize>,
-    catalog_fetch: Option<CatalogFetch>,
+    worker: AgentsWorker,
+    #[cfg(test)]
+    refresh_agents_count: usize,
 }
 
 impl AgentsPanel {
     pub fn new(store: PathBuf) -> Self {
+        let worker = AgentsWorker::new(store.clone());
         let mut me = Self {
             changes: ChangesInbox::new(store.clone()),
             store,
@@ -73,32 +70,35 @@ impl AgentsPanel {
             profiles: Vec::new(),
             live: Vec::new(),
             matrix_rows: Vec::new(),
+            matrix_loading: false,
             global: None,
             selected: 0,
             mode: AgentsMode::List,
             notice: None,
             last_render_cols: None,
-            catalog_fetch: None,
+            worker,
+            #[cfg(test)]
+            refresh_agents_count: 0,
         };
         me.refresh_agents();
         me
     }
 
     pub fn watch_fd(&self) -> RawFd {
-        if let Some(job) = &self.catalog_fetch {
-            return job.wake_rx.as_raw_fd();
+        if self.worker.is_active() {
+            return self.worker.wake_fd();
         }
         self.changes.watch_fd()
     }
 
     pub fn on_watch_ready(&mut self) -> bool {
-        let cat = self.poll_catalog_fetch();
+        let worker_hit = self.poll_worker();
         let changed = self.changes.on_watch_ready();
         if changed && self.open && self.tab == PanelTab::Agents {
             self.refresh_agents();
             return true;
         }
-        cat || changed
+        worker_hit || changed
     }
 
     pub(super) fn start_catalog_fetch(&mut self, force: bool) {
@@ -108,57 +108,41 @@ impl AgentsPanel {
         let Some(ep) = form.current_provider().cloned() else {
             return;
         };
-        let mut fds = [-1; 2];
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            form.catalog_error = Some("cannot create wake pipe".into());
-            return;
-        }
-        let (wake_rx, wake_tx) = unsafe {
-            for fd in fds {
-                let flags = libc::fcntl(fd, libc::F_GETFL);
-                if flags >= 0 {
-                    let _ = libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-                }
-                let _ = libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            }
-            (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))
-        };
         form.catalog_loading = true;
         form.catalog_error = None;
-        let store = self.store.clone();
-        let pid = ep.id.clone();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let res = ep.catalog(&store, force);
-            let _ = tx.send(res);
-            let byte = [1u8; 1];
-            let _ = unsafe { libc::write(wake_tx.as_raw_fd(), byte.as_ptr().cast(), 1) };
-        });
-        self.catalog_fetch = Some(CatalogFetch {
-            provider_id: pid,
-            rx,
-            wake_rx,
+        self.worker.submit(AgentsJob::CatalogFetch {
+            endpoint: ep,
+            force,
         });
     }
 
-    pub(super) fn poll_catalog_fetch(&mut self) -> bool {
-        let Some(job) = &self.catalog_fetch else {
+    pub(super) fn start_form_meta_load(&mut self) {
+        self.worker.submit(AgentsJob::LoadFormMeta);
+    }
+
+    pub(super) fn start_custom_recipe(&mut self) {
+        self.notice = Some("Running custom recipe…".into());
+        self.worker.submit(AgentsJob::CustomRecipe {
+            cwd: std::env::current_dir().ok(),
+        });
+    }
+
+    pub(super) fn poll_worker(&mut self) -> bool {
+        let Some(res) = self.worker.take_result() else {
             return false;
         };
-        let mut drain = [0u8; 32];
-        unsafe {
-            while libc::read(job.wake_rx.as_raw_fd(), drain.as_mut_ptr().cast(), drain.len()) > 0 {}
-        }
-        match job.rx.try_recv() {
-            Ok(res) => {
-                let job = self.catalog_fetch.take().unwrap();
+        match res {
+            AgentsResult::CatalogFetch {
+                provider_id,
+                outcome,
+            } => {
                 if let AgentsMode::Form(form) = &mut self.mode {
                     if form
                         .current_provider()
-                        .is_some_and(|ep| ep.id == job.provider_id)
+                        .is_some_and(|ep| ep.id == provider_id)
                     {
                         form.catalog_loading = false;
-                        match res {
+                        match outcome {
                             Ok((rows, warn)) => {
                                 form.models = rows;
                                 form.catalog_error = warn;
@@ -187,14 +171,33 @@ impl AgentsPanel {
                 }
                 true
             }
-            Err(TryRecvError::Disconnected) => {
-                self.catalog_fetch = None;
-                if let AgentsMode::Form(form) = &mut self.mode {
-                    form.catalog_loading = false;
+            AgentsResult::Matrix { view, rows } => {
+                self.matrix_loading = false;
+                if self.view == view {
+                    self.matrix_rows = rows;
+                    let len = self.list_len();
+                    if len == 0 {
+                        self.selected = 0;
+                    } else if self.selected >= len {
+                        self.selected = len - 1;
+                    }
                 }
                 true
             }
-            Err(TryRecvError::Empty) => false,
+            AgentsResult::CustomRecipe { notice } => {
+                self.notice = Some(notice);
+                true
+            }
+            AgentsResult::FormMeta {
+                harnesses,
+                providers,
+                keys,
+            } => {
+                if let AgentsMode::Form(form) = &mut self.mode {
+                    form.apply_loaded_meta(&self.store, harnesses, providers, keys);
+                }
+                true
+            }
         }
     }
 
@@ -233,11 +236,16 @@ impl AgentsPanel {
         self.open = false;
         self.mode = AgentsMode::List;
         self.notice = None;
-        self.catalog_fetch = None;
+        self.matrix_loading = false;
+        self.worker.cancel();
         self.changes.close();
     }
 
     fn refresh_agents(&mut self) {
+        #[cfg(test)]
+        {
+            self.refresh_agents_count += 1;
+        }
         self.profiles = profiles::load_profiles(&self.store);
         self.global = global::configured();
         self.live.clear();
@@ -253,18 +261,14 @@ impl AgentsPanel {
     pub(super) fn refresh_matrix(&mut self) {
         if self.view == AgentsView::Profiles {
             self.matrix_rows.clear();
+            self.matrix_loading = false;
             return;
         }
-        let home = resolve_home_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let vault = Vault::open(self.store.join("vault")).ok();
-        let cwd = std::env::current_dir().ok();
-        self.matrix_rows = matrix::build_matrix_for_panel(
-            &self.store,
-            cwd.as_deref(),
-            &home,
-            vault.as_ref(),
-            self.view,
-        );
+        self.matrix_loading = true;
+        self.worker.submit(AgentsJob::RefreshMatrix {
+            view: self.view,
+            cwd: std::env::current_dir().ok(),
+        });
     }
 
     fn list_len(&self) -> usize {
@@ -302,7 +306,8 @@ impl AgentsPanel {
         self.tab = to;
         self.mode = AgentsMode::List;
         self.notice = None;
-        self.catalog_fetch = None;
+        self.matrix_loading = false;
+        self.worker.cancel();
         if to == PanelTab::Changes {
             if !self.changes.is_open() {
                 self.changes.toggle(None);
@@ -394,6 +399,7 @@ impl AgentsPanel {
                     self.notice = Some(format!("Saved profile '{}'.", profile.name));
                 }
                 self.profiles = list;
+                self.changes.refresh();
                 self.selected = self
                     .profiles
                     .iter()
@@ -409,178 +415,6 @@ impl AgentsPanel {
                 form.note = Some(e);
                 InboxAction::Redraw
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reopening_model_picker_preserves_the_selected_model_on_enter() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut panel = AgentsPanel::new(dir.path().to_owned());
-        panel.toggle(None, true);
-        panel.handle_key(b"n", 24, None);
-        let AgentsMode::Form(f) = &mut panel.mode else { panic!() };
-        f.provider_idx = Some(0);
-        f.field = 3;
-        f.models = ["first", "saved", "last"].into_iter().map(|id| {
-            serde_json::from_value(serde_json::json!({
-                "provider": "venice", "provider_id": "venice", "id": id, "name": id
-            })).unwrap()
-        }).collect();
-        f.model = "saved".into();
-        panel.handle_key(b"\r", 24, None);
-        panel.handle_key(b"\r", 24, None);
-        let AgentsMode::Form(f) = &panel.mode else { panic!() };
-        assert_eq!(f.model, "saved");
-        panel.handle_key(b"\r", 24, None);
-        panel.handle_key(b"\x1b[B", 24, None);
-        panel.handle_key(b"\r", 24, None);
-        let AgentsMode::Form(f) = &panel.mode else { panic!() };
-        assert_eq!(f.model, "last");
-    }
-
-    #[test]
-    fn agents_panel_creates_saves_and_launches_profile() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut panel = AgentsPanel::new(dir.path().to_path_buf());
-        panel.toggle(None, true);
-        assert!(panel.bar_summary().open);
-        assert_eq!(panel.tab, PanelTab::Agents);
-
-        panel.handle_key(b"n", 24, None);
-        panel.handle_key(b"s", 24, None);
-        assert_eq!(panel.profiles.len(), 1);
-
-        let act = panel.handle_key(b"\r", 24, None);
-        match act {
-            InboxAction::OpenEditor(launch) => {
-                assert!(!launch.argv.iter().any(|a| a == "interface"), "{:?}", launch.argv);
-                assert!(launch.argv.first().is_some_and(|a| a == "/bin/sh"), "{:?}", launch.argv);
-                assert!(!launch.pane_name.is_empty());
-            }
-            other => panic!("expected OpenEditor launch, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn tab_switches_between_agents_and_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut panel = AgentsPanel::new(dir.path().to_path_buf());
-        panel.toggle(None, true);
-        assert_eq!(panel.tab, PanelTab::Agents);
-        panel.handle_key(b"\t", 24, None);
-        assert_eq!(panel.tab, PanelTab::Changes);
-        panel.handle_key(b"\t", 24, None);
-        assert_eq!(panel.tab, PanelTab::Agents);
-    }
-
-    #[test]
-    fn editing_profile_with_missing_provider_refuses_silent_direct_downgrade() {
-        let dir = tempfile::tempdir().unwrap();
-        let saved = AgentProfile {
-            name: "custom-coder".into(),
-            harness: "opencode".into(),
-            connection: profiles::ConnectionMode::Proxy(crate::bmux::gateway::Route {
-                provider: "deleted-provider".into(),
-                model: "m1".into(),
-                ..Default::default()
-            }),
-            cwd: Some("/tmp".into()),
-            policy: None,
-            keep: false,
-        };
-        profiles::upsert_profile(dir.path(), saved).unwrap();
-        let mut panel = AgentsPanel::new(dir.path().to_path_buf());
-        panel.toggle(None, true);
-        panel.handle_key(b"e", 24, None);
-        // Pressing 's' must refuse silent downgrade to Direct while missing_provider is unresolved.
-        panel.handle_key(b"s", 24, None);
-        assert!(matches!(panel.mode, AgentsMode::Form(_)));
-        let stored = profiles::find_profile(dir.path(), "custom-coder").unwrap();
-        assert!(matches!(stored.connection, profiles::ConnectionMode::Proxy(_)));
-    }
-
-    #[test]
-    fn in_panel_api_key_entry_masks_input_saves_vault_and_wraps_mechanism() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut panel = AgentsPanel::new(dir.path().to_path_buf());
-        panel.toggle(None, true);
-        panel.handle_key(b"n", 24, None);
-        // Move to Connection field (index 2) and switch to Venice proxy.
-        panel.handle_key(b"\x1b[B", 24, None);
-        panel.handle_key(b"\x1b[B", 24, None);
-        panel.handle_key(b"\x1b[C", 24, None);
-
-        // Mechanism line wraps within 80 columns.
-        let before = panel.render(22, 80);
-        for row in &before.rows {
-            let text: String = row.iter().map(|s| s.text.as_str()).collect();
-            if text.contains("Mechanism:") {
-                assert!(text.chars().count() <= 80, "mechanism overflowed: {text}");
-            }
-        }
-
-        // Narrow 60-col, 48-col, and 44-col (48x28 floating body) rendering must stay unclipped.
-        for cols in [60usize, 48, 44] {
-            let narrow = panel.render(22, cols);
-            let last = narrow
-                .rows
-                .last()
-                .unwrap()
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<String>();
-            assert!(
-                last.contains("Save only") && last.contains("Cancel") && last.chars().count() <= cols,
-                "narrow footer overflow at {cols}: {last}"
-            );
-            for row in &narrow.rows {
-                let text: String = row.iter().map(|s| s.text.as_str()).collect();
-                if text.contains("Connection:") || text.contains("Action:") {
-                    assert!(text.chars().count() <= cols, "row overflow at {cols}: {text}");
-                }
-            }
-        }
-
-        // Press 'k' to open masked API key entry and paste a 40-byte synthetic key.
-        let synthetic = "sk-demo-secret-value-0123456789-98765abc";
-        assert_eq!(synthetic.len(), 40);
-        panel.handle_key(b"k", 24, None);
-        panel.handle_key(format!("\x1b[200~{synthetic}\x1b[201~").as_bytes(), 24, None);
-        let during = panel.render(22, 80);
-        let joined: String = during
-            .rows
-            .iter()
-            .map(|r| r.iter().map(|s| s.text.as_str()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(!joined.contains(synthetic), "key leaked in render: {joined}");
-        assert!(!joined.contains("5abc"), "key tail leaked in render: {joined}");
-        assert!(joined.contains(&"*".repeat(40)), "expected 40 masked stars: {joined}");
-
-        // Save key into vault, verify persistence, and confirm 44-col form + harness picker stay unclipped.
-        panel.handle_key(b"\r", 24, None);
-        let vault = crate::vault::Vault::open(dir.path().join("vault")).unwrap();
-        assert_eq!(vault.get("venice"), Some(synthetic));
-
-        let saved_narrow = panel.render(22, 44);
-        for row in &saved_narrow.rows {
-            let text: String = row.iter().map(|s| s.text.as_str()).collect();
-            assert!(!text.contains("5abc"), "saved form leaked key tail: {text}");
-            assert!(text.chars().count() <= 44, "saved form overflow at 44 cols: {text}");
-        }
-
-        // Open harness picker (field 1) and verify 44-col summary hint fits cleanly.
-        panel.handle_key(b"\x1b[A", 24, None);
-        panel.handle_key(b"\r", 24, None);
-        let picker_narrow = panel.render(22, 44);
-        for row in &picker_narrow.rows {
-            let text: String = row.iter().map(|s| s.text.as_str()).collect();
-            assert!(text.chars().count() <= 44, "harness picker overflow at 44 cols: {text}");
         }
     }
 }

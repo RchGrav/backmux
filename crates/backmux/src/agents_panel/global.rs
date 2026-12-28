@@ -141,6 +141,7 @@ impl AgentsPanel {
         form.was_global = self.selected_global();
         form.global = make_global || form.was_global;
         self.mode = AgentsMode::Form(Box::new(form));
+        self.start_form_meta_load();
         InboxAction::Redraw
     }
 

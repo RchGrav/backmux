@@ -5,17 +5,20 @@ mod input;
 mod pointer;
 mod proposals;
 mod render;
+mod ro_db;
 #[cfg(test)]
 mod tests;
+mod worker;
 
 use crate::api::{self, CallerScope};
 use crate::events::DirWatcher;
 use crate::project::Project;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use worker::TodoWorker;
 
 /// Visual style roles matching `src/console/mux_changes.c` and `mux_todo.c`.
 pub const ROLE_NORMAL: u8 = 0;
@@ -163,7 +166,7 @@ pub struct TodoPanel {
     pub(super) integration_branch: String,
     pub(super) host: Option<api::Host>,
     pub(super) db_watch: Option<DirWatcher>,
-    pub(super) log_watch: Option<DirWatcher>,
+    pub(in crate::todo_panel) worker: TodoWorker,
     pub(super) open: bool,
     pub(super) compact: bool,
     pub(super) expanded: bool,
@@ -223,6 +226,11 @@ impl TodoPanel {
             .map(|p| p.scope)
             .unwrap_or_else(|| project_root.display().to_string());
 
+        let worker = TodoWorker::new(
+            store_dir.clone(),
+            project_root.clone(),
+            project_scope.clone(),
+        );
         let mut panel = Self {
             store_dir,
             project_root,
@@ -231,7 +239,7 @@ impl TodoPanel {
             integration_branch,
             host: None,
             db_watch: None,
-            log_watch: None,
+            worker,
             open: false,
             compact: false,
             expanded: false,
@@ -319,61 +327,52 @@ impl TodoPanel {
     pub(super) fn arm_watchers(&mut self) {
         let tasks_dir = self.store_dir.join("tasks");
         ensure_private_dir(&tasks_dir);
-        // Use database_dirs (no IN_CLOSE_WRITE) so SQLite reads never self-wake.
-        self.db_watch =
-            DirWatcher::database_dirs(&[tasks_dir.as_path(), self.project_root.as_path()]).ok();
-        if self.open {
-            let mut lw = DirWatcher::new();
-            let mut dirs = BTreeSet::new();
-            let logs_dir = self.store_dir.join("logs");
-            let runs_dir = self.store_dir.join("runs");
-            ensure_private_dir(&logs_dir);
-            ensure_private_dir(&runs_dir);
-            dirs.insert(logs_dir);
-            dirs.insert(runs_dir);
-            lw.sync_dirs(&dirs);
-            self.log_watch = (lw.fd() >= 0).then_some(lw);
+        // Watch only store/tasks (and project_root for WORKFLOW.md edits); never
+        // watch store/logs or store/runs so unrelated process output never wakes TodoPanel.
+        let dirs: Vec<&Path> = if self.project_root.is_dir() {
+            vec![tasks_dir.as_path(), self.project_root.as_path()]
         } else {
-            self.log_watch = None;
-        }
+            vec![tasks_dir.as_path()]
+        };
+        self.db_watch = DirWatcher::database_dirs(&dirs).ok();
     }
 
     pub fn watch_fds(&self) -> Vec<RawFd> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(2);
         if let Some(w) = &self.db_watch {
             if w.fd() >= 0 {
                 out.push(w.fd());
             }
         }
-        if let Some(w) = &self.log_watch {
-            if w.fd() >= 0 {
-                out.push(w.fd());
-            }
+        let wfd = self.worker.wake_fd();
+        if wfd >= 0 {
+            out.push(wfd);
         }
         out
     }
 
     pub fn on_ready(&mut self, _now_ms: i64) -> bool {
-        let mut changed = false;
+        let mut redraw = false;
+        if let Some(res) = self.worker.take_result() {
+            if self.apply_worker_result(res) {
+                redraw = true;
+            }
+        }
+        let mut db_changed = false;
         if let Some(w) = &mut self.db_watch {
             if w.drain() {
-                changed = true;
+                db_changed = true;
             }
         }
-        if let Some(w) = &mut self.log_watch {
-            if w.drain() {
-                changed = true;
+        if db_changed {
+            if !matches!(self.editor, EditorMode::None) {
+                self.pending_updates += 1;
+                redraw = true;
+            } else {
+                self.refresh();
             }
         }
-        if !changed {
-            return false;
-        }
-        if !matches!(self.editor, EditorMode::None) {
-            self.pending_updates += 1;
-            return true;
-        }
-        self.refresh();
-        true
+        redraw
     }
 
     pub fn due_ms(&self) -> i64 {
@@ -403,11 +402,6 @@ impl TodoPanel {
     }
 
     pub fn open_review(&mut self, active_cwd: Option<&Path>, active_broker: Option<&str>) {
-        if !self.open {
-            self.toggle(active_cwd, active_broker);
-        } else {
-            self.refresh();
-        }
         self.tab = ViewTab::Review;
         self.list_sel = 0;
         self.list_scroll = 0;
@@ -421,7 +415,11 @@ impl TodoPanel {
             .and_then(|i| i["id"].as_i64());
         if let Some(id) = first_prop {
             self.selected_id = Some(id);
-            self.load_detail(id);
+        }
+        if !self.open {
+            self.toggle(active_cwd, active_broker);
+        } else {
+            self.refresh();
         }
     }
 
@@ -446,7 +444,6 @@ impl TodoPanel {
     pub fn toggle(&mut self, active_cwd: Option<&Path>, _active_broker: Option<&str>) {
         if self.open {
             self.open = false;
-            self.log_watch = None;
             return;
         }
         if let Some(cwd) = active_cwd {
@@ -462,7 +459,15 @@ impl TodoPanel {
                     .and_then(|n| n.to_str())
                     .unwrap_or("project")
                     .to_string();
+                self.project_scope = Project::resolve(&self.project_root)
+                    .map(|p| p.scope)
+                    .unwrap_or_else(|| self.project_root.display().to_string());
                 self.host = None;
+                self.worker = TodoWorker::new(
+                    self.store_dir.clone(),
+                    self.project_root.clone(),
+                    self.project_scope.clone(),
+                );
             }
         }
         self.open = true;
@@ -473,7 +478,6 @@ impl TodoPanel {
     /// Hide the window without clearing selection, scroll, filters, or unsent drafts.
     pub fn hide(&mut self) {
         self.open = false;
-        self.log_watch = None;
     }
 
     pub fn is_compact(&self) -> bool {

@@ -1,6 +1,11 @@
 //! Post-review harness performance telemetry persisted in the Todo SQLite journal.
 use super::*;
 use std::process::Command;
+use std::sync::{
+    mpsc::{self, SyncSender},
+    OnceLock,
+};
+use std::thread::JoinHandle;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS todo_telemetry(
@@ -17,6 +22,66 @@ CREATE TABLE IF NOT EXISTS todo_telemetry(
   recorded_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS todo_telemetry_harness ON todo_telemetry(harness, recorded_ms);";
+
+const DIFF_LOC_QUEUE_CAP: usize = 32;
+
+struct DiffLocJob {
+    db_path: PathBuf,
+    row_id: i64,
+    workspace: String,
+}
+
+struct DiffLocWorker {
+    tx: Option<SyncSender<DiffLocJob>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl DiffLocWorker {
+    fn spawn() -> Self {
+        let (tx, rx) = mpsc::sync_channel::<DiffLocJob>(DIFF_LOC_QUEUE_CAP);
+        let handle = std::thread::Builder::new()
+            .name("backmux-telemetry-diff".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let (added, removed) = diff_loc(Some(&job.workspace));
+                    if added == 0 && removed == 0 {
+                        continue;
+                    }
+                    if let Ok(journal) = open(&job.db_path, false) {
+                        let _ = journal.db.execute(
+                            "UPDATE todo_telemetry SET loc_added=?1, loc_removed=?2 WHERE id=?3",
+                            params![added, removed, job.row_id],
+                        );
+                    }
+                }
+            })
+            .ok();
+        Self {
+            tx: Some(tx),
+            handle,
+        }
+    }
+
+    fn enqueue(&self, job: DiffLocJob) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.try_send(job);
+        }
+    }
+}
+
+impl Drop for DiffLocWorker {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn diff_loc_worker() -> &'static DiffLocWorker {
+    static WORKER: OnceLock<DiffLocWorker> = OnceLock::new();
+    WORKER.get_or_init(DiffLocWorker::spawn)
+}
 
 fn diff_loc(workspace: Option<&str>) -> (i64, i64) {
     let Some(ws) = workspace.filter(|s| !s.is_empty()) else {
@@ -111,10 +176,9 @@ pub(super) fn record_transition(
         .as_str()
         .or_else(|| actor["id"].as_str())
         .map(String::from);
-    let (loc_added, loc_removed) = diff_loc(workspace.as_deref());
-    let _ = j.db.execute(
+    let inserted = j.db.execute(
         "INSERT INTO todo_telemetry(issue,run,harness,reviewer,outcome,rework_count,findings_count,loc_added,loc_removed,recorded_ms)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+         VALUES(?1,?2,?3,?4,?5,?6,?7,0,0,?8)",
         params![
             issue_id,
             run_id,
@@ -123,11 +187,21 @@ pub(super) fn record_transition(
             outcome,
             rework_inc,
             findings,
-            loc_added,
-            loc_removed,
             now()
         ],
     );
+    if inserted.is_ok() && j.is_persistent() {
+        let row_id = j.db.last_insert_rowid();
+        if let Some(ws) = workspace.filter(|s| !s.is_empty() && Path::new(s).is_dir()) {
+            if let Some(db_path) = j.db.path().filter(|p| !p.is_empty()) {
+                diff_loc_worker().enqueue(DiffLocJob {
+                    db_path: PathBuf::from(db_path),
+                    row_id,
+                    workspace: ws,
+                });
+            }
+        }
+    }
 }
 
 /// Aggregate per-harness performance metrics for `todo.status`.
@@ -252,5 +326,87 @@ mod tests {
         assert_eq!(row["first_pass_approvals"], 1);
         assert_eq!(row["rework_count"], 1);
         assert_eq!(row["findings_caught"], 1);
+    }
+
+    #[test]
+    fn diff_loc_worker_populates_counts_off_transition_path_and_joins_on_drop() {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tasks_dir = dir.path().join("tasks");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&tasks_dir)
+            .unwrap();
+        let db_path = tasks_dir.join("test_scope.sqlite");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} failed");
+        };
+        run_git(&["init"]);
+        std::fs::write(repo.join("f.txt"), "one\ntwo\n").unwrap();
+        run_git(&["add", "f.txt"]);
+        run_git(&["commit", "-m", "init"]);
+        std::fs::write(repo.join("f.txt"), "one\nthree\nfour\n").unwrap();
+
+        let actor = json!({"id": "reviewer-b"});
+        let row_id = {
+            let j = open(&db_path, true).unwrap();
+            let id = j
+                .write_ticket(
+                    true,
+                    &json!({"title": "Async diff", "state": "Agent Review"}),
+                    &actor,
+                    true,
+                )
+                .unwrap()["issue"]["id"]
+                .as_i64()
+                .unwrap();
+            j.db.execute(
+                "INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,workspace)
+                 VALUES(?1,0,'o','implementation','codex-worker',0,'handoff',1,?2)",
+                params![id, repo.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+            j.db.execute(
+                "INSERT INTO todo_telemetry(issue,run,harness,reviewer,outcome,rework_count,findings_count,loc_added,loc_removed,recorded_ms)
+                 VALUES(?1,1,'codex-worker','reviewer-b','approved_first_pass',0,0,0,0,1)",
+                [id],
+            )
+            .unwrap();
+            j.db.last_insert_rowid()
+        };
+
+        {
+            let worker = DiffLocWorker::spawn();
+            worker.enqueue(DiffLocJob {
+                db_path: db_path.clone(),
+                row_id,
+                workspace: repo.to_string_lossy().into_owned(),
+            });
+            // Drop cleanly joins the worker after processing the queued job.
+        }
+
+        let j = open(&db_path, false).unwrap();
+        let (added, removed): (i64, i64) = j
+            .db
+            .query_row(
+                "SELECT loc_added, loc_removed FROM todo_telemetry WHERE id=?1",
+                [row_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(added, 2);
+        assert_eq!(removed, 1);
     }
 }

@@ -4,6 +4,8 @@
 mod input;
 pub mod model;
 mod render;
+#[cfg(test)]
+mod tests;
 pub mod ui;
 
 pub use ui::{

@@ -105,7 +105,7 @@ impl AgentsPanel {
     }
 
     pub fn render(&mut self, body_rows: usize, body_cols: usize) -> RenderedInbox {
-        let _ = self.poll_catalog_fetch();
+        let _ = self.poll_worker();
         self.last_render_cols = Some(body_cols);
         if self.tab == PanelTab::Changes {
             let header = self.tab_header();
@@ -282,8 +282,12 @@ impl AgentsPanel {
         let total = self.matrix_rows.len();
         if total == 0 {
             rows.push(plain(CellRole::Normal, ""));
-            rows.push(plain(CellRole::Normal, "  No activated accounts or Vault keys found."));
-            rows.push(plain(CellRole::Dim, "  Sign in to a harness CLI or add a key in Backmux Vault."));
+            if self.matrix_loading {
+                rows.push(plain(CellRole::Dim, "  Loading active accounts and Vault keys…"));
+            } else {
+                rows.push(plain(CellRole::Normal, "  No activated accounts or Vault keys found."));
+                rows.push(plain(CellRole::Dim, "  Sign in to a harness CLI or add a key in Backmux Vault."));
+            }
         } else {
             let start = if total > vp && self.selected >= vp {
                 (self.selected + 1 - vp).min(total - vp)
