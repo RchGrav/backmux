@@ -192,6 +192,9 @@ test_view_size_capped() {
 test_view_weights_in_proportion() {
   local f="$HOME/.config/backmux/layouts/wv"
   four_panes || return 1
+  # four_panes leaves the Window Panel open. Close it before using its toggle below.
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w || return 1
+  wait_gone term "Window Panel" || return 1
   zoom_keys Right Right Down Down || return 1
   wait_viewsize "4 4" || return 1
   [ "$(pane_cols vc)" = 29 ] || { echo "vc is not a quarter of the screen: $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
