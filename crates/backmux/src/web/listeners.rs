@@ -78,6 +78,9 @@ pub(crate) fn check(
             tokio::net::TcpSocket::new_v6()
         }
         .map_err(|e| e.to_string())?;
+        // Match Tokio's Unix listener. Closed client connections can linger
+        // in TIME_WAIT after the previous service has released its listener.
+        socket.set_reuseaddr(true).map_err(|e| e.to_string())?;
         socket.bind(addr).map_err(|e| match e.kind() {
             ErrorKind::PermissionDenied if Some(addr) == http => format!(
                 "ACME needs HTTP port {}. Permission denied. For LAN, set Remote > Certificate to LAN.",

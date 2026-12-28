@@ -82,6 +82,15 @@ command("web", "restart")
 second = running()
 assert first["id"] == second["id"] and first["execution"] != second["execution"]
 assert address in command("web", "status")
+# An accepted connection may outlive the listening socket. Restart must
+# reuse the same port while the client still holds its end of the connection.
+with socket.create_connection(("127.0.0.1", int(address.split(":")[1])), timeout=5) as client:
+    client.sendall(b"GET / HTTP/1.1\r\nHost: " + address.encode() + b"\r\n\r\n")
+    assert client.recv(128).startswith(b"HTTP/1.1 200")
+    command("web", "restart")
+    third = running()
+    assert third["id"] == second["id"] and third["execution"] != second["execution"]
+    assert address in command("web", "status")
 command("web", "stop")
 assert observe()["state"] == "exited"
 command("web", "stop")
