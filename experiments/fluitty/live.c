@@ -24,7 +24,7 @@ int demo_flush(struct compositor *c, const struct comp_want *w, char **buf, size
     }
     if (!c->frame || *buf || *len || *cap || c->rows <= 0 || c->cols <= 0 ||
         c->rows > UINT16_MAX || c->cols > UINT16_MAX) return -1;
-    if (!c->shown_valid || !c->term_known) release_sink();
+    const struct backmux_cell *previous = sink && c->shown_valid && c->term_known ? c->shown : NULL;
     int y = w->cursor_row < 0 ? 0 : w->cursor_row >= c->rows ? c->rows - 1 : w->cursor_row;
     int x = w->cursor_col < 0 ? 0 : w->cursor_col >= c->cols ? c->cols - 1 : w->cursor_col;
     uint16_t dims[] = {c->rows, c->cols, y, x};
@@ -32,7 +32,7 @@ int demo_flush(struct compositor *c, const struct comp_want *w, char **buf, size
                        w->bracketed_paste, w->focus_report, w->mouse, c->sync_output, w->bell};
     char title[256];
     sanitize_title(w->title, title, sizeof(title));
-    if (demo_frame(&sink, c->frame, sink ? c->shown : NULL, dims, modes, title, strlen(title), backmux_marks, backmux_write_all)) {
+    if (demo_frame(&sink, c->frame, previous, dims, modes, title, strlen(title), backmux_marks, backmux_write_all)) {
         comp_invalidate(c);
         release_sink();
         fprintf(stderr, "FluiTTY test frame rejected\n");

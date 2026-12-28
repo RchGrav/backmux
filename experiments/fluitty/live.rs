@@ -158,10 +158,23 @@ unsafe extern "C" fn demo_frame(
     }
     // SAFETY: UI thread alone owns the handle until demo_drop.
     let sink = unsafe { &mut *(*slot).cast::<Sink>() };
+    // An invalid host shadow requires a fresh baseline even at the same size.
+    // A changed shape can also have the same number of cells as the old one.
+    let profile = sink.presenter.profile();
+    let reset = previous.is_none() || (rows, cols) != (profile.rows, profile.cols);
+    if reset && sink.revision != 0 {
+        let Some(next) = profile.epoch.checked_add(1) else {
+            return -1;
+        };
+        sink.presenter.invalidate_endpoint(next);
+        sink.revision = 0;
+    }
+    let previous = if reset { None } else { previous };
     if sink.grid.update(raw, previous, cols, marks).is_none() {
         return -1;
     }
     let profile = sink.presenter.profile_mut();
+    let epoch = profile.epoch;
     profile.rows = rows;
     profile.cols = cols;
     profile.sync_output_2026 = m[7] != 0;
@@ -206,7 +219,7 @@ unsafe extern "C" fn demo_frame(
     }
     let progress = OutputProgress::WriteAccepted {
         endpoint_id: 1,
-        epoch: 1,
+        epoch,
         batch_id: slice.batch_id,
         bytes_written: slice.bytes.len(),
         batch_complete: true,
@@ -292,5 +305,62 @@ mod tests {
             assert!(g.clusters.len() <= 2);
             prev = Some(next);
         }
+    }
+
+    #[test]
+    fn reconnect_reuses_session_without_stale_receipts() {
+        unsafe extern "C" fn accept(_: i32, _: *const c_void, _: usize) -> i32 {
+            0
+        }
+        let raw = [BackmuxCell {
+            width: 1,
+            ..Default::default()
+        }; 12];
+        let mut handle = std::ptr::null_mut();
+        let mut first = std::ptr::null_mut();
+        for (epoch, rows, cols, valid) in [(1, 2, 6, false), (2, 2, 6, false), (3, 3, 4, true)] {
+            let previous = if valid {
+                raw.as_ptr()
+            } else {
+                std::ptr::null()
+            };
+            // SAFETY: each input spans the whole synchronous call. The
+            // exclusively held handle is released after the final frame.
+            let status = unsafe {
+                demo_frame(
+                    &mut handle,
+                    raw.as_ptr(),
+                    previous,
+                    [rows, cols, 0, 0].as_ptr(),
+                    [0; 9].as_ptr(),
+                    b"".as_ptr(),
+                    0,
+                    marks,
+                    accept,
+                )
+            };
+            assert_eq!(status, 0);
+            if epoch == 1 {
+                first = handle;
+            }
+            assert_eq!(handle, first);
+            let sink = unsafe { &mut *handle.cast::<Sink>() };
+            assert_eq!(sink.grid.runs.len(), usize::from(rows));
+            let p = &mut sink.presenter;
+            assert_eq!(p.profile().epoch, epoch);
+            assert_eq!(p.shown_revision(), 1);
+            assert!(!p.has_in_flight());
+            let ack = |epoch| OutputProgress::PresentationAck {
+                endpoint_id: 1,
+                epoch,
+                applied_revision: 1,
+                presented_ns: None,
+            };
+            p.on_output_progress(ack(epoch - 1));
+            assert_eq!(p.last_acked_revision(), None);
+            p.on_output_progress(ack(epoch));
+            assert_eq!(p.last_acked_revision(), Some(1));
+        }
+        unsafe { demo_drop(handle) }
     }
 }

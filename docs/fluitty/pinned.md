@@ -1,10 +1,18 @@
 # Pinned FluiTTY clean presentation • BM-94
 
-**Current decision** • Continue the isolated Linux integration at host commit db380184. The two short ASCII pairs put its CPU near the native test build. The first [unpublished prototype](live.md) was much more expensive. Neither result qualifies the whole engine. Keep native cursor repair 62561241 independent. No release dependency, effects change, install or production switch.
+**Current decision** • Continue the isolated Linux integration using FluiTTY b942025 or a verified compatible successor. The two short ASCII pairs put its CPU near the native test build. The first [unpublished prototype](live.md) was much more expensive. Neither result qualifies the whole engine. Keep native cursor repair 62561241 independent. No release dependency, effects change, install or production switch.
+
+## Reconnect verification on Linux
+
+FluiTTY `b9420255da7c25307a094bd72d87aa2747808b36` resolves the stale acknowledgment reported below. Replaying the same endpoint 7 probe gave acknowledged revision 42 before reset, None immediately after reset and 1 after writing and acknowledging revision 1 in epoch 2. The experimental bridge now reuses HostOutputSession on host shadow invalidation or shape change. It advances the epoch, resets its local revision and rebuilds cell and cluster bindings. Successful writes report the current epoch. A failed frame still destroys the sink. There is no synthetic display acknowledgment in the live path.
+
+A new bridge test checks a same-size reset, then 2×6 to 3×4 with an equal cell count and a supplied shadow. Each epoch starts with full damage and accepts revision 1. The same session rejects late acknowledgments from the previous epoch. The test uses a synchronous accepting writer. This does not exercise network reconnect timing.
+
+On this revision formatting, strict all-targets Clippy, 53 workspace tests, the no-default adapter test, three native capture sizes, three grid and session tests, and 28 focused Backmux checks passed. CPU measurements below remain specific to their earlier pins.
 
 ## Phase 2 verification on Linux
 
-Retested host d1e328eb against unmodified FluiTTY `c3b57ad9cf9c49c81804ffddbafd90416eefd436`. Substitute this SHA in the reproduction below. No changes to scene-api or host-adapter since 6e0b9f4. Formatter, strict all-targets workspace Clippy including scene-lab, 52 workspace tests, the no-default host adapter test, three capture sizes, two grid tests and 28 focused Backmux tests passed. This supersedes the earlier lint failures. The rebuilt libdemo.so SHA-256 is `af993f59ab3662ce7f1983ea82fe51fc7cf96ffe6fc8b7ea111f618192a5302b`.
+Retested host d1e328eb against unmodified FluiTTY `c3b57ad9cf9c49c81804ffddbafd90416eefd436`. Use Backmux d1e328eb for this historical pairing. No changes to scene-api or host-adapter since 6e0b9f4. Formatter, strict all-targets workspace Clippy including scene-lab, 52 workspace tests, the no-default host adapter test, three capture sizes, two grid tests and 28 focused Backmux tests passed. This supersedes the earlier lint failures. The rebuilt libdemo.so SHA-256 is `af993f59ab3662ce7f1983ea82fe51fc7cf96ffe6fc8b7ea111f618192a5302b`.
 
 Same 252×70 ASCII workload and native test control as below. Raw case phase2 in [runs.jsonl](runs.jsonl). These two pairs do not establish a speed advantage.
 
@@ -15,9 +23,9 @@ Same 252×70 ASCII workload and native test control as below. Raw case phase2 in
 | FluiTTY | 5.291 | 1.198 | 7.887 | 334357 |
 | Existing Backmux | 5.391 | 1.198 | 7.687 | 332980 |
 
-**Reconnect question sent to square_earth.** A separate probe used CleanFramePresenter endpoint 7, wrote and acknowledged revision 42 in epoch 1, called invalidate_endpoint(2), then wrote and acknowledged revision 1 in epoch 2. shown_revision returned 1 while last_acked_revision still returned 42. Confirm whether revision numbering must remain monotonic across epochs before consuming this as a current-session receipt. The Backmux test bridge discards the session on invalidation and only reports accepted bytes.
+**Historical reconnect failure, fixed in b942025.** A separate probe used CleanFramePresenter endpoint 7, wrote and acknowledged revision 42 in epoch 1, called invalidate_endpoint(2), then wrote and acknowledged revision 1 in epoch 2. shown_revision returned 1 while last_acked_revision still returned 42. That version of the Backmux test bridge discarded the session on invalidation.
 
-## What now runs
+## Original pinned comparison
 
 Private RchGrav/FluiTTY branch feat/fluitty-1.0-architecture, **6e0b9f459e4f074d0e971b03179cae7675de57ec**, unmodified locked workspace. Host 58023ffc changed the experimental full-grid path to `HostOutputSession` without default features. db380184 retains CellRecord and ClusterTable, compares the current frame against the last accepted C shadow, projects only changed cells, emits half-open row runs and reuses unchanged cells. Invalidate on reset, resize or sink failure. Rebuild the projection when the cluster table exceeds one screen of entries to bound churn. All presentation uses the published Rust adapter. The clean build has only scene-api and present as FluiTTY dependencies. No effects world or engine pacing. Backmux still owns the reactor.
 
@@ -27,12 +35,12 @@ The published source includes HistoricalSpanPayload, ordered PushLine, Scroll an
 
 ## Reproduction
 
-Use a private checkout in `engine`, isolated Backmux worktrees, `capture` from [acceptance](acceptance.md) and the same native test build for both pairs. Use host 58023ffc for full projection and db380184 for spans. Build release dependencies separately from debug projection tests. The Rust bridge uses -O panic abort. FluiTTY uses release level 3 thin LTO. No Mac measurements.
+Use a private checkout in `engine`, isolated Backmux worktrees, `capture` from [acceptance](acceptance.md) and the same native test build for both pairs. For historical benchmarks use FluiTTY 6e0b9f4 with host 58023ffc for full projection and db380184 for spans. The current bridge uses the newer reset API. Build release dependencies separately from debug projection tests. The Rust bridge uses -O panic abort. FluiTTY uses release level 3 thin LTO. No Mac measurements.
 
 ```bash
 (
   cd "$engine"
-  test "$(git rev-parse HEAD)" = 6e0b9f459e4f074d0e971b03179cae7675de57ec || exit 1
+  test "$(git rev-parse HEAD)" = b9420255da7c25307a094bd72d87aa2747808b36 || exit 1
   cargo build --locked --release --no-default-features -p fluitty-host-adapter -p fluitty-scene-api
   cargo tree --locked --no-default-features -p fluitty-host-adapter
   cargo test --locked --workspace
