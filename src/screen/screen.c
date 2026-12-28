@@ -347,8 +347,7 @@ void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_eve
 
 /* ---- snapshots ----------------------------------------------------------- */
 
-int backmux_screen_capture_live(const struct backmux_screen *s, struct backmux_snapshot *out) {
-    memset(out, 0, sizeof(*out));
+static int live_header(const struct backmux_screen *s, struct backmux_snapshot *out) {
     int rows = 0, cols = 0;
     if (!s || !s->vt || !s->state || !s->vs) return -1;
     vterm_get_size(s->vt, &rows, &cols);
@@ -358,13 +357,33 @@ int backmux_screen_capture_live(const struct backmux_screen *s, struct backmux_s
         rows != s->state->rows || cols != s->state->cols || s->state->vt != s->vt) return -1;
     out->rows = (uint16_t)rows;
     out->cols = (uint16_t)cols;
-    out->cells = calloc((size_t)rows * (size_t)cols, sizeof(*out->cells));
-    if (!out->cells) return -1;
     VTermPos cur;
     vterm_state_get_cursorpos(s->state, &cur);
     out->cursor_row = (uint16_t)(cur.row < 0 ? 0 : cur.row);
     out->cursor_col = (uint16_t)(cur.col < 0 ? 0 : (cur.col >= cols ? cols - 1 : cur.col));
     backmux_screen_modes(s, &out->modes);
+    return 0;
+}
+
+bool backmux_screen_display_cursor(const struct backmux_screen *s, int *row, int *col, bool *visible) {
+    struct backmux_snapshot live;
+    const struct backmux_snapshot *view = &live;
+    if (s && s->sync_active && s->sync_snap_valid)
+        view = &s->sync_snap;
+    else if (live_header(s, &live) != 0)
+        return false;
+    *row = view->cursor_row;
+    *col = view->cursor_col;
+    *visible = view->modes.cursor_visible;
+    return true;
+}
+
+int backmux_screen_capture_live(const struct backmux_screen *s, struct backmux_snapshot *out) {
+    memset(out, 0, sizeof(*out));
+    if (live_header(s, out) != 0) return -1;
+    int rows = out->rows, cols = out->cols;
+    out->cells = calloc((size_t)rows * (size_t)cols, sizeof(*out->cells));
+    if (!out->cells) return -1;
     memcpy(out->title, s->title, sizeof(out->title));
     for (int r = 0; r < rows; r++) {
         for (int c = 0; c < cols; c++) {

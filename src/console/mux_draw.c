@@ -359,12 +359,10 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         if (mux_play_on(m, f)) {
             mux_play_cursor(m, f, want);
         } else if (!mux_scroll_on(m, f)) {
-            struct backmux_snapshot snap;
-            if (backmux_screen_snapshot(f->scr, &snap) == 0) {
-                want->cursor_row = f->row + snap.cursor_row;
-                want->cursor_col = f->col + snap.cursor_col;
-                want->cursor_visible = snap.modes.cursor_visible;
-                backmux_snapshot_free(&snap);
+            int row, col;
+            if (backmux_screen_display_cursor(f->scr, &row, &col, &want->cursor_visible)) {
+                want->cursor_row = f->row + row;
+                want->cursor_col = f->col + col;
             }
             want->cursor_style = backmux_screen_cursor_style(f->scr);
         }

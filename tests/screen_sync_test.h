@@ -78,6 +78,20 @@ static void snap_row_text(const struct backmux_snapshot *snap, int row, char *ou
     out[k] = '\0';
 }
 
+static void check_display_cursor(struct backmux_screen *s) {
+    struct backmux_snapshot snap;
+    int row = -1, col = -1;
+    bool visible = false;
+    if (backmux_screen_snapshot(s, &snap) != 0) {
+        CHECK(0, "cursor reference snapshot failed");
+        return;
+    }
+    CHECK(backmux_screen_display_cursor(s, &row, &col, &visible) &&
+          row == snap.cursor_row && col == snap.cursor_col && visible == snap.modes.cursor_visible,
+          "display cursor differs from published screen at %d,%d", row, col);
+    backmux_snapshot_free(&snap);
+}
+
 static void test_synchronized_update_2026(void) {
     struct backmux_screen *s = backmux_screen_new(4, 24);
     struct backmux_snapshot snap;
@@ -148,5 +162,21 @@ static void test_synchronized_update_2026(void) {
     row_text(s, 0, line, sizeof(line));
     CHECK(!strcmp(line, "FINAL"), "end_sync exposes final frame: %s", line);
 
+    feed(s, "\033[?25h\033[1;1H中e\xcc\x81");
+    check_display_cursor(s);
+    feed(s, "\033[?2026h\033[?25l\033[3;6H");
+    check_display_cursor(s);
+    backmux_screen_resize(s, 2, 3);
+    check_display_cursor(s);
+    feed(s, "\033[?2026l");
+    check_display_cursor(s);
+    feed(s, "\033[?1049h\033[?25h\033[Habc");
+    check_display_cursor(s);
+    feed(s, "\033[?1049l");
+    check_display_cursor(s);
+    int row = -1, col = -1;
+    bool visible = true;
+    CHECK(!backmux_screen_display_cursor(NULL, &row, &col, &visible) &&
+          row == -1 && col == -1 && visible, "invalid screen changed cursor");
     backmux_screen_free(s);
 }

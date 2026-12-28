@@ -154,7 +154,10 @@ struct backmux_screen_hooks {
     void (*cells)(void *ctx, const struct backmux_screen_change *change);
 };
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx);
-/* Where the cursor is. */
+/* Cursor of the published snapshot, including the DEC 2026 latch. No cell copy.
+ * On failure return false and leave the caller's outputs unchanged. */
+bool backmux_screen_display_cursor(const struct backmux_screen *s, int *row, int *col, bool *visible);
+/* Live parser position, even during a synchronized update. */
 void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col);
 void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3]);
 void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *out);
