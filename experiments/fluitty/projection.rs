@@ -1,64 +1,7 @@
-// Offline cold projection against the external scene-api. No production dependency.
-#[allow(dead_code)]
-#[path = "../../crates/backmux-app/src/cell.rs"]
-mod cell;
-use cell::*;
+mod cells;
+use cells::{cell::*, project};
 use fluitty_scene_api::*;
 use std::ffi::c_void;
-
-fn color(rgb: [u8; 3], index: u8, default: bool, indexed: bool) -> Option<ColorSpec> {
-    let provenance = match (default, indexed) {
-        (true, true) => return None,
-        (true, false) => ColorProvenance::Default,
-        (false, true) => ColorProvenance::Indexed(index),
-        _ => ColorProvenance::TrueColor,
-    };
-    Some(ColorSpec { rgb, provenance })
-}
-
-fn project(
-    c: &BackmuxCell,
-    marks: &[char],
-    semantic: SemanticFlags,
-    table: &mut ClusterTable,
-) -> Option<CellRecord> {
-    if c.width > 2
-        || marks.len() > MAX_COMBINING_MARKS
-        || (c.marks == 0) != marks.is_empty()
-        || c.flags & !31 != 0
-    {
-        return None;
-    }
-    let has = |mask| c.flags & mask != 0;
-    let fg = color(
-        c.fg,
-        c.fg_idx,
-        has(BACKMUX_CELL_FG_DEFAULT),
-        has(BACKMUX_CELL_FG_INDEXED),
-    )?;
-    let bg = color(
-        c.bg,
-        c.bg_idx,
-        has(BACKMUX_CELL_BG_DEFAULT),
-        has(BACKMUX_CELL_BG_INDEXED),
-    )?;
-    let glyph = match c.ch {
-        0 if marks.is_empty() => GlyphRef::Blank,
-        0 => return None,
-        ch if c.width > 0 => table.intern(char::from_u32(ch)?, marks),
-        _ => return None,
-    };
-    Some(CellRecord {
-        fg,
-        bg,
-        glyph,
-        width: c.width,
-        attrs: CellAttrs(c.attrs),
-        flags: CellFlags(c.flags & CellFlags::WRAPPED),
-        semantic,
-        link_id: c.link,
-    })
-}
 
 #[test]
 fn live_fields() {
@@ -101,6 +44,7 @@ fn live_fields() {
 }
 
 extern "C" {
+    fn fixture_compare(reference: *const c_void, data: *const u8, n: usize) -> i32;
     fn fixture_open(
         data: *const u8,
         n: usize,
@@ -129,7 +73,7 @@ fn cold_grid() {
     .unwrap();
     let mut ptr = std::ptr::null();
     let mut dims = [0; 4];
-    let mut modes = [0; 2];
+    let mut modes = [0; 8];
     let mut output_seq = 0;
     // SAFETY: fixture.c initializes these outputs on success. Only this test uses C.
     let owner = Fixture(unsafe {
@@ -206,6 +150,7 @@ fn cold_grid() {
         protected_layers: &[],
     };
     frame.validate().unwrap();
+    present(&owner, &frame, &view, modes);
     let mut text = String::new();
     for y in 0..rows {
         let mut trail = false;
@@ -263,4 +208,89 @@ fn scroll_across_mask_boundary() {
     assert!(
         ScrollMoveRect::from_inclusive_bounds(70, 252, false, 0, 252, 65, 0, 5, 0, &[]).is_none()
     );
+}
+
+fn present(
+    owner: &Fixture,
+    frame: &ComposedCellFrame,
+    view: &TerminalSnapshotView,
+    modes: [u8; 8],
+) {
+    use fluitty_present::CleanFramePresenter;
+    use fluitty_render::DamageSet;
+    let want = TerminalModeWant {
+        cursor_row: view.cursor_row,
+        cursor_col: view.cursor_col,
+        cursor_visible: view.cursor_visible,
+        app_cursor_keys: modes[2] != 0,
+        app_keypad: modes[3] != 0,
+        bracketed_paste: modes[4] != 0,
+        focus_report: modes[5] != 0,
+        mouse_mode: MouseReportMode::from_u8(modes[6]),
+        mouse_sgr: modes[7] != 0,
+        ..Default::default()
+    };
+    let mut p = CleanFramePresenter::new(1, 1);
+    let mut damage = DamageSet::new(frame.rows, frame.cols);
+    damage.add_rect(0, frame.rows, 0, frame.cols);
+    let first = p
+        .present_clean_frame(frame, Some(&damage.runs()), &want)
+        .unwrap();
+    let batch_id = first.batch_id;
+    let mut output = first.bytes.to_vec();
+    let accepted = |batch_id, bytes_written, batch_complete| OutputProgress::WriteAccepted {
+        endpoint_id: 1,
+        epoch: 1,
+        batch_id,
+        bytes_written,
+        batch_complete,
+    };
+    p.on_progress(accepted(batch_id, 1, false));
+    assert_eq!(p.shown_revision(), 0);
+    assert_eq!(p.pending_bytes(), &output[1..]);
+    p.on_progress(accepted(batch_id, output.len() - 1, true));
+    assert_eq!(p.shown_revision(), 1);
+    assert_eq!(p.last_acked_revision(), None);
+    let check = |bytes: &[u8]| {
+        // SAFETY: both pointers are live through the synchronous decode.
+        assert_eq!(
+            unsafe { fixture_compare(owner.0, bytes.as_ptr(), bytes.len()) },
+            0
+        );
+    };
+    check(&output);
+    damage.clear();
+    assert!(p
+        .present_clean_frame(frame, Some(&damage.runs()), &want)
+        .unwrap()
+        .bytes
+        .is_empty());
+    // Exercise a one-cell edit and restoration against the captured screen.
+    let mut edited = frame.cells.to_vec();
+    let i = edited
+        .iter()
+        .position(|c| c.width == 1 && c.glyph != GlyphRef::Scalar('!'))
+        .unwrap();
+    edited[i].glyph = GlyphRef::Scalar('!');
+    damage.add_cell(
+        (i / usize::from(frame.cols)) as u16,
+        (i % usize::from(frame.cols)) as u16,
+    );
+    for (revision, cells) in [(2, edited.as_slice()), (3, frame.cells)] {
+        let target = ComposedCellFrame {
+            revision,
+            cells,
+            ..frame.clone()
+        };
+        let patch = p
+            .present_clean_frame(&target, Some(&damage.runs()), &want)
+            .unwrap();
+        let (id, n) = (patch.batch_id, patch.bytes.len());
+        assert!(n > 0);
+        output.extend_from_slice(patch.bytes);
+        p.on_progress(accepted(id, n, true));
+        assert_eq!(p.shown_revision(), revision);
+    }
+    check(&output);
+    eprintln!("FluiTTY cold + edit + restore {} bytes", output.len());
 }

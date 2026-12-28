@@ -18,6 +18,7 @@ for obj in "${objects[@]}"; do
     args+=(-C "link-arg=$obj")
 done
 rustc --edition 2021 --test experiments/fluitty/projection.rs \
+    --extern fluitty_present="$d/libfluitty_present.rlib" --extern fluitty_render="$d/libfluitty_render.rlib" \
     --extern fluitty_scene_api="$d/libfluitty_scene_api.rlib" -L dependency="$d/deps" \
     "${args[@]}" -o "$tmp/check"
 for file in "$@"; do
