@@ -151,4 +151,5 @@ if [ -n "$log_file" ] && grep -Fq "$secret" "$log_file"; then
     echo "FAIL: secret token leaked in server.log" >&2
     exit 1
 fi
+python3 "$root/tests/web_service.py" "$BM"
 echo "test_web_panel: PASS"

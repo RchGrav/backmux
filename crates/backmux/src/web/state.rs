@@ -48,6 +48,9 @@ pub struct WebConfigFile {
     pub proxy_enabled: Option<bool>,
     pub remote_enabled: Option<bool>,
     pub http_only_addr: String,
+    /// When selected in the Server panel, serve Local over LAN HTTPS instead of HTTP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lan_addr: Option<std::net::SocketAddr>,
     pub proxy_addr: String,
     pub proxy_tls: bool,
     pub http_addr: String,
@@ -74,6 +77,7 @@ impl Default for WebConfigFile {
             proxy_enabled: Some(false),
             remote_enabled: Some(false),
             http_only_addr: "127.0.0.1:8787".into(),
+            lan_addr: None,
             proxy_addr: "127.0.0.1:8788".into(),
             proxy_tls: false,
             http_addr: "0.0.0.0:80".into(),
@@ -149,6 +153,10 @@ impl WebConfigFile {
         let proxy = self.is_proxy_enabled();
         let remote = self.is_remote_enabled();
 
+        if let Some(addr) = self.lan_addr.filter(|_| local) {
+            args.extend(["--https-addr".into(), addr.to_string(), "--self-signed".into()]);
+            return args;
+        }
         if local && !proxy && !remote {
             args.push("--http-only".into());
             args.push(self.http_only_addr.clone());
@@ -226,6 +234,10 @@ impl WebConfigFile {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.is_local_enabled() && self.lan_addr.is_some() &&
+            (self.is_remote_enabled() || self.is_proxy_enabled()) {
+            return Err("Turn off LAN access before configuring Proxy or Remote.".into());
+        }
         self.http_only_addr
             .parse::<std::net::SocketAddr>()
             .map_err(|e| format!("Invalid local address: {e}"))?;
@@ -276,10 +288,16 @@ pub struct CertSlotStatus {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebStatusFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution: Option<crate::api::ExecutionRef>,
     pub pid: Option<u32>,
     pub running: bool,
     pub mode: WebMode,
     pub tls: bool,
+    pub uses_lan_ca: bool,
+    pub local_http_addr: Option<String>,
+    pub proxy_http_addr: Option<String>,
+    pub proxy_https_addr: Option<String>,
     pub http_addr: Option<String>,
     pub https_addr: Option<String>,
     pub local_url: Option<String>,
@@ -317,8 +335,17 @@ pub fn pid_alive(pid: u32) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Read persisted status and verify live PID health.
+/// Listener metadata belongs to a single execution. Only foreground and
+/// legacy servers lack a manager record and use PID liveness alone.
 pub fn read_live_status(store_dir: &Path) -> WebStatusFile {
+    let mut status = published_status(store_dir);
+    if status.running && status.execution.is_some() {
+        status.running = super::service::is_current(store_dir, &status).unwrap_or(false);
+    }
+    status
+}
+
+pub(super) fn published_status(store_dir: &Path) -> WebStatusFile {
     let path = status_path(store_dir);
     let mut st: WebStatusFile = std::fs::read(&path)
         .ok()

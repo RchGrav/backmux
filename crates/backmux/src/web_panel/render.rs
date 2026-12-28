@@ -1,7 +1,7 @@
 //! Rendering for the checkable Backmux Web & ACME Server panel and `?` help cards.
 use super::help_cards::{help_card_for, wrap_lines};
 use super::{
-    Page, RenderedWeb, Span, WebPanel, ROLE_ACCENT, ROLE_DIM, ROLE_ERR, ROLE_KEY, ROLE_NORMAL,
+    Field, Page, RenderedWeb, Span, WebPanel, ROLE_ACCENT, ROLE_DIM, ROLE_ERR, ROLE_KEY, ROLE_NORMAL,
     ROLE_OK, ROLE_SELECTED, ROLE_WARN,
 };
 use crate::web::manage::local_base_url;
@@ -122,7 +122,10 @@ impl WebPanel {
         } else {
             "○ Stopped".into()
         };
-        let url = local_base_url(&self.status, &self.config);
+        let url = if self.status.running {
+            self.status.https_addr.as_ref().map(|s| format!("HTTPS on {s}"))
+                .unwrap_or_else(|| local_base_url(&self.status, &self.config))
+        } else { String::new() };
         push(
             &mut out,
             0,
@@ -166,7 +169,9 @@ impl WebPanel {
         for (r, (idx, &field)) in (3..).zip(fields.iter().enumerate().skip(self.scroll).take(list_cap)) {
             let selected = idx == self.sel;
             let dimmed = self.field_dimmed(field);
-            let val = if self.editing == Some(field) {
+            let val = if field == Field::Password {
+                self.password_label()
+            } else if self.editing == Some(field) {
                 format!("{}_", self.edit_buf)
             } else {
                 let v = self.field_value(field);
@@ -187,18 +192,51 @@ impl WebPanel {
             if self.editing == Some(field) {
                 out.cursor_visible = true;
                 out.cursor_row = r as i16;
-                out.cursor_col = (18 + self.edit_buf.chars().count()).min(w.saturating_sub(1)) as i16;
+                out.cursor_col = (18 + val.chars().count().saturating_sub(1)).min(w.saturating_sub(1)) as i16;
             }
             push(&mut out, r, clip(&line, w), role);
         }
 
+        if self.page == Page::Local && !self.help_mode && rows >= 14 {
+            let lan = self.config.lan_addr.is_some();
+            let info = if !self.config.is_local_enabled() {
+                "Local access is off. Turn on Local mode to connect.".to_string()
+            } else if !lan && self.endpoint(Field::LocalAddr).is_ok_and(|a| !crate::web::auth_config::is_loopback_ip(a.ip())) {
+                "Enable LAN access for HTTPS or enter 127.0.0.1 for this computer.".into()
+            } else {
+                let scope = if lan { "LAN" } else { "This computer" };
+                format!("{scope}   {}", self.direct_url())
+            };
+            if !self.status.running || !self.config.is_local_enabled() || !lan {
+                push(&mut out, 9, clip(&format!("  {info}"),w), ROLE_ACCENT);
+            }
+            if rows >= 16 {
+                let note = if lan { "  HTTPS uses the Backmux LAN certificate. Use the server IP." }
+                    else { "  Turn on LAN access to connect from another device." };
+                push(&mut out, 10, clip(note,w),ROLE_NORMAL);
+            }
+        }
+
         // Certificate summary & token file path (never secrets)
-        if reserved_bottom >= 4 {
+        if let Some(reason) = self.setup.failure.as_deref().filter(|_| reserved_bottom >= 4) {
+            let lines = wrap_lines(&[reason], w.saturating_sub(2));
+            for (offset, line) in lines.iter().take(3).enumerate() {
+                push(&mut out, rows - 4 + offset, clip(&format!("  {line}"), w), ROLE_ERR);
+            }
+        } else if reserved_bottom >= 4 {
             let base = rows - 4;
+            let active = crate::web::listeners::lan_urls(&self.status, &self.setup.addresses);
+            if let Some(url) = active.first() {
+                push(&mut out, base, clip(&format!("  Connect   {url}"), w), ROLE_OK);
+                if let Some(other) = active.get(1) {
+                    push(&mut out, base+1, clip(&format!("            {other}"),w),ROLE_OK);
+                }
+            } else if self.page != Page::Local {
             let (ip_line, ip_role) = cert_line("IP", &self.status.ip_cert, w);
             push(&mut out, base, ip_line, ip_role);
             let (fq_line, fq_role) = cert_line("FQDN", &self.status.fqdn_cert, w);
             push(&mut out, base + 1, fq_line, fq_role);
+            }
             let tok_path = self
                 .status
                 .operator_token_path
@@ -207,7 +245,13 @@ impl WebPanel {
             push(&mut out, base + 2, clip_tail("  Token file: ", &tok_path, w), ROLE_DIM);
         }
 
-        let footer = if self.editing.is_some() {
+        let footer = if self.editing == Some(Field::Password) {
+            self.notice.as_deref().unwrap_or(" Minimum 8 characters   Enter Continue   Esc Cancel")
+        } else if let Some(msg) = self.notice.as_deref() {
+            msg
+        } else if reserved_bottom < 4 && self.setup.failure.is_some() {
+            self.setup.failure.as_deref().unwrap_or_default()
+        } else if self.editing.is_some() {
             " Enter Save  Esc Cancel"
         } else if self.help_mode {
             " Click or Enter any option for details  ? Exit help  Esc Close"

@@ -1,7 +1,6 @@
 //! Phase 1 CLI subcommands: `backmux web password`, `ca-export`, `oauth`, and `passkey`.
 use super::auth_config::{Fido2Mode, WebAuthConfig};
 use super::lan_ca::{ca_fingerprint_sha256, lan_ca_paths, load_or_create_lan_ca};
-use super::spake2p::create_verifier;
 use std::io::{BufRead, Write};
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -46,10 +45,7 @@ pub fn cmd_password(args: &[String], store_dir: &Path) -> Result<i32, String> {
             .map_err(|e| format!("Failed to read password from stdin: {e}"))?;
         Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string())
     };
-    let verifier = create_verifier(&pw)?;
-    let mut cfg = WebAuthConfig::load(store_dir);
-    cfg.spake2 = Some(verifier);
-    let path = cfg.save(store_dir)?;
+    let path = WebAuthConfig::set_password(store_dir, &pw)?;
     println!("Saved SPAKE2+ password verifier to {}", path.display());
     Ok(0)
 }

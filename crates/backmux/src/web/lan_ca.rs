@@ -88,7 +88,7 @@ pub fn issue_lan_server_pem(
     if let Some(host) = local_hostname() {
         dns_set.insert(host);
     }
-    for ip in local_interface_ips() {
+    for ip in local_interface_ips(false) {
         ip_set.insert(ip);
     }
     for san in extra_sans {
@@ -160,7 +160,7 @@ fn local_hostname() -> Option<String> {
 }
 
 #[cfg(unix)]
-fn local_interface_ips() -> Vec<IpAddr> {
+pub(crate) fn local_interface_ips(lan_only: bool) -> Vec<IpAddr> {
     let mut out = Vec::new();
     let mut ifaddrs: *mut libc::ifaddrs = std::ptr::null_mut();
     if unsafe { libc::getifaddrs(&mut ifaddrs) } != 0 {
@@ -170,7 +170,7 @@ fn local_interface_ips() -> Vec<IpAddr> {
     while !cur.is_null() {
         unsafe {
             let addr = (*cur).ifa_addr;
-            if !addr.is_null() {
+            if !addr.is_null() && (!lan_only || ((*cur).ifa_flags as i32 & (libc::IFF_LOOPBACK | libc::IFF_UP)) == libc::IFF_UP) {
                 match (*addr).sa_family as i32 {
                     libc::AF_INET => {
                         let sin = &*(addr as *const libc::sockaddr_in);
@@ -198,7 +198,7 @@ fn local_interface_ips() -> Vec<IpAddr> {
 }
 
 #[cfg(not(unix))]
-fn local_interface_ips() -> Vec<IpAddr> {
+pub(crate) fn local_interface_ips(_: bool) -> Vec<IpAddr> {
     Vec::new()
 }
 

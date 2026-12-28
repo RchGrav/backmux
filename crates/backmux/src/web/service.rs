@@ -1,0 +1,295 @@
+//! The web console runs as a retained, exit-tracked Backmux service. Listener
+//! status is an application readiness signal, never authority to signal a PID.
+use super::{
+    listeners,
+    server::{parse_args, ServerConfig},
+    state::{published_status, read_live_status, WebConfigFile, WebStatusFile},
+};
+use crate::{
+    api::{
+        launch::{LaunchMode, LaunchPlan, Termination, TerminationTarget},
+        Config, ExecutionRef, Host, LaunchSetting, ProcessObservation, ProcessState, RecordEdit,
+        Reply,
+    },
+    events::{DirWatcher, Notification},
+};
+use serde_json::json;
+use std::{
+    env, fs,
+    os::unix::fs::{symlink, PermissionsExt},
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const NAME: &str = "backmux-web";
+
+fn host(store: &Path) -> Result<Host, String> {
+    Host::open(Config {
+        store_dir: store.into(),
+        verbs: ["run", "server", "set", "start", "stop"]
+            .map(String::from)
+            .into(),
+        ..Default::default()
+    })
+    .map_err(|e| e.to_string())
+}
+
+fn diagnostic(reply: Reply) -> String {
+    reply.body["error"]["message"]
+        .as_str()
+        .unwrap_or("The process manager could not complete the web service operation.")
+        .trim()
+        .into()
+}
+
+fn observe(host: &mut Host, target: &str) -> Result<Option<ProcessObservation>, String> {
+    match host.observe_process(target) {
+        Ok(record) => Ok(Some(record)),
+        Err(reply) if reply.body["error"]["code"] == "not_found" => Ok(None),
+        Err(reply) => Err(diagnostic(reply)),
+    }
+}
+
+pub(super) fn is_current(store: &Path, status: &WebStatusFile) -> Result<bool, String> {
+    let Some(execution) = &status.execution else {
+        return Ok(false);
+    };
+    Ok(observe(&mut host(store)?, execution.process.id())?.is_some_and(|r| {
+        r.state == ProcessState::Running
+            && r.kind == "Service"
+            && r.records_exit
+            && r.execution.as_ref() == Some(execution)
+            && r.pid == status.pid.map(|pid| pid as i32)
+    }))
+}
+
+/// A retained launch reads the same saved settings as the Server panel, even
+/// when started from the process manager. A shell's inherited ID cannot opt in.
+pub(super) fn configuration(store: &Path, args: &[String]) -> Result<ServerConfig, String> {
+    if args != ["--managed"] {
+        return parse_args(args);
+    }
+    let id = env::var("BACKMUX_ID").map_err(|_| "Start the service with backmux web start.")?;
+    // The launcher confirms exec before publishing the process record. On
+    // restart the previous execution may still be visible until that write.
+    let mut host = host(store)?;
+    let mut watcher = DirWatcher::new();
+    if watcher.sync_dirs(&[store.into()].into()).is_empty() {
+        return Err("Cannot watch the web service record.".into());
+    }
+    let ready = Notification::new().map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let record = loop {
+        watcher.drain();
+        if let Some(record) = observe(&mut host, &id)?
+            .filter(|r| r.kind == "Service" && r.pid == Some(std::process::id() as i32))
+        {
+            break record;
+        }
+        if Instant::now() >= deadline {
+            return Err("Cannot identify this web service in the process manager.".into());
+        }
+        ready
+            .wait_with(Some(&watcher), Some(deadline))
+            .map_err(|e| e.to_string())?;
+    };
+    let cfg = WebConfigFile::load(store);
+    listeners::check(store, &cfg, &WebStatusFile::default())?;
+    let mut server = parse_args(&cfg.to_cli_args(None))?;
+    server.execution = Some(record.execution.ok_or("Missing web execution identity.")?);
+    Ok(server)
+}
+
+fn launch(host: &mut Host, project: Option<&Path>) -> Result<ExecutionRef, String> {
+    let exe = fs::canonicalize(crate::executable::resolve_unchanged_self_exe()?)
+        .map_err(|e| format!("Cannot resolve the Backmux executable. {e}"))?;
+    let exe = exe.to_str().ok_or("Invalid Backmux executable path.")?;
+    let argv = vec![exe.to_owned(), "web".into(), "--managed".into()];
+    let cwd = project
+        .map(|p| p.to_str().ok_or("Invalid web project path."))
+        .transpose()?;
+    if let Some(record) = observe(host, NAME)? {
+        let target = record.id.id();
+        let info = host
+            .call("process.inspect", json!({"target":target}), None)
+            .map_err(|e| e.to_string())?;
+        if record.kind != "Service"
+            || !record.records_exit
+            || info.body["data"]["record"]["argv"] != json!(argv)
+        {
+            return Err(format!(
+                "Another program uses the name {NAME}. Rename it before starting Web."
+            ));
+        }
+        if record.state == ProcessState::Running {
+            return record
+                .execution
+                .ok_or_else(|| "Missing web execution identity.".into());
+        }
+        if let Some(path) = cwd {
+            host.edit_process(
+                RecordEdit::Setting(LaunchSetting::Set {
+                    key: "working",
+                    value: path,
+                }),
+                target,
+            )
+            .map_err(diagnostic)?;
+        }
+        return host
+            .start(target)
+            .map_err(diagnostic)?
+            .execution
+            .ok_or_else(|| "Missing web execution identity.".into());
+    }
+    let mut plan = LaunchPlan::new(LaunchMode::Service, argv);
+    plan.name = Some(NAME.into());
+    plan.cwd = cwd.map(String::from);
+    plan.track_exit = true;
+    Ok(host.launch(plan).map_err(diagnostic)?.execution)
+}
+
+fn failure(host: &mut Host, execution: &ExecutionRef) -> String {
+    let id = execution.process.id();
+    let hint = format!("Run backmux logs {id} for details.");
+    let Ok(log) = host.read_execution_logs(execution) else {
+        return format!("Web server exited during startup. {hint}");
+    };
+    let line = log
+        .stderr
+        .lines()
+        .chain(log.stdout.lines())
+        .rev()
+        .find_map(|s| s.strip_prefix("backmux: "))
+        .unwrap_or("Web server exited during startup.");
+    format!("{line} {hint}")
+}
+
+pub fn start_service(
+    store: &Path,
+    project: Option<&Path>,
+    cfg_override: Option<WebConfigFile>,
+) -> Result<WebStatusFile, String> {
+    let web = store.join("web");
+    fs::create_dir_all(&web).map_err(|e| format!("Cannot create {}: {e}", web.display()))?;
+    fs::set_permissions(&web, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    // Listener publication and tracked exit are atomic writes in separate
+    // directories. Arm both before inspecting status or launching anything.
+    let mut watcher = DirWatcher::new();
+    if watcher.sync_dirs(&[web.clone(), store.into()].into()).len() != 2 {
+        return Err("Cannot watch web service readiness.".into());
+    }
+    let ready = Notification::new().map_err(|e| e.to_string())?;
+    let current = published_status(store);
+    if current.running {
+        if current.execution.is_none() {
+            return Err("A web server is running outside the web service. Stop it where it was launched before starting backmux-web.".into());
+        }
+        if !is_current(store, &current)? {
+            return Err("The web service execution changed. Check backmux ps.".into());
+        }
+        return Ok(current);
+    }
+    let cfg = match cfg_override {
+        Some(cfg) => {
+            cfg.validate()?;
+            cfg.save(store)?;
+            cfg
+        }
+        None => WebConfigFile::load(store),
+    };
+    listeners::check(store, &cfg, &current)?;
+    let mut host = host(store)?;
+    let execution = launch(&mut host, project)?;
+    let id = execution.process.id();
+    // Keep the historical log path for fresh installs. Never replace a
+    // previous release's log. The manager owns retention and log rotation.
+    let _ = symlink(format!("../{id}.log"), web.join("server.log"));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        watcher.drain();
+        let status = published_status(store);
+        let record = observe(&mut host, id)?
+            .filter(|r| r.execution.as_ref() == Some(&execution))
+            .ok_or("The web service was replaced during startup.")?;
+        if record.state != ProcessState::Running {
+            return Err(failure(&mut host, &execution));
+        }
+        if status.running
+            && status.execution.as_ref() == Some(&execution)
+            && record.pid == status.pid.map(|pid| pid as i32)
+        {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "Web server is still starting. Run backmux logs {id} for details."
+            ));
+        }
+        ready
+            .wait_with(Some(&watcher), Some(deadline))
+            .map_err(|e| e.to_string())?;
+    }
+}
+
+/// Preflight before stopping the exact execution. A name-only restart
+/// could select a different program after a rename or a concurrent start.
+pub fn restart_service(store: &Path, project: Option<&Path>) -> Result<WebStatusFile, String> {
+    listeners::check(store, &WebConfigFile::load(store), &read_live_status(store))?;
+    stop_service(store)?;
+    start_service(store, project, None)
+}
+
+pub fn stop_service(store: &Path) -> Result<WebStatusFile, String> {
+    let current = published_status(store);
+    // A native start can have a process record before it has a listener.
+    // A running listener must match its launch exactly. A stopped or absent
+    // status cannot select a process, so resolve the managed name instead.
+    let mut host = host(store)?;
+    let record = if current.running {
+        let execution = current.execution.as_ref().ok_or(
+            "This server was started outside the web service. Stop it where it was launched.",
+        )?;
+        observe(&mut host, execution.process.id())?
+            .filter(|r| {
+                r.execution.as_ref() == Some(execution)
+                    && r.pid == current.pid.map(|pid| pid as i32)
+            })
+            .ok_or("The web service execution changed. Check backmux ps.")?
+    } else {
+        match observe(&mut host, NAME)? {
+            Some(record) if record.state == ProcessState::Running => record,
+            _ => return Ok(current),
+        }
+    };
+    let execution = record
+        .execution
+        .as_ref()
+        .ok_or("Missing web execution identity.")?;
+    let info = host
+        .call("process.inspect", json!({"target":record.id}), None)
+        .map_err(|e| e.to_string())?;
+    let program = info.body["data"]["record"]["observed"]["argv"].as_array();
+    if !matches!(program.map(Vec::as_slice), Some([_, command, flag]) if command == "web" && flag == "--managed")
+        || record.kind != "Service"
+        || !record.records_exit
+        || info.body["data"]["execution"] != json!(execution)
+    {
+        return Err("The web service no longer matches its status. Check backmux ps.".into());
+    }
+    let stopped = host
+        .terminate(
+            Termination::Stop,
+            TerminationTarget::Execution(execution.clone()),
+        )
+        .map_err(diagnostic)?;
+    if stopped.cli_status != 0 {
+        return Err(format!(
+            "Cannot stop the web service. {}",
+            stopped.stderr.trim()
+        ));
+    }
+    host.wait_execution(execution, Duration::from_secs(5))
+        .map_err(diagnostic)?;
+    Ok(read_live_status(store))
+}

@@ -9,7 +9,8 @@ use super::auth_config::{
 use super::browser::launch_browser_with_code;
 use super::events::{spawn_watchers, EventHub};
 use super::lan_ca::issue_lan_server_pem;
-use super::server_loops::{serve_plain_loop, serve_tls_loop, LoopGate};
+use super::listeners::write_status_file;
+use super::server_loops::{serve_plain_loop, serve_tls_endpoints, LoopGate};
 use super::state::{CertSlotStatus, StatusTracker, WebMode, WebStatusFile};
 use super::tls_resolver::{
     build_server_config, ensure_ring_provider, load_certified_key_from_pem, DynamicCertResolver,
@@ -26,6 +27,7 @@ use tokio_rustls::TlsAcceptor;
 /// Runtime configuration parsed from `backmux web` / `backmux todo web`.
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
+    pub execution: Option<crate::api::ExecutionRef>,
     pub http_addr: SocketAddr,
     pub https_addr: SocketAddr,
     pub http_only: Option<SocketAddr>,
@@ -59,6 +61,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            execution: None,
             http_addr: "0.0.0.0:80".parse().unwrap(),
             https_addr: "0.0.0.0:443".parse().unwrap(),
             http_only: None,
@@ -181,7 +184,7 @@ pub fn parse_args(args: &[String]) -> Result<ServerConfig, String> {
 }
 
 pub fn run_cli(args: &[String], store_dir: PathBuf) -> Result<i32, String> {
-    let cfg = parse_args(args)?;
+    let cfg = super::service::configuration(&store_dir, args)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -265,10 +268,12 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     let tracker = StatusTracker::new(
         &store_dir,
         WebStatusFile {
+            execution: cfg.execution.clone(),
             pid: Some(std::process::id()),
             running: false,
             mode,
             tls: tls_active,
+            uses_lan_ca: tls_active && cfg.self_signed && cfg.tls_cert.is_none(),
             domains: cfg.domains.clone(),
             public_ip: cfg.public_ip.map(|ip| ip.to_string()),
             acme_production: cfg.acme_directory == LetsEncrypt::Production.url(),
@@ -329,7 +334,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             st.local_url = Some(format!("http://{host}:{}", bound.port()));
             st.public_url = cfg.domains.first().map(|d| format!("https://{d}"));
         });
-        write_status_file(cfg.status_file.as_deref(), None, Some(bound), false);
+        write_status_file(cfg.status_file.as_deref(), Some(bound), None, false);
         eprintln!("backmux web: listening on http://{bound} (--http-only / TLS terminated upstream)");
         if cfg.open_browser {
             launch_browser_with_code(&auth, "http", bound, cfg.domains.first().map(String::as_str));
@@ -356,8 +361,10 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             tls_resolver: None,
         };
         tracker.update(|st| {
-            st.running = true;
+            // Don't announce readiness until all requested listeners are bound.
+            st.running = !cfg.remote_enabled && cfg.proxy_http.is_none() && cfg.proxy_https.is_none();
             st.http_addr = Some(bound.to_string());
+            st.local_http_addr = Some(bound.to_string());
             st.local_url = Some(format!("http://{bound}"));
         });
         eprintln!("backmux web: local listener on http://{bound} (never PROXY protocol)");
@@ -388,6 +395,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             tls_provenance: TlsProvenanceCell::new(TlsProvenance::PlainHttp),
             tls_resolver: None,
         };
+        tracker.update(|st| st.proxy_http_addr = Some(bound.to_string()));
         eprintln!("backmux web: proxy HTTP listener on http://{bound}");
         if !cfg.remote_enabled && cfg.proxy_https.is_none() {
             tracker.update(|st| {
@@ -409,6 +417,11 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
 
     let resolver = Arc::new(DynamicCertResolver::new());
+    let tls_bind = if cfg.remote_enabled {
+        cfg.https_addr
+    } else {
+        cfg.proxy_https.unwrap_or(cfg.https_addr)
+    };
     let manual_tls = match (&cfg.tls_cert, &cfg.tls_key) {
         (Some(crt), Some(key)) => {
             let cert_pem = std::fs::read(crt).map_err(|e| format!("Failed to read {}: {e}", crt.display()))?;
@@ -429,6 +442,9 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             if let Some(ip) = cfg.public_ip {
                 sans.push(ip.to_string());
             }
+            for addr in [Some(tls_bind), cfg.proxy_https].into_iter().flatten() {
+                if !addr.ip().is_unspecified() { sans.push(addr.ip().to_string()); }
+            }
             sans.extend(cfg.domains.clone());
             let (cert_pem, key_pem) = issue_lan_server_pem(&store_dir, &sans)?;
             let loaded = load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes())?;
@@ -445,15 +461,18 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         (None, None) => false,
     };
 
-    let tls_bind = if cfg.remote_enabled {
-        cfg.https_addr
-    } else {
-        cfg.proxy_https.unwrap_or(cfg.https_addr)
-    };
     let https_listener = TcpListener::bind(tls_bind)
         .await
         .map_err(|e| format!("Failed to bind HTTPS listener {tls_bind}: {e}"))?;
     let https_bound = https_listener.local_addr().map_err(|e| e.to_string())?;
+
+    let proxy_tls = if let Some(addr) = cfg.proxy_https.filter(|_| cfg.remote_enabled) {
+        let listener = TcpListener::bind(addr).await
+            .map_err(|e| format!("Failed to bind --proxy-https {addr}: {e}"))?;
+        let bound = listener.local_addr().map_err(|e| e.to_string())?;
+        tracker.update(|st| st.proxy_https_addr = Some(bound.to_string()));
+        Some(listener)
+    } else { None };
 
     let mut http_bound = None;
     if !manual_tls {
@@ -547,12 +566,8 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         st.running = true;
         st.http_addr = http_bound.map(|a| a.to_string());
         st.https_addr = Some(https_bound.to_string());
-        st.local_url = Some(format!("https://{local_host}:{}", https_bound.port()));
-        st.public_url = cfg
-            .domains
-            .first()
-            .map(|d| format!("https://{d}"))
-            .or_else(|| cfg.public_ip.map(|ip| format!("https://{ip}")));
+        st.local_url.get_or_insert_with(|| format!("https://{local_host}:{}", https_bound.port()));
+        st.public_url = super::listeners::public_url(&cfg, https_bound.port());
     });
     write_status_file(cfg.status_file.as_deref(), http_bound, Some(https_bound), true);
     eprintln!("backmux web: listening on https://{https_bound}");
@@ -568,27 +583,14 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     loop_gate.tls_resolver = Some(Arc::clone(&resolver));
     let tls_cfg = build_server_config(resolver);
     let acceptor = TlsAcceptor::from(tls_cfg);
-    let res = serve_tls_loop(https_listener, acceptor, app, loop_gate, shutdown_rx).await;
+    let res = serve_tls_endpoints(
+        https_listener, proxy_tls, cfg.remote_enabled && cfg.proxy_http.is_some(),
+        acceptor, app, loop_gate, shutdown_rx,
+    ).await;
     tracker.update(|st| st.running = false);
     let _ = shutdown_tx.send(true);
     for h in bg_tasks {
         let _ = h.await;
     }
     res
-}
-
-fn write_status_file(
-    path: Option<&std::path::Path>,
-    http_addr: Option<SocketAddr>,
-    https_addr: Option<SocketAddr>,
-    tls: bool,
-) {
-    let Some(path) = path else { return };
-    let val = serde_json::json!({
-        "http_addr": http_addr.map(|a| a.to_string()),
-        "https_addr": https_addr.map(|a| a.to_string()),
-        "tls": tls,
-        "pid": std::process::id(),
-    });
-    let _ = super::acme::write_atomic_private(path, val.to_string().as_bytes());
 }

@@ -27,9 +27,9 @@ pub fn try_run_subcommand(
         "oauth" => Some(cli_auth::cmd_oauth(rest, store_dir)),
         "passkey" => Some(cli_auth::cmd_passkey(rest, store_dir)),
         "status" | "--status" => Some(cmd_status(store_dir)),
-        "start" => Some(cmd_start(store_dir)),
+        "start" => Some(cmd_start(store_dir, false)),
         "stop" => Some(cmd_stop(store_dir)),
-        "restart" => Some(cmd_restart(store_dir)),
+        "restart" => Some(cmd_start(store_dir, true)),
         _ => None,
     }
 }
@@ -103,6 +103,7 @@ fn cmd_status(store_dir: &Path) -> Result<i32, String> {
         .unwrap_or_else(|| manage::read_operator_token_path(store_dir).display().to_string());
     if st.running {
         println!("running pid={} url={} mode={} tls={}", st.pid.unwrap_or(0), url, st.mode.as_str(), st.tls);
+        super::listeners::print_active(&st);
     } else {
         println!("stopped url={} mode={} tls=false", url, cfg.mode.as_str());
     }
@@ -121,11 +122,16 @@ fn cmd_status(store_dir: &Path) -> Result<i32, String> {
     Ok(0)
 }
 
-fn cmd_start(store_dir: &Path) -> Result<i32, String> {
+fn cmd_start(store_dir: &Path, restart: bool) -> Result<i32, String> {
     let cwd = std::env::current_dir().ok();
-    let st = manage::start_service(store_dir, cwd.as_deref(), None)?;
+    let st = if restart {
+        manage::restart_service(store_dir, cwd.as_deref())?
+    } else {
+        manage::start_service(store_dir, cwd.as_deref(), None)?
+    };
     let cfg = WebConfigFile::load(store_dir);
     println!("running pid={} url={}", st.pid.unwrap_or(0), manage::local_base_url(&st, &cfg));
+    super::listeners::print_active(&st);
     Ok(0)
 }
 
@@ -133,9 +139,4 @@ fn cmd_stop(store_dir: &Path) -> Result<i32, String> {
     let st = manage::stop_service(store_dir)?;
     println!("{}", if st.running { "stopping" } else { "stopped" });
     Ok(0)
-}
-
-fn cmd_restart(store_dir: &Path) -> Result<i32, String> {
-    let _ = manage::stop_service(store_dir);
-    cmd_start(store_dir)
 }

@@ -36,12 +36,31 @@ pub struct LoopGate {
     pub tls_resolver: Option<Arc<super::tls_resolver::DynamicCertResolver>>,
 }
 
+// HTTP/2 carries the target in :authority. Give all Host-based checks the
+// same authority and reject ambiguous requests before forwarding to Axum.
+fn normalize_authority<B>(req: &mut HyperRequest<B>) -> Result<(), &'static str> {
+    use hyper::header::{HeaderValue, HOST};
+    if req.version() != hyper::Version::HTTP_2 {
+        return Ok(());
+    }
+    let Some(authority) = req.uri().authority() else {
+        return Err("Missing HTTP/2 authority.");
+    };
+    let host = HeaderValue::from_str(authority.as_str()).map_err(|_| "Invalid HTTP/2 authority.")?;
+    if req.headers().get_all(HOST).iter().any(|h| !h.as_bytes().eq_ignore_ascii_case(host.as_bytes())) {
+        return Err("Conflicting Host and HTTP/2 authority.");
+    }
+    req.headers_mut().insert(HOST, host);
+    Ok(())
+}
+
 fn check_request_gate(
     req: &mut HyperRequest<Incoming>,
     peer_addr: SocketAddr,
     client_addr: SocketAddr,
     gate: &LoopGate,
 ) -> Result<(), &'static str> {
+    normalize_authority(req)?;
     let via_trusted_proxy = is_trusted_proxy(client_addr.ip(), &gate.trusted_proxies);
     let effective_ip = resolve_client_ip_headers(client_addr, &gate.trusted_proxies, req.headers())?;
     let proxy_enabled = gate.proxy_protocol || !gate.trusted_proxies.is_empty();
@@ -113,6 +132,33 @@ pub async fn serve_plain_loop(
     Ok(())
 }
 
+pub(super) async fn serve_tls_endpoints(
+    https_listener: TcpListener,
+    proxy_tls: Option<TcpListener>,
+    separate_http_proxy: bool,
+    acceptor: TlsAcceptor,
+    app: axum::Router,
+    mut gate: LoopGate,
+    shutdown: watch::Receiver<bool>,
+) -> Result<(), String> {
+    // A dedicated proxy listener owns the proxy protocol and its trust list.
+    // Direct HTTPS clients must never have to send proxy metadata.
+    let proxy_gate = gate.clone();
+    if separate_http_proxy || proxy_tls.is_some() {
+        gate.proxy_protocol = false;
+        gate.trusted_proxies = Arc::from([]);
+    }
+    let Some(listener) = proxy_tls else {
+        return serve_tls_loop(https_listener, acceptor, app, gate, shutdown).await;
+    };
+    let direct = serve_tls_loop(https_listener, acceptor.clone(), app.clone(), gate, shutdown.clone());
+    let proxy = serve_tls_loop(listener, acceptor, app, proxy_gate, shutdown);
+    tokio::select! {
+        result = direct => result,
+        result = proxy => result,
+    }
+}
+
 pub async fn serve_tls_loop(
     listener: TcpListener,
     acceptor: TlsAcceptor,
@@ -176,4 +222,28 @@ pub async fn serve_tls_loop(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::web::auth::check_same_origin;
+    use hyper::{header::{HOST, ORIGIN}, Version};
+
+    #[test]
+    fn h2_login_checks_the_actual_authority_including_the_port() {
+        let mut req = HyperRequest::builder()
+            .version(Version::HTTP_2)
+            .uri("https://10.20.30.247:8443/api/auth/session")
+            .header(ORIGIN, "https://10.20.30.247:8443")
+            .body(()).unwrap();
+        normalize_authority(&mut req).unwrap();
+        assert!(check_same_origin(req.headers()));
+        for origin in ["https://10.20.30.247:8444", "https://example.org"] {
+            req.headers_mut().insert(ORIGIN, origin.parse().unwrap());
+            assert!(!check_same_origin(req.headers()));
+        }
+        req.headers_mut().insert(HOST, "example.org".parse().unwrap());
+        assert!(normalize_authority(&mut req).is_err());
+    }
 }
