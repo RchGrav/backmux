@@ -257,11 +257,7 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 "$BM" send fxhost -k C-Space k >/dev/null || fail "Ctrl-Space k failed"
 "$BM" wait "$second" --exit --timeout 8000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "the second shell did not exit"; }
 
-"$BM" send fxhost --text 'exit' -k Enter >/dev/null || fail "exit fxhost inner shell failed"
-"$BM" wait fxhost --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "fxhost did not show empty workspace"; }
-
-# Closing the last shell leaves the resident console in raw mode. A new
-# program must receive CR LF unchanged, even with effects enabled.
+# Closing a sibling must leave the next program's raw input intact.
 before=$("$BM" ps -q | sort)
 seq=$("$BM" send fxhost --seq -k C-Space -k Enter)
 "$BM" wait fxhost --since "$seq" --regex '[$#%>]' --timeout 5000 || fail "new shell after last close"
@@ -274,8 +270,8 @@ probe=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 "$BM" send fxhost --text $'\r\n'
 "$BM" wait "$probe" --match '0d 0a' --timeout 5000 || { "$BM" screenshot "$probe" >&2; fail "console changed CR LF"; }
 "$BM" send fxhost --text exit -k Enter
-"$BM" wait fxhost --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 || fail "raw probe shell exit"
-"$BM" send fxhost -k C-Space x >/dev/null || fail "exit fxhost failed"
+"$BM" wait "$probe" --exit --timeout 8000 || fail "raw probe shell exit"
+"$BM" send fxhost --text 'exit' -k Enter || fail "exit fxhost inner shell failed"
 "$BM" wait fxhost --exit --timeout 8000 >/dev/null || fail "fxhost did not exit cleanly"
 
 # 5. Click opposite ends of the seven-column outlet. The two maps
@@ -359,8 +355,6 @@ if [ -n "$split_pane" ]; then
   "$BM" end "$split_pane" >/dev/null || fail "end split_pane failed"
 fi
 "$BM" send drainhost --text exit -k Enter
-"$BM" wait drainhost --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 >/dev/null || { "$BM" screenshot drainhost >&2; fail "drainhost did not show empty workspace"; }
-"$BM" send drainhost -k C-Space x
 "$BM" wait drainhost --exit --timeout 8000 >/dev/null
 
 # 6. Attach key passthrough, Record Manager placement, and
@@ -431,8 +425,6 @@ if "$BM" screenshot esc_repro | grep -q 'Special effects'; then fail "Effects mo
 "$BM" wait esc_repro --match 'ESC_MOUSE' --timeout 5000 || { "$BM" screenshot esc_repro >&2; fail "Escape+mouse did not return input to shell"; }
 if "$BM" screenshot esc_repro | grep -q 'Special effects'; then fail "Effects modal stayed open after Escape+mouse"; fi
 "$BM" send esc_repro --text 'exit' -k Enter >/dev/null || fail "exit esc_repro inner shell failed"
-"$BM" wait esc_repro --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 >/dev/null || { "$BM" screenshot esc_repro >&2; fail "esc_repro did not show empty workspace"; }
-"$BM" send esc_repro -k C-Space x >/dev/null || fail "exit esc_repro failed"
 "$BM" wait esc_repro --exit --timeout 8000 || fail "esc_repro did not exit"
 
 if "$BM" ps -q | grep -q .; then

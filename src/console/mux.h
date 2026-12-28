@@ -270,6 +270,7 @@ struct mux {
     /* backmux shell: the compositor from the start, for good (never handed
      * back to plain attach), with the bar and chat */
     bool resident;
+    bool last_pane_closed; /* Distinguish closing a shell from visiting an empty shared zone. */
     int arows; /* the rows the panes share: the terminal's, less the bar's */
     /* the bar: its counters, the machine's load, and where its buttons are */
     int n_tty, n_scroll, n_ended;

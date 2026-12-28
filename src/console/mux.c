@@ -40,7 +40,7 @@ static void drop_ended(struct mux *m) {
             if (to) snprintf(back, sizeof(back), "%s", to->id);
             bool detached = detaching(m, p);
             if (!detached && mux_play_on(m, p)) continue;
-            if (!m->resident && detached && mux_pane_here(m) == 1) {
+            if (detached && mux_pane_here(m) == 1) {
                 /* the last pane let go: leave the terminal cleanly */
                 mux_fx_on_last_detach(m);
                 backmux_console_note_detached(NULL);
@@ -66,7 +66,10 @@ static void drop_ended(struct mux *m) {
             i = -1; /* the window may have closed up: look again from the start */
         }
     }
-    if (any) mux_settle(m);
+    if (any) {
+        mux_settle(m);
+        m->last_pane_closed = mux_pane_here(m) == 0;
+    }
     for (int i = 0; back[0] && i < MUX_SLOTS; i++) /* the pane it was opened from, by backmux NAME */
         if (m->base[i] && !m->base[i]->ended && !strcmp(m->base[i]->id, back)) mux_set_focus(m, m->base[i]), back[0] = '\0';
 }
@@ -237,7 +240,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
     drop_ended(m);
     if (mux_fx_detach_ready(m)) return BM_DETACH;
-    bool leaving = !m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m);
+    if (m->last_pane_closed && mux_pane_here(m)) m->last_pane_closed = false;
+    bool leaving = m->fl != FL_MANAGER && !mux_pane_here(m) && (m->last_pane_closed || !mux_share_keeps_open(m));
     if (leaving && !mux_fx_close_holding(m)) return 0;
     /* Only a terminal exit hands input to the caller. A pane closing in a
      * resident console or another shared zone must leave raw input intact. */
