@@ -469,6 +469,19 @@ drag_window_handle() {
   [ "$got" = "$5" ] || { echo "drag from $1,$2 gave x y width height $got, expected $5" >&2; "$BACKMUX_TEST_BIN" screenshot term --ruler >&2; return 1; }
 }
 
+test_window_panel_zoom_off() {
+  local c r
+  four_panes || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
+  wait_zoom 1 && wait_screen term 'Zoom off' || return 1
+  read -r c r < <(screen_pos_last term 'Zoom off') || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$r" || return 1
+  wait_zoom 0 && wait_gone term 'Zoom off' && wait_screen term 'Window Panel' || return 1
+  drag_window_handle 1 0 8 3 '1 1 1 1' || return 1
+  out_has '██━███━██' "$BACKMUX_TEST_BIN" screenshot term || return 1
+  "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
+}
+
 test_windows_panel_handles() {
   four_panes || return 1
   # Shrink from the inner cell of the top left pair. Each gap must
@@ -548,6 +561,7 @@ test_view_worker_stack() {
 register_view_size_tests() {
   run_test "A visible home has priority over a clipped neighbor when panes expand" test_view_clipped_home
   run_test "A full-height lead shares the window with five or six evenly stacked workers" test_view_worker_stack
+  run_test "Zoom off restores the Window Panel handles without closing it" test_window_panel_zoom_off
   run_test "Window Panel moves from the center and resizes from every corner" test_windows_panel_handles
   run_test "Zoom sends one resize before the pane edges finish moving" test_motion_zoom
   run_test "Resizing the terminal keeps the zoomed pane visible and receiving input" test_zoomed_terminal_resize
