@@ -83,7 +83,6 @@ struct bm_console {
     struct backmux_term_signals signals;
     int input, requests, changes_fd, web_fd, scroll_fd, record_index_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons, image;
-    bool input_handed_off;
 };
 
 static void fold_due(int64_t *slot, int64_t due) {
@@ -224,7 +223,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     }
     (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
     drop_ended(m);
-    if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m)) return 0;
+    if (m->last_pane_closed && mux_pane_here(m)) m->last_pane_closed = false;
+    if (m->fl != FL_MANAGER && !mux_pane_here(m) && (m->last_pane_closed || !mux_share_keeps_open(m))) return 0;
     /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->settings_ui.open && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&

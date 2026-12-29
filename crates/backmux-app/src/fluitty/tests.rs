@@ -101,6 +101,7 @@ fn reconnect_reuses_session_without_stale_receipts() {
                 raw.as_ptr(),
                 previous,
                 [false; 12].as_ptr(),
+                [0; 12].as_ptr(),
                 [rows, cols, 0, 0].as_ptr(),
                 [0; 10].as_ptr(),
                 b"".as_ptr(),
@@ -182,6 +183,7 @@ fn failed_write_does_not_advance_display() {
                 raw.as_ptr(),
                 std::ptr::null(),
                 [true].as_ptr(),
+                [0].as_ptr(),
                 [1, 1, 0, 0].as_ptr(),
                 modes.as_ptr(),
                 b"".as_ptr(),
@@ -197,4 +199,53 @@ fn failed_write_does_not_advance_display() {
         assert!(sink.presenter.has_in_flight());
         bm_present_drop(handle);
     }
+}
+
+#[test]
+fn role_only_edits_damage_both_cursor_positions_and_retain_color_origin() {
+    let mut raw = [BackmuxCell {
+        ch: 65,
+        width: 1,
+        flags: 3,
+        ..Default::default()
+    }; 5];
+    raw[1].flags = 12;
+    raw[1].fg_idx = 42;
+    raw[1].fg = [1, 2, 3];
+    raw[2].flags = 0;
+    raw[2].bg = [20, 30, 40];
+    raw[3].attrs = crate::cell::BACKMUX_ATTR_REVERSE;
+    raw[3].flags = 2;
+    let chrome = [false, false, true, false, true];
+    let mut g = Grid::default();
+    g.update_roles(&raw, None, 5, marks, &chrome, &[], Some(0))
+        .unwrap();
+    assert!(g.cells[0].semantic.contains(SemanticFlags::CURSOR));
+    let mut roles = [0; 5];
+    roles[2] = SemanticFlags::SELECTION;
+    roles[4] = SemanticFlags::DIVIDER;
+    g.update_roles(&raw, Some(&raw), 5, marks, &chrome, &roles, Some(1))
+        .unwrap();
+    assert_eq!(g.runs.len(), 2);
+    assert_eq!((g.runs[0].col_start, g.runs[0].col_end), (0, 3));
+    assert_eq!(g.cells[0].semantic.0, SemanticFlags::TEXT_GLYPH);
+    assert_eq!(g.cells[0].bg.provenance, ColorProvenance::Default);
+    assert_eq!(g.cells[1].fg.provenance, ColorProvenance::Indexed(42));
+    assert_eq!(g.cells[1].fg.rgb, [1, 2, 3]);
+    assert_eq!(
+        g.cells[1].semantic.0,
+        SemanticFlags::TEXT_GLYPH | SemanticFlags::CURSOR | SemanticFlags::EXPLICIT_BLACK_BG
+    );
+    assert_eq!(g.chrome[2].bg, ColorSpec::truecolor(20, 30, 40));
+    assert_eq!(
+        g.chrome[2].semantic.0,
+        SemanticFlags::TEXT_GLYPH | SemanticFlags::PROTECTED_CHROME | SemanticFlags::SELECTION
+    );
+    assert!(g.cells[3]
+        .semantic
+        .contains(SemanticFlags::EXPLICIT_BLACK_BG));
+    assert_eq!(
+        g.chrome[4].semantic.0,
+        SemanticFlags::DIVIDER | SemanticFlags::PROTECTED_CHROME
+    );
 }

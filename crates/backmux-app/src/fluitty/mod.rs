@@ -75,6 +75,7 @@ struct Grid {
 }
 
 impl Grid {
+    #[cfg(test)]
     fn update(
         &mut self,
         raw: &[BackmuxCell],
@@ -82,6 +83,20 @@ impl Grid {
         cols: u16,
         marks: GetMarks,
         mask: &[bool],
+    ) -> Option<()> {
+        self.update_roles(raw, previous, cols, marks, mask, &[], None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_roles(
+        &mut self,
+        raw: &[BackmuxCell],
+        previous: Option<&[BackmuxCell]>,
+        cols: u16,
+        marks: GetMarks,
+        mask: &[bool],
+        roles: &[u8],
+        cursor: Option<usize>,
     ) -> Option<()> {
         self.runs.clear();
         self.runs
@@ -106,7 +121,21 @@ impl Grid {
             for (x, c) in row.iter().enumerate() {
                 let index = start + x;
                 let protected = *mask.get(index)?;
+                let mut role = roles.get(index).copied().unwrap_or_default();
+                if cursor == Some(index) {
+                    role |= SemanticFlags::CURSOR;
+                }
+                if protected {
+                    role |= SemanticFlags::PROTECTED_CHROME;
+                }
+                let prior = if protected {
+                    self.chrome[index].semantic
+                } else {
+                    self.cells[index].semantic
+                };
                 if !rebuild
+                    && prior.0 & !(SemanticFlags::TEXT_GLYPH | SemanticFlags::EXPLICIT_BLACK_BG)
+                        == role
                     && previous?.get(index) == Some(c)
                     && protected
                         == self.chrome[index]
@@ -123,9 +152,8 @@ impl Grid {
                     continue;
                 }
                 span.get_or_insert(x as u16);
-                let mut cell = convert(c, marks, &mut self.clusters)?;
+                let mut cell = convert(c, marks, SemanticFlags(role), &mut self.clusters)?;
                 if protected {
-                    cell.semantic = SemanticFlags(SemanticFlags::PROTECTED_CHROME);
                     self.chrome[index] = cell;
                     self.cells[index] = CellRecord::default();
                 } else {
@@ -149,7 +177,12 @@ impl Grid {
     }
 }
 
-fn convert(c: &BackmuxCell, marks: GetMarks, table: &mut ClusterTable) -> Option<CellRecord> {
+fn convert(
+    c: &BackmuxCell,
+    marks: GetMarks,
+    semantic: SemanticFlags,
+    table: &mut ClusterTable,
+) -> Option<CellRecord> {
     let mut buf = ['\0'; MAX_COMBINING_MARKS];
     let mut n = 0;
     if c.marks != 0 {
@@ -167,7 +200,7 @@ fn convert(c: &BackmuxCell, marks: GetMarks, table: &mut ClusterTable) -> Option
             n += 1;
         }
     }
-    project(c, &buf[..n], SemanticFlags::NONE, table)
+    project(c, &buf[..n], semantic, table)
 }
 
 // Input arrays and callbacks come from mux_present.c for the duration of one synchronous call.
@@ -177,6 +210,7 @@ unsafe extern "C" fn bm_present_frame(
     raw: *const BackmuxCell,
     previous: *const BackmuxCell,
     chrome: *const bool,
+    roles: *const u8,
     dims: *const u16,
     modes: *const u8,
     title: *const u8,
@@ -187,6 +221,7 @@ unsafe extern "C" fn bm_present_frame(
     if handle.is_null()
         || raw.is_null()
         || chrome.is_null()
+        || roles.is_null()
         || dims.is_null()
         || modes.is_null()
         || title.is_null()
@@ -247,7 +282,15 @@ unsafe extern "C" fn bm_present_frame(
     let previous = if reset { None } else { previous };
     // SAFETY: the host owns a parallel boolean plane for the entire grid.
     let mask = unsafe { std::slice::from_raw_parts(chrome, raw.len()) };
-    if sink.grid.update(raw, previous, cols, marks, mask).is_none() {
+    // SAFETY: one semantic byte per host cell, borrowed until return.
+    let roles = unsafe { std::slice::from_raw_parts(roles, raw.len()) };
+    let cursor = (m[0] != 0)
+        .then_some(usize::from(cursor_row) * usize::from(cols) + usize::from(cursor_col));
+    if sink
+        .grid
+        .update_roles(raw, previous, cols, marks, mask, roles, cursor)
+        .is_none()
+    {
         return -1;
     }
     let profile = sink.presenter.profile_mut();

@@ -24,7 +24,7 @@ int mux_present(struct mux *m, const struct comp_want *w) {
                        w->bracketed_paste, w->focus_report, w->mouse, c->sync_output, w->bell, mux_bar_on(m)};
     char title[256];
     comp_sanitize_title(w->title, title, sizeof(title));
-    if (bm_present_frame(&m->presenter, c->frame, previous, c->chrome, dims, modes, title, strlen(title),
+    if (bm_present_frame(&m->presenter, c->frame, previous, c->chrome, c->roles, dims, modes, title, strlen(title),
                          backmux_marks, backmux_write_all)) {
         comp_invalidate(c);
         return -1;

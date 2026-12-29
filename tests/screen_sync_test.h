@@ -104,12 +104,18 @@ static void test_synchronized_update_2026(void) {
     reply[rlen] = '\0';
     CHECK(!strcmp(reply, "\033[?2026;2$y"), "DECRPM inactive reply: %s", reply);
 
+    uint64_t id, same;
+    const struct backmux_snapshot *view = backmux_screen_view(s, &id);
+    CHECK(view && id && view == backmux_screen_view(s, &same) && id == same, "stable published view");
+    const struct backmux_cell *storage = view->cells;
     /* Split ?2026h latches snapshot and freezes pub_gen across partial writes. */
     uint64_t g0 = backmux_screen_pub_gen(s);
     feed(s, "\033[?20");
     feed(s, "26h\033[2J\033[HPART1");
     CHECK(backmux_screen_sync_active(s), "sync active after split ?2026h");
     CHECK(backmux_screen_pub_gen(s) == g0, "pub_gen unchanged while sync open");
+    view = backmux_screen_view(s, &same);
+    CHECK(view && same == id && view->cells[0].ch == 'O', "view honors the open latch");
     CHECK(backmux_screen_snapshot(s, &snap) == 0, "snapshot valid during sync");
     snap_row_text(&snap, 0, line, sizeof(line));
     backmux_snapshot_free(&snap);
@@ -126,6 +132,8 @@ static void test_synchronized_update_2026(void) {
     CHECK(!backmux_screen_sync_active(s), "sync cleared on ?2026l");
     CHECK(backmux_screen_pub_gen(s) > g0, "pub_gen advances on ?2026l");
     row_text(s, 0, line, sizeof(line));
+    view = backmux_screen_view(s, &same);
+    CHECK(view && same == id && view->cells == storage && storage[0].ch == 'P', "release updates in place");
     CHECK(!strcmp(line, "PART1 PART2"), "released frame visible: %s", line);
 
     /* Combined ?25;2026h opens sync; ESC c (RIS) releases it. */

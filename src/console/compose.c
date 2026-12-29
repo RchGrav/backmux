@@ -25,6 +25,7 @@ void comp_free(struct compositor *c) {
     free(c->frame);
     free(c->shown);
     free(c->chrome);
+    free(c->roles);
     free(c);
 }
 
@@ -63,7 +64,9 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
     size_t n = (size_t)rows * (size_t)cols;
     struct backmux_cell *frame = calloc(n, sizeof(*frame)), *shown = calloc(n, sizeof(*shown));
     bool *chrome = calloc(n, sizeof(*chrome));
-    if (!frame || !shown || !chrome) {
+    uint8_t *roles = calloc(n, 1);
+    if (!frame || !shown || !chrome || !roles) {
+        free(roles);
         free(chrome);
         free(frame);
         free(shown);
@@ -72,9 +75,11 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
     free(c->frame);
     free(c->shown);
     free(c->chrome);
+    free(c->roles);
     c->frame = frame;
     c->shown = shown;
     c->chrome = chrome;
+    c->roles = roles;
     c->rows = rows;
     c->cols = cols;
     /* A resized terminal has rearranged what it showed: repaint it all. Its
@@ -129,6 +134,9 @@ void comp_size(const struct compositor *c, int *rows, int *cols) {
 void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
     if (!c->frame) return;
     c->overlay = false;
+    c->view_count = 0;
+    c->transient = base != NULL;
+    memset(c->roles, 0, (size_t)c->rows * c->cols);
     memset(c->chrome, 0, (size_t)c->rows * c->cols * sizeof(*c->chrome));
     for (int r = 0; r < c->rows; r++) {
         struct backmux_cell *row = c->frame + (size_t)r * c->cols;
@@ -161,10 +169,7 @@ void comp_overlay_cursor(struct compositor *c, struct comp_want *want) {
     c->overlay_cursor = want;
 }
 
-/* A pane: snap's top-left rows x cols drawn at (row, col), clipped to the
- * frame. A wide character cut by the pane's right edge becomes a blank, as
- * one cut by the terminal's edge does. Why a blit and not a base layer:
- * with panes, several programs' screens share one frame. */
+/* Clip the pane's top-left rectangle. Blank wide glyphs split by a clip edge. */
 void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int row, int col, int rows, int cols) {
     if (!c->frame || !snap) return;
     struct comp_want *cur = c->overlay_cursor;
@@ -188,6 +193,7 @@ void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int ro
                 cell.width = 1;
             }
             dst[fc] = cell;
+            c->roles[(size_t)fr * c->cols + fc] = 0;
             c->chrome[(size_t)fr * c->cols + fc] = c->overlay;
         }
     }
@@ -243,6 +249,7 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
         cur->cursor_visible = false;
     unpair(c, cells, col);
     if (w == 2) unpair(c, cells, col + 1);
+    memset(c->roles + (size_t)row * c->cols + col, 0, w);
     c->chrome[(size_t)row * c->cols + col] = true;
     if (w == 2) c->chrome[(size_t)row * c->cols + col + 1] = true;
     cells[col].ch = cp;
@@ -257,12 +264,13 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
 }
 
 /* Preserve the glyphs and their widths when changing the selection. */
-void comp_restyle(struct compositor *c, int row, int col, int width, const struct comp_style *st) {
+void comp_restyle(struct compositor *c, int row, int col, int width, const struct comp_style *st, bool selected) {
     if (!c->frame || row < 0 || row >= c->rows) return;
     for (int x = col; x < col + width && x < c->cols; x++) {
         if (x < 0) continue;
         struct backmux_cell *cell = &c->frame[(size_t)row * c->cols + x];
         c->chrome[(size_t)row * c->cols + x] = true;
+        c->roles[(size_t)row * c->cols + x] = selected ? BM_SELECTION : 0;
         bool concealed = cell->attrs & BACKMUX_ATTR_CONCEAL;
         style_cell(cell, st);
         if (concealed) cell->attrs |= BACKMUX_ATTR_CONCEAL;

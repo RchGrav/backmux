@@ -43,6 +43,20 @@ pub(super) fn project(
         ch if c.width > 0 => table.intern(char::from_u32(ch)?, marks),
         _ => return None,
     };
+    let mut semantic = semantic;
+    if !matches!(glyph, GlyphRef::Blank | GlyphRef::Scalar(' '))
+        && !semantic.contains(SemanticFlags::DIVIDER)
+    {
+        semantic.0 |= SemanticFlags::TEXT_GLYPH;
+    }
+    let background = if c.attrs & BACKMUX_ATTR_REVERSE != 0 {
+        fg
+    } else {
+        bg
+    };
+    if background.rgb == [0; 3] && background.provenance != ColorProvenance::Default {
+        semantic.0 |= SemanticFlags::EXPLICIT_BLACK_BG;
+    }
     Some(CellRecord {
         fg,
         bg,

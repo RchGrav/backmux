@@ -88,8 +88,8 @@ void mux_scene_prepare(struct mux *m) {
         .bar = bar, .names = mux_info_on(m), .local = storm || (local && valid),
         .thunder = storm || sky->thunder, .air = storm ? BM_NORMAL : sky->air,
         .sky = {sky->arc, sky->daylight, storm ? 1.f : sky->cloud, sky->latitude, sky->sidereal, sky->moon},
-        .borders = !m->dry && m->borders.w == c->cols && m->borders.h == c->rows - (int)bar &&
-                   m->borders.h > 0 ? m->borders.cell : NULL,
+        .views = c->views, .view_count = c->transient ? 0 : c->view_count,
+        .borders = c->roles,
         .snowman = m->scene.snowman, .living = m->scene.living, .clear = m->scene.clear,
     };
     m->scene.living = m->scene.clear = m->scene.snowman = false;

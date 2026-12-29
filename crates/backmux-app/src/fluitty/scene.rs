@@ -3,7 +3,10 @@
 use super::*;
 #[path = "environment.rs"]
 mod environment;
+#[path = "surfaces.rs"]
+mod surfaces;
 use fluitty_host_adapter::HostEngineSession;
+use surfaces::View;
 
 #[repr(C)]
 pub(super) struct Input {
@@ -23,13 +26,17 @@ pub(super) struct Input {
     thunder: bool,
     air: u8,
     sky: [f32; 6],
+    views: *const View,
+    view_count: usize,
     borders: *const u8,
 }
 
 pub(super) struct Scene {
     pub engine: HostEngineSession,
     source: Grid,
-    shadow: Vec<BackmuxCell>,
+    views: Vec<View>,
+    owners: Vec<u8>,
+    layout_seq: u64,
     changes: Vec<SemanticOp>,
     shape: (u16, u16),
     revision: SourceRevision,
@@ -66,11 +73,13 @@ impl Scene {
         Some(Self {
             engine,
             source: Grid::default(),
-            shadow: Vec::new(),
+            views: Vec::new(),
+            owners: Vec::new(),
+            layout_seq: 0,
             changes: Vec::new(),
             shape: (0, 0),
             revision: SourceRevision {
-                pane_id: 1,
+                pane_id: 0,
                 ..Default::default()
             },
             environment: false,
@@ -82,116 +91,6 @@ impl Scene {
             last: now,
             due: None,
         })
-    }
-
-    fn sync(
-        &mut self,
-        rows: u16,
-        cols: u16,
-        raw: &[BackmuxCell],
-        mask: &[bool],
-        marks: GetMarks,
-        borders: &[u8],
-    ) -> Option<()> {
-        let resized = self.shape != (rows, cols);
-        if !resized
-            && self.shadow == raw
-            && self
-                .source
-                .chrome
-                .iter()
-                .zip(mask)
-                .all(|(c, m)| c.semantic.contains(SemanticFlags::PROTECTED_CHROME) == *m)
-        {
-            return Some(());
-        }
-        let previous = if resized {
-            None
-        } else {
-            Some(self.shadow.as_slice())
-        };
-        self.source.update(raw, previous, cols, marks, mask)?;
-        self.revision.commit_seq += 1;
-        if resized {
-            self.revision.buffer_epoch += 1;
-            self.shape = (rows, cols);
-            if let Some(id) = self.living.take() {
-                self.engine.cancel_plan(id).ok()?;
-            }
-        }
-        // feed_semantic_ops refreshes the whole canvas once per call.
-        // Keep row order, but submit at most one batch per source commit.
-        self.changes.clear();
-        self.changes.try_reserve(self.source.runs.len()).ok()?;
-        for &run in &self.source.runs {
-            let i = usize::from(run.row) * usize::from(cols);
-            let span = i + usize::from(run.col_start)..i + usize::from(run.col_end);
-            for j in span.clone() {
-                let c = &mut self.source.cells[j];
-                // Only host-tagged divider cells may influence flow.
-                // Their visible glyph remains in protected chrome.
-                if mask[j] && borders.get(j).is_some_and(|b| *b != 0) && run.row > 0 {
-                    *c = self.source.chrome[j];
-                    c.semantic = SemanticFlags(SemanticFlags::DIVIDER);
-                    continue;
-                }
-                match c.glyph {
-                    GlyphRef::Blank | GlyphRef::Scalar(' ') => c.glyph = GlyphRef::Blank,
-                    _ => c.semantic = SemanticFlags(SemanticFlags::TEXT_GLYPH),
-                }
-            }
-            // The engine releases only the half-open columns in a run.
-            // Never widen a hole through an intact or color-only support.
-            if resized {
-                continue;
-            }
-            let mut changed = span
-                .filter(|&j| self.shadow[j].ch != raw[j].ch || self.shadow[j].marks != raw[j].marks)
-                .peekable();
-            while let Some(start) = changed.next() {
-                let mut end = start + 1;
-                while changed.next_if_eq(&end).is_some() {
-                    end += 1;
-                }
-                self.changes.try_reserve(1).ok()?;
-                self.changes.push(SemanticOp::WriteRun {
-                    revision: self.revision,
-                    run: DamageRun {
-                        row: run.row,
-                        col_start: (start - i) as u16,
-                        col_end: (end - i) as u16,
-                    },
-                    payload: None,
-                });
-            }
-        }
-        if !self.changes.is_empty() {
-            self.engine.feed_semantic_ops(&self.changes);
-        }
-        self.shadow.clear();
-        self.shadow.extend_from_slice(raw);
-        self.engine
-            .sync_snapshot_with_font(
-                &TerminalSnapshotView {
-                    source: self.revision,
-                    scroll: ScrollLineage::default(),
-                    rows,
-                    cols,
-                    cursor_row: 0,
-                    cursor_col: 0,
-                    cursor_visible: false,
-                    cells: &self.source.cells,
-                    clusters: &self.source.clusters,
-                    layout: &LayoutRevision {
-                        rows,
-                        cols,
-                        layout_seq: self.revision.buffer_epoch,
-                        ..Default::default()
-                    },
-                },
-                |ch| backmux::font::unifont_glyph(ch as u32),
-            )
-            .ok()
     }
 
     fn advance(&mut self, input: &Input) -> Option<()> {
@@ -227,8 +126,8 @@ impl Scene {
                 let stride = usize::from(self.shape.1);
                 (lease.row_start..lease.row_end).any(|y| {
                     let row = usize::from(y) * stride;
-                    self.shadow[row + usize::from(lease.col_start)].width == 0
-                        || self.shadow[row + usize::from(lease.col_end) - 1].width == 2
+                    self.source.cells[row + usize::from(lease.col_start)].width == 0
+                        || self.source.cells[row + usize::from(lease.col_end) - 1].width == 2
                 })
             });
             if unsafe_edge {
@@ -323,7 +222,17 @@ unsafe extern "C" fn bm_scene_prepare(
                 std::slice::from_raw_parts(input.borders, usize::from(cols) * usize::from(bottom))
             }
         };
-        scene.sync(
+        let views = if input.view_count == 0 {
+            &[][..]
+        } else {
+            if input.views.is_null() || input.view_count > 72 {
+                return None;
+            }
+            // SAFETY: owned by the compositor for this synchronous call.
+            unsafe { std::slice::from_raw_parts(input.views, input.view_count) }
+        };
+        scene.sync_views(
+            views,
             rows,
             cols,
             unsafe { std::slice::from_raw_parts(raw, len) },
@@ -400,7 +309,7 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
     let (rows, cols) = scene.shape;
     let cells = scene
         .engine
-        .compose_cells(Some(1), rows, cols, &s.grid.cells, &[], None);
+        .compose_cells(Some(0), rows, cols, &s.grid.cells, &[], None);
     for (((dst, c), base), ui) in out
         .iter_mut()
         .zip(cells)

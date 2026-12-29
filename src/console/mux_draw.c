@@ -78,8 +78,10 @@ static void draw_separators(struct mux *m, const struct mux_part *parts, int cou
     }
     for (int y = 0; y < rows; y++)
         for (int x = 0; x < cols; x++)
-            if (cells[(size_t)y * cols + x])
+            if (cells[(size_t)y * cols + x]) {
                 comp_put(m->comp, y, x, backmux_lines_piece(grid, x, y), &ST_SEP);
+                m->comp->roles[(size_t)y * cols + x] = BM_DIVIDER;
+            }
 }
 
 /* A key as a person reads it: NUL is Ctrl-Space, a control byte Ctrl-X, a
@@ -235,13 +237,20 @@ static void draw_empty(struct mux *m) {
 }
 
 static void draw_content(struct mux *m, struct pane *p) {
-    struct backmux_snapshot snap;
     /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
-    if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) return;
-    if (backmux_screen_snapshot(p->scr, &snap) == 0) {
-        comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);
-        backmux_snapshot_free(&snap);
+    if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) {
+        m->comp->transient = true;
+        return;
     }
+    uint64_t id;
+    const struct backmux_snapshot *snap = backmux_screen_view(p->scr, &id);
+    if (!snap) return;
+    struct compositor *c = m->comp;
+    comp_blit(c, snap, p->row, p->col, p->rows, p->cols);
+    if (c->view_count < sizeof(c->views) / sizeof(c->views[0]))
+        c->views[c->view_count++] = (struct bm_surface_view){
+            id, backmux_screen_pub_gen(p->scr), p->row, p->col, p->rows, p->cols, snap->modes.alt_screen};
+    else c->transient = true;
 }
 
 /* Moving boxes overlap. Paint each outline with its contents so a pane

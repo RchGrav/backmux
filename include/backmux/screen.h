@@ -203,6 +203,9 @@ bool backmux_screen_take_clipboard(struct backmux_screen *s, char **out, size_t 
 /* Columns a character takes on a terminal: 0 (combining), 1, or 2. */
 int backmux_char_width(uint32_t cp);
 
+/* Borrow on the owning thread until the next mutation, view refresh or free.
+ * The identity follows the screen across layout changes and never names a slot. */
+const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uint64_t *id);
 /* Snapshot the current screen (allocates cells; free with backmux_snapshot_free). */
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out);
 void backmux_snapshot_free(struct backmux_snapshot *snap);

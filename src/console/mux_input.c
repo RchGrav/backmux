@@ -54,7 +54,10 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         }
         if (hit) {
             m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
-            mux_bar_click(m, hit->act, hit->payload);
+            if (hit->act == BA_LAYOUT) {
+                if (button == 2) mux_slot_delete(m, hit->payload);
+                else if (button == 0) mux_slot_select(m, hit->payload);
+            } else mux_bar_click(m, hit->act, hit->payload);
         }
         return;
     }

@@ -127,13 +127,14 @@ if "$BM" config get slide >/dev/null 2>&1; then fail "Ctrl-Space p changed slide
 "$BM" wait fxhost --exit --timeout 8000
 "$BM" purge all >/dev/null
 "$BM" config set fx on
-"$BM" config set fx-kill on
+# The retired key can still exist in a pre-upgrade settings file.
+printf 'fx-kill on\n' >>"$HOME/.config/backmux/config"
 # Old settings must never delay entering or leaving a console.
 "$BM" config set fx-speed fast >/dev/null || fail "set fx-speed fast failed"
 "$BM" detach --name target_proc -- /bin/sh -c 'printf "%s_%s\n" TARGET READY; sleep 30' >/dev/null || fail "launch target_proc failed"
 "$BM" wait target_proc --match 'TARGET_READY' --timeout 5000 >/dev/null || fail "target_proc not ready"
 
-"$BM" detach --name outer --size 100 30 -- /bin/sh >/dev/null || fail "launch outer shell failed"
+"$BM" detach --name outer --size 100 30 -- env PS1=OUTER_PROMPT /bin/sh >/dev/null || fail "launch outer shell failed"
 "$BM" send outer --text "$BM shell --name nested /bin/sh" -k Enter >/dev/null || fail "start nested backmux shell failed"
 "$BM" wait outer --regex 'Records|Info| WX | Weather ' --timeout 8000 >/dev/null || { "$BM" screenshot outer >&2; fail "nested backmux shell did not start"; }
 
@@ -148,8 +149,8 @@ seq="$("$BM" send outer --seq -k C-Space r)" || fail "open Record Manager failed
 "$BM" wait outer --match 'TARGET_READY' --timeout 5000 >/dev/null || { "$BM" screenshot outer >&2; fail "Record Manager attach onto single idle shell failed"; }
 
 MARKER="$TEST_ROOT/outer_kept_marker"
-"$BM" send outer -k C-Space x >/dev/null || fail "prefix + x detach failed"
-sleep 0.1
+seq=$("$BM" send outer --seq -k C-Space x) || fail "prefix + x detach failed"
+"$BM" wait outer --since "$seq" --match OUTER_PROMPT --timeout 5000 || fail "outer prompt did not return"
 "$BM" send outer --text "touch '$MARKER'; printf '%s_%s\n' OUTER KEPT" -k Enter >/dev/null || fail "send outer-shell command after detach failed"
 "$BM" wait outer --match 'OUTER_KEPT' --timeout 8000 >/dev/null || { "$BM" screenshot outer >&2; fail "outer shell did not receive stdin typed after detach"; }
 [ -f "$MARKER" ] || fail "marker file was not created by stdin typed after detach"
@@ -177,8 +178,7 @@ if "$BM" screenshot esc_repro | grep -q 'Animation speed'; then fail "Speed moda
 "$BM" wait esc_repro --match 'ESC_MOUSE' --timeout 5000 || { "$BM" screenshot esc_repro >&2; fail "Escape+mouse did not return input to shell"; }
 if "$BM" screenshot esc_repro | grep -q 'Animation speed'; then fail "Speed modal stayed open after Escape+mouse"; fi
 "$BM" send esc_repro --text 'exit' -k Enter >/dev/null || fail "exit esc_repro inner shell failed"
-"$BM" wait esc_repro --regex 'No.terminals.are.attached.here|Ctrl-Space.Enter:.shell' --timeout 8000 >/dev/null || { "$BM" screenshot esc_repro >&2; fail "esc_repro did not show empty workspace"; }
-"$BM" send esc_repro -k C-Space x >/dev/null || fail "exit esc_repro failed"
+# dev exits when the last shell exits, without a second detach command.
 "$BM" wait esc_repro --exit --timeout 8000 || fail "esc_repro did not exit"
 
 if "$BM" ps -q | grep -q .; then
