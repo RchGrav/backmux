@@ -483,15 +483,35 @@ await fixture(async ({ page, origin, bm }) => {
   await page.locator('.pane').nth(0).and(page.locator('[data-size-role=fit]')).waitFor()
   assert.equal(await page.locator('.pane').nth(4).getAttribute('data-size-role'), 'observer')
 
-  // Adjust font size in View 4 (+) without affecting View 0's font size!
+  // Adjust font sizes in duplicate views of the SAME session (View 0 -> 18px, View 4 -> 16px)
+  // and verify reload preserves each duplicate pane's distinct font preference!
+  await page.locator('.pane').nth(0).locator('.pane-size').click()
+  await page.locator('dialog').getByText('+', { exact: true }).click()
+  await page.locator('dialog').getByText('+', { exact: true }).click()
+  await page.keyboard.press('Escape')
   await page.locator('.pane').nth(4).locator('.pane-size').click()
   await page.locator('dialog').getByText('+', { exact: true }).click()
   await page.keyboard.press('Escape')
+  assert.match(await page.locator('.pane').nth(0).locator('.pane-size').innerText(), /18px/)
   assert.match(await page.locator('.pane').nth(4).locator('.pane-size').innerText(), /16px/)
-  assert.match(await page.locator('.pane').nth(0).locator('.pane-size').innerText(), /14px/)
 
-  // Two-independent-tabs V07 regression: open a single shell in Tab A (1200x760), then open Tab A's URL
-  // in an independent Tab B (720x500); verify non-stealing observer state and explicit Tab B Fit handoff!
+  await page.reload()
+  await panes.nth(4).waitFor()
+  assert.match(await page.locator('.pane').nth(0).locator('.pane-size').innerText(), /18px/)
+  assert.match(await page.locator('.pane').nth(4).locator('.pane-size').innerText(), /16px/)
+  assert.match(await page.locator('.pane').nth(1).locator('.pane-size').innerText(), /14px/)
+
+  // Two-independent-tabs V07 + canonical #N rename font-persistence regression:
+  // Both Tab A and Tab B start at per-tab reload sequence 1 ('00000001', forcing broker view_bound #N rename
+  // on Tab B), while reloading increments that tab's UUID prefix ('00000002') so only stable prefId restores 12px!
+  const seqUuidScript = () => {
+    const seq = (Number(sessionStorage.getItem('__bm_test_seq')) || 0) + 1
+    sessionStorage.setItem('__bm_test_seq', String(seq))
+    const prefix = String(seq).padStart(8, '0')
+    Object.defineProperty(crypto, 'randomUUID', { value: () => `${prefix}-0000-4000-8000-000000000000` })
+  }
+  await page.addInitScript(seqUuidScript)
+  await page.evaluate(() => sessionStorage.removeItem('__bm_test_seq'))
   await page.goto(origin + '/?empty=1')
   await page.locator('#empty h1').waitFor()
   await page.setViewportSize({ width: 1200, height: 760 })
@@ -505,12 +525,24 @@ await fixture(async ({ page, origin, bm }) => {
 
   const pageB = await page.context().newPage()
   pageB.on('pageerror', (e) => errors.push(e.message))
+  await pageB.addInitScript(seqUuidScript)
   await pageB.setViewportSize({ width: 720, height: 500 })
   await pageB.goto(page.url())
   await pageB.locator('.pane[data-state=Connected]').first().waitFor()
+  assert.match(await pageB.locator('.pane').first().getAttribute('data-view-id'), /#/)
   assert.equal(await page.locator('.pane').first().getAttribute('data-size-role'), 'fit')
   assert.equal(await pageB.locator('.pane').first().getAttribute('data-size-role'), 'observer')
   assert.equal(readCols(), colsA, 'opening Tab B must not steal sizing from Tab A')
+
+  // Set Tab B font to 12px AFTER broker canonical #N rename, reload Tab B, and verify 12px persists!
+  await pageB.locator('.pane').first().locator('.pane-size').click()
+  await pageB.locator('dialog').getByText('−', { exact: true }).click()
+  await pageB.keyboard.press('Escape')
+  assert.match(await pageB.locator('.pane').first().locator('.pane-size').innerText(), /12px/)
+  await pageB.reload()
+  await pageB.locator('.pane[data-state=Connected]').first().waitFor()
+  assert.match(await pageB.locator('.pane').first().locator('.pane-size').innerText(), /12px/)
+  assert.equal(await pageB.locator('.pane').first().getAttribute('data-size-role'), 'observer')
 
   // Explicitly elect 'Fit this pane' in Tab B -> Tab B becomes 'fit', Tab A drops to 'observer', and PTY shrinks!
   await pageB.locator('.pane').first().locator('.pane-size').click()

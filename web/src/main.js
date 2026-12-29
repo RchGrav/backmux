@@ -1,7 +1,7 @@
 import { connection, coalescer } from './connection'
 import { authenticate, startupError } from './auth'
 import { Pane, unavailable } from './player'
-import { ViewRegistry } from './sizing'
+import { ViewRegistry, restorePanePrefIds } from './sizing'
 import { showPanel } from './panels'
 import { $, all, el, button, icon, modal, close, failure } from './ui'
 import layout from './desktop.html?raw'
@@ -12,6 +12,7 @@ document.head.append(el('style', css + workspaceCss))
 const api = connection()
 const defaults = { rows: false, compact: false, focus: false }
 const prefs = 'backmux.desktop.settings.v1'
+const paneLayoutPrefs = 'bm.workspace.panes'
 
 class Workspace {
   lifecycle = new AbortController()
@@ -167,19 +168,40 @@ class Workspace {
     try {
       if (!(await this.load())) return
       if (!this.initialized) {
+        let savedPanes = []
+        let savedActivePref = null
+        try {
+          const parsed = JSON.parse(sessionStorage.getItem(paneLayoutPrefs))
+          if (Array.isArray(parsed)) savedPanes = parsed
+          else if (Array.isArray(parsed?.panes)) {
+            savedPanes = parsed.panes
+            savedActivePref = parsed.activePrefId || null
+          }
+        } catch {
+          /* Session storage optional. */
+        }
         this.initialized = true
         const query = new URLSearchParams(location.search)
         const ids = query.getAll('session')
         if (ids.length) {
-          for (const id of ids) this.open(this.item(id) || { id, name: id, missing: true })
-          const current = this.panes.find((pane) => pane.id === query.get('active'))
+          const prefIds = restorePanePrefIds(ids, savedPanes, () => this.registry.nextPrefId())
+          ids.forEach((id, i) =>
+            this.open(this.item(id) || { id, name: id, missing: true }, null, true, { prefId: prefIds[i] }),
+          )
+          const wantActive = query.get('active')
+          const current =
+            this.panes.find((p) => p.prefId === savedActivePref && p.id === wantActive) ||
+            this.panes.find((pane) => pane.id === wantActive)
           if (current) {
             this.activate(current)
             current.reveal()
           }
         } else if (!query.has('empty')) {
           const first = this.items.find((item) => !unavailable(item))
-          if (first) this.open(first)
+          if (first) {
+            const [prefId] = restorePanePrefIds([first.id], savedPanes, () => this.registry.nextPrefId())
+            this.open(first, null, true, { prefId })
+          }
         }
       } else if (reconnect) {
         for (const pane of this.panes) if (!pane.frame) pane.connect(this.item(pane.id))
@@ -288,7 +310,10 @@ class Workspace {
       this.selection++
       this.hideMobile()
     }
-    const pane = new Pane(item, this, { claimFit: Boolean(opts.claimFit) })
+    const pane = new Pane(item, this, {
+      claimFit: Boolean(opts.claimFit),
+      prefId: opts.prefId || replace?.prefId,
+    })
     if (replace && this.panes.includes(replace)) {
       replace.clear()
       replace.node.replaceWith(pane.node)
@@ -449,6 +474,17 @@ class Workspace {
       if (count > 1 && this.active) url.searchParams.set('active', this.active.id)
       this.panes.forEach((p) => url.searchParams.append('session', p.id))
       history.replaceState(null, '', url)
+      try {
+        sessionStorage.setItem(
+          paneLayoutPrefs,
+          JSON.stringify({
+            panes: this.panes.map((p) => ({ sessionId: p.id, prefId: p.prefId })),
+            activePrefId: this.active?.prefId || null,
+          }),
+        )
+      } catch {
+        /* Session storage optional. */
+      }
     }
   }
 }

@@ -61,6 +61,7 @@ export function unavailable(item) {
 export class Pane {
   constructor(item, workspace, opts = {}) {
     this.viewId = opts.viewId || workspace.registry.nextViewId()
+    this.prefId = opts.prefId || workspace.registry.nextPrefId()
     this.claimFit = Boolean(opts.claimFit)
     this.id = item.id
     this.name = item.name || item.id
@@ -84,6 +85,7 @@ export class Pane {
     )
     this.node = el('section', undefined, 'pane')
     this.node.dataset.viewId = this.viewId
+    this.node.dataset.prefId = this.prefId
     this.node.setAttribute('aria-label', this.name)
     this.bar = el('div', undefined, 'pane-bar')
     this.sizeBtn = button('', () => this.openSizeModal(), 'pane-size')
@@ -110,7 +112,7 @@ export class Pane {
   }
 
   #prefKey() {
-    return 'backmux.view.pref.' + this.viewId
+    return 'backmux.view.pref.' + this.prefId
   }
 
   #loadViewPrefs() {

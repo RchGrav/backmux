@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { measureCssGrid, ViewSizeController, ViewRegistry } from '../src/sizing.js'
+import { measureCssGrid, ViewSizeController, ViewRegistry, restorePanePrefIds } from '../src/sizing.js'
 import { connection } from '../src/connection.js'
 
 test('CSS pixel grid derivation ignores devicePixelRatio and defers zero/hidden content (§6.2, V07)', () => {
@@ -218,17 +218,19 @@ test('ViewRegistry keeps 5+ views without replacing running panes and allows mul
 test('ViewSizeController adopts server view_bound canonical rename on multi-tab viewId collision (V07)', () => {
   const sent = []
   const reg = new ViewRegistry()
-  const paneB = { viewId: 'view-1', id: 's1' }
+  const stablePrefId = reg.nextPrefId()
+  const paneB = { viewId: 'view-1', prefId: stablePrefId, id: 's1' }
   reg.add(paneB)
   const ctlB = new ViewSizeController('view-1', (cmd) => (sent.push(cmd), true), undefined, {
     operator: true,
     onViewBound: (canonical) => reg.rebind(paneB, canonical),
   })
 
-  // Server renames colliding Tab B from 'view-1' -> 'view-1#2' before broadcasting size_state.
+  // Server renames colliding Tab B from 'view-1' -> 'view-1#2' without mutating stable prefId!
   ctlB.onServerMessage({ type: 'view_bound', view_id: 'view-1#2' })
   assert.equal(ctlB.viewId, 'view-1#2')
   assert.equal(paneB.viewId, 'view-1#2')
+  assert.equal(paneB.prefId, stablePrefId)
   assert.equal(reg.views.get('view-1#2'), paneB)
   assert.equal(reg.views.has('view-1'), false)
 
@@ -267,4 +269,26 @@ test('ViewSizeController adopts server view_bound canonical rename on multi-tab 
   assert.equal(sent[1].type, 'propose_size')
   assert.equal(sent[1].view_id, 'view-1#2')
   assert.equal(sent[1].cols, 90)
+})
+
+test('restorePanePrefIds preserves distinct per-pane preferences across duplicate views and partial close (§5)', () => {
+  const regReload = new ViewRegistry()
+  const saved = [
+    { sessionId: 's1', prefId: 'pref-a-1' },
+    { sessionId: 's2', prefId: 'pref-a-2' },
+    { sessionId: 's1', prefId: 'pref-a-3' },
+  ]
+  // Reloading [s1, s2, s1] restores distinct pref-a-1 and pref-a-3 for the two s1 views,
+  // while allocating a fresh prefId for any newly appended session s3.
+  const restored = restorePanePrefIds(['s1', 's2', 's1', 's3'], saved, () => regReload.nextPrefId())
+  assert.equal(restored[0], 'pref-a-1')
+  assert.equal(restored[1], 'pref-a-2')
+  assert.equal(restored[2], 'pref-a-3')
+  assert.match(restored[3], /^pref-/)
+  assert.notEqual(restored[0], restored[2])
+
+  // If the first s1 pane was closed before reload (leaving [{s2, pref-a-2}, {s1, pref-a-3}]),
+  // the remaining s1 view restores pref-a-3 (its own font size, not the closed pane's!).
+  const afterClose = restorePanePrefIds(['s2', 's1'], saved.slice(1), () => regReload.nextPrefId())
+  assert.deepEqual(afterClose, ['pref-a-2', 'pref-a-3'])
 })

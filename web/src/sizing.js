@@ -261,11 +261,28 @@ export class ViewSizeController {
   }
 }
 
+export function restorePanePrefIds(sessionIds, savedEntries, allocPrefId) {
+  const pool = Array.isArray(savedEntries)
+    ? savedEntries
+        .filter((e) => e && typeof e.sessionId === 'string' && typeof e.prefId === 'string' && e.prefId)
+        .map((e) => ({ sessionId: e.sessionId, prefId: e.prefId, used: false }))
+    : []
+  return (sessionIds || []).map((sid) => {
+    const hit = pool.find((entry) => !entry.used && entry.sessionId === sid)
+    if (hit) {
+      hit.used = true
+      return hit.prefId
+    }
+    return allocPrefId()
+  })
+}
+
 export class ViewRegistry {
   views = new Map()
   sessions = new Map()
   order = []
   seq = 0
+  prefSeq = 0
   tabId =
     typeof globalThis.crypto?.randomUUID === 'function'
       ? globalThis.crypto.randomUUID().slice(0, 8)
@@ -273,6 +290,10 @@ export class ViewRegistry {
 
   nextViewId() {
     return `view-${this.tabId}-${++this.seq}`
+  }
+
+  nextPrefId() {
+    return `pref-${this.tabId}-${++this.prefSeq}`
   }
 
   rebind(view, canonicalViewId) {
