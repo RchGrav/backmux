@@ -364,7 +364,9 @@ void backmux_screen_feed_synced(struct backmux_screen *s, const char *bytes, siz
                 s->sync_csi_has_2026 = false;
                 if (is_2026) {
                     vterm_input_write(s->vt, bytes + seg, i + 1 - seg);
-                    if (c == 'h' && !s->sync_active && esc_at > seg) s->pub_gen++;
+                    /* Both set and reset consume the prefix here. A redundant
+                     * reset has no active latch for clear_sync to publish. */
+                    if (!s->sync_active && esc_at > seg) s->pub_gen++;
                     seg = i + 1;
                     if (c == 'h') sync_begin(s);
                     else backmux_screen_clear_sync(s);

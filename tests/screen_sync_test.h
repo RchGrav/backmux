@@ -92,6 +92,28 @@ static void check_display_cursor(struct backmux_screen *s) {
     backmux_snapshot_free(&snap);
 }
 
+static void test_redundant_sync_reset(void) {
+    const char input[] = "b\033[?2026l";
+    for (size_t split = 1; split < sizeof(input); split++) {
+        struct backmux_screen *s = backmux_screen_new(2, 8);
+        uint64_t id, same;
+        feed(s, "a");
+        CHECK(backmux_screen_view(s, &id), "prime cached view");
+        uint64_t before = backmux_screen_pub_gen(s);
+        backmux_screen_feed(s, input, split);
+        backmux_screen_feed(s, input + split, sizeof(input) - 1 - split);
+        CHECK(backmux_screen_pub_gen(s) == before + 1, "visible prefix published once at split %zu", split);
+        const struct backmux_snapshot *view = backmux_screen_view(s, &same);
+        struct backmux_snapshot owned;
+        if (backmux_screen_snapshot(s, &owned) == 0) {
+            CHECK(view && same == id && owned.cells[1].ch == 'b' && view->cells[1].ch == owned.cells[1].ch &&
+                  view->cursor_col == owned.cursor_col, "cached view differs after redundant reset at split %zu", split);
+            backmux_snapshot_free(&owned);
+        } else CHECK(0, "reference snapshot failed");
+        backmux_screen_free(s);
+    }
+}
+
 static void test_synchronized_update_2026(void) {
     struct backmux_screen *s = backmux_screen_new(4, 24);
     struct backmux_snapshot snap;

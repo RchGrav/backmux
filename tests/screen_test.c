@@ -534,6 +534,7 @@ int main(void) {
     test_resize_reflow();
     test_readline_resize();
     test_screen_dimension_bounds();
+    test_redundant_sync_reset();
     test_synchronized_update_2026();
     test_compositor_frames();
     test_compositor_cursor_visibility();
