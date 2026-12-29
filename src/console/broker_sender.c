@@ -6,6 +6,7 @@
 #include "backmux/console_internal.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
+#include "backmux/term.h"
 
 struct name_lookup {
     const char *name;
@@ -111,4 +112,85 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
     if (r && !bm_broker_tap_record(tap, log_path, origin))
         (void)backmux_capture_gap(log_path, ".pinot", 0);
     return r;
+}
+
+int backmux_broker_emit_pane_size(int fd, struct bm_broker_tap *tap, uint16_t fallback_rows, uint16_t fallback_cols) {
+    if (fd < 0) return 0;
+    uint16_t rows = fallback_rows, cols = fallback_cols;
+    uint32_t epoch = 1, rev = 0;
+    uint8_t flags = 1;
+    if (tap) bm_broker_tap_query_state(tap, &rows, &cols, &epoch, &rev, &flags);
+    unsigned char pkt[CONSOLE_FRAME_HEADER_LEN + CONSOLE_SIZE_PAYLOAD_LEN];
+    pkt[0] = CONSOLE_OUTPUT_SIZE;
+    console_store_be16(pkt + 1, CONSOLE_SIZE_PAYLOAD_LEN);
+    console_store_be16(pkt + 3, rows);
+    console_store_be16(pkt + 5, cols);
+    console_store_be32(pkt + 7, epoch);
+    console_store_be32(pkt + 11, rev);
+    pkt[15] = flags;
+    return backmux_console_write_wait(fd, pkt, sizeof(pkt));
+}
+
+void backmux_broker_reply_size_state(const struct bm_broker_tap *tap, int output_fd) {
+    char json[1024] = "{}";
+    if (tap) (void)bm_broker_tap_state_json(tap, json, sizeof(json));
+    char out[1088];
+    int n = snprintf(out, sizeof(out), "ok %s\n", json);
+    if (n <= 0) return;
+    unsigned char len[4];
+    console_store_be32(len, (uint32_t)n);
+    if (backmux_console_write_wait(output_fd, len, 4) == 0)
+        (void)backmux_console_write_wait(output_fd, out, (size_t)n);
+}
+
+static const char EOF_ECHO[] = "^D\b\b";
+
+void backmux_broker_send_eof(int in_fd, bool *eof_echo, size_t *eof_echo_got) {
+    if (in_fd < 0) return;
+    struct termios t;
+    bool have = tcgetattr(in_fd, &t) == 0;
+    unsigned char eof = have && t.c_cc[VEOF] != _POSIX_VDISABLE ? t.c_cc[VEOF] : 0x04;
+#ifdef __APPLE__
+    if (have && eof == 0x04 && (t.c_lflag & ICANON) && (t.c_lflag & ECHO) && (t.c_lflag & ECHOCTL)) {
+        *eof_echo = true;
+        *eof_echo_got = 0;
+    }
+#else
+    (void)eof_echo;
+    (void)eof_echo_got;
+#endif
+    (void)backmux_write_all(in_fd, &eof, 1);
+}
+
+size_t backmux_broker_strip_eof_echo(bool *eof_echo, size_t *eof_echo_got, const char *in, size_t n, char *out) {
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!*eof_echo) {
+            out[o++] = in[i];
+            continue;
+        }
+        if (in[i] == EOF_ECHO[*eof_echo_got]) {
+            if (++(*eof_echo_got) == sizeof(EOF_ECHO) - 1) *eof_echo = false;
+            continue;
+        }
+        memcpy(out + o, EOF_ECHO, *eof_echo_got);
+        o += *eof_echo_got;
+        *eof_echo_got = 0;
+        if (in[i] == EOF_ECHO[0]) *eof_echo_got = 1;
+        else out[o++] = in[i];
+    }
+    return o;
+}
+
+const char *backmux_broker_signal_target(const char *args, bool relay, pid_t target, bool target_done) {
+    const char *v = backmux_console_kv_get(args, "sig");
+    int sig = v ? atoi(v) : 0;
+    if (sig != SIGTERM && sig != SIGKILL && sig != SIGINT && sig != SIGHUP)
+        return "error unsupported signal\n";
+    if (relay) sig = sig == SIGHUP ? SIGUSR1 : sig == SIGKILL ? SIGUSR2 : sig;
+    if (target <= 0) return "error the process has ended\n";
+    bool pg_ok = !target_done && kill(-target, sig) == 0;
+    int sess = !relay ? backmux_signal_session(target, sig == SIGKILL ? 0 : target, sig, NULL) : 0;
+    if (!pg_ok && sess == 0) return "error the process has ended\n";
+    return NULL;
 }

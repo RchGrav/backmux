@@ -5,6 +5,7 @@ usage: backmux send <target> [<text>]... [--text <text>] [-k <key>]...
        backmux send --mux [<text>]... [--text <text>] [-k <key>]...
                  [--keys "K1 K2"] [--enter] [--paste <text>|-] [--stdin]
                  [--mouse <action>,<col>,<row>[,<end-col>,<end-row>]]
+                 [--viewport pan,<dx>,<dy>|corner|reveal|fit|zoom,keep|zoom,fit]
        backmux send --mux --share <broker-id>|off
 
 Send text, keys, mouse input

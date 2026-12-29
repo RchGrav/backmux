@@ -255,12 +255,34 @@ while True:
 PY
   "$b" send moving 'exec python3 ~/zoom.py' --enter || return 1
   "$b" wait moving --match 'ZoomSize 50x28' --timeout 5000 || return 1
-  local width
-  for width in 101 50; do
-    "$b" send moving -k C-Space -k z || return 1
-    "$b" wait moving --regex "^.{4,45}[┃│]ZoomSize ${width}x28" --timeout 4000 || return 1
-    "$b" wait moving --idle 250 --timeout 5000 || return 1
-  done
+
+  # FluiTTY RC2 §5 & V06: Mid-flight zoom sends 0 intermediate PTY resizes, and
+  # reversing halfway before settle emits 0 SIGWINCH proposals!
+  "$b" send moving -k C-Space -k z || return 1
+  "$b" wait moving --regex '^.{4,45}[┃│]ZoomSize 50x28' --timeout 4000 || return 1
+  "$b" send moving -k C-Space -k z || return 1
+  "$b" wait moving --idle 250 --timeout 5000 || return 1
+  [ "$(cat "$HOME/sizes")" = '50 28' ] || { cat "$HOME/sizes" >&2; return 1; }
+
+  # Settled FitApplication zoom commits 1 final resize per settled transition.
+  "$b" send moving -k C-Space -k z || return 1
+  "$b" wait moving --regex '^.{4,45}[┃│]ZoomSize 50x28' --timeout 4000 || return 1
+  "$b" wait moving --match 'ZoomSize 101x28' --timeout 5000 || return 1
+  "$b" wait moving --idle 250 --timeout 5000 || return 1
+
+  "$b" send moving -k C-Space -k z || return 1
+  "$b" wait moving --regex '^.{4,45}[┃│].*ZoomSize 101x28' --timeout 4000 || return 1
+  "$b" wait moving --match 'ZoomSize 50x28' --timeout 5000 || return 1
+  "$b" wait moving --idle 250 --timeout 5000 || return 1
+  [ "$(cat "$HOME/sizes")" = $'50 28\n101 28\n50 28' ] || { cat "$HOME/sizes" >&2; return 1; }
+
+  # V06 KeepResolution: full settled maximize + restore issues 0 PTY resizes!
+  BACKMUX_ID=moving "$b" send --mux --viewport zoom,keep || return 1
+  "$b" send moving -k C-Space -k z || return 1
+  "$b" wait moving --match 'ZOOM' --timeout 4000 || return 1
+  "$b" wait moving --idle 250 --timeout 5000 || return 1
+  "$b" send moving -k C-Space -k z || return 1
+  "$b" wait moving --idle 250 --timeout 5000 || return 1
   [ "$(cat "$HOME/sizes")" = $'50 28\n101 28\n50 28' ] || { cat "$HOME/sizes" >&2; return 1; }
 }
 

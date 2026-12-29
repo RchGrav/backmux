@@ -583,3 +583,4 @@ int bm_cli_operation(const char *verb, int argc, char *const *argv);
 #include "backmux/app_float.h"
 #include "backmux/app_bar.h"
 #include "backmux/app_broker_tap.h"
+#include "backmux/app_viewport.h"

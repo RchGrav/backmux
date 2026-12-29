@@ -58,7 +58,7 @@ struct broker {
     int parent_pipe;
     int listener;
     int fifo_writer;
-    const struct attach_client *attached;
+    struct attach_client *attached;
     /* Where the program is: on a PTY, in and out are the master; a program on
      * pipes has its stdin's write end and its output's read end. */
     struct program_endpoint {
@@ -256,54 +256,9 @@ static int program_write(struct broker *b, const void *buf, size_t n) { return p
 
 static int type_into_shell(void *b, const char *line, size_t n) { return program_input(b, line, n, false); }
 
-/* End of input for a program on a PTY: the terminal's own end-of-input
- * character, so a program reading stdin finishes as it would on /dev/null.
- * macOS echoes it into the program's output as "^D" and two backspaces
- * (Linux never echoes VEOF); a stream's reader should get the program's
- * output only, so that echo is taken out of the next output (see
- * strip_eof_echo). Not by turning ECHO off around the byte: on macOS,
- * changing the terminal's modes from the master while input waits loses
- * that input (cat then read only the end). */
-static const char EOF_ECHO[] = "^D\b\b";
-
-static void program_send_eof(struct broker *b) {
-    if (b->ep.in_fd < 0) return;
-    struct termios t;
-    bool have = tcgetattr(b->ep.in_fd, &t) == 0;
-    unsigned char eof = have && t.c_cc[VEOF] != _POSIX_VDISABLE ? t.c_cc[VEOF] : 0x04;
-#ifdef __APPLE__
-    /* BSD echoes as it takes the byte, before the write returns: the echo
-     * is in the output queue, after whatever the program wrote before. */
-    if (have && eof == 0x04 && (t.c_lflag & ICANON) && (t.c_lflag & ECHO) && (t.c_lflag & ECHOCTL)) {
-        b->eof_echo = true;
-        b->eof_echo_got = 0;
-    }
-#endif
-    (void)backmux_write_all(b->ep.in_fd, &eof, 1);
-}
-
-/* Take the first "^D\b\b" out of the program's output after an end of input
- * was typed (it may arrive split across reads); out has room for n + 4. */
 static size_t strip_eof_echo(void *ctx, const char *in, size_t n, char *out) {
     struct broker *b = ctx;
-    size_t o = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (!b->eof_echo) {
-            out[o++] = in[i];
-            continue;
-        }
-        if (in[i] == EOF_ECHO[b->eof_echo_got]) {
-            if (++b->eof_echo_got == sizeof(EOF_ECHO) - 1) b->eof_echo = false;
-            continue;
-        }
-        /* Not the echo after all: give back what was held, look again here. */
-        memcpy(out + o, EOF_ECHO, b->eof_echo_got);
-        o += b->eof_echo_got;
-        b->eof_echo_got = 0;
-        if (in[i] == EOF_ECHO[0]) b->eof_echo_got = 1;
-        else out[o++] = in[i];
-    }
-    return o;
+    return backmux_broker_strip_eof_echo(&b->eof_echo, &b->eof_echo_got, in, n, out);
 }
 
 /* While this much input waits for a program that is not reading, the
@@ -327,36 +282,45 @@ static void flush_reports(struct broker *b, bool mouse) {
 }
 static void flush_screen_output(struct broker *b) { flush_reports(b, false); }
 
-static int apply_size(struct broker *b, int rows, int cols, bool by_agent) {
+struct attach_client;
+static void sync_attached_pane_size(struct broker *b, struct attach_client *cl, bool repaint);
+
+static int apply_size_ticket(struct broker *b, int rows, int cols, bool by_agent, uint64_t ticket, bool from_console) {
     if (!backmux_term_size_valid(cols, rows)) {
         errno = EINVAL;
         return -1;
     }
-    struct winsize ws;
-    memset(&ws, 0, sizeof(ws));
-    ws.ws_row = (unsigned short)rows;
-    ws.ws_col = (unsigned short)cols;
-    /* The kernel delivers SIGWINCH to the PTY's foreground group itself. A
-     * program on pipes has no window: only the headless screen changes. */
+    struct winsize ws = {.ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols}, cur = {0};
+    int rc = 0, saved_err = 0;
     if (b->ep.pty) {
-        struct winsize current;
-        bool same = ioctl(b->ep.in_fd, TIOCGWINSZ, &current) == 0 &&
-                    current.ws_row == ws.ws_row && current.ws_col == ws.ws_col;
-        if (!same && ioctl(b->ep.in_fd, TIOCSWINSZ, &ws) != 0) return -1;
+        bool same = ioctl(b->ep.in_fd, TIOCGWINSZ, &cur) == 0 && cur.ws_row == ws.ws_row && cur.ws_col == ws.ws_col;
+        if (!same && ioctl(b->ep.in_fd, TIOCSWINSZ, &ws) != 0) rc = -1, saved_err = errno;
     }
-    backmux_screen_resize(b->screen, rows, cols);
-    bm_broker_tap_push_resize(b->capture.tap, (uint16_t)rows, (uint16_t)cols);
-    b->size_by_agent = by_agent;
-    if (b->chat) {
-        /* A size from the attached terminal is that terminal's window; a
-         * backmux resize changes only the shell's PTY, shown clipped or padded. */
-        if (!by_agent) chat_terminal_resized(b->chat, rows, cols);
-        chat_screen_changed(b->chat);
+    if (rc == 0) {
+        backmux_screen_resize(b->screen, rows, cols);
+        if (!ticket) bm_broker_tap_push_resize(b->capture.tap, (uint16_t)rows, (uint16_t)cols);
+        b->size_by_agent = by_agent;
+        if (b->chat) {
+            if (!by_agent) chat_terminal_resized(b->chat, rows, cols);
+            chat_screen_changed(b->chat);
+        }
+        b->have_mouse = false;
     }
-    /* The last mouse event's cell may not exist at the new size (or now
-     * shows something else): stop reporting it. */
-    b->have_mouse = false;
-    return 0;
+    if (ticket && b->capture.tap) {
+        uint16_t ar = (uint16_t)rows, ac = (uint16_t)cols;
+        if (rc != 0) {
+            int sr = 0, sc = 0;
+            backmux_screen_size(b->screen, &sr, &sc);
+            if (b->ep.pty && ioctl(b->ep.in_fd, TIOCGWINSZ, &cur) == 0 && cur.ws_row && cur.ws_col)
+                ar = cur.ws_row, ac = cur.ws_col;
+            else ar = (uint16_t)sr, ac = (uint16_t)sc;
+        }
+        bm_broker_tap_complete_resize(b->capture.tap, ticket, rc == 0, ar, ac, b->output_seq,
+                                      rc == 0 ? NULL : strerror(saved_err));
+    }
+    if (rc == 0) sync_attached_pane_size(b, b->attached, !from_console);
+    if (rc != 0) errno = saved_err;
+    return rc;
 }
 
 static int exit_code_of(int st) {
@@ -391,16 +355,25 @@ struct attach_client {
     bool framed;
     bool needs_repaint;
     bool stream;       /* not a terminal: output as a stream, never a repaint */
-    bool pane, pane_start, no_terminal;  /* nothing on the client's side answers terminal queries */
+    bool pane, pane_v2, pane_start, no_terminal;  /* nothing on the client's side answers terminal queries */
     bool split_output;
     unsigned char pending[16384];
     size_t pending_len;
 };
 
+static void sync_attached_pane_size(struct broker *b, struct attach_client *cl, bool repaint) {
+    if (!cl || cl->fd < 0 || !cl->pane_v2) return;
+    int sr = 0, sc = 0;
+    backmux_screen_size(b->screen, &sr, &sc);
+    (void)backmux_broker_emit_pane_size(cl->output, b->capture.tap, (uint16_t)sr, (uint16_t)sc);
+    if (repaint) cl->needs_repaint = true;
+}
+
 static bool forward_detach(struct broker *b);
 
 static void drop_attach(struct broker *b, struct attach_client *c) {
     if (c->fd >= 0) {
+        bm_broker_tap_console_detach(b->capture.tap);
         if (c->output != c->fd) close(c->output);
         close(c->fd);
         if (b->chat) chat_detached(b->chat);
@@ -447,16 +420,30 @@ static int process_framed(struct broker *b, struct attach_client *c) {
                     if (modes.mouse != BACKMUX_MOUSE_NONE) bm_broker_tap_reports(b->capture.tap, payload, len);
                 }
             }
+        } else if (type == CONSOLE_FRAME_SIZE_V2) {
+            c->pane_v2 = true;
+            sync_attached_pane_size(b, c, false);
+        } else if (type == CONSOLE_FRAME_SET_FIT) {
+            (void)bm_broker_tap_console_set_fit(b->capture.tap);
+            sync_attached_pane_size(b, c, false);
         } else if (type == CONSOLE_FRAME_RESIZE) {
             c->pane_start = false;
-            if (len == 4) (void)apply_size(b, console_load_be16(payload), console_load_be16(payload + 2), false);
+            if (len == 4 || len == 12) {
+                uint16_t rows = console_load_be16(payload), cols = console_load_be16(payload + 2);
+                uint32_t ep = len == 12 ? console_load_be32(payload + 4) : 0;
+                uint32_t rq = len == 12 ? console_load_be32(payload + 8) : 0;
+                uint64_t tk = 0;
+                if (!b->capture.tap || bm_broker_tap_begin_console_propose(b->capture.tap, rows, cols, ep, rq, &tk))
+                    (void)apply_size_ticket(b, rows, cols, false, tk, true);
+                else sync_attached_pane_size(b, c, false);
+            }
         } else if (type == CONSOLE_FRAME_STREAM || type == CONSOLE_FRAME_NO_TERMINAL) {
             *(type == CONSOLE_FRAME_STREAM ? &c->stream : &c->no_terminal) = true;
             if (type == CONSOLE_FRAME_NO_TERMINAL && len == 1 && *payload == CONSOLE_PANE)
                 c->pane = c->pane_start = c->needs_repaint = true;
         } else if (type == CONSOLE_FRAME_EOF) {
             if (b->ep.pty) {
-                program_send_eof(b);
+                backmux_broker_send_eof(b->ep.in_fd, &b->eof_echo, &b->eof_echo_got);
             } else if (b->ep.in_fd >= 0) {
                 b->inq_eof = true; /* once what is queued has gone in */
                 flush_program_input(b);
@@ -532,7 +519,8 @@ static int send_frame(struct broker *b, struct attach_client *c, int64_t now) {
     size_t len = 0, cap = 0;
     int rc = 0;
     b->frame_ms = now;
-    if (chat_render(b->chat, now, &buf, &len, &cap) == 0 && len > 0) rc = backmux_console_write_wait(c->output, buf, len);
+    if (chat_render(b->chat, now, &buf, &len, &cap) == 0 && len > 0)
+        rc = backmux_console_emit_output(c->output, c->split_output || c->pane_v2, BACKMUX_OUTPUT_TERMINAL, buf, len);
     free(buf);
     return rc;
 }
@@ -541,8 +529,9 @@ static int send_frame(struct broker *b, struct attach_client *c, int64_t now) {
 static int replay_attach(struct broker *b, struct attach_client *c) {
     if (b->replayed) return 0;
     b->replayed = true;
-    if (backmux_console_replay_output(c->output, c->split_output, b->log_path, b->log_start) != 0) return -1;
-    return backmux_broker_replay_pending(c->output, c->split_output, b->log_mask, b->ep.pty);
+    bool framed = c->split_output || c->pane_v2;
+    if (backmux_console_replay_output(c->output, framed, b->log_path, b->log_start) != 0) return -1;
+    return backmux_broker_replay_pending(c->output, framed, b->log_mask, b->ep.pty);
 }
 
 /* The screen as a repaint for a raw attach client. */
@@ -553,7 +542,7 @@ static int repaint_raw(struct broker *b, struct attach_client *c) {
     size_t len = 0, cap = 0;
     int rc = backmux_snapshot_repaint(&snap, &buf, &len, &cap);
     backmux_snapshot_free(&snap);
-    if (rc == 0) rc = backmux_console_write_wait(c->output, buf, len);
+    if (rc == 0) rc = backmux_console_emit_output(c->output, c->split_output || c->pane_v2, BACKMUX_OUTPUT_TERMINAL, buf, len);
     free(buf);
     return rc;
 }
@@ -562,7 +551,9 @@ static int repaint_attach(struct broker *b, struct attach_client *c) {
     if (!b->ep.pty || c->stream) return replay_attach(b, c);
     struct backmux_screen_modes modes;
     backmux_screen_modes(b->screen, &modes);
-    if (c->pane && modes.alt_screen && backmux_console_write_wait(c->output, "\033[?1049h", 8) != 0) return -1;
+    if (c->pane && modes.alt_screen &&
+        backmux_console_emit_output(c->output, c->split_output || c->pane_v2, BACKMUX_OUTPUT_TERMINAL, "\033[?1049h", 8) != 0)
+        return -1;
     if (b->chat) {
         int rows = 0, cols = 0;
         int64_t now = now_ms();
@@ -794,25 +785,20 @@ static void handle_resize(struct broker *b, struct control_client *c, const char
         control_replyf(c, "error size must be 1-%d columns and rows\n", BACKMUX_TERM_MAX_DIM);
         return;
     }
-    if (apply_size(b, rows, cols, true) != 0) control_replyf(c, "error cannot resize the terminal: %s\n", strerror(errno));
-    else control_replyf(c, "ok rows=%d cols=%d\n", rows, cols);
+    uint64_t tk = 0;
+    bool need_apply = !b->capture.tap || bm_broker_tap_begin_fixed_resize(b->capture.tap, (uint16_t)rows, (uint16_t)cols, &tk);
+    if (need_apply && apply_size_ticket(b, rows, cols, true, tk, false) != 0)
+        control_replyf(c, "error cannot resize the terminal: %s\n", strerror(errno));
+    else {
+        b->size_by_agent = true;
+        if (!need_apply) sync_attached_pane_size(b, b->attached, false);
+        control_replyf(c, "ok rows=%d cols=%d\n", rows, cols);
+    }
 }
 
-/* "signal sig=N": the chain of command for a shell that cannot see our
- * program's pid (another PID namespace) - backmux end/kill ask us, and we signal
- * the program's process group, which we can always see. */
 static void handle_signal(struct broker *b, struct control_client *c, const char *args) {
-    const char *v = backmux_console_kv_get(args, "sig");
-    int sig = v ? atoi(v) : 0;
-    if (sig != SIGTERM && sig != SIGKILL && sig != SIGINT && sig != SIGHUP) {
-        control_replyf(c, "error unsupported signal\n"); return;
-    }
-    if (b->relay) sig = sig == SIGHUP ? SIGUSR1 : sig == SIGKILL ? SIGUSR2 : sig; /* backmux_console_options.relay */
-    if (b->target <= 0) { control_replyf(c, "error the process has ended\n"); return; }
-    bool pg_ok = !b->target_done && kill(-b->target, sig) == 0;
-    int sess = !b->relay ? backmux_signal_session(b->target, sig == SIGKILL ? 0 : b->target, sig, NULL) : 0;
-    if (!pg_ok && sess == 0) { control_replyf(c, "error the process has ended\n"); return; }
-    control_replyf(c, "ok\n");
+    const char *err = backmux_broker_signal_target(args, b->relay, b->target, b->target_done);
+    control_replyf(c, "%s", err ? err : "ok\n");
 }
 
 static char *screen_text(struct broker *b) {
@@ -1174,6 +1160,7 @@ static void dispatch_control(struct broker *b, struct control_client *c) {
     if (!strcmp(req, "peek")) handle_peek(b, c, args);
     else if (!strcmp(req, "send")) handle_send(b, c, rest);
     else if (!strcmp(req, "resize")) handle_resize(b, c, args);
+    else if (!strcmp(req, "size_state")) { backmux_broker_reply_size_state(b->capture.tap, c->output); drop_control(c); }
     else if (!strcmp(req, "signal")) handle_signal(b, c, args);
     else if (!strcmp(req, "msg")) handle_msg(b, c, args, rest);
     else if (!strcmp(req, "nested")) handle_nested(b, c, args);
@@ -1327,6 +1314,7 @@ static void reap_target(struct broker *b, bool block) {
  * Returns false after releasing the previous connection. */
 static bool console_taken(struct broker *b, struct attach_client *cl) {
     if (cl->fd < 0) return false;
+    bm_broker_tap_console_detach(b->capture.tap);
     if (cl->output != cl->fd) close(cl->output);
     close(cl->fd);
     if (b->chat) chat_detached(b->chat);
@@ -1363,6 +1351,7 @@ static void sniff_connection(struct broker *b, struct control_client *c, struct 
     cl->output = c->output;
     cl->peer_pid = c->peer_pid;
     cl->needs_repaint = true;
+    bm_broker_tap_console_attach(b->capture.tap, NULL, NULL, NULL, NULL, NULL);
     c->fd = -1;
     drop_control(c);
 }
@@ -1538,6 +1527,7 @@ static void broker_serve(struct broker *b) {
                         cl.output = output;
                         cl.peer_pid = fifo_pid;
                         cl.needs_repaint = true;
+                        bm_broker_tap_console_attach(b->capture.tap, NULL, NULL, NULL, NULL, NULL);
                     } else {
                         close(output);
                         close(next);
@@ -1616,7 +1606,12 @@ static void broker_serve(struct broker *b) {
                     if (alen > 0 && b->typing) bm_pty_typing_on_input(b->typing, abuf, alen, now_ms());
                     bm_broker_tap_consume_action(b->capture.tap, alen);
                 } else {
-                    if (ak == BM_TAP_RESIZE && cl.fd < 0) (void)apply_size(b, (int)aa, (int)ab, false);
+                    if (ak == BM_TAP_RESIZE) {
+                        uint64_t tk = 0;
+                        if (alen >= 8) memcpy(&tk, abuf, 8);
+                        bool by_agent = alen >= 9 && abuf[8] != 0;
+                        (void)apply_size_ticket(b, (int)aa, (int)ab, by_agent, tk, false);
+                    } else if (ak == BM_TAP_SIZE_STATE) sync_attached_pane_size(b, &cl, false);
                     else if (ak == BM_TAP_SIGNAL && !b->target_done && b->target > 0) (void)kill(-b->target, (int)aa);
                     bm_broker_tap_consume_action(b->capture.tap, 0);
                 }
@@ -1655,8 +1650,9 @@ static void broker_serve(struct broker *b) {
                     else flush_screen_output(b);
                     if (b->agy_delivery) agy_redraw(b);
                     if (cl.fd >= 0 && !cl.needs_repaint) {
-                        if ((reset && !cl.stream && backmux_console_emit_output(cl.output, cl.split_output, channel, reset, strlen(reset))) ||
-                            backmux_console_emit_output(cl.output, cl.split_output, channel, buf, (size_t)n)) drop_attach(b, &cl);
+                        bool framed = cl.split_output || cl.pane_v2;
+                        if ((reset && !cl.stream && backmux_console_emit_output(cl.output, framed, channel, reset, strlen(reset))) ||
+                            backmux_console_emit_output(cl.output, framed, channel, buf, (size_t)n)) drop_attach(b, &cl);
                     }
                 }
             } else if (n == 0) {

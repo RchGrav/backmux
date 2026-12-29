@@ -29,6 +29,7 @@
 #include "mux_map.h"
 #include "mux_panel.h"
 #include "mux_settings.h"
+#include "mux_viewport.h"
 #define MUX_PLAY_FRAME_MS 4  /* playback renders up to 250 Hz (240 Hz / 256 Hz sub-beats) */
 #define MUX_FRAME_MS 16      /* output is drawn at most this often */
 #define MUX_LOOK_MS 250      /* fallback chat/inbox refresh without OS dir watches */
@@ -78,6 +79,12 @@ struct pane {
     bool prompt_empty; /* true while no non-Enter/Ctrl-C input has been sent since prompt */
     int order;    /* its place in the base's reading order (a stable sort by name) */
     int saved;    /* its home in the layout last saved or loaded, -1 none: where it goes back to */
+    unsigned char rx_hdr[CONSOLE_FRAME_HEADER_LEN], rx_size_buf[CONSOLE_SIZE_PAYLOAD_LEN];
+    uint8_t rx_hdr_used, rx_size_used;
+    uint16_t rx_rem, committed_rows, committed_cols, proposed_rows, proposed_cols, pan_right, pan_up;
+    uint32_t size_epoch, size_rev, size_req_id, proposed_epoch;
+    int64_t pan_bar_until;
+    bool pane_v2, pane_v2_decided, rx_is_size, size_controller, size_fixed, pan_drag_v, pan_drag_h;
 };
 
 static inline const char *mux_pane_harness(const struct pane *p) {
@@ -179,6 +186,7 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     struct bm_zoom_peek *zoom_peek; /* Rust-owned non-destructive zoom/peek, bar pins, Window Panel menu */
+    struct bm_zoom_motion *zoom_motion; /* Rust-owned Hermite zoom pose & Keep/Fit policy (RC2 §5) */
     struct bm_float_mgr *floats;    /* Rust-owned float geometry, Pin, dodge, Shelf (N) */
     struct bm_bar *bar;             /* Rust-owned bottom bar layout, Menu, Button Manager */
     /* each window's H or V setting (zone * 9 + window): with H a free quad

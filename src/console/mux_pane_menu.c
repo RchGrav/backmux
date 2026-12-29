@@ -105,6 +105,9 @@ static void run_action(struct mux *m, uint8_t act, const char *target_id, int16_
         (void)bm_zoom_bar_toggle(m->zoom_peek, p->id);
         m->dirty = true;
         break;
+    case BM_PM_FIT_SIZE:
+        mux_pane_elect_fit(m, p);
+        break;
     case BM_PM_INFO:
         manager_at(m, p, false);
         break;

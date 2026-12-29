@@ -2,7 +2,6 @@
 # Format: <category> <max_count> <path>
 # Entries may only shrink or be removed once migrated to event-driven / bounded primitives.
 unbounded_channel 1 crates/backmux/src/web/cord_ws.rs
-unbounded_channel 1 crates/backmux/src/web/term_ws.rs
 rust_sleep 1 crates/backmux/src/holder/wss_client.rs
 rust_sleep 1 crates/backmux/src/web/browser.rs
 rust_sleep 1 crates/backmux/src/util/pid_wait.rs

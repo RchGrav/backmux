@@ -24,7 +24,7 @@ static void save_toggle(const char *key, bool on) {
 }
 
 static int total_rows(void) {
-    return 2 + (int)bm_prefix_count();
+    return 3 + (int)bm_prefix_count();
 }
 
 static void settings_layout(struct mux *m) {
@@ -32,9 +32,9 @@ static void settings_layout(struct mux *m) {
     int pcount = (int)bm_prefix_count();
     int w = m->tcols < 52 ? m->tcols : 52;
     if (w < 24) w = m->tcols;
-    int h = pcount + 6;
+    int h = pcount + 7;
     if (h > m->arows) h = m->arows;
-    if (h < 7) h = m->arows;
+    if (h < 8) h = m->arows;
     s->w = w;
     s->h = h;
     if (!s->placed) {
@@ -86,8 +86,12 @@ static void toggle_row(struct mux *m, int row_idx) {
     } else if (row_idx == 1) {
         m->confirm_end = !m->confirm_end;
         save_toggle("confirm-end", m->confirm_end);
+    } else if (row_idx == 2) {
+        bool keep = bm_zoom_motion_policy(m->zoom_motion) != BM_ZOOM_KEEP_RESOLUTION;
+        bm_zoom_motion_set_policy(m->zoom_motion, keep ? BM_ZOOM_KEEP_RESOLUTION : BM_ZOOM_FIT_APPLICATION);
+        save_toggle("zoom-keep-resolution", keep);
     } else {
-        int pidx = row_idx - 2;
+        int pidx = row_idx - 3;
         if (pidx >= 0 && pidx < (int)bm_prefix_count()) {
             uint8_t lead = bm_prefix_byte_at((uint8_t)pidx);
             apply_prefix_change(m, lead, lead == 0);
@@ -122,15 +126,21 @@ void mux_settings_draw(struct mux *m, struct comp_want *want) {
     comp_fill(m->comp, s->y + 2, s->x + 1, inner, st1);
     mux_put(m, s->y + 2, s->x + 1, inner, line, st1);
 
+    bool keep_res = bm_zoom_motion_policy(m->zoom_motion) == BM_ZOOM_KEEP_RESOLUTION;
+    const struct comp_style *st2 = (s->focused && s->sel == 2) ? &ST_SEL : &ST_BOX;
+    snprintf(line, sizeof(line), " [%c] Maximize keeps resolution", keep_res ? 'x' : ' ');
+    comp_fill(m->comp, s->y + 3, s->x + 1, inner, st2);
+    mux_put(m, s->y + 3, s->x + 1, inner, line, st2);
+
     char pkl[16];
     mux_key_label(m->prefix, pkl);
     snprintf(line, sizeof(line), " Prefix key: %s (or press Ctrl-<key>)", pkl);
-    mux_put(m, s->y + 3, s->x + 1, inner, line, &ST_HEAD);
+    mux_put(m, s->y + 4, s->x + 1, inner, line, &ST_HEAD);
 
     int pcount = (int)bm_prefix_count();
-    int prows = s->h - 5;
+    int prows = s->h - 6;
     if (prows < 0) prows = 0;
-    int psel = s->sel >= 2 ? s->sel - 2 : 0;
+    int psel = s->sel >= 3 ? s->sel - 3 : 0;
     if (psel < s->first) s->first = psel;
     if (prows > 0 && psel >= s->first + prows) s->first = psel - prows + 1;
     if (s->first > pcount - prows) s->first = pcount - prows;
@@ -138,10 +148,10 @@ void mux_settings_draw(struct mux *m, struct comp_want *want) {
     for (int i = 0; i < prows && s->first + i < pcount; i++) {
         int idx = s->first + i;
         bool cur = bm_prefix_byte_at((uint8_t)idx) == m->prefix;
-        const struct comp_style *st = (s->focused && s->sel == idx + 2) ? &ST_SEL : &ST_BOX;
+        const struct comp_style *st = (s->focused && s->sel == idx + 3) ? &ST_SEL : &ST_BOX;
         snprintf(line, sizeof(line), " %c %s", cur ? '*' : ' ', bm_prefix_label_at((uint8_t)idx));
-        comp_fill(m->comp, s->y + 4 + i, s->x + 1, inner, st);
-        mux_put(m, s->y + 4 + i, s->x + 1, inner, line, st);
+        comp_fill(m->comp, s->y + 5 + i, s->x + 1, inner, st);
+        mux_put(m, s->y + 5 + i, s->x + 1, inner, line, st);
     }
     if (s->focused) want->cursor_visible = false;
 }
@@ -226,9 +236,10 @@ bool mux_settings_mouse(struct mux *m, int b, int row, int col, bool release) {
     }
     if (row == s->y + 1) toggle_row(m, (s->sel = 0));
     else if (row == s->y + 2) toggle_row(m, (s->sel = 1));
-    else if (row >= s->y + 4 && row < s->y + s->h - 1) {
-        int idx = s->first + (row - (s->y + 4));
-        if (idx >= 0 && idx < (int)bm_prefix_count()) toggle_row(m, (s->sel = idx + 2));
+    else if (row == s->y + 3) toggle_row(m, (s->sel = 2));
+    else if (row >= s->y + 5 && row < s->y + s->h - 1) {
+        int idx = s->first + (row - (s->y + 5));
+        if (idx >= 0 && idx < (int)bm_prefix_count()) toggle_row(m, (s->sel = idx + 3));
     }
     return true;
 }

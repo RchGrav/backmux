@@ -406,8 +406,15 @@ int64_t mux_scroll_due(struct mux *m) {
     for (int i = 0; m->scroll && i < MUX_SLOTS; i++) there = there || m->base[i] == m->scroll->pane;
     if (m->scroll && !there) mux_scroll_leave(m);
     if (m->scroll) poll_loader(m);
-    if (!m->scroll) return -1;
-    if (m->scroll->loading) return -1;
+    int64_t vp_due = mux_viewport_due(m);
+    if (vp_due == 0) {
+        for (int i = 0; i < MUX_SLOTS; i++)
+            if (m->base[i] && m->base[i]->pan_bar_until > 0 && m->base[i]->pan_bar_until <= m->now)
+                m->base[i]->pan_bar_until = 0, m->dirty = true;
+        vp_due = mux_viewport_due(m);
+    }
+    if (!m->scroll) return vp_due;
+    if (m->scroll->loading) return vp_due;
     if (m->scroll->pending.deadline && !m->scroll->pending.connecting) {
         struct mux_scroll *s = m->scroll;
         scroll_retry_local(m, s);

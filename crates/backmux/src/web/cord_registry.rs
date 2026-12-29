@@ -18,7 +18,7 @@ use th::pinot::glyphs::GlyphSnapshot;
 use th::pinot::holder::HolderCore;
 use th::pinot::player::PinotPlayer;
 use th::pinot::spool::{SpoolDir, SpoolKind};
-use th::pinot::wire::{DnEvent, TimedFrameKind, Welcome, WireFrame};
+use th::pinot::wire::{TimedFrameKind, Welcome, WireFrame};
 use th::pinot::{Codec, Tick, BLOCK_BEATS};
 use tokio::sync::mpsc;
 
@@ -27,7 +27,6 @@ const MAX_CORDS: usize = 256;
 pub(super) struct CordClientSlot {
     pub(super) tx: mpsc::Sender<Vec<u8>>,
     pub(super) needs_resync: bool,
-    pub(super) is_operator: bool,
     pub(super) detached: bool,
     pub(super) want_timed: bool,
 }
@@ -274,14 +273,10 @@ impl CordEntry {
         }
     }
 
-    pub(super) fn promote_next_resize_owner(&mut self) {
-        let next = self.clients.iter().filter(|(_, s)| s.is_operator).map(|(id, _)| *id).min();
-        self.resize_owner = next;
-        if let Some(nid) = next {
-            if let Some(slot) = self.clients.get_mut(&nid) {
-                let _ = slot.tx.try_send(WireFrame::Event(DnEvent::ResizeOwner(true)).encode());
-            }
-        }
+    pub(super) fn on_resize_owner_disconnect(&mut self) {
+        // FluiTTY RC2 §6.1: keep last committed size on controller disconnect
+        // until an existing live view explicitly elects to size.
+        self.resize_owner = None;
     }
 }
 

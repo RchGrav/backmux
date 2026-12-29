@@ -4,6 +4,7 @@
 //! while holding the `actions` mutex so a concurrent enqueue + wake byte can never
 //! be drained away leaving pending input stranded until another event arrives.
 
+use super::size_authority::{SizeAuthority, SizeCommitted, SizeResult, SizeState};
 use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -17,6 +18,15 @@ pub(crate) const MAX_TAP_ACTION_BYTES: usize = 16 * 1024 * 1024;
 pub enum TapEvent {
     Output(Vec<u8>),
     Resize(u16, u16),
+    SizeCommitted {
+        committed: SizeCommitted,
+        state: SizeState,
+        result: Option<SizeResult>,
+    },
+    SizeNotify {
+        state: Option<SizeState>,
+        results: Vec<SizeResult>,
+    },
     Pointer(Vec<th::pinot::mouse::MouseEvent>),
     Record(Box<th::pinot::chunks::ChunkWriter>),
     Exit(i32, std::sync::mpsc::Sender<bool>),
@@ -24,15 +34,30 @@ pub enum TapEvent {
 }
 
 pub enum TapAction {
-    Input { data: Vec<u8>, offset: usize },
-    Resize { rows: u16, cols: u16 },
+    Input {
+        data: Vec<u8>,
+        offset: usize,
+    },
+    Resize {
+        ticket_id: u64,
+        rows: u16,
+        cols: u16,
+        by_agent: bool,
+    },
     Signal(u8),
+    SyncState,
 }
 
 pub enum TapPeek {
     Input(Vec<u8>),
-    Resize { rows: u16, cols: u16 },
+    Resize {
+        ticket_id: u64,
+        rows: u16,
+        cols: u16,
+        by_agent: bool,
+    },
     Signal(u8),
+    SyncState,
 }
 
 pub(crate) struct ActionQueue {
@@ -44,6 +69,7 @@ pub(crate) struct TapShared {
     pub(crate) events: Mutex<VecDeque<TapEvent>>,
     pub(crate) pending: AtomicUsize,
     pub(crate) actions: Mutex<ActionQueue>,
+    pub(crate) size_auth: Mutex<SizeAuthority>,
     pub(crate) to_tap_wr: i32,
     pub(crate) to_broker_wr: i32,
 }
@@ -82,7 +108,9 @@ impl TapShared {
         let wake = q.is_empty();
         self.pending.fetch_add(1, Ordering::AcqRel);
         q.push_back(ev);
-        if wake { self.wake_tap(); }
+        if wake {
+            self.wake_tap();
+        }
     }
     pub(crate) fn take_events(&self) -> VecDeque<TapEvent> {
         let mut q = self.events.lock().unwrap_or_else(|p| p.into_inner());
@@ -90,7 +118,7 @@ impl TapShared {
     }
 
     /// Atomically enqueue an action all-or-nothing (never truncating `?2004h` brackets).
-    /// Wakes the broker pipe while holding `actions` so no wake byte can be lost.
+    /// Replaces any older unconsumed `TapAction::Resize` when a newer resize ticket supersedes it.
     pub(crate) fn push_action(&self, act: TapAction) -> bool {
         let mut q = self.actions.lock().unwrap_or_else(|p| p.into_inner());
         match act {
@@ -110,6 +138,21 @@ impl TapShared {
                     }
                     q.queued_bytes += data.len();
                     q.items.push_back(TapAction::Input { data, offset: 0 });
+                }
+            }
+            TapAction::Resize { .. } => {
+                q.items.retain(|it| !matches!(it, TapAction::Resize { .. }));
+                if q.items.len() >= MAX_TAP_ACTIONS {
+                    return false;
+                }
+                q.items.push_back(act);
+            }
+            TapAction::SyncState => {
+                if !q.items.iter().any(|it| matches!(it, TapAction::SyncState)) {
+                    if q.items.len() >= MAX_TAP_ACTIONS {
+                        return false;
+                    }
+                    q.items.push_back(TapAction::SyncState);
                 }
             }
             other => {

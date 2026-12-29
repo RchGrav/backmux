@@ -68,7 +68,9 @@ mod workspace;
 #[cfg(feature = "fx")]
 mod watermark;
 mod zones;
+mod zoom_motion;
 mod zoom_peek;
+mod viewport;
 
 #[no_mangle]
 pub extern "C" fn bm_console_use_fifo() -> bool {

@@ -49,9 +49,11 @@ export function connection(origin = location.origin) {
     list: () => request('/api/terminals'),
     create: (options) => request('/api/terminals', options),
     action: async (action, args = {}) => (await request('/api/action', { action, arguments: args })).data,
-    stream(id) {
+    stream(id, opts) {
       const url = at('/ws/terminal/' + encodeURIComponent(id))
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+      if (opts?.view) url.searchParams.set('view', opts.view)
+      if (opts?.claimFit) url.searchParams.set('claim_fit', '1')
       return url.href
     },
     formats: (id) => request(terminal(id) + '/export?format=capabilities'),

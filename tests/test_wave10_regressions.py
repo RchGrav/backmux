@@ -165,9 +165,81 @@ def run_43_cord_rewind(w, bm_bin, env, port, op_cookie, vw_cookie, tmp):
     print("PASS regression_43_cord_timed_rewind (A -> B -> rewind A)")
 
 
+def ws_send_text(sock, obj):
+    payload = json.dumps(obj).encode("utf-8")
+    mask = os.urandom(4)
+    hdr = bytearray([0x81])
+    n = len(payload)
+    if n < 126:
+        hdr.append(0x80 | n)
+    elif n < 65536:
+        hdr.append(0x80 | 126)
+        hdr.extend(struct.pack("!H", n))
+    else:
+        hdr.append(0x80 | 127)
+        hdr.extend(struct.pack("!Q", n))
+    hdr.extend(mask)
+    sock.sendall(bytes(hdr) + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+
+def ws_recv_mixed(w, sock, bin_buf, text_msgs, timeout=3.0):
+    dl = time.monotonic() + timeout
+    out_frames = w.decode_wire_packets(bin_buf)
+    got_text = False
+    while not out_frames and not got_text and time.monotonic() < dl:
+        sock.settimeout(max(0.05, dl - time.monotonic()))
+        try:
+            b = sock.recv(2)
+        except OSError:
+            break
+        if len(b) < 2:
+            break
+        op = b[0] & 0x0F
+        ln = b[1] & 0x7F
+        if ln == 126:
+            ln = struct.unpack("!H", w._recv_exact(sock, 2))[0]
+        elif ln == 127:
+            ln = struct.unpack("!Q", w._recv_exact(sock, 8))[0]
+        data = w._recv_exact(sock, ln) if ln else b""
+        if op == 1:
+            text_msgs.append(json.loads(data.decode("utf-8")))
+            got_text = True
+        elif op == 2:
+            bin_buf.extend(data)
+            out_frames.extend(w.decode_wire_packets(bin_buf))
+        elif op == 8:
+            break
+    return out_frames
+
+
+def wait_for_size_msg(w, sock, bin_buf, text_msgs, pred, timeout=3.0):
+    dl = time.monotonic() + timeout
+    while time.monotonic() < dl:
+        for idx, msg in enumerate(list(text_msgs)):
+            if pred(msg):
+                del text_msgs[idx]
+                return msg
+        ws_recv_mixed(w, sock, bin_buf, text_msgs, max(0.05, dl - time.monotonic()))
+    raise AssertionError(f"Matching SizeStreamMsg not seen within {timeout}s (queued={text_msgs!r})")
+
+
+def wait_for_event_mixed(w, sock, bin_buf, text_msgs, want_subkind, timeout=4.0):
+    dl = time.monotonic() + timeout
+    while time.monotonic() < dl:
+        for tag, payload in ws_recv_mixed(w, sock, bin_buf, text_msgs, max(0.05, dl - time.monotonic())):
+            if tag == 0x05 and payload and payload[0] == want_subkind:
+                return payload
+    raise AssertionError(f"DN_EVENT subkind={want_subkind} not seen within {timeout}s")
+
+
 def run_44_resize_veto_and_handoff(w, bm_bin, env, port, op_cookie, tmp):
-    """#44: broker veto leaves observer unmutated while local attach holds slot;
-    surviving operator receives ResizeOwner(true) handoff and resizes PTY."""
+    """#44 + FluiTTY RC2 §6.1 / V07:
+    - Opening additional browser viewers while local console is attached never steals sizing
+      and un-elected CtrlResize leaves observer unmutated.
+    - Explicit SetResolution(Fit) + ProposeSize from browser succeeds even while console is
+      attached, while stale epochs are rejected with SizeResult(stale).
+    - Disconnecting the active controller retains the last committed size without auto-promoting
+      another viewer until that viewer explicitly elects SetResolution(Fit)."""
     st, _, raw = w.http_req(
         port, "POST", "/api/terminals",
         {"name": "r44", "rows": 24, "cols": 80, "command": ["/bin/sh"]}, op_cookie,
@@ -180,49 +252,98 @@ def run_44_resize_veto_and_handoff(w, bm_bin, env, port, op_cookie, tmp):
     )
     try:
         time.sleep(0.25)
-        ws1 = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", op_cookie)
-        ws2 = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", op_cookie)
+        ws1 = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}?view=op1", op_cookie)
+        ws2 = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}?view=op2", op_cookie)
         b1, b2 = bytearray(), bytearray()
+        t1, t2 = [], []
         try:
-            ev1 = wait_for_event(w, ws1, b1, 6, 3.0)
-            ev2 = wait_for_event(w, ws2, b2, 6, 3.0)
-            assert ev1[1] == 1, f"#44 op1 expected ResizeOwner(true), got {ev1!r}"
-            assert ev2[1] == 0, f"#44 op2 expected ResizeOwner(false), got {ev2!r}"
+            # Local console attached first -> op1 and op2 attach as non-stealing observers (§6.1).
+            ev1 = wait_for_event_mixed(w, ws1, b1, t1, 6, 3.0)
+            ev2 = wait_for_event_mixed(w, ws2, b2, t2, 6, 3.0)
+            assert ev1[1] == 0, f"#44 op1 must not steal sizing on attach: {ev1!r}"
+            assert ev2[1] == 0, f"#44 op2 must not steal sizing on attach: {ev2!r}"
+            st1 = wait_for_size_msg(w, ws1, b1, t1, lambda m: m.get("type") == "size_state", 3.0)
+            console_epoch = st1["control_epoch"]
+            assert st1["policy"] == {"mode": "fit", "controller": "console"}, f"unexpected initial policy: {st1!r}"
 
-            # While local attach holds cl.fd >= 0, CtrlResize(36, 112) must be vetoed WITHOUT mutating observer!
+            # Un-elected CtrlResize(36, 112) from op1 must be rejected WITHOUT mutating observer!
             w.ws_send_bin(ws1, w.pack_wire(0x40, struct.pack("<HHHH", 36, 112, 0, 0)))
-            time.sleep(0.2)
-            probe = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", op_cookie)
-            pb = bytearray()
-            wel = wait_for_welcome(w, probe, pb, 3.0)
-            probe.close()
-            assert (wel[0], wel[1]) == (24, 80), f"#44 observer mutated despite broker veto: {wel[:2]}"
-
-            # Release local attach -> op2 CtrlResize still ignored while op1 owns it.
-            att.terminate()
-            att.wait(timeout=4)
-            w.ws_send_bin(ws2, w.pack_wire(0x40, struct.pack("<HHHH", 30, 96, 0, 0)))
-            time.sleep(0.15)
-            probe = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", op_cookie)
+            obs_res = wait_for_size_msg(w, ws1, b1, t1, lambda m: m.get("type") == "size_result", 3.0)
+            assert obs_res["status"] == "observer", f"expected observer rejection, got {obs_res!r}"
+            probe = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}?view=probe1", op_cookie)
             wel = wait_for_welcome(w, probe, bytearray(), 3.0)
             probe.close()
-            assert (wel[0], wel[1]) == (24, 80), f"#44 non-owner op2 resized PTY: {wel[:2]}"
+            assert (wel[0], wel[1]) == (24, 80), f"#44 observer mutated despite observer rejection: {wel[:2]}"
 
-            # Close op1 -> op2 MUST receive ResizeOwner(true) and now resize to 30x96!
+            # V07: Explicit browser SetResolution(Fit) + ProposeSize succeeds WHILE console is attached!
+            ws_send_text(ws1, {"type": "set_resolution", "request_id": 1, "target": {"mode": "fit", "view_id": "op1"}})
+            promo1 = wait_for_event_mixed(w, ws1, b1, t1, 6, 3.0)
+            assert promo1[1] == 1, f"#44 op1 did not receive ResizeOwner(true) on explicit Fit: {promo1!r}"
+            st_op1 = wait_for_size_msg(
+                w, ws1, b1, t1,
+                lambda m: m.get("type") == "size_state" and m.get("policy", {}).get("controller") == "op1",
+                3.0,
+            )
+            op1_epoch = st_op1["control_epoch"]
+            assert op1_epoch > console_epoch
+
+            # Stale epoch proposal must fail with status='stale' without resizing PTY (V07).
+            ws_send_text(ws1, {
+                "type": "propose_size", "view_id": "op1", "epoch": console_epoch,
+                "request_id": 2, "cols": 112, "rows": 36,
+            })
+            stale_res = wait_for_size_msg(
+                w, ws1, b1, t1, lambda m: m.get("type") == "size_result" and m.get("request_id") == 2, 3.0
+            )
+            assert stale_res["status"] == "stale", f"expected stale status, got {stale_res!r}"
+
+            # Current epoch proposal resizes the live PTY even with local attach connected!
+            ws_send_text(ws1, {
+                "type": "propose_size", "view_id": "op1", "epoch": op1_epoch,
+                "request_id": 3, "cols": 100, "rows": 32,
+            })
+            app_res = wait_for_size_msg(
+                w, ws1, b1, t1, lambda m: m.get("type") == "size_result" and m.get("request_id") == 3, 3.0
+            )
+            assert app_res["status"] == "applied" and (app_res["effective_rows"], app_res["effective_cols"]) == (32, 100)
+            committed = wait_for_size_msg(
+                w, ws2, b2, t2, lambda m: m.get("type") == "size_committed" and m.get("cols") == 100, 3.0
+            )
+            assert (committed["rows"], committed["cols"]) == (32, 100)
+
+            # Disconnect local attach and op1 -> §6.1 MUST retain 32x100 (controller=None) without auto-promoting op2!
+            att.terminate()
+            att.wait(timeout=4)
             ws1.close()
-            promo = wait_for_event(w, ws2, b2, 6, 3.0)
-            assert promo[1] == 1, f"#44 op2 did not receive promotion event: {promo!r}"
+            st_retained = wait_for_size_msg(
+                w, ws2, b2, t2,
+                lambda m: m.get("type") == "size_state" and m.get("policy", {}).get("controller") is None,
+                3.0,
+            )
+            assert (st_retained["committed_rows"], st_retained["committed_cols"]) == (32, 100)
+            w.ws_send_bin(ws2, w.pack_wire(0x40, struct.pack("<HHHH", 30, 96, 0, 0)))
+            obs2 = wait_for_size_msg(w, ws2, b2, t2, lambda m: m.get("type") == "size_result", 3.0)
+            assert obs2["status"] == "observer"
+            probe = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}?view=probe2", op_cookie)
+            wel = wait_for_welcome(w, probe, bytearray(), 3.0)
+            probe.close()
+            assert (wel[0], wel[1]) == (32, 100), f"#44 size was not retained after controller disconnect: {wel[:2]}"
+
+            # Explicit SetResolution(Fit) from surviving op2 promotes op2 and resizes to 30x96!
+            ws_send_text(ws2, {"type": "set_resolution", "request_id": 10, "target": {"mode": "fit", "view_id": "op2"}})
+            promo2 = wait_for_event_mixed(w, ws2, b2, t2, 6, 3.0)
+            assert promo2[1] == 1, f"#44 op2 did not receive ResizeOwner(true) on explicit Fit: {promo2!r}"
             w.ws_send_bin(ws2, w.pack_wire(0x40, struct.pack("<HHHH", 30, 96, 0, 0)))
             dl = time.monotonic() + 3.0
             wel = (0, 0)
             while time.monotonic() < dl:
-                probe = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}", op_cookie)
+                probe = w.ws_connect("127.0.0.1", port, f"/ws/terminal/{sid}?view=probe3", op_cookie)
                 wel = wait_for_welcome(w, probe, bytearray(), 3.0)
                 probe.close()
                 if (wel[0], wel[1]) == (30, 96):
                     break
                 time.sleep(0.05)
-            assert (wel[0], wel[1]) == (30, 96), f"#44 promoted op2 resize failed: {wel[:2]}"
+            assert (wel[0], wel[1]) == (30, 96), f"#44 elected op2 resize failed: {wel[:2]}"
         finally:
             ws1.close()
             ws2.close()
@@ -231,7 +352,7 @@ def run_44_resize_veto_and_handoff(w, bm_bin, env, port, op_cookie, tmp):
             att.kill()
         subprocess.run([bm_bin, "kill", sid], env=env, check=False)
         subprocess.run([bm_bin, "wait", sid, "--exit", "--timeout", "4000"], env=env, check=False)
-    print("PASS regression_44_resize_veto_and_owner_handoff")
+    print("PASS regression_44_resize_authority_retention_and_explicit_handoff")
 
 
 def run_46_persistent_sessions_and_web_cli(w, bm_bin, tmp):

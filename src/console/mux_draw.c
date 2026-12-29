@@ -239,7 +239,7 @@ static void draw_content(struct mux *m, struct pane *p) {
     /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
     if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) return;
     if (backmux_screen_snapshot(p->scr, &snap) == 0) {
-        comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);
+        mux_viewport_blit(m, p, &snap);
         backmux_snapshot_free(&snap);
     }
 }
@@ -277,6 +277,20 @@ static void draw_moving(struct mux *m, struct mux_part a, struct comp_want *want
     p->col = a.c0;
     p->cols = cols;
     p->rows = rows;
+    draw_content(m, p);
+    moving_outline(m, p);
+    if (mux_info_on(m)) draw_name_bar(m, p, want, true);
+    *p = saved;
+}
+
+void mux_draw_zoom_part(struct mux *m, struct pane *p, struct bm_zoom_rect zr, struct comp_want *want) {
+    if (!p || zr.r1 <= zr.r0 || zr.c1 <= zr.c0) return;
+    struct pane saved = *p;
+    p->row = zr.r0;
+    p->col = zr.c0;
+    p->rows = zr.r1 - zr.r0;
+    p->cols = zr.c1 - zr.c0;
+    p->brow = zr.r0 > 0 ? zr.r0 - 1 : 0;
     draw_content(m, p);
     moving_outline(m, p);
     if (mux_info_on(m)) draw_name_bar(m, p, want, true);
@@ -361,9 +375,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         } else if (!mux_scroll_on(m, f)) {
             struct backmux_snapshot snap;
             if (backmux_screen_snapshot(f->scr, &snap) == 0) {
-                want->cursor_row = f->row + snap.cursor_row;
-                want->cursor_col = f->col + snap.cursor_col;
-                want->cursor_visible = snap.modes.cursor_visible;
+                mux_viewport_cursor(f, &snap, want);
                 backmux_snapshot_free(&snap);
             }
             want->cursor_style = backmux_screen_cursor_style(f->scr);
@@ -565,7 +577,7 @@ void mux_render(struct mux *m) {
     struct comp_want want;
     /* Only the destination layout sets program sizes. Motion clips the result. */
     mux_panes_fit(m);
-    if (mux_slide_frame(m, &want)) return;
+    if (mux_zoom_frame(m, &want) || mux_slide_frame(m, &want)) return;
     mux_compose_panes(m, &want);
     mux_finish_frame(m, &want);
 }

@@ -27,6 +27,7 @@ pub enum MenuAct {
     Save = 7,
     Detach = 8,
     Kill = 9,
+    FitSize = 10,
 }
 
 const _: () = {
@@ -213,6 +214,7 @@ impl BmZoomPeek {
                 MenuAct::BarToggle,
                 b'b',
             );
+            push(&mut self.menu_items, "Fit pane", true, MenuAct::FitSize, b'f');
             if free_slot >= 0 {
                 push(&mut self.menu_items, "New terminal", true, MenuAct::NewTerm, b'n');
                 push(&mut self.menu_items, "Attach...", true, MenuAct::Attach, b'a');

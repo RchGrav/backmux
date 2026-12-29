@@ -109,17 +109,7 @@ int mux_pane_send(struct pane *p, const void *bytes, size_t n) {
 }
 
 void mux_pane_fit(struct pane *p, int rows, int cols) {
-    if (p->rfd < 0 || p->ended) return;
-    if (rows < 1) rows = 1;
-    if (cols < 1) cols = 1;
-    int r0, c0;
-    backmux_screen_size(p->scr, &r0, &c0);
-    if (r0 == rows && c0 == cols) return;
-    backmux_screen_resize(p->scr, rows, cols);
-    unsigned char payload[4];
-    console_store_be16(payload, (uint16_t)rows);
-    console_store_be16(payload + 2, (uint16_t)cols);
-    (void)mux_pane_frame(p, CONSOLE_FRAME_RESIZE, payload, sizeof(payload));
+    mux_pane_fit_in(NULL, p, rows, cols);
 }
 
 void mux_pane_free(struct pane *p) {
@@ -193,8 +183,7 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
             *why = "console connection closed";
             return NULL;
         }
-        if (n > 0) mux_scroll_feed(NULL, p, p->held, (size_t)n);
-        backmux_screen_discard_output(p->scr);
+        if (n > 0) (void)mux_pane_ingest(NULL, p, p->held, (size_t)n);
         p->held_len = 0;
         p->heard = n > 0;
     }
@@ -521,17 +510,12 @@ bool mux_pane_drain(struct mux *m, struct pane *p) {
     char buf[65536];
     size_t total = 0;
     uint64_t gen0 = backmux_screen_pub_gen(p->scr);
+    bool size_dirty = false;
     while (total < 1024 * 1024) {
         ssize_t k = read(p->rfd, buf, sizeof(buf));
         if (k > 0) {
             total += (size_t)k;
-            struct mux_fx_pre_feed pre;
-            mux_fx_before_feed(m, p, buf, (size_t)k, &pre);
-            mux_scroll_feed(m, p, buf, (size_t)k);
-            mux_fx_after_feed(m, p, &pre);
-            backmux_screen_discard_output(p->scr); /* its broker answers queries */
-            (void)backmux_screen_take_bells(p->scr);
-            mux_pane_take_clipboard(m, p);
+            size_dirty |= mux_pane_ingest(m, p, buf, (size_t)k);
         } else if (k == 0 || (errno != EAGAIN && errno != EINTR)) {
             backmux_screen_end_sync(p->scr);
             p->ended = true;
@@ -540,7 +524,7 @@ bool mux_pane_drain(struct mux *m, struct pane *p) {
             break;
         }
     }
-    return p->visible && backmux_screen_pub_gen(p->scr) != gen0;
+    return p->visible && (size_dirty || backmux_screen_pub_gen(p->scr) != gen0);
 }
 
 static void fill_first_match(const struct backmux_run_record *r,

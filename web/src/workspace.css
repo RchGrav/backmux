@@ -34,8 +34,16 @@
 #grid:is([data-count='2'], [data-count='3'], [data-count='4']) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.rows #grid[data-count='2'] {
+#grid:not([data-count='0']):not([data-count='1']):not([data-count='2']):not([data-count='3']):not(
+    [data-count='4']
+  ) {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+.rows #grid:not([data-count='0']):not([data-count='1']) {
   grid-template-columns: minmax(0, 1fr);
+}
+.rows #grid:is([data-count='3'], [data-count='4']) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 #grid[data-count='3'] .pane:first-child {
   grid-row: span 2;
@@ -73,6 +81,16 @@
   justify-content: flex-start;
 }
 .active .pane-name {
+  color: var(--mint);
+}
+.pane-size {
+  font: 11px var(--mono);
+  color: var(--soft);
+  padding: 3px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+[data-size-role='fit'] .pane-size {
   color: var(--mint);
 }
 .state {

@@ -163,6 +163,14 @@ int mux_control(struct mux *m, const char *id, const char *action, char *why, si
         snprintf(why, n, "Finish the current selection, input or approval in the terminal first.");
         return -1;
     }
+    if (!strncmp(action, "viewport,", 9)) {
+        if (held) {
+            snprintf(why, n, "Button held. Use drag or release within columns 0-%d and rows 0-%d.",
+                     m->tcols - 1, m->trows - 1);
+            return -1;
+        }
+        return mux_viewport_control(m, action + 9, why, n);
+    }
     if (!strncmp(action, "keys,", 5)) {
         if (held) {
             snprintf(why, n, "Button held. Use drag or release within columns 0-%d and rows 0-%d.",

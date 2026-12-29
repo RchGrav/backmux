@@ -8,6 +8,7 @@
 void mux_ui_managers_open(struct mux *m) {
     m->floats = bm_float_mgr_open();
     m->bar = bm_bar_open();
+    m->zoom_motion = bm_zoom_motion_new();
     const char *home = backmux_console_home();
     if (home && home[0]) {
         char val[512] = "";
@@ -22,6 +23,9 @@ void mux_ui_managers_open(struct mux *m) {
         val[0] = '\0';
         if (backmux_settings_get(home, "help-layout", val, sizeof(val)) == 0 && !strcmp(val, "tall"))
             m->help_ui.tall = true;
+        val[0] = '\0';
+        if (backmux_settings_get(home, "zoom-keep-resolution", val, sizeof(val)) == 0 && !strcmp(val, "on"))
+            bm_zoom_motion_set_policy(m->zoom_motion, BM_ZOOM_KEEP_RESOLUTION);
     }
     float_bind(&m->pn.f[PANEL_WINDOWS], m->floats, BM_FLOAT_WINDOWS);
     float_bind(&m->pn.f[PANEL_ZONES], m->floats, BM_FLOAT_ZONES);
@@ -39,6 +43,8 @@ void mux_ui_managers_close(struct mux *m) {
     m->floats = NULL;
     bm_bar_close(m->bar);
     m->bar = NULL;
+    bm_zoom_motion_free(m->zoom_motion);
+    m->zoom_motion = NULL;
 }
 
 void mux_bar_save_layout(const struct mux *m) {

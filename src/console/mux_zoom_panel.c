@@ -28,12 +28,23 @@ static void restore_focus_id(struct mux *m, const char *id) {
 }
 
 void mux_zoom_exit(struct mux *m) {
+    const char *zid = bm_zoom_pane_id(m->zoom_peek);
+    struct pane *zp = NULL;
+    for (int i = 0; i < MUX_SLOTS && !zp; i++)
+        if (m->base[i] && zid[0] && !strcmp(m->base[i]->id, zid)) zp = m->base[i];
+    struct bm_zoom_rect from = zp ? (struct bm_zoom_rect){zp->row, zp->col, zp->row + zp->rows, zp->col + zp->cols}
+                                  : (struct bm_zoom_rect){0};
     char restore[ID_STR_LEN] = "";
     if (!bm_zoom_exit(m->zoom_peek, restore, sizeof(restore))) return;
-    mux_zoom_begin(m);
     mux_relayout(m);
     restore_focus_id(m, restore);
     mux_relayout(m);
+    if (zp && zp->visible) {
+        struct bm_zoom_rect to = {zp->row, zp->col, zp->row + zp->rows, zp->col + zp->cols};
+        mux_zoom_motion_start(m, zp, from, to);
+    } else {
+        bm_zoom_motion_cancel(m->zoom_motion);
+    }
     mux_floats_on_pane_focus(m, m->active);
 }
 
@@ -43,8 +54,9 @@ void mux_zoom_pane(struct mux *m, struct pane *p) {
     if (!p || !p->id[0] || mux_base_slot(m, p) < 0) return;
     const char *cur = m->active ? m->active->id : "";
     bool allow = mux_pane_total(m) > 1;
+    bool was_visible = p->visible;
+    struct bm_zoom_rect from = {p->row, p->col, p->row + p->rows, p->col + p->cols};
     char restore[ID_STR_LEN] = "";
-    if (p->visible && (!mux_is_zoomed(m) || !strcmp(bm_zoom_pane_id(m->zoom_peek), p->id))) mux_zoom_begin(m);
     int rc = bm_zoom_toggle(m->zoom_peek, p->id, cur, allow, restore, sizeof(restore));
     if (rc < 0) return;
     mux_relayout(m);
@@ -56,6 +68,12 @@ void mux_zoom_pane(struct mux *m, struct pane *p) {
     } else if (m->chat) {
         m->app = p;
         chat_set_screen(m->chat, p->scr, p->name);
+    }
+    if (was_visible && p->visible) {
+        struct bm_zoom_rect to = {p->row, p->col, p->row + p->rows, p->col + p->cols};
+        mux_zoom_motion_start(m, p, from, to);
+    } else {
+        bm_zoom_motion_cancel(m->zoom_motion);
     }
     mux_floats_on_pane_focus(m, m->active);
     m->dirty = m->advertise = true;

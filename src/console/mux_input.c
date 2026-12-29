@@ -128,39 +128,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         m->link_click = false;
         return;
     }
-    if (press && !wheel && !motion && button == 0 && (b & 16) && !mux_scroll_on(m, p) &&
-        mux_open_link(m, p, row - p->row, col - p->col)) {
-        m->link_click = true;
-        return;
-    }
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(p->scr, &modes);
-    /* The wheel scrolls back through the pane's text when its program has
-     * not asked for the mouse, or with Shift held (mux_scroll.c). A locked
-     * pane suppresses plain wheel scrollback unless Shift is held or
-     * scrollback is already open. While the past is shown the pointer is
-     * not the program's. */
-    bool scrolled = mux_scroll_on(m, p);
-    /* The earlier scrollback handler only saw the previously active pane. */
-    if (changed_focus && scrolled && mux_scroll_mouse(m, b, row, col, release)) return;
-    /* Keep wheel events with a Backmux drag even if the modifier was
-     * released. Sending them to the program moves a different viewport. */
-    bool selecting = m->copying.pane == p;
-    bool lock_wheel = mux_pane_locked(p) && !(b & 4) && !scrolled && !selecting;
-    if (wheel && !lock_wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled || selecting) && mux_scroll_wheel(m, p, button == 0)) return;
-    if (!scrolled && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 12)) && mux_copy_mouse(m, p, b, row, col, release)) return;
-    if (changed_focus) return;
-    if (scrolled || modes.mouse == BACKMUX_MOUSE_NONE) return;
-    if (motion && modes.mouse == BACKMUX_MOUSE_CLICK) return;
-    if (motion && modes.mouse == BACKMUX_MOUSE_DRAG && button == 3) return;
-    enum backmux_mouse_event ev = wheel ? (button == 0 ? BACKMUX_MOUSE_WHEEL_UP : BACKMUX_MOUSE_WHEEL_DOWN)
-                               : motion ? BACKMUX_MOUSE_MOTION : release ? BACKMUX_MOUSE_RELEASE : BACKMUX_MOUSE_PRESS;
-    int mods = ((b & 4) ? BACKMUX_MOD_SHIFT : 0) | ((b & 8) ? BACKMUX_MOD_ALT : 0) | ((b & 16) ? BACKMUX_MOD_CTRL : 0);
-    backmux_screen_discard_output(p->scr);
-    backmux_screen_mouse_event(p->scr, ev, button == 3 ? 0 : button + 1, row - p->row, col - p->col, mods);
-    char enc[64];
-    size_t k = backmux_screen_take_output(p->scr, enc, sizeof(enc));
-    if (k) mux_pane_send(p, enc, k);
+    (void)mux_viewport_mouse(m, p, b, row, col, release, changed_focus);
 }
 
 static void flush_keys(struct mux *m) {

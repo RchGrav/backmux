@@ -22,7 +22,8 @@ enum bm_pane_menu_act {
     BM_PM_EDIT = 6,
     BM_PM_SAVE = 7,
     BM_PM_DETACH = 8,
-    BM_PM_KILL = 9
+    BM_PM_KILL = 9,
+    BM_PM_FIT_SIZE = 10
 };
 
 struct bm_zoom_peek *bm_zoom_peek_open(void);

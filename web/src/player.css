@@ -55,11 +55,11 @@ body > [data-th-recording] [data-options] {
   right: 5px;
   max-width: calc(100% - 10px);
 }
-body > [data-th-recording] [data-scrub] {
+body > [data-th-recording] :is([data-scrub], [data-scrub-wrap]) {
   position: static;
 }
 @media (max-width: 680px) {
-  body > [data-th-recording] [data-scrub] {
+  body > [data-th-recording] :is([data-scrub], [data-scrub-wrap]) {
     flex-basis: 100%;
     order: -3;
   }

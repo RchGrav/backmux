@@ -1,6 +1,7 @@
 import { connection, coalescer } from './connection'
 import { authenticate, startupError } from './auth'
 import { Pane, unavailable } from './player'
+import { ViewRegistry } from './sizing'
 import { showPanel } from './panels'
 import { $, all, el, button, icon, modal, close, failure } from './ui'
 import layout from './desktop.html?raw'
@@ -14,8 +15,8 @@ const prefs = 'backmux.desktop.settings.v1'
 
 class Workspace {
   lifecycle = new AbortController()
+  registry = new ViewRegistry()
   items = []
-  panes = []
   active = null
   settings = { ...defaults }
   zoom = false
@@ -35,6 +36,10 @@ class Workspace {
     this.render()
     return true
   })
+
+  get panes() {
+    return this.registry.order
+  }
 
   constructor(session) {
     this.api = api
@@ -78,8 +83,10 @@ class Workspace {
       try {
         await api.auth('logout', {})
         this.lifecycle.abort()
-        this.panes.forEach((pane) => pane.clear())
-        this.panes = []
+        for (const pane of [...this.panes]) {
+          pane.clear()
+          this.registry.remove(pane)
+        }
         const card = el('section', undefined, 'intro')
         card.append(
           el('h1', 'Signed out'),
@@ -162,7 +169,7 @@ class Workspace {
       if (!this.initialized) {
         this.initialized = true
         const query = new URLSearchParams(location.search)
-        const ids = query.getAll('session').slice(0, 4)
+        const ids = query.getAll('session')
         if (ids.length) {
           for (const id of ids) this.open(this.item(id) || { id, name: id, missing: true })
           const current = this.panes.find((pane) => pane.id === query.get('active'))
@@ -200,7 +207,6 @@ class Workspace {
 
   async launch(options = {}, replace = null) {
     if (!this.operator || this.busy) return
-    if (this.panes.length >= 4 && !replace) replace = this.active
     const selection = this.selection
     this.busy = true
     this.hideMobile()
@@ -211,7 +217,7 @@ class Workspace {
       const id = result.session_id
       try {
         await this.load(true)
-      } catch (error) {
+      } catch {
         failure(Error('The shell started, but its details could not load. Refresh to reconnect.'), () =>
           this.refresh(true),
         )
@@ -219,7 +225,9 @@ class Workspace {
       if (this.lifecycle.signal.aborted) return
       const item = this.item(id)
       const foreground = selection === this.selection
-      this.open(item || { id, name: result.name, live: true, resize_available: true }, replace, foreground)
+      this.open(item || { id, name: result.name, live: true, resize_available: true }, replace, foreground, {
+        claimFit: true,
+      })
     } catch (error) {
       failure(error, () => this.refresh())
     } finally {
@@ -230,13 +238,13 @@ class Workspace {
 
   choose(replace = null) {
     const body = modal(replace ? 'Switch terminal' : 'Split pane')
-    const options = this.items.filter((t) => !this.panes.some((p) => p.id === t.id))
+    const options = replace ? this.items.filter((t) => t.id !== replace.id) : this.items
     body.append(
       el(
         'p',
         replace
           ? 'The previous process will keep running.'
-          : 'Choose a terminal to show alongside the current one.',
+          : 'Choose a terminal to open in a new view alongside current views.',
       ),
     )
     if (this.operator)
@@ -251,11 +259,12 @@ class Workspace {
         ),
       )
     for (const item of options) {
+      const openCount = this.registry.viewsForSession(item.id).length
       const row = button(
         item.name,
         () => {
           close()
-          this.open(item, replace)
+          this.open(item, replace, true, { newView: true })
         },
         'choice',
       )
@@ -263,54 +272,48 @@ class Workspace {
       if (reason) {
         row.disabled = true
         row.append(el('small', reason))
+      } else if (openCount > 0) {
+        row.append(el('small', openCount === 1 ? 'Open in 1 view' : `Open in ${openCount} views`))
       }
       body.append(row)
     }
     if (!options.length && !this.operator) body.append(el('p', 'There are no other terminals to view.'))
   }
 
-  open(item, replace = null, foreground = true) {
-    const found = this.panes.find((p) => p.id === item.id)
-    // A delayed launch may add a view, but never replace or focus a pane
-    // after the user made another selection. The shell stays in the list.
-    if (!foreground && (found || replace || !this.active || this.panes.length >= 4)) return
+  open(item, replace = null, foreground = true, opts = {}) {
+    // A delayed launch may add a view in the background, without replacing or
+    // stealing focus after the user selected another pane.
+    if (!foreground && (replace || !this.active)) return
     if (foreground) {
       this.selection++
       this.hideMobile()
     }
-    if (found) {
-      this.activate(found)
-      if (!found.frame) this.reconnect(found)
-      else found.focus()
-      found.reveal()
-      return
-    }
-    if (!replace && this.panes.length >= 4) replace = this.active
-    const pane = new Pane(item, this)
+    const pane = new Pane(item, this, { claimFit: Boolean(opts.claimFit) })
     if (replace && this.panes.includes(replace)) {
       replace.clear()
       replace.node.replaceWith(pane.node)
-      this.panes[this.panes.indexOf(replace)] = pane
+      this.registry.add(pane, replace)
     } else {
-      this.panes.push(pane)
+      this.registry.add(pane)
       $('#grid').append(pane.node)
     }
     if (foreground) {
+      if (this.zoom) this.#setZoom(false)
       this.active = pane
-      this.zoom = false
     }
     this.render()
     if (foreground) pane.reveal()
     pane.connect(item)
+    return pane
   }
 
   remove(pane) {
     this.selection++
     pane.clear()
     pane.node.remove()
-    this.panes = this.panes.filter((p) => p !== pane)
-    this.zoom = false
-    if (this.active === pane) this.active = this.panes.at(-1)
+    this.registry.remove(pane)
+    if (this.zoom) this.#setZoom(false)
+    if (this.active === pane) this.active = this.panes.at(-1) || null
     this.render()
     this.active?.reveal()
     this.active?.focus()
@@ -324,9 +327,24 @@ class Workspace {
     this.render()
   }
 
+  #setZoom(next) {
+    this.zoom = Boolean(next)
+    const target = this.active
+    if (!target) return
+    target.sizer.beginZoom(this.zoom)
+    if (target.sizer.zoomPolicy === 'fit') {
+      requestAnimationFrame(() => {
+        if (this.active === target && this.zoom === next) {
+          target.measureAndPropose()
+          target.sizer.settleZoomTransition()
+        }
+      })
+    }
+  }
+
   maximize() {
     this.selection++
-    this.zoom = !this.zoom
+    this.#setZoom(!this.zoom)
     this.render()
     this.active?.reveal()
     this.active?.focus()
@@ -339,7 +357,18 @@ class Workspace {
     for (const item of this.items) {
       if (![item.name, item.id].join(' ').toLowerCase().includes(query)) continue
       const reason = unavailable(item)
-      const row = button('', () => this.open(item))
+      const openViews = this.registry.viewsForSession(item.id)
+      const row = button('', () => {
+        if (openViews.length === 1) {
+          const view = openViews[0]
+          this.activate(view)
+          if (!view.frame) this.reconnect(view)
+          else view.focus()
+          view.reveal()
+        } else {
+          this.open(item)
+        }
+      })
       row.title = reason || item.id
       row.setAttribute('aria-current', item.id === this.active?.id ? 'true' : 'false')
       row.prepend(icon('term'), el('span', item.name || item.id))
@@ -351,7 +380,9 @@ class Workspace {
             : 'Offline'
         : item.kind === 'remote-cord'
           ? 'Remote'
-          : ''
+          : openViews.length > 1
+            ? `${openViews.length} views`
+            : ''
       if (badge) row.append(el('small', badge))
       else row.append(el('i', '', 'dot'))
       fragment.append(row)
@@ -372,13 +403,10 @@ class Workspace {
     $('#new').disabled = $('#launch').disabled = this.busy
     $('#new').lastChild.textContent = this.busy ? 'Starting…' : 'New shell'
     $('#title').textContent = 'Terminals'
-    $('#new').title =
-      count === 4
-        ? 'Open a new shell in the selected pane. The previous process will keep running.'
-        : 'Start a managed shell'
+    $('#new').title = 'Start a managed shell in a new view'
     $('#access').textContent = this.operator ? '' : 'Read only'
     this.updateToolbar()
-    $('#split').disabled = !count || count >= 4
+    $('#split').disabled = !count
     $('#direction').disabled = $('#zoom').disabled = count < 2
     $('#zoom').setAttribute('aria-pressed', this.zoom)
     $('#zoom').title = this.zoom ? 'Restore panes' : 'Maximize pane'
@@ -418,7 +446,7 @@ class Workspace {
       const url = new URL(location.href)
       for (const key of ['session', 'active', 'empty']) url.searchParams.delete(key)
       if (!count) url.searchParams.set('empty', '1')
-      if (count > 1) url.searchParams.set('active', this.active.id)
+      if (count > 1 && this.active) url.searchParams.set('active', this.active.id)
       this.panes.forEach((p) => url.searchParams.append('session', p.id))
       history.replaceState(null, '', url)
     }

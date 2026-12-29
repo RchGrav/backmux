@@ -563,7 +563,7 @@ register_view_size_tests() {
   run_test "A full-height lead shares the window with five or six evenly stacked workers" test_view_worker_stack
   run_test "Zoom off restores the Window Panel handles without closing it" test_window_panel_zoom_off
   run_test "Window Panel moves from the center and resizes from every corner" test_windows_panel_handles
-  run_test "Zoom sends one resize before the pane edges finish moving" test_motion_zoom
+  run_test "Zoom animates without intermediate PTY resizes, cancels cleanly mid-flight, and commits once on settle" test_motion_zoom
   run_test "Resizing the terminal keeps the zoomed pane visible and receiving input" test_zoomed_terminal_resize
   run_test "Switching zones skips the slide in both directions" test_motion_zone
   run_test "Resizing an attached alternate screen preserves each row" test_motion_alt_resize

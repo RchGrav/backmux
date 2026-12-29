@@ -197,7 +197,8 @@ async fn handle_controller_ws(
         map.get_mut(&session_id).map(|entry| {
             let cid = entry.next_cid;
             entry.next_cid += 1;
-            if is_operator && entry.resize_owner.is_none() {
+            // Only the very first operator on an unclaimed cord claims initial Fit (§6.1).
+            if is_operator && entry.resize_owner.is_none() && cid == 1 {
                 entry.resize_owner = Some(cid);
             }
             let is_owner = entry.resize_owner == Some(cid);
@@ -205,7 +206,7 @@ async fn handle_controller_ws(
             boot.push(WireFrame::Event(DnEvent::ResizeOwner(is_owner)).encode());
             entry.clients.insert(
                 cid,
-                CordClientSlot { tx, needs_resync: false, is_operator, detached: false, want_timed },
+                CordClientSlot { tx, needs_resync: false, detached: false, want_timed },
             );
             (cid, boot)
         })
@@ -380,7 +381,7 @@ fn remove_client(state: &WebState, session_id: &str, cid: u64) {
     if let Some(e) = map.get_mut(session_id) {
         e.clients.remove(&cid);
         if e.resize_owner == Some(cid) {
-            e.promote_next_resize_owner();
+            e.on_resize_owner_disconnect();
         }
     }
 }

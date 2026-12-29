@@ -140,9 +140,27 @@ void mux_place_parts(struct mux *m) {
 /* Tells each pane in view the size it has now, if that is not the size its
  * program has. Hidden panes keep their size until they return. */
 void mux_panes_fit(struct mux *m) {
+    const char *zmp = bm_zoom_motion_pane_id(m->zoom_motion);
+    if (zmp[0] && !bm_zoom_motion_active(m->zoom_motion)) {
+        for (int i = 0; i < MUX_SLOTS; i++) {
+            struct pane *zp = m->base[i];
+            if (!zp || strcmp(zp->id, zmp)) continue;
+            uint16_t fc = 0, fr = 0;
+            uint16_t cc = zp->committed_cols, cr = zp->committed_rows;
+            if (!cc || !cr) {
+                int sr = 0, sc = 0;
+                backmux_screen_size(zp->scr, &sr, &sc);
+                cr = (uint16_t)sr;
+                cc = (uint16_t)sc;
+            }
+            if (bm_zoom_motion_take_settled_fit(m->zoom_motion, cc, cr, &fc, &fr) && zp->visible)
+                mux_pane_fit_in(m, zp, zp->rows, zp->cols);
+            break;
+        }
+    }
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
-        if (p && p->visible) mux_pane_fit(p, p->rows, p->cols);
+        if (p && p->visible) mux_pane_fit_in(m, p, p->rows, p->cols);
     }
 }
 

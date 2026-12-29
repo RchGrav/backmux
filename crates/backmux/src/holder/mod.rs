@@ -6,7 +6,11 @@
 //! queuing, durable `PNK2`/`PNLG`/`PNUN` disk spooling, and anti-orphan tombstones.
 
 pub mod broker_tap;
+mod broker_tap_loop;
 mod broker_tap_queue;
+mod broker_tap_size;
+pub mod size_authority;
+mod size_types;
 mod pointer;
 pub mod cli;
 pub mod client;

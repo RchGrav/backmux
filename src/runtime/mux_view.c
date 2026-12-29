@@ -17,6 +17,7 @@ static const char mux_send_usage[] =
     "usage: backmux send --mux [TEXT]... [--text TEXT] [-k KEY]...\n"
     "                 [--keys \"K1 K2\"] [--enter] [--paste TEXT|-] [--stdin]\n"
     "                 [--mouse ACTION,COL,ROW[,END_COL,END_ROW]]\n"
+    "                 [--viewport pan,DX,DY|corner|reveal|fit|zoom,keep|zoom,fit]\n"
     "       backmux send --mux --share BROKER_ID|off\n";
 
 static int request_verb(const struct backmux_store *store, const char *action, const char *verb) {
@@ -36,7 +37,7 @@ static int request_verb(const struct backmux_store *store, const char *action, c
     return 0;
 }
 
-enum mux_op_kind { MUX_OP_KEYS, MUX_OP_PASTE_INLINE, MUX_OP_PASTE_START, MUX_OP_PASTE_END, MUX_OP_MOUSE };
+enum mux_op_kind { MUX_OP_KEYS, MUX_OP_PASTE_INLINE, MUX_OP_PASTE_START, MUX_OP_PASTE_END, MUX_OP_MOUSE, MUX_OP_VIEWPORT };
 
 struct mux_op {
     enum mux_op_kind kind;
@@ -179,7 +180,12 @@ static char *mux_slurp_stdin(size_t *out_len) {
 
 static bool valid_mux_mouse(const char *m) {
     return m && *m && strlen(m) <= 150 && !strpbrk(m, " \t\n\r") && strpbrk(m, ".,") &&
-           m[0] != '.' && strncmp(m, "share", 5) && strncmp(m, "keys,", 5) && strncmp(m, "paste,", 6);
+           m[0] != '.' && strncmp(m, "share", 5) && strncmp(m, "keys,", 5) &&
+           strncmp(m, "paste,", 6) && strncmp(m, "viewport,", 9);
+}
+
+static bool valid_mux_viewport(const char *v) {
+    return v && *v && strlen(v) <= 120 && !strpbrk(v, " \t\n\r");
 }
 
 static void hex_encode_action(char *out, const char *prefix, const unsigned char *src, size_t n) {
@@ -279,6 +285,15 @@ int backmux_mux_pointer(const struct backmux_store *store, int argc, char **argv
             }
             if (batch_push_op(&batch, MUX_OP_MOUSE, m, strlen(m) + 1) != 0) goto out;
             any_op = true;
+        } else if (!strcmp(a, "--viewport")) {
+            if (need_mux_value(i, argc, a) != 0) goto out;
+            const char *vp = argv[++i];
+            if (!valid_mux_viewport(vp)) {
+                fputs(mux_send_usage, stderr);
+                goto out;
+            }
+            if (batch_push_op(&batch, MUX_OP_VIEWPORT, vp, strlen(vp) + 1) != 0) goto out;
+            any_op = true;
         } else {
             fputs(mux_send_usage, stderr);
             goto out;
@@ -303,6 +318,9 @@ int backmux_mux_pointer(const struct backmux_store *store, int argc, char **argv
         case MUX_OP_PASTE_START: act = "paste,start"; break;
         case MUX_OP_PASTE_END: act = "paste,end"; break;
         case MUX_OP_MOUSE: act = (const char *)(batch.buf + op->off); break;
+        case MUX_OP_VIEWPORT:
+            snprintf(action, sizeof(action), "viewport,%s", (const char *)(batch.buf + op->off));
+            break;
         }
         if (request_verb(store, act, "send --mux") != 0) goto out;
     }

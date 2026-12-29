@@ -4,7 +4,7 @@
 /* A FIFO broker can paint as soon as it reads the signature. Include the
  * mode and initial size in that atomic write so it reflows before painting. */
 int backmux_console_hello(int fd, struct console_hello hello) {
-    unsigned char bytes[CONSOLE_ATTACH_MAGIC_LEN + 3 * CONSOLE_FRAME_HEADER_LEN + 1 + 4] = {0};
+    unsigned char bytes[CONSOLE_ATTACH_MAGIC_LEN + 4 * CONSOLE_FRAME_HEADER_LEN + 1 + 4] = {0};
     memcpy(bytes, hello.split ? CONSOLE_ATTACH_SPLIT : CONSOLE_ATTACH_MAGIC, CONSOLE_ATTACH_MAGIC_LEN);
     size_t n = CONSOLE_ATTACH_MAGIC_LEN;
     if (hello.stream) {
@@ -16,6 +16,11 @@ int backmux_console_hello(int fd, struct console_hello hello) {
         console_store_be16(bytes + n + 1, hello.pane ? 1 : 0);
         n += CONSOLE_FRAME_HEADER_LEN;
         if (hello.pane) bytes[n++] = CONSOLE_PANE;
+    }
+    if (hello.pane) {
+        bytes[n] = CONSOLE_FRAME_SIZE_V2;
+        console_store_be16(bytes + n + 1, 0);
+        n += CONSOLE_FRAME_HEADER_LEN;
     }
     if (hello.pane || (hello.rows && hello.cols)) {
         bytes[n] = CONSOLE_FRAME_RESIZE;

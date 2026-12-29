@@ -452,3 +452,42 @@ await fixture(
     bmInput(spakePassword + '\n', 'web', 'password')
   },
 )
+
+// FluiTTY RC2 §6: View-keyed workspace opens 5+ views without replacing running panes,
+// supports multiple independent views of the same session with distinct font sizes,
+// and never steals sizing when attaching an additional view.
+await fixture(async ({ page, origin }) => {
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto(origin)
+  const panes = page.locator('.pane[data-state=Connected]')
+  for (let i = 0; i < 4; i++) {
+    await page.click('#new')
+    await panes.nth(i).waitFor()
+  }
+  const beforeIds = new URL(page.url()).searchParams.getAll('session')
+  assert.equal(beforeIds.length, 4)
+
+  // Opening a 5th view via Split -> existing first session adds a 5th view without replacing any pane!
+  assert.equal(await page.locator('#split').isDisabled(), false)
+  await page.click('#split')
+  await page.locator('dialog button.choice').first().click()
+  await panes.nth(4).waitFor()
+  assert.equal(await panes.count(), 5)
+  const afterIds = new URL(page.url()).searchParams.getAll('session')
+  assert.equal(afterIds.length, 5)
+  assert.equal(afterIds[4], beforeIds[0])
+
+  // View 0 remains Fit controller while newly opened View 4 of the same session is a non-stealing observer.
+  await page.locator('.pane').nth(0).and(page.locator('[data-size-role=fit]')).waitFor()
+  assert.equal(await page.locator('.pane').nth(4).getAttribute('data-size-role'), 'observer')
+
+  // Adjust font size in View 4 (+) without affecting View 0's font size!
+  await page.locator('.pane').nth(4).locator('.pane-size').click()
+  await page.locator('dialog').getByText('+', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  assert.match(await page.locator('.pane').nth(4).locator('.pane-size').innerText(), /16px/)
+  assert.match(await page.locator('.pane').nth(0).locator('.pane-size').innerText(), /14px/)
+  assert.deepEqual(errors, [])
+  console.log('PASS view-keyed 5+ panes, multi-view session non-stealing observer, and per-view font (#178)')
+})

@@ -39,6 +39,8 @@
  * to request the screen mode on repaint. Other clients send no payload. */
 #define CONSOLE_PANE 'P'
 #define CONSOLE_FRAME_NO_TERMINAL 'N'
+#define CONSOLE_FRAME_SIZE_V2 'V'
+#define CONSOLE_FRAME_SET_FIT 'F'
 /* The workspace is about to read the recording (its scrollback, playback):
  * the broker commits what it holds, so the newest lines are there. Why not
  * wait for the next commit: the recorder spaces commits a second or more
@@ -55,6 +57,15 @@ struct console_hello {
 int backmux_console_hello(int fd, struct console_hello hello);
 #define CONSOLE_OUTPUT_STDOUT 'O'
 #define CONSOLE_OUTPUT_STDERR 'E'
+#define CONSOLE_OUTPUT_SIZE 'W'
+#define CONSOLE_SIZE_PAYLOAD_LEN 13
+
+struct bm_broker_tap;
+int backmux_broker_emit_pane_size(int fd, struct bm_broker_tap *tap, uint16_t fallback_rows, uint16_t fallback_cols);
+void backmux_broker_reply_size_state(const struct bm_broker_tap *tap, int output_fd);
+void backmux_broker_send_eof(int in_fd, bool *eof_echo, size_t *eof_echo_got);
+size_t backmux_broker_strip_eof_echo(bool *eof_echo, size_t *eof_echo_got, const char *in, size_t n, char *out);
+const char *backmux_broker_signal_target(const char *args, bool relay, pid_t target, bool target_done);
 
 struct backmux_console_output_decoder {
     unsigned char header[CONSOLE_FRAME_HEADER_LEN];
