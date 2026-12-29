@@ -152,6 +152,7 @@ pub unsafe extern "C" fn bm_feedback_draw(
     count: usize,
     now: i64,
     animate: bool,
+    paint: *mut crate::fluitty::Paint,
 ) {
     let overlay = &mut state.overlay;
     overlay.saved.clear();
@@ -186,6 +187,11 @@ pub unsafe extern "C" fn bm_feedback_draw(
         if p.hide > now || (p.control && p.pressed) {
             let pressed = p.pressed || p.pulse > now;
             frame.pointer(at, pressed, p.reticle > now || pressed);
+        }
+    }
+    if let Some(log) = paint.as_mut() {
+        for &(index, _) in &overlay.saved {
+            log.mark(index, 101);
         }
     }
 }
@@ -242,7 +248,18 @@ fn clean_frame_restores_every_character_and_style_across_the_border_and_reticle(
     state.pointer.hide = 3000;
     unsafe {
         super::bm_feedback_view(&mut state, pane.id, 1);
-        bm_feedback_draw(&mut state, frame.as_mut_ptr(), 4, 7, 3, &pane, 1, 2, true);
+        bm_feedback_draw(
+            &mut state,
+            frame.as_mut_ptr(),
+            4,
+            7,
+            3,
+            &pane,
+            1,
+            2,
+            true,
+            std::ptr::null_mut(),
+        );
         assert_ne!(frame, original);
         assert_eq!(frame[9].attrs, BACKMUX_ATTR_REVERSE);
         assert_eq!(frame[14].bg, [132, 35, 37]);

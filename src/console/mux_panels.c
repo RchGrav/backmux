@@ -12,6 +12,7 @@
  * they stay open: the person can click through windows and zones and watch
  * the screen follow, or drag a pane from one panel into the other. */
 #include "mux.h"
+#include "compose_internal.h"
 #include "backmux/app_web.h"
 #include "backmux/app_launcher.h"
 
@@ -286,6 +287,7 @@ bool mux_panels_want_motion(const struct mux *m) {
 /* ---- drawing --------------------------------------------------------------- */
 
 static void draw_one(struct mux *m, int which) {
+    m->comp->layer = BM_PANELS + which;
     struct float_win *f = &m->pn.f[which];
     if (!f->open) return;
     float_fit(f, body_w(which), body_h(which) + 1, m->arows, m->tcols);

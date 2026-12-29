@@ -77,7 +77,9 @@ void mux_scene_prepare(struct mux *m) {
     bool storm = mode == STORM;
     struct compositor *c = m->comp;
     bool bar = mux_bar_on(m);
+    struct bm_display display = {c->sources, c->view_count, c->edges, c->edge_count, &c->paint, c->transient};
     struct bm_scene_input input = {
+        .display = &display,
         .now = m->now, .percent = m->scene.percent,
         .wind = local ? (valid ? sky->wind : 0) : mode == MANUAL_BLIZZARD ? 0.85f : 0,
         .celsius = local && valid ? sky->celsius : mode == THAW ? 8.f : storm ? 16.f : mode == RAIN ? 3.f : NAN,

@@ -7,7 +7,7 @@ mod environment;
 mod surfaces;
 use fluitty_effects::{EnvImpulse, EnvironmentReport, SnowSeverity};
 use fluitty_host_adapter::HostEngineSession;
-use surfaces::View;
+pub(super) use surfaces::View;
 
 #[repr(C)]
 pub(super) struct Input {
@@ -29,6 +29,7 @@ pub(super) struct Input {
     sky: [f32; 6],
     views: *const View,
     view_count: usize,
+    display: *const retained::Display,
     borders: *const u8,
 }
 
@@ -36,7 +37,8 @@ pub(super) struct Scene {
     pub engine: HostEngineSession,
     source: Grid,
     views: Vec<View>,
-    owners: Vec<u8>,
+    ink: Vec<usize>,
+    dirty: Vec<usize>,
     layout_seq: u64,
     changes: Vec<SemanticOp>,
     shape: (u16, u16),
@@ -75,7 +77,8 @@ impl Scene {
             engine,
             source: Grid::default(),
             views: Vec::new(),
-            owners: Vec::new(),
+            ink: Vec::new(),
+            dirty: Vec::new(),
             layout_seq: 0,
             changes: Vec::new(),
             shape: (0, 0),
@@ -232,6 +235,17 @@ unsafe extern "C" fn bm_scene_prepare(
             // SAFETY: owned by the compositor for this synchronous call.
             unsafe { std::slice::from_raw_parts(input.views, input.view_count) }
         };
+        // SAFETY: live source and paint arrays are borrowed from mux_scene_prepare.
+        if let Some(display) = unsafe { input.display.as_ref() } {
+            display.source_damage(
+                rows,
+                cols,
+                &scene.views,
+                views,
+                &mut scene.ink,
+                &mut scene.dirty,
+            )?;
+        }
         scene.sync_views(
             views,
             rows,

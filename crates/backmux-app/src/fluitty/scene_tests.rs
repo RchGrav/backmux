@@ -19,6 +19,7 @@ fn request() -> Input {
         sky: [0.; 6],
         views: std::ptr::null(),
         view_count: 0,
+        display: std::ptr::null(),
         borders: std::ptr::null(),
         percent: 100,
         severity: 0,
@@ -547,6 +548,7 @@ fn composed_ansi_restores_latest_edit_once_on_resize_with_original_colors() {
                     0,
                     marks,
                     collect,
+                    std::ptr::null(),
                 )
             },
             0

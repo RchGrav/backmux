@@ -120,6 +120,9 @@ void backmux_screen_free(struct backmux_screen *s) {
     free(s->clip);
     free(s->clip_ready);
     backmux_snapshot_free(&s->display);
+    free(s->row_source);
+    free(s->pending);
+    free(s->delta);
     free(s->pushrow);
     backmux_screen_free_links(s);
     free(s);
@@ -133,6 +136,7 @@ void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
     if (!s) return;
     int r = clamp_dim(rows, SCREEN_LIMIT), c = clamp_dim(cols, SCREEN_LIMIT);
     backmux_screen_resize_sync(s, r, c);
+    s->repaint = true;
     s->pub_gen++;
     vterm_set_size(s->vt, r, c);
 }

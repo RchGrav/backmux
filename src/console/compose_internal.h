@@ -19,8 +19,14 @@ struct compositor {
     uint8_t *roles;
     /* Two complete 6x6 zones can be visible during travel. */
     struct bm_surface_view views[72];
+    struct bm_source sources[72];
+    struct bm_perimeter edges[72];
+    size_t edge_count;
+    struct bm_paint paint;
+    uint16_t layer;
     size_t view_count;
-    bool transient;
+    bool transient, reuse;
+    struct backmux_row_damage *exposed;
     bool overlay;
     bool shown_valid;
     bool term_known; /* term below is what the terminal is set to */
@@ -28,4 +34,14 @@ struct compositor {
     struct term_state term;
 };
 
+static inline void comp_mark(struct compositor *c, size_t i) {
+    if (!c->paint.tags[i]) c->paint.indices[c->paint.count++] = (uint32_t)i;
+    c->paint.tags[i] = c->layer ? c->layer : BM_LABEL;
+}
+
+struct mux;
+struct mux_part;
+struct pane;
+void mux_begin_views(struct mux *m, struct pane **visible, int count);
+void mux_draw_splits(struct mux *m, const struct mux_part *parts, int count);
 void comp_sanitize_title(const char *in, char *out, size_t n);

@@ -4,11 +4,8 @@
 #include "backmux/screen.h"
 #include "overlay.h"
 
-/* Compose screen snapshots and overlays into a frame, then emit the cells
- * and terminal modes that differ from the previous frame. Both pane
- * composition and broker-hosted chat use this layer. Rebuilding from current
- * snapshots restores program content when an overlay moves or closes. */
-
+/* Host-side scratch for widgets, capture and inline endpoints. The
+ * full-screen output graph and terminal diff live in the Rust adapter. */
 #include "compose_internal.h"
 static const struct backmux_cell blank_cell = {
     .ch = ' ',
@@ -22,6 +19,9 @@ struct compositor *comp_new(void) {
 
 void comp_free(struct compositor *c) {
     if (!c) return;
+    free(c->exposed);
+    free(c->paint.indices);
+    free(c->paint.tags);
     free(c->frame);
     free(c->shown);
     free(c->chrome);
@@ -65,17 +65,25 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
     struct backmux_cell *frame = calloc(n, sizeof(*frame)), *shown = calloc(n, sizeof(*shown));
     bool *chrome = calloc(n, sizeof(*chrome));
     uint8_t *roles = calloc(n, 1);
-    if (!frame || !shown || !chrome || !roles) {
+    struct bm_paint paint = {calloc(n, sizeof(uint32_t)), calloc(n, sizeof(uint16_t)), 0};
+    if (!frame || !shown || !chrome || !roles || !paint.indices || !paint.tags) {
+        free(paint.indices);
+        free(paint.tags);
         free(roles);
         free(chrome);
         free(frame);
         free(shown);
         return -1;
     }
+    free(c->exposed);
+    free(c->paint.indices);
+    free(c->paint.tags);
     free(c->frame);
     free(c->shown);
     free(c->chrome);
     free(c->roles);
+    c->exposed = calloc(rows, sizeof(*c->exposed));
+    c->paint = paint;
     c->frame = frame;
     c->shown = shown;
     c->chrome = chrome;
@@ -133,8 +141,10 @@ void comp_size(const struct compositor *c, int *rows, int *cols) {
 
 void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
     if (!c->frame) return;
-    c->overlay = false;
-    c->view_count = 0;
+    c->overlay = c->reuse = false;
+    c->view_count = c->edge_count = 0;
+    c->layer = BM_LABEL;
+    while (c->paint.count) c->paint.tags[c->paint.indices[--c->paint.count]] = 0;
     c->transient = base != NULL;
     memset(c->roles, 0, (size_t)c->rows * c->cols);
     memset(c->chrome, 0, (size_t)c->rows * c->cols * sizeof(*c->chrome));
@@ -185,6 +195,7 @@ void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int ro
                 cell.width = 1;
             }
             dst[fc] = cell;
+            if (c->overlay) comp_mark(c, (size_t)fr * c->cols + fc);
             c->roles[(size_t)fr * c->cols + fc] = 0;
             c->chrome[(size_t)fr * c->cols + fc] = c->overlay;
         }
@@ -236,6 +247,7 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
         cp = ' ';
         w = 1;
     }
+    for (int i = 0; i < w; i++) comp_mark(c, (size_t)row * c->cols + col + i);
     unpair(c, cells, col);
     if (w == 2) unpair(c, cells, col + 1);
     memset(c->roles + (size_t)row * c->cols + col, 0, w);
@@ -258,6 +270,7 @@ void comp_restyle(struct compositor *c, int row, int col, int width, const struc
     for (int x = col; x < col + width && x < c->cols; x++) {
         if (x < 0) continue;
         struct backmux_cell *cell = &c->frame[(size_t)row * c->cols + x];
+        comp_mark(c, (size_t)row * c->cols + x);
         c->chrome[(size_t)row * c->cols + x] = true;
         c->roles[(size_t)row * c->cols + x] = selected ? BM_SELECTION : 0;
         bool concealed = cell->attrs & BACKMUX_ATTR_CONCEAL;

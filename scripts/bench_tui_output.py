@@ -31,7 +31,7 @@ def produce(count, rate, payload):
             loop.stop()
             return
         late.append(round((loop.time() - started - i / rate) * 1e6))
-        print(i, payload, flush=True)
+        print(i, chr(65 + i % 26) * 180 if payload is None else payload, flush=True)
         loop.call_at(started + (i + 1) / rate, emit, i + 1)
 
     loop.call_soon(emit, 0)
@@ -162,7 +162,7 @@ def main():
     p.add_argument("--idle", action="store_true", help="leave the producer blocked on input")
     p.add_argument("--focus-out", action="store_true", help="inject a focus-out report before idle")
     p.add_argument("--effect", choices=["off", "snow", "blizzard"], default="off")
-    p.add_argument("--payload", choices=["ascii", "unicode"], default="ascii")
+    p.add_argument("--payload", choices=["ascii", "unicode", "changing"], default="ascii")
     p.add_argument("--perf", help="path to Linux perf for a single diagnostic run")
     p.add_argument("--profile", default="perf.data")
     args = p.parse_args()
@@ -181,6 +181,6 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--produce"]:
         text = "abcdef0123" * 18 if sys.argv[4] == "ascii" else "\033[38;5;45m中e\u0301" * 60 + "\033[0m"
-        produce(int(sys.argv[2]), int(sys.argv[3]), text)
+        produce(int(sys.argv[2]), int(sys.argv[3]), None if sys.argv[4] == "changing" else text)
     else:
         main()

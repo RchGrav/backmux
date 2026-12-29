@@ -108,6 +108,7 @@ fn reconnect_reuses_session_without_stale_receipts() {
                 0,
                 marks,
                 accept,
+                std::ptr::null(),
             )
         };
         assert_eq!(status, 0);
@@ -189,7 +190,8 @@ fn failed_write_does_not_advance_display() {
                 b"".as_ptr(),
                 0,
                 marks,
-                reject
+                reject,
+                std::ptr::null(),
             ),
             -1
         );

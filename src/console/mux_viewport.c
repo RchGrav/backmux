@@ -192,37 +192,51 @@ void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snaps
         for (int r = (int)vp.dst_y; r < p->rows; r++)
             comp_fill(comp, p->row + r, p->col + (int)vp.visible_cols, pad_w, &ST_BACKING);
     }
-    for (int r = 0; r < p->rows; r++) {
-        int fr = p->row + r;
-        if (fr < 0 || fr >= c_rows) continue;
-        for (int k = 0; k < p->cols; k++) {
-            int fc = p->col + k;
-            if (fc < 0 || fc >= c_cols) continue;
-            comp->roles[(size_t)fr * c_cols + fc] = 0;
-            comp->chrome[(size_t)fr * c_cols + fc] = comp->overlay;
+    bool reuse = comp->reuse && !comp->transient && comp->view_count < 72 &&
+                 p->rows == snap->rows && p->cols == snap->cols;
+    uint64_t base = 0;
+    const struct backmux_row_damage *delta = backmux_screen_delta(p->scr, &base);
+    uint64_t prev = reuse ? comp->sources[comp->view_count].generation : 0;
+    if (!reuse) {
+        int lo = p->col < 0 ? 0 : p->col;
+        int hi = p->col + p->cols < c_cols ? p->col + p->cols : c_cols;
+        for (int r = 0; r < p->rows && hi > lo; r++) {
+            int fr = p->row + r;
+            if (fr < 0 || fr >= c_rows) continue;
+            size_t offset = (size_t)fr * c_cols + lo;
+            memset(comp->roles + offset, 0, hi - lo);
+            memset(comp->chrome + offset, comp->overlay, (hi - lo) * sizeof(bool));
         }
     }
-
     for (int r = 0; r < (int)vp.visible_rows; r++) {
         int fr = p->row + (int)vp.dst_y + r;
         int sr = (int)vp.src_y + r;
         if (fr < 0 || fr >= c_rows || sr < 0 || sr >= snap->rows) continue;
-        struct backmux_cell *dst = frame + (size_t)fr * c_cols;
-        for (int k = 0; k < (int)vp.visible_cols; k++) {
-            int fc = p->col + (int)vp.dst_x + k;
-            int sc = (int)vp.src_x + k;
-            if (fc < 0 || fc >= c_cols || sc < 0 || sc >= snap->cols) continue;
-            struct backmux_cell cell = snap->cells[(size_t)sr * snap->cols + sc];
-            if (cell.width > 2) cell.width = 1;
-            if (cell.ch == 0 && cell.width != 0) cell.ch = ' ';
-            bool cut = bm_viewport_is_cropped_wide((uint16_t)k, vp.visible_cols, cell.width) ||
-                       (cell.width == 2 && fc == c_cols - 1) || (cell.width == 0 && fc == 0);
-            if (cut) {
-                cell.ch = ' ';
-                cell.marks = 0;
-                cell.width = 1;
+        int offset = p->col + vp.dst_x;
+        int left = offset < 0 ? 0 : offset, right = offset + vp.visible_cols;
+        if (right > c_cols) right = c_cols;
+        if (reuse && (prev == backmux_screen_pub_gen(p->scr) || (delta && prev == base))) {
+            struct backmux_row_damage d = comp->exposed[fr];
+            if (prev != backmux_screen_pub_gen(p->scr) && delta && delta[sr].end) {
+                int x = offset + delta[sr].first;
+                if (!d.end || x < d.first) d.first = x;
+                if (offset + delta[sr].end > d.end) d.end = offset + delta[sr].end;
             }
-            dst[fc] = cell;
+            if (!d.end) continue;
+            if (left < d.first - 1) left = d.first - 1;
+            if (right > d.end + 1) right = d.end + 1;
+        }
+        if (left >= right) continue;
+        struct backmux_cell *dst = frame + (size_t)fr * c_cols;
+        const struct backmux_cell *src = snap->cells + (size_t)sr * snap->cols + vp.src_x + (left - offset);
+        memcpy(dst + left, src, (right - left) * sizeof(*dst));
+        for (int x = left; x < right; x++)
+            if (!dst[x].ch && dst[x].width) dst[x].ch = ' ';
+        if (dst[left].width == 0 && (left == 0 || left == offset)) {
+            dst[left].ch = ' '; dst[left].marks = 0; dst[left].width = 1;
+        }
+        if (dst[right-1].width == 2 && (right == c_cols || right == offset + vp.visible_cols)) {
+            dst[right-1].ch = ' '; dst[right-1].marks = 0; dst[right-1].width = 1;
         }
     }
 
@@ -266,7 +280,7 @@ void mux_viewport_cursor(const struct pane *f, const struct backmux_snapshot *sn
     }
 }
 
-bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release, bool changed_focus) {
+bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release, bool changed_focus, const struct bm_pick *pick) {
     bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
@@ -303,16 +317,23 @@ bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, 
     if (press && button == 0 && bar_shown) {
         if (srows > p->rows && p->cols >= 2 && pcol == p->cols - 1) {
             p->pan_drag_v = true;
-            return mux_viewport_mouse(m, p, b | 32, row, col, false, false);
+            return mux_viewport_mouse(m, p, b | 32, row, col, false, false, pick);
         }
         if (scols > p->cols && p->rows >= 2 && prow == p->rows - 1) {
             p->pan_drag_h = true;
-            return mux_viewport_mouse(m, p, b | 32, row, col, false, false);
+            return mux_viewport_mouse(m, p, b | 32, row, col, false, false, pick);
         }
     }
 
     uint16_t src_col = 0, src_row = 0;
     bool hit = bm_viewport_pane_to_mouse(vp, pcol, prow, &src_col, &src_row);
+    if (pick && pick->source) {
+        hit = pick->row >= 0 && pick->col >= 0 && pick->row < srows && pick->col < scols;
+        if (hit) {
+            src_row = (uint16_t)pick->row;
+            src_col = (uint16_t)pick->col;
+        }
+    }
     /* Blank padding above and right has no application coordinate (§5 / V05). */
     if (!hit && !m->copying.pane) return true;
 

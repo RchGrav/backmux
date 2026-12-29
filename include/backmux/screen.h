@@ -205,6 +205,11 @@ int backmux_char_width(uint32_t cp);
 
 /* Borrow on the owning thread until the next mutation, view refresh or free.
  * The identity follows the screen across layout changes and never names a slot. */
+/* Latest cache delta, borrowed until the next view/resize/free. A NULL
+ * result or mismatched base generation requires a full source publication. */
+struct backmux_row_damage { uint16_t first, end; };
+const struct backmux_row_damage *backmux_screen_delta(const struct backmux_screen *s, uint64_t *base);
+uint64_t backmux_screen_surface_id(const struct backmux_screen *s);
 const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uint64_t *id);
 /* Snapshot the current screen (allocates cells; free with backmux_snapshot_free). */
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out);

@@ -1,0 +1,96 @@
+/* Host adapter for the existing C widgets. Preserve the clean scratch
+ * cells used by copy, search, Pinot and effect source sampling, independently
+ * of the retained graph's terminal encoding. */
+#include "mux.h"
+#include "compose_internal.h"
+
+static bool same_views(struct mux *m, struct pane **visible, int count) {
+    struct compositor *c = m->comp;
+    if (!c->shown_valid || !c->exposed || m->assumed || m->dry || m->zooming ||
+        c->transient || !count || c->view_count != (size_t)count) return false;
+    for (int i = 0; i < count; ++i) {
+        const struct pane *p = visible[i];
+        const struct bm_source *v = &c->sources[i];
+        if (v->id != backmux_screen_surface_id(p->scr) || v->row != p->row || v->col != p->col ||
+            v->rows != p->rows || v->cols != p->cols || v->pan_up || v->pan_right || p->pan_right || p->pan_up ||
+            v->height != p->rows || v->width != p->cols || p->row < 0 || p->col < 0 ||
+            p->row + p->rows > c->rows || p->col + p->cols > c->cols) return false;
+    }
+    return true;
+}
+
+void mux_begin_views(struct mux *m, struct pane **visible, int count) {
+    struct compositor *c = m->comp;
+    if (!same_views(m, visible, count)) {
+        comp_begin(c, NULL);
+        return;
+    }
+    c->overlay = false;
+    c->reuse = true;
+    c->view_count = c->edge_count = 0;
+    c->layer = BM_LABEL;
+    memset(c->exposed, 0, c->rows * sizeof(*c->exposed));
+    while (c->paint.count) {
+        size_t i = c->paint.indices[--c->paint.count];
+        c->paint.tags[i] = 0;
+        c->chrome[i] = false;
+        c->roles[i] = 0;
+        c->frame[i] = (struct backmux_cell){.ch = ' ', .width = 1,
+                                           .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
+        struct backmux_row_damage *d = &c->exposed[i / c->cols];
+        int x = i % c->cols;
+        if (!d->end || x < d->first) d->first = x;
+        if (x >= d->end) d->end = x + 1;
+    }
+}
+
+static void rail(struct mux *m, int row, int col) {
+    struct backmux_lines *grid = &m->borders;
+    if (row < 0 || row >= grid->h || col < 0 || col >= grid->w) return;
+    size_t index = (size_t)row * grid->w + col;
+    if (m->comp->roles[index] == BM_DIVIDER) return;
+    comp_put(m->comp, row, col, backmux_lines_piece(grid, col, row), &ST_SEP);
+    m->comp->roles[index] = BM_DIVIDER;
+}
+
+/* Shared edges take the heavier weight. Resolve the complete junction
+ * before drawing any labels, including the first row of name bars. */
+void mux_draw_splits(struct mux *m, const struct mux_part *parts, int count) {
+    int rows = m->arows, cols = m->tcols;
+    if (rows < 1 || cols < 1) return;
+    struct backmux_lines *grid = &m->borders;
+    uint8_t *cells = grid->cell;
+    if (grid->w != cols || grid->h != rows) {
+        cells = realloc(grid->cell, (size_t)rows * cols);
+        if (!cells) {
+            grid->w = grid->h = 0;
+            return;
+        }
+    }
+    backmux_lines_init(grid, cells, cols, rows);
+    for (int i = 0; i < count; i++) {
+        const struct mux_part *p = &parts[i];
+        if ((m->dry && !p->pane) || p->r1 <= p->r0 || p->c1 <= p->c0) continue;
+        int weight = p->pane && p->pane == m->active ? BACKMUX_LINE_HEAVY : BACKMUX_LINE_LIGHT;
+        int top = p->r0 - 1;
+        bool field = (m->prompt == PROMPT_RENAME || m->prompt == PROMPT_SAVE) && m->prompt_pane == p->pane;
+        if (!p->r0 && (mux_info_on(m) || field)) top = 0;
+        if (m->comp->edge_count < 72)
+            m->comp->edges[m->comp->edge_count++] = (struct bm_perimeter){top, p->c0 - 1, p->r1, p->c1, weight == BACKMUX_LINE_HEAVY};
+        else m->comp->transient = true;
+        backmux_lines_rect(grid, p->c0 - 1, top, p->c1 - p->c0 + 2, p->r1 - top + 1, weight);
+    }
+    m->comp->layer = BM_SPLITS;
+    for (size_t i = 0; i < m->comp->edge_count; i++) {
+        const struct bm_perimeter *edge = &m->comp->edges[i];
+        for (int x = edge->left; x <= edge->right; x++) {
+            rail(m, edge->top, x);
+            rail(m, edge->bottom, x);
+        }
+        for (int y = edge->top; y <= edge->bottom; y++) {
+            rail(m, y, edge->left);
+            rail(m, y, edge->right);
+        }
+    }
+    m->comp->layer = BM_LABEL;
+}

@@ -1,12 +1,11 @@
-//! Retain visible source revisions in painter order. FluiTTY 7f0be18
-//! accepts one viewport seed set, so submit the union once per change.
+//! Project changed source ranges into the display-local simulation.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(C)]
-pub(super) struct View {
+pub(in crate::fluitty) struct View {
     pub(super) id: u64,
-    pub(super) generation: u64,
+    pub(in crate::fluitty) generation: u64,
     pub(super) row: i32,
     pub(super) col: i32,
     pub(super) rows: i32,
@@ -62,24 +61,6 @@ impl Scene {
             });
         let rebuild = resized || self.source.clusters.len() > raw.len();
         if layout {
-            // Resolve z order only when geometry changes. Index 255 is
-            // outside the host bound of two 36-pane zones.
-            self.owners.clear();
-            self.owners.try_reserve(raw.len()).ok()?;
-            self.owners.resize(raw.len(), u8::MAX);
-            let stride = usize::from(cols);
-            for (i, v) in views.iter().enumerate() {
-                let x = |n: i32| n.clamp(0, i32::from(cols)) as usize;
-                let y = |n: i32| n.clamp(0, i32::from(rows)) as usize;
-                let left = x(v.col);
-                let right = x(v.col.saturating_add(v.cols));
-                if left >= right {
-                    continue;
-                }
-                for r in y(v.row)..y(v.row.saturating_add(v.rows)) {
-                    self.owners[r * stride + left..r * stride + right].fill(i as u8);
-                }
-            }
             self.layout_seq += 1;
             if let Some(id) = self.living.take() {
                 self.engine.cancel_plan(id).ok()?;
@@ -100,7 +81,11 @@ impl Scene {
         // Refresh those explicitly. Unchanged live surfaces require no glyph
         // lookup, cluster interning, copying or comparison against raw cells.
         let stable = !dirty && !views.is_empty() && self.views == views;
-        for (j, &protected) in mask.iter().enumerate() {
+        let full = dirty || views.is_empty() || (self.dirty.is_empty() && !stable);
+        let count = if full { raw.len() } else { self.dirty.len() };
+        for k in 0..count {
+            let j = if full { k } else { self.dirty[k] };
+            let protected = mask[j];
             let y = j / stride;
             let x = j % stride;
             let divider = protected && y > 0 && borders.get(j).is_some_and(|b| *b != 0);
@@ -111,13 +96,21 @@ impl Scene {
             if stable && !ownership {
                 continue;
             }
-            let index = usize::from(self.owners[j]);
-            let owner = views.get(index);
-            if !layout
-                && !rebuild
+            let owner = if layout || rebuild || ownership {
+                None
+            } else {
+                views.iter().enumerate().rev().find(|(_, v)| {
+                    let (row, col) = (y as i32, x as i32);
+                    row >= v.row
+                        && row < v.row.saturating_add(v.rows)
+                        && col >= v.col
+                        && col < v.col.saturating_add(v.cols)
+                })
+            };
+            if !dirty
                 && !ownership
                 && !views.is_empty()
-                && owner.is_none_or(|v| self.views[index].generation == v.generation)
+                && owner.is_none_or(|(i, v)| self.views[i].generation == v.generation)
             {
                 continue;
             }
@@ -145,7 +138,7 @@ impl Scene {
             if layout || ownership || cell.glyph == prev.glyph {
                 continue;
             }
-            let revision = owner.map_or(self.revision, |v| v.revision(self.layout_seq));
+            let revision = owner.map_or(self.revision, |(_, v)| v.revision(self.layout_seq));
             let (row, col) = (y as u16, x as u16);
             if let Some(SemanticOp::WriteRun {
                 revision: r, run, ..

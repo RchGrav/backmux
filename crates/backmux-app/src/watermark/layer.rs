@@ -70,6 +70,7 @@ impl Logo {
         pane: &Pane,
         theme: &Theme,
         chrome: &[bool],
+        mut paint: Option<&mut crate::fluitty::Paint>,
     ) {
         if pane.width < 2 || pane.height < 1 {
             return;
@@ -112,6 +113,9 @@ impl Logo {
             } else {
                 cell.bg
             };
+            if let Some(log) = paint.as_deref_mut() {
+                log.mark(index, 100);
+            }
             cell.ch = 0x2800 + u32::from(bits);
             cell.flags &= !(BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_FG_INDEXED);
             for (i, c) in bg.iter().enumerate() {
@@ -243,6 +247,7 @@ pub unsafe extern "C" fn bm_watermarks_draw(
     count: usize,
     theme: &Theme,
     chrome: *const bool,
+    paint: *mut crate::fluitty::Paint,
 ) {
     let Some(state) = state.as_mut() else { return };
     if rows <= 0
@@ -261,7 +266,7 @@ pub unsafe extern "C" fn bm_watermarks_draw(
             continue;
         };
         if let Some(logo) = state.get(id) {
-            logo.draw(frame, cols as usize, pane, theme, chrome);
+            logo.draw(frame, cols as usize, pane, theme, chrome, paint.as_mut());
         }
     }
 }
@@ -305,7 +310,7 @@ mod tests {
             (300, 110),
         ] {
             let mut frame = vec![blank(); w * h];
-            logo.draw(&mut frame, w, &pane(w as i32, h as i32), &THEME, &[]);
+            logo.draw(&mut frame, w, &pane(w as i32, h as i32), &THEME, &[], None);
             let ink: Vec<_> = frame
                 .iter()
                 .enumerate()
@@ -336,7 +341,7 @@ mod tests {
         frame[start + 6].flags = BACKMUX_CELL_FG_INDEXED;
         frame[start + 6].bg = [14, 42, 70];
         let before = frame;
-        solid().draw(&mut frame, 24, &p, &THEME, &[]);
+        solid().draw(&mut frame, 24, &p, &THEME, &[], None);
         assert_eq!(&frame[start..start + 6], &before[start..start + 6]);
         assert_eq!(frame[start + 6].fg, [53, 76, 98]);
         assert_eq!(frame[start + 6].bg, before[start + 6].bg);
@@ -380,6 +385,7 @@ mod tests {
             &pane(w as i32, h as i32),
             &THEME,
             &vec![false; w * h],
+            None,
         );
 
         let mut rgb_painted = 0;

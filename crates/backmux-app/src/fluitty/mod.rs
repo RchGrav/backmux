@@ -1,5 +1,7 @@
 //! Display-local FluiTTY presenter. No application or recording state is writable here.
 mod cells;
+mod retained;
+pub(crate) use retained::Paint;
 #[cfg(feature = "fx")]
 mod scene;
 #[cfg(not(feature = "fx"))]
@@ -64,16 +66,17 @@ unsafe extern "C" fn bm_present_drop(ptr: *mut c_void) {
 type GetMarks = unsafe extern "C" fn(u32) -> *const u32;
 type WriteAll = unsafe extern "C" fn(i32, *const c_void, usize) -> i32;
 
-// The C shadow is valid only after successful output. Scan it once until
-// the host publishes damage. No C references survive this call.
+// Presentation planes are updated only for committed graph damage.
 #[derive(Default)]
 struct Grid {
+    desktop: Option<retained::Desktop>,
     cells: Vec<CellRecord>,
     clusters: ClusterTable,
     runs: Vec<DamageRun>,
     chrome: Vec<CellRecord>,
 }
 
+#[cfg(test)]
 impl Grid {
     #[cfg(test)]
     fn update(
@@ -98,82 +101,19 @@ impl Grid {
         roles: &[u8],
         cursor: Option<usize>,
     ) -> Option<()> {
-        self.runs.clear();
-        self.runs
-            .try_reserve(usize::from(cols).div_ceil(2) * (raw.len() / usize::from(cols)))
-            .ok()?;
-        // Limit the lifetime of interned clusters under continuous text churn.
-        let rebuild =
-            previous.is_none() || self.cells.len() != raw.len() || self.clusters.len() > raw.len();
-        if rebuild {
-            self.clusters.clear();
-            self.chrome.clear();
-            self.chrome.try_reserve_exact(raw.len()).ok()?;
-            self.chrome.resize(raw.len(), CellRecord::default());
-            self.cells.clear();
-            self.cells.try_reserve_exact(raw.len()).ok()?;
-            self.cells.resize(raw.len(), CellRecord::default());
-        }
-        let stride = usize::from(cols);
-        for (y, row) in raw.chunks_exact(stride).enumerate() {
-            let start = y * stride;
-            let mut span = None;
-            for (x, c) in row.iter().enumerate() {
-                let index = start + x;
-                let protected = *mask.get(index)?;
-                let mut role = roles.get(index).copied().unwrap_or_default();
-                if cursor == Some(index) {
-                    role |= SemanticFlags::CURSOR;
-                }
-                if protected {
-                    role |= SemanticFlags::PROTECTED_CHROME;
-                }
-                let prior = if protected {
-                    self.chrome[index].semantic
-                } else {
-                    self.cells[index].semantic
-                };
-                if !rebuild
-                    && prior.0 & !(SemanticFlags::TEXT_GLYPH | SemanticFlags::EXPLICIT_BLACK_BG)
-                        == role
-                    && previous?.get(index) == Some(c)
-                    && protected
-                        == self.chrome[index]
-                            .semantic
-                            .contains(SemanticFlags::PROTECTED_CHROME)
-                {
-                    if let Some(left) = span.take() {
-                        self.runs.push(DamageRun {
-                            row: y as u16,
-                            col_start: left,
-                            col_end: x as u16,
-                        });
-                    }
-                    continue;
-                }
-                span.get_or_insert(x as u16);
-                let mut cell = convert(c, marks, SemanticFlags(role), &mut self.clusters)?;
-                if protected {
-                    self.chrome[index] = cell;
-                    self.cells[index] = CellRecord::default();
-                } else {
-                    // A literal space is free for the engine only on the source plane.
-                    if cell.glyph == GlyphRef::Scalar(' ') {
-                        cell.glyph = GlyphRef::Blank;
-                    }
-                    self.cells[index] = cell;
-                    self.chrome[index] = CellRecord::default();
-                }
-            }
-            if let Some(left) = span {
-                self.runs.push(DamageRun {
-                    row: y as u16,
-                    col_start: left,
-                    col_end: cols,
-                });
-            }
-        }
-        Some(())
+        self.project_display(
+            retained::Frame {
+                raw,
+                mask,
+                roles,
+                cols,
+                rows: (raw.len() / usize::from(cols)) as u16,
+                marks,
+                display: None,
+            },
+            previous.is_none(),
+            cursor,
+        )
     }
 }
 
@@ -217,6 +157,7 @@ unsafe extern "C" fn bm_present_frame(
     title_len: usize,
     marks: GetMarks,
     write: WriteAll,
+    display: *const retained::Display,
 ) -> i32 {
     if handle.is_null()
         || raw.is_null()
@@ -241,10 +182,6 @@ unsafe extern "C" fn bm_present_frame(
     }
     // SAFETY: the caller borrows the complete row-major frame for this call.
     let raw = unsafe { std::slice::from_raw_parts(raw, usize::from(rows) * usize::from(cols)) };
-    // SAFETY: mux_present.c supplies NULL on invalidation or resize, otherwise
-    // the same-sized immutable comp_shown shadow.
-    let previous =
-        (!previous.is_null()).then(|| unsafe { std::slice::from_raw_parts(previous, raw.len()) });
     let links = Osc8LinkTable::new();
     let slot = unsafe { &mut *handle };
     if slot.is_null() {
@@ -271,7 +208,7 @@ unsafe extern "C" fn bm_present_frame(
     // An invalid host shadow requires a fresh baseline even at the same size.
     // A changed shape can also have the same number of cells as the old one.
     let profile = sink.presenter.profile();
-    let reset = previous.is_none() || (rows, cols) != (profile.rows, profile.cols);
+    let reset = previous.is_null() || (rows, cols) != (profile.rows, profile.cols);
     if reset && sink.revision != 0 {
         let Some(next) = profile.epoch.checked_add(1) else {
             return -1;
@@ -279,7 +216,7 @@ unsafe extern "C" fn bm_present_frame(
         sink.presenter.invalidate_endpoint(next);
         sink.revision = 0;
     }
-    let previous = if reset { None } else { previous };
+
     // SAFETY: the host owns a parallel boolean plane for the entire grid.
     let mask = unsafe { std::slice::from_raw_parts(chrome, raw.len()) };
     // SAFETY: one semantic byte per host cell, borrowed until return.
@@ -288,7 +225,20 @@ unsafe extern "C" fn bm_present_frame(
         .then_some(usize::from(cursor_row) * usize::from(cols) + usize::from(cursor_col));
     if sink
         .grid
-        .update_roles(raw, previous, cols, marks, mask, roles, cursor)
+        .project_display(
+            retained::Frame {
+                raw,
+                mask,
+                roles,
+                cols,
+                rows,
+                marks,
+                // SAFETY: optional display and all nested data are borrowed for this call.
+                display: unsafe { display.as_ref() },
+            },
+            reset,
+            cursor,
+        )
         .is_none()
     {
         return -1;

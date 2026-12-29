@@ -210,3 +210,45 @@ static void test_synchronized_update_2026(void) {
           row == -1 && col == -1 && visible, "invalid screen changed cursor");
     backmux_screen_free(s);
 }
+
+/* Exercise the same borrowed journal consumed by the retained compositor.
+ * Update a separate shadow exclusively through published ranges and compare
+ * every frame to a fresh decode, including overlapping and reverse moves. */
+static void test_display_deltas(void) {
+    struct backmux_screen *s = backmux_screen_new(5, 19);
+    struct backmux_cell shadow[5 * 19] = {0};
+    uint64_t id = 0;
+    const char *batches[] = {
+        "one\r\ntwo\r\nthree\r\nfour\r\nfive",
+        "\033[3;7HX", "\033[5;1H\r\n0012\r\n0013",
+        "\033[1;1H\033M\033M", "\033[2;4r\033[2;1H\033[2L\033[1M",
+        "\033[r\033[H界e\314\201\033[31mred\033[0m", "\033[1;2H\033[P",
+        "\033[?1049h\033[2J\033[Halt", "\033[?1049l",
+        "\033[?2026h\033[5;1H\r\nhidden", "\033[?2026l",
+        "\033[H\033[2J\033[5;1H", "0123456789012345678901234567890123456789",
+        "\033[1;1H\033[3@\033[4P", "\033[2;4r\033[4;1H\n\033[2;1H\033M",
+    };
+    for (size_t i = 0; i < sizeof(batches) / sizeof(*batches); i++) {
+        uint64_t prev = backmux_screen_pub_gen(s), base = 0;
+        feed(s, batches[i]);
+        const struct backmux_snapshot *view = backmux_screen_view(s, &id);
+        const struct backmux_row_damage *delta = backmux_screen_delta(s, &base);
+        if (i == 1)
+            CHECK(delta && base == prev && delta[2].first == 6 && delta[2].end == 7 &&
+                  !delta[0].end && !delta[1].end && !delta[3].end && !delta[4].end, "single cell damage");
+        struct backmux_snapshot reference;
+        if (!view || backmux_screen_snapshot(s, &reference)) {
+            CHECK(0, "snapshot failed at batch %zu", i);
+            break;
+        }
+        if (delta && base == prev) {
+            for (int r = 0; r < 5; r++) {
+                size_t start = r * 19 + delta[r].first;
+                memcpy(shadow + start, view->cells + start, (delta[r].end - delta[r].first) * sizeof(*shadow));
+            }
+        } else memcpy(shadow, view->cells, sizeof(shadow));
+        CHECK(!memcmp(shadow, reference.cells, sizeof(shadow)), "published damage disagrees with VT at batch %zu", i);
+        backmux_snapshot_free(&reference);
+    }
+    backmux_screen_free(s);
+}

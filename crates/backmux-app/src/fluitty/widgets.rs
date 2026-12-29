@@ -1,0 +1,218 @@
+//! Convert only host-painted ranges into local retained regions. An unchanged
+//! rectangle can move without publishing its cells again.
+use super::*;
+
+impl Frame<'_> {
+    fn flags(&self, i: usize) -> u8 {
+        self.roles.get(i).copied().unwrap_or_default()
+            | if self.mask[i] {
+                SemanticFlags::PROTECTED_CHROME
+            } else {
+                0
+            }
+    }
+}
+
+impl Desktop {
+    pub(super) fn stage(&mut self, f: &Frame<'_>) -> Option<()> {
+        let mut style = None;
+        let mut edges = &[][..];
+        if let Some(display) = f.display.filter(|d| !d.snapshot && d.count > 0) {
+            if display.count > 72
+                || display.edge_count > 72
+                || display.sources.is_null()
+                || display.edges.is_null()
+            {
+                return None;
+            }
+            // SAFETY: both arrays belong to the console and are bounded by 72.
+            let sources = unsafe { std::slice::from_raw_parts(display.sources, display.count) };
+            edges = unsafe { std::slice::from_raw_parts(display.edges, display.edge_count) };
+            for (i, source) in sources.iter().enumerate() {
+                self.pane(source, i as i32, f.marks)?;
+            }
+            // SAFETY: paint arrays have display area capacity. Only indices
+            // written this frame are read, including watermark and pointer ink.
+            let paint = unsafe { display.paint.as_ref() }?;
+            if paint.count > f.raw.len() || paint.tags.is_null() || paint.indices.is_null() {
+                return None;
+            }
+            let tags = unsafe { std::slice::from_raw_parts(paint.tags, f.raw.len()) };
+            let indices = unsafe { std::slice::from_raw_parts(paint.indices, paint.count) };
+            let mut points = Vec::with_capacity(indices.len());
+            for &pos in indices {
+                let i = pos as usize;
+                let tag = *tags.get(i)?;
+                // The C viewport clears chrome for PTY content and slack.
+                if !f.mask[i] && tag < 100 {
+                    continue;
+                }
+                if tag == 2 && !edges.is_empty() {
+                    if style.is_none() {
+                        let cell = convert(
+                            &f.raw[i],
+                            f.marks,
+                            SemanticFlags::default(),
+                            &mut ClusterTable::new(),
+                        )?;
+                        style = Some(StrokeStyle {
+                            fg: cell.fg,
+                            bg: Some(cell.bg),
+                            attrs: cell.attrs,
+                            priority: 0,
+                        });
+                    }
+                    continue;
+                }
+                points.push((
+                    tag,
+                    (i / usize::from(f.cols)) as u16,
+                    (i % usize::from(f.cols)) as u16,
+                ));
+            }
+            points.sort_unstable();
+            // Coalesce each owner's adjacent equal-width rows. A covered
+            // section is a separate region, never a transparent space.
+            let mut regions: Vec<(u16, CellRect)> = vec![];
+            let mut prev = HashMap::new();
+            let mut iter = points.into_iter().peekable();
+            while let Some((tag, y, x)) = iter.next() {
+                let mut end = x + 1;
+                while iter.peek() == Some(&(tag, y, end)) {
+                    end += 1;
+                    iter.next();
+                }
+                let key = (tag, x, end);
+                if let Some(&idx) = prev.get(&key) {
+                    let rect: &mut (u16, CellRect) = regions.get_mut(idx)?;
+                    if rect.1.row + i32::from(rect.1.rows) == i32::from(y) {
+                        rect.1.rows += 1;
+                        continue;
+                    }
+                }
+                prev.insert(key, regions.len());
+                regions.push((tag, CellRect::new(y.into(), x.into(), 1, end - x)));
+            }
+            let mut last = None;
+            let mut n = 0;
+            for (tag, rect) in regions {
+                if last != Some(tag) {
+                    n = 0;
+                    last = Some(tag);
+                }
+                self.widget(f, Key::Widget(tag, n), rect)?;
+                n += 1;
+            }
+        } else {
+            // Historical playback and pre-composed travel tiles have no
+            // live source handle. Bind their explicit immutable image.
+            self.widget(f, Key::Snapshot, CellRect::new(0, 0, f.rows, f.cols))?;
+        }
+        self.splits(edges, style)?;
+        let stale: Vec<_> = self
+            .layers
+            .iter()
+            .filter_map(|(k, v)| (v.seen != self.revision).then_some(*k))
+            .collect();
+        for key in stale {
+            self.retire(key)?;
+        }
+        Some(())
+    }
+
+    fn widget(&mut self, f: &Frame<'_>, key: Key, rect: CellRect) -> Option<()> {
+        let size = (rect.rows, rect.cols);
+        let stack = match key {
+            Key::Widget(tag, _) => 200 + i32::from(tag),
+            _ => 0,
+        };
+        let rev = SourceRevision {
+            commit_seq: self.revision,
+            ..Default::default()
+        };
+        let width = usize::from(rect.cols);
+        let count = usize::from(rect.rows) * width;
+        let at = |j: usize| {
+            let i = (rect.row as usize + j / width) * usize::from(f.cols)
+                + rect.col as usize
+                + j % width;
+            (f.raw[i], f.flags(i))
+        };
+        let mut table = ClusterTable::new();
+        if let Some(e) = self.layers.get_mut(&key) {
+            if e.size == size {
+                e.seen = self.revision;
+                e.layer.place(&mut self.graph, rect, stack, None).ok()?;
+                if key != Key::Snapshot {
+                    for (r, row) in e.content.chunks_exact_mut(width).enumerate() {
+                        let mut start = width;
+                        let mut end = 0;
+                        for (x, old) in row.iter_mut().enumerate() {
+                            let next = at(r * width + x);
+                            if *old != next {
+                                start = start.min(x);
+                                end = x + 1;
+                                *old = next;
+                            }
+                        }
+                        if end == 0 {
+                            continue;
+                        }
+                        self.scratch.clear();
+                        for (raw, flags) in &row[start..end] {
+                            self.scratch
+                                .push(source_cell(raw, f.marks, *flags, &mut table)?);
+                        }
+                        self.graph
+                            .publish_session_span(
+                                e.layer.session(),
+                                rev,
+                                r as u16,
+                                start as u16,
+                                &self.scratch,
+                                Some(&table),
+                            )
+                            .ok()?;
+                    }
+                    return Some(());
+                }
+                if e.content.iter().enumerate().all(|(j, c)| *c == at(j)) {
+                    return Some(());
+                }
+            }
+        }
+        self.retire(key)?;
+        let session = self.graph.alloc_session();
+        let content = (0..count).map(at).collect::<Vec<_>>();
+        let cells = content
+            .iter()
+            .map(|(raw, flags)| source_cell(raw, f.marks, *flags, &mut table))
+            .collect::<Option<Vec<_>>>()?;
+        self.graph
+            .publish_session_full(session, size.0, size.1, rev, cells, table);
+        let mode = if key == Key::Snapshot {
+            RegionCaptureMode::Snapshot
+        } else {
+            RegionCaptureMode::Live
+        };
+        let layer = RetainedLayer::attach(
+            &mut self.graph,
+            session,
+            LayerBinding::Region(mode),
+            rect,
+            stack,
+        )
+        .ok()?;
+        self.layers.insert(
+            key,
+            Entry {
+                layer,
+                size,
+                revision: rev,
+                seen: self.revision,
+                content,
+            },
+        );
+        Some(())
+    }
+}

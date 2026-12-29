@@ -20,6 +20,10 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
+    struct bm_pick pick = {0};
+    int phase = wheel || (motion && button == 3) ? 3 : release ? 2 : motion ? 1 : 0;
+    if (!m->assumed)
+        bm_display_pick(m->presenter, button, phase, row, col, &pick);
     if (m->scene.grabbed && button == 2 && !wheel && (motion || release)) {
         bm_scene_pointer(m->presenter, release ? 2 : 1, col, row, m->now);
         if (release) m->scene.grabbed = false;
@@ -110,7 +114,18 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     /* A click changes focus; pointer motion alone does not. A click on a
      * name box types a new name over it. */
     struct pane *p = mux_pane_at(m, row, col);
-    if (press && p && mux_info_on(m) && row == p->brow && p->brow == p->row - 1) {
+    /* Program coordinates come from the published view. Never send a
+     * gesture to a new process that happens to occupy the old slot. */
+    if (pick.source) {
+        p = NULL;
+        for (int i = 0; i < MUX_SLOTS; ++i)
+            if (m->base[i] && backmux_screen_surface_id(m->base[i]->scr) == pick.source) {
+                p = m->base[i];
+                break;
+            }
+        if (!p) return;
+    }
+    if (!pick.source && press && p && mux_info_on(m) && row == p->brow && p->brow == p->row - 1) {
         if (p->close_col >= 0 && col >= p->close_col - 1 && col <= p->close_col + 1) { /* the x: end its process */
             mux_end_ask(m, p);
             return;
@@ -136,15 +151,15 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool changed_focus = press && p && p != m->active;
     if (changed_focus) mux_set_focus(m, p);
     else if (press && p) mux_floats_on_pane_focus(m, p);
-    if (!p || p != m->active) return;
-    if (row < p->row || row >= p->row + p->rows) return; /* its name bar is not the program's */
+    if (!p || (p != m->active && !(pick.source && pick.grabbed))) return;
+    if (!pick.source && (row < p->row || row >= p->row + p->rows)) return; /* its name bar is not the program's */
     /* Ctrl-click on a web address opens it, whatever the program asked of
      * the mouse; its release goes with it */
     if (release && m->link_click) {
         m->link_click = false;
         return;
     }
-    (void)mux_viewport_mouse(m, p, b, row, col, release, changed_focus);
+    (void)mux_viewport_mouse(m, p, b, row, col, release, changed_focus, &pick);
 }
 
 static void flush_keys(struct mux *m) {
