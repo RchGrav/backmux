@@ -5,6 +5,26 @@ use super::store::PersonaStore;
 use super::{now_ms, AwardKind, PersonaAccount, PersonaStatus, MAX_ACCOMPLISHMENT_CHARS, REENTRY_COST};
 use rusqlite::params;
 
+fn valid_seedable_award_alias(raw: &str) -> bool {
+    if raw.is_empty() || raw.len() > 31 {
+        return false;
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("persona_")
+        || (raw.len() == 12 && raw.bytes().all(|b| b.is_ascii_hexdigit()))
+        || matches!(
+            lower.as_str(),
+            "all" | "help" | "todo" | "agents" | "web" | "peer" | "list" | "open" | "rename"
+        )
+    {
+        return false;
+    }
+    raw.bytes().any(|b| b.is_ascii_alphabetic())
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 /// Award verified coins + mandatory 1-line Supervisor accomplishment ("7-of-80 letters" guardrails).
 #[allow(clippy::too_many_arguments)]
 pub fn award_verified_coins(
@@ -37,19 +57,11 @@ pub fn award_verified_coins(
         );
     }
     store.transaction(|| {
-        let recipient = store
-            .resolve(recipient_selector)?
-            .ok_or_else(|| format!("Unknown persona '{recipient_selector}'."))?;
-        if recipient.consolidated_into.is_some() {
-            return Err(format!(
-                "Persona '{}' is consolidated into '{}'; award the active canonical persona instead.",
-                recipient.persona_id,
-                recipient.consolidated_into.as_deref().unwrap_or("")
-            ));
-        }
+        let sel = recipient_selector.trim();
         // Invariant 1: Zero self-certified minting across BOTH resolved persona_id AND run_id.
+        // Check actor tokens BEFORE resolving/seeding so an agent can never seed a persona for itself.
+        let mut actor_tokens: Vec<&str> = Vec::new();
         if !human {
-            let mut actor_tokens: Vec<&str> = Vec::new();
             if let Some(ap) = actor_persona_id.map(str::trim).filter(|s| !s.is_empty()) {
                 actor_tokens.push(ap);
             }
@@ -64,9 +76,33 @@ pub fn award_verified_coins(
                     }
                 }
             }
+            for &tok in &actor_tokens {
+                if tok.eq_ignore_ascii_case(sel) {
+                    return Err(
+                        "self_certified_minting_forbidden: agents cannot mint coins for themselves."
+                            .into(),
+                    );
+                }
+            }
+        }
+        let recipient = match store.resolve(sel)? {
+            Some(p) => p,
+            None if valid_seedable_award_alias(sel) => {
+                store.create_persona(&super::new_persona_id(), sel, actor_id)?
+            }
+            None => return Err(format!("Unknown persona '{recipient_selector}'.")),
+        };
+        if recipient.consolidated_into.is_some() {
+            return Err(format!(
+                "Persona '{}' is consolidated into '{}'; award the active canonical persona instead.",
+                recipient.persona_id,
+                recipient.consolidated_into.as_deref().unwrap_or("")
+            ));
+        }
+        if !human {
             for tok in actor_tokens {
                 if tok.eq_ignore_ascii_case(&recipient.persona_id)
-                    || tok.eq_ignore_ascii_case(recipient_selector.trim())
+                    || tok.eq_ignore_ascii_case(&recipient.display_name)
                 {
                     return Err(
                         "self_certified_minting_forbidden: agents cannot mint coins for themselves."
@@ -362,4 +398,87 @@ pub fn consolidate_persona(
             store.get_by_id(&to.persona_id)?.unwrap(),
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn award_auto_seeds_valid_worker_alias_and_rejects_invalid_or_self() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PersonaStore::open(dir.path(), true).unwrap();
+
+        // Unknown explicit persona_id or raw 12-hex process ID must NOT auto-seed.
+        assert!(award_verified_coins(
+            &store,
+            "persona_deadbeefcafe0000",
+            20,
+            AwardKind::TicketCompletion,
+            "proj1",
+            "Backmux",
+            Some(1),
+            "Completed task.",
+            "process:d33946cab78e",
+            None,
+            false,
+            false,
+        )
+        .is_err());
+        assert!(award_verified_coins(
+            &store,
+            "a1b2c3d4e5f6",
+            20,
+            AwardKind::TicketCompletion,
+            "proj1",
+            "Backmux",
+            Some(1),
+            "Completed task.",
+            "process:d33946cab78e",
+            None,
+            false,
+            false,
+        )
+        .is_err());
+
+        // Self-minting attempt on an unseeded alias must be rejected without seeding.
+        assert!(award_verified_coins(
+            &store,
+            "self_worker",
+            20,
+            AwardKind::TicketCompletion,
+            "proj1",
+            "Backmux",
+            Some(1),
+            "Self award.",
+            "self_worker",
+            None,
+            false,
+            false,
+        )
+        .is_err());
+        assert!(store.resolve("self_worker").unwrap().is_none());
+
+        // Verified Supervisor award to a valid worker alias auto-seeds and promotes to Eligible.
+        let (seeded, _) = award_verified_coins(
+            &store,
+            "cobalt_compass",
+            30,
+            AwardKind::TicketCompletion,
+            "proj1",
+            "Backmux",
+            Some(159),
+            "Implemented multi-project Todo switching.",
+            "process:d33946cab78e",
+            None,
+            false,
+            false,
+        )
+        .expect("verified supervisor award to named worker must auto-seed");
+        assert_eq!(seeded.display_name, "cobalt_compass");
+        assert_eq!(seeded.coin_balance, 30);
+        assert_eq!(seeded.lifetime_earned_coins, 30);
+        assert_eq!(seeded.completed_tickets, 1);
+        assert_eq!(seeded.status, PersonaStatus::Eligible);
+    }
 }

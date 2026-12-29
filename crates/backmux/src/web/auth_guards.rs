@@ -39,6 +39,9 @@ pub fn is_agent_approval_blocked(headers: &HeaderMap, action: &str, args: &serde
     if !headers.contains_key(AGENT_HEADER) {
         return false;
     }
+    if action == "persona.award" {
+        return true;
+    }
     if action == "issue.update" {
         return matches!(args["action"].as_str(), Some("approve" | "accept" | "done"));
     }

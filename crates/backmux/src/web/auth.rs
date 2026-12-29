@@ -83,7 +83,7 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
         Role::Operator => matches!(
             action,
             "project.current" | "project.list" | "project.add"
-                | "persona.leaderboard" | "persona.dossier"
+                | "persona.leaderboard" | "persona.dossier" | "persona.award"
                 | "todo.status" | "todo.list" | "todo.show" | "todo.create"
                 | "todo.update" | "todo.runs" | "todo.preview" | "todo.replay" | "todo.skills"
                 | "todo.asset" | "todo.init" | "todo.deploy" | "todo.run" | "todo.stop"
