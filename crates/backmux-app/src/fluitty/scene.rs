@@ -282,15 +282,11 @@ unsafe extern "C" fn bm_scene_pointer(
     };
     // RC2 captures the button immediately, then integrates the queued
     // gesture on a tick. A miss must never enqueue a Down or synthetic Up.
-    if phase == PointerPhase::Down && scene.environment {
-        let snow = engine.world().snow_ref();
-        let mut probe = snow.hand.clone();
-        // Same cell center as snow_ref::sweep::apply_pointer_target.
-        probe.pointer.x = (f64::from(col) + 0.5) * 8.;
-        probe.pointer.z = snow.ref_h - (f64::from(row) + 0.5) * 16.;
-        if !probe.can_grab_surface(&snow.drift, &snow.piles.on_box, &snow.piles.ground) {
-            return false;
-        }
+    if phase == PointerPhase::Down
+        && scene.environment
+        && !engine.can_grab_at(col as f32, row as f32)
+    {
+        return false;
     }
     // The engine clock parks between gestures. Anchor a new burst at
     // the committed tick and retain its sub-frame spacing. Applying raw
