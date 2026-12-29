@@ -98,7 +98,6 @@ struct Entry {
 pub(super) struct Desktop {
     graph: RetainedCompositor,
     layers: HashMap<Key, Entry>,
-    retired: usize,
     revision: u64,
     cursor: Option<usize>,
     program_grabs: [Option<(u64, i32, i32)>; 3],
@@ -135,7 +134,6 @@ impl Desktop {
         Some(Self {
             graph,
             layers: HashMap::new(),
-            retired: 0,
             revision: 0,
             cursor: None,
             program_grabs: [None; 3],
@@ -150,15 +148,17 @@ impl Desktop {
     }
 
     fn retire(&mut self, key: Key) -> Option<()> {
+        // A moving zoom and its background share a single PTY session.
+        // Unbind both before retiring the session, independent of map order.
+        if let Key::Pane(id) = key {
+            self.retire(Key::Zoom(id))?;
+        }
         if let Some(old) = self.layers.remove(&key) {
+            let session = old.layer.session();
             old.layer.detach(&mut self.graph).ok()?;
-            if matches!(key, Key::Zoom(_)) {
-                return Some(());
+            if !matches!(key, Key::Zoom(_)) {
+                self.graph.remove_session(session).ok()?;
             }
-            // Sessions are graph-owned on RC2. Bound unused source storage.
-            self.retired = self
-                .retired
-                .saturating_add(usize::from(old.size.0) * usize::from(old.size.1));
         }
         Some(())
     }
@@ -387,7 +387,7 @@ impl Grid {
             || self
                 .desktop
                 .as_ref()
-                .is_none_or(|d| d.retired > raw.len() * 2 || d.graph.clusters().len() > raw.len());
+                .is_none_or(|d| d.graph.clusters().len() > raw.len());
         if cold {
             self.desktop = Some(Desktop::new(rows, cols)?);
             self.cells.resize(raw.len(), CellRecord::default());

@@ -205,4 +205,13 @@ fn zoom_moves_a_second_view_without_recapturing_its_session() {
             (session, 5 - i as u16, 0)
         );
     }
+    desk.retire(Key::Pane(37)).unwrap();
+    desk.graph.commit(6);
+    assert!(desk.graph.committed_session_row_arc(session, 0).is_none());
+    assert!(desk
+        .graph
+        .inspect_at_point(CellPoint::new(1, 5))
+        .visible_owner
+        .is_none());
+    assert!(desk.layers.is_empty());
 }
