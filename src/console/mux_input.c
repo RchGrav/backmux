@@ -23,7 +23,17 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     struct bm_pick pick = {0};
     int phase = wheel || (motion && button == 3) ? 3 : release ? 2 : motion ? 1 : 0;
     if (!m->assumed)
-        bm_display_pick(m->presenter, button, phase, row, col, &pick);
+        bm_display_pick(m->presenter, wheel ? 4 : button, phase, row, col, &pick);
+    if (pick.program) {
+        for (int i = 0; i < MUX_SLOTS; ++i) {
+            struct pane *owner = m->base[i];
+            if (owner && backmux_screen_surface_id(owner->scr) == pick.source) {
+                mux_viewport_mouse(m, owner, b, row, col, release, false, &pick);
+                break;
+            }
+        }
+        return;
+    }
     if (m->scene.grabbed && button == 2 && !wheel && (motion || release)) {
         bm_scene_pointer(m->presenter, release ? 2 : 1, col, row, m->now);
         if (release) m->scene.grabbed = false;

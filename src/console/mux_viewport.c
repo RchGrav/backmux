@@ -377,7 +377,11 @@ bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, 
     backmux_screen_mouse_event(p->scr, ev, button == 3 ? 0 : button + 1, (int)src_row, (int)src_col, mods);
     char enc[64];
     size_t k = backmux_screen_take_output(p->scr, enc, sizeof(enc));
-    if (k) mux_pane_send(p, enc, k);
+    if (k) {
+        mux_pane_send(p, enc, k);
+        if (press && pick && pick->source)
+            bm_display_program_grab(m->presenter, button, pick);
+    }
     return true;
 }
 

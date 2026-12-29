@@ -101,6 +101,7 @@ pub(super) struct Desktop {
     retired: usize,
     revision: u64,
     cursor: Option<usize>,
+    program_grabs: [Option<(u64, i32, i32)>; 3],
     edges: Vec<Edge>,
     strokes: Vec<StrokeId>,
     network: SurfaceId,
@@ -137,6 +138,7 @@ impl Desktop {
             retired: 0,
             revision: 0,
             cursor: None,
+            program_grabs: [None; 3],
             edges: vec![],
             strokes: vec![],
             network,
@@ -381,6 +383,7 @@ impl Grid {
         let stride = usize::from(cols);
         // A new epoch invalidates every cluster and pending surface binding.
         let cold = reset
+            || self.clusters.len() > raw.len()
             || self
                 .desktop
                 .as_ref()

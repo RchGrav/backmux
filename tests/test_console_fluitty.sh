@@ -51,11 +51,12 @@ assert cells(rows[29][62:79]) == 0, "snowman crossed into the bottom bar"
 PY
 # A mouse-aware program owns secondary presses even over a live snowman.
 cat >"$root/mouse.py" <<'PYMOUSE'
-import os, re, select, termios, tty
+import os, re, select, sys, termios, tty
 saved = termios.tcgetattr(0)
 try:
     tty.setraw(0)
     os.write(1, b"\033[?1000h\033[?1006h\r\nMOUSE_READY\r\n")
+    if len(sys.argv) > 1: os.write(1, b"GRAB_READY\r\n")
     data = b""
     while not re.search(rb"\033\[<2;\d+;\d+m", data):
         assert select.select([0], [], [], 5)[0], data
@@ -71,6 +72,11 @@ send --text 'python3 "$HOME/mouse.py"' -k Enter
 see '^MOUSE_READY'
 send --mouse press,70,27,3 --mouse release,70,27,3
 see '^MOUSE_FORWARDED'
+# Native grabs must also deliver an Up over the protected bottom bar.
+send --text 'python3 "$HOME/mouse.py" grab && echo GRAB_RELEASED' -k Enter
+see '^GRAB_READY'
+send --mouse press,70,27,3 --mouse release,70,29,3
+see '^GRAB_RELEASED'
 send -k C-Space e
 see 'Clear scene'
 send -k x

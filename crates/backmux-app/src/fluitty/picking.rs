@@ -9,6 +9,30 @@ struct Pick {
     layer: u16,
     grabbed: bool,
     stroke: bool,
+    program: bool,
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_display_program_grab(
+    session: *mut c_void,
+    pointer: u32,
+    press: *const Pick,
+) {
+    // SAFETY: mux_viewport_mouse lends the current pick on the owning UI thread.
+    let Some(s) = (unsafe { session.cast::<Sink>().as_mut() }) else {
+        return;
+    };
+    let Some(p) = (unsafe { press.as_ref() }) else {
+        return;
+    };
+    let Some(d) = s.grid.desktop.as_mut() else {
+        return;
+    };
+    if p.revision == d.revision && p.grabbed && p.source != 0 && p.row >= 0 && p.col >= 0 {
+        if let Some(slot) = d.program_grabs.get_mut(pointer as usize) {
+            *slot = Some((p.source, p.row, p.col));
+        }
+    }
 }
 
 #[no_mangle]
@@ -44,6 +68,9 @@ unsafe extern "C" fn bm_display_pick(
     } else {
         let event = match phase {
             0 => {
+                if let Some(slot) = d.program_grabs.get_mut(pointer as usize) {
+                    *slot = None;
+                }
                 d.graph.cancel_pointer_grab(pointer);
                 PointerPhase::Down
             }
@@ -52,7 +79,36 @@ unsafe extern "C" fn bm_display_pick(
             3 => PointerPhase::Move,
             _ => return false,
         };
-        let Some(hit) = d.graph.route_pointer(pointer, event, pt) else {
+        let routed = d.graph.route_pointer(pointer, event, pt);
+        // A drag outside the viewport has no PTY coordinate. Deliver its
+        // release at the last valid source cell, even over the bottom bar.
+        if matches!(phase, 1 | 2) {
+            if let Some(slot) = d.program_grabs.get_mut(pointer as usize) {
+                if let Some((id, mut y, mut x)) = slot.take() {
+                    if let Some((_, r, c)) = routed
+                        .as_ref()
+                        .filter(|h| h.grabbed)
+                        .and_then(|h| h.source_cell)
+                    {
+                        (y, x) = (i32::from(r), i32::from(c));
+                    }
+                    if phase == 1 {
+                        *slot = Some((id, y, x));
+                    }
+                    *out = Pick {
+                        revision: d.revision,
+                        source: id,
+                        row: y,
+                        col: x,
+                        grabbed: true,
+                        program: true,
+                        ..Default::default()
+                    };
+                    return true;
+                }
+            }
+        }
+        let Some(hit) = routed else {
             return false;
         };
         (

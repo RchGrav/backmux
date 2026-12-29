@@ -43,10 +43,12 @@ struct bm_pick {
     uint64_t revision, source;
     int32_t row, col;
     uint16_t layer;
-    bool grabbed, stroke;
+    bool grabbed, stroke, program;
 };
 /* phase 0 down, 1 drag, 2 up, 3 hover, 4 inspect without changing capture. */
 bool bm_display_pick(void *session, uint32_t pointer, uint8_t phase, int row, int col, struct bm_pick *out);
+/* A press forwarded to a mouse-aware PTY owns its drag and release. */
+void bm_display_program_grab(void *session, uint32_t pointer, const struct bm_pick *press);
 void bm_present_drop(void *session);
 int bm_present_frame(void **session, const struct backmux_cell *cells, const struct backmux_cell *previous,
                      const bool *chrome, const uint8_t *roles, const uint16_t geometry[4], const uint8_t modes[10], const char *title, size_t title_len,
