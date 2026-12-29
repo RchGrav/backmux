@@ -1,7 +1,7 @@
 # Backmux + libth + FluiTTY — Ground-Truth Status & Spec Lock
 
-> **Last audited:** 2026-12-29  
-> **Audited revisions:** Backmux `dev` @ `feature/fluitty-rc2-unified` (`0.7.2-alpha`) · `crates/libth` @ `6ba54b77` · FluiTTY `feat/rc2-combined` @ `1fd976eb`  
+> **Last audited:** 2026-12-29
+> **Audited revisions:** Backmux `dev` @ `feature/fluitty-rc2-unified` (`0.7.2-alpha`) · `crates/libth` @ `6ba54b77` · FluiTTY `feat/rc2-combined` @ `1fd976eb`
 > **Policy:** Every status claim below is verified against live execution or source code—never prose or assumptions. Update this file whenever a subsystem changes state.
 
 ---

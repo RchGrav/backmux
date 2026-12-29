@@ -8,9 +8,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(not(target_os = "linux"))]
 use std::sync::Mutex;
 
 pub(crate) const DIRECT_SUN_PATH_MAX: usize = 96;
+#[cfg(not(target_os = "linux"))]
 static BIND_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn resolve_home_dir() -> Result<PathBuf, String> {
