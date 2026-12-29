@@ -23,6 +23,11 @@ struct play_bar {
      * the start, as done_ns is) in place of up to the playhead. */
     bool range;
     uint64_t from_ns, to_ns;
+    /* Active frame search: render 1/8-block marks ONLY at matching frame spans. */
+    bool search_active;
+    uint64_t origin_ns;
+    const uint64_t *match_ns;
+    size_t match_count;
 };
 
 /* Where the parts were drawn, for clicks. A part not drawn has width 0. */

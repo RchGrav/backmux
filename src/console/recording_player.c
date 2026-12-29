@@ -367,23 +367,21 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
         p->painted = now;
         return true;
     }
-    if (p->search.open && !p->search.help && len == 1 && (key[0] == 16 || key[0] == 2 || key[0] == 14)) {
-        p->search.pending_enter = false;
-        p->search.landed = false;
-        if (key[0] != 16) {
-            if (!recording_player_moving(p)) reset_scroll(p);
-            vcr_shuttle(&p->transport, key[0] == 2 ? -1 : 1);
-        }
-        else if (recording_player_moving(p)) vcr_stop(&p->transport);
-        else {
-            if (p->at == high(p)) p->at = low(p);
-            p->transport = (vcr_transport){.mode = VCR_PLAYING, .dir = 1, .v = 1};
+    if (!p->ranging && play_search_key(&p->search, key, len)) {
+        if (play_search_take_toggle(&p->search)) {
+            if (recording_player_moving(p)) vcr_stop(&p->transport);
+            else {
+                if (play_search_filtering(&p->search) && play_search_frames(&p->search, NULL) > 0)
+                    p->at = play_search_start_play(&p->search, p->at, 1);
+                else if (p->at == high(p)) p->at = low(p);
+                else p->search.landed = false;
+                p->transport = (vcr_transport){.mode = VCR_PLAYING, .dir = 1, .v = 1};
+            }
+            follow(p);
+        } else if (play_search_take_seek(&p->search)) {
+            seek_search_hit(p);
         }
         p->painted = now;
-        return true;
-    }
-    if (!p->ranging && play_search_key(&p->search, key, len)) {
-        if (!p->search.open && p->search.landed) seek_search_hit(p);
         return true;
     }
     if (!p->ranging && len == 1 && play_jog_key(&p->jog, key[0])) return true;
@@ -451,7 +449,10 @@ bool recording_player_jog(struct recording_player *p, int b, int row, int col, b
 
 void recording_player_wheel(struct recording_player *p, int row, int col, bool up) {
     if (player_unavailable(p)) return;
-    if (play_search_mouse(&p->search, up ? 64 : 65, row, col)) return;
+    if (play_search_mouse(&p->search, up ? 64 : 65, row, col)) {
+        if (play_search_take_seek(&p->search)) seek_search_hit(p);
+        return;
+    }
     p->search.landed = false;
     if (row < p->hit.row) (void)backmux_moves_wheel(&p->recording.moves, p->recording.reader, row, col, up);
 }
@@ -460,18 +461,47 @@ void recording_player_wheel(struct recording_player *p, int row, int col, bool u
  * seek, which goes on (recording_player_seek) until the button is let go. */
 bool recording_player_press(struct recording_player *p, int row, int col, int64_t now) {
     if (player_unavailable(p)) return false;
-    if (play_search_mouse(&p->search, 0, row, col)) return false;
+    if (play_search_mouse(&p->search, 0, row, col)) {
+        if (play_search_take_seek(&p->search)) seek_search_hit(p);
+        return false;
+    }
     p->search.landed = false;
-    if (p->search.open || row != p->hit.row) return false;
+    if (row != p->hit.row) return false;
     switch (play_bar_part_at(&p->hit, col)) {
     case PLAY_BAR_JOG: play_jog_key(&p->jog, 'j'); break;
-    case PLAY_BAR_SEARCH: recording_player_find(p, -1, -1); break;
-    case PLAY_BAR_REWIND: (void)recording_player_key(p, (const unsigned char *)",", 1, now); break;
-    case PLAY_BAR_FORWARD: (void)recording_player_key(p, (const unsigned char *)".", 1, now); break;
-    case PLAY_BAR_TOGGLE: (void)recording_player_key(p, (const unsigned char *)" ", 1, now); break;
+    case PLAY_BAR_SEARCH:
+        if (p->search.open) p->search.open = p->search.landed = false;
+        else recording_player_find(p, -1, -1);
+        break;
+    case PLAY_BAR_REWIND:
+    case PLAY_BAR_FORWARD: {
+        int dir = play_bar_part_at(&p->hit, col) == PLAY_BAR_FORWARD ? 1 : -1;
+        if (!recording_player_moving(p)) {
+            reset_scroll(p);
+            if (!p->ranging && play_search_filtering(&p->search) && play_search_frames(&p->search, NULL) > 0)
+                p->at = play_search_start_play(&p->search, p->at, dir);
+            else if (dir < 0 && p->at == low(p)) p->at = high(p);
+            else if (dir > 0 && p->at == high(p)) p->at = low(p);
+        }
+        vcr_shuttle(&p->transport, dir);
+        follow(p);
+        p->painted = now;
+        break;
+    }
+    case PLAY_BAR_TOGGLE:
+        if (recording_player_moving(p)) vcr_stop(&p->transport);
+        else {
+            if (!p->ranging && play_search_filtering(&p->search) && play_search_frames(&p->search, NULL) > 0)
+                p->at = play_search_start_play(&p->search, p->at, 1);
+            else if (p->at == high(p)) p->at = low(p);
+            p->transport = (vcr_transport){.mode = VCR_PLAYING, .dir = 1, .v = 1};
+            follow(p);
+        }
+        p->painted = now;
+        break;
     case PLAY_BAR_TIME: p->remaining = !p->remaining; break;
     case PLAY_BAR_SEEK:
-        if (p->ranging) { /* the end nearer the press, which the drag then moves */
+        if (p->ranging) {
             uint64_t t = p->start + (uint64_t)((double)(p->end - p->start) * play_bar_fraction(&p->hit, col));
             uint64_t to_from = t > p->from ? t - p->from : p->from - t, to_to = t > p->to ? t - p->to : p->to - t;
             recording_player_range_pick(p, to_to < to_from || (to_to == to_from && t >= p->to));
@@ -486,7 +516,9 @@ bool recording_player_press(struct recording_player *p, int row, int col, int64_
 void recording_player_seek(struct recording_player *p, int col) {
     if (player_unavailable(p)) return;
     reset_scroll(p);
-    p->at = p->start + (uint64_t)((double)(p->end - p->start) * play_bar_fraction(&p->hit, col));
+    uint64_t raw = p->start + (uint64_t)((double)(p->end - p->start) * play_bar_fraction(&p->hit, col));
+    if (!p->ranging && play_search_filtering(&p->search)) raw = play_search_snap_time(&p->search, raw);
+    p->at = raw;
     vcr_stop(&p->transport);
     follow(p);
 }
@@ -511,26 +543,30 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
         p->painted = now;
         return 0;
     }
-    if (play_search_update(&p->search)) seek_search_hit(p);
+    if (play_search_update(&p->search) && play_search_take_seek(&p->search)) seek_search_hit(p);
     if (recording_player_moving(p) && now > p->painted) {
         uint64_t step = vcr_elapsed(&p->transport, (uint64_t)(now - p->painted) * 1000000, &p->fraction);
-        uint64_t left = p->transport.dir > 0 ? high(p) - p->at : p->at - low(p);
-        uint64_t move = step < left ? step : left;
-        uint64_t target = p->transport.dir > 0 ? p->at + move : p->at - move;
-        if (p->jog.idle_beats)
-            target = th_play_idle_target(p->recording.moves.play, p->at, target, low(p), high(p), p->jog.idle_beats);
-        p->at = target;
-        if (p->at == (p->transport.dir > 0 ? high(p) : low(p))) vcr_stop(&p->transport);
+        bool ended = false;
+        if (p->ranging || !play_search_advance_play(&p->search, p->at, step, p->transport.dir, p->start, p->end, &p->at, &ended)) {
+            uint64_t left = p->transport.dir > 0 ? high(p) - p->at : p->at - low(p);
+            uint64_t move = step < left ? step : left;
+            uint64_t target = p->transport.dir > 0 ? p->at + move : p->at - move;
+            if (p->jog.idle_beats)
+                target = th_play_idle_target(p->recording.moves.play, p->at, target, low(p), high(p), p->jog.idle_beats);
+            p->at = target;
+            if (p->at == (p->transport.dir > 0 ? high(p) : low(p))) vcr_stop(&p->transport);
+        } else if (ended) {
+            vcr_stop(&p->transport);
+        }
         follow(p);
     }
     p->painted = now;
-    th_cursor cursor;
+    th_cursor cursor = {0};
     int body = rows - 1, ask_r = body, ask_c = cols;
     play_agent_content_size(p->agent_view, body, cols, &ask_r, &ask_c);
     if (p->recording.moves.play) (void)th_play_set_shift(p->recording.moves.play, p->transport.mode == VCR_PLAYING ? ilogb(p->transport.v) : 0);
-    if (play_search_frame(&p->search, p->recording.reader, p->recording.moves.play, &p->frame, ask_c, ask_r))
-        cursor = (th_cursor){0};
-    else if (backmux_recording_frame(&p->recording, p->at, p->at < p->end, ask_c, ask_r, &p->frame, &cursor) != 0)
+    if (!play_search_frame(&p->search, p->recording.reader, p->recording.moves.play, &p->frame, &cursor, ask_c, ask_r) &&
+        backmux_recording_frame(&p->recording, p->at, p->at < p->end, ask_c, ask_r, &p->frame, &cursor) != 0)
         return -1;
     comp_begin(comp, NULL);
     int r_off = 0, c_off = 0;
@@ -552,11 +588,12 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
                            .done_ns = done, .total_ns = p->end - p->start, .remaining = p->remaining,
                            .run = p->run, .run_count = p->run_count, .range = p->ranging,
                            .from_ns = p->from - p->start, .to_ns = p->to - p->start};
+    play_search_fill_bar(&p->search, p->start, &bar);
     play_bar_draw(comp, rows - 1, 0, cols, &bar, &p->hit);
     play_jog_draw(&p->jog, comp, rows - 1, 0, rows, cols, &p->transport);
     if (p->jog.open && want->cursor_row >= rows - 4 - p->jog.idle_visible && want->cursor_col >= p->jog.left)
         want->cursor_visible = false;
-    play_search_draw(&p->search, comp, 0, 0, rows, cols, p->at, p->end);
-    if (p->search.open) want->cursor_visible = false;
+    play_search_draw(&p->search, comp, 0, 0, rows, cols, r_off, c_off, p->at, p->end);
+    if (play_search_covers(&p->search, want->cursor_row, want->cursor_col)) want->cursor_visible = false;
     return 0;
 }

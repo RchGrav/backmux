@@ -90,9 +90,29 @@ check_playback_tools() {
   read -r x y < <(screen_pos "$term" Search) || return 1
   "$b" send "$term" --mouse "click,$x,$y" 'tick 4' || return 1
   "$b" wait "$term" --match 'Find tick 4' --timeout 5000 >/dev/null || return 1
-  "$b" send "$term" -k Enter || return 1
+  "$b" wait "$term" --match '1/1' --timeout 5000 >/dev/null || return 1
   "$b" wait "$term" --match PAUSED --timeout 5000 >/dev/null || return 1
   out_has '^tick 4' "$b" screenshot "$term" || return 1
+  # Scrubbing the progress bar near the end (non-matching tail gap) while the
+  # floating search box is open snaps directly back onto the matching frame.
+  local bar_x bar_y
+  read -r bar_x bar_y < <(screen_pos "$term" PAUSED) || return 1
+  "$b" send "$term" --mouse "click,$((bar_x + 36)),$bar_y" || return 1
+  "$b" wait "$term" --idle 150 --timeout 3000 >/dev/null || return 1
+  out_has '^tick 4' "$b" screenshot "$term" || return 1
+  # Broaden query to "tick", jump to first match (tick 1, before tick 4), and
+  # step Next via Enter and [Next ▶] while keeping the floating search box open.
+  "$b" send "$term" -k Backspace -k Backspace -k Home || return 1
+  "$b" wait "$term" --match '1/' --timeout 5000 >/dev/null || return 1
+  out_has '^tick 1' "$b" screenshot "$term" || return 1
+  ! out_has '^tick 4' "$b" screenshot "$term" || return 1
+  "$b" send "$term" -k Enter -k Enter -k Enter || return 1
+  "$b" wait "$term" --regex '^tick 4' --timeout 5000 >/dev/null || return 1
+  out_has 'Frame Search' "$b" screenshot "$term" || return 1
+  # Esc closes the floating search box while keeping playback open.
+  "$b" send "$term" -k Escape || return 1
+  wait_gone "$term" 'Frame Search' || return 1
+  out_has 'PAUSED' "$b" screenshot "$term" || return 1
   if [ "$term" = manager-play ]; then
     "$b" resize "$term" 23 12 || return 1
     "$b" send "$term" j || return 1
