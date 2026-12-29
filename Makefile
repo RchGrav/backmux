@@ -61,7 +61,7 @@ APP_FEAT_CARGOFLAGS := --no-default-features --features $(if $(BM_APP_FEATS),$(s
 CORE_FEAT_CARGOFLAGS := $(APP_FEAT_CARGOFLAGS)
 
 CARGO_PROFILE ?= $(if $(filter 1,$(RELEASE_SIZE)),release,dev-fast)
-CARGO_PROFILE_DIR := $(if $(filter release,$(CARGO_PROFILE)),release,$(CARGO_PROFILE))
+CARGO_PROFILE_DIR := $(if $(filter dev,$(CARGO_PROFILE)),debug,$(CARGO_PROFILE))
 TH_TARGET_DIR ?= $(if $(filter 1,$(RELEASE_SIZE)),target/release-size,target)$(BM_FEAT_SUFFIX)
 ifeq ($(RELEASE_SIZE),1)
 override CFLAGS += -Oz -ffunction-sections -fdata-sections
@@ -160,7 +160,7 @@ TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)$(CARGO_PROFILE_DIR)/
 rust_sources = $(wildcard $(1)/*.rs) $(foreach dir,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(dir))))
 TH_SRCS := crates/libth/build.rs $(call rust_sources,crates/libth/src) $(wildcard crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)$(CARGO_PROFILE_DIR)/libbackmux.a
-CORE_SRCS := WORKFLOW.md scripts/symphony_continuation.txt scripts/symphony_skills.py scripts/symphony_pr_body.py scripts/symphony_media.py scripts/symphony_remote.py third_party/symphony/pull_request_template.md $(wildcard third_party/symphony/.codex/skills/*/*) third_party/symphony/LICENSE third_party/symphony/NOTICE crates/backmux/build.rs crates/backmux/assets/font_pack.zst $(wildcard scripts/recipes/*.py) crates/backmux/src/api/actions.json $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
+CORE_SRCS := WORKFLOW.md scripts/symphony_continuation.txt scripts/symphony_skills.py scripts/symphony_pr_body.py scripts/symphony_media.py scripts/symphony_remote.py third_party/symphony/pull_request_template.md $(wildcard third_party/symphony/.codex/skills/*/*) third_party/symphony/LICENSE third_party/symphony/NOTICE crates/backmux/build.rs crates/backmux/assets/font_pack.zst web/embedded/desktop.js $(wildcard scripts/recipes/*.py) crates/backmux/src/api/actions.json $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
 APP_SRCS := $(call rust_sources,crates/backmux-app/src) crates/backmux-app/Cargo.toml $(CORE_SRCS)
 # Discard unreferenced sections from the Rust static libraries.
@@ -300,7 +300,7 @@ $(OBJ)/bin/backmux-dynamic: $(OBJS) $(APP_LIB) $(TH_LIB)
 
 # A cached binary can predate the selection in the working directory.
 # Publish by rename so a running program keeps its own executable.
-backmux backmux-dynamic backmux-test backmux-shim: %: $(OBJ)/bin/% FORCE
+backmux backmux-dynamic backmux-test backmux-shim viewer-demo: %: $(OBJ)/bin/% FORCE
 	@if [ ! -x "$@" ] || ! cmp -s "$<" "$@"; then \
 		file=$$(mktemp "$@.XXXXXXXX") || exit 1; \
 		trap 'rm -f "$$file"' EXIT; \
@@ -510,8 +510,9 @@ viewer-test: tests/viewer_filter_test.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer
 	@./$(TEST_OBJ)/viewer-test
 
 # The log viewer on a file, for the suite to drive (tests/test_viewer.sh).
-viewer-demo: tests/viewer_demo.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer/viewer.h src/viewer/profile.h $(wildcard include/backmux/*.h)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o viewer-demo tests/viewer_demo.c $(VIEWER_SRCS) $(VIEWER_CORE) -lm
+$(OBJ)/bin/viewer-demo: tests/viewer_demo.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer/viewer.h src/viewer/profile.h $(wildcard include/backmux/*.h) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o $@ tests/viewer_demo.c $(VIEWER_SRCS) $(VIEWER_CORE) -lm
 
 # Use the test binary so root-run tests honor BACKMUX_TEST_SYSTEM_STATE_DIR
 # instead of writing into the real system store.

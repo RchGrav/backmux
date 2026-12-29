@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Enforce Backmux specification integrity, harness entrypoint wiring,
 # crates/libth's 500-line ceiling, and shrink-only event-driven / bounded-channel
-# ratchets (AGENTS.md). Fast single-pass Python implementation with portable
-# shell/awk fallback.
+# ratchets (AGENTS.md). Single-pass Python 3 checker (requires python3; fails
+# closed with doc/file checks if python3 is absent).
 set -euo pipefail
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
