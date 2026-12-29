@@ -337,3 +337,89 @@ fn agents_panel_drop_cleanly_joins_worker_thread() {
         "AgentsPanel::drop must cleanly join its background worker thread"
     );
 }
+
+#[test]
+fn agents_panel_leaderboard_view_loads_off_thread_and_renders_retired_and_teams() {
+    let dir = tempfile::tempdir().unwrap();
+    // Empty store: toggling Leaderboard via 'l' must NOT create personas/ directory.
+    let mut panel = AgentsPanel::new(dir.path().to_path_buf());
+    panel.toggle(None, true);
+    let act = panel.handle_key(b"l", 24, None);
+    assert!(matches!(act, InboxAction::Redraw));
+    assert_eq!(panel.view, AgentsView::Leaderboard);
+    wait_worker_ready(&mut panel);
+    assert!(!panel.matrix_loading);
+    assert!(panel.leaderboard_rows.is_empty());
+    assert!(!dir.path().join("personas").exists());
+
+    // Seed an active/eligible veteran with a team + a retired 0-coin persona.
+    {
+        let store = crate::personas::store::PersonaStore::open(dir.path(), true).unwrap();
+        let vet = store
+            .create_persona("ag_111111111111", "regal_fleet", "account:501")
+            .unwrap();
+        let _retired = store
+            .create_persona("ag_222222222222", "retired_scout", "account:501")
+            .unwrap();
+        crate::personas::perks::award_verified_coins(
+            &store,
+            &vet.persona_id,
+            55,
+            crate::personas::AwardKind::TicketCompletion,
+            "git:p1",
+            "Backmux",
+            Some(10),
+            "Eliminated redundant terminal rendering.",
+            "account:501",
+            None,
+            true,
+            false,
+        )
+        .unwrap();
+        crate::personas::perks::purchase_team_emblem(
+            &store,
+            &vet.persona_id,
+            "iron_guard",
+            Some("⚡"),
+            &vet.persona_id,
+        )
+        .unwrap();
+    }
+
+    // Cycle back to Profiles with 'l', then back to Leaderboard with 'l' (and check 'v' cycle too).
+    panel.handle_key(b"l", 24, None);
+    assert_eq!(panel.view, AgentsView::Profiles);
+    panel.handle_key(b"l", 24, None);
+    assert_eq!(panel.view, AgentsView::Leaderboard);
+    wait_worker_ready(&mut panel);
+    assert_eq!(panel.leaderboard_rows.len(), 2);
+
+    let wide = panel.render(20, 110);
+    let joined_wide: String = wide
+        .rows
+        .iter()
+        .map(|r| r.iter().map(|s| s.text.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined_wide.contains("PERSONA / TEAM"), "{joined_wide}");
+    assert!(joined_wide.contains("regal_fleet [⚡ iron_guard]"), "{joined_wide}");
+    assert!(joined_wide.contains("retired_scout"), "{joined_wide}");
+    assert!(joined_wide.contains("Eligible"), "{joined_wide}");
+    assert!(joined_wide.contains("Retired"), "{joined_wide}");
+    for r in &wide.rows {
+        let line: String = r.iter().map(|s| s.text.as_str()).collect();
+        assert!(line.chars().count() <= 110, "wide leaderboard overflow: {line}");
+    }
+
+    for cols in [80usize, 44] {
+        let narrow = panel.render(20, cols);
+        for r in &narrow.rows {
+            let line: String = r.iter().map(|s| s.text.as_str()).collect();
+            assert!(line.chars().count() <= cols, "narrow leaderboard overflow at {cols}: {line}");
+        }
+    }
+
+    // Verify 'v' pivot from Leaderboard returns to Profiles.
+    panel.handle_key(b"v", 24, None);
+    assert_eq!(panel.view, AgentsView::Profiles);
+}

@@ -256,6 +256,9 @@ mod tests {
             last_selected_seq: 0,
             created_ms: 0,
             updated_ms: 0,
+            has_personal_workspace: false,
+            team_name: None,
+            team_emblem: None,
         }
     }
 

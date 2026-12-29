@@ -139,13 +139,23 @@ fn call_remote_sync(
     remote_cwd: Option<&str>,
     payload: &Value,
 ) -> Result<Value> {
+    call_remote_rpc(store_dir, host, remote_cwd, "todo.sync", payload)
+}
+
+fn call_remote_rpc(
+    store_dir: &Path,
+    host: &str,
+    remote_cwd: Option<&str>,
+    method: &str,
+    payload: &Value,
+) -> Result<Value> {
     #[cfg(test)]
     if super::cluster::transport::has_test_rpc_hook() {
         return super::cluster::transport::call_peer_todo(
             store_dir,
             host,
             remote_cwd,
-            "todo.sync",
+            method,
             payload.clone(),
         )
         .map_err(|e| invalid(&e));
@@ -157,14 +167,40 @@ fn call_remote_sync(
                     store_dir,
                     host,
                     remote_cwd,
-                    "todo.sync",
+                    method,
                     payload.clone(),
                 )
                 .map_err(|e| invalid(&e));
             }
         }
     }
-    call_remote_sync_ssh(host, remote_cwd, payload)
+    if method == "todo.sync" {
+        call_remote_sync_ssh(host, remote_cwd, payload)
+    } else {
+        call_remote_json_arg_ssh(host, remote_cwd, method, payload)
+    }
+}
+
+fn call_remote_json_arg_ssh(
+    host: &str,
+    remote_cwd: Option<&str>,
+    method: &str,
+    payload: &Value,
+) -> Result<Value> {
+    let encoded = serde_json::to_string(payload).map_err(|_| invalid("Cannot encode RPC JSON."))?;
+    let argv = ["backmux".into(), "api".into(), method.into(), encoded];
+    let mut cmd = build_ssh_command(host, &argv, remote_cwd).map_err(|e| invalid(&e))?;
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| invalid(&format!("Cannot invoke ssh {host}: {e}")))?;
+    let parsed: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| invalid(&format!("Invalid {method} response from {host}.")))?;
+    if parsed["status"] != "ok" {
+        let msg = parsed["error"]["message"].as_str().unwrap_or("remote api failed");
+        return Err(invalid(msg));
+    }
+    Ok(parsed["data"].clone())
 }
 
 fn call_remote_sync_ssh(host: &str, remote_cwd: Option<&str>, payload: &Value) -> Result<Value> {
@@ -469,7 +505,7 @@ fn sync_one_peer(
             }
         }
     }
-    Ok(json!({
+    let mut out = json!({
         "peer": cursor_key,
         "peer_store_id": peer_sid,
         "last_pulled_seq": last_pulled,
@@ -478,7 +514,19 @@ fn sync_one_peer(
         "pulled_skipped": pulled_skipped,
         "pushed_applied": pushed_applied,
         "pushed_skipped": pushed_skipped,
-    }))
+    });
+    if let Ok(psync) = crate::personas::sync::sync_with_peer(
+        store_dir,
+        &cursor_key,
+        direction,
+        |payload| {
+            call_remote_rpc(store_dir, peer, remote_cwd, "persona.sync", &payload)
+                .map_err(|r| r.body["error"]["message"].as_str().unwrap_or("persona.sync failed").to_string())
+        },
+    ) {
+        out["persona_sync"] = psync;
+    }
+    Ok(out)
 }
 
 pub(super) fn dispatch(r: &Runner<'_>, path: &Path, project: &Project, x: &Value) -> Result<Value> {

@@ -340,76 +340,72 @@ impl Runner<'_> {
 
     pub(super) fn launch(
         &self,
-        plan: LaunchPlan,
+        mut plan: LaunchPlan,
         policy: Option<String>,
     ) -> Result<LaunchReceipt, Reply> {
         let mode = plan.mode;
         #[cfg(feature = "ai")]
-        let persona_meta = self.extract_persona_launch_meta(&plan);
-        let receipt = self
-            .publish(
-                Plan::Launch {
-                    plan: Box::new(plan),
-                    policy,
-                },
-                move |r: &LaunchReceipt, req| {
-                    r.mode == mode
-                        && if r.system_store {
-                            req.allow_system
-                        } else {
-                            req.store == r.execution.store
-                        }
-                },
-            )
-            .map(|(receipt, _)| receipt)?;
-        #[cfg(feature = "ai")]
-        if let Some(meta) = persona_meta {
-            self.bind_persona_after_launch(&receipt, meta);
+        let reservation = if plan.validate().is_ok() {
+            self.prepare_persona_launch_plan(&mut plan)
+        } else {
+            None
+        };
+        match self.publish(
+            Plan::Launch {
+                plan: Box::new(plan),
+                policy,
+            },
+            move |r: &LaunchReceipt, req| {
+                r.mode == mode
+                    && if r.system_store {
+                        req.allow_system
+                    } else {
+                        req.store == r.execution.store
+                    }
+            },
+        ) {
+            Ok((receipt, _)) => {
+                #[cfg(feature = "ai")]
+                if let Some(res) = reservation {
+                    self.finalize_persona_after_launch(&receipt, res);
+                }
+                Ok(receipt)
+            }
+            Err(err) => {
+                #[cfg(feature = "ai")]
+                if let Some(res) = reservation {
+                    self.rollback_persona_after_failed_launch(res);
+                }
+                Err(err)
+            }
         }
-        Ok(receipt)
     }
 
     #[cfg(feature = "ai")]
-    fn extract_persona_launch_meta(&self, plan: &LaunchPlan) -> Option<PersonaLaunchMeta> {
+    pub(crate) fn extract_persona_launch_meta(&self, plan: &LaunchPlan) -> Option<PersonaLaunchMeta> {
         if self.config.store_dir.as_os_str().is_empty() {
             return None;
         }
-        let prog = plan.argv.first().map(String::as_str)?;
-        let bin = Path::new(prog)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(prog)
-            .to_ascii_lowercase();
-        let known_harness = matches!(
-            bin.as_str(),
-            "claude"
-                | "codex"
-                | "gemini"
-                | "agy"
-                | "antigravity"
-                | "aider"
-                | "copilot"
-                | "cursor"
-                | "cursor-agent"
-                | "opencode"
-                | "goose"
-                | "cline"
-        );
-        if !known_harness && !plan.env.contains_key("BACKMUX_HARNESS_THREAD_ID") {
+        if !crate::personas::launch_claim::detect_persona_harness_launch(&plan.argv, &plan.env) {
             return None;
         }
-        let thread_id = plan
-            .env
-            .get("CODEX_THREAD_ID")
-            .or_else(|| plan.env.get("CLAUDE_SESSION_ID"))
-            .or_else(|| plan.env.get("BACKMUX_HARNESS_THREAD_ID"))
-            .cloned();
+        let argv_env = crate::personas::launch_claim::extract_inline_env_from_argv(&plan.argv);
+        let lookup_env = |key: &str| -> Option<String> {
+            plan.env
+                .get(key)
+                .cloned()
+                .or_else(|| argv_env.get(key).cloned())
+                .filter(|s| !s.trim().is_empty())
+        };
+        let thread_id = lookup_env("CODEX_THREAD_ID")
+            .or_else(|| lookup_env("CLAUDE_SESSION_ID"))
+            .or_else(|| lookup_env("BACKMUX_HARNESS_THREAD_ID"));
         let allow_explicit = self
             .participant()
             .ok()
             .is_some_and(|actor| super::persona_api::is_persona_operator(self, &actor));
         let explicit_persona = if allow_explicit {
-            plan.env.get("BACKMUX_PERSONA_ID").cloned()
+            lookup_env("BACKMUX_PERSONA_ID")
         } else {
             None
         };
@@ -421,42 +417,114 @@ impl Runner<'_> {
     }
 
     #[cfg(feature = "ai")]
-    fn bind_persona_after_launch(&self, receipt: &LaunchReceipt, meta: PersonaLaunchMeta) {
+    pub(crate) fn prepare_persona_launch_plan(
+        &self,
+        plan: &mut LaunchPlan,
+    ) -> Option<crate::personas::perks::PersonaLaunchReservation> {
+        let meta = self.extract_persona_launch_meta(plan)?;
         let node_id =
             crate::peer_mesh::identity::NodeIdentity::load_or_create(&self.config.store_dir)
                 .map(|n| n.node_id)
                 .unwrap_or_else(|_| "local".into());
+        let proj_cwd = plan
+            .cwd
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .or_else(|| self.config.caller.cwd.clone())
+            .or_else(|| std::env::current_dir().ok());
+        let proj_id = proj_cwd
+            .as_deref()
+            .and_then(crate::personas::resolve_current_project_id_readonly);
+        let proj_label = proj_cwd
+            .as_deref()
+            .and_then(crate::project::Project::resolve)
+            .and_then(|p| p.root.file_name().and_then(|s| s.to_str()).map(str::to_string));
+
+        let res = crate::personas::perks::preclaim_persona_for_launch(
+            &self.config.store_dir,
+            &node_id,
+            meta.requested_name.as_deref(),
+            meta.thread_id.as_deref(),
+            meta.explicit_persona.as_deref(),
+            proj_id.as_deref(),
+            proj_label.as_deref(),
+            None,
+        )
+        .ok()?;
+
+        plan.env
+            .insert("BACKMUX_PERSONA_ID".into(), res.account.persona_id.clone());
+        if let Some(ref bf) = res.briefing_file {
+            plan.env.insert(
+                "BACKMUX_PERSONA_BRIEFING".into(),
+                bf.to_string_lossy().into_owned(),
+            );
+        }
+        if let Some(ref ws) = res.workspace_dir {
+            plan.env.insert(
+                "BACKMUX_PERSONA_WORKSPACE".into(),
+                ws.to_string_lossy().into_owned(),
+            );
+        }
+        let should_rename = res.reincarnated
+            || plan
+                .name
+                .as_deref()
+                .is_none_or(crate::personas::perks::is_default_harness_launch_name);
+        if should_rename {
+            let resolved_name = crate::bmux::profiles::resolve_deterministic_launch_name(
+                &self.config.store_dir,
+                &res.account.display_name,
+            );
+            if plan.env.contains_key("BACKMUX_NAME") {
+                plan.env.insert("BACKMUX_NAME".into(), resolved_name.clone());
+            }
+            plan.name = Some(resolved_name);
+        }
+        Some(res)
+    }
+
+    #[cfg(feature = "ai")]
+    pub(crate) fn finalize_persona_after_launch(
+        &self,
+        receipt: &LaunchReceipt,
+        res: crate::personas::perks::PersonaLaunchReservation,
+    ) {
         let run_id = receipt.run_id.id();
         let pid = (receipt.pid > 0).then_some(receipt.pid);
-        if let Ok((persona, _reincarnated)) =
-            crate::personas::perks::claim_or_reincarnate_on_launch_with_pid(
-                &self.config.store_dir,
-                run_id,
-                &node_id,
-                meta.requested_name.as_deref(),
-                meta.thread_id.as_deref(),
-                meta.explicit_persona.as_deref(),
-                pid,
-                None,
-            )
+        if crate::personas::perks::finalize_persona_launch(
+            &self.config.store_dir,
+            &res,
+            run_id,
+            pid,
+        )
+        .is_ok()
         {
             #[cfg(feature = "http")]
             {
                 let _ = crate::peer_mesh::aliases::record_alias_update(
                     &self.config.store_dir,
-                    &node_id,
+                    &res.node_id,
                     run_id,
-                    Some(&persona.persona_id),
-                    &persona.display_name,
+                    Some(&res.account.persona_id),
+                    &res.account.display_name,
                 );
             }
         }
     }
+
+    #[cfg(feature = "ai")]
+    pub(crate) fn rollback_persona_after_failed_launch(
+        &self,
+        res: crate::personas::perks::PersonaLaunchReservation,
+    ) {
+        crate::personas::perks::rollback_persona_launch(&self.config.store_dir, res);
+    }
 }
 
 #[cfg(feature = "ai")]
-struct PersonaLaunchMeta {
-    requested_name: Option<String>,
-    thread_id: Option<String>,
-    explicit_persona: Option<String>,
+pub(crate) struct PersonaLaunchMeta {
+    pub(crate) requested_name: Option<String>,
+    pub(crate) thread_id: Option<String>,
+    pub(crate) explicit_persona: Option<String>,
 }

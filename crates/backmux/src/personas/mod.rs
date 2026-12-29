@@ -2,10 +2,13 @@
 //! project-scoped self-notes, transfers/consolidation, and autonomy perks (#133).
 #[cfg(feature = "ai")]
 pub mod awards;
+pub mod briefing;
 #[cfg(feature = "ai")]
 pub mod cli;
 #[cfg(feature = "ai")]
 pub mod help_read;
+#[cfg(feature = "ai")]
+pub mod launch_claim;
 #[cfg(feature = "ai")]
 pub mod leases;
 pub mod lottery;
@@ -14,17 +17,31 @@ mod notes;
 #[cfg(feature = "ai")]
 pub mod perks;
 #[cfg(feature = "ai")]
+pub mod perks_extra;
+#[cfg(feature = "ai")]
 pub mod store;
+#[cfg(feature = "ai")]
+pub mod sync;
+#[cfg(feature = "ai")]
+mod sync_apply;
 #[cfg(all(test, feature = "ai"))]
 mod tests;
 #[cfg(all(test, feature = "ai"))]
+mod tests_economy_complete;
+#[cfg(all(test, feature = "ai"))]
 mod tests_hardening;
+#[cfg(all(test, feature = "ai"))]
+mod tests_perks_and_sync;
 
 use serde::{Deserialize, Serialize};
 
 pub const REENTRY_COST: u64 = 10;
 pub const PERK_CUSTOM_NAME_COST: u64 = 15;
 pub const PERK_CUSTOM_COLOR_COST: u64 = 10;
+pub const PERK_PERSONAL_WORKSPACE_COST: u64 = 20;
+pub const PERK_CHOOSE_ASSIGNMENT_COST: u64 = 15;
+pub const PERK_ESTABLISH_TEAM_COST: u64 = 30;
+pub const PERK_TEAM_EMBLEM_COST: u64 = 10;
 pub const PERK_INDEPENDENT_PROJECT_COST: u64 = 50;
 pub const PERK_SCRATCH_CREATION_COST: u64 = 25;
 pub const MAX_ACCOMPLISHMENT_CHARS: usize = 140;
@@ -96,6 +113,7 @@ impl AwardKind {
 pub enum PerkKind {
     CustomName,
     CustomColor,
+    PersonalWorkspace,
     IndependentProject,
     ScratchCreation,
     PreferredTicketClaim,
@@ -122,6 +140,21 @@ pub struct PersonaAccount {
     pub recency_heat: u32,
     pub skip_streak: u32,
     pub last_selected_seq: u64,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+    #[serde(default)]
+    pub has_personal_workspace: bool,
+    #[serde(default)]
+    pub team_name: Option<String>,
+    #[serde(default)]
+    pub team_emblem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRecord {
+    pub team_name: String,
+    pub emblem: String,
+    pub founder_persona_id: String,
     pub created_ms: i64,
     pub updated_ms: i64,
 }
@@ -157,6 +190,8 @@ pub struct HelpPersonaCard {
     pub leaderboard_rank: u64,
     pub accomplishments: Vec<AccomplishmentRecord>,
     pub project_notes: Vec<SelfNoteRecord>,
+    #[serde(default)]
+    pub current_project_label: Option<String>,
 }
 
 pub fn default_bounty_for_priority(priority: &str) -> u64 {

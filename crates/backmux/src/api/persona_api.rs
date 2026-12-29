@@ -221,11 +221,25 @@ impl Runner<'_> {
                 let notes = store
                     .read_project_notes(&p.persona_id, proj_id_opt.as_deref())
                     .map_err(fail)?;
+                let card = crate::personas::briefing::build_persona_card(
+                    &store,
+                    p.clone(),
+                    actor["process"].as_str(),
+                    proj_id_opt.as_deref(),
+                    proj_id_opt.as_ref().map(|_| proj_label.as_str()),
+                );
+                let briefing = crate::personas::briefing::format_welcome_briefing(
+                    &card,
+                    p.reincarnations > 0,
+                );
                 Ok(Reply::ok(json!({
                     "persona": p,
+                    "leaderboard_rank": card.leaderboard_rank,
                     "accomplishments": accs,
                     "project_notes": notes,
                     "current_project_id": proj_id_opt,
+                    "brief": x["brief"].as_bool().unwrap_or(false),
+                    "briefing": briefing,
                 })))
             }
             "persona.note_self" => {
@@ -398,6 +412,87 @@ impl Runner<'_> {
                             .map_err(fail)?;
                         Ok(Reply::ok(json!({ "persona": p })))
                     }
+                    "personal_workspace" => {
+                        let (p, dir, purchased) = perks::purchase_or_get_personal_workspace(
+                            &store, store_dir, target, actor_id,
+                        )
+                        .map_err(fail)?;
+                        Ok(Reply::ok(json!({
+                            "persona": p,
+                            "workspace_dir": dir.to_string_lossy(),
+                            "purchased": purchased,
+                        })))
+                    }
+                    "preferred_ticket_claim" => {
+                        let target_id = target.to_string();
+                        let target_snap = target_p.clone();
+                        // Release PersonaStore's exclusive flock before invoking `self.todo(...)`,
+                        // whose `participant()` lookup opens `PersonaStore::open_readonly`.
+                        drop(store);
+                        let issue_id = x["issue_id"]
+                            .as_i64()
+                            .filter(|&n| n >= 1)
+                            .ok_or_else(|| {
+                                Reply::fail("invalid_operand", "Provide issue_id >= 1.", name)
+                            })?;
+                        let show = self.todo("todo.show", &json!({ "id": issue_id }))?;
+                        crate::personas::perks_extra::validate_claimable_ticket_snapshot(
+                            &show.body["data"],
+                            issue_id,
+                            &target_snap,
+                        )
+                        .map_err(|(code, msg)| Reply::fail(code, &msg, name))?;
+                        let (prev_p, updated_p, ev_seq) = {
+                            let s = PersonaStore::open(store_dir, true).map_err(fail)?;
+                            perks::debit_preferred_ticket_claim(
+                                &s,
+                                &target_id,
+                                proj_id_opt.as_deref(),
+                                issue_id,
+                                actor_id,
+                            )
+                            .map_err(fail)?
+                        };
+                        let assigned = match self.todo(
+                            "todo.update",
+                            &json!({
+                                "id": issue_id,
+                                "action": "assign",
+                                "note": updated_p.display_name,
+                            }),
+                        ) {
+                            Ok(reply) => reply,
+                            Err(err) => {
+                                if let Ok(s) = PersonaStore::open(store_dir, false) {
+                                    perks::rollback_preferred_ticket_claim(&s, &prev_p, ev_seq);
+                                }
+                                return Err(err);
+                            }
+                        };
+                        Ok(Reply::ok(json!({
+                            "persona": updated_p,
+                            "claimed_issue_id": issue_id,
+                            "issue": assigned.body["data"]["issue"],
+                        })))
+                    }
+                    "team_emblem" => {
+                        let team = x["team"].as_str().ok_or_else(|| {
+                            Reply::fail("invalid_operand", "Provide team name.", name)
+                        })?;
+                        let (p, team_rec, established) = perks::purchase_team_emblem(
+                            &store,
+                            target,
+                            team,
+                            x["emblem"].as_str(),
+                            actor_id,
+                        )
+                        .map_err(fail)?;
+                        Ok(Reply::ok(json!({
+                            "persona": p,
+                            "team": team_rec,
+                            "established": established,
+                        })))
+                    }
                     "independent_project" | "scratch_creation" => {
                         let slug = x["slug"].as_str().ok_or_else(|| {
                             Reply::fail("invalid_operand", "Provide project slug.", name)
@@ -459,6 +554,40 @@ impl Runner<'_> {
                     "persona": p,
                     "reincarnated": reincarnated,
                 })))
+            }
+            "persona.sync" => {
+                let actor = self.participant()?;
+                if !is_persona_operator(self, &actor) {
+                    return Err(Reply::fail(
+                        "forbidden",
+                        "Only a human operator or authenticated peer session may invoke persona.sync.",
+                        name,
+                    ));
+                }
+                let store = PersonaStore::open(store_dir, true).map_err(fail)?;
+                let mode = x["mode"].as_str().unwrap_or("status");
+                let out = match mode {
+                    "status" => store.sync_status().map_err(fail)?,
+                    "pull" => {
+                        let since = x["since_seq"].as_i64().unwrap_or(0).max(0);
+                        let limit = x["limit"]
+                            .as_u64()
+                            .unwrap_or(u64::from(crate::personas::sync::DEFAULT_SYNC_LIMIT))
+                            as u16;
+                        store
+                            .pull_delta(since, limit, x["exclude_origin"].as_str())
+                            .map_err(fail)?
+                    }
+                    "apply" => store.apply_delta(x).map_err(fail)?,
+                    other => {
+                        return Err(Reply::fail(
+                            "invalid_operand",
+                            &format!("Unknown persona.sync mode '{other}'."),
+                            name,
+                        ))
+                    }
+                };
+                Ok(Reply::ok(out))
             }
             _ => Err(Reply::fail("unknown_method", "Unknown persona operation.", name)),
         }

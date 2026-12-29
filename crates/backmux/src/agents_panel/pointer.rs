@@ -80,14 +80,23 @@ impl AgentsPanel {
             return InboxAction::None;
         }
         if row == 0 && !release && button == 0 {
-            let tabs = self.tab_header();
+            let tabs = self.tab_header(self.last_render_cols.unwrap_or(80));
             if let Some((i, _)) = hit(&tabs, col) {
                 if tabs[i].role == CellRole::TabIdle {
-                    self.switch_tab(if self.tab == PanelTab::Agents {
-                        PanelTab::Changes
+                    let label = tabs[i].text.as_str();
+                    if label.contains("Changes") {
+                        self.switch_tab(PanelTab::Changes);
+                    } else if label.contains("Leaderboard") || label.contains("Rank") {
+                        if self.tab != PanelTab::Agents {
+                            self.switch_tab(PanelTab::Agents);
+                        }
+                        self.view = super::super::AgentsView::Leaderboard;
+                        self.selected = 0;
+                        self.refresh_matrix();
                     } else {
-                        PanelTab::Agents
-                    });
+                        self.view = super::super::AgentsView::Profiles;
+                        self.switch_tab(PanelTab::Agents);
+                    }
                     return InboxAction::Redraw;
                 }
             }

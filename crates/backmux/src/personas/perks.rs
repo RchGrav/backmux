@@ -14,6 +14,12 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub use super::awards::{award_verified_coins, consolidate_persona, transfer_coins};
+pub use super::perks_extra::{
+    debit_preferred_ticket_claim, existing_personal_workspace, finalize_persona_launch,
+    is_default_harness_launch_name, personal_workspace_dir, preclaim_persona_for_launch,
+    purchase_or_get_personal_workspace, purchase_team_emblem, rollback_persona_launch,
+    rollback_preferred_ticket_claim, PersonaLaunchReservation,
+};
 
 fn valid_custom_alias(name: &str) -> bool {
     !name.is_empty()
@@ -486,8 +492,18 @@ pub fn claim_or_reincarnate_on_launch_with_pid(
         let pid_str = new_persona_id();
         let dname = requested_name
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+            .filter(|s| !s.is_empty() && !super::perks_extra::is_default_harness_launch_name(s))
+            .and_then(|n| {
+                let taken: i64 = store
+                    .db
+                    .query_row(
+                        "SELECT COUNT(*) FROM personas WHERE lower(display_name)=lower(?1) AND status!='consolidated'",
+                        [n],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                (taken == 0).then(|| n.to_string())
+            })
             .unwrap_or_else(|| format!("agent_{}", &pid_str[3..9]));
         let created = store.create_persona(&pid_str, &dname, node_id)?;
         store.bind_active_lease_with_pid(run_id, &created.persona_id, node_id, harness_thread_id, pid)?;

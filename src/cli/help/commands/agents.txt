@@ -1,17 +1,21 @@
-backmux agents - Persistent agent personas, coin ledger, and accomplishments
+backmux agents - Persistent agent personas, coin ledger, autonomy perks, and accomplishments
 
 Usage
   backmux agents leaderboard [--all|--active] [--by lifetime|balance] [--limit N] [--json]
-  backmux agents dossier [<name|persona_id>] [--search "<keywords>"] [--json]
+  backmux agents dossier [<name|persona_id>] [--self] [--brief] [--search "<keywords>"] [--json]
   backmux agents note-self "<short lesson>"
   backmux agents transfer <to_persona> <coins> [--memo "<reason>"]
   backmux agents gift <to_persona> <coins> [--memo "<reason>"]
   backmux agents consolidate <from_persona> --into <to_persona>
   backmux agents rename <new_name>              (alias: backmux rename --self <new_name>, 15 coins)
   backmux agents color [--self] <color>         (10 coins; 0..255 or cyan|gold|emerald|coral|violet|amber|crimson|sky)
+  backmux agents workspace [--self]             (20 coins once; persistent private <store>/workspaces/<persona_id>/)
+  backmux agents claim-ticket <issue_id>        (15 coins; claim an open, unassigned, unblocked Todo ticket)
+  backmux agents team <team_name> [--emblem E]  (30 coins to establish a team; 10 coins to join or set emblem)
+  backmux agents propose-independent <slug> --title "<title>" [--scratch] [--note "..."]  (50 coins; --scratch 25 coins)
   backmux agents award <to> --coins N --accomplishment "<1-line>" [--kind completion|integrity|supervision] [--issue ID]
 
 Notes
-  - Balances, lifetime earnings, and Supervisor accomplishments are global across projects.
-  - Notes to Future Self (`note-self`) are strictly isolated per canonical project_id.
-  - Reincarnation costs 10 spendable coins per equal-seat draw with bounded heat/skip decay.
+  - Balances, lifetime earnings, teams, and Supervisor accomplishments are global across projects and sync via `backmux todo sync`.
+  - Notes to Future Self (`note-self`) are strictly isolated per canonical project_id and never leak across projects.
+  - Reincarnation costs 10 spendable coins per equal-seat draw with bounded heat/skip decay (`+10` winner, `-5` skipped).

@@ -37,6 +37,7 @@ pub(super) enum AgentsJob {
         view: AgentsView,
         cwd: Option<PathBuf>,
     },
+    RefreshLeaderboard,
     CustomRecipe {
         cwd: Option<PathBuf>,
     },
@@ -47,7 +48,7 @@ impl AgentsJob {
     fn lane(&self) -> AgentsLane {
         match self {
             Self::CatalogFetch { .. } => AgentsLane::Catalog,
-            Self::RefreshMatrix { .. } => AgentsLane::Matrix,
+            Self::RefreshMatrix { .. } | Self::RefreshLeaderboard => AgentsLane::Matrix,
             Self::CustomRecipe { .. } => AgentsLane::CustomRecipe,
             Self::LoadFormMeta => AgentsLane::FormMeta,
         }
@@ -62,6 +63,9 @@ pub(super) enum AgentsResult {
     Matrix {
         view: AgentsView,
         rows: Vec<MatrixRow>,
+    },
+    Leaderboard {
+        rows: Vec<crate::personas::PersonaAccount>,
     },
     CustomRecipe {
         notice: String,
@@ -310,6 +314,13 @@ fn execute_job(
             }
             Some(AgentsResult::Matrix { view, rows })
         }
+        AgentsJob::RefreshLeaderboard => {
+            let rows = super::leaderboard::load_leaderboard_rows(store);
+            if stale() {
+                return None;
+            }
+            Some(AgentsResult::Leaderboard { rows })
+        }
         AgentsJob::CustomRecipe { cwd } => {
             let notice = matrix::run_custom_recipe(store, cwd.as_deref());
             if stale() {
@@ -349,6 +360,7 @@ fn panic_fallback(job_meta: &JobKindTag) -> Option<AgentsResult> {
             view: *view,
             rows: Vec::new(),
         }),
+        JobKindTag::Leaderboard => Some(AgentsResult::Leaderboard { rows: Vec::new() }),
         JobKindTag::CustomRecipe => Some(AgentsResult::CustomRecipe {
             notice: "Custom recipe worker error.".into(),
         }),
@@ -359,6 +371,7 @@ fn panic_fallback(job_meta: &JobKindTag) -> Option<AgentsResult> {
 enum JobKindTag {
     Catalog(String),
     Matrix(AgentsView),
+    Leaderboard,
     CustomRecipe,
     FormMeta,
 }
@@ -368,6 +381,7 @@ impl AgentsJob {
         match self {
             Self::CatalogFetch { endpoint, .. } => JobKindTag::Catalog(endpoint.id.clone()),
             Self::RefreshMatrix { view, .. } => JobKindTag::Matrix(*view),
+            Self::RefreshLeaderboard => JobKindTag::Leaderboard,
             Self::CustomRecipe { .. } => JobKindTag::CustomRecipe,
             Self::LoadFormMeta => JobKindTag::FormMeta,
         }

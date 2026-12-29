@@ -27,7 +27,7 @@ impl AgentsPanel {
             _ => "Agents · New Agent".into(),
         };
         let mut rows = vec![
-            self.tab_header(),
+            self.tab_header(body_cols),
             plain(CellRole::Accent, format!(" {title}")),
             plain(CellRole::Normal, ""),
         ];
@@ -181,7 +181,7 @@ impl AgentsPanel {
         };
         let wrap_w = body_cols.saturating_sub(2).max(24);
         let mut rows = vec![
-            self.tab_header(),
+            self.tab_header(body_cols),
             plain(CellRole::Accent, format!(" Set API Key for '{cred_name}'")),
             plain(CellRole::Normal, ""),
         ];
@@ -225,7 +225,7 @@ impl AgentsPanel {
     ) -> RenderedInbox {
         let filtered = form.filtered_harnesses(query);
         let mut rows = vec![
-            self.tab_header(),
+            self.tab_header(body_cols),
             plain(
                 CellRole::Accent,
                 format!(" Choose Harness   /{query}▏   ({}/{})", filtered.len(), form.harnesses.len()),
@@ -295,7 +295,7 @@ impl AgentsPanel {
         let pname = form.current_provider().map_or("provider", |p| p.name.as_str());
         if custom || form.models.is_empty() {
             let mut rows = vec![
-                self.tab_header(),
+                self.tab_header(body_cols),
                 plain(CellRole::Accent, format!(" Enter model ID for {pname}")),
             ];
             let wrap_w = body_cols.saturating_sub(2).max(24);
@@ -334,7 +334,7 @@ impl AgentsPanel {
         }
         let filtered = form.filtered_models(query);
         let mut rows = vec![
-            self.tab_header(),
+            self.tab_header(body_cols),
             plain(
                 CellRole::Accent,
                 format!(" Choose {pname} Model   /{query}▏   ({}/{})", filtered.len(), form.models.len()),

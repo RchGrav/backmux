@@ -160,38 +160,9 @@ pub(super) fn todo_task_card(get: impl Fn(&str) -> Option<String>) -> Option<Str
     Some(card)
 }
 
-/// Format the compact (<120 token) read-only returning-agent dossier card for `backmux help` (#133).
+/// Format the returning-agent earned identity briefing card for `backmux help` (#133 / #160).
 pub(super) fn format_persona_help_card(card: &backmux::personas::HelpPersonaCard) -> String {
-    let a = &card.account;
-    let run_part = card
-        .run_id
-        .as_deref()
-        .map(|r| format!(" · run {r}"))
-        .unwrap_or_default();
-    let mut out = format!(
-        "Welcome back, {} ({}{})\n  Coins: {} balance · {} earned · {} tickets · {} returns · #{} leaderboard\n",
-        a.display_name,
-        a.persona_id,
-        run_part,
-        a.coin_balance,
-        a.lifetime_earned_coins,
-        a.completed_tickets,
-        a.reincarnations,
-        card.leaderboard_rank,
-    );
-    if !card.accomplishments.is_empty() {
-        out.push_str("Previous accomplishments:\n");
-        for acc in card.accomplishments.iter().take(3) {
-            out.push_str(&format!("  [{}] {}\n", acc.project_label, acc.summary));
-        }
-    }
-    if let Some(note) = card.project_notes.first() {
-        out.push_str(&format!(
-            "From your previous assignment (this project):\n  \"{}\"\n",
-            note.body
-        ));
-    }
-    out
+    backmux::personas::briefing::format_welcome_briefing(card, card.account.reincarnations > 0)
 }
 
 #[cfg(not(test))]
@@ -485,5 +456,65 @@ mod tests {
         assert!(rev_card.contains("Active Todo Review: BM-42 (target: claude)"));
         assert!(rev_card.contains("Merging"));
         assert!(rev_card.lines().all(|l| l.width() <= 80));
+    }
+
+    #[test]
+    fn persona_help_card_renders_welcome_back_briefing_and_new_incarnation() {
+        let acct = backmux::personas::PersonaAccount {
+            persona_id: "ag_111111111111".into(),
+            display_name: "regal_fleet".into(),
+            is_custom_name: true,
+            custom_color: Some(51),
+            status: backmux::personas::PersonaStatus::Active,
+            consolidated_into: None,
+            coin_balance: 47,
+            lifetime_earned_coins: 127,
+            gifted_coins_received: 10,
+            gifted_coins_sent: 0,
+            reincarnations: 3,
+            projects_count: 4,
+            completed_tickets: 12,
+            supervisor_commendations: 3,
+            recency_heat: 10,
+            skip_streak: 0,
+            last_selected_seq: 5,
+            created_ms: 1,
+            updated_ms: 2,
+            has_personal_workspace: true,
+            team_name: Some("iron_guard".into()),
+            team_emblem: Some("★".into()),
+        };
+        let card = backmux::personas::HelpPersonaCard {
+            account: acct,
+            run_id: Some("a1b2c3d4e5f6".into()),
+            leaderboard_rank: 7,
+            accomplishments: vec![backmux::personas::AccomplishmentRecord {
+                id: 1,
+                persona_id: "ag_111111111111".into(),
+                earned_by_persona_id: "ag_111111111111".into(),
+                project_id: "git:p1".into(),
+                project_label: "Backmux".into(),
+                issue_id: Some(133),
+                award_kind: "ticket_completion".into(),
+                supervisor_id: "account:501".into(),
+                summary: "Identified and eliminated redundant terminal rendering.".into(),
+                created_ms: 1,
+            }],
+            project_notes: vec![backmux::personas::SelfNoteRecord {
+                id: 1,
+                project_id: "git:p1".into(),
+                persona_id: "ag_111111111111".into(),
+                body: "Investigate damage propagation next.".into(),
+                created_ms: 1,
+            }],
+            current_project_label: Some("Backmux".into()),
+        };
+        let rendered = format_persona_help_card(&card);
+        assert!(rendered.contains("Welcome back, regal_fleet."));
+        assert!(rendered.contains("47 coins (127 lifetime earned · 10 gifted)"));
+        assert!(rendered.contains("12 completed tickets · 3 commendations"));
+        assert!(rendered.contains("#7 on the leaderboard · Status: Active"));
+        assert!(rendered.contains("Identified and eliminated redundant terminal rendering."));
+        assert!(rendered.contains("Investigate damage propagation next."));
     }
 }
