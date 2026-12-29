@@ -114,6 +114,11 @@ void mux_play_leave(struct mux *m) {
     m->dirty = true;
 }
 
+static void no_recording(struct mux *m) {
+    mux_play_leave(m);
+    mux_notice(m, "No recording is available for this pane.");
+}
+
 static void find(struct mux *m, int row, int col);
 
 static void load_playback(struct mux *m) {
@@ -121,11 +126,7 @@ static void load_playback(struct mux *m) {
     bool ok = refresh_range(pl);
     pl->at_ns = pl->start_at_first ? pl->first_ns : pl->through_ns;
     pl->bar_end_ns = pl->through_ns;
-    if (!ok || !take_frame(pl)) {
-        mux_play_leave(m);
-        mux_notice(m, "No recording is available for this pane.");
-        return;
-    }
+    if (!ok || !take_frame(pl)) { no_recording(m); return; }
     pl->wall_ms = mux_mono_ms();
     if (pl->start_search) {
         find(m, -1, -1);
@@ -139,16 +140,9 @@ static void load_playback(struct mux *m) {
 static void opened(struct mux *m) {
     struct mux_play *pl = m->play;
     if (!pl->r && pl->pending.deadline) return;
-    if (!pl->r) {
-        mux_play_leave(m);
-        mux_notice(m, "No recording is available for this pane.");
-        return;
-    }
+    if (!pl->r) { no_recording(m); return; }
     if (!pl->src.link) {
-        if (!mux_play_async_start(&pl->async, m->store->log_dir, pl->pane->id)) {
-            mux_play_leave(m);
-            mux_notice(m, "No recording is available for this pane.");
-        }
+        if (!mux_play_async_start(&pl->async, m->store->log_dir, pl->pane->id)) no_recording(m);
         return;
     }
     mux_th_moves(m, pl->pane, &pl->src, &pl->moves);
@@ -263,14 +257,29 @@ static void toggle_play(struct mux *m, struct mux_play *pl) {
 
 int mux_play_watch_fd(struct mux *m) {
     struct mux_play *p = m->play;
-    if (p && p->search.open && p->search.watching) return p->search.watch.watch_fd;
-    return p ? mux_play_async_fd(&p->async) : -1;
+    if (!p || !p->search.open) return -1;
+    if (p->async.reloading) return mux_play_async_fd(&p->async);
+    return p->search.watching ? p->search.watch.watch_fd : -1;
+}
+
+/* Polls background load/reload. Returns -1 if closed or initial load completed,
+ * 2 if background reload swapped in a new play handle, 0 otherwise. */
+static int poll_async(struct mux *m) {
+    struct mux_play *pl = m->play;
+    int loaded = mux_play_async_poll(&pl->async, &pl->moves);
+    if (loaded == 1) { load_playback(m); return -1; }
+    if (loaded < 0) { no_recording(m); return -1; }
+    return loaded;
 }
 
 void mux_play_growth(struct mux *m) {
     struct mux_play *p = m->play;
+    if (!p) return;
+    int loaded = poll_async(m);
+    if (loaded < 0) return;
     play_search_watch(&p->search);
-    if (!p->async.loading) (void)refresh_range(p);
+    if (!p->async.loading && p->moves.play) (void)refresh_range(p);
+    if (loaded == 2 && p->moves.play) (void)take_frame(p);
     m->dirty = true;
 }
 
@@ -471,24 +480,14 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
         m->dirty = true;
         if (pl->search.open) return true;
         switch (play_bar_part_at(&pl->hit, col)) {
-        case PLAY_BAR_JOG:
-            return play_jog_key(&pl->jog, 'j');
-        case PLAY_BAR_SEARCH:
-            find(m, -1, -1);
-            return true;
-        case PLAY_BAR_REWIND:
-        case PLAY_BAR_FORWARD:
-            return mux_play_key(m, (const unsigned char *)(play_bar_part_at(&pl->hit, col) == PLAY_BAR_REWIND ? "," : "."), 1);
-        case PLAY_BAR_TOGGLE:
-            toggle_play(m, pl);
-            return true;
-        case PLAY_BAR_TIME:
-            pl->remaining = !pl->remaining;
-            return true;
-        case PLAY_BAR_SEEK:
-            break;
-        default:
-            return true;
+        case PLAY_BAR_JOG: return play_jog_key(&pl->jog, 'j');
+        case PLAY_BAR_SEARCH: find(m, -1, -1); return true;
+        case PLAY_BAR_REWIND: return mux_play_key(m, (const unsigned char *)",", 1);
+        case PLAY_BAR_FORWARD: return mux_play_key(m, (const unsigned char *)".", 1);
+        case PLAY_BAR_TOGGLE: toggle_play(m, pl); return true;
+        case PLAY_BAR_TIME: pl->remaining = !pl->remaining; return true;
+        case PLAY_BAR_SEEK: break;
+        default: return true;
         }
         (void)refresh_range(pl);
         pl->dragging = true;
@@ -506,15 +505,10 @@ void mux_play_tick(struct mux *m) {
     if (!pl) return;
     bool there = false;
     for (int i = 0; i < MUX_SLOTS; i++) there = there || m->base[i] == pl->pane;
-    if (!there) { /* its pane was closed */
-        mux_play_leave(m);
-        return;
-    }
-    int loaded = mux_play_async_poll(&pl->async, &pl->moves);
-    if (loaded == 1) { load_playback(m); return; }
+    if (!there) { mux_play_leave(m); return; }
+    int loaded = poll_async(m);
+    if (loaded < 0 || pl->async.loading) return;
     if (loaded == 2) { (void)refresh_range(pl); (void)take_frame(pl); m->dirty = true; }
-    else if (loaded < 0) { mux_play_leave(m); mux_notice(m, "No recording is available for this pane."); return; }
-    if (pl->async.loading) return;
     if (pl->pending.deadline) {
         if (mux_th_waiting(&pl->pending, &pl->src, pl->r, m->now)) return;
         if (pl->r) load_playback(m);

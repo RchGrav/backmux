@@ -58,9 +58,11 @@ th_reader *mux_play_open_runs_file(const char *runs_path, int *fd_out) {
         .sync = runs_noop,
     };
     th_reader *r = NULL;
-    if (th_reader_open(&r, &io) != TH_OK) {
+    th_status st_open = th_reader_open(&r, &io);
+    if (st_open != TH_OK) {
         close(fd);
         *fd_out = -1;
+        errno = st_open == TH_ERR_UNSUPPORTED ? EPROTONOSUPPORT : st_open == TH_ERR_IO ? EIO : EINVAL;
         return NULL;
     }
     return r;
@@ -91,18 +93,23 @@ bool mux_play_async_start(struct mux_play_async *a, const char *log_dir, const c
         !backmux_path_exists(a->pinot_path))
         return false;
     if (!a->loader && !(a->loader = th_play_loader_new())) return false;
+    uint64_t gen = th_play_loader_open(a->loader, a->pinot_path, 0);
+    if (gen == 0) return false;
     a->loading = true;
     a->reloading = false;
-    a->load_gen = th_play_loader_open(a->loader, a->pinot_path, 0);
-    return a->load_gen != 0;
+    a->load_gen = gen;
+    return true;
 }
 
 void mux_play_async_refresh(struct mux_play_async *a, th_play *play) {
     if (!a->loader || !play) return;
     bool needs_reload = false;
     if ((th_play_refresh_incremental(play, &needs_reload) != TH_OK || needs_reload) && !a->reloading) {
-        a->reloading = true;
-        a->load_gen = th_play_loader_open(a->loader, a->pinot_path, 0);
+        uint64_t gen = th_play_loader_open(a->loader, a->pinot_path, 0);
+        if (gen != 0) {
+            a->reloading = true;
+            a->load_gen = gen;
+        }
     }
 }
 

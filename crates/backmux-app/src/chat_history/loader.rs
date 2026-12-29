@@ -8,10 +8,11 @@ use std::ffi::CStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, MutexGuard,
 };
 use std::thread::{self, JoinHandle};
 
@@ -41,6 +42,10 @@ pub(super) struct ParsedLine {
     pub(super) text: Vec<u8>,
 }
 
+fn lock_queue(m: &Mutex<VecDeque<ParsedLine>>) -> MutexGuard<'_, VecDeque<ParsedLine>> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn make_nonblock_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [-1i32; 2];
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
@@ -62,9 +67,24 @@ fn drain_fd(fd: i32) {
     let mut buf = [0u8; 64];
     loop {
         let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-        if n <= 0 {
-            break;
+        if n > 0 {
+            continue;
         }
+        if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        break;
+    }
+}
+
+fn signal_fd(fd: i32) {
+    let b = [1u8; 1];
+    loop {
+        let n = unsafe { libc::write(fd, b.as_ptr().cast(), 1) };
+        if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        break;
     }
 }
 
@@ -142,10 +162,11 @@ fn read_tail_page(
         return;
     }
     let mut reader = BufReader::new(file);
-    let mut buf = String::new();
-    // When seeking into the middle of a large file, skip the partial first line.
+    let mut buf = Vec::<u8>::new();
+    // Byte-oriented read_until avoids failing on split multibyte UTF-8 when
+    // discarding a partial first line after seeking into the middle of a log.
     if off > 0 {
-        match reader.read_line(&mut buf) {
+        match reader.read_until(b'\n', &mut buf) {
             Ok(0) | Err(_) => return,
             Ok(n) => {
                 off = off.saturating_add(n as u64);
@@ -158,7 +179,7 @@ fn read_tail_page(
             return;
         }
         buf.clear();
-        let Ok(n) = reader.read_line(&mut buf) else {
+        let Ok(n) = reader.read_until(b'\n', &mut buf) else {
             break;
         };
         if n == 0 {
@@ -169,8 +190,10 @@ fn read_tail_page(
         if off > end {
             break;
         }
-        if let Some(parsed) = parse_log_line(&buf, line_off, out.len(), src) {
-            out.push(parsed);
+        if let Ok(line_str) = std::str::from_utf8(&buf) {
+            if let Some(parsed) = parse_log_line(line_str, line_off, out.len(), src) {
+                out.push(parsed);
+            }
         }
     }
 }
@@ -179,6 +202,7 @@ pub(super) struct AsyncLoader {
     staged: Vec<LogSource>,
     wake_r: Option<OwnedFd>,
     cancel: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
     ready: Arc<Mutex<VecDeque<ParsedLine>>>,
     worker: Option<JoinHandle<()>>,
     /// Scratch buffer keeping the last popped line alive across one FFI borrow.
@@ -192,6 +216,7 @@ impl Default for AsyncLoader {
             staged: Vec::new(),
             wake_r: None,
             cancel: Arc::new(AtomicBool::new(false)),
+            done: Arc::new(AtomicBool::new(true)),
             ready: Arc::new(Mutex::new(VecDeque::new())),
             worker: None,
             current_peer: Vec::new(),
@@ -211,6 +236,7 @@ impl AsyncLoader {
 
     pub(super) fn start(&mut self) -> bool {
         self.stop_worker();
+        lock_queue(&self.ready).clear();
         let sources = std::mem::take(&mut self.staged);
         if sources.is_empty() {
             return false;
@@ -220,34 +246,33 @@ impl AsyncLoader {
         };
         self.wake_r = Some(wake_r);
         self.cancel = Arc::new(AtomicBool::new(false));
+        self.done = Arc::new(AtomicBool::new(false));
         let cancel = Arc::clone(&self.cancel);
+        let done = Arc::clone(&self.done);
         let ready = Arc::clone(&self.ready);
         let handle = thread::Builder::new()
             .name("chat-hist-load".into())
             .spawn(move || {
-                let mut lines = Vec::new();
-                for src in &sources {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    let mut lines = Vec::new();
+                    for src in &sources {
+                        if cancel.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        read_tail_page(src, TAIL_PAGE_BYTES, &cancel, &mut lines);
+                    }
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    read_tail_page(src, TAIL_PAGE_BYTES, &cancel, &mut lines);
-                }
-                if cancel.load(Ordering::Relaxed) {
-                    return;
-                }
-                lines.sort_by(|a, b| a.at.cmp(&b.at).then(a.order.cmp(&b.order)));
-                if lines.len() > MAX_BATCH_LINES {
-                    let drop_n = lines.len() - MAX_BATCH_LINES;
-                    lines.drain(..drop_n);
-                }
-                {
-                    let mut q = ready.lock().unwrap();
-                    q.extend(lines);
-                }
-                let b = [1u8; 1];
-                unsafe {
-                    let _ = libc::write(wake_w.as_raw_fd(), b.as_ptr().cast(), 1);
-                }
+                    lines.sort_by(|a, b| a.at.cmp(&b.at).then(a.order.cmp(&b.order)));
+                    if lines.len() > MAX_BATCH_LINES {
+                        let drop_n = lines.len() - MAX_BATCH_LINES;
+                        lines.drain(..drop_n);
+                    }
+                    lock_queue(&ready).extend(lines);
+                }));
+                done.store(true, Ordering::Release);
+                signal_fd(wake_w.as_raw_fd());
             });
         match handle {
             Ok(h) => {
@@ -255,6 +280,7 @@ impl AsyncLoader {
                 true
             }
             Err(_) => {
+                self.done.store(true, Ordering::Release);
                 self.wake_r = None;
                 false
             }
@@ -268,11 +294,13 @@ impl AsyncLoader {
     }
 
     pub(super) fn pop(&mut self) -> Option<ParsedLine> {
-        self.ready.lock().unwrap().pop_front()
+        lock_queue(&self.ready).pop_front()
     }
 
     pub(super) fn finish_if_empty(&mut self) {
-        if self.ready.lock().unwrap().is_empty() {
+        // Only tear down the worker once it has finished producing its batch;
+        // a premature take_line while the worker is still running must not cancel it.
+        if self.done.load(Ordering::Acquire) && lock_queue(&self.ready).is_empty() {
             self.stop_worker();
         }
     }
@@ -282,6 +310,7 @@ impl AsyncLoader {
         if let Some(h) = self.worker.take() {
             let _ = h.join();
         }
+        self.done.store(true, Ordering::Release);
         self.wake_r = None;
     }
 }
@@ -380,7 +409,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
-    fn async_tail_loader_handles_12mib_log_bounded_and_wakes_pipe() {
+    fn async_tail_loader_handles_12mib_log_bounded_and_premature_take() {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "bm-chat-biglog-{}-{}.log",
@@ -389,8 +418,7 @@ mod tests {
         ));
         {
             let mut f = File::create(&path).unwrap();
-            // 12+ MiB synthetic chat log: 100,000 lines * ~128 bytes.
-            let payload_hex = "68656c6c6f20776f726c6420".repeat(4); // 96 hex chars = 48 B
+            let payload_hex = "68656c6c6f20776f726c6420".repeat(4);
             for i in 0..100_000i64 {
                 writeln!(f, "{} < peer_a {}", 1_700_000_000 + i, payload_hex).unwrap();
             }
@@ -410,17 +438,6 @@ mod tests {
         let fd = h.loader.fd();
         assert!(fd >= 0);
 
-        let mut pfd = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let rc = unsafe { libc::poll(&mut pfd, 1, 5000) };
-        assert!(rc > 0, "async history wake pipe timed out");
-
-        let mut count = 0usize;
-        let mut last_at = 0i64;
-        let mut last_text = Vec::new();
         let mut line = BmChatHistoryLine {
             at: 0,
             mine: false,
@@ -428,18 +445,67 @@ mod tests {
             text: std::ptr::null(),
             text_len: 0,
         };
+        // Premature take_line before worker completion must NOT cancel the worker.
+        let mut count = 0usize;
+        let mut last_at = 0i64;
+        let mut last_text = Vec::new();
         unsafe {
             while bm_chat_history_take_line(&mut h, &mut line) {
-                assert!(line.at >= last_at);
                 last_at = line.at;
                 last_text =
                     std::slice::from_raw_parts(line.text.cast::<u8>(), line.text_len).to_vec();
                 count += 1;
             }
+            if h.loader.fd() >= 0 {
+                let mut pfd = libc::pollfd {
+                    fd: h.loader.fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                assert!(libc::poll(&mut pfd, 1, 5000) > 0, "wake pipe timed out");
+                while bm_chat_history_take_line(&mut h, &mut line) {
+                    assert!(line.at >= last_at);
+                    last_at = line.at;
+                    last_text =
+                        std::slice::from_raw_parts(line.text.cast::<u8>(), line.text_len).to_vec();
+                    count += 1;
+                }
+            }
         }
         assert!(count > 0 && count <= MAX_BATCH_LINES);
         assert_eq!(last_at, 1_700_999_999);
         assert_eq!(last_text, b"final");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn tail_seek_survives_split_multibyte_utf8_on_discarded_first_line() {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "bm-chat-utf8-{}-{}.log",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        {
+            let mut f = File::create(&path).unwrap();
+            // Fill prefix with 4-byte emoji bytes so seeking to `end - 48` lands
+            // directly inside a multibyte UTF-8 sequence on the discarded line.
+            f.write_all(&[0xf0, 0x9f, 0x9a, 0x80].repeat(40)).unwrap();
+            writeln!(f).unwrap();
+            writeln!(f, "1700000100 < peer_u 6f6b").unwrap();
+        }
+        let src = LogSource {
+            peer_id: None,
+            path: path.clone(),
+            limit: None,
+            machine: None,
+            known_as: None,
+        };
+        let mut out = Vec::new();
+        read_tail_page(&src, 48, &AtomicBool::new(false), &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].at, 1_700_000_100);
+        assert_eq!(out[0].text, b"ok");
         let _ = fs::remove_file(&path);
     }
 

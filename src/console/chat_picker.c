@@ -14,7 +14,8 @@ static int cache_record_cb(const char *id, const char *path, struct backmux_run_
     char agent[AGENT_NAME_MAX] = "";
     bool has_agent = backmux_agent_of_record(r, agent, sizeof(agent));
     bool live = chat_record_live(r);
-    bm_chat_cache_put(cache, id, r->has_name ? r->name : "", has_agent ? agent : "", live);
+    int32_t pid = (int32_t)(r->broker_pid > 0 ? r->broker_pid : r->pid);
+    bm_chat_cache_put(cache, id, r->has_name ? r->name : "", has_agent ? agent : "", pid, live);
     return 0;
 }
 

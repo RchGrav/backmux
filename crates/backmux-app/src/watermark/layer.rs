@@ -221,7 +221,7 @@ pub unsafe extern "C" fn bm_watermarks_draw(
     theme: &Theme,
 ) {
     let Some(state) = state.as_mut() else { return };
-    if rows <= 0 || cols <= 0 || cells.is_null() {
+    if rows <= 0 || cols <= 0 || cells.is_null() || count == 0 || panes.is_null() {
         return;
     }
     let frame = std::slice::from_raw_parts_mut(cells, rows as usize * cols as usize);

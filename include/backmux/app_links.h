@@ -48,7 +48,7 @@ bool bm_chat_cache_is_dirty(const struct bm_chat_cache *cache);
 void bm_chat_cache_mark_dirty(struct bm_chat_cache *cache);
 void bm_chat_cache_begin_rebuild(struct bm_chat_cache *cache);
 void bm_chat_cache_put(struct bm_chat_cache *cache, const char *id, const char *name,
-                       const char *agent, bool live);
+                       const char *agent, int32_t pid, bool live);
 void bm_chat_cache_end_rebuild(struct bm_chat_cache *cache);
 bool bm_chat_cache_lookup_id(const struct bm_chat_cache *cache, const char *name,
                              char *id_out, size_t id_cap);

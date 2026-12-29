@@ -2,6 +2,7 @@
 //! loading, event-driven record cache, and remote target parsing (`:user@<machine>`).
 mod cache;
 mod loader;
+mod proc_mux;
 
 use libc::c_char;
 use std::collections::{HashMap, HashSet, VecDeque};

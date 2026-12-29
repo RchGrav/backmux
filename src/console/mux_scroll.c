@@ -27,8 +27,11 @@ static bool refresh(struct mux_scroll *s) {
             bool needs_reload = false;
             if (th_play_refresh_incremental(s->moves.play, &needs_reload) != TH_OK || needs_reload) {
                 if (!s->reloading) {
-                    s->reloading = true;
-                    s->load_gen = th_play_loader_open(s->loader, s->pinot_path, 0);
+                    uint64_t gen = th_play_loader_open(s->loader, s->pinot_path, 0);
+                    if (gen != 0) {
+                        s->reloading = true;
+                        s->load_gen = gen;
+                    }
                 }
             }
             (void)th_reader_refresh(s->r);
@@ -212,10 +215,13 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
             if (backmux_checked_snprintf(s->pinot_path, sizeof(s->pinot_path), "%s/%s.pinot",
                                          m->store->log_dir, p->id) == 0 &&
                 backmux_path_exists(s->pinot_path) && (s->loader = th_play_loader_new())) {
-                s->loading = true;
-                s->load_gen = th_play_loader_open(s->loader, s->pinot_path, 0);
-                m->dirty = true;
-                return;
+                uint64_t gen = th_play_loader_open(s->loader, s->pinot_path, 0);
+                if (gen != 0) {
+                    s->loading = true;
+                    s->load_gen = gen;
+                    m->dirty = true;
+                    return;
+                }
             }
         } else {
             mux_th_moves(m, p, &s->src, &s->moves);
@@ -295,6 +301,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         m->help_ui.focused = true;
         m->dirty = true;
     } else if (n == 1 && k[0] == 'v') {
+        if (!s->ready || s->loading) return true;
         if (s->sp_sel) {
             s->sp_sel = false;
             free(s->frozen.cells);
