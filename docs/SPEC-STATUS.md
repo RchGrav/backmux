@@ -6,6 +6,8 @@
 
 ---
 
+**Track D branch delta (#183)** — [Retained host status and evidence](fluitty/retained-cutover.md) updates the historical audit in row 11. The combined pin in Cargo.lock includes the public matter implementation. The full-screen host now commits live views, frames and protected regions through the retained compositor. Integration review remains open.
+
 ## 1. Authoritative Specification Set
 
 Agents MUST treat **only** the following files as active specifications:

@@ -1,6 +1,6 @@
 # Backmux presentation and FluiTTY
 
-[Current production-path implementation, weather controls, verification and gaps](integration.md) supersedes earlier availability and rollout notes below.
+[Track D retained host integration and verification](retained-cutover.md) supersedes the [BM-94 prototype](integration.md) and earlier rollout notes below.
 
 
 Backmux task 94 • Linux worktree `feature/render-performance` • host baseline `11e5352d06f82dbf1a2daafafe77344375e9b22c` • libth `f8bf887652fce2736d34ec402d96cfb2c76773a8`
