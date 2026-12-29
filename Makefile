@@ -13,18 +13,27 @@ else
 STATIC_LDFLAGS ?= -static
 endif
 TEST_LDFLAGS ?=
+# Skip eager version/compiler shell probes for pure lint/clean invocations.
+ifneq ($(and $(MAKECMDGOALS),$(if $(filter-out lint clean,$(MAKECMDGOALS)),,1)),)
+SKIP_BUILD_PROBES := 1
+endif
+ifeq ($(SKIP_BUILD_PROBES),)
 VERSION_BASE ?= $(shell bash .github/scripts/resolve_version.sh --base 2>/dev/null || printf dev)
 VERSION ?= $(shell if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git describe --tags --exact-match --dirty 2>/dev/null || printf '%s-%s%s\n' "$(VERSION_BASE)" "$$(git rev-parse --short HEAD)" "$$(git diff --quiet 2>/dev/null || echo -dirty)"; else printf '%s\n' "$(VERSION_BASE)"; fi)
+endif
 VERSION_CPPFLAG := -DBACKMUX_BUILD_VERSION=\"$(VERSION)\"
-# Both profiles keep their objects, dependencies, generated sources and
-# linked binaries. The public targets select a complete binary by content.
+# All profiles (default, size, sanitizer) keep separate object, dependency,
+# generated-source, and linked-binary trees so switching never requires clean.
+OBJ_SUFFIX ?= $(if $(filter 1,$(SAN)),-san)
 PROFILE_DIR := $(if $(filter 1,$(RELEASE_SIZE)),/profiles/size)
-OBJ := obj$(PROFILE_DIR)
-TEST_OBJ := obj-test$(PROFILE_DIR)
-GEN := gen$(PROFILE_DIR)
+OBJ := obj$(OBJ_SUFFIX)$(PROFILE_DIR)
+TEST_OBJ := obj-test$(OBJ_SUFFIX)$(PROFILE_DIR)
+GEN := gen$(OBJ_SUFFIX)$(PROFILE_DIR)
 # Rebuild the version objects when the version changes in this profile.
 VERSION_STAMP := $(OBJ)/version.stamp
+ifeq ($(SKIP_BUILD_PROBES),)
 $(shell mkdir -p $(OBJ); [ "$$(cat $(VERSION_STAMP) 2>/dev/null)" = '$(VERSION)' ] || printf '%s\n' '$(VERSION)' > $(VERSION_STAMP))
+endif
 
 VARIANT ?= full
 ifeq ($(VARIANT),mux)
@@ -51,9 +60,10 @@ TH_FEAT_CARGOFLAGS := --no-default-features --features log-filter$(if $(filter 1
 APP_FEAT_CARGOFLAGS := --no-default-features --features $(if $(BM_APP_FEATS),$(subst $(BM_SPACE),$(BM_COMMA),$(BM_APP_FEATS)),api-core)
 CORE_FEAT_CARGOFLAGS := $(APP_FEAT_CARGOFLAGS)
 
-TH_TARGET_DIR := target$(BM_FEAT_SUFFIX)
+CARGO_PROFILE ?= $(if $(filter 1,$(RELEASE_SIZE)),release,dev-fast)
+CARGO_PROFILE_DIR := $(if $(filter release,$(CARGO_PROFILE)),release,$(CARGO_PROFILE))
+TH_TARGET_DIR ?= $(if $(filter 1,$(RELEASE_SIZE)),target/release-size,target)$(BM_FEAT_SUFFIX)
 ifeq ($(RELEASE_SIZE),1)
-TH_TARGET_DIR := target/release-size$(BM_FEAT_SUFFIX)
 override CFLAGS += -Oz -ffunction-sections -fdata-sections
 ifneq ($(UNAME_S),Darwin)
 override LDFLAGS += -s
@@ -61,6 +71,13 @@ endif
 export CARGO_PROFILE_RELEASE_OPT_LEVEL := z
 export CARGO_PROFILE_RELEASE_LTO := fat
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS := 1
+endif
+SAN_FLAG := -fsanitize=address,undefined
+ifeq ($(SAN),1)
+override CFLAGS := $(filter-out -O2 -O3 -Oz -Os -O1 -g $(SAN_FLAG),$(CFLAGS)) -O1 -g $(SAN_FLAG)
+override LDFLAGS := $(filter-out $(SAN_FLAG),$(LDFLAGS)) $(SAN_FLAG)
+override TEST_LDFLAGS := $(filter-out $(SAN_FLAG),$(TEST_LDFLAGS)) $(SAN_FLAG)
+override STATIC_LDFLAGS :=
 endif
 
 # Every translation unit. wildcard is portable in GNU make; one glob per layer
@@ -108,11 +125,13 @@ HELP_GEN := $(GEN)/help_text.c
 # machine. BUILD_SHIM=0 embeds remote-builds/ alone, as releases do: every
 # release target then carries the same shims, each built static.
 BUILD_SHIM ?= 1
+ifeq ($(SKIP_BUILD_PROBES),)
 SHIM_TRIPLE := $(shell $(CC) -dumpmachine 2>/dev/null)
 SHIM_ARCH := $(firstword $(subst -, ,$(SHIM_TRIPLE)) $(shell uname -m))
 SHIM_ARCH := $(patsubst arm64,aarch64,$(patsubst amd64,x86_64,$(SHIM_ARCH)))
 SHIM_OS := $(if $(findstring linux,$(SHIM_TRIPLE)),linux,$(if $(findstring apple,$(SHIM_TRIPLE)),darwin,$(shell uname -s | tr A-Z a-z)))
 SHIM_SYSTEM := $(SHIM_OS)-$(SHIM_ARCH)
+endif
 HOST_SHIM_GZ := $(GEN)/shim/$(SHIM_SYSTEM).gz
 ifeq ($(BUILD_SHIM),0)
 REMOTE_BUILDS := $(sort $(wildcard remote-builds/*.gz))
@@ -135,12 +154,12 @@ TEST_OBJS := $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SRCS)) $(TEST_OBJ)/gen/help_te
 TH_TARGET ?=
 TH_CARGOFLAGS ?=
 TH_TARGET_FLAG := $(if $(TH_TARGET),--target $(TH_TARGET))
-TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
+TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)$(CARGO_PROFILE_DIR)/libth.a
 # A module may introduce a directory at any depth. Include every source
 # so a change in a nested module reaches Cargo before the final link.
 rust_sources = $(wildcard $(1)/*.rs) $(foreach dir,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(dir))))
 TH_SRCS := crates/libth/build.rs $(call rust_sources,crates/libth/src) $(wildcard crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
-CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux.a
+CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)$(CARGO_PROFILE_DIR)/libbackmux.a
 CORE_SRCS := WORKFLOW.md scripts/symphony_continuation.txt scripts/symphony_skills.py scripts/symphony_pr_body.py scripts/symphony_media.py scripts/symphony_remote.py third_party/symphony/pull_request_template.md $(wildcard third_party/symphony/.codex/skills/*/*) third_party/symphony/LICENSE third_party/symphony/NOTICE crates/backmux/build.rs crates/backmux/assets/font_pack.zst $(wildcard scripts/recipes/*.py) crates/backmux/src/api/actions.json $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
 APP_SRCS := $(call rust_sources,crates/backmux-app/src) crates/backmux-app/Cargo.toml $(CORE_SRCS)
@@ -200,7 +219,7 @@ ifneq ($$(strip $$($(1)_SRCS)),)
 $$($(1)_LIB).started: $$($(1)_SRCS) $$(if $$(wildcard $$($(1)_LIB)),,FORCE)
 	@mkdir -p $$(dir $$@)
 	@touch $$@.tmp
-	$$(CARGO_ENV) $$(CARGO) build --locked --release --target-dir $$(TH_TARGET_DIR) -p $(2) $$(TH_TARGET_FLAG) $$($(1)_FEAT_CARGOFLAGS) $$(TH_CARGOFLAGS)
+	$$(CARGO_ENV) $$(CARGO) build --locked --profile $$(CARGO_PROFILE) --target-dir $$(TH_TARGET_DIR) -p $(2) $$(TH_TARGET_FLAG) $$($(1)_FEAT_CARGOFLAGS) $$(TH_CARGOFLAGS)
 	@test -f $$($(1)_LIB) && mv -f $$@.tmp $$@
 
 # Cargo can replace the archive while Make updates its prerequisite.
@@ -308,117 +327,187 @@ $(OBJ)/bin/backmux-test: $(TEST_OBJS) $(APP_LIB) $(TH_LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(TEST_LDFLAGS) -o $@ $(TEST_OBJS) $(APP_LIB) $(TH_LIBS)
 
-# The suite reads recordings back with this (tests/test_record.sh).
-TH6_TEXT := target/release/examples/th6_text
+# The suite reads recordings back with these (tests/test_record.sh, test_record_v6.sh).
+# Native builds also mirror into target/release/examples/ for existing test scripts.
+TH6_TEXT := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)$(CARGO_PROFILE_DIR)/examples/th6_text
 $(TH6_TEXT): $(TH_SRCS) crates/libth/examples/th6_text.rs
-	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example th6_text
+	$(CARGO_ENV) $(CARGO) build --locked --profile $(CARGO_PROFILE) --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) --example th6_text
+	@if [ -z "$(TH_TARGET)" ] && [ "$@" != "target/release/examples/th6_text" ]; then \
+		mkdir -p target/release/examples && \
+		tmp=$$(mktemp target/release/examples/.th6_text.XXXXXXXX) && \
+		cp -pf "$@" "$$tmp" && mv -f "$$tmp" target/release/examples/th6_text; \
+	fi
 
-STREAM_PROBE := target/release/examples/stream_probe
+STREAM_PROBE := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)$(CARGO_PROFILE_DIR)/examples/stream_probe
 $(STREAM_PROBE): $(TH_SRCS) crates/libth/examples/stream_probe.rs
-	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example stream_probe
+	$(CARGO_ENV) $(CARGO) build --locked --profile $(CARGO_PROFILE) --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) --example stream_probe
+	@if [ -z "$(TH_TARGET)" ] && [ "$@" != "target/release/examples/stream_probe" ]; then \
+		mkdir -p target/release/examples && \
+		tmp=$$(mktemp target/release/examples/.stream_probe.XXXXXXXX) && \
+		cp -pf "$@" "$$tmp" && mv -f "$$tmp" target/release/examples/stream_probe; \
+	fi
 
-test: backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE)
+th6_text: $(TH6_TEXT)
+stream_probe: $(STREAM_PROBE)
+
+UNIT_C_TESTS := history-test shim-oauth-test home-test screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test
+TEST_BUILD_DEPS := $(if $(filter 1,$(BACKMUX_SKIP_BUILD)),,backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE))
+
+test-rust-unit:
 	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" experiments/terminal-history/run.sh --capture --strict
+
+test-unit: test-rust-unit $(UNIT_C_TESTS)
+
+test-fast: lint test-unit
+
+test-backmux: $(TEST_BUILD_DEPS)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_screen_control.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_options.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_fx.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_fx_zones.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_weather.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_last_alt.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_capture.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_screenshot_files.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_scroll_selection.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_scroll_selection.sh on
-	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_events_step2.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret_mask_write.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_root.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_agents_panel.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_changes_panel.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_project_history.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_operator_context.sh
-	@BACKMUX_TEST_BIN=./backmux-test python3 tests/test_terminal_browser.py
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_wave2a_ergonomics.sh
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_wave2b_ergonomics.sh
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_wave3a_polish.sh
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_web_panel.sh
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" bash tests/test_native_launcher.sh
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" python3 tests/test_mcp_http_chat.py
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" python3 tests/test_wave6a_agents_vault.py
-	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" python3 tests/todo_native_runner.py
-	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
-	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
-	@$(MAKE) history-test
-	@$(MAKE) shim-oauth-test
-	@$(MAKE) home-test
-	@$(MAKE) screen-test
-	@$(MAKE) marks-test
-	@$(MAKE) lines-test
-	@$(MAKE) crt-frame-test
-	@$(MAKE) folder-browser-test
-	@$(MAKE) fx-test
-	@$(MAKE) viewer-test
-	@bash tests/test_version_makefile.sh
-	@bash tests/test_release_installer.sh
-	@$(MAKE) test-040
+
+define RUN_TEST_SCRIPTS_PY
+import concurrent.futures, os, subprocess, sys, tempfile, time
+root = os.getcwd()
+bm = os.path.abspath(os.environ.get("BACKMUX_TEST_BIN", os.path.join(root, "backmux-test")))
+shim = os.path.abspath(os.environ.get("BACKMUX_SHIM_BIN", os.path.join(root, "backmux-shim")))
+prof = sys.argv[1]
+jobs = int(os.environ.get("BACKMUX_TEST_JOBS") or os.cpu_count() or 4)
+tmp_base = "/tmp" if os.access("/tmp", os.W_OK) else None
+cases = [
+    ("terminal-history", ["experiments/terminal-history/run.sh", "--capture", "--strict"], {"BACKMUX_TEST_BIN": bm, "CARGO_PROFILE": prof}),
+    ("test_screen_control", ["bash", "tests/test_screen_control.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_run_latency", ["bash", "tests/test_run_latency.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_export_crt", ["bash", "tests/test_export_crt.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_export_options", ["bash", "tests/test_export_options.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_console_fx", ["bash", "tests/test_console_fx.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_console_fx_zones", ["bash", "tests/test_console_fx_zones.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_console_weather", ["bash", "tests/test_console_weather.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_last_alt", ["bash", "tests/test_last_alt.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_console_capture", ["bash", "tests/test_console_capture.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_screenshot_files", ["bash", "tests/test_screenshot_files.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_scroll_selection", ["bash", "tests/test_scroll_selection.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_scroll_selection_on", ["bash", "tests/test_scroll_selection.sh", "on"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_events_step2", ["bash", "tests/test_events_step2.sh"], {"BACKMUX_TEST_BIN": bm, "BACKMUX_SHIM_BIN": shim}),
+    ("test_secret", ["bash", "tests/test_secret.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_secret_mask_write", ["bash", "tests/test_secret_mask_write.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_root", ["bash", "tests/test_root.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_agents_panel", ["bash", "tests/test_agents_panel.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_changes_panel", ["bash", "tests/test_changes_panel.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_project_history", ["bash", "tests/test_project_history.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_operator_context", ["bash", "tests/test_operator_context.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_terminal_browser", ["python3", "tests/test_terminal_browser.py"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_wave2a_ergonomics", ["bash", "tests/test_wave2a_ergonomics.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_wave2b_ergonomics", ["bash", "tests/test_wave2b_ergonomics.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_wave3a_polish", ["bash", "tests/test_wave3a_polish.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_web_panel", ["bash", "tests/test_web_panel.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_native_launcher", ["bash", "tests/test_native_launcher.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_mcp_http_chat", ["python3", "tests/test_mcp_http_chat.py"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_wave6a_agents_vault", ["python3", "tests/test_wave6a_agents_vault.py"], {"BACKMUX_TEST_BIN": bm}),
+    ("todo_native_runner", ["python3", "tests/todo_native_runner.py"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_shim_tunnel", ["bash", "tests/test_shim_tunnel.sh"], {"BACKMUX_TEST_BIN": bm, "BACKMUX_SHIM_BIN": shim}),
+    ("test_agent_auth_approval", ["bash", "tests/test_agent_auth_approval.sh"], {"BACKMUX_TEST_BIN": bm, "BACKMUX_SHIM_BIN": shim}),
+    ("test_version_makefile", ["bash", "tests/test_version_makefile.sh"], {}),
+    ("test_release_installer", ["bash", "tests/test_release_installer.sh"], {}),
+    ("test_040_dockerish", ["bash", "tests/test_040_dockerish.sh"], {"BACKMUX_TEST_BIN": bm}),
+]
+def run_one(case):
+    name, cmd, extra = case
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="bmt-", dir=tmp_base) as td:
+        env = os.environ.copy()
+        env.pop("MAKEFLAGS", None)
+        env.pop("MFLAGS", None)
+        env["TMPDIR"] = td
+        env.update(extra)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        return name, p.returncode, time.monotonic() - t0, p.stdout
+t_all = time.monotonic()
+passed = failed = 0
+with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+    for name, rc, dt, out in ex.map(run_one, cases):
+        if rc == 0:
+            passed += 1
+            print(f"[PASS] {name} ({dt:.2f}s)", flush=True)
+        else:
+            failed += 1
+            print(f"[FAIL] {name} (exit {rc}, {dt:.2f}s)", file=sys.stderr, flush=True)
+            if out:
+                sys.stderr.write(out)
+                if not out.endswith("\n"):
+                    sys.stderr.write("\n")
+                sys.stderr.flush()
+print(f"test-scripts: {passed} passed, {failed} failed in {time.monotonic() - t_all:.2f}s")
+sys.exit(1 if failed else 0)
+endef
+export RUN_TEST_SCRIPTS_PY
+
+test-scripts: $(TEST_BUILD_DEPS)
+	@BACKMUX_SKIP_BUILD="$(BACKMUX_SKIP_BUILD)" python3 -c "$$RUN_TEST_SCRIPTS_PY" "$(CARGO_PROFILE)"
+
+test: test-unit test-backmux test-scripts
 
 # The screen layer without the renderer and the recording frame.
 SCREEN_TEST_SRCS := src/screen/screen.c src/screen/snapshot_text.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/screen/snapshot_format.c
 screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/console/mux_utf8.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o screen-test tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/term/line.c $(VTERM_OBJS) -lpthread
-	@./screen-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/screen-test tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/term/line.c $(VTERM_OBJS) -lpthread
+	@./$(TEST_OBJ)/screen-test
 
 lines-test: tests/lines_test.c src/screen/lines.c include/backmux/screen.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o lines-test tests/lines_test.c src/screen/lines.c
-	@./lines-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/lines-test tests/lines_test.c src/screen/lines.c
+	@./$(TEST_OBJ)/lines-test
 
 crt-frame-test: tests/crt_frame_test.c src/viewer/crt_frame.c src/viewer/crt_frame.h include/backmux/config.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o crt-frame-test tests/crt_frame_test.c src/viewer/crt_frame.c -lm
-	@./crt-frame-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/crt-frame-test tests/crt_frame_test.c src/viewer/crt_frame.c -lm
+	@./$(TEST_OBJ)/crt-frame-test
 
 folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h src/console/mux_utf8.h src/store/settings.c src/store/atomic.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c include/backmux/config.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^)
-	@./folder-browser-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/folder-browser-test $(filter %.c,$^)
+	@./$(TEST_OBJ)/folder-browser-test
 
 FX_SRCS := $(wildcard src/console/fx*.c)
 FX_SCREEN := $(TEST_OBJ)/screen/render.o $(TEST_OBJ)/screen/render_png.o $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SCREEN_TEST_SRCS)) $(VTERM_OBJS)
 fx-test: tests/fx_test.c tests/fx_water_test.c tests/fx_layers_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c tests/fx_water_test.c tests/fx_layers_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
-	@./fx-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/fx-test tests/fx_test.c tests/fx_water_test.c tests/fx_layers_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
+	@./$(TEST_OBJ)/fx-test
 
 $(TEST_OBJ)/history-sync.o: src/runtime/shim_apply.c
+	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -Dfsync=history_test_sync -c -o $@ $<
 
 # Keep Rust's application entry. The fixture supplies the CLI callback and
 # injects a sync failure into the relay without depending on dead stripping.
 HISTORY_OBJS := $(filter-out $(TEST_OBJ)/cli/main.o $(TEST_OBJ)/runtime/shim_apply.o,$(TEST_OBJS))
 history-test: tests/history_test.c $(TEST_OBJ)/history-sync.o $(HISTORY_OBJS) $(APP_LIB) $(TH_LIB)
+	@mkdir -p $(TEST_OBJ)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/history-test $< $(TEST_OBJ)/history-sync.o $(HISTORY_OBJS) $(APP_LIB) $(TH_LIBS)
 	@bin="$$PWD/$(TEST_OBJ)/history-test"; dir=$$(mktemp -d) || exit 1; trap 'rm -rf "$$dir"' EXIT; (cd "$$dir" && "$$bin")
 
 shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB) $(TH_SYSLIBS)
-	@./shim-oauth-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB) $(TH_SYSLIBS)
+	@./$(TEST_OBJ)/shim-oauth-test
 
 home-test: tests/home_test.c src/platform/paths.c src/core/util.c src/core/json.c $(wildcard include/backmux/*.h)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o home-test tests/home_test.c src/platform/paths.c src/core/util.c src/core/json.c
-	@./home-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/home-test tests/home_test.c src/platform/paths.c src/core/util.c src/core/json.c
+	@./$(TEST_OBJ)/home-test
 
 marks-test: tests/marks_test.c $(SCREEN_TEST_SRCS) $(wildcard include/backmux/*.h) $(VTERM_OBJS)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o marks-test tests/marks_test.c $(SCREEN_TEST_SRCS) $(VTERM_OBJS) -lpthread
-	@./marks-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/marks-test tests/marks_test.c $(SCREEN_TEST_SRCS) $(VTERM_OBJS) -lpthread
+	@./$(TEST_OBJ)/marks-test
 
 # The legacy viewer harness exercises a plain text log without libth.
 VIEWER_SRCS := $(filter-out src/viewer/archive%.c src/viewer/crt_frame.c,$(wildcard src/viewer/*.c))
 # The viewer takes one thing from another layer: how an id is shown (core).
 VIEWER_CORE := src/core/util.c src/core/json.c
 viewer-test: tests/viewer_filter_test.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer/viewer.h src/viewer/profile.h $(wildcard include/backmux/*.h)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o viewer-test tests/viewer_filter_test.c $(VIEWER_SRCS) $(VIEWER_CORE) -lm
-	@./viewer-test
+	@mkdir -p $(TEST_OBJ)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/viewer-test tests/viewer_filter_test.c $(VIEWER_SRCS) $(VIEWER_CORE) -lm
+	@./$(TEST_OBJ)/viewer-test
 
 # The log viewer on a file, for the suite to drive (tests/test_viewer.sh).
 viewer-demo: tests/viewer_demo.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer/viewer.h src/viewer/profile.h $(wildcard include/backmux/*.h)
@@ -451,8 +540,8 @@ lint:
 
 clean:
 	rm -f backmux backmux-dynamic backmux-test backmux-shim screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test viewer-demo shim-oauth-test home-test
-	rm -rf obj obj-test gen
+	rm -rf obj obj-test gen obj-san obj-test-san gen-san $(OBJ) $(TEST_OBJ) $(GEN)
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test shim-oauth-test history-test home-test print-version
+.PHONY: all clean install test test-fast test-unit test-rust-unit test-backmux test-scripts test-040 th6_text stream_probe check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test shim-oauth-test history-test home-test print-version
 
 $(OBJ)/cli/main.o $(OBJ)/runtime/commands.o $(TEST_OBJ)/cli/main.o $(TEST_OBJ)/runtime/commands.o: $(VERSION_STAMP)

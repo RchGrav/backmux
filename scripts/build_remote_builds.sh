@@ -65,7 +65,9 @@ for target in "${targets[@]}"; do
     --exclude /.git --exclude /.claude --exclude /dist --exclude /backmux --exclude /backmux-test \
     --exclude /backmux-dynamic --exclude /backmux-shim ./ "$tree/"
   echo "Building $target..."
-  make -C "$tree" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" backmux-shim CC="$cc" TH_TARGET="$rust" \
+  jobs="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+  make -C "$tree" -j"$jobs" backmux-shim CC="$cc" TH_TARGET="$rust" \
+    TH_TARGET_DIR="$PWD/target/shims" \
     STATIC_LDFLAGS="$static" RELEASE_SIZE=1 >"$work/$target.log" 2>&1 || { tail -30 "$work/$target.log" >&2; exit 1; }
   $strip "$tree/backmux-shim" 2>/dev/null || true
   gzip -9 -n -c "$tree/backmux-shim" >"remote-builds/$target.gz.tmp"

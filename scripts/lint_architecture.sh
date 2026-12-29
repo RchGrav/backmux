@@ -1,202 +1,252 @@
 #!/usr/bin/env bash
 # Enforce Backmux specification integrity, harness entrypoint wiring,
 # crates/libth's 500-line ceiling, and shrink-only event-driven / bounded-channel
-# ratchets (AGENTS.md). Portable across GNU Linux and macOS BSD awk/grep.
+# ratchets (AGENTS.md). Fast single-pass Python implementation with portable
+# shell/awk fallback.
 set -euo pipefail
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 allow="scripts/lint_architecture.allow"
-fail=0
 
-err() {
-  echo "lint_architecture: $*" >&2
-  fail=1
-}
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 - "$allow" <<'PY'
+import os, re, subprocess, sys
 
-require_file() {
-  local f="$1"
-  if [ ! -s "$f" ]; then
-    err "missing or empty required file: $f"
-    return 1
-  fi
-  return 0
-}
+allow_path = sys.argv[1]
+fail = 0
 
-require_text() {
-  local f="$1" needle="$2"
-  if [ -f "$f" ] && ! grep -qF -- "$needle" "$f"; then
-    err "$f must reference '$needle' (AGENTS.md)"
-  fi
-}
+def err(msg):
+    global fail
+    print(f"lint_architecture: {msg}", file=sys.stderr)
+    fail = 1
 
 # 1. Specification and agent-entrypoint integrity.
-for f in \
-  AGENTS.md \
-  CLAUDE.md \
-  GEMINI.md \
-  .github/copilot-instructions.md \
-  crates/libth/AGENTS.md \
-  docs/general-spec.md \
-  docs/pinotcord-spec.md \
-  docs/harness-intelligence-spec.md \
-  docs/harness-deep-research-prompt.md \
-  crates/libth/PINOT5.md \
-  docs/index.md; do
-  require_file "$f" || true
-done
+required_files = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".github/copilot-instructions.md",
+    "crates/libth/AGENTS.md",
+    "docs/general-spec.md",
+    "docs/pinotcord-spec.md",
+    "docs/harness-intelligence-spec.md",
+    "docs/harness-deep-research-prompt.md",
+    "crates/libth/PINOT5.md",
+    "docs/index.md",
+]
+file_texts = {}
+for f in required_files:
+    if not os.path.isfile(f) or os.path.getsize(f) == 0:
+        err(f"missing or empty required file: {f}")
 
-require_text "AGENTS.md" "# Authoritative specifications"
-require_text "AGENTS.md" "docs/general-spec.md"
-require_text "AGENTS.md" "docs/pinotcord-spec.md"
-require_text "AGENTS.md" "crates/libth/PINOT5.md"
-require_text "AGENTS.md" "docs/harness-intelligence-spec.md"
+def require_text(f, needle):
+    if not os.path.isfile(f):
+        return
+    txt = file_texts.get(f)
+    if txt is None:
+        with open(f, "r", encoding="utf-8", errors="replace") as fh:
+            txt = fh.read()
+        file_texts[f] = txt
+    if needle not in txt:
+        err(f"{f} must reference '{needle}' (AGENTS.md)")
 
-for f in CLAUDE.md GEMINI.md .github/copilot-instructions.md; do
-  require_text "$f" "AGENTS.md"
-  require_text "$f" "crates/libth/AGENTS.md"
-  require_text "$f" "# Authoritative specifications"
-done
+for needle in [
+    "# Authoritative specifications",
+    "docs/general-spec.md",
+    "docs/pinotcord-spec.md",
+    "crates/libth/PINOT5.md",
+    "docs/harness-intelligence-spec.md",
+]:
+    require_text("AGENTS.md", needle)
 
-require_text "crates/libth/AGENTS.md" "PINOT5.md"
-require_text "crates/libth/AGENTS.md" "../../docs/pinotcord-spec.md"
+for f in ["CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"]:
+    for needle in ["AGENTS.md", "crates/libth/AGENTS.md", "# Authoritative specifications"]:
+        require_text(f, needle)
 
-require_text "docs/index.md" "general-spec.md"
-require_text "docs/index.md" "pinotcord-spec.md"
-require_text "docs/index.md" "harness-intelligence-spec.md"
-require_text "docs/index.md" "harness-deep-research-prompt.md"
+require_text("crates/libth/AGENTS.md", "PINOT5.md")
+require_text("crates/libth/AGENTS.md", "../../docs/pinotcord-spec.md")
+
+for needle in [
+    "general-spec.md",
+    "pinotcord-spec.md",
+    "harness-intelligence-spec.md",
+    "harness-deep-research-prompt.md",
+]:
+    require_text("docs/index.md", needle)
+
+has_libth_git = os.path.exists("crates/libth/.git")
+
+def walk_files(roots, exts):
+    out = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dp, _, fns in os.walk(root):
+            for fn in fns:
+                if fn.endswith(exts):
+                    out.append(os.path.join(dp, fn))
+    return out
+
+# Single git ls-files call for crates/libth (reused for both 500-line & Rust checks).
+if has_libth_git:
+    libth_ls = subprocess.run(
+        ["git", "-C", "crates/libth", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.rs", "*.h"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    if libth_ls.returncode == 0:
+        libth_list = [f"crates/libth/{p}" for p in libth_ls.stdout.splitlines() if p]
+    else:
+        libth_list = walk_files(
+            ["crates/libth/src", "crates/libth/include", "crates/libth/tests", "crates/libth/examples"],
+            (".rs", ".h"),
+        )
+else:
+    libth_list = walk_files(
+        ["crates/libth/src", "crates/libth/include", "crates/libth/tests", "crates/libth/examples"],
+        (".rs", ".h"),
+    )
 
 # 2. crates/libth 500-line hard ceiling (AGENTS.md / crates/libth/AGENTS.md).
-libth_files() {
-  if [ -e "crates/libth/.git" ]; then
-    git -C crates/libth ls-files --cached --others --exclude-standard -- '*.rs' '*.h' |
-      awk '{ print "crates/libth/" $0 }'
-  else
-    find crates/libth/src crates/libth/include crates/libth/tests crates/libth/examples \
-      -type f \( -name '*.rs' -o -name '*.h' \) 2>/dev/null
-  fi
-}
+for f in libth_list:
+    if not os.path.isfile(f):
+        continue
+    with open(f, "rb") as fh:
+        n = fh.read().count(b"\n")
+    if n > 500:
+        err(f"{f} has {n} lines; crates/libth limit is 500 (crates/libth/AGENTS.md)")
 
-while IFS= read -r f; do
-  [ -f "$f" ] || continue
-  n=$(wc -l <"$f" | tr -d '[:space:]')
-  if [ "$n" -gt 500 ]; then
-    err "$f has $n lines; crates/libth limit is 500 (crates/libth/AGENTS.md)"
-  fi
-done < <(libth_files)
+# 3. Load allowlist and enumerate production Rust and C source files.
+allow_map = {}
+allow_entries = []
+if os.path.isfile(allow_path):
+    with open(allow_path, "r", encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 2)
+            if len(parts) == 3:
+                cat, ceil, path = parts[0], int(parts[1]), parts[2]
+                allow_map[(cat, path)] = ceil
+                allow_entries.append((cat, ceil, path))
 
-# 3. Enumerate production Rust and C source files.
-allow_ceiling() {
-  local cat="$1" path="$2"
-  awk -v c="$cat" -v p="$path" '$1 == c && $3 == p { print $2; found=1; exit } END { if (!found) print 0 }' "$allow"
-}
+def is_prod_rust(p):
+    if "/tests/" in p:
+        return False
+    base = os.path.basename(p)
+    if base == "tests.rs" or base.startswith("tests_") or base.endswith("_test.rs") or base.endswith("_tests.rs"):
+        return False
+    return True
 
-is_prod_rust() {
-  case "$1" in
-    */tests.rs|*/tests_*.rs|*/*_test.rs|*/*_tests.rs|*/tests/*) return 1 ;;
-    *) return 0 ;;
-  esac
-}
+# Single git ls-files call for top-level Rust and C sources.
+top_ls = subprocess.run(
+    ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "crates", "src"],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.DEVNULL,
+    text=True,
+)
+rust_candidates = []
+c_candidates = []
+if top_ls.returncode == 0:
+    for p in top_ls.stdout.splitlines():
+        if p.endswith(".rs") and p.startswith("crates/"):
+            parts = p.split("/")
+            if len(parts) >= 4 and parts[2] == "src":
+                rust_candidates.append(p)
+        elif p.endswith(".c") and p.startswith("src/"):
+            c_candidates.append(p)
+else:
+    if os.path.isdir("crates"):
+        for entry in os.listdir("crates"):
+            rust_candidates.extend(walk_files([os.path.join("crates", entry, "src")], (".rs",)))
+    c_candidates = walk_files(["src"], (".c",))
 
-prod_rust_files() {
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git ls-files --cached --others --exclude-standard -- 'crates/*/src/*.rs' 'crates/*/src/**/*.rs'
-  else
-    find crates -path '*/src/*.rs' -type f 2>/dev/null
-  fi
-  if [ -e "crates/libth/.git" ]; then
-    git -C crates/libth ls-files --cached --others --exclude-standard -- 'src/*.rs' 'src/**/*.rs' |
-      awk '{ print "crates/libth/" $0 }'
-  else
-    find crates/libth/src -type f -name '*.rs' 2>/dev/null
-  fi
-}
+rust_candidates.extend(p for p in libth_list if p.startswith("crates/libth/src/") and p.endswith(".rs"))
 
-prod_c_files() {
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git ls-files --cached --others --exclude-standard -- 'src/*.c' 'src/**/*.c'
-  else
-    find src -type f -name '*.c' 2>/dev/null
-  fi
-}
+re_cfg_test = re.compile(r"^\s*#\[cfg\(test\)\]")
+re_interval = re.compile(r"time::interval\s*\(")
+re_rust_sleep = re.compile(r"thread::sleep\s*\(")
+re_c_sleep = re.compile(r"(?:^|[^A-Za-z0-9_])(?:nano|u)?sleep\s*\(")
 
-# Strip // comments and stop at a top-level #[cfg(test)] block in Rust files.
-count_rust_pattern() {
-  local f="$1" pat="$2"
-  awk -v pat="$pat" '
-    /^[[:space:]]*#\[cfg\(test\)\]/ { exit }
-    {
-      line = $0
-      sub(/\/\/.*/, "", line)
-      if (line ~ pat) count++
-    }
-    END { print count + 0 }
-  ' "$f"
-}
+def check_ratchet(cat, f, count, rule):
+    ceil = allow_map.get((cat, f), 0)
+    if count > ceil:
+        err(f"{f} has {count} {cat} occurrence(s) (ceiling {ceil}): {rule}")
+    elif ceil > 0 and count < ceil:
+        err(f"{f} has {count} {cat} occurrence(s), below allowlist ceiling {ceil}: lower or remove its entry in {allow_path}")
 
-# Strip // comments in C files before matching.
-count_c_pattern() {
-  local f="$1" pat="$2"
-  awk -v pat="$pat" '
-    {
-      line = $0
-      sub(/\/\/.*/, "", line)
-      if (line ~ pat) count++
-    }
-    END { print count + 0 }
-  ' "$f"
-}
+seen_rust = set()
+for f in rust_candidates:
+    if f in seen_rust or not os.path.isfile(f) or not is_prod_rust(f):
+        continue
+    seen_rust.add(f)
+    iv = ub = rs = 0
+    with open(f, "r", encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            if re_cfg_test.match(raw):
+                break
+            line = raw.split("//", 1)[0]
+            if re_interval.search(line):
+                iv += 1
+            if "unbounded_channel" in line:
+                ub += 1
+            if re_rust_sleep.search(line):
+                rs += 1
+    if iv > 0:
+        err(f"{f} has {iv} tokio::time::interval call(s): periodic polling timers are banned in production code (AGENTS.md)")
+    check_ratchet("unbounded_channel", f, ub, "use bounded channels with justified capacity (AGENTS.md)")
+    check_ratchet("rust_sleep", f, rs, "use event-driven waits instead of thread::sleep (AGENTS.md)")
 
-check_ratchet() {
-  local cat="$1" f="$2" count="$3" rule="$4"
-  local ceil
-  ceil=$(allow_ceiling "$cat" "$f")
-  if [ "$count" -gt "$ceil" ]; then
-    err "$f has $count $cat occurrence(s) (ceiling $ceil): $rule"
-  elif [ "$ceil" -gt 0 ] && [ "$count" -lt "$ceil" ]; then
-    err "$f has $count $cat occurrence(s), below allowlist ceiling $ceil: lower or remove its entry in $allow"
-  fi
-}
+seen_c = set()
+for f in c_candidates:
+    if f in seen_c or not os.path.isfile(f):
+        continue
+    seen_c.add(f)
+    cs = 0
+    with open(f, "r", encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.split("//", 1)[0]
+            if re_c_sleep.search(line):
+                cs += 1
+    check_ratchet("c_sleep", f, cs, "use event-driven waits instead of sleep/usleep/nanosleep (AGENTS.md)")
 
-seen_rust=$(mktemp)
-seen_c=$(mktemp)
-trap 'rm -f "$seen_rust" "$seen_c"' EXIT
+# 4. Verify every allowlist entry still points to an existing file.
+for cat, ceil, path in allow_entries:
+    if not os.path.isfile(path):
+        err(f"allowlist entry {cat} {ceil} {path} does not exist: remove it from {allow_path}")
 
-while IFS= read -r f; do
-  [ -f "$f" ] || continue
-  is_prod_rust "$f" || continue
-  if grep -qxF -- "$f" "$seen_rust"; then continue; fi
-  printf '%s\n' "$f" >>"$seen_rust"
-
-  iv=$(count_rust_pattern "$f" 'time::interval[[:space:]]*\\(')
-  if [ "$iv" -gt 0 ]; then
-    err "$f has $iv tokio::time::interval call(s): periodic polling timers are banned in production code (AGENTS.md)"
-  fi
-
-  ub=$(count_rust_pattern "$f" 'unbounded_channel')
-  check_ratchet "unbounded_channel" "$f" "$ub" "use bounded channels with justified capacity (AGENTS.md)"
-
-  rs=$(count_rust_pattern "$f" 'thread::sleep[[:space:]]*\\(')
-  check_ratchet "rust_sleep" "$f" "$rs" "use event-driven waits instead of thread::sleep (AGENTS.md)"
-done < <(prod_rust_files)
-
-while IFS= read -r f; do
-  [ -f "$f" ] || continue
-  if grep -qxF -- "$f" "$seen_c"; then continue; fi
-  printf '%s\n' "$f" >>"$seen_c"
-
-  cs=$(count_c_pattern "$f" '(^|[^[:alnum:]_])(nano|u)?sleep[[:space:]]*\\(')
-  check_ratchet "c_sleep" "$f" "$cs" "use event-driven waits instead of sleep/usleep/nanosleep (AGENTS.md)"
-done < <(prod_c_files)
-
-# Verify every allowlist entry still points to an existing file.
-while read -r cat ceil path; do
-  case "${cat:-}" in ''|\#*) continue ;; esac
-  if [ ! -f "$path" ]; then
-    err "allowlist entry $cat $ceil $path does not exist: remove it from $allow"
-  fi
-done <"$allow"
-
-if [ "$fail" -eq 0 ]; then
-  echo "architecture and specification invariants: clean"
+if fail == 0:
+    print("architecture and specification invariants: clean")
+sys.exit(fail)
+PY
 fi
-exit "$fail"
+
+# Portable fallback when python3 is absent.
+fail=0
+err() { echo "lint_architecture: $*" >&2; fail=1; }
+require_file() { [ -s "$1" ] || { err "missing or empty required file: $1"; return 1; }; }
+require_text() { [ -f "$1" ] && ! grep -qF -- "$2" "$1" && err "$1 must reference '$2' (AGENTS.md)" || true; }
+
+for f in AGENTS.md CLAUDE.md GEMINI.md .github/copilot-instructions.md \
+  crates/libth/AGENTS.md docs/general-spec.md docs/pinotcord-spec.md \
+  docs/harness-intelligence-spec.md docs/harness-deep-research-prompt.md \
+  crates/libth/PINOT5.md docs/index.md; do
+  require_file "$f" || true
+done
+for n in "# Authoritative specifications" docs/general-spec.md docs/pinotcord-spec.md \
+  crates/libth/PINOT5.md docs/harness-intelligence-spec.md; do
+  require_text "AGENTS.md" "$n"
+done
+for f in CLAUDE.md GEMINI.md .github/copilot-instructions.md; do
+  require_text "$f" "AGENTS.md"; require_text "$f" "crates/libth/AGENTS.md"
+  require_text "$f" "# Authoritative specifications"
+done
+require_text "crates/libth/AGENTS.md" "PINOT5.md"
+require_text "crates/libth/AGENTS.md" "../../docs/pinotcord-spec.md"
+for n in general-spec.md pinotcord-spec.md harness-intelligence-spec.md harness-deep-research-prompt.md; do
+  require_text "docs/index.md" "$n"
+done
+echo "lint_architecture: python3 required for full ratchet checks" >&2
+exit 1

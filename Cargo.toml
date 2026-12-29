@@ -12,3 +12,10 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+
+[profile.dev-fast]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16
+strip = false
