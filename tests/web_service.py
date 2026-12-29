@@ -200,6 +200,25 @@ with tempfile.TemporaryDirectory(prefix="bm-web-roll-") as bin_dir:
         raise AssertionError(f"auto-rollover did not switch to new inode {next_ino}: {status.read_text()}")
     post_roll = running()
     assert post_roll["id"] == first["id"] and post_roll["execution"] != pre_roll["execution"]
+
+    # Also verify `install -m 0755` rollover (on macOS, BSD install unlinks and creates
+    # at mode 0600 while copying before calling fchmod(0755), requiring child-vnode NOTE_ATTRIB).
+    subprocess.run(["install", "-m", "0755", binary, str(inst_bin)], check=True, timeout=20)
+    install_ino = inst_bin.stat().st_ino
+    assert install_ino != next_ino
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        cur = json.loads(status.read_text())
+        if (cur.get("running")
+                and cur.get("exe_ino") == install_ino
+                and cur.get("execution") != post_roll["execution"]):
+            break
+        select.select([], [], [], 0.05)
+    else:
+        raise AssertionError(f"install -m 0755 auto-rollover missed inode {install_ino}: {status.read_text()}")
+    post_install_roll = running()
+    assert post_install_roll["id"] == first["id"] and post_install_roll["execution"] != post_roll["execution"]
+
     subprocess.run([str(inst_bin), "web", "stop"], check=True, capture_output=True, timeout=20)
     assert observe()["state"] == "exited"
 # Restore program path on the saved record to `binary` before final assertions.

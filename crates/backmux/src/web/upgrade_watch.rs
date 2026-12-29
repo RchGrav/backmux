@@ -207,6 +207,7 @@ pub(super) fn spawn_binary_upgrade_watcher(
     if watcher.sync_dirs(&dirs).is_empty() || watcher.fd() < 0 {
         return None;
     }
+    watcher.sync_files(&[startup.path.as_path()]);
     // SAFETY: `UpgradeWatcherFd` owns `DirWatcher`, keeping its descriptor valid for `AsyncFd`.
     let mut afd = unsafe {
         AsyncFd::register_with_interest(UpgradeWatcherFd(watcher), tokio::io::Interest::READABLE)
@@ -215,6 +216,9 @@ pub(super) fn spawn_binary_upgrade_watcher(
 
     Some(tokio::spawn(async move {
         loop {
+            // Re-arm child-vnode watch on macOS whenever `install -m 0755` unlinks and recreates
+            // the binary at mode `0600` before copying and calling `fchmod(0755)` (`NOTE_ATTRIB`).
+            afd.get_mut().0.sync_files(&[startup.path.as_path()]);
             if tracker.snapshot().running {
                 if let Some(replaced) = detect_replaced_on_disk(&startup) {
                     let new_exe = replaced.path;
