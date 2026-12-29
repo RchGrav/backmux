@@ -164,22 +164,7 @@ impl TodoPanel {
                     self.trigger_action("preview")
                 }
             }
-            b"P" => {
-                let latest = self
-                    .selected_id
-                    .and_then(|id| self.runs_cache.get(&id))
-                    .and_then(|rs| rs.last())
-                    .cloned();
-                if let Some(r) = latest {
-                    self.open_replay_at(
-                        None,
-                        r["run"].as_i64(),
-                        r["finished_ms"].as_i64().or_else(|| r["started_ms"].as_i64()),
-                    )
-                } else {
-                    self.open_replay_at(None, None, None)
-                }
-            }
+            b"P" => self.open_project_switcher(),
             b"i" => {
                 if self
                     .selected_id
@@ -367,11 +352,26 @@ impl TodoPanel {
             }
             EditorMode::Search => self.filter_query.push_str(&sanitized),
             EditorMode::ReplaySearch { .. } => self.replay_query.push_str(&sanitized),
-            EditorMode::None => {}
+            EditorMode::ProjectSwitcher {
+                selected,
+                adding: true,
+                mut input,
+            } => {
+                input.push_str(&sanitized);
+                self.editor = EditorMode::ProjectSwitcher {
+                    selected,
+                    adding: true,
+                    input,
+                };
+            }
+            EditorMode::ProjectSwitcher { .. } | EditorMode::None => {}
         }
     }
 
     fn handle_editor_key(&mut self, key: &[u8]) -> TodoAction {
+        if matches!(self.editor, EditorMode::ProjectSwitcher { .. }) {
+            return self.handle_project_switcher_key(key);
+        }
         match key {
             b"\x1b" => {
                 self.editor = EditorMode::None;
@@ -391,7 +391,7 @@ impl TodoPanel {
                         TodoAction::Redraw
                     }
                     EditorMode::ReplaySearch { .. } => self.run_replay_search(),
-                    EditorMode::None => TodoAction::None,
+                    EditorMode::ProjectSwitcher { .. } | EditorMode::None => TodoAction::None,
                 };
             }
             b"\t" => {
@@ -428,7 +428,7 @@ impl TodoPanel {
                     EditorMode::ReplaySearch { .. } => {
                         self.replay_query.pop();
                     }
-                    EditorMode::None => {}
+                    EditorMode::ProjectSwitcher { .. } | EditorMode::None => {}
                 }
                 return TodoAction::Redraw;
             }
@@ -464,7 +464,7 @@ impl TodoPanel {
                     EditorMode::ReplaySearch { .. } => {
                         self.replay_query.push_str(text);
                     }
-                    EditorMode::None => {}
+                    EditorMode::ProjectSwitcher { .. } | EditorMode::None => {}
                 }
                 return TodoAction::Redraw;
             }

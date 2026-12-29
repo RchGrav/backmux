@@ -1,7 +1,11 @@
-usage: backmux todo [<action> [<args>...]]
+usage: backmux todo [-C|--project <dir|name>] [<action> [<args>...]]
 
 Review work and run agents
 
+  -C, --project <dir|name>          Target a project directory or registered
+                                    project name without changing directory.
+  projects [add <dir>]              List registered projects and ticket counts,
+                                    or register a local project directory.
   init                              Create WORKFLOW.md in this directory.
   status [--since-ms <unix-ms>] [--after <id>] [--limit <1..50>]
                                     Show proposals, work and supervisor status.
@@ -45,6 +49,7 @@ Track project issues
   immediately. Use --state Backlog to record work for later.
 
   create <title> [--state Backlog] [--note <text>] [--priority <level>]
+         [--supervisor <id>] [--labels <a,b>] [--parent <id>]
          [--related <id>] [--blockedBy <id>]
                             Defaults to Todo. Open prerequisites block dispatch.
   state <id> <state>        Quote multi-word states like "In Progress",

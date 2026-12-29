@@ -99,3 +99,141 @@ fn remote_list_masks_vault_secrets_and_rejects_extra_args() {
         rows[0]["link_status"]
     );
 }
+
+#[cfg(feature = "ai")]
+#[test]
+fn web_project_targeting_isolates_projects_and_rejects_unregistered_traversal() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let proj_a = dir.path().join("proj_a");
+    let proj_b = dir.path().join("proj_b");
+    let outside = dir.path().join("unregistered_secret_repo");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(store.join("tasks"))
+        .unwrap();
+    for p in [&proj_a, &proj_b, &outside] {
+        std::fs::create_dir_all(p.join(".git")).unwrap();
+    }
+
+    let state = test_web_state(&store, &proj_a);
+    let orig_root = state.project_root.clone();
+
+    // Viewer cannot call project.add, but can call project.list & persona.leaderboard.
+    let v_add = state.call_action(
+        Role::Viewer,
+        "project.add",
+        json!({ "path": proj_b.to_string_lossy() }),
+        None,
+    );
+    assert_eq!(v_add.unwrap_err().0, StatusCode::FORBIDDEN);
+
+    let (lb_body, _) = state
+        .call_action(Role::Viewer, "persona.leaderboard", json!({ "all": true }), None)
+        .unwrap();
+    assert_eq!(lb_body["status"], "ok");
+
+    // Unregistered project path or traversal in /api/action is strictly rejected with FORBIDDEN.
+    for bad_sel in [
+        outside.to_string_lossy().into_owned(),
+        format!("{}/../unregistered_secret_repo", proj_a.display()),
+        "unregistered_secret_repo".to_string(),
+    ] {
+        let res = state.call_action(
+            Role::Operator,
+            "todo.list",
+            json!({ "state": "all", "project": bad_sel }),
+            None,
+        );
+        assert_eq!(
+            res.unwrap_err().0,
+            StatusCode::FORBIDDEN,
+            "must reject unregistered project selector"
+        );
+    }
+
+    // Create a ticket in default Project A.
+    let (ca, _) = state
+        .call_action(
+            Role::Operator,
+            "todo.create",
+            json!({ "title": "Ticket in Project A" }),
+            None,
+        )
+        .unwrap();
+    assert_eq!(ca["status"], "ok");
+
+    // Operator registers Project B via project.add.
+    let (added, _) = state
+        .call_action(
+            Role::Operator,
+            "project.add",
+            json!({ "path": proj_b.to_string_lossy() }),
+            None,
+        )
+        .unwrap();
+    assert_eq!(added["status"], "ok");
+    let pid_b = added["data"]["project"]["project_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Querying Project B shows 0 tickets; creating in Project B stays isolated from Project A.
+    let (lsb0, _) = state
+        .call_action_for_project(
+            Role::Viewer,
+            "todo.list",
+            json!({ "state": "all" }),
+            None,
+            Some(&pid_b),
+        )
+        .unwrap();
+    assert_eq!(lsb0["data"]["issues"].as_array().unwrap().len(), 0);
+
+    let (cb, _) = state
+        .call_action(
+            Role::Operator,
+            "todo.create",
+            json!({ "title": "Ticket in Project B", "project": "proj_b" }),
+            None,
+        )
+        .unwrap();
+    assert_eq!(cb["status"], "ok");
+
+    // WebState.project_root was NOT mutated globally; default tab still sees Project A only!
+    assert_eq!(state.project_root, orig_root);
+    let (lsa, _) = state
+        .call_action(Role::Viewer, "todo.list", json!({ "state": "all" }), None)
+        .unwrap();
+    let issues_a = lsa["data"]["issues"].as_array().unwrap();
+    assert_eq!(issues_a.len(), 1);
+    assert_eq!(issues_a[0]["title"], "Ticket in Project A");
+
+    // Project B tab simultaneously sees Project B's ticket.
+    let (lsb1, _) = state
+        .call_action(
+            Role::Viewer,
+            "todo.list",
+            json!({ "state": "all", "project": pid_b }),
+            None,
+        )
+        .unwrap();
+    let issues_b = lsb1["data"]["issues"].as_array().unwrap();
+    assert_eq!(issues_b.len(), 1);
+    assert_eq!(issues_b[0]["title"], "Ticket in Project B");
+
+    // project.current with project override returns Project B without breaking schema validation.
+    let (cur_b, _) = state
+        .call_action(
+            Role::Viewer,
+            "project.current",
+            json!({ "project": "proj_b" }),
+            None,
+        )
+        .unwrap();
+    assert_eq!(cur_b["status"], "ok");
+    assert_eq!(cur_b["data"]["display_name"], "proj_b");
+}

@@ -12,7 +12,7 @@ impl TodoPanel {
         self.last_rows = body_rows.max(1);
         self.last_cols = body_cols.max(1);
         let summary = self.bar_summary();
-        let title = format!("Todo · {}", self.project_name);
+        let title = format!("Todo · {} [P]", self.project_name);
         let title_right = format!(
             "{} working · {} reviews",
             summary.active_count, summary.attention_count
@@ -142,6 +142,24 @@ impl TodoPanel {
     }
 
     fn render_tabs(&self, spans: &mut Vec<TodoSpan>, body_cols: usize, summary: &super::TodoBarSummary) {
+        let proj_badge = if body_cols >= 74 {
+            format!("[Project: {} ▾]", clip(&self.project_name, 14))
+        } else {
+            format!("[{} ▾]", clip(&self.project_name, 10))
+        };
+        let mut used = 0usize;
+        if proj_badge.width() + 1 <= body_cols {
+            let pw = proj_badge.width();
+            push_span(
+                spans,
+                0,
+                proj_badge,
+                ROLE_ACCENT,
+                Some(HitTarget::ProjectSwitcher),
+            );
+            push_span(spans, 0, " ", ROLE_NORMAL, None);
+            used += pw + 1;
+        }
         let defs = [
             (ViewTab::Today, " Today ".to_string()),
             (ViewTab::Review, if summary.attention_count > 0 { format!(" Review {} ", summary.attention_count) } else { " Review ".into() }),
@@ -150,7 +168,6 @@ impl TodoPanel {
             (ViewTab::History, " History ".into()),
             (ViewTab::Ops, " Ops ".into()),
         ];
-        let mut used = 0usize;
         for (tab, label) in defs {
             let w = label.width();
             if used + w > body_cols {
@@ -178,9 +195,9 @@ impl TodoPanel {
             return;
         }
         let hint = if body_cols >= 68 {
-            "↑↓ Sel  Tab Focus  / Find  n New  Ctrl-E Expand  Ctrl-P Pin  ? Help"
+            "↑↓ Sel  Tab Focus  P Project  / Find  n New  Ctrl-E Expand  ? Help"
         } else {
-            "↑↓ Sel  Enter Open  / Find  n New  ? Help"
+            "↑↓ Sel  P Project  / Find  n New  ? Help"
         };
         push_span(spans, y, clip(hint, body_cols), ROLE_KEY, None);
     }
@@ -195,7 +212,8 @@ impl TodoPanel {
             "  n             New issue (checks duplicates as you type)",
             "  a             Approve proposal (rev-checked) or Approve merge",
             "  c / i / R     Request changes / Ask question / Reject proposal",
-            "  p / P         Preview prompt (or Replay @ time in Activity)",
+            "  p             Preview prompt (or Replay @ time in Activity)",
+            "  P             Switch project or register a project directory",
             "  Ctrl-E        Expand / restore floating window",
             "  Ctrl-P        Compact pinned-run mode while typing in a pane",
             "  Alt-Arrows    Move window · Alt-Shift-Arrows resize window",
@@ -254,6 +272,9 @@ impl TodoPanel {
                 push_span(spans, 2, clip(&format!("/ {}", self.replay_query), body_cols), ROLE_NORMAL, None);
                 (2, (2 + self.replay_query.width()).min(body_cols.saturating_sub(1)) as i16, true)
             }
+            EditorMode::ProjectSwitcher { .. } => {
+                self.render_project_switcher(spans, body_rows, body_cols)
+            }
             EditorMode::None => (0, 0, false),
         }
     }
@@ -271,6 +292,8 @@ impl TodoPanel {
             out.push(("Note: concurrency limits do not cap attempts or spend.".into(), ROLE_WARN, None));
             out.push(("[Start supervisor]".into(), ROLE_TAB_ON, Some(HitTarget::Action("sup_start"))));
             out.push(("[Stop supervisor]".into(), ROLE_REMOVED, Some(HitTarget::Action("sup_stop"))));
+            out.push(("[Switch / add project (P)]".into(), ROLE_KEY, Some(HitTarget::ProjectSwitcher)));
+            self.append_ops_leaderboard(&mut out, width);
             return out;
         }
         let Some(id) = self.selected_id else {
@@ -423,11 +446,11 @@ impl TodoPanel {
     }
 }
 
-fn push_span(spans: &mut Vec<TodoSpan>, row: u16, text: impl Into<String>, role: u8, hit: Option<HitTarget>) {
+pub(super) fn push_span(spans: &mut Vec<TodoSpan>, row: u16, text: impl Into<String>, role: u8, hit: Option<HitTarget>) {
     spans.push(TodoSpan { text: text.into(), role, row, hit });
 }
 
-fn clip(s: &str, max_cols: usize) -> String {
+pub(super) fn clip(s: &str, max_cols: usize) -> String {
     let mut out = String::new();
     let mut w = 0usize;
     for ch in s.chars() {
@@ -441,7 +464,7 @@ fn clip(s: &str, max_cols: usize) -> String {
     out
 }
 
-fn pad_clip(s: &str, cols: usize) -> String {
+pub(super) fn pad_clip(s: &str, cols: usize) -> String {
     let c = clip(s, cols);
     let w = c.width();
     if w < cols {

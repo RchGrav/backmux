@@ -121,9 +121,308 @@ function renderSearchResults(data, out) {
   });
 }
 
+function personaStatusLabel(statusVal) {
+  if (typeof statusVal === "string") return statusVal;
+  if (statusVal && typeof statusVal === "object" && statusVal.consolidated_into) {
+    return `consolidated → ${statusVal.consolidated_into}`;
+  }
+  return "eligible";
+}
+
+function fmtPersonaBadge(statusVal) {
+  const s = personaStatusLabel(statusVal);
+  if (s === "active") return `<span class="status-pill pill-live">● active</span>`;
+  if (s === "eligible") return `<span class="status-pill pill-info">◈ eligible</span>`;
+  if (s.startsWith("consolidated")) return `<span class="status-pill pill-warn">⇄ ${esc(s)}</span>`;
+  return `<span class="status-pill">○ ${esc(s)}</span>`;
+}
+
+function openAddProjectModal() {
+  if (!canWrite()) {
+    toast("Operator access is required to register a project.", true);
+    return;
+  }
+  const root = document.getElementById("modal-root");
+  state.modalOpen = true;
+  root.classList.remove("hidden");
+  root.innerHTML = `<div class="modal">
+    <div class="row-actions" style="justify-content:space-between">
+      <h2>Register Local Project</h2>
+      <button id="ap-close" type="button" class="btn btn-sm btn-ghost">×</button>
+    </div>
+    <p class="muted" style="margin:0;font-size:13px">Tickets remain strictly isolated per project journal (<code>&lt;store&gt;/tasks/&lt;scope&gt;.sqlite</code>). Each browser tab can view a different registered project simultaneously.</p>
+    <div class="field">
+      <label for="ap-path">Local directory path</label>
+      <input id="ap-path" class="mono" placeholder="/Users/you/another-repo or ~/another-repo">
+    </div>
+    <div id="ap-err" class="inline-err hidden"></div>
+    <div class="row-actions">
+      <button id="ap-submit" type="button" class="btn btn-primary">Register &amp; switch</button>
+      <button id="ap-cancel" type="button" class="btn btn-ghost">Cancel</button>
+    </div>
+  </div>`;
+  const close = () => {
+    state.modalOpen = false;
+    root.classList.add("hidden");
+    root.innerHTML = "";
+  };
+  document.getElementById("ap-close").onclick = close;
+  document.getElementById("ap-cancel").onclick = close;
+  const input = document.getElementById("ap-path");
+  input.focus();
+  const submit = async () => {
+    const path = (input.value || "").trim();
+    const errEl = document.getElementById("ap-err");
+    if (!path) {
+      errEl.textContent = "Enter an existing project directory path.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    try {
+      const res = await apiAction("project.add", { path });
+      const proj = res.data && res.data.project;
+      close();
+      if (proj && proj.project_id) {
+        await BM.switchProject(proj.project_id);
+        toast(`Switched to project ${proj.name}.`);
+      } else {
+        await refreshData(true);
+      }
+    } catch (e) {
+      errEl.textContent = e.message || "Failed to register project.";
+      errEl.classList.remove("hidden");
+    }
+  };
+  document.getElementById("ap-submit").onclick = submit;
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submit(); }
+    else if (e.key === "Escape") { e.preventDefault(); close(); }
+  };
+}
+
+async function selectPersona(personaId) {
+  if (!personaId) return;
+  state.selectedPersonaId = personaId;
+  document.getElementById("app").classList.add("mobile-detail");
+  if (window.renderAll) window.renderAll();
+  try {
+    const res = await apiAction("persona.dossier", { target: personaId });
+    state.dossierCache[personaId] = res.data || {};
+    if (window.renderDetail) window.renderDetail();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function renderCoinsList(tb, body) {
+  const rows = (state.leaderboard || []).filter((p) => {
+    if (!state.coinsActiveOnly) return true;
+    const st = personaStatusLabel(p.status);
+    return st === "active" || st === "eligible";
+  });
+  tb.innerHTML = `
+    <select id="coins-sort" aria-label="Rank personas by">
+      <option value="lifetime" ${state.coinsSort !== "balance" ? "selected" : ""}>By lifetime earned</option>
+      <option value="balance" ${state.coinsSort === "balance" ? "selected" : ""}>By spendable balance</option>
+    </select>
+    <label class="muted" style="font-size:12px"><input id="coins-active" type="checkbox" ${state.coinsActiveOnly ? "checked" : ""}> Active/eligible</label>
+    <input id="coins-search" placeholder="Search accomplishments…" value="${esc(state.coinsSearch || "")}" style="flex:1;min-width:110px">`;
+  document.getElementById("coins-sort").onchange = async (e) => {
+    state.coinsSort = e.target.value;
+    await refreshData(true);
+  };
+  document.getElementById("coins-active").onchange = (e) => {
+    state.coinsActiveOnly = e.target.checked;
+    renderCoinsList(tb, body);
+  };
+  const searchIn = document.getElementById("coins-search");
+  searchIn.onchange = async (e) => {
+    const kw = (e.target.value || "").trim();
+    state.coinsSearch = kw;
+    if (!kw) {
+      state.coinsSearchMatches = null;
+      if (window.renderDetail) window.renderDetail();
+      return;
+    }
+    try {
+      const res = await apiAction("persona.dossier", { search: kw });
+      state.coinsSearchMatches = (res.data && res.data.search_matches) || [];
+      if (window.renderDetail) window.renderDetail();
+    } catch (err) { toast(err.message, true); }
+  };
+
+  if (!state.selectedPersonaId && rows.length) {
+    state.selectedPersonaId = rows[0].persona_id;
+    if (!state.dossierCache[state.selectedPersonaId]) {
+      setTimeout(() => selectPersona(state.selectedPersonaId), 0);
+    }
+  }
+  body.innerHTML = rows.length ? rows.map((p, idx) => {
+    const sel = p.persona_id === state.selectedPersonaId;
+    return `<div class="row ${sel ? "selected" : ""}" data-persona="${esc(p.persona_id)}">
+      <div class="row-top">
+        <span class="row-id">#${idx + 1} ${esc(p.display_name || p.persona_id)}</span>
+        <span class="coin-pill mono">${esc(p.coin_balance ?? 0)} coins</span>
+      </div>
+      <div class="row-meta">
+        <span>earned ${esc(p.lifetime_earned_coins ?? 0)}</span>
+        <span>${esc(p.completed_tickets ?? 0)} tickets</span>
+        <span>${esc(p.reincarnations ?? 0)} reinc</span>
+        ${fmtPersonaBadge(p.status)}
+      </div>
+    </div>`;
+  }).join("") : `<div class="row muted">No agent personas recorded yet in this Backmux store.</div>`;
+
+  body.querySelectorAll("[data-persona]").forEach((el) => {
+    el.onclick = () => {
+      state.coinsSearchMatches = null;
+      selectPersona(el.getAttribute("data-persona"));
+    };
+  });
+}
+
+function renderCoinsDetail(root) {
+  if (state.coinsSearch && Array.isArray(state.coinsSearchMatches)) {
+    const hits = state.coinsSearchMatches;
+    root.innerHTML = `<h2>Accomplishment Search · "${esc(state.coinsSearch)}"</h2>
+      ${hits.length ? hits.map((h) => `<div class="prose-block">
+        <div class="row-top">
+          <button type="button" class="btn btn-sm btn-ghost mono" data-jump-persona="${esc(h.persona_id)}">${esc(h.display_name || h.persona_id)}</button>
+          <span class="muted mono">${esc(h.project_label || "")}${h.issue_id ? ` · BM-${esc(h.issue_id)}` : ""} · ${esc(h.award_kind || "")}</span>
+        </div>
+        <div style="margin-top:4px">${esc(h.summary || "")}</div>
+      </div>`).join("") : `<div class="muted">No matching accomplishments found.</div>`}`;
+    root.querySelectorAll("[data-jump-persona]").forEach((b) => {
+      b.onclick = () => {
+        state.coinsSearch = "";
+        state.coinsSearchMatches = null;
+        selectPersona(b.getAttribute("data-jump-persona"));
+      };
+    });
+    return;
+  }
+
+  const pid = state.selectedPersonaId;
+  const fallback = (state.leaderboard || []).find((p) => p.persona_id === pid);
+  const dos = (pid && state.dossierCache[pid]) || (fallback ? { persona: fallback, accomplishments: [], project_notes: [] } : null);
+  if (!dos || !dos.persona) {
+    root.innerHTML = `<div class="muted">Select an agent persona to inspect coin balance, lifetime earnings, gifts, reincarnations, accomplishments, and project notes.</div>`;
+    return;
+  }
+  const p = dos.persona;
+  const accs = dos.accomplishments || [];
+  const notes = dos.project_notes || [];
+  root.innerHTML = `<div class="detail-header">
+      <div class="row-actions" style="justify-content:space-between">
+        <div class="row-actions">
+          <span class="row-id">${esc(p.persona_id)}</span>
+          ${fmtPersonaBadge(p.status)}
+        </div>
+        <span class="coin-pill mono">${esc(p.coin_balance ?? 0)} spendable · ${esc(p.lifetime_earned_coins ?? 0)} lifetime</span>
+      </div>
+      <h2 class="detail-title">${esc(p.display_name || p.persona_id)}${p.is_custom_name ? ` <span class="muted mono" style="font-size:13px">(custom name)</span>` : ""}</h2>
+    </div>
+    <dl class="kv-grid">
+      <dt>Spendable balance</dt><dd class="mono">${esc(p.coin_balance ?? 0)} coins (re-entry draw: 10 coins)</dd>
+      <dt>Lifetime earned</dt><dd class="mono">${esc(p.lifetime_earned_coins ?? 0)} coins</dd>
+      <dt>Gifts received / sent</dt><dd class="mono">+${esc(p.gifted_coins_received ?? 0)} / -${esc(p.gifted_coins_sent ?? 0)} coins</dd>
+      <dt>Completed tickets</dt><dd class="mono">${esc(p.completed_tickets ?? 0)} tickets across ${esc(p.projects_count ?? 0)} project(s)</dd>
+      <dt>Supervisor commendations</dt><dd class="mono">${esc(p.supervisor_commendations ?? 0)}</dd>
+      <dt>Reincarnations</dt><dd class="mono">${esc(p.reincarnations ?? 0)} (recency heat: ${esc(p.recency_heat ?? 0)}, skip streak: ${esc(p.skip_streak ?? 0)})</dd>
+    </dl>
+    <h3>Verified Supervisor Accomplishments (${accs.length})</h3>
+    ${accs.length ? accs.map((a) => `<div class="prose-block">
+      <div class="row-top">
+        <span class="mono">${esc(a.project_label || "Project")}${a.issue_id ? ` · BM-${esc(a.issue_id)}` : ""}</span>
+        <span class="muted mono">${esc(a.award_kind || "")} · by ${esc(a.supervisor_id || "supervisor")} · ${esc(fmtTime(a.created_ms))}</span>
+      </div>
+      <div style="margin-top:4px">${esc(a.summary || "")}</div>
+    </div>`).join("") : `<div class="muted">No verified accomplishments recorded yet.</div>`}
+    <h3>Notes to Future Self (${esc(state.project || "current project")})</h3>
+    ${notes.length ? notes.map((n) => `<div class="prose-block"><div class="muted mono" style="margin-bottom:4px">${esc(fmtTime(n.created_ms))}</div>${esc(n.body || "")}</div>`).join("") : `<div class="muted">No self-notes recorded for project '${esc(state.project || "current")}'.</div>`}`;
+}
+
+function appendOpsEconomyCard(root) {
+  if (!root || document.getElementById("ops-economy-card")) return;
+  const rows = (state.leaderboard || []).slice(0, 6);
+  const box = document.createElement("div");
+  box.id = "ops-economy-card";
+  box.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">
+      <h3 style="margin:0">Agent Economy &amp; Leaderboard</h3>
+      <button id="btn-jump-coins" type="button" class="btn btn-sm">Open Agents &amp; Coins</button>
+    </div>
+    ${rows.length ? `<div class="prose-block" style="margin-top:8px">${rows.map((p, i) => `<div class="row-top" style="padding:3px 0">
+      <span class="mono">#${i + 1} ${esc(p.display_name || p.persona_id)}</span>
+      <span class="mono muted">${esc(p.coin_balance ?? 0)} bal · ${esc(p.lifetime_earned_coins ?? 0)} earned · ${esc(p.completed_tickets ?? 0)} tkts · ${esc(personaStatusLabel(p.status))}</span>
+    </div>`).join("")}</div>` : `<div class="muted" style="margin-top:6px">No agent personas recorded yet.</div>`}`;
+  root.appendChild(box);
+  const btn = document.getElementById("btn-jump-coins");
+  if (btn) btn.onclick = () => {
+    const nav = document.querySelector('.nav-item[data-view="coins"]');
+    if (nav) nav.click();
+  };
+}
+
+let wiredMultiProject = false;
+function wireMultiProjectAndCoins() {
+  if (wiredMultiProject) return;
+  wiredMultiProject = true;
+
+  const switcher = document.getElementById("project-switcher");
+  if (switcher) {
+    switcher.onchange = (e) => BM.switchProject(e.target.value);
+  }
+  const addBtn = document.getElementById("btn-add-project");
+  if (addBtn) {
+    addBtn.onclick = openAddProjectModal;
+  }
+
+  const origList = window.renderList;
+  const origDetail = window.renderDetail;
+  if (typeof origList === "function" && typeof origDetail === "function") {
+    window.renderList = () => {
+      if (state.view === "coins") {
+        renderCoinsList(document.getElementById("list-toolbar"), document.getElementById("list-body"));
+      } else {
+        origList();
+      }
+    };
+    window.renderDetail = () => {
+      const root = document.getElementById("detail-body");
+      if (state.view === "coins") {
+        renderCoinsDetail(root);
+      } else {
+        origDetail();
+        if (state.view === "ops") appendOpsEconomyCard(root);
+      }
+    };
+    window.renderAll = () => {
+      window.renderList();
+      window.renderDetail();
+    };
+  }
+
+  document.querySelectorAll(".nav-item").forEach((b) => {
+    const prev = b.onclick;
+    b.onclick = (ev) => {
+      if (b.getAttribute("data-view") === "coins") {
+        document.querySelectorAll(".nav-item").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        state.view = "coins";
+        document.getElementById("app").classList.remove("mobile-detail");
+        window.renderAll();
+        return;
+      }
+      if (typeof prev === "function") prev(ev);
+      if (state.view === "ops") appendOpsEconomyCard(document.getElementById("detail-body"));
+    };
+  });
+}
+
 window.BM_EXTRA = {
   loadSavedViews, saveViews, renderPinnedGrid,
   renderConversationTab, bindConversationTab, renderReplayTab, renderSearchResults,
+  openAddProjectModal, selectPersona, wireMultiProjectAndCoins,
 };
 })();
 "##;

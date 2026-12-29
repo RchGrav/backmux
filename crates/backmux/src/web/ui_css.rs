@@ -43,7 +43,16 @@ input:focus, textarea:focus, select:focus, button:focus-visible { outline: 2px s
 }
 .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .brand { font-weight: 650; white-space: nowrap; }
-.project-badge { color: var(--cyan); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.project-select {
+  color: var(--cyan); background: var(--bg); border: 1px solid var(--border);
+  padding: 3px 8px; max-width: 240px; font-size: 12.5px; cursor: pointer;
+}
+.project-select:hover { border-color: var(--cyan); }
+.project-badge { color: var(--cyan); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.coin-pill {
+  font-size: 11.5px; padding: 1px 7px; color: var(--amber); background: var(--amber-bg);
+  border: 1px solid rgba(232, 167, 53, 0.45); white-space: nowrap;
+}
 .top-search { width: 170px; padding: 4px 8px; font-size: 13px; }
 .workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
 .nav-rail {

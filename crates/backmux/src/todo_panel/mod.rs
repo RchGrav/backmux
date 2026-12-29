@@ -3,9 +3,12 @@ mod actions;
 mod data;
 mod input;
 mod pointer;
+mod projects;
 mod proposals;
 mod render;
 mod ro_db;
+#[cfg(test)]
+mod multiproject_tests;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -99,6 +102,11 @@ pub enum EditorMode {
     NewIssue { field: usize }, // 0=title, 1=note, 2=blockedBy, 3=priority, 4=dest
     Search,
     ReplaySearch { target: String },
+    ProjectSwitcher {
+        selected: usize,
+        adding: bool,
+        input: String,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -124,6 +132,8 @@ pub enum HitTarget {
     DetailTab(DetailSubTab),
     Issue(i64),
     Action(&'static str),
+    ProjectSwitcher,
+    SelectProject(usize),
     ReplayAt {
         event_seq: Option<i64>,
         run: Option<i64>,
@@ -184,6 +194,8 @@ pub struct TodoPanel {
     pub(super) filter_query: String,
     pub(super) status: Value,
     pub(super) issues: Vec<Value>,
+    pub(super) registered_projects: Vec<crate::api::projects::RegisteredProject>,
+    pub(super) leaderboard: Vec<Value>,
     pub(super) show_cache: HashMap<i64, Value>,
     pub(super) runs_cache: HashMap<i64, Vec<Value>>,
     pub(super) drafts: HashMap<String, String>,
@@ -217,11 +229,15 @@ impl TodoPanel {
             .ok()
             .flatten()
             .unwrap_or_else(|| "dev".into());
-        let project_name = project_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("project")
-            .to_string();
+        let project_name = Project::resolve(&project_root)
+            .map(|p| p.display_name())
+            .unwrap_or_else(|| {
+                project_root
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("project")
+                    .to_string()
+            });
 
         let project_scope = Project::resolve(&project_root)
             .map(|p| p.scope)
@@ -257,6 +273,8 @@ impl TodoPanel {
             filter_query: String::new(),
             status: Value::Null,
             issues: Vec::new(),
+            registered_projects: Vec::new(),
+            leaderboard: Vec::new(),
             show_cache: HashMap::new(),
             runs_cache: HashMap::new(),
             drafts: HashMap::new(),

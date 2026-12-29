@@ -1,8 +1,10 @@
 //! HTTP routes for Backmux Todo web UI, authentication, API dispatch, git diff, and player.
-use super::api_extra::{handle_git_diff, handle_recording_player};
+use super::api_extra::{
+    call_scoped_role_host, handle_git_diff, handle_recording_player, resolve_action_project,
+};
 use super::auth::{
     action_allowed, check_same_origin, extract_cookie,
-    is_agent_approval_blocked, is_step_up_action, is_valid_loopback_host, open_role_host,
+    is_agent_approval_blocked, is_step_up_action, is_valid_loopback_host,
     AuthOrigin, AuthStore, Role, SESSION_COOKIE, SESSION_TTL_SECS,
 };
 #[cfg(feature = "ai")]
@@ -44,6 +46,7 @@ pub struct WebState {
     pub events: Arc<EventHub>,
     pub operator_host: Arc<Mutex<Option<api::Host>>>,
     pub viewer_host: Arc<Mutex<Option<api::Host>>>,
+    pub scoped_hosts: Arc<Mutex<std::collections::HashMap<(Role, PathBuf), api::Host>>>,
     pub secure_cookies: bool,
     pub trusted_proxies: Vec<std::net::IpAddr>,
     pub tls_active: bool,
@@ -106,6 +109,7 @@ impl WebState {
             events,
             operator_host: Arc::new(Mutex::new(None)),
             viewer_host: Arc::new(Mutex::new(None)),
+            scoped_hosts: Arc::new(Mutex::new(std::collections::HashMap::new())),
             secure_cookies,
             trusted_proxies,
             tls_active,
@@ -164,6 +168,17 @@ impl WebState {
     }
 
     pub fn call_action(&self, role: Role, action: &str, args: Value, background: Option<bool>) -> ActionCallResult {
+        self.call_action_for_project(role, action, args, background, None)
+    }
+
+    pub fn call_action_for_project(
+        &self,
+        role: Role,
+        action: &str,
+        args: Value,
+        background: Option<bool>,
+        project: Option<&str>,
+    ) -> ActionCallResult {
         if !action_allowed(role, action) {
             return Err((
                 StatusCode::FORBIDDEN,
@@ -196,26 +211,13 @@ impl WebState {
             })).collect();
             return Ok((json!({"status":"ok", "data":{"machines":rows}}), None));
         }
-        let host_arc = match role {
-            Role::Operator => Arc::clone(&self.operator_host),
-            Role::Viewer => Arc::clone(&self.viewer_host),
-        };
-        let mut guard = host_arc.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.is_none() {
-            let h = open_role_host(role, &self.store_dir, &self.project_root)
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-            *guard = Some(h);
-        }
-        let host = guard.as_mut().unwrap();
+        let (target_root, cleaned_args) = resolve_action_project(self, action, args, project)?;
         let bg = if action == "todo.run" {
             Some(true)
         } else {
             background
         };
-        match host.call(action, args, bg) {
-            Ok(reply) => Ok((reply.body, reply.image.map(|b| b.to_vec()))),
-            Err(err) => Err((StatusCode::BAD_REQUEST, format!("{err:?}"))),
-        }
+        call_scoped_role_host(self, role, &target_root, action, cleaned_args, bg)
     }
 }
 
@@ -477,6 +479,8 @@ struct ActionReq {
     arguments: Value,
     #[serde(default)]
     background: Option<bool>,
+    #[serde(default)]
+    project: Option<String>,
 }
 
 async fn handle_action(
@@ -525,8 +529,12 @@ async fn handle_action(
             .into_response();
     }
     let action_name = req.action.clone();
+    let req_project = req.project.clone();
     let st = state.clone();
-    let res = tokio::task::spawn_blocking(move || st.call_action(role, &action_name, args, req.background)).await;
+    let res = tokio::task::spawn_blocking(move || {
+        st.call_action_for_project(role, &action_name, args, req.background, req_project.as_deref())
+    })
+    .await;
     match res {
         Ok(Ok((body, image))) => {
             let mut out = body;

@@ -28,7 +28,7 @@ const MAX_SESSIONS: usize = 256;
 const MAX_MCP_KEYS: usize = 256;
 
 /// Access role granted to a browser or WebSocket client.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Operator,
@@ -68,7 +68,8 @@ impl AuthOrigin {
 
 /// Strictly read-only actions permitted for viewer sessions.
 pub const VIEWER_ALLOWED_ACTIONS: &[&str] = &[
-    "project.current", "todo.status", "todo.list", "todo.show", "todo.runs",
+    "project.current", "project.list", "persona.leaderboard", "persona.dossier",
+    "todo.status", "todo.list", "todo.show", "todo.runs",
     "todo.preview", "todo.replay", "todo.skills", "todo.asset", "console.search",
     "issue.list", "issue.show", "task.activity", "agent.list", "agent.status",
     "agent.history", "agent.events", "agent.changes", "history.list", "history.search",
@@ -81,7 +82,9 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
     match role {
         Role::Operator => matches!(
             action,
-            "project.current" | "todo.status" | "todo.list" | "todo.show" | "todo.create"
+            "project.current" | "project.list" | "project.add"
+                | "persona.leaderboard" | "persona.dossier"
+                | "todo.status" | "todo.list" | "todo.show" | "todo.create"
                 | "todo.update" | "todo.runs" | "todo.preview" | "todo.replay" | "todo.skills"
                 | "todo.asset" | "todo.init" | "todo.deploy" | "todo.run" | "todo.stop"
                 | "todo.export" | "todo.import" | "todo.sync" | "console.search"

@@ -78,6 +78,9 @@ impl TodoPanel {
                 run,
                 time_ms,
             }) => self.open_replay_at(event_seq, run, time_ms),
+            Some(HitTarget::ProjectSwitcher) => self.open_project_switcher(),
+            Some(HitTarget::SelectProject(idx)) => self.select_project_index(idx),
+            Some(HitTarget::Action("project_add_prompt")) => self.start_project_add_prompt(),
             Some(HitTarget::Action(act)) => self.trigger_action(act),
             None => TodoAction::None,
         }

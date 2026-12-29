@@ -1,6 +1,6 @@
 //! Split routes from `web/api.rs`: git diff and recording HTML player export.
-use super::api::WebState;
-use super::auth::Role;
+use super::api::{ActionCallResult, WebState};
+use super::auth::{open_role_host, Role};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -14,11 +14,143 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Command;
 
+const MAX_SCOPED_HOSTS: usize = 32;
+
+fn supports_project_override(action: &str) -> bool {
+    action.starts_with("todo.")
+        || action.starts_with("issue.")
+        || matches!(
+            action,
+            "project.current"
+                | "project.list"
+                | "persona.dossier"
+                | "task.activity"
+                | "console.search"
+                | "history.list"
+                | "history.search"
+                | "history.read"
+                | "history.context"
+                | "operation.read"
+                | "operation.cancel"
+                | "recording.search.open"
+                | "recording.search.edit"
+                | "recording.search.read"
+                | "recording.search.close"
+        )
+}
+
+/// Extract and strictly validate an optional per-request `"project"` / `"project_root"`
+/// selector against registered roots in `<store>/projects/index.json` + `state.project_root`.
+pub(super) fn resolve_action_project(
+    state: &WebState,
+    action: &str,
+    mut args: Value,
+    explicit_project: Option<&str>,
+) -> Result<(PathBuf, Value), (StatusCode, String)> {
+    let mut selector: Option<String> = explicit_project
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    if supports_project_override(action) {
+        if let Some(obj) = args.as_object_mut() {
+            for key in ["project", "project_root"] {
+                if let Some(val) = obj.remove(key) {
+                    if val.is_null() {
+                        continue;
+                    }
+                    let Some(s) = val.as_str() else {
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            format!("'{key}' must be a string."),
+                        ));
+                    };
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() && selector.is_none() {
+                        selector = Some(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    let Some(sel) = selector else {
+        return Ok((state.project_root.clone(), args));
+    };
+    if !supports_project_override(action) {
+        return Ok((state.project_root.clone(), args));
+    }
+    let reg = crate::api::projects::resolve_registered_project_strict(
+        &state.store_dir,
+        Some(&state.project_root),
+        &sel,
+    )
+    .map_err(|msg| (StatusCode::FORBIDDEN, msg))?;
+    Ok((reg.root, args))
+}
+
+pub(super) fn call_scoped_role_host(
+    state: &WebState,
+    role: Role,
+    target_root: &FsPath,
+    action: &str,
+    args: Value,
+    bg: Option<bool>,
+) -> ActionCallResult {
+    let is_default = target_root == state.project_root.as_path()
+        || target_root
+            .canonicalize()
+            .ok()
+            .zip(state.project_root.canonicalize().ok())
+            .is_some_and(|(a, b)| a == b);
+
+    if is_default {
+        let host_arc = match role {
+            Role::Operator => std::sync::Arc::clone(&state.operator_host),
+            Role::Viewer => std::sync::Arc::clone(&state.viewer_host),
+        };
+        let mut guard = host_arc.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.is_none() {
+            let h = open_role_host(role, &state.store_dir, &state.project_root)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            *guard = Some(h);
+        }
+        return match guard.as_mut().unwrap().call(action, args, bg) {
+            Ok(reply) => Ok((reply.body, reply.image.map(|b| b.to_vec()))),
+            Err(err) => Err((StatusCode::BAD_REQUEST, format!("{err:?}"))),
+        };
+    }
+
+    let key = (role, target_root.to_path_buf());
+    let mut map = state.scoped_hosts.lock().unwrap_or_else(|p| p.into_inner());
+    if !map.contains_key(&key) {
+        if map.len() >= MAX_SCOPED_HOSTS {
+            if let Some(evict) = map.keys().next().cloned() {
+                if let Some(mut old) = map.remove(&evict) {
+                    old.close();
+                }
+            }
+        }
+        let h = open_role_host(role, &state.store_dir, target_root)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        map.insert(key.clone(), h);
+    }
+    let host = map.get_mut(&key).unwrap();
+    match host.call(action, args, bg) {
+        Ok(reply) => Ok((reply.body, reply.image.map(|b| b.to_vec()))),
+        Err(err) => Err((StatusCode::BAD_REQUEST, format!("{err:?}"))),
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct GitDiffQuery {
     workspace: Option<String>,
     #[serde(default)]
     base: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    project_root: Option<String>,
 }
 
 pub(super) async fn handle_git_diff(
@@ -30,14 +162,31 @@ pub(super) async fn handle_git_diff(
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Sign in required."}))).into_response();
     }
     let workspace = q.workspace.map(PathBuf::from);
-    let project_root = state.project_root.clone();
+    let default_root = state.project_root.clone();
     let store_dir = state.store_dir.clone();
-    let store_scope = state.store_scope.clone();
-    let base = q
+    let default_scope = state.store_scope.clone();
+    let default_branch = state.integration_branch.clone();
+    let requested_base = q
         .base
-        .filter(|b| !b.is_empty() && !b.starts_with('-') && b.len() <= 128)
-        .unwrap_or_else(|| state.integration_branch.clone());
+        .filter(|b| !b.is_empty() && !b.starts_with('-') && b.len() <= 128);
+    let requested_project = q
+        .project
+        .or(q.project_root)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let res = tokio::task::spawn_blocking(move || {
+        let (project_root, store_scope, branch_fallback) = if let Some(sel) = requested_project {
+            let reg = crate::api::projects::resolve_registered_project_strict(
+                &store_dir,
+                Some(&default_root),
+                &sel,
+            )
+            .map_err(|msg| (StatusCode::FORBIDDEN, msg))?;
+            (reg.root, reg.scope, reg.integration_branch)
+        } else {
+            (default_root, default_scope, default_branch)
+        };
+        let base = requested_base.unwrap_or(branch_fallback);
         let candidate = workspace
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| project_root.clone());

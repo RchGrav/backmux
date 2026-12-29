@@ -176,6 +176,141 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
     lines.iter().map(|line| sanitize_agent_text(line)).collect()
 }
 
+/// Strip `--project <dir|name>`, `--project=<dir|name>`, or `-C <dir|name>`
+/// from `todo` / `issue` argument slices. Leading project flags before the
+/// subcommand work on every verb; structured verbs also accept trailing flags.
+pub(crate) fn extract_project_flag(args: &[String]) -> Result<(Option<String>, Vec<String>)> {
+    let mut project: Option<String> = None;
+    let mut rest = Vec::with_capacity(args.len());
+    let mut idx = 0usize;
+    let mut saw_subcommand = false;
+    let mut allow_trailing = true;
+
+    let set_project = |slot: &mut Option<String>, val: &str| -> Result<()> {
+        let trimmed = val.trim();
+        if trimmed.is_empty() {
+            return Err("Provide a directory or registered name for --project.".into());
+        }
+        if slot.is_some() {
+            return Err("Specify --project only once.".into());
+        }
+        *slot = Some(trimmed.to_owned());
+        Ok(())
+    };
+
+    while idx < args.len() {
+        let tok = args[idx].as_str();
+        if tok == "--" {
+            rest.extend_from_slice(&args[idx..]);
+            break;
+        }
+        if (!saw_subcommand || allow_trailing) && matches!(tok, "--project" | "-C") {
+            let val = args
+                .get(idx + 1)
+                .ok_or_else(|| format!("Provide a value for {tok}."))?;
+            set_project(&mut project, val)?;
+            idx += 2;
+            continue;
+        }
+        if (!saw_subcommand || allow_trailing) && tok.starts_with("--project=") {
+            set_project(&mut project, &tok["--project=".len()..])?;
+            idx += 1;
+            continue;
+        }
+        if !saw_subcommand && !tok.starts_with('-') {
+            saw_subcommand = true;
+            allow_trailing = matches!(
+                tok,
+                "list" | "status" | "show" | "create" | "runs" | "preview" | "skills"
+                    | "deploy" | "run" | "stop" | "init" | "projects" | "export" | "import"
+                    | "sync" | "master" | "checkout" | "unlock" | "leaderboard" | "lb"
+                    | "dossier" | "award" | "propose-independent" | "web" | "serve" | "share"
+                    | "priority" | "block" | "unblock" | "duplicate" | "related"
+            );
+        }
+        rest.push(args[idx].clone());
+        idx += 1;
+    }
+    Ok((project, rest))
+}
+
+pub(super) fn parse_projects_subcommand<'a>(
+    mut words: impl Iterator<Item = &'a str>,
+) -> Result<Request> {
+    match words.next() {
+        None | Some("list") => {
+            for extra in words {
+                if extra != "--json" {
+                    return Err(format!(
+                        "Unexpected argument '{extra}'. Usage: backmux todo projects [add <dir>]"
+                    ));
+                }
+            }
+            Ok(Request {
+                method: "project.list".into(),
+                params: json!({}),
+            })
+        }
+        Some("add") => {
+            let mut path_val: Option<&str> = None;
+            for w in words {
+                if w == "--json" {
+                    continue;
+                }
+                if w.starts_with('-') || path_val.is_some() {
+                    return Err("Usage: backmux todo projects add <dir>".into());
+                }
+                path_val = Some(w);
+            }
+            let dir = path_val.ok_or("Provide a directory path: backmux todo projects add <dir>.")?;
+            Ok(Request {
+                method: "project.add".into(),
+                params: json!({ "path": dir }),
+            })
+        }
+        Some("current") => Ok(Request {
+            method: "project.current".into(),
+            params: json!({}),
+        }),
+        Some(other) => Err(format!(
+            "Unknown projects subcommand '{other}'. Usage: backmux todo projects [add <dir>]"
+        )),
+    }
+}
+
+pub(super) fn format_project_lines(d: &Value) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    if let Some(projects) = d["projects"].as_array() {
+        if projects.is_empty() {
+            out.push("No projects registered.".into());
+        } else {
+            for p in projects {
+                let mark = if p["active"] == true { "*" } else { " " };
+                out.push(format!(
+                    "{mark} {:<18}  {:>3} open / {:<3} total  {}  [{}]",
+                    text(&p["name"]),
+                    p["open_count"].as_i64().unwrap_or(0),
+                    p["ticket_count"].as_i64().unwrap_or(0),
+                    text(&p["root"]),
+                    text(&p["project_id"]),
+                ));
+            }
+        }
+        return Some(out);
+    }
+    if d["project"].is_object() && d["project"].get("project_id").is_some() {
+        let p = &d["project"];
+        out.push(format!(
+            "Registered project {} at {} ({})",
+            text(&p["name"]),
+            text(&p["root"]),
+            text(&p["project_id"]),
+        ));
+        return Some(out);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +334,65 @@ mod tests {
             request("search hidden cursor --after 5").unwrap().params,
             json!({"state":"all","query":"hidden cursor","after":5})
         );
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn todo_and_issue_cli_extract_project_flag_and_execute_isolated() {
+        use crate::bmux::api::Host;
+        use crate::bmux::operations::parse as parse_cli;
+        use std::os::unix::fs::DirBuilderExt;
+
+        let argv = |words: &[&str]| words.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let (sel1, rest1) =
+            extract_project_flag(&argv(&["--project", "/tmp/fluitty", "list", "--state", "all"]))
+                .unwrap();
+        assert_eq!(sel1.as_deref(), Some("/tmp/fluitty"));
+        assert_eq!(rest1, argv(&["list", "--state", "all"]));
+
+        let (sel2, rest2) =
+            extract_project_flag(&argv(&["create", "Title", "-C", "fluitty", "--priority", "high"]))
+                .unwrap();
+        assert_eq!(sel2.as_deref(), Some("fluitty"));
+        assert_eq!(rest2, argv(&["create", "Title", "--priority", "high"]));
+
+        let p_list = parse_cli(&argv(&["todo", "projects"])).unwrap();
+        assert_eq!(p_list.method, "project.list");
+        let p_add = parse_cli(&argv(&["todo", "projects", "add", "/tmp/repo"])).unwrap();
+        assert_eq!(p_add.method, "project.add");
+        assert_eq!(p_add.params["path"], "/tmp/repo");
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store");
+        let proj_a = dir.path().join("repo_a");
+        let proj_b = dir.path().join("repo_b");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(store.join("tasks"))
+            .unwrap();
+        std::fs::create_dir_all(proj_a.join(".git")).unwrap();
+        std::fs::create_dir_all(proj_b.join(".git")).unwrap();
+
+        let dir_b_resolved =
+            crate::api::projects::resolve_cli_project(&store, Some(&proj_a), &proj_b.to_string_lossy())
+                .unwrap();
+        let req_create_b =
+            parse_cli(&argv(&["todo", "--project", &proj_b.to_string_lossy(), "create", "Only in B"]))
+                .unwrap();
+        let out_b = Host::local_client(store.clone())
+            .with_cwd(dir_b_resolved)
+            .call(&req_create_b.method, req_create_b.params)
+            .unwrap();
+        assert_eq!(out_b["status"], "ok");
+
+        let by_name = crate::api::projects::resolve_cli_project(&store, Some(&proj_a), "repo_b").unwrap();
+        assert_eq!(by_name, proj_b.canonicalize().unwrap());
+
+        let out_a = Host::local_client(store)
+            .with_cwd(proj_a)
+            .call("todo.list", json!({ "state": "all" }))
+            .unwrap();
+        assert_eq!(out_a["data"]["issues"].as_array().unwrap().len(), 0);
     }
 }

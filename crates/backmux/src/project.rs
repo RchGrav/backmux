@@ -21,12 +21,12 @@ pub(crate) struct Project {
 
 #[derive(Serialize)]
 pub(crate) struct Description {
-    id: String,
-    name: Option<String>,
-    root: PathBuf,
-    scope: String,
-    kind: &'static str,
-    manifest: Option<PathBuf>,
+    pub(crate) id: String,
+    pub(crate) name: Option<String>,
+    pub(crate) root: PathBuf,
+    pub(crate) scope: String,
+    pub(crate) kind: &'static str,
+    pub(crate) manifest: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -87,7 +87,6 @@ fn manifest(root: &Path) -> Option<PathBuf> {
 impl Project {
     // Branch names appear in both shell examples and the checkout hook.
     // Accept simple branch paths only and never interpret them as shell input.
-    #[cfg(any(feature = "ai", feature = "web"))]
     pub(crate) fn integration_branch(root: &Path) -> Result<Option<String>, &'static str> {
         let Some(path) = manifest(root) else {
             return Ok(None);
@@ -155,6 +154,21 @@ impl Project {
         self.describe()
             .map(|d| d.id)
             .unwrap_or_else(|_| self.scope.clone())
+    }
+
+    /// Return a human-friendly project label from `.backmux/project.toml` or folder basename.
+    pub(crate) fn display_name(&self) -> String {
+        if let Ok(desc) = self.describe() {
+            if let Some(name) = desc.name.filter(|s| !s.trim().is_empty()) {
+                return name;
+            }
+        }
+        self.root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("project")
+            .to_string()
     }
 
     pub fn describe(&self) -> Result<Description, &'static str> {

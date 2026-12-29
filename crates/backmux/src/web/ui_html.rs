@@ -83,6 +83,8 @@ pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="au
     <div class="topbar-left">
       <span class="brand">Backmux</span>
       <a href="/" class="btn btn-ghost btn-sm" style="text-decoration:none">Terminal</a>
+      <select id="project-switcher" class="mono project-select" aria-label="Switch active project" title="Switch active project"></select>
+      <button id="btn-add-project" type="button" class="btn btn-ghost btn-sm" title="Register a local project directory">+ Project</button>
       <span id="project-badge" class="mono project-badge">loading…</span>
       <span id="supervisor-badge" class="status-pill muted">Checking…</span>
       <button id="proposal-badge" type="button" class="status-pill pill-warn hidden" title="Review proposals awaiting approval"></button>
@@ -104,6 +106,7 @@ pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="au
       <button type="button" class="nav-item" data-view="live">Live <span id="nav-live-count" class="badge hidden">0</span></button>
       <button type="button" class="nav-item" data-view="chat">Chat &amp; Agents <span id="nav-agents-count" class="badge hidden">0</span></button>
       <button type="button" class="nav-item" data-view="issues">Todo issues</button>
+      <button type="button" class="nav-item" data-view="coins">Agents &amp; Coins <span id="nav-coins-count" class="badge hidden">0</span></button>
       <button type="button" class="nav-item" data-view="history">History</button>
       <button type="button" class="nav-item" data-view="ops">Operations</button>
     </nav>
@@ -157,6 +160,8 @@ pub(super) const INDEX_HTML: &str = dashboard!(r##"<div id="auth-gate" class="au
     <div class="topbar-left">
       <span class="brand">Backmux</span>
       <a href="/" class="btn btn-ghost btn-sm" style="text-decoration:none">Terminal</a>
+      <select id="project-switcher" class="mono project-select" aria-label="Switch active project" title="Switch active project"></select>
+      <button id="btn-add-project" type="button" class="btn btn-ghost btn-sm" title="Register a local project directory">+ Project</button>
       <span id="project-badge" class="mono project-badge">loading…</span>
     </div>
     <div class="topbar-right">

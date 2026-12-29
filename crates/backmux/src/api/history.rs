@@ -64,6 +64,14 @@ impl Runner<'_> {
                 .describe()
                 .map_err(|s| Reply::fail("invalid_project", s, "project"))?;
             let mut data = json!(info);
+            data["project_id"] = json!(crate::api::projects::derive_project_id(&project.root));
+            data["display_name"] = json!(project.display_name());
+            data["integration_branch"] = json!(
+                crate::project::Project::integration_branch(&project.root)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "dev".into())
+            );
             if let Some(masker) = self.masker {
                 mask_json_value(&mut data, masker);
             }

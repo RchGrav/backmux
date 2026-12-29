@@ -116,6 +116,7 @@ impl WorkerRuntime {
                         status,
                         issues: None,
                         detail: None,
+                        leaderboard: None,
                     });
                 }
                 let mut args = json!({ "state": "open", "limit": 50 });
@@ -126,6 +127,13 @@ impl WorkerRuntime {
                     .call_api("todo.list", args)
                     .ok()
                     .map(|ls| ls["issues"].as_array().cloned().unwrap_or_default());
+                if stale() {
+                    return None;
+                }
+                let leaderboard = self
+                    .call_api("persona.leaderboard", json!({ "all": true, "limit": 50 }))
+                    .ok()
+                    .map(|d| d["leaderboard"].as_array().cloned().unwrap_or_default());
                 if stale() {
                     return None;
                 }
@@ -150,6 +158,7 @@ impl WorkerRuntime {
                     status,
                     issues,
                     detail,
+                    leaderboard,
                 })
             }
             TodoJob::LoadDetail { id } => {

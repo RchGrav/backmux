@@ -79,6 +79,7 @@ pub(super) enum TodoResult {
         status: Option<Value>,
         issues: Option<Vec<Value>>,
         detail: Option<(i64, Value, Vec<Value>)>,
+        leaderboard: Option<Vec<Value>>,
     },
     Detail {
         id: i64,

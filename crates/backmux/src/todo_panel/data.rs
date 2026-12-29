@@ -42,12 +42,20 @@ impl TodoPanel {
                 status,
                 issues,
                 detail,
+                leaderboard,
             } => {
                 self.show_cache.clear();
                 self.runs_cache.clear();
                 if let Some(st) = status {
                     self.status = st;
                 }
+                if let Some(lb) = leaderboard {
+                    self.leaderboard = lb;
+                }
+                self.registered_projects = crate::api::projects::list_registered_projects(
+                    &self.store_dir,
+                    Some(&self.project_root),
+                );
                 let prop_src = self.status["issues"]
                     .as_array()
                     .map(Vec::as_slice)

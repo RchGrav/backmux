@@ -6,15 +6,38 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
 const BASELINE_KEY = "backmux_todo_baseline_ms";
 const VIEW_KEY = "backmux_todo_saved_views";
 const SEEN_PROPOSALS_KEY = "backmux_seen_proposals_v1";
+const ACTIVE_PROJECT_KEY = "backmux_active_project_v1";
+
+function readInitialProject() {
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get("project");
+    if (fromUrl && fromUrl.trim()) {
+      sessionStorage.setItem(ACTIVE_PROJECT_KEY, fromUrl.trim());
+      return fromUrl.trim();
+    }
+    return (sessionStorage.getItem(ACTIVE_PROJECT_KEY) || "").trim();
+  } catch (_) {
+    return "";
+  }
+}
 
 const state = {
   authenticated: false,
   role: null,
   authOrigin: null,
   csrfToken: "",
+  activeProject: readInitialProject(),
+  projects: [],
   project: "",
   integrationBranch: "dev",
   storeScope: "",
+  leaderboard: [],
+  selectedPersonaId: null,
+  dossierCache: {},
+  coinsSort: "lifetime",
+  coinsActiveOnly: false,
+  coinsSearch: "",
+  coinsSearchMatches: null,
   view: document.querySelector('.nav-item[data-view="today"]') ? "today" : "live",
   selectedId: null,
   selectedTab: "overview",
@@ -132,13 +155,42 @@ function setConn(kind) {
   else { el.className = "status-pill pill-err"; el.textContent = "○ Offline"; }
 }
 
+function isProjectScopedAction(action) {
+  return action.startsWith("todo.")
+    || action.startsWith("issue.")
+    || [
+      "project.current", "project.list", "persona.dossier", "task.activity",
+      "console.search", "history.list", "history.search", "history.read",
+      "history.context", "operation.read", "operation.cancel",
+      "recording.search.open", "recording.search.edit",
+      "recording.search.read", "recording.search.close",
+    ].includes(action);
+}
+
+function setActiveProject(projectId) {
+  const clean = String(projectId || "").trim();
+  state.activeProject = clean;
+  try {
+    if (clean) sessionStorage.setItem(ACTIVE_PROJECT_KEY, clean);
+    else sessionStorage.removeItem(ACTIVE_PROJECT_KEY);
+    const url = new URL(window.location.href);
+    if (clean) url.searchParams.set("project", clean);
+    else url.searchParams.delete("project");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  } catch (_) {}
+}
+
 async function apiAction(action, args = {}, background = false) {
   const hdrs = { "Content-Type": "application/json" };
   if (state.csrfToken) hdrs["X-Backmux-Csrf"] = state.csrfToken;
+  const payload = { action, arguments: args, background };
+  if (state.activeProject && isProjectScopedAction(action)) {
+    payload.project = state.activeProject;
+  }
   const res = await fetch("/api/action", {
     method: "POST",
     headers: hdrs,
-    body: JSON.stringify({ action, arguments: args, background }),
+    body: JSON.stringify(payload),
   });
   const body = await res.json().catch(() => ({ status: "error", error: `HTTP ${res.status}` }));
   if (res.status === 401) {
@@ -148,7 +200,9 @@ async function apiAction(action, args = {}, background = false) {
   }
   if (!res.ok || body.status === "error") {
     const errText = (body.error && typeof body.error === "object" ? body.error.message : body.error) || body.message || `Action ${action} failed`;
-    throw new Error(errText);
+    const e = new Error(errText);
+    e.httpStatus = res.status;
+    throw e;
   }
   return body;
 }
@@ -161,7 +215,8 @@ async function refreshData(applyImmediately = true) {
     return;
   }
   try {
-    const [st, ls] = await Promise.all([
+    const [projRes, st, ls, lbRes] = await Promise.all([
+      apiAction("project.list", {}).catch(() => ({ data: { projects: [] } })),
       apiAction("todo.status", { limit: 50 }),
       apiAction("todo.list", {
         state: state.filters.state || "open",
@@ -170,7 +225,21 @@ async function refreshData(applyImmediately = true) {
         assignee: state.filters.assignee || undefined,
         limit: 50,
       }),
+      apiAction("persona.leaderboard", {
+        all: true,
+        by: state.coinsSort || "lifetime",
+        limit: 100,
+      }).catch(() => ({ data: { leaderboard: [] } })),
     ]);
+    state.projects = (projRes.data && projRes.data.projects) || [];
+    const activeEntry = state.projects.find((p) => p.active)
+      || state.projects.find((p) => p.project_id === state.activeProject);
+    if (activeEntry) {
+      state.project = activeEntry.name || state.project;
+      state.integrationBranch = activeEntry.integration_branch || state.integrationBranch;
+      state.storeScope = activeEntry.scope || state.storeScope;
+    }
+    state.leaderboard = (lbRes.data && lbRes.data.leaderboard) || [];
     state.status = st.data || {};
     state.issues = (ls.data && ls.data.issues) || [];
     state.issuesNext = ls.data ? ls.data.next : null;
@@ -184,6 +253,12 @@ async function refreshData(applyImmediately = true) {
     ensureDefaultSelection();
     renderAll();
   } catch (err) {
+    if (state.activeProject && err && err.httpStatus === 403) {
+      const badProj = state.activeProject;
+      setActiveProject("");
+      toast(`Project '${badProj}' is not registered; reverted to default project.`, true);
+      return refreshData(true);
+    }
     setConn("last");
     toast(err.message || "Failed to refresh project data", true);
   }
@@ -202,7 +277,38 @@ function updateNewUpdatesBar() {
 }
 
 function updateChrome() {
-  document.getElementById("project-badge").textContent = `${state.project} / ${state.integrationBranch}`;
+  const badgeEl = document.getElementById("project-badge");
+  const switcherEl = document.getElementById("project-switcher");
+  const addProjBtn = document.getElementById("btn-add-project");
+  if (switcherEl) {
+    if (state.projects && state.projects.length > 0) {
+      const nameCounts = {};
+      for (const p of state.projects) nameCounts[p.name] = (nameCounts[p.name] || 0) + 1;
+      switcherEl.innerHTML = state.projects.map((p) => {
+        const suffix = nameCounts[p.name] > 1 && p.root ? ` (${p.root})` : "";
+        const counts = `${p.open_count || 0} open`;
+        const isSel = p.active || (state.activeProject && p.project_id === state.activeProject);
+        return `<option value="${esc(p.project_id)}" ${isSel ? "selected" : ""}>${esc(p.name)}${esc(suffix)} · ${esc(counts)}</option>`;
+      }).join("");
+      switcherEl.classList.remove("hidden");
+      if (badgeEl) badgeEl.textContent = `/ ${state.integrationBranch}`;
+    } else {
+      switcherEl.classList.add("hidden");
+      if (badgeEl) badgeEl.textContent = `${state.project} / ${state.integrationBranch}`;
+    }
+  } else if (badgeEl) {
+    badgeEl.textContent = `${state.project} / ${state.integrationBranch}`;
+  }
+  if (addProjBtn) {
+    addProjBtn.disabled = !canWrite();
+    addProjBtn.classList.toggle("hidden", !canWrite());
+  }
+  const coinsBadge = document.getElementById("nav-coins-count");
+  if (coinsBadge) {
+    const n = (state.leaderboard || []).length;
+    coinsBadge.textContent = String(n);
+    coinsBadge.classList.toggle("hidden", n === 0);
+  }
   document.getElementById("role-badge").textContent = state.role === "operator" ? "Operator" : "Viewer (read-only)";
   const sup = (state.status && state.status.supervisor) || {};
   const supEl = document.getElementById("supervisor-badge");
@@ -351,9 +457,33 @@ function showAuthGate(errMsg) {
   else errEl.classList.add("hidden");
 }
 
+async function switchProject(projectId) {
+  setActiveProject(projectId);
+  state.selectedId = null;
+  state.showCache = {};
+  state.runsCache = {};
+  state.diffCache = {};
+  state.dossierCache = {};
+  state.issues = [];
+  state.issuesNext = null;
+  try {
+    const url = new URL(window.location.href);
+    if (url.hash && url.hash.match(/^#BM-\d+/i)) {
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+  } catch (_) {}
+  await refreshData(true);
+  if (state.view === "coins" && state.selectedPersonaId && window.BM_EXTRA && window.BM_EXTRA.selectPersona) {
+    window.BM_EXTRA.selectPersona(state.selectedPersonaId);
+  }
+}
+
 function showApp() {
   document.getElementById("auth-gate").classList.add("hidden");
   document.getElementById("app").classList.remove("hidden");
+  if (window.BM_EXTRA && window.BM_EXTRA.wireMultiProjectAndCoins) {
+    window.BM_EXTRA.wireMultiProjectAndCoins();
+  }
   connectWs();
   refreshData(true);
   if (window.BM_CHAT) window.BM_CHAT.refreshChat(false);
@@ -362,7 +492,8 @@ function showApp() {
 async function selectIssue(id, tab) {
   state.selectedId = Number(id);
   if (tab) state.selectedTab = tab;
-  window.history.replaceState(null, "", `#BM-${state.selectedId}`);
+  const url = new URL(window.location.href);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}#BM-${state.selectedId}`);
   document.getElementById("app").classList.add("mobile-detail");
   renderAll();
   try {
@@ -374,7 +505,8 @@ async function selectIssue(id, tab) {
     state.runsCache[state.selectedId] = (runsRes.data && runsRes.data.runs) || [];
     const latestRun = state.runsCache[state.selectedId][state.runsCache[state.selectedId].length - 1];
     if (latestRun && latestRun.workspace && !state.diffCache[state.selectedId]) {
-      const dr = await fetch(`/api/git/diff?workspace=${encodeURIComponent(latestRun.workspace)}&base=${encodeURIComponent(state.integrationBranch)}`);
+      const projQ = state.activeProject ? `&project=${encodeURIComponent(state.activeProject)}` : "";
+      const dr = await fetch(`/api/git/diff?workspace=${encodeURIComponent(latestRun.workspace)}&base=${encodeURIComponent(state.integrationBranch)}${projQ}`);
       if (dr.ok) state.diffCache[state.selectedId] = await dr.json();
     }
     renderDetail();
@@ -386,7 +518,8 @@ async function selectIssue(id, tab) {
 window.BM = {
   state, TZ, BASELINE_KEY, VIEW_KEY, esc, safeUrl, fmtTime, fmtElapsed, fmtStateBadge,
   renderDiff, toast, canWrite, readonlyHint, apiAction, refreshData, updateNewUpdatesBar,
-  allKnownIssues, reviewItems, agentReviewItems, proposalItems, selectIssue, setConn, showApp, showAuthGate,
+  allKnownIssues, reviewItems, agentReviewItems, proposalItems, selectIssue, setConn,
+  showApp, showAuthGate, switchProject, setActiveProject,
 };
 })();
 "##;

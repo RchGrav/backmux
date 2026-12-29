@@ -42,6 +42,7 @@ mod private;
 #[cfg(feature = "ai")]
 pub(crate) use process::managed_agent_caller;
 mod process;
+pub(crate) mod projects;
 mod requests;
 mod purge;
 mod record_edit;

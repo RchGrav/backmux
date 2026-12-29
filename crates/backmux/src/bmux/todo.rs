@@ -13,6 +13,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
             .map_err(|_| format!("Expected a number, got {s}."))
     };
     match op {
+        "projects" => return issues::parse_projects_subcommand(words),
         "leaderboard" | "lb" => return crate::personas::cli::parse_leaderboard(words),
         "dossier" => return crate::personas::cli::parse_dossier(words),
         "award" => return crate::personas::cli::parse_award(words),
@@ -229,6 +230,9 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
     }
     let mut out = Vec::new();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    if let Some(proj_lines) = issues::format_project_lines(d) {
+        return proj_lines.iter().map(|v| sanitize_agent_text(v)).collect();
+    }
     if let Some(mode) = d["mode"].as_str() {
         match mode {
             "exported" | "imported" => {

@@ -130,6 +130,17 @@ pub(in crate::api) fn verify_supervisor_award_authority(
     supervisor_gate::verify_supervisor_award_authority(&j, issue_id, actor)
 }
 
+/// Ensure a registered project's isolated Todo SQLite journal (`<store>/tasks/<scope>.sqlite`)
+/// opens cleanly with the current Todo schema and persisted `project_id`.
+pub(in crate::api) fn ensure_project_journal(store_dir: &Path, proj: &Project) -> Result<()> {
+    let db_path = store_dir
+        .join("tasks")
+        .join(format!("{}.sqlite", proj.scope));
+    let j = open(&db_path, true)?;
+    let _ = auto_replicate::ensure_project_id(&j, store_dir, Some(proj))?;
+    Ok(())
+}
+
 impl Runner<'_> {
     // A relay identifies the live run on its private channel. Never accept
     // actor identity or operator authority from the request payload.

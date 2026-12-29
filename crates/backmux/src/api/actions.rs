@@ -128,6 +128,9 @@ impl Runner<'_> {
         if a["group"] == "history" {
             return self.history(name, x);
         }
+        if a["group"] == "projects" {
+            return self.projects(name, x);
+        }
         if a["group"] == "web" {
             return self.web(name, x);
         }

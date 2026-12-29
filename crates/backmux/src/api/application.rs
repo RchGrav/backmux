@@ -42,7 +42,6 @@ impl Application {
         app
     }
 
-    #[cfg(test)]
     pub(crate) fn with_cwd(mut self, cwd: PathBuf) -> Self {
         self.config.caller.cwd = Some(cwd);
         self

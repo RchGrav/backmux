@@ -79,9 +79,38 @@ pub fn cli(args: &[String]) -> Result<i32> {
             .ok_or_else(|| "Cannot determine XDG_STATE_HOME.".to_string())?;
         Ok::<_, String>(base.join("backmux"))
     }?;
+
+    #[cfg(feature = "ai")]
+    let (project_sel, effective_args) = if matches!(command.as_str(), "todo" | "issue") {
+        let (sel, tail) = super::issues::extract_project_flag(&args[1..])?;
+        let mut rebuilt = Vec::with_capacity(1 + tail.len());
+        rebuilt.push(command.clone());
+        rebuilt.extend(tail);
+        (sel, rebuilt)
+    } else {
+        (None, args.to_vec())
+    };
+    #[cfg(not(feature = "ai"))]
+    let (project_sel, effective_args): (Option<String>, Vec<String>) = (None, args.to_vec());
+    let args = effective_args.as_slice();
+    let target_cwd = match project_sel.as_deref() {
+        Some(sel) => Some(crate::api::projects::resolve_cli_project(
+            &store,
+            std::env::current_dir().ok().as_deref(),
+            sel,
+        )?),
+        None => None,
+    };
+
     #[cfg(feature = "ai")]
     if command == "todo" && args.get(1).is_some_and(|x| x == "share") {
-        return super::todo_share::run(Host::local_client(store.clone()), Host::new(store), &args[2..]);
+        let mut client_host = Host::local_client(store.clone());
+        let mut srv_host = Host::new(store);
+        if let Some(ref cwd) = target_cwd {
+            client_host = client_host.with_cwd(cwd.clone());
+            srv_host = srv_host.with_cwd(cwd.clone());
+        }
+        return super::todo_share::run(client_host, srv_host, &args[2..]);
     }
     if command == "web" {
         #[cfg(feature = "web")]
@@ -97,7 +126,16 @@ pub fn cli(args: &[String]) -> Result<i32> {
     }
     if command == "todo" && args.get(1).is_some_and(|x| x == "web" || x == "serve") {
         #[cfg(feature = "web")]
-        return crate::web::run_cli_with_default(&args[2..], store, true);
+        {
+            let mut web_args = args[2..].to_vec();
+            if let Some(ref cwd) = target_cwd {
+                if !web_args.iter().any(|a| a == "--project-root") {
+                    web_args.push("--project-root".into());
+                    web_args.push(cwd.to_string_lossy().into_owned());
+                }
+            }
+            return crate::web::run_cli_with_default(&web_args, store, true);
+        }
         #[cfg(not(feature = "web"))]
         return Err("Web server is not enabled in this build (FEAT_WEB=0).".into());
     }
@@ -160,7 +198,11 @@ pub fn cli(args: &[String]) -> Result<i32> {
     } else {
         parse(args)?
     };
-    let output = Host::local_client(store).call(&request.method, request.params)?;
+    let mut host = Host::local_client(store);
+    if let Some(cwd) = target_cwd {
+        host = host.with_cwd(cwd);
+    }
+    let output = host.call(&request.method, request.params)?;
     let wants_json = args.iter().any(|a| a == "--json");
     if command == "console" && request.method == "console.search" && !wants_json {
         if output["status"] == "ok" {
@@ -196,7 +238,9 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 eprintln!("backmux: {line}");
             }
         }
-    } else if matches!(command.as_str(), "issue" | "todo") {
+    } else if matches!(command.as_str(), "issue" | "todo")
+        && !(request.method.starts_with("project.") && wants_json)
+    {
         #[cfg(feature = "ai")]
         for line in super::todo::lines(&output) {
             if output["status"] == "ok" {
@@ -239,11 +283,17 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
         #[cfg(not(feature = "ai"))]
         "agents" => return Err("Agent personas are not enabled in this build (FEAT_AI=0).".into()),
         #[cfg(feature = "ai")]
-        "todo" => return super::todo::parse(&args[1..]),
+        "todo" => {
+            let (_, tail) = super::issues::extract_project_flag(&args[1..])?;
+            return super::todo::parse(&tail);
+        }
         #[cfg(not(feature = "ai"))]
         "todo" => return Err("Todo is not enabled in this build (FEAT_AI=0).".into()),
         #[cfg(feature = "ai")]
-        "issue" => return super::issues::parse(&args[1..]),
+        "issue" => {
+            let (_, tail) = super::issues::extract_project_flag(&args[1..])?;
+            return super::issues::parse(&tail);
+        }
         #[cfg(not(feature = "ai"))]
         "issue" => return Err("Issues are not enabled in this build (FEAT_AI=0).".into()),
         #[cfg(feature = "ai")]
