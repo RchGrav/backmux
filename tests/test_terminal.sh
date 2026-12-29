@@ -364,7 +364,7 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" swap zm1 w1A >/dev/null || return 1
   "$BACKMUX_TEST_BIN" swap zm2 w1B >/dev/null || return 1
   "$BACKMUX_TEST_BIN" swap zm3 w2A >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k w -k 1 -k Enter -k Escape || return 1
+  "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 1 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM1-UP' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || return 1
   out_has '^  ≡  ⠁⠀ ⠁⠀' "$BACKMUX_TEST_BIN" screenshot zmterm ||
@@ -387,17 +387,17 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM1-UP' --timeout 5000 >/dev/null || return 1
   wait_gone zmterm 'ZM2-UP' || { echo "Alt-Left turned zoom off" >&2; return 1; }
 
-  # The Window Panel shows pane 2, still zoomed.
-  "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k w -k 2 -k Enter -k Escape || return 1
+  # Ctrl-Space 2 shows window 2, still zoomed.
+  "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 2 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM3-UP' --timeout 5000 >/dev/null || return 1
   # Window 2 in Zone 1: left map is window 2 (⠈⠀), right map is zone 1 (⠁⠀), column unchanged.
   out_has '^  ≡  ⠈⠀ ⠁⠀' "$BACKMUX_TEST_BIN" screenshot zmterm ||
     { echo "window/zone braille order wrong" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   [ "$(screen_pos zmterm '⠈⠀ ⠁⠀' | cut -d' ' -f1)" = "$map_col" ] ||
     { echo "braille maps shifted horizontally" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
-  # CSI-u Ctrl-Space, then w 1 Enter: window 1, zoomed on one of its panes. Ctrl-Space z
+  # CSI-u Ctrl-Space, then 1: window 1, zoomed on one of its panes. Ctrl-Space z
   # turns zoom off and both show.
-  "$BACKMUX_TEST_BIN" send zmterm --text $'\033[32;5uw1' -k Enter -k Escape || return 1
+  "$BACKMUX_TEST_BIN" send zmterm --text $'\033[32;5u1' || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --regex 'ZM[12]-UP' --timeout 5000 >/dev/null || return 1
   out_has ' ZOOM ' "$BACKMUX_TEST_BIN" screenshot zmterm || { echo "showing a window turned zoom off" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k z || return 1

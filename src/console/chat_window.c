@@ -53,10 +53,6 @@ void chat_rect(const struct chat *c, int *x, int *y, int *w, int *h) {
     *x = c->x, *y = c->y, *w = c->w, *h = c->h;
 }
 
-void chat_home_rect(const struct chat *c, int *x, int *y, int *w, int *h) {
-    *x = c->ux, *y = c->uy, *w = c->uw, *h = c->uh;
-}
-
 bool chat_is_aside(const struct chat *c) {
     return c->aside;
 }

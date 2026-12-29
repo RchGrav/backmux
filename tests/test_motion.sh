@@ -48,13 +48,12 @@ PY
   "$b" wait moving --regex '(│|┃)Size [0-9]+x1[0-9]' --timeout 4000 || { "$b" screenshot moving >&2; return 1; }
   child=$("$b" ps | awk 'NR==2{print $NF}') || return 1
   "$b" swap "$child" w9A || return 1
-  "$b" send moving -k C-Space -k w -k 1 -k Enter -k Escape || return 1
+  "$b" send moving -k C-Space -k 1 || return 1
   "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
-  "$b" send moving -k C-Space -k w -k 9 -k Enter || return 1
+  "$b" send moving -k C-Space -k 9 || return 1
   "$b" wait moving --regex '[│┃]Size 100x28' --timeout 5000 || return 1
-  "$b" send moving -k Escape || return 1
   "$b" wait moving --match 'Size 100x28' --timeout 5000 || return 1
-  "$b" send moving -k C-Space -k w -k 1 -k Enter -k Escape || return 1
+  "$b" send moving -k C-Space -k 1 || return 1
   "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
   "$b" swap "$child" w2A || return 1
   "$b" send moving -k C-Space -k Z -k Right || return 1

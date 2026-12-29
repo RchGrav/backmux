@@ -14,13 +14,13 @@ Processes
 Selection and layout
   arrows      Select adjacent process
   g           Select process by name
-  1-9         Custom Layouts
-  0           Base Layout
+  1-9         Show that pane
   w           Toggle Window Panel
   t           Toggle Terminal zones
   m           Move with arrows
-  s           Save layout 0
+  s           Save this layout
   S           Save it under a name
+  Alt-1 to 5  Apply tmux layout
 
 View, active process, chat and help
   z           Toggle active pane zoom

@@ -50,10 +50,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         }
         if (hit) {
             m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
-            if (hit->act == BA_LAYOUT) {
-                if (button == 2) mux_slot_delete(m, hit->payload);
-                else if (button == 0) mux_slot_select(m, hit->payload);
-            } else if (hit->act == BA_DRAIN && button == 0) mux_drain_hold(m, col);
+            if (hit->act == BA_DRAIN && button == 0) mux_drain_hold(m, col);
             else mux_bar_click(m, hit->act, hit->payload);
         }
         return;
@@ -112,7 +109,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
             return;
         }
         if (p->mark_col >= 0 && col >= p->mark_col && col < p->mark_col + 3) { /* [|] or [-]: the window's H or V changes */
-            int w = mux_slot_window(mux_display_slot(m, p));
+            int w = mux_slot_window(mux_base_slot(m, p));
             mux_change_edges(m, w);
             return;
         }
@@ -259,9 +256,7 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
         int rc = mux_command(m, (unsigned char)key);
         if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_FX && m->prompt == PROMPT_NONE) {
             m->help = true;
-            if (from_help && mux_slot_editing(m) && key >= '1' && key <= '9') {
-                m->help_ui.focused = false;
-            } else if (from_help) {
+            if (from_help) {
                 m->help_ui.focused = true;
                 m->pn.keys = PANEL_NONE;
                 if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
@@ -274,7 +269,8 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
     char arrow = mux_arrow_of(s, n, &mod, false);
     bool nav = arrow && (mod == 1 || mod == 5);
     bool page = (n == 4 && !memcmp(s, "\033[5~", 4)) || (n == 6 && !memcmp(s, "\033[5;5~", 6));
-    if (!nav && !page) return 0;
+    int preset = mux_preset_key(s, n);
+    if (!nav && !page && preset < 0) return 0;
     m->fl = FL_NONE;
     m->prompt = PROMPT_NONE;
     m->prompt_pane = NULL;
@@ -282,7 +278,8 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
     if (nav) {
         const unsigned char dir[] = {27, '[', (unsigned char)arrow};
         (void)mux_mode_key(m, dir, sizeof(dir));
-    } else if (mux_scroll_on(m, m->active)) (void)mux_scroll_key(m, s, n);
+    } else if (preset >= 0) mux_preset(m, preset);
+    else if (mux_scroll_on(m, m->active)) (void)mux_scroll_key(m, s, n);
     else mux_scroll_enter(m, -1);
     return 0;
 }

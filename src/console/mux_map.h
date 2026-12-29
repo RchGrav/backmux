@@ -75,7 +75,6 @@ int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS o
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
 /* Map each visible subquad to a process after whole panes expand. */
 int mux_view_fill(const struct mux *m, struct pane **cell);
-bool mux_panel_hv_matters(const struct mux *m, int w);
 bool mux_window_hv_matters(const struct mux *m, int w);
 /* The screen as laid out (mux_band.c): its parts, each a pane's or an
  * empty one, a line between two; and the dividers between the parts of
@@ -98,6 +97,7 @@ const struct mux_split *mux_split_find(const struct mux_splits *s, const struct 
 void mux_split_ratios(const struct mux *m, int *cw, int *rw);
 bool mux_split_put(struct mux_splits *s, const struct mux_split *in);
 void mux_split_set(struct mux *m, bool cols, const long *v);
+void mux_split_even_window(struct mux *m, int w, bool cols, bool rows); /* window w's two columns, its two rows */
 void mux_split_clear(struct mux_splits *s);
 bool mux_split_copy(struct mux_splits *to, const struct mux_splits *from);
 bool mux_split_same(const struct mux_split *a, const struct mux_split *b);
@@ -110,6 +110,10 @@ void mux_adjust_toggle(struct mux *m);
 bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
 /* mux_zoom_panel.c: zoom, and the zoom bar that sets the view's size */
 void mux_zoom_toggle(struct mux *m); /* the prefix then z: the active pane fills the screen, and back */
+/* mux_preset.c: tmux's preset layouts for the active pane's window */
+#define MUX_PRESETS 5 /* even-horizontal, even-vertical, main-horizontal, main-vertical, tiled */
+int mux_preset_key(const unsigned char *s, size_t n); /* Alt-1 to Alt-5: 0 to 4; else -1 */
+void mux_preset(struct mux *m, int which);
 /* mux_layout.c */
 void mux_relayout(struct mux *m);
 void mux_set_focus(struct mux *m, struct pane *p);

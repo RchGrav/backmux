@@ -62,16 +62,6 @@ static void put_centered(struct mux *m, int y, int tx0, int tx1, const char *t, 
 /* Use a header when the name fits below it. Otherwise fill the clipped
  * label area with the program color, including the padding. */
 static void pane_box(struct mux *m, const struct pane *p, int ty0, int ty1, int tx0, int tx1) {
-    if (mux_slot_editing(m)) {
-        int slot = mux_base_slot(m, p);
-        if (slot < 0) return;
-        int r = mux_slot_rank(slot) % 36;
-        char pane[] = {(char)('1' + r / 4), 0}, quad[] = {"ABCD"[r % 4], 0};
-        int y = ty0 + (ty1 - ty0 - 2) / 2;
-        put_centered(m, y, tx0, tx1, pane, &ST_MAP_LINE);
-        if (y + 1 < ty1) put_centered(m, y + 1, tx0, tx1, quad, &ST_MAP_LINE);
-        return;
-    }
     const char *harness = mux_pane_harness(p);
     struct comp_style agent = mux_agent_style(harness, true);
     char label[AGENT_NAME_MAX];
@@ -126,15 +116,6 @@ static bool in_view(int a, int b, int lo, int hi, int *s, int *e) {
 /* The part of the zone the screen shows, in quads from the zone's top
  * left: the view, or while zoomed the zoomed pane's quads. */
 static void view_box(const struct mux *m, int zx, int zy, int *x, int *y, int *w, int *h) {
-    if (mux_slot_number(m) && !mux_slot_editing(m)) {
-        const struct bm_layout_slot *base = &m->layouts.zero[mux_view_zone(m)];
-        mux_view_fit(m, w, h);
-        if (*w > base->w) *w = base->w;
-        if (*h > base->h) *h = base->h;
-        *x = base->x + *w > MUX_ZONE ? MUX_ZONE - *w : base->x;
-        *y = base->y + *h > MUX_ZONE ? MUX_ZONE - *h : base->y;
-        return;
-    }
     int x1 = -1, y1 = -1;
     *x = m->vx - zx, *y = m->vy - zy, *w = mux_view_w(m), *h = mux_view_h(m);
     if (!mux_is_zoomed(m) || !m->active || !m->active->visible) return;
@@ -162,7 +143,7 @@ static void quad_block(struct mux *m, int qx, int qy, uint32_t cp, const struct 
 static void draw_homes(struct mux *m, int zx, int zy) {
     for (int qy = 0; qy < 6; qy++)
         for (int qx = 0; qx < 6; qx++) {
-            const struct pane *p = mux_panel_map(m)[(zy + qy) * MUX_MAP + zx + qx];
+            const struct pane *p = m->base[(zy + qy) * MUX_MAP + zx + qx];
             if (!p) continue;
             int y0 = qy * (QH + 1) + 1, x0 = qx * (QW + 1) + 1;
             if (p == m->pn.drag.pane) {
@@ -179,11 +160,8 @@ struct grip { int x, y, width, dx, dy; };
 
 static int window_grips(const struct mux *m, struct grip g[5]) {
     if (mux_is_zoomed(m)) return 0;
-    int zx, zy, x, y, w, h;
-    zone_origin(m, &zx, &zy);
-    view_box(m, zx, zy, &x, &y, &w, &h);
-    int l = x * (QW + 1), r = l + w * (QW + 1);
-    int t = y * (QH + 1), b = t + h * (QH + 1);
+    int l = m->vx % MUX_ZONE * (QW + 1), r = l + mux_view_w(m) * (QW + 1);
+    int t = m->vy % MUX_ZONE * (QH + 1), b = t + mux_view_h(m) * (QH + 1);
     g[0] = (struct grip){l, t, 2, -1, -1};
     g[1] = (struct grip){r - 1, t, 2, 1, -1};
     g[2] = (struct grip){l, b, 2, -1, 1};
@@ -246,7 +224,7 @@ void mux_windows_panel_draw(struct mux *m) {
     int lx = bx * (QW + 1), ly = by * (QH + 1);
     for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36 && !dragging; r++) {
         int home = mux_rank_slot(r);
-        struct pane *p = mux_panel_map(m)[home];
+        struct pane *p = m->base[home];
         if (!p) continue;
         int qx0 = 6, qy0 = 6, qx1 = -1, qy1 = -1;
         for (int qy = 0; qy < 6; qy++)
@@ -269,7 +247,7 @@ void mux_windows_panel_draw(struct mux *m) {
     }
     /* the pane cut (mux_map_keys.c): halftone blocks on its home, in its colors */
     struct pane *cut = mux_windows_panel_cut(m);
-    int cs = mux_panel_slot(m, cut);
+    int cs = mux_base_slot(m, cut);
     if (cut && !dragging && mux_slot_rank(cs) / 36 == mux_view_zone(m)) {
         struct comp_style st = {0, mux_agent_style(mux_pane_harness(cut), true).bg, 236};
         quad_block(m, cs % MUX_MAP - zx, cs / MUX_MAP - zy, 0x2592, &st);
@@ -289,8 +267,8 @@ void mux_windows_panel_draw(struct mux *m) {
     /* each window that its H or V divides: its [|] or [-] on its top border */
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) {
         int id = mux_view_zone(m) * 9 + w;
-        if (!mux_panel_hv_matters(m, id)) continue;
-        mux_put(m, r0 + (w / 3) * WROWS, c0 + split_col(m, w), 3, mux_panel_wide(m)[id] ? "[-]" : "[|]", &ST_MAP_LINE);
+        if (!mux_window_hv_matters(m, id)) continue;
+        mux_put(m, r0 + (w / 3) * WROWS, c0 + split_col(m, w), 3, m->wide[id] ? "[-]" : "[|]", &ST_MAP_LINE);
     }
     if (ty >= 0 && m->pn.drag.pane) { /* the pane carried, a block with its name, where it would land */
         pane_box(m, m->pn.drag.pane, ty, ty + trows, tx, tx + tcols);
@@ -302,10 +280,7 @@ void mux_windows_panel_draw(struct mux *m) {
 /* ---- keys and the pointer ------------------------------------------------ */
 
 static void drop_on_quad(struct mux *m, int q) {
-    if (mux_slot_editing(m)) {
-        int from = m->pn.drag.pane ? mux_display_slot(m, m->pn.drag.pane) : mux_rank_slot(m->pn.drag.win * 4);
-        mux_slot_swap(m, from, q, !m->pn.drag.pane);
-    } else if (m->pn.drag.pane) (void)mux_base_send(m, m->pn.drag.pane, q);
+    if (m->pn.drag.pane) (void)mux_base_send(m, m->pn.drag.pane, q);
     else mux_windows_swap(m, m->pn.drag.win, mux_slot_window(q));
     mux_move_layout(m);
     mux_focus_in_view(m);
@@ -326,18 +301,15 @@ static void windows_press(struct mux *m, int row, int col) {
     int w = (y / WROWS < 3 ? y / WROWS : 2) * 3 + (x / WCOLS < 3 ? x / WCOLS : 2);
     int id = zone * 9 + w, wx = split_col(m, w);
     bool top = y % WROWS == 0 && y < WIN_H - 1;
-    if (top && mux_panel_hv_matters(m, id) && x >= wx && x < wx + 3) {
-        if (mux_slot_number(m) && !mux_slot_editing(m)) {
-            m->wide[id] = !m->wide[id];
-            mux_move_layout(m);
-        } else mux_change_edges(m, id);
+    if (top && mux_window_hv_matters(m, id) && x >= wx && x < wx + 3) {
+        mux_change_edges(m, id);
         return;
     }
     int q = quad_at(m, y, x);
     struct pane *p = top ? NULL : mux_view_place(m, q % MUX_MAP, q / MUX_MAP);
     m->pn.cx = q % MUX_MAP - zx;
     m->pn.cy = q / MUX_MAP - zy;
-    if (!p && !(top && mux_window_residents(mux_panel_map(m), id))) return;
+    if (!p && !(top && mux_window_residents(m->base, id))) return;
     m->pn.hover = 0;
     m->pn.drag.on = true;
     m->pn.drag.moved = false;
@@ -369,14 +341,12 @@ static int bounded(int value, int lo, int hi) {
 static bool handle_mouse(struct mux *m, bool press, bool motion, bool release, int y, int x) {
     int zx, zy;
     zone_origin(m, &zx, &zy);
-    int bx, by, bw, bh;
-    view_box(m, zx, zy, &bx, &by, &bw, &bh);
+    int bx = m->vx - zx, by = m->vy - zy, bw = mux_view_w(m), bh = mux_view_h(m);
     if (press) {
         struct grip g[5];
         int count = window_grips(m, g);
         for (int i = 0; i < count; i++) {
             if (y != g[i].y || x < g[i].x || x >= g[i].x + g[i].width) continue;
-            mux_panel_use_base(m);
             m->pn.edge_x = g[i].dx;
             m->pn.edge_y = g[i].dy;
             m->pn.grip_x = x - (bx + (g[i].dx > 0 ? bw : 0)) * (QW + 1);
@@ -411,7 +381,7 @@ static bool handle_mouse(struct mux *m, bool press, bool motion, bool release, i
 
 void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
-    if (wheel || (mux_slot_editing(m) && (b & 3) == 2)) return;
+    if (wheel) return;
     if (handle_mouse(m, !motion && !release && (b & 3) == 0, motion, release, row - body_row(m), col - body_col(m))) return;
     if (!motion && !release && (b & 3) == 2 && !m->pn.drag.on) { /* right-click: pane or empty-window menu */
         int y = row - body_row(m), x = col - body_col(m), zx, zy;
@@ -436,7 +406,7 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
     if (motion) {
         m->pn.drag.moved = m->pn.drag.moved || row != m->pn.drag.row || col != m->pn.drag.col;
         m->pn.drag.row = row, m->pn.drag.col = col;
-        if (!mux_slot_editing(m) && (over_zone_map(m, row, col) || over_zone_panel(m, row, col))) {
+        if (over_zone_map(m, row, col) || over_zone_panel(m, row, col)) {
             if (m->pn.top != PANEL_ZONES) mux_panel_open(m, PANEL_ZONES);
             mux_zone_drag(m, row, col, false);
         } else {
@@ -445,7 +415,7 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
         return;
     }
     if (!release) return;
-    if (!mux_slot_editing(m) && over_zone_panel(m, row, col)) {
+    if (over_zone_panel(m, row, col)) {
         mux_zone_drag(m, row, col, true);
         m->pn.drag.on = false;
         return;
@@ -454,7 +424,7 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
     m->pn.drag.on = false;
     int y = row - body_row(m), x = col - body_col(m);
     if (!m->pn.drag.moved) {
-        if (!mux_slot_editing(m) && m->pn.drag.pane && bm_zoom_panel_click(m->zoom_peek, m->pn.drag.pane->id, m->now))
+        if (m->pn.drag.pane && bm_zoom_panel_click(m->zoom_peek, m->pn.drag.pane->id, m->now))
             mux_zoom_pane(m, m->pn.drag.pane);
         return;
     }

@@ -126,10 +126,10 @@ void mux_human_bytes(uint64_t b, char *out, size_t n) {
  * screen from that window (as the view shows them), the one whose name bar
  * is highest, then leftmost. */
 static bool marks_window(const struct mux *m, const struct pane *p) {
-    int w = mux_slot_window(mux_display_slot(m, p));
+    int w = mux_slot_window(mux_base_slot(m, p));
     for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++) {
         const struct pane *q = m->cell[c];
-        if (!q || q == p || !q->visible || mux_slot_window(mux_display_slot(m, q)) != w) continue;
+        if (!q || q == p || !q->visible || mux_slot_window(mux_base_slot(m, q)) != w) continue;
         if (q->brow < p->brow || (q->brow == p->brow && q->col < p->col)) return false;
     }
     return true;
@@ -172,7 +172,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
         bw = w - 10;
         bx = col + 5;
     }
-    int win = mux_slot_window(mux_display_slot(m, p));
+    int win = mux_slot_window(mux_base_slot(m, p));
     bool has_hv = mux_info_on(m) && marks_window(m, p) && mux_window_hv_matters(m, win);
     p->box_col = bx;
     p->box_w = bw;
@@ -193,7 +193,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
     p->mark_col = -1;
     if (has_hv && lx + 11 + (editing ? mux_text_cols(flags[0]) + 1 : 0) < lend) {
         p->mark_col = lx + 1;
-        lx += mux_put(m, row, lx, lend - lx, mux_display_wide(m)[win] ? " [-] " : " [|] ", &ST_NB_STAT); /* on the line, not boxed as the label is */
+        lx += mux_put(m, row, lx, lend - lx, m->wide[win] ? " [-] " : " [|] ", &ST_NB_STAT); /* on the line, not boxed as the label is */
         lx++; /* a piece of the line between: the control is not part of the label */
     }
     if (lx + 4 < lend) {
@@ -393,9 +393,6 @@ static void draw_bar_line(struct mux *m, struct comp_want *want, bool effects) {
 }
 
 static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
-    /* Opaque writes hide the previous layer's cursor, even on a blank cell.
-     * A foreground editor can claim the cursor after painting its field. */
-    comp_overlay_cursor(m->comp, want);
     if (m->records_background && m->records_win.open && m->manager && m->fl == FL_NONE) {
         struct comp_want background = *want;
         mux_manager_draw(m, &background);
@@ -452,7 +449,6 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     }
     mux_floats_draw_shelve_anim(m);
     mux_approval_draw(m);
-    comp_overlay_cursor(m->comp, NULL);
 }
 
 /* Give Rust the visible live panes. Effects have already painted their

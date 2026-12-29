@@ -4,10 +4,7 @@
 
 void mux_change_edges(struct mux *m, int window) {
     if (window < 0) m->grid = !m->grid;
-    else if (mux_slot_number(m) && window / 9 == mux_view_zone(m)) {
-        uint8_t *wide = &m->layouts.view[window / 9].wide[window % 9];
-        *wide = !*wide;
-    } else m->wide[window] = !m->wide[window];
+    else m->wide[window] = !m->wide[window];
     mux_move_layout(m);
 }
 

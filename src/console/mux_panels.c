@@ -107,7 +107,6 @@ bool mux_panel_lit(const struct mux *m, int which) {
 
 void mux_panel_close(struct mux *m, int which) {
     struct float_win *f = &m->pn.f[which];
-    if (which == PANEL_WINDOWS) mux_slot_finish(m);
     float_close(f);
     m->pn.temp[which] = false;
     if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
@@ -145,10 +144,6 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     if (!mux_panel_is_open(m, which)) {
         m->pn.keys = PANEL_NONE;
         return false;
-    }
-    if (which == PANEL_WINDOWS && mux_slot_editing(m) && n == 4 && !memcmp(k, "\033[3~", 4)) {
-        mux_slot_delete(m, mux_slot_number(m));
-        return true;
     }
     if (n == 1 && k[0] == 0x1b) {
         if (which != PANEL_WINDOWS || !mux_windows_panel_uncut(m)) mux_panel_close(m, which);
@@ -276,7 +271,6 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     enum float_event ev = float_pointer(&m->pn.f[which], b, row, col, release, m->arows, m->tcols);
     if (ev == FE_CLOSED) mux_panel_close(m, which);
     else if (ev == FE_SHELVED) {
-        if (which == PANEL_WINDOWS) mux_slot_finish(m);
         if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
         if (m->pn.held == which) m->pn.held = PANEL_NONE;
     } else if (ev == FE_PINNED) {
@@ -298,15 +292,10 @@ static void draw_one(struct mux *m, int which) {
     if (!f->open) return;
     float_fit(f, body_w(which), body_h(which) + 1, m->arows, m->tcols);
     char title[48];
-    if (which == PANEL_WINDOWS && mux_slot_editing(m))
-        snprintf(title, sizeof(title), "Layout Panel %d · zone %d", mux_slot_number(m), mux_view_zone(m) + 1);
-    else if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Window Panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
+    if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Window Panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
     else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Terminal zones" : "Zoom bar");
     int x = zoom_off_col(m, which);
-    if (x >= 0 && x - f->x < 24) {
-        if (mux_slot_editing(m)) snprintf(title, sizeof(title), "Layout Panel %d", mux_slot_number(m));
-        else snprintf(title, sizeof(title), "Window Panel");
-    }
+    if (x >= 0 && x - f->x < 24) snprintf(title, sizeof(title), "Window Panel");
     float_draw_title(f, m->comp, title, m->pn.keys == which);
     if (x >= 0) mux_put(m, f->y, x, (int)strlen(zoom_off), zoom_off, &ST_BTN_ON);
     const char *help = help_label(which);

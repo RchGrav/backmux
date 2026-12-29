@@ -52,12 +52,6 @@ const struct mux_split *mux_split_find(const struct mux_splits *s, const struct 
 void mux_split_ratios(const struct mux *m, int *cw, int *rw) {
     int w = mux_view_w(m), h = mux_view_h(m);
     struct mux_split key = current(m);
-    if (mux_slot_number(m)) {
-        const struct bm_layout_slot *view = &m->layouts.view[mux_view_zone(m)];
-        for (int k = 0; k < w; k++) cw[k] = view->columns[k];
-        for (int k = 0; k < h; k++) rw[k] = view->rows[k];
-        return;
-    }
     const struct mux_split *s = mux_split_find(&m->splits[mux_view_zone(m)], &key);
     for (int k = 0; k < w; k++) cw[k] = s ? s->col[k] : PER_MILLE;
     for (int k = 0; k < h; k++) rw[k] = s ? s->row[k] : PER_MILLE;
@@ -116,13 +110,25 @@ void mux_split_set(struct mux *m, bool cols, const long *v) {
     for (int k = 0; k < (cols ? h : w); k++) other[k] = cols ? rw[k] : cw[k];
     per_mille(cols ? v : other, w, s.col);
     per_mille(cols ? other : v, h, s.row);
-    if (mux_slot_number(m)) {
-        struct bm_layout_slot *view = &m->layouts.view[mux_view_zone(m)];
-        for (int k = 0; k < w; k++) view->columns[k] = s.col[k];
-        for (int k = 0; k < h; k++) view->rows[k] = s.row[k];
-        return;
-    }
     if (!mux_split_put(&m->splits[mux_view_zone(m)], &s)) mux_notice(m, "no memory for the divider positions");
+}
+
+/* Window w's (zone * 9 + window) two columns, two rows, or both, at even
+ * ratios in the view in sight, their sum the same: no divider outside the
+ * window moves. */
+void mux_split_even_window(struct mux *m, int w, bool cols, bool rows) {
+    if (w < 0 || w >= MUX_WINDOWS || w / MUX_MAX_WINDOWS != mux_view_zone(m)) return;
+    int vw = mux_view_w(m), vh = mux_view_h(m), cw[MUX_ZONE], rw[MUX_ZONE];
+    int x = w % MUX_MAX_WINDOWS % 3 * 2 - view_x(m), y = w % MUX_MAX_WINDOWS / 3 * 2 - view_y(m);
+    long v[MUX_ZONE];
+    mux_split_ratios(m, cw, rw);
+    for (int axis = 0; axis < 2; axis++) {
+        int n = axis ? vh : vw, at = axis ? y : x, *r = axis ? rw : cw;
+        if (!(axis ? rows : cols) || at < 0 || at + 1 >= n) continue;
+        for (int k = 0; k < n; k++) v[k] = r[k];
+        v[at] = v[at + 1] = (r[at] + r[at + 1]) / 2;
+        mux_split_set(m, !axis, v);
+    }
 }
 
 void mux_split_clear(struct mux_splits *s) {

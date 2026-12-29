@@ -11,13 +11,6 @@ WITHOUT THE PREFIX
 
 SELECT AND MOVE WITH THE PREFIX
   Ctrl-Space arrow  Select adjacent process; arrows keep selecting
-  Ctrl-Space 1-9    Custom Layouts. Select a saved layout in this zone.
-                    An empty slot opens the Layout Panel. Select the
-                    active slot again to edit it. Close to save.
-  Ctrl-Space 0      Base Layout. Return to the Window Panel arrangement.
-                    Click a number on the bar to select or edit it.
-                    Right-click it or press Delete in the Layout Panel
-                    to remove it immediately. Processes keep running.
   Ctrl-Space m      Move the active process with the arrows
   1-9               While moving: send the process to that pane
   Enter Esc         End selecting or moving
@@ -44,6 +37,11 @@ SHELLS AND ZONES
   Ctrl-Space w      Open or close the Window Panel
   Ctrl-Space o      Open or close the floating Backmux Todo window
                     (configurable with backmux config set todo-key <char>)
+  Ctrl-Space Alt-1 to Alt-5
+                    Apply a tmux layout to the current pane. Alt-1 and
+                    Alt-2 split two processes horizontally or vertically.
+                    Alt-3 and Alt-4 use a main process and two neighbors.
+                    Alt-5 tiles four processes.
   Ctrl-Space =      Switch between equal and custom splits
   Ctrl-Space z      Zoom the active pane or restore the previous view
   Ctrl-Space Z      Open the zoom bar to show more or fewer panes.

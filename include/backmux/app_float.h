@@ -8,11 +8,6 @@
 
 struct bm_float_mgr;
 
-/* Cell rectangles by value. Pass a zero-sized alternate for fixed layouts. */
-struct bm_float_area { int x, y, w, h; };
-struct bm_float_area bm_float_place(struct bm_float_area home, struct bm_float_area alternate,
-                                    struct bm_float_area pane, int cols, int rows);
-
 enum bm_float_id {
     BM_FLOAT_CHAT = 0,
     BM_FLOAT_WINDOWS = 1,
@@ -55,7 +50,7 @@ void bm_float_set_user_rect(struct bm_float_mgr *mgr, uint8_t id, int16_t x, int
                             uint16_t w, uint16_t h, uint16_t min_w, uint16_t min_h);
 void bm_float_fit(struct bm_float_mgr *mgr, uint8_t id, uint16_t w, uint16_t h,
                   uint16_t rows, uint16_t cols);
-/* Advances slide animation for window id. Returns true for every step including the final position. */
+/* Advances slide animation for window id. Returns true while still animating. */
 bool bm_float_step(struct bm_float_mgr *mgr, uint8_t id, int64_t now_ms, double motion_ms,
                    int16_t *x, int16_t *y, uint16_t *w, uint16_t *h);
 /* Advances the transient minimize-to-shelf outline animation. Returns true while active. */

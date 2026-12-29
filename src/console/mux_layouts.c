@@ -154,10 +154,6 @@ bool mux_layout_save_zone(struct mux *m, const char *name, int z, const char **w
         struct bm_zone_window w = bm_zone_window(m->windows, z);
         if (w.width) x = w.x, y = w.y, vw = w.width, vh = w.height;
     }
-    if (m->layouts.number[z]) {
-        const struct bm_layout_slot *zero = &m->layouts.zero[z];
-        x = zero->x, y = zero->y, vw = zero->w, vh = zero->h;
-    }
     fprintf(file, "# Backmux layout 7\nview %d %d %d %d\n", x, y, vw, vh);
     const char *lead = "wide";
     for (int w = 0; w < MUX_MAX_WINDOWS; w++)
@@ -265,10 +261,6 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
     char cwd[BACKMUX_PATH_MAX], failures[3600] = "";
     mux_active_cwd(m, cwd, sizeof(cwd));
     struct pane *placed[36] = {0};
-    if (m->layouts.number[z]) {
-        if (z == mux_view_zone(m)) mux_slot_select(m, 0);
-        else m->layouts.number[z] = 0;
-    }
     int done[4] = {0}, nfailed = 0, detached = 0, others = 0;
     for (int s = 0; s < MUX_SLOTS; s++) others += m->base[s] && zone_of_place(s) != z;
     for (int r = 0, got = 0; r < 36; r++) {

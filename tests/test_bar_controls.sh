@@ -127,14 +127,14 @@ bm send "$target" -k Escape -k C-Space -k r
 check_frame
 bm send "$target" --mouse click,107,3 --mouse click,1,35
 check_frame
-# Unpin Records and click the single pane: it slides up-right (row 1) instead of auto-shelving.
+# Unpin Records and click the single pane: Records stays where the user placed it (row 3), never auto-dodging or auto-shelving.
 bm send "$target" --mouse click,107,3 --mouse click,1,35
 bm wait "$target" --idle 150 --timeout 4000 >/dev/null
 read -r sx sy < <(bm screenshot "$target" | python3 -c '
 import sys
 rows = sys.stdin.read().splitlines()
-assert "Record Manager" in rows[1], f"expected Records to dodge to row 1, got:\n{rows[0]}\n{rows[3]}"
-print(rows[1].index("−"), 1)')
+assert "Record Manager" in rows[3], f"expected Records to stay at row 3, got:\n{rows[0]}\n{rows[3]}"
+print(rows[3].index("−"), 3)')
 # Click '−' to shelve Records -> 1-click ' Records ' pill appears on the left side of the bar.
 bm send "$target" --mouse "click,$sx,$sy"
 x=""

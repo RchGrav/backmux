@@ -6,7 +6,6 @@
 #include "backmux/app_features.h"
 
 void mux_ui_managers_open(struct mux *m) {
-    mux_slots_open(m);
     m->floats = bm_float_mgr_open();
     m->bar = bm_bar_open();
     const char *home = backmux_console_home();
@@ -36,7 +35,6 @@ void mux_ui_managers_open(struct mux *m) {
 }
 
 void mux_ui_managers_close(struct mux *m) {
-    bm_slots_close(m->layouts.bank);
     bm_float_mgr_close(m->floats);
     m->floats = NULL;
     bm_bar_close(m->bar);
@@ -59,8 +57,21 @@ void mux_floats_sync(struct mux *m) {
     float_sync(&m->web_win);
     float_sync(&m->records_win);
     float_sync(&m->launcher_win);
-    if (m->chat && bm_float_is_shelved(m->floats, BM_FLOAT_CHAT) && chat_has_keyboard(m->chat))
-        chat_toggle(m->chat);
+    if (m->chat) {
+        if (bm_float_is_shelved(m->floats, BM_FLOAT_CHAT)) {
+            if (chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+        } else if (chat_visible(m->chat) && !bm_float_is_pinned(m->floats, BM_FLOAT_CHAT)) {
+            int16_t fx = 0, fy = 0;
+            uint16_t fw = 0, fh = 0;
+            if (bm_float_rect(m->floats, BM_FLOAT_CHAT, &fx, &fy, &fw, &fh)) {
+                int cx = 0, cy = 0, cw = 0, ch = 0;
+                chat_rect(m->chat, &cx, &cy, &cw, &ch);
+                if (fx != cx || fy != cy || fw != cw || fh != ch) {
+                    chat_step_aside(m->chat, fx, fy, fw, fh, m->now);
+                }
+            }
+        }
+    }
 }
 
 bool mux_floats_step(struct mux *m) {
@@ -125,7 +136,6 @@ void mux_floats_on_pane_focus(struct mux *m, const struct pane *p) {
     if (!m->floats || !p || !p->visible) {
         return;
     }
-    mux_chat_avoid(m, m->active, false);
     if (m->chat && chat_visible(m->chat) && !bm_float_is_shelved(m->floats, BM_FLOAT_CHAT)) {
         int cx = 0, cy = 0, cw = 0, ch = 0;
         chat_rect(m->chat, &cx, &cy, &cw, &ch);

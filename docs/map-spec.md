@@ -134,7 +134,15 @@ on, the first visible name bar also shows it when space permits.
    layout saves the ratios of every adjusted window in the zone, one `split`
    line each, and loading it brings them back. Why per window: a drag in one
    window leaves every other window as it was, and a band's divider can sit
-   off a subquad boundary without crossing a process.
+   off a subquad boundary without crossing a process. Ctrl-Space Alt-1 to Alt-5
+   place the processes of the active process’s pane as tmux's preset layouts do
+   (even-horizontal, even-vertical, main-horizontal, main-vertical,
+   tiled), the active process as the main one, and give the pane's two
+   columns and two rows even ratios in the window (even-horizontal its
+   columns only, even-vertical its rows only). A process stays in its pane, so a preset
+   places at most 2 processes (the even layouts), 3 (the main layouts), or 4
+   (tiled); a pane with more is left as it is, with a notice
+   (`src/console/mux_preset.c`).
 4. [Residency and pane expansion](#residency-and-pane-expansion) determine
    which pane gets unused space. An empty window displays “No processes here”.
 5. Backmux fits each visible process to its assigned rectangle. A process
@@ -231,28 +239,14 @@ check the sizes received by processes.
    **(filled in)** While no process is on screen, typed keys reach no
    program, and a notice says "no process on screen". Why: the active process is
    out of sight, and keys sent to it would land unseen.
-3. **Custom Layouts (Separate Layout Panel — target contract, see [SPEC-STATUS.md](SPEC-STATUS.md)).**
-   Ctrl-Space 1–9 selects a custom layout slot in the current zone;
-   Ctrl-Space 0 restores the base arrangement (Layout 0).
-   - **Two separate windows (non-negotiable):** The **Window Panel**
-     always displays **Layout 0** (where every process actually lives,
-     with process names and agent colors) and MUST NEVER be replaced or
-     taken over by the Layout Panel. The **Layout Panel** is a separate
-     floating window so both can remain open side-by-side while
-     arranging screen positions and splits.
-   - **Positions, splits, and per-pane detach:** Each custom layout maps
-     Layout 0 home positions onto screen positions, preserves pane split
-     affinities (`[|]`/`[-]`) and divider ratios (`columns`/`rows`), and
-     supports detaching/removing individual positions from the custom
-     layout without ending those processes or deleting the whole layout.
-   - **Consistent new-pane placement:** Opening a new pane while in a
-     custom layout must never exile it off-screen or yank the viewport
-     using mismatched Layout 0 vs. projected coordinates.
-   - **UI and CLI reachability:** Custom Layouts 1–9 must be reachable
-     both by keyboard (`Ctrl-Space 1–9`) and by mouse UI controls (not
-     only after a slot has already been saved). Saved slots appear
-     between the map buttons; deleting the active slot returns to
-     layout 0 and leaves all processes running.
+3. **Ctrl-Space 1–9 (current live behavior).** The window goes to that
+   pane of the zone on screen, and its first process becomes active. For
+   an empty pane, a notice says "pane N is empty".
+   *(Target future contract for Custom Layouts — see [SPEC-STATUS.md](SPEC-STATUS.md):
+   when Custom Layouts `1–9` are built properly, the **Window Panel**
+   remains Layout 0 ground truth and is NEVER replaced; the **Layout Panel**
+   must be a separate floating window with consistent new-pane placement,
+   preserved split ratios, per-pane detach, and mouse + keyboard entry.)*
 4. **Ctrl-Space t.** Terminal zones opens (section 10). Arrows select
    an adjacent zone. Digits select a numbered zone. Switching restores
    that zone’s window, or keeps the current window on a first visit.

@@ -336,7 +336,7 @@ static int show_page(const char *topic, bool full, size_t page) {
         return backmux_help_print_view("menus/keyboard", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcmp(topic, "zones")) topic = "terminal";
     if (!strcasecmp(topic, "keys") || (full && !strcmp(topic, "keyboard"))) { /* the keys pages, one source with the Ctrl-Space ? panel */
-        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/custom-layouts", "keys/terminal", "keys/more", "keys/mouse"};
+        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more", "keys/mouse"};
         return bm_print_help(keys, sizeof(keys) / sizeof(keys[0]), &view) ? 0 : BACKMUX_EXIT_USAGE;
     }
     static const char *const sections[] = {"guides/", "reference/", "extra/", "tasks/", "menus/", "keys/"};

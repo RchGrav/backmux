@@ -25,7 +25,6 @@ mod feedback;
 mod fill;
 mod fixed_id;
 mod float_mgr;
-mod float_place;
 mod float_shelf;
 #[cfg(all(not(test), feature = "api-core"))]
 mod help;
@@ -46,7 +45,6 @@ mod web_server;
 mod launch;
 #[cfg(all(not(test), feature = "api-core"))]
 mod layout;
-mod layout_slots;
 #[cfg(all(not(test), feature = "api-core"))]
 mod log_reader;
 #[cfg(all(not(test), feature = "api-core"))]

@@ -251,7 +251,7 @@ static void grid_starts(int total, int n, int *starts) {
 static void band_init(struct band *b, struct mux *m, int rows, int cols) {
     b->m = m, b->w = mux_view_w(m), b->h = mux_view_h(m);
     mux_split_ratios(m, b->ratio[0], b->ratio[1]);
-    for (int c = 0; c < b->w * b->h; c++) b->owned[c] = mux_place_owner(mux_display_wide(m), mux_display_map(m), m->vx + c % b->w, m->vy + c / b->w) != NULL;
+    for (int c = 0; c < b->w * b->h; c++) b->owned[c] = mux_view_place(m, m->vx + c % b->w, m->vy + c / b->w) != NULL;
     grid_starts(cols, b->w, b->grid[0]);
     /* Every name bar below the first occupies a divider. Reserve the
      * top bar before sharing content rows, including during a drag. */

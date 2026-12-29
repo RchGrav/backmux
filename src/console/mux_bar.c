@@ -141,15 +141,6 @@ static void draw_bar(struct mux *m, bool try_drain) {
         in_view[mux_slot_window((m->vy + q / vw) * MUX_MAP + m->vx + q % vw) % 9] = true;
     static const unsigned bit[2][3] = {{0x01, 0x02, 0x04}, {0x08, 0x10, 0x20}};
     for (int map = 0; map < 2; map++) {
-        if (map == 1) {
-            unsigned mask = bm_slots_mask(m->layouts.bank, zone);
-            for (int number = 1; number <= 9; number++) {
-                if (!(mask & (1u << number))) continue;
-                bool selected = mux_slot_number(m) == number;
-                ITEM(BM_BTN_WINDOWS, 0, 98, selected ? &ST_WIN_CUR : &ST_WIN, BA_LAYOUT, number);
-                snprintf(b->full, sizeof(b->full), "%d", number);
-            }
-        }
         const bool *lit = map == 0 ? in_view : z_view;
         unsigned dots[2] = {0, 0};
         for (int w = 0; w < 9; w++)
@@ -464,7 +455,6 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
     if (act != BA_HELP) m->help_ui.focused = false;
     m->dirty = true;
     switch (act) {
-    case BA_LAYOUT: mux_slot_select(m, payload); return;
     case BA_MENU:
         mux_menu_toggle(m, hit_x0(m, BA_MENU));
         return;

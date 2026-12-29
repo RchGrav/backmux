@@ -295,21 +295,12 @@ void mux_advertise(struct mux *m) {
     free(buf);
 }
 
-/* Chat owns its slide and drag state. Use the same placement as the other
- * windows, measured from the saved position even mid-slide. */
+/* Floating Chat stays where the user placed it; pane focus or outside clicks
+ * must never auto-move or auto-hide Chat. */
 void mux_chat_avoid(struct mux *m, struct pane *p, bool always) {
-    struct chat *c = m->chat;
-    if (!c || !chat_visible(c) || !p || !p->visible) return;
-    if (m->floats && bm_float_is_pinned(m->floats, BM_FLOAT_CHAT)) return;
-    if (!always && chat_has_keyboard(c)) return;
-    int top = mux_info_on(m) ? p->brow : p->row;
-    struct bm_float_area home;
-    chat_home_rect(c, &home.x, &home.y, &home.w, &home.h);
-    struct bm_float_area pos = bm_float_place(home, (struct bm_float_area){0},
-        (struct bm_float_area){p->col, top, p->cols, p->row + p->rows - top}, m->tcols, m->arows);
-    if (pos.x == home.x && pos.y == home.y) chat_come_back(c, m->now);
-    else chat_step_aside(c, pos.x, pos.y, pos.w, pos.h, m->now);
-    m->dirty = true;
+    (void)m;
+    (void)p;
+    (void)always;
 }
 
 void mux_chat_click(struct mux *m, int row, int col) {
@@ -318,9 +309,7 @@ void mux_chat_click(struct mux *m, int row, int col) {
     if (chat_covers(c, row, col)) {
         chat_come_back(c, m->now);
         m->dirty = true;
-        return;
     }
-    mux_chat_avoid(m, mux_pane_at(m, row, col), true);
 }
 
 bool mux_chat_quick_keys(struct mux *m) {

@@ -29,12 +29,11 @@
 #include "mux_map.h"
 #include "mux_panel.h"
 #include "mux_settings.h"
-#include "mux_slots.h"
 #define MUX_PLAY_FRAME_MS 4  /* playback renders up to 250 Hz (240 Hz / 256 Hz sub-beats) */
 #define MUX_FRAME_MS 16      /* output is drawn at most this often */
 #define MUX_LOOK_MS 250      /* fallback chat/inbox refresh without OS dir watches */
 #define MUX_STATS_MS 1000 /* how often the counts, the load and the panes' stats are read */
-#define MUX_BAR_ITEMS 49
+#define MUX_BAR_ITEMS 40
 
 /* Ctrl-Space sends NUL; the following unmodified key selects a command. */
 #define KEY_PREFIX 0x00 /* the default; --detach-keys may name another lead key */
@@ -126,7 +125,7 @@ struct pick {
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_TODO, BA_INFO, BA_MENU, BA_LOCK,
                BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_EFFECTS, BA_WEATHER,
-               BA_SHELF, BA_SHELF_ITEM, BA_PINNED_PANE, BA_SERVER, BA_VAULT, BA_LAYOUT };
+               BA_SHELF, BA_SHELF_ITEM, BA_PINNED_PANE, BA_SERVER, BA_VAULT };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -180,7 +179,6 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     struct bm_zoom_peek *zoom_peek; /* Rust-owned non-destructive zoom/peek, bar pins, Window Panel menu */
-    struct mux_slots layouts;
     struct bm_float_mgr *floats;    /* Rust-owned float geometry, Pin, dodge, Shelf (N) */
     struct bm_bar *bar;             /* Rust-owned bottom bar layout, Menu, Button Manager */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
