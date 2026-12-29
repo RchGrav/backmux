@@ -64,11 +64,12 @@ run_native_smoke() {
 # The screen verbs on a TTY process: -dt, wait --match, send, screenshot text and PNG,
 # the saved final screen, and docker-wait exit codes.
 run_screen_smoke() {
-  local tmp home h
+  local tmp home
   tmp=$(mktemp -d)
   home="$tmp/home"
   mkdir -p "$home"
   h() { env HOME="$home" ./backmux "$@"; }
+  # shellcheck disable=SC2016
   h -dt --name scr -- /bin/sh -c 'stty -echo; echo ready; read -r l; echo "got:$l"; exit 3' >/dev/null ||
     fail "screen smoke: -dt launch failed"
   h wait scr --match ready --timeout 10000 || fail "screen smoke: wait --match ready failed"
@@ -91,17 +92,24 @@ if [ -n "$expected_arch" ] && [ "$actual_arch" != "$expected_arch" ]; then
 fi
 
 version=$(bash .github/scripts/resolve_version.sh --base)
+cc_bin="${CC:-clang}"
+cargo_profile="${CARGO_PROFILE:-dev-fast}"
+th_target="${TH_TARGET:-}"
 
 make_args=(
-  CC=clang
+  "CC=${cc_bin}"
+  "CARGO_PROFILE=${cargo_profile}"
   STATIC_LDFLAGS=
   TH_CARGOFLAGS=--lib
-  CFLAGS=-std=c11\ -Wall\ -Wextra\ -Wpedantic\ -Werror\ -O2
+  'CFLAGS=-std=c11 -Wall -Wextra -Wpedantic -Werror -O2'
 )
+if [ -n "$th_target" ]; then
+  make_args+=("TH_TARGET=${th_target}")
+fi
 
 jobs=$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 if [ "${BACKMUX_SKIP_REBUILD:-0}" != 1 ]; then
-  make clean
+  # Preserve warm incremental C/Rust objects; never run an unconditional make clean.
   make -j"$jobs" "${make_args[@]}"
 fi
 
@@ -119,6 +127,7 @@ esac
 run_native_smoke
 run_screen_smoke
 
+# Pure C unit test (no Rust prerequisites); honors CC/CARGO_PROFILE/STATIC_LDFLAGS=.
 make -j"$jobs" screen-test "${make_args[@]}"
 echo "Checking version selection"
 bash tests/test_version_makefile.sh

@@ -6,6 +6,7 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, labeled]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -14,89 +15,493 @@ concurrency:
 # Linux lanes use ubuntu-24.04, not ubuntu-latest: on 2026-12-10 some ubuntu-26.04
 # runners fetched no Ubuntu package archive, so apt could not find micro.
 jobs:
-  build-and-test:
-    name: Linux user-runner (${{ matrix.cc }})
+  changes:
+    name: Detect changed areas
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+      c_src: ${{ steps.filter.outputs.c_src }}
+      rust: ${{ steps.filter.outputs.rust }}
+      libth: ${{ steps.filter.outputs.libth }}
+      web: ${{ steps.filter.outputs.web }}
+      installer: ${{ steps.filter.outputs.installer }}
+      ci: ${{ steps.filter.outputs.ci }}
+      run_tier2: ${{ steps.filter.outputs.run_tier2 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          submodules: false
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          PR_HAS_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          set -euo pipefail
+          run_tier2=false
+          if [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$PR_HAS_FULL_CI" = "true" ]; then
+            run_tier2=true
+          fi
+          emit() {
+            printf 'docs_only=%s\nc_src=%s\nrust=%s\nlibth=%s\nweb=%s\ninstaller=%s\nci=%s\nrun_tier2=%s\n' \
+              "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$run_tier2" >> "$GITHUB_OUTPUT"
+            echo "changes: docs_only=$1 c_src=$2 rust=$3 libth=$4 web=$5 installer=$6 ci=$7 run_tier2=$run_tier2"
+          }
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            emit false true true true true true true; exit 0
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+            files="$(git diff --name-only "$PR_BASE_SHA...HEAD" 2>/dev/null || git diff --name-only "$PR_BASE_SHA" HEAD)"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+            files="$(git diff --name-only "$PUSH_BEFORE_SHA" "$HEAD_SHA")"
+          else
+            emit false true true true true true true; exit 0
+          fi
+          if [ -z "$files" ]; then
+            emit true false false false false false false; exit 0
+          fi
+          docs_only=true c_src=false rust=false libth=false web=false installer=false ci=false
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              # WORKFLOW.md and third_party/symphony/* are embedded into crates/backmux.
+              WORKFLOW.md|third_party/symphony/*)
+                docs_only=false; rust=true ;;
+              docs/*|*.md|LICENSE|NOTICE|.gitignore|.editorconfig|CHANGELOG*) ;;
+              crates/libth|crates/libth/*)
+                docs_only=false; libth=true; rust=true ;;
+              crates/*|Cargo.toml|Cargo.lock|scripts/symphony_*|scripts/recipes/*)
+                docs_only=false; rust=true ;;
+              src/*|include/*|third_party/libvterm/*|third_party/dejavu/*|tests/*|experiments/*)
+                docs_only=false; c_src=true
+                case "$f" in
+                  tests/test_version_makefile.sh|tests/test_release_installer.sh|tests/test_source_installer.sh)
+                    installer=true ;;
+                esac ;;
+              web/*)
+                docs_only=false; web=true ;;
+              install.sh|install-source.sh|scripts/release_build.sh|scripts/bump_version.sh|scripts/check_version_sync.sh|.github/scripts/resolve_version.sh|.github/scripts/package_tarball.sh|.github/scripts/prepare_installer.sh)
+                docs_only=false; installer=true; ci=true ;;
+              .github/*|Makefile|scripts/ci.sh|scripts/lint_*|scripts/test_root.sh|scripts/check_rust.sh|scripts/gen_*|scripts/check_shims.sh|scripts/build_*)
+                docs_only=false; ci=true ;;
+              *)
+                docs_only=false; c_src=true; rust=true ;;
+            esac
+          done <<< "$files"
+          emit "$docs_only" "$c_src" "$rust" "$libth" "$web" "$installer" "$ci"
+
+  # ===========================================================================
+  # Tier 1 — Fast Blocking PR Gate (Hard Budget: <= 5 min warm)
+  # ===========================================================================
+  lint:
+    name: Lint & version sync
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - name: Run lints and version-sync check
+        run: |
+          make lint
+          bash scripts/check_version_sync.sh
+
+  rust-checks:
+    name: Rust tests, clippy & SBOM
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-checks
+      - name: Run libth tests and clippy
+        if: needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true'
+        run: |
+          cargo test --locked -p libth
+          cargo test --locked -p libth --lib --no-default-features
+          cargo clippy --locked -p libth --all-targets -- -D warnings
+          cargo clippy --locked -p libth --all-targets --no-default-features -- -D warnings
+      - name: Run workspace tests, clippy, and modular SBOM checks
+        run: |
+          cargo test --locked -p backmux-app -p backmux
+          check_sbom() {
+            local label="$1" flags="$2" tree bad; shift 2
+            # shellcheck disable=SC2086
+            tree=$(cargo tree --locked -p backmux-app --edges normal $flags --prefix none)
+            for bad in "$@"; do
+              if printf '%s\n' "$tree" | grep -Eq "^${bad} v"; then
+                echo "FAILED: SBOM ($label) contains forbidden crate $bad" >&2; exit 1
+              fi
+            done
+            echo "SBOM ok ($label)"
+          }
+          check_sbom mux "--no-default-features --features web,monty,fx,player" \
+            rusqlite liquid serde_yaml_ng shlex
+          check_sbom slim "--no-default-features --features api-core" \
+            rusqlite liquid serde_yaml_ng shlex axum tokio reqwest rustls instant-acme monty resvg
+          cargo clippy --locked -p backmux-app --no-default-features --features web,monty,fx,player -- -D warnings
+          cargo clippy --locked -p backmux-app --no-default-features --features api-core -- -D warnings
+
+  web-checks:
+    name: Web unit tests, build check & lint
+    needs: [changes]
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install, test, check, and lint web workspace
+        run: cd web && npm ci && npm test && npm run check && npm run lint
+
+  build-linux:
+    name: Build Linux binaries (dev-fast)
+    needs: [changes]
+    if: needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-dev-fast
+      - name: Install ccache
+        run: bash .github/scripts/ubuntu_packages.sh ccache
+      - name: Cache ccache objects
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-gcc-${{ hashFiles('Makefile', 'include/**/*.h') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-gcc-${{ hashFiles('Makefile', 'include/**/*.h') }}-
+            ccache-linux-gcc-
+      - name: Build static, dynamic, test, shim, viewer, and probe binaries once
+        env:
+          CCACHE_COMPRESS: '1'
+          CCACHE_MAXSIZE: 512M
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          make -j"$(nproc)" CC="ccache gcc" CARGO_PROFILE=dev-fast \
+            CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2" \
+            backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
+            th6_text stream_probe target/dev-fast/libbackmux.a
+          cargo build --locked --profile dev-fast -p backmux --example terminal-history
+          mkdir -p target/release/examples
+          [ -x target/release/examples/th6_text ] || cp -p target/dev-fast/examples/th6_text target/release/examples/th6_text
+          [ -x target/release/examples/stream_probe ] || cp -p target/dev-fast/examples/stream_probe target/release/examples/stream_probe
+          ccache -s
+      - name: Upload prebuilt Linux binaries and probes
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-prebuilt-bins
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            backmux
+            backmux-dynamic
+            backmux-test
+            backmux-shim
+            viewer-demo
+            target/dev-fast/examples/th6_text
+            target/dev-fast/examples/stream_probe
+            target/dev-fast/examples/terminal-history
+            target/release/examples/th6_text
+            target/release/examples/stream_probe
+            obj/platform/paths-static.o
+            obj/core/util.o
+            obj/core/json.o
+      - name: Upload prebuilt Rust static archives for C unit tests
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-c-unit-archives
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            target/dev-fast/libth.a
+            target/dev-fast/libbackmux.a
+            target/dev-fast/libbackmux_app.a
+
+  fast-tests:
+    name: Fast C unit tests & targeted smoke
+    needs: [changes, build-linux]
+    if: needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-prebuilt-bins
+          path: .
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-c-unit-archives
+          path: target/dev-fast
+      - name: Restore permissions and install fast-test tools
+        run: |
+          chmod +x backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
+            target/dev-fast/examples/th6_text target/dev-fast/examples/stream_probe \
+            target/dev-fast/examples/terminal-history \
+            target/release/examples/th6_text target/release/examples/stream_probe
+          bash .github/scripts/ubuntu_packages.sh strace ccache
+          bash .github/scripts/test_namespaces.sh
+      - name: Restore ccache objects (read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-gcc-${{ hashFiles('Makefile', 'include/**/*.h') }}-
+          restore-keys: ccache-linux-gcc-
+      - name: Run all 10 C unit tests in parallel (zero Rust recompile)
+        env:
+          CCACHE_READONLY: '1'
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          make -j"$(nproc)" CC="ccache gcc" CARGO_PROFILE=dev-fast \
+            CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2" \
+            TH_SRCS= CORE_SRCS= APP_SRCS= \
+            history-test shim-oauth-test home-test screen-test marks-test \
+            lines-test crt-frame-test folder-browser-test fx-test viewer-test
+      - name: Run targeted fast smoke tests
+        env:
+          BACKMUX_IDLE_WAIT_S: '2'
+          BACKMUX_TEST_BIN: ./backmux-test
+          BACKMUX_SHIM_BIN: ./backmux-shim
+        run: |
+          bash tests/test_static_resolver.sh
+          bash tests/test_events_step2.sh
+          bash tests/test_040_dockerish.sh
+      - name: Run version & installer checks
+        if: needs.changes.outputs.installer == 'true' || needs.changes.outputs.ci == 'true'
+        run: |
+          bash tests/test_version_makefile.sh
+          bash tests/test_release_installer.sh
+
+  static-analysis:
+    name: Static analysis (cppcheck)
+    needs: [changes]
+    if: needs.changes.outputs.c_src == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: false
+      - name: Install and run parallel cppcheck
+        run: |
+          bash .github/scripts/ubuntu_packages.sh cppcheck
+          cppcheck -j"$(nproc)" --enable=warning,performance,portability \
+            --error-exitcode=1 --max-configs=1 \
+            --suppress=missingIncludeSystem --suppress=normalCheckLevelMaxBranches \
+            --std=c11 -Iinclude src/
+
+  # ===========================================================================
+  # Tier 2 — Heavy Regression & Cross-Platform Matrix
+  # Runs on push to main/dev, workflow_dispatch, or PR labeled `full-ci`.
+  # ===========================================================================
+  linux-e2e-shard:
+    name: Linux E2E shard (${{ matrix.shard }})
+    needs: [changes, build-linux]
+    if: needs.changes.outputs.run_tier2 == 'true' && (needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        cc: [gcc, clang]
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: true
-      - name: Install the TUIs the screen tests drive
-        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces
-        run: bash .github/scripts/test_namespaces.sh
-      - name: Build static and dynamic with strict warnings, then run regression suite
+      - name: Install test TUIs and verify namespaces
         run: |
-          make clean
-          make -j"$(nproc)" CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
-          make clean
-          make -j"$(nproc)" backmux-dynamic CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
-          make -j"$(nproc)" test CC=${{ matrix.cc }} CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
-
-  privilege-delegation-test:
-    name: Linux privilege-delegation lane (non-root, elevates per-test)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
+          bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+          bash .github/scripts/test_namespaces.sh
+      - uses: actions/download-artifact@v7
         with:
-          submodules: true
-      - name: Install the TUIs the screen tests drive
-        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces
-        run: bash .github/scripts/test_namespaces.sh
-      - name: Run the suite as a non-root user that sudo-elevates per test (skips are failures)
-        run: bash scripts/test_root.sh
-
-  root-runner:
-    name: Linux root-runner lane (suite run as root)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: true
-      - name: Install the TUIs the screen tests drive
-        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces
-        run: bash .github/scripts/test_namespaces.sh
-      - name: Build and run the suite as root (it acts as a throwaway user per test)
+          name: linux-prebuilt-bins
+          path: .
+      - name: Run sharded regression suite (zero Rust recompile)
+        env:
+          BACKMUX_TEST_BIN: ./backmux-test
+          BACKMUX_TEST_SHARD: ${{ matrix.shard }}
         run: |
-          checkout=$(mktemp -d)
-          chmod 755 "$checkout"
-          git archive HEAD | tar -xf - -C "$checkout"
-          git -C crates/libth archive --prefix=crates/libth/ HEAD | tar -xf - -C "$checkout"
-          sudo env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
-            PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-            make -C "$checkout" test CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
+          chmod +x backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
+            target/dev-fast/examples/th6_text target/dev-fast/examples/stream_probe \
+            target/dev-fast/examples/terminal-history \
+            target/release/examples/th6_text target/release/examples/stream_probe
+          bash tests/test_backmux.sh
+      - name: Run standalone test scripts in parallel (shard 1/3)
+        if: matrix.shard == '1/3'
+        env:
+          BACKMUX_SKIP_BUILD: '1'
+          BACKMUX_IDLE_WAIT_S: '2'
+          CARGO_PROFILE: dev-fast
+        run: |
+          BACKMUX_TEST_BIN="$PWD/backmux-test" BACKMUX_SHIM_BIN="$PWD/backmux-shim" \
+            make -j"$(nproc)" test-scripts BACKMUX_SKIP_BUILD=1 CARGO_PROFILE=dev-fast
+
+  linux-clang-build:
+    name: Linux Clang -Werror build
+    needs: [changes]
+    if: needs.changes.outputs.run_tier2 == 'true' && (needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-clang-dev-fast
+      - name: Install ccache
+        run: bash .github/scripts/ubuntu_packages.sh ccache
+      - name: Cache ccache objects (clang)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-clang-${{ hashFiles('Makefile', 'include/**/*.h') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-clang-${{ hashFiles('Makefile', 'include/**/*.h') }}-
+            ccache-linux-clang-
+      - name: Verify static, dynamic, and test builds with Clang -Werror
+        env:
+          CCACHE_COMPRESS: '1'
+          CCACHE_MAXSIZE: 512M
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          make -j"$(nproc)" CC="ccache clang" CARGO_PROFILE=dev-fast \
+            CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2" \
+            backmux backmux-dynamic backmux-test
+          ccache -s
+
+  privilege-delegation:
+    name: Linux privilege-delegation lane (root/sudo tests)
+    needs: [changes, build-linux]
+    if: needs.changes.outputs.run_tier2 == 'true' && (needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - name: Install test TUIs and verify namespaces
+        run: |
+          bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+          bash .github/scripts/test_namespaces.sh
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-prebuilt-bins
+          path: .
+      - name: Run scoped privilege-sensitive suite (zero Rust recompile)
+        run: |
+          chmod +x backmux-test backmux-shim viewer-demo
+          BACKMUX_PREBUILT_TEST_BIN="$PWD/backmux-test" BACKMUX_ROOT_ONLY=1 bash scripts/test_root.sh
 
   fifo-console:
-    name: Linux FIFO console lanes (forced, and with Unix sockets denied)
+    name: Linux FIFO console & socket-ban lane
+    needs: [changes, build-linux]
+    if: needs.changes.outputs.run_tier2 == 'true' && (needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: true
-      - name: Install the TUIs the screen tests drive
+      - name: Install test TUIs
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Suite with every console forced onto FIFOs
-        run: BACKMUX_CONSOLE_TRANSPORT=fifo make test CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
-      - name: Suite with Unix sockets denied, as some sandboxes do (the fallback runs for real)
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-prebuilt-bins
+          path: .
+      - name: Run console/transport tests forced onto FIFOs and with sockets denied
+        env:
+          BACKMUX_TEST_BIN: ./backmux-test
+          BACKMUX_TEST_ONLY: 'fifo|console|attach|broker|socket|transport|pipe_input'
         run: |
+          chmod +x backmux-test backmux-shim viewer-demo \
+            target/dev-fast/examples/th6_text target/dev-fast/examples/stream_probe \
+            target/release/examples/th6_text target/release/examples/stream_probe
+          BACKMUX_CONSOLE_TRANSPORT=fifo bash tests/test_backmux.sh
           cc -shared -fPIC -o socket-ban.so tests/socket_ban_shim.c -ldl
           LD_PRELOAD="$PWD/socket-ban.so" BACKMUX_TEST_SOCKETS_DENIED=1 bash tests/test_backmux.sh
 
+  sanitizers:
+    name: Linux ASan/UBSan lane
+    needs: [changes]
+    if: needs.changes.outputs.run_tier2 == 'true' && (needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-san-dev-fast
+      - name: Install test dependencies and verify namespaces
+        run: |
+          bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro ccache
+          bash .github/scripts/test_namespaces.sh
+      - name: Cache ccache objects (sanitizers)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-san-${{ hashFiles('Makefile', 'include/**/*.h') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-san-${{ hashFiles('Makefile', 'include/**/*.h') }}-
+            ccache-linux-san-
+      - name: Build and test with ASan/UBSan (SAN=1 isolated obj dirs, dev-fast Rust)
+        env:
+          CCACHE_COMPRESS: '1'
+          CCACHE_MAXSIZE: 512M
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          logs="$RUNNER_TEMP/sanitizer-logs"
+          mkdir -p "$logs"
+          rc=0
+          UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$logs/ubsan" \
+          ASAN_OPTIONS="log_path=$logs/asan" \
+            make -j"$(nproc)" CC="ccache gcc" SAN=1 CARGO_PROFILE=dev-fast \
+              backmux-test backmux-shim viewer-demo th6_text stream_probe \
+              history-test shim-oauth-test home-test screen-test marks-test \
+              lines-test crt-frame-test folder-browser-test fx-test viewer-test || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$logs/ubsan" \
+            ASAN_OPTIONS="log_path=$logs/asan" \
+            BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh || rc=$?
+          fi
+          if ls "$logs"/* >/dev/null 2>&1; then cat "$logs"/*; rc=1; fi
+          exit "$rc"
+
   macos-runtime:
     name: macOS runtime test (${{ matrix.arch }})
+    needs: [changes]
+    if: needs.changes.outputs.run_tier2 == 'true' && (needs.changes.outputs.c_src == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.libth == 'true' || needs.changes.outputs.ci == 'true')
     runs-on: ${{ fromJSON(github.event_name != 'pull_request' && matrix.self_hosted || matrix.hosted) }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
+      # Both self-hosted architectures build natively on mac-studio-arm64 (x86_64
+      # cross-compiles natively to avoid Rosetta LLVM slowdowns); serialize so
+      # they do not contend for CPU/RAM on the same Mac Studio.
+      max-parallel: 1
       fail-fast: false
       matrix:
         include:
@@ -104,66 +509,40 @@ jobs:
             hosted: '"macos-15"'
             arch: arm64
             uname_m: arm64
-          - self_hosted: '["self-hosted", "macOS", "X64", "mac-studio-x64"]'
+            cc: clang
+            rust_target: ''
+          - self_hosted: '["self-hosted", "macOS", "ARM64", "mac-studio-arm64"]'
             hosted: '"macos-15-intel"'
             arch: x86_64
             uname_m: x86_64
+            cc: 'clang -arch x86_64'
+            rust_target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: true
-      - name: Validate runner architecture
-        run: test "$(uname -m)" = "${{ matrix.uname_m }}"
-      - name: Run macOS-specific build and runtime checks
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-dev-fast-${{ matrix.arch }}
+      - name: Build and run macOS runtime checks (dev-fast, native cross-compile for x86_64)
         env:
-          BACKMUX_EXPECT_UNAME_M: ${{ matrix.uname_m }}
-        run: bash ./.github/scripts/test_macos_ci.sh
-
-  sanitizers:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: true
-      - name: Install the TUIs the screen tests drive
-        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces
-        run: bash .github/scripts/test_namespaces.sh
-      - name: Run tests with ASan/UBSan to catch memory and UB regressions
+          TARGET_UNAME_M: ${{ matrix.uname_m }}
+          TARGET_CC: ${{ matrix.cc }}
+          TARGET_RUST: ${{ matrix.rust_target }}
+          CARGO_PROFILE: dev-fast
         run: |
-          make clean
-          # Background brokers/waiters discard stderr: halt on the first
-          # report and keep every report in a log that fails the job.
-          logs="$RUNNER_TEMP/sanitizer-logs"
-          mkdir -p "$logs"
-          # The step runs under bash -e: keep make's status rather than stop
-          # on it, so the reports below are printed even when a test failed.
-          rc=0
-          UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$logs/ubsan" ASAN_OPTIONS="log_path=$logs/asan" \
-            make -j"$(nproc)" test CC=gcc CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -O1 -g -fsanitize=address,undefined" STATIC_LDFLAGS='' LDFLAGS='-fsanitize=address,undefined' TEST_LDFLAGS='-fsanitize=address,undefined' || rc=$?
-          if ls "$logs"/* >/dev/null 2>&1; then cat "$logs"/*; rc=1; fi
-          exit "$rc"
-
-  static-analysis:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: true
-      - name: Install cppcheck
-        run: bash .github/scripts/ubuntu_packages.sh cppcheck
-      - name: Static analysis for suspicious patterns before release
-        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --max-configs=1 --suppress=missingIncludeSystem --suppress=normalCheckLevelMaxBranches --std=c11 -Iinclude src/
-
-  layer-dependencies:
-    name: Check source layout
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: true
-      - name: Check layer dependencies and file sizes
-        run: make lint
+          host_arch="$(uname -m)"
+          jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+          if [ "$host_arch" != "$TARGET_UNAME_M" ]; then
+            rustup target add "$TARGET_RUST"
+            rm -rf obj obj-test gen
+            make -j"$jobs" CC="$TARGET_CC" TH_TARGET="$TARGET_RUST" \
+              CARGO_PROFILE=dev-fast STATIC_LDFLAGS='' TH_CARGOFLAGS=--lib \
+              CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2'
+            arch -x86_64 env BACKMUX_EXPECT_UNAME_M="$TARGET_UNAME_M" \
+              BACKMUX_SKIP_REBUILD=1 CC="$TARGET_CC" CARGO_PROFILE=dev-fast \
+              bash ./.github/scripts/test_macos_ci.sh
+          else
+            BACKMUX_EXPECT_UNAME_M="$TARGET_UNAME_M" CC=clang CARGO_PROFILE=dev-fast \
+              bash ./.github/scripts/test_macos_ci.sh
+          fi

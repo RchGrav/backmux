@@ -1,0 +1,344 @@
+name: Nightly Full Regression
+
+on:
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+# Exhaustive Tier-2/nightly verification: full idle waits (BACKMUX_IDLE_WAIT_S=10),
+# full root-runner, full privilege-delegation, full FIFO & socket-ban suites,
+# ASan/UBSan, and macOS arm64 + x86_64 runtime validation.
+jobs:
+  build-linux:
+    name: Build Linux binaries (nightly)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-dev-fast
+      - name: Install ccache
+        run: bash .github/scripts/ubuntu_packages.sh ccache
+      - name: Cache ccache objects
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-gcc-${{ hashFiles('Makefile', 'include/**/*.h') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-gcc-${{ hashFiles('Makefile', 'include/**/*.h') }}-
+            ccache-linux-gcc-
+      - name: Build static, dynamic, test, shim, viewer, and probe binaries once
+        env:
+          CCACHE_COMPRESS: '1'
+          CCACHE_MAXSIZE: 512M
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          make -j"$(nproc)" \
+            CC="ccache gcc" \
+            CARGO_PROFILE=dev-fast \
+            CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2" \
+            backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
+            th6_text stream_probe target/dev-fast/libbackmux.a
+          cargo build --locked --profile dev-fast -p backmux --example terminal-history
+          mkdir -p target/release/examples
+          [ -x target/release/examples/th6_text ] || cp -p target/dev-fast/examples/th6_text target/release/examples/th6_text
+          [ -x target/release/examples/stream_probe ] || cp -p target/dev-fast/examples/stream_probe target/release/examples/stream_probe
+      - name: Upload nightly Linux binaries
+        uses: actions/upload-artifact@v6
+        with:
+          name: nightly-linux-bins
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            backmux
+            backmux-dynamic
+            backmux-test
+            backmux-shim
+            viewer-demo
+            target/dev-fast/examples/th6_text
+            target/dev-fast/examples/stream_probe
+            target/dev-fast/examples/terminal-history
+            target/release/examples/th6_text
+            target/release/examples/stream_probe
+            obj/platform/paths-static.o
+            obj/core/util.o
+            obj/core/json.o
+      - name: Upload nightly Rust static archives
+        uses: actions/upload-artifact@v6
+        with:
+          name: nightly-c-unit-archives
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            target/dev-fast/libth.a
+            target/dev-fast/libbackmux.a
+            target/dev-fast/libbackmux_app.a
+
+  linux-full-e2e:
+    name: Linux full E2E shard (${{ matrix.shard }})
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - name: Install test dependencies
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro strace
+      - name: Check user namespaces
+        run: bash .github/scripts/test_namespaces.sh
+      - name: Download nightly Linux binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: nightly-linux-bins
+          path: .
+      - name: Download nightly Rust archives (shard 1/3)
+        if: matrix.shard == '1/3'
+        uses: actions/download-artifact@v7
+        with:
+          name: nightly-c-unit-archives
+          path: target/dev-fast
+      - name: Restore executable permissions
+        run: |
+          chmod +x backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
+            target/dev-fast/examples/th6_text target/dev-fast/examples/stream_probe \
+            target/dev-fast/examples/terminal-history \
+            target/release/examples/th6_text target/release/examples/stream_probe
+      - name: Run sharded regression suite
+        env:
+          BACKMUX_TEST_BIN: ./backmux-test
+          BACKMUX_TEST_SHARD: ${{ matrix.shard }}
+          BACKMUX_IDLE_WAIT_S: '10'
+        run: bash tests/test_backmux.sh
+      - name: Run full standalone scripts, C unit tests, and static resolver (shard 1/3)
+        if: matrix.shard == '1/3'
+        env:
+          BACKMUX_SKIP_BUILD: '1'
+          BACKMUX_IDLE_WAIT_S: '10'
+          CARGO_PROFILE: dev-fast
+        run: |
+          bash tests/test_static_resolver.sh
+          BACKMUX_TEST_BIN="$PWD/backmux-test" BACKMUX_SHIM_BIN="$PWD/backmux-shim" \
+            make -j"$(nproc)" test-scripts BACKMUX_SKIP_BUILD=1 CARGO_PROFILE=dev-fast
+          make -j"$(nproc)" \
+            CARGO_PROFILE=dev-fast \
+            CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2" \
+            TH_SRCS= CORE_SRCS= APP_SRCS= \
+            history-test shim-oauth-test home-test screen-test marks-test \
+            lines-test crt-frame-test folder-browser-test fx-test viewer-test
+
+  root-runner:
+    name: Linux root-runner lane (full suite as root)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-dev-fast
+      - name: Install the TUIs the screen tests drive
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+      - name: Check user namespaces
+        run: bash .github/scripts/test_namespaces.sh
+      - name: Build and run the full suite as root (acts as throwaway user per test)
+        run: |
+          checkout=$(mktemp -d)
+          chmod 755 "$checkout"
+          git archive HEAD | tar -xf - -C "$checkout"
+          git -C crates/libth archive --prefix=crates/libth/ HEAD | tar -xf - -C "$checkout"
+          sudo env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+            PATH="$PATH" \
+            CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
+            RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+            BACKMUX_IDLE_WAIT_S=10 \
+            make -C "$checkout" -j"$(nproc)" test \
+              CARGO_PROFILE=dev-fast \
+              CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
+
+  privilege-delegation:
+    name: Linux full privilege-delegation lane
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - name: Install the TUIs the screen tests drive
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+      - name: Check user namespaces
+        run: bash .github/scripts/test_namespaces.sh
+      - name: Download nightly Linux binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: nightly-linux-bins
+          path: .
+      - name: Restore executable permissions
+        run: |
+          chmod +x backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
+            target/dev-fast/examples/th6_text target/dev-fast/examples/stream_probe \
+            target/dev-fast/examples/terminal-history \
+            target/release/examples/th6_text target/release/examples/stream_probe
+      - name: Run full suite as non-root sudoer (zero Rust recompile)
+        env:
+          BACKMUX_IDLE_WAIT_S: '10'
+        run: |
+          BACKMUX_PREBUILT_TEST_BIN="$PWD/backmux-test" \
+            BACKMUX_ROOT_ONLY=0 \
+            bash scripts/test_root.sh
+
+  fifo-console:
+    name: Linux full FIFO console & socket-ban lane
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - name: Install the TUIs the screen tests drive
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+      - name: Download nightly Linux binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: nightly-linux-bins
+          path: .
+      - name: Restore executable permissions
+        run: |
+          chmod +x backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
+            target/dev-fast/examples/th6_text target/dev-fast/examples/stream_probe \
+            target/dev-fast/examples/terminal-history \
+            target/release/examples/th6_text target/release/examples/stream_probe
+      - name: Full suite with every console forced onto FIFOs
+        env:
+          BACKMUX_CONSOLE_TRANSPORT: fifo
+          BACKMUX_IDLE_WAIT_S: '10'
+          BACKMUX_SKIP_BUILD: '1'
+          CARGO_PROFILE: dev-fast
+        run: |
+          BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
+          BACKMUX_TEST_BIN="$PWD/backmux-test" BACKMUX_SHIM_BIN="$PWD/backmux-shim" \
+            make -j"$(nproc)" test-scripts BACKMUX_SKIP_BUILD=1 CARGO_PROFILE=dev-fast
+      - name: Full suite with Unix sockets denied (LD_PRELOAD shim)
+        env:
+          BACKMUX_TEST_BIN: ./backmux-test
+          BACKMUX_TEST_SOCKETS_DENIED: '1'
+          BACKMUX_IDLE_WAIT_S: '10'
+        run: |
+          cc -shared -fPIC -o socket-ban.so tests/socket_ban_shim.c -ldl
+          LD_PRELOAD="$PWD/socket-ban.so" bash tests/test_backmux.sh
+
+  sanitizers:
+    name: Linux full ASan/UBSan lane
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-san-dev-fast
+      - name: Install test dependencies
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro ccache
+      - name: Cache ccache objects (sanitizers)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-san-${{ hashFiles('Makefile', 'include/**/*.h') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-san-${{ hashFiles('Makefile', 'include/**/*.h') }}-
+            ccache-linux-san-
+      - name: Check user namespaces
+        run: bash .github/scripts/test_namespaces.sh
+      - name: Run full make test with ASan/UBSan (SAN=1, dev-fast)
+        env:
+          CCACHE_COMPRESS: '1'
+          CCACHE_MAXSIZE: 512M
+          BACKMUX_IDLE_WAIT_S: '10'
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          logs="$RUNNER_TEMP/sanitizer-logs"
+          mkdir -p "$logs"
+          rc=0
+          UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$logs/ubsan" \
+          ASAN_OPTIONS="log_path=$logs/asan" \
+            make -j"$(nproc)" test \
+              CC="ccache gcc" \
+              SAN=1 \
+              CARGO_PROFILE=dev-fast || rc=$?
+          if ls "$logs"/* >/dev/null 2>&1; then
+            cat "$logs"/*
+            rc=1
+          fi
+          exit "$rc"
+
+  macos-runtime:
+    name: macOS runtime test (${{ matrix.arch }})
+    runs-on: [self-hosted, macOS, ARM64, mac-studio-arm64]
+    timeout-minutes: 25
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            uname_m: arm64
+            cc: clang
+            rust_target: ''
+          - arch: x86_64
+            uname_m: x86_64
+            cc: 'clang -arch x86_64'
+            rust_target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-dev-fast-${{ matrix.arch }}
+      - name: Build and run macOS runtime checks
+        env:
+          TARGET_UNAME_M: ${{ matrix.uname_m }}
+          TARGET_CC: ${{ matrix.cc }}
+          TARGET_RUST: ${{ matrix.rust_target }}
+          CARGO_PROFILE: dev-fast
+          BACKMUX_IDLE_WAIT_S: '10'
+        run: |
+          host_arch="$(uname -m)"
+          jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+          if [ "$host_arch" != "$TARGET_UNAME_M" ]; then
+            rustup target add "$TARGET_RUST"
+            rm -rf obj obj-test gen
+            make -j"$jobs" \
+              CC="$TARGET_CC" \
+              TH_TARGET="$TARGET_RUST" \
+              CARGO_PROFILE=dev-fast \
+              STATIC_LDFLAGS='' \
+              TH_CARGOFLAGS=--lib \
+              CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2'
+            arch -x86_64 env \
+              BACKMUX_EXPECT_UNAME_M="$TARGET_UNAME_M" \
+              BACKMUX_SKIP_REBUILD=1 \
+              CC="$TARGET_CC" \
+              CARGO_PROFILE=dev-fast \
+              bash ./.github/scripts/test_macos_ci.sh
+          else
+            BACKMUX_EXPECT_UNAME_M="$TARGET_UNAME_M" \
+              CC=clang \
+              CARGO_PROFILE=dev-fast \
+              bash ./.github/scripts/test_macos_ci.sh
+          fi
