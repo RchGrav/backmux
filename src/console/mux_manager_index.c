@@ -106,9 +106,9 @@ bool mux_record_index_apply_stats(struct mux *m, bool *store_changed) {
         m->n_ended = st.n_ended;
         m->recording_bytes = st.recording_bytes;
         maybe_reconcile(m, slot, &st);
-        if (st.generation != slot->last_pane_gen) {
+        if (store_changed && st.generation != slot->last_pane_gen) {
             slot->last_pane_gen = st.generation;
-            if (store_changed) *store_changed = true;
+            *store_changed = true;
         }
     }
     return true;

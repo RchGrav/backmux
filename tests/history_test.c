@@ -302,7 +302,14 @@ static void scroll_perf_regression(void) {
     mux_manager_key(m, (const unsigned char *)"\x1b", 1);
     assert(m->manager->count == 60);
 
-    /* Event-driven mux_refresh_stats reads counts from RecordIndexActor. */
+    /* Event-driven mux_refresh_stats reads counts from RecordIndexActor,
+     * and mux_record_index_apply_stats(m, NULL) (as called by on_ready) must
+     * NOT consume last_pane_gen before mux_refresh_stats observes store_changed. */
+    bool changed = false;
+    assert(mux_record_index_apply_stats(m, NULL));
+    assert(mux_record_index_apply_stats(m, &changed) && changed);
+    changed = false;
+    assert(mux_record_index_apply_stats(m, &changed) && !changed);
     m->next_stats = 0;
     mux_refresh_stats(m);
     assert(m->n_ended == 60 && m->recording_bytes > 0);
