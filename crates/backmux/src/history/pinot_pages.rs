@@ -215,7 +215,8 @@ fn final_spatial_lines(
     let mut glyphs = GlyphTable::new();
     if let Some(snap) = &kf_rec.glyphs {
         glyphs.restore_snapshot(snap);
-        read_full_with_glyphs(&mut grid, &kf.spatial_snapshot, &mut glyphs)
+        let mut scratch = GlyphTable::new();
+        read_full_with_glyphs(&mut grid, &kf.spatial_snapshot, &mut scratch)
             .map_err(|_| UNREADABLE)?;
     } else {
         glyphs.clear_for_keyframe();
@@ -293,6 +294,14 @@ fn final_spatial_lines(
         }
     }
 
+    if let Some(d) = &last_rec.differential {
+        if (d.spatial_w != 0 && d.spatial_w != spatial.term_cols)
+            || (d.spatial_h, d.spatial_flags) != (spatial.h_spatial, spatial.flags)
+        {
+            return Err(UNREADABLE);
+        }
+    }
+
     if spatial.h_spatial == 0 {
         return Ok(Vec::new());
     }
@@ -332,6 +341,15 @@ pub(crate) fn visit_pinot_archive_lines(
     Ok(())
 }
 
+fn archive_line_count(pa: &PinotArchive, cancelled: &AtomicBool) -> Result<usize, &'static str> {
+    check_abort(cancelled, None)?;
+    let arena = active_logical_arena(pa);
+    let skip = logical_skip(pa, arena);
+    let logical_count = arena.lines[skip..].iter().filter(|l| !l.truncated).count();
+    let spatial = final_spatial_lines(pa, cancelled, None)?;
+    Ok(logical_count + spatial.len())
+}
+
 struct ForwardCursor {
     base_offset: usize,
     offset: usize,
@@ -346,6 +364,11 @@ fn archive_forward_slice(
     cancelled: &AtomicBool,
     mut visit: impl FnMut(usize, &str) -> bool,
 ) -> Result<usize, &'static str> {
+    if cur.stopped || cur.emitted >= cur.limit {
+        let run_len = archive_line_count(pa, cancelled)?;
+        cur.base_offset += run_len;
+        return Ok(run_len);
+    }
     let arena = active_logical_arena(pa);
     let skip = logical_skip(pa, arena);
     let mut run_len = 0usize;
@@ -421,7 +444,7 @@ pub(super) fn paginate_single_archive(
     mut visit: impl FnMut(usize, &str) -> bool,
 ) -> Result<usize, &'static str> {
     if limit == 0 {
-        return Ok(0);
+        return archive_line_count(pa, cancelled);
     }
     if context {
         let (total, tail) = archive_tail_slice(pa, limit, cancelled)?;
@@ -460,11 +483,8 @@ pub(crate) fn paginate_pinot_runs_with(
     if count == 0 {
         return Ok((0, false));
     }
-    if limit == 0 {
-        return Ok((0, true));
-    }
     if context {
-        let (mut chunks, mut collected, mut seen_total, mut saw_any) = (Vec::new(), 0, 0, false);
+        let (mut chunks, mut collected, mut total, mut saw_any) = (Vec::new(), 0, 0, false);
         for run_num in (1..=count).rev() {
             check_abort(cancelled, None)?;
             let Ok((window, _)) = reader.run_window(run_num, None) else {
@@ -477,24 +497,25 @@ pub(crate) fn paginate_pinot_runs_with(
                 continue;
             }
             saw_any = true;
-            let (run_len, tail) = archive_tail_slice(&pa, limit - collected, cancelled)?;
-            seen_total += run_len;
-            collected += tail.len();
-            if !tail.is_empty() {
-                chunks.push(tail);
-            }
-            if collected >= limit {
-                break;
+            if collected < limit {
+                let (run_len, tail) = archive_tail_slice(&pa, limit - collected, cancelled)?;
+                total += run_len;
+                collected += tail.len();
+                if !tail.is_empty() {
+                    chunks.push(tail);
+                }
+            } else {
+                total += archive_line_count(&pa, cancelled)?;
             }
         }
-        let start = seen_total.saturating_sub(collected);
+        let start = total.saturating_sub(collected);
         for (idx, line) in (start..).zip(chunks.into_iter().rev().flatten()) {
             check_abort(cancelled, None)?;
             if !visit(idx, &line) {
-                return Ok((seen_total, saw_any));
+                return Ok((total, saw_any));
             }
         }
-        return Ok((seen_total, saw_any));
+        return Ok((total, saw_any));
     }
     let mut cur = ForwardCursor {
         base_offset: 0,
@@ -517,11 +538,6 @@ pub(crate) fn paginate_pinot_runs_with(
         }
         saw_any = true;
         archive_forward_slice(&pa, &mut cur, cancelled, &mut visit)?;
-        if (cur.stopped || cur.emitted >= cur.limit)
-            && cur.base_offset > cur.offset.saturating_add(cur.emitted)
-        {
-            break;
-        }
     }
     Ok((cur.base_offset, saw_any))
 }

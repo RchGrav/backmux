@@ -2,7 +2,7 @@
 
 pub use super::discover::DiscoveredSource;
 pub(crate) use super::discover::discover_sources;
-use super::discover::file_stats;
+use super::discover::latest_pinot_session_bytes;
 use crate::vault::mask::SecretMasker;
 use std::fs::{self, File};
 use std::io::Read;
@@ -184,7 +184,8 @@ impl SpatialReplay {
             self.spatial.h_spatial = kf.spatial_h;
             let mut grid = Screen::new(kf.spatial_h, kf.term_cols);
             if explicit_snap {
-                read_full_with_glyphs(&mut grid, &kf.spatial_snapshot, &mut self.glyphs)?;
+                let mut scratch = GlyphTable::new();
+                read_full_with_glyphs(&mut grid, &kf.spatial_snapshot, &mut scratch)?;
             } else {
                 self.glyphs.clear_for_keyframe();
                 read_full_with_glyphs(&mut grid, &kf.spatial_snapshot, &mut self.glyphs)?;
@@ -383,16 +384,25 @@ pub fn extract_pinot_archive(
 }
 
 pub fn extract_pinot_file(path: &Path, masker: &SecretMasker) -> Result<Vec<ExtractedLine>, String> {
+    extract_pinot_file_with_limit(path, masker, MAX_PINOT_BYTES)
+}
+
+pub(super) fn extract_pinot_file_with_limit(
+    path: &Path,
+    masker: &SecretMasker,
+    max_bytes: u64,
+) -> Result<Vec<ExtractedLine>, String> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
-        let (size, _) = file_stats(path).ok_or_else(|| "Cannot measure the recording.".to_string())?;
-        if size as u64 > MAX_PINOT_BYTES {
+        let size = latest_pinot_session_bytes(path)
+            .ok_or_else(|| "Cannot measure the recording.".to_string())?;
+        if size > max_bytes {
             return Err("Recording exceeds the search size limit.".into());
         }
         let archive = th::pinot::chunks::read_chunks(path)
             .map_err(|e| format!("Cannot read recording {} ({e})", path.display()))?;
         return extract_pinot_archive(&archive, masker);
     }
-    let bytes = read_regular_bounded(path, MAX_PINOT_BYTES)?;
+    let bytes = read_regular_bounded(path, max_bytes)?;
     let archive = PinotArchive::decode(&bytes)
         .map_err(|e| format!("cannot decode pinot archive {}: {e:?}", path.display()))?;
     extract_pinot_archive(&archive, masker)
@@ -534,5 +544,34 @@ mod tests {
         let archive = rec.finish();
         let extracted = extract_pinot_archive(&archive, &SecretMasker::default()).unwrap();
         assert!(extracted.iter().any(|l| l.text.contains("rotate-needle-19")));
+    }
+
+    #[test]
+    fn extract_pinot_archive_preserves_explicit_glyph_snapshot_with_inline_f5() {
+        use th::pinot::block::{KeyframeHeader, PinotBlock};
+        use th::pinot::glyphs::GlyphSnapshot;
+
+        let mut snap_bytes = vec![0xf5];
+        snap_bytes.extend_from_slice("✗".as_bytes());
+        snap_bytes.push(0xff);
+        let mut arch = PinotArchive::new(1, 4, Codec::Stored);
+        let mut blk = PinotBlock::new(0, 4, 1, 0);
+        blk.push(BeatRecord {
+            beat_in_block: 0,
+            flags: flags::KEYFRAME | flags::HAS_GLYPHS,
+            keyframe: Some(KeyframeHeader {
+                kf_major: 1,
+                term_rows: 1,
+                term_cols: 4,
+                spatial_h: 1,
+                spatial_snapshot: snap_bytes,
+                ..Default::default()
+            }),
+            glyphs: Some(GlyphSnapshot { epoch: 1, entries: vec!["★".into()] }),
+            ..Default::default()
+        });
+        arch.blocks.push(blk);
+        let ext = extract_pinot_archive(&arch, &SecretMasker::default()).unwrap();
+        assert!(ext.iter().any(|l| l.kind == SourceKind::Spatial && l.text == "★"));
     }
 }

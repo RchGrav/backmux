@@ -27,6 +27,10 @@ pub struct DiscoveredSource {
     pub mtime_ms: i64,
 }
 
+fn saturating_len_i64(len: u64) -> i64 {
+    i64::try_from(len).unwrap_or(i64::MAX)
+}
+
 fn mtime_ms(meta: &fs::Metadata) -> i64 {
     meta.modified()
         .ok()
@@ -48,16 +52,37 @@ fn accumulate_dir_files(dir: &Path, total: &mut i64, latest: &mut i64) {
             continue;
         }
         if let Ok(m) = entry.metadata() {
-            *total = total.saturating_add(m.len() as i64);
+            *total = total.saturating_add(saturating_len_i64(m.len()));
             *latest = (*latest).max(mtime_ms(&m));
         }
     }
 }
 
+/// Measure only the single latest launch subdir (or flat `.pinot` dir) that
+/// `th::pinot::chunks::read_chunks` reads, so historical runs never cause
+/// false `MAX_PINOT_BYTES` rejections.
+pub(crate) fn latest_pinot_session_bytes(path: &Path) -> Option<u64> {
+    let session_dir = th::pinot::chunks::session(path, None).ok()?;
+    let meta = fs::symlink_metadata(&session_dir).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    let mut total = 0u64;
+    for entry in fs::read_dir(&session_dir).ok()?.flatten() {
+        if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            continue;
+        }
+        if let Ok(m) = entry.metadata() {
+            total = total.saturating_add(m.len());
+        }
+    }
+    Some(total)
+}
+
 pub(crate) fn file_stats(path: &Path) -> Option<(i64, i64)> {
     let meta = fs::symlink_metadata(path).ok()?;
     if meta.is_file() {
-        return Some((meta.len() as i64, mtime_ms(&meta)));
+        return Some((saturating_len_i64(meta.len()), mtime_ms(&meta)));
     }
     if meta.is_dir() {
         let mut total = 0i64;
@@ -68,7 +93,7 @@ pub(crate) fn file_stats(path: &Path) -> Option<(i64, i64)> {
             };
             if ft.is_file() {
                 if let Ok(m) = entry.metadata() {
-                    total = total.saturating_add(m.len() as i64);
+                    total = total.saturating_add(saturating_len_i64(m.len()));
                     latest = latest.max(mtime_ms(&m));
                 }
             } else if ft.is_dir() && is_launch_subdir_name(&entry.file_name()) {
@@ -415,5 +440,42 @@ mod tests {
             .search(&SearchQuery { query: "SECOND_NESTED_GROWTH_TOKEN".into(), limit: 5, ..Default::default() })
             .unwrap();
         assert_eq!(hits.total_hits, 1);
+    }
+
+    #[test]
+    fn extract_pinot_size_limit_measures_only_latest_launch_subdir() {
+        let dir = tempfile::tempdir().unwrap();
+        let pinot_dir = dir.path().join("multi.pinot");
+        let old_launch = pinot_dir.join(format!("{:016x}", 1_000u64));
+        let new_launch = pinot_dir.join(format!("{:016x}", 5_000_000_000u64));
+        fs::create_dir_all(&old_launch).unwrap();
+        fs::create_dir_all(&new_launch).unwrap();
+        fs::write(old_launch.join("0_3e8"), vec![0u8; 8192]).unwrap();
+
+        let mut cw = ChunkWriter::new(&new_launch, 5_000_000_000).unwrap();
+        let mut rec = PinotRecorder::new(6, 60, Codec::Stored);
+        let mut vt = PinotVt::new(6, 60);
+        vt.feed(&mut rec, b"LATEST_LAUNCH_OK\r\n");
+        let f = rec.commit_beat(0).unwrap();
+        cw.append(&rec, &f).unwrap();
+        cw.seal().unwrap();
+
+        let (all_bytes, _) = file_stats(&pinot_dir).unwrap();
+        let latest_bytes = latest_pinot_session_bytes(&pinot_dir).unwrap();
+        assert!(all_bytes > 4096);
+        assert!(latest_bytes < 4096);
+        let got = super::super::extract::extract_pinot_file_with_limit(
+            &pinot_dir,
+            &SecretMasker::default(),
+            4096,
+        )
+        .unwrap();
+        assert!(got.iter().any(|l| l.text.contains("LATEST_LAUNCH_OK")));
+        assert!(super::super::extract::extract_pinot_file_with_limit(
+            &pinot_dir,
+            &SecretMasker::default(),
+            16,
+        )
+        .is_err());
     }
 }

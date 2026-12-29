@@ -37,12 +37,22 @@ fn is_hex_session_id(s: &str) -> bool {
     s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn parse_live_session(path: &Path, console_dir: &Path) -> Option<LocalSessionInfo> {
-    let raw = fs::read_to_string(path).ok()?;
-    let v = serde_json::from_str::<Value>(&raw).ok()?;
+enum RecordLookup {
+    Live(LocalSessionInfo),
+    Exited(String),
+    Missing,
+}
+
+fn parse_session_record(path: &Path, console_dir: &Path) -> RecordLookup {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return RecordLookup::Missing;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+        return RecordLookup::Missing;
+    };
     let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
     if id.is_empty() {
-        return None;
+        return RecordLookup::Missing;
     }
     let name = v
         .get("name")
@@ -57,9 +67,9 @@ fn parse_live_session(path: &Path, console_dir: &Path) -> Option<LocalSessionInf
     let has_pinot_sock = pinot_sock.exists();
     let live = has_pinot_sock || (state != "exited" && (pid_alive(bpid) || pid_alive(ppid)));
     if !live {
-        return None;
+        return RecordLookup::Exited(id);
     }
-    Some(LocalSessionInfo {
+    RecordLookup::Live(LocalSessionInfo {
         id,
         name,
         pinot_sock,
@@ -80,7 +90,7 @@ pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
         if p.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        if let Some(info) = parse_live_session(&p, &console_dir) {
+        if let RecordLookup::Live(info) = parse_session_record(&p, &console_dir) {
             out.push(info);
         }
     }
@@ -93,10 +103,10 @@ pub fn find_local_session(store: &Path, target: &str) -> Option<LocalSessionInfo
         let (record_dir, _) = store_dirs(store);
         let console_dir = store.join("console");
         let direct = record_dir.join(format!("{target}.json"));
-        if let Some(sess) = parse_live_session(&direct, &console_dir) {
-            if sess.id == target {
-                return Some(sess);
-            }
+        match parse_session_record(&direct, &console_dir) {
+            RecordLookup::Live(sess) if sess.id == target => return Some(sess),
+            RecordLookup::Exited(id) if id == target => return None,
+            _ => {}
         }
     }
     list_local_sessions(store)
@@ -270,14 +280,17 @@ mod tests {
         let by_name = find_local_session(store, "shell-main").expect("name fallback must work");
         assert_eq!(by_name.id, id);
 
-        // Exited session without pinot sock is not returned.
+        // Exited 12-hex session returns None in O(1) directly without directory scan.
         let dead_id = "001122334455";
         fs::write(
             record_dir.join(format!("{dead_id}.json")),
             json!({ "id": dead_id, "name": "dead", "pid": 0, "state": "exited" }).to_string(),
         )
         .unwrap();
-        assert!(find_local_session(store, dead_id).is_none());
+        fs::set_permissions(&record_dir, fs::Permissions::from_mode(0o111)).unwrap();
+        let dead_found = find_local_session(store, dead_id);
+        fs::set_permissions(&record_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(dead_found.is_none());
     }
 
     #[tokio::test]

@@ -7,7 +7,10 @@ use th::{
     io::FileStorage,
     lifetimes::Runs,
     pinot::{
+        archive::PinotArchive,
+        block::{flags, BeatRecord, Differential, KeyframeHeader, PinotBlock},
         chunks::ChunkWriter,
+        glyphs::GlyphSnapshot,
         player::PinotPlayer,
         recorder::PinotRecorder,
         search_pinot::dump_screen_text,
@@ -35,7 +38,7 @@ fn write_run_chunks(pinot_dir: &Path, start_ns: u64, lines: &[&str], alt_banner:
 }
 
 #[test]
-fn lazy_multi_run_pagination_opens_only_needed_runs() {
+fn lazy_multi_run_pagination_preserves_global_indices_total_and_page_chars_cursor() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store");
     let work = dir.path().join("project");
@@ -54,9 +57,10 @@ fn lazy_multi_run_pagination_opens_only_needed_runs() {
     let ns1 = 1_000u64;
     let ns2 = 10_000_000_000u64;
     let ns3 = 20_000_000_000u64;
+    let long_r3 = format!("{}END_R3", "界".repeat(40_000));
     write_run_chunks(&pinot_dir, ns1, &["r1-0", "r1-1", "r1-2", "r1-3", "r1-4"], None);
     write_run_chunks(&pinot_dir, ns2, &["r2-0", "r2-1", "r2-2", "r2-3", "r2-4"], None);
-    write_run_chunks(&pinot_dir, ns3, &["r3-0", "r3-1", "r3-2", "r3-3", "r3-4"], None);
+    write_run_chunks(&pinot_dir, ns3, &["r3-0", "r3-1", "r3-2", &long_r3, "r3-4"], None);
 
     let file = fs::File::options()
         .read(true)
@@ -72,8 +76,7 @@ fn lazy_multi_run_pagination_opens_only_needed_runs() {
 
     let flag = AtomicBool::new(false);
 
-    // 1. Forward page inside Run 1 stops after Run 1 (never opens Run 2 or Run 3).
-    let mut opened = Vec::new();
+    // 1. Forward page inside Run 1 emits global indices and exact global total = 15.
     let mut got = Vec::new();
     let (total, saw) = paginate_pinot_runs_with(
         &runs_path,
@@ -81,10 +84,7 @@ fn lazy_multi_run_pagination_opens_only_needed_runs() {
         0,
         2,
         &flag,
-        |start_ns| {
-            opened.push(start_ns);
-            th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten()
-        },
+        |start_ns| th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten(),
         |i, text| {
             got.push((i, text.to_owned()));
             true
@@ -92,35 +92,10 @@ fn lazy_multi_run_pagination_opens_only_needed_runs() {
     )
     .unwrap();
     assert!(saw);
-    assert_eq!(opened, vec![ns1]);
     assert_eq!(got, vec![(0, "r1-0".into()), (1, "r1-1".into())]);
-    assert!(total > 2);
+    assert_eq!(total, 15);
 
-    // 2. Forward page ending exactly at Run 1 boundary peeks Run 2 for `next`, never opens Run 3.
-    opened.clear();
-    got.clear();
-    let (total, _) = paginate_pinot_runs_with(
-        &runs_path,
-        false,
-        0,
-        5,
-        &flag,
-        |start_ns| {
-            opened.push(start_ns);
-            th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten()
-        },
-        |i, text| {
-            got.push((i, text.to_owned()));
-            true
-        },
-    )
-    .unwrap();
-    assert_eq!(opened, vec![ns1, ns2]);
-    assert_eq!(got.len(), 5);
-    assert!(total > 5);
-
-    // 3. Forward page spanning Run 1 -> Run 2 never opens Run 3.
-    opened.clear();
+    // 2. Forward page spanning Run 1 -> Run 2 emits true global indices and total = 15.
     got.clear();
     let (total, _) = paginate_pinot_runs_with(
         &runs_path,
@@ -128,22 +103,17 @@ fn lazy_multi_run_pagination_opens_only_needed_runs() {
         4,
         3,
         &flag,
-        |start_ns| {
-            opened.push(start_ns);
-            th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten()
-        },
+        |start_ns| th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten(),
         |i, text| {
             got.push((i, text.to_owned()));
             true
         },
     )
     .unwrap();
-    assert_eq!(opened, vec![ns1, ns2]);
     assert_eq!(got, vec![(4, "r1-4".into()), (5, "r2-0".into()), (6, "r2-1".into())]);
-    assert!(total > 7);
+    assert_eq!(total, 15);
 
-    // 4. Reverse tail page satisfied inside Run 3 never opens Run 2 or Run 1.
-    opened.clear();
+    // 3. Reverse tail page (`context = true`) emits true GLOBAL indices (13, 14) and total = 15.
     got.clear();
     let (total, _) = paginate_pinot_runs_with(
         &runs_path,
@@ -151,22 +121,17 @@ fn lazy_multi_run_pagination_opens_only_needed_runs() {
         0,
         2,
         &flag,
-        |start_ns| {
-            opened.push(start_ns);
-            th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten()
-        },
+        |start_ns| th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten(),
         |i, text| {
             got.push((i, text.to_owned()));
             true
         },
     )
     .unwrap();
-    assert_eq!(opened, vec![ns3]);
-    assert_eq!(got, vec![(3, "r3-3".into()), (4, "r3-4".into())]);
-    assert_eq!(total, 5);
+    assert_eq!(got, vec![(13, long_r3.clone()), (14, "r3-4".into())]);
+    assert_eq!(total, 15);
 
-    // 5. Reverse tail page spanning Run 3 -> Run 2 never opens Run 1.
-    opened.clear();
+    // 4. Reverse tail page spanning Run 2 -> Run 3 emits global indices 8..15 and total = 15.
     got.clear();
     let (total, _) = paginate_pinot_runs_with(
         &runs_path,
@@ -174,61 +139,69 @@ fn lazy_multi_run_pagination_opens_only_needed_runs() {
         0,
         7,
         &flag,
-        |start_ns| {
-            opened.push(start_ns);
-            th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten()
-        },
+        |start_ns| th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten(),
         |i, text| {
             got.push((i, text.to_owned()));
             true
         },
     )
     .unwrap();
-    assert_eq!(opened, vec![ns3, ns2]);
-    assert_eq!(
-        got.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
-        vec!["r2-3", "r2-4", "r3-0", "r3-1", "r3-2", "r3-3", "r3-4"]
-    );
-    assert_eq!(total, 10);
+    assert_eq!(got.iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![8, 9, 10, 11, 12, 13, 14]);
+    assert_eq!(got[0].1, "r2-3");
+    assert_eq!(got[6].1, "r3-4");
+    assert_eq!(total, 15);
 
-    // 6. End-to-end Catalog::page forward + tail pagination across runs.
+    // 5. `limit == 0` preserves exact total and properly detects `!saw_any` fallback.
+    got.clear();
+    let (total_zero, saw_zero) = paginate_pinot_runs_with(
+        &runs_path,
+        false,
+        0,
+        0,
+        &flag,
+        |start_ns| th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten(),
+        |i, text| {
+            got.push((i, text.to_owned()));
+            true
+        },
+    )
+    .unwrap();
+    assert!(saw_zero);
+    assert!(got.is_empty());
+    assert_eq!(total_zero, 15);
+    let (miss_total, miss_saw) =
+        paginate_pinot_runs_with(&runs_path, false, 0, 0, &flag, |_| None, |_, _| true).unwrap();
+    assert!(!miss_saw);
+    assert_eq!(miss_total, 0);
+
+    // 6. End-to-end `Catalog::page` PAGE_CHARS continuation from `context = true` resolves to Run 3!
     let cancel = crate::util::cancel::CancelPipe::new().unwrap();
     let mut cat = Catalog::open(&store, &work, &cancel).unwrap();
     cat.scan(&store, Some("terminal"), None);
     let session = cat.sessions.iter().find(|s| s.id == format!("terminal:{id}")).unwrap();
-    let p1 = cat.page(session, false, 0, 0, 2).unwrap();
-    assert_eq!(p1["messages"][0]["text"], "r1-0");
-    assert_eq!(p1["messages"][1]["text"], "r1-1");
-    assert_eq!(p1["next"]["offset"], 2);
+
     let tail = cat.page(session, true, 0, 0, 2).unwrap();
-    assert_eq!(tail["messages"][0]["text"], "r3-3");
-    assert_eq!(tail["messages"][1]["text"], "r3-4");
-    assert!(tail["next"].is_null());
+    assert_eq!(tail["total"], 15);
+    assert_eq!(tail["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(tail["messages"][0]["message"], 13);
+    assert_eq!(tail["next"], json!({"offset": 13, "character": 32000}));
+
+    let cont = cat.page(session, false, 13, 32000, 2).unwrap();
+    assert_eq!(cont["total"], 15);
+    assert_eq!(cont["messages"][0]["message"], 13);
+    assert_eq!(cont["messages"][0]["text"], format!("{}END_R3", "界".repeat(8_000)));
+    assert_eq!(cont["messages"][1]["message"], 14);
+    assert_eq!(cont["messages"][1]["text"], "r3-4");
+    assert!(cont["next"].is_null());
+
+    // `limit == 0` through Catalog::page returns exact total and next offset.
+    let zero_page = cat.page(session, false, 0, 0, 0).unwrap();
+    assert_eq!(zero_page["total"], 15);
+    assert!(zero_page["messages"].as_array().unwrap().is_empty());
+    assert_eq!(zero_page["next"], json!({"offset": 0}));
 }
 
-#[test]
-fn visit_pinot_archive_lines_matches_player_across_logical_and_spatial_beats() {
-    let mut rec = PinotRecorder::new(10, 60, Codec::Stored);
-    let mut vt = PinotVt::new(10, 60);
-    for i in 0..8u64 {
-        vt.feed(&mut rec, format!("logical line {i:02}\r\n").as_bytes());
-        if vt.on_beat_boundary(&mut rec) {
-            rec.commit_beat(i);
-        }
-    }
-    // Enter alt screen and produce multiple beats (keyframe + differentials + Unicode).
-    vt.feed(&mut rec, b"\x1b[?1049h\x1b[2J\x1b[1;1Hheader alpha \xe2\x9c\x93");
-    vt.release_clear_hold(&mut rec);
-    rec.commit_beat(10);
-    for beat in 11..25u64 {
-        vt.feed(&mut rec, format!("\x1b[2;1Hprogress step {beat:02} \u{2605}").as_bytes());
-        if vt.on_beat_boundary(&mut rec) {
-            rec.commit_beat(beat);
-        }
-    }
-    let archive = rec.finish();
-
-    // Reference output from full PinotPlayer forward replay.
+fn reference_player_lines(archive: &PinotArchive) -> Vec<(u64, String)> {
     let mut player = PinotPlayer::from_archive(archive.clone());
     for blk in &archive.blocks {
         for r in &blk.records {
@@ -253,7 +226,31 @@ fn visit_pinot_archive_lines_matches_player_across_logical_and_spatial_beats() {
             expected.push((player.logical_head + r as u64 + 1, (*l).to_owned()));
         }
     }
+    expected
+}
 
+#[test]
+fn visit_pinot_archive_lines_matches_player_across_logical_and_spatial_beats() {
+    let mut rec = PinotRecorder::new(10, 60, Codec::Stored);
+    let mut vt = PinotVt::new(10, 60);
+    for i in 0..8u64 {
+        vt.feed(&mut rec, format!("logical line {i:02}\r\n").as_bytes());
+        if vt.on_beat_boundary(&mut rec) {
+            rec.commit_beat(i);
+        }
+    }
+    vt.feed(&mut rec, b"\x1b[?1049h\x1b[2J\x1b[1;1Hheader alpha \xe2\x9c\x93");
+    vt.release_clear_hold(&mut rec);
+    rec.commit_beat(10);
+    for beat in 11..25u64 {
+        vt.feed(&mut rec, format!("\x1b[2;1Hprogress step {beat:02} \u{2605}").as_bytes());
+        if vt.on_beat_boundary(&mut rec) {
+            rec.commit_beat(beat);
+        }
+    }
+    let archive = rec.finish();
+
+    let expected = reference_player_lines(&archive);
     let flag = AtomicBool::new(false);
     let mut actual = Vec::new();
     visit_pinot_archive_lines(&archive, &flag, None, |hit_line, text| {
@@ -281,31 +278,7 @@ fn visit_pinot_archive_lines_matches_player_across_spatial_rotate() {
     }
     let archive = rec.finish();
 
-    let mut player = PinotPlayer::from_archive(archive.clone());
-    for blk in &archive.blocks {
-        for r in &blk.records {
-            player.apply_forward(r).unwrap();
-        }
-    }
-    let mut expected = Vec::new();
-    let total_log = (player.logical_head as usize).max(archive.logical.lines.len());
-    let skip = usize::from(archive.logical.inherited_rows).min(total_log);
-    for id in skip..total_log {
-        if let Some(l) = player.get_line(id) {
-            if !l.truncated {
-                expected.push((id as u64 + 1, l.text.trim_end().to_owned()));
-            }
-        }
-    }
-    if player.spatial.h_spatial > 0 {
-        let text = dump_screen_text(&player.spatial.grid, &player.glyphs);
-        let lines: Vec<&str> = text.lines().collect();
-        let live = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |idx| idx + 1);
-        for (r, l) in lines[..live].iter().enumerate() {
-            expected.push((player.logical_head + r as u64 + 1, (*l).to_owned()));
-        }
-    }
-
+    let expected = reference_player_lines(&archive);
     let flag = AtomicBool::new(false);
     let mut actual = Vec::new();
     visit_pinot_archive_lines(&archive, &flag, None, |hit_line, text| {
@@ -315,4 +288,60 @@ fn visit_pinot_archive_lines_matches_player_across_spatial_rotate() {
     .unwrap();
     assert_eq!(actual, expected);
     assert!(actual.iter().any(|(_, t)| t.contains("rotate-row-19")));
+}
+
+#[test]
+fn final_spatial_preserves_explicit_glyph_snapshot_and_rejects_header_mismatch() {
+    // 1. Keyframe with explicit GlyphSnapshot AND inline 0xF5 glyph in spatial_snapshot:
+    //    slot 96 resolves from the explicit snapshot ("★") rather than being wiped by 0xF5 ("✗").
+    let mut snap_bytes = vec![0xf5];
+    snap_bytes.extend_from_slice("✗".as_bytes());
+    snap_bytes.push(0xff);
+    let kf_rec = BeatRecord {
+        beat_in_block: 0,
+        flags: flags::KEYFRAME | flags::HAS_GLYPHS,
+        keyframe: Some(KeyframeHeader {
+            kf_major: 1,
+            term_rows: 1,
+            term_cols: 4,
+            spatial_h: 1,
+            spatial_snapshot: snap_bytes,
+            ..Default::default()
+        }),
+        glyphs: Some(GlyphSnapshot { epoch: 1, entries: vec!["★".into()] }),
+        ..Default::default()
+    };
+    let mut archive = PinotArchive::new(1, 4, Codec::Stored);
+    let mut blk = PinotBlock::new(0, 4, 1, 0);
+    blk.push(kf_rec);
+    archive.blocks.push(blk);
+    archive.total_beats = 1;
+
+    let expected = reference_player_lines(&archive);
+    let flag = AtomicBool::new(false);
+    let mut actual = Vec::new();
+    visit_pinot_archive_lines(&archive, &flag, None, |hit_line, text| {
+        actual.push((hit_line, text.to_owned()));
+        true
+    })
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual, vec![(1, "★".to_owned())]);
+
+    // 2. Malformed final differential header (spatial_h mismatch) fails closed with UNREADABLE.
+    archive.blocks[0].push(BeatRecord {
+        beat_in_block: 1,
+        flags: flags::DIFFERENTIAL,
+        differential: Some(Differential {
+            base_kf_major: 1,
+            spatial_w: 4,
+            spatial_h: 3, // mismatches spatial.h_spatial == 1
+            spatial_flags: 0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    archive.total_beats = 2;
+    let err = visit_pinot_archive_lines(&archive, &flag, None, |_, _| true).unwrap_err();
+    assert_eq!(err, UNREADABLE);
 }
