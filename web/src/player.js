@@ -72,7 +72,15 @@ export class Pane {
       this.viewId,
       (cmd) => this.frame?.contentWindow?.__bmSendSizeCmd?.(cmd) || false,
       () => this.#syncBadge(),
-      { operator: workspace.operator, zoomPolicy: this.zoomPolicy },
+      {
+        operator: workspace.operator,
+        zoomPolicy: this.zoomPolicy,
+        onViewBound: (canonicalId) => {
+          workspace.registry.rebind(this, canonicalId)
+          this.viewId = canonicalId
+          this.node.dataset.viewId = canonicalId
+        },
+      },
     )
     this.node = el('section', undefined, 'pane')
     this.node.dataset.viewId = this.viewId

@@ -34,6 +34,7 @@ export class ViewSizeController {
     this.viewId = String(viewId)
     this.send = send
     this.onChange = onChange
+    this.onViewBound = typeof options.onViewBound === 'function' ? options.onViewBound : null
     this.operator = Boolean(options.operator)
     this.zoomPolicy = options.zoomPolicy === 'fit' ? 'fit' : 'keep'
     this.state = null
@@ -156,6 +157,21 @@ export class ViewSizeController {
 
   onServerMessage(msg) {
     if (!msg || typeof msg !== 'object') return
+    if (msg.type === 'view_bound' && typeof msg.view_id === 'string' && msg.view_id) {
+      if (this.viewId !== msg.view_id) {
+        const wasController = this.isFitController()
+        this.viewId = msg.view_id
+        this.onViewBound?.(msg.view_id)
+        if (!this.isFitController()) {
+          this.inFlight = null
+          this.queuedGrid = null
+        } else if (!wasController && this.lastMeasuredGrid) {
+          this.#maybePropose(this.lastMeasuredGrid)
+        }
+      }
+      this.onChange(this)
+      return
+    }
     if (msg.type === 'size_state') {
       const wasController = this.isFitController()
       this.state = msg
@@ -250,9 +266,24 @@ export class ViewRegistry {
   sessions = new Map()
   order = []
   seq = 0
+  tabId =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10)
 
   nextViewId() {
-    return `view-${++this.seq}`
+    return `view-${this.tabId}-${++this.seq}`
+  }
+
+  rebind(view, canonicalViewId) {
+    if (!view || !canonicalViewId || view.viewId === canonicalViewId) return
+    if (this.views.get(view.viewId) === view) {
+      this.views.delete(view.viewId)
+      view.viewId = canonicalViewId
+      this.views.set(canonicalViewId, view)
+    } else {
+      view.viewId = canonicalViewId
+    }
   }
 
   add(view, replaceView = null) {

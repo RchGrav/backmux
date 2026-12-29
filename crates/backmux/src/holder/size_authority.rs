@@ -15,11 +15,16 @@ pub struct SizeAuthority {
     pending: Option<PendingResizeTicket>,
 }
 
+/// Keep JSON `generation` within IEEE-754 `Number.MAX_SAFE_INTEGER` (`2^53 - 1`)
+/// so browser `JSON.parse` / `JSON.stringify` round-trips exact `u64` values.
+const JS_MAX_SAFE_U64: u64 = (1u64 << 53) - 1;
+
 impl SizeAuthority {
     pub fn new(generation: u64, init_cols: u16, init_rows: u16, is_pty: bool) -> Self {
+        let safe_gen = (generation & JS_MAX_SAFE_U64).max(1);
         Self {
             state: SizeState {
-                generation: generation.max(1),
+                generation: safe_gen,
                 policy: SizePolicy::Fit { controller: None },
                 control_epoch: 0,
                 size_revision: 0,
@@ -171,6 +176,23 @@ impl SizeAuthority {
     }
 
     pub fn set_resolution(&mut self, caller_view: &str, cmd: SetResolution) -> AuthorityStep {
+        self.set_resolution_for_client(caller_view, None, cmd)
+    }
+
+    pub fn set_resolution_for_client(
+        &mut self,
+        caller_view: &str,
+        requested_alias: Option<&str>,
+        mut cmd: SetResolution,
+    ) -> AuthorityStep {
+        if let SetResolutionTarget::Fit { ref mut view_id } = cmd.target {
+            if view_id.is_empty()
+                || view_id == caller_view
+                || requested_alias.is_some_and(|alias| alias == view_id)
+            {
+                *view_id = caller_view.to_owned();
+            }
+        }
         if cmd
             .session_generation
             .is_some_and(|g| g != 0 && g != self.state.generation)

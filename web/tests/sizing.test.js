@@ -209,4 +209,62 @@ test('ViewRegistry keeps 5+ views without replacing running panes and allows mul
     api.stream('s1', { view: 'view-6', claimFit: true }),
     'ws://localhost:8787/ws/terminal/s1?view=view-6&claim_fit=1',
   )
+
+  // Distinct ViewRegistry instances (two independent browser tabs) never generate colliding viewIds.
+  const tabB = new ViewRegistry()
+  assert.notEqual(reg.nextViewId(), tabB.nextViewId())
+})
+
+test('ViewSizeController adopts server view_bound canonical rename on multi-tab viewId collision (V07)', () => {
+  const sent = []
+  const reg = new ViewRegistry()
+  const paneB = { viewId: 'view-1', id: 's1' }
+  reg.add(paneB)
+  const ctlB = new ViewSizeController('view-1', (cmd) => (sent.push(cmd), true), undefined, {
+    operator: true,
+    onViewBound: (canonical) => reg.rebind(paneB, canonical),
+  })
+
+  // Server renames colliding Tab B from 'view-1' -> 'view-1#2' before broadcasting size_state.
+  ctlB.onServerMessage({ type: 'view_bound', view_id: 'view-1#2' })
+  assert.equal(ctlB.viewId, 'view-1#2')
+  assert.equal(paneB.viewId, 'view-1#2')
+  assert.equal(reg.views.get('view-1#2'), paneB)
+  assert.equal(reg.views.has('view-1'), false)
+
+  // Tab A ('view-1') owns Fit -> Tab B ('view-1#2') knows it is an observer (NOT Fit!).
+  ctlB.onServerMessage({
+    type: 'size_state',
+    generation: 1,
+    policy: { mode: 'fit', controller: 'view-1' },
+    control_epoch: 1,
+    size_revision: 1,
+    committed_cols: 120,
+    committed_rows: 36,
+    source_seq: 1,
+  })
+  assert.equal(ctlB.isFitController(), false)
+
+  // Tab B clicking 'Fit this pane' targets its canonical 'view-1#2' handle and accepts 'view-1#2' results!
+  ctlB.onViewportGrid({ cols: 90, rows: 28, pixelWidth: 720, pixelHeight: 448 })
+  assert.equal(sent.length, 0)
+  ctlB.electFit()
+  assert.equal(sent.length, 1)
+  assert.deepEqual(sent[0].target, { mode: 'fit', view_id: 'view-1#2' })
+
+  ctlB.onServerMessage({
+    type: 'size_state',
+    generation: 1,
+    policy: { mode: 'fit', controller: 'view-1#2' },
+    control_epoch: 2,
+    size_revision: 1,
+    committed_cols: 120,
+    committed_rows: 36,
+    source_seq: 2,
+  })
+  assert.equal(ctlB.isFitController(), true)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].type, 'propose_size')
+  assert.equal(sent[1].view_id, 'view-1#2')
+  assert.equal(sent[1].cols, 90)
 })

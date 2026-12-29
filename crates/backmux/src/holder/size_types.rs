@@ -141,6 +141,7 @@ pub enum SizeControlCmd {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SizeStreamMsg {
+    ViewBound { view_id: String },
     SizeState(SizeState),
     SizeResult(SizeResult),
     SizeCommitted(SizeCommitted),

@@ -132,10 +132,12 @@ impl BrokerTap {
         let (to_broker_rd, to_broker_wr) = make_wake_pipe()?;
         let r = rows.max(1);
         let c = cols.max(1);
-        let ts = SystemTime::now()
+        let ts_sec = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let gen = (ts << 16) | (NEXT_BROKER_GEN.fetch_add(1, Ordering::Relaxed) & 0xffff) | 1;
+            .map_or(0, |d| d.as_secs());
+        let seq = NEXT_BROKER_GEN.fetch_add(1, Ordering::Relaxed) & 0xff;
+        let pid_bits = u64::from(std::process::id()) & 0x0fff;
+        let gen = (((ts_sec & 0x7fff_ffff) << 20) | (pid_bits << 8) | seq).max(1);
         let shared = Arc::new(TapShared {
             events: Default::default(),
             pending: Default::default(),

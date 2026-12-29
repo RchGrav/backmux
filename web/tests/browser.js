@@ -455,8 +455,8 @@ await fixture(
 
 // FluiTTY RC2 §6: View-keyed workspace opens 5+ views without replacing running panes,
 // supports multiple independent views of the same session with distinct font sizes,
-// and never steals sizing when attaching an additional view.
-await fixture(async ({ page, origin }) => {
+// never steals sizing across independent browser tabs, and hands off Fit cleanly when elected.
+await fixture(async ({ page, origin, bm }) => {
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(origin)
@@ -467,11 +467,12 @@ await fixture(async ({ page, origin }) => {
   }
   const beforeIds = new URL(page.url()).searchParams.getAll('session')
   assert.equal(beforeIds.length, 4)
+  const firstLabel = await page.locator('.pane').nth(0).getAttribute('aria-label')
 
-  // Opening a 5th view via Split -> existing first session adds a 5th view without replacing any pane!
+  // Opening a 5th view via Split -> specifically selecting Pane 0's session adds a 5th view without replacing any pane!
   assert.equal(await page.locator('#split').isDisabled(), false)
   await page.click('#split')
-  await page.locator('dialog button.choice').first().click()
+  await page.locator('dialog button.choice').filter({ hasText: firstLabel }).first().click()
   await panes.nth(4).waitFor()
   assert.equal(await panes.count(), 5)
   const afterIds = new URL(page.url()).searchParams.getAll('session')
@@ -488,6 +489,39 @@ await fixture(async ({ page, origin }) => {
   await page.keyboard.press('Escape')
   assert.match(await page.locator('.pane').nth(4).locator('.pane-size').innerText(), /16px/)
   assert.match(await page.locator('.pane').nth(0).locator('.pane-size').innerText(), /14px/)
+
+  // Two-independent-tabs V07 regression: open a single shell in Tab A (1200x760), then open Tab A's URL
+  // in an independent Tab B (720x500); verify non-stealing observer state and explicit Tab B Fit handoff!
+  await page.goto(origin + '/?empty=1')
+  await page.locator('#empty h1').waitFor()
+  await page.setViewportSize({ width: 1200, height: 760 })
+  await page.click('#new')
+  await panes.first().waitFor()
+  await page.locator('.pane').first().and(page.locator('[data-size-role=fit]')).waitFor()
+  const tabSid = new URL(page.url()).searchParams.get('session')
+  const readCols = () => Number(JSON.parse(bm('screenshot', tabSid, '--json')).cols)
+  const colsA = readCols()
+  assert.ok(colsA > 90, `expected wide Tab A grid, got ${colsA}`)
+
+  const pageB = await page.context().newPage()
+  pageB.on('pageerror', (e) => errors.push(e.message))
+  await pageB.setViewportSize({ width: 720, height: 500 })
+  await pageB.goto(page.url())
+  await pageB.locator('.pane[data-state=Connected]').first().waitFor()
+  assert.equal(await page.locator('.pane').first().getAttribute('data-size-role'), 'fit')
+  assert.equal(await pageB.locator('.pane').first().getAttribute('data-size-role'), 'observer')
+  assert.equal(readCols(), colsA, 'opening Tab B must not steal sizing from Tab A')
+
+  // Explicitly elect 'Fit this pane' in Tab B -> Tab B becomes 'fit', Tab A drops to 'observer', and PTY shrinks!
+  await pageB.locator('.pane').first().locator('.pane-size').click()
+  await pageB.locator('dialog').getByText('Fit this pane', { exact: true }).click()
+  await pageB.locator('.pane').first().and(pageB.locator('[data-size-role=fit]')).waitFor()
+  await page.locator('.pane').first().and(page.locator('[data-size-role=observer]')).waitFor()
+  const deadline = Date.now() + 5000
+  while (readCols() >= colsA && Date.now() < deadline) await new Promise((r) => setTimeout(r, 40))
+  assert.ok(readCols() < colsA, `expected Tab B Fit election to shrink PTY below ${colsA}, got ${readCols()}`)
+  await pageB.close()
+
   assert.deepEqual(errors, [])
-  console.log('PASS view-keyed 5+ panes, multi-view session non-stealing observer, and per-view font (#178)')
+  console.log('PASS view-keyed 5+ panes, multi-tab Fit handoff, and per-view font (#178)')
 })

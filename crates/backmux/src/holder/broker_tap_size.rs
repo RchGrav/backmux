@@ -14,6 +14,7 @@ use th::pinot::wire::{caps, DnEvent, WireFrame};
 pub(crate) struct TapClientSizeMeta {
     pub(crate) tap_seq: u64,
     pub(crate) view_id: String,
+    pub(crate) requested_id: Option<String>,
     pub(crate) known_epoch: u64,
     pub(crate) legacy_req_id: u64,
     pub(crate) sent_owner: Option<bool>,
@@ -33,6 +34,7 @@ impl TapSizeTracker {
         self.meta.push(TapClientSizeMeta {
             tap_seq: seq,
             view_id: format!("tap:{seq}"),
+            requested_id: None,
             known_epoch: 0,
             legacy_req_id: 0,
             sent_owner: None,
@@ -110,6 +112,13 @@ pub(crate) fn on_client_handshake(
     };
     meta.auto_claimed_on_handshake = changed && state.is_controller(&meta.view_id);
     if (c_caps & CAPS_WANT_SIZE_MSG) != 0 {
+        send_raw_packet(
+            cl,
+            &SizeStreamMsg::ViewBound {
+                view_id: meta.view_id.clone(),
+            }
+            .encode_wire_packet(),
+        );
         send_raw_packet(cl, &SizeStreamMsg::SizeState(state.clone()).encode_wire_packet());
     }
     sync_client_owner(cl, meta, &state);
@@ -226,7 +235,9 @@ pub(crate) fn try_consume_size_ctrl(
 
     match cmd {
         SizeControlCmd::BindView { view_id, claim_fit } => {
-            let new_state = {
+            let trimmed_req = view_id.trim().to_owned();
+            tracker.meta[idx].requested_id = (!trimmed_req.is_empty()).then_some(trimmed_req);
+            let (chosen, new_state) = {
                 let mut auth = shared.size_auth.lock().unwrap_or_else(|p| p.into_inner());
                 let cur = tracker.meta[idx].view_id.clone();
                 let seq = tracker.meta[idx].tap_seq;
@@ -240,12 +251,19 @@ pub(crate) fn try_consume_size_ctrl(
                     let _ = auth.register_view(&chosen, false);
                     tracker.meta[idx].auto_claimed_on_handshake = false;
                 }
-                auth.state().clone()
+                (chosen, auth.state().clone())
             };
+            if (c_caps & CAPS_WANT_SIZE_MSG) != 0 {
+                send_raw_packet(
+                    &mut clients[idx],
+                    &SizeStreamMsg::ViewBound { view_id: chosen }.encode_wire_packet(),
+                );
+            }
             broadcast_size_state(clients, tracker, core, &new_state);
         }
         SizeControlCmd::SetResolution(req) => {
             let caller = tracker.meta[idx].view_id.clone();
+            let req_alias = tracker.meta[idx].requested_id.clone();
             if !can_ctrl {
                 let res = {
                     let auth = shared.size_auth.lock().unwrap_or_else(|p| p.into_inner());
@@ -266,7 +284,7 @@ pub(crate) fn try_consume_size_ctrl(
             }
             let step = {
                 let mut auth = shared.size_auth.lock().unwrap_or_else(|p| p.into_inner());
-                auth.set_resolution(&caller, req)
+                auth.set_resolution_for_client(&caller, req_alias.as_deref(), req)
             };
             dispatch_step(shared, clients, tracker, core, step);
         }

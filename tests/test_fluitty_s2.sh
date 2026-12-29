@@ -243,6 +243,56 @@ assert res_ok["status"] == "applied" and (res_ok["effective_cols"], res_ok["effe
 comm = pump_until(lambda m: m.get("type") == "size_committed" and m.get("cols") == 96)
 assert (comm["cols"], comm["rows"]) == (96, 30), comm
 subprocess.run([bm, "wait", "host", "--match", "BL_WINCH_96x30", "--timeout", "5000"], check=True)
+
+# 4b. V07 multi-tab colliding ?view=browser-1 regression: second WS receives view_bound rename
+#     and self-referential SetResolution(Fit) elects sock2's canonical ID, never sock1!
+sock2 = socket.create_connection(("127.0.0.1", port), timeout=10)
+sock2.sendall(req.encode())
+hdr2 = b""
+while b"\r\n\r\n" not in hdr2:
+    hdr2 += sock2.recv(4096)
+assert b"101" in hdr2.splitlines()[0], hdr2
+
+def recv_exact2(n):
+    b = bytearray()
+    while len(b) < n:
+        c = sock2.recv(n - len(b))
+        if not c:
+            raise EOFError("ws2 closed")
+        b.extend(c)
+    return bytes(b)
+
+text_q2 = []
+def pump_until2(pred, timeout=5.0):
+    dl = time.monotonic() + timeout
+    while time.monotonic() < dl:
+        for i, m in enumerate(list(text_q2)):
+            if pred(m):
+                del text_q2[i]
+                return m
+        sock2.settimeout(max(0.05, dl - time.monotonic()))
+        b = sock2.recv(2)
+        op, ln = b[0] & 0x0F, b[1] & 0x7F
+        if ln == 126:
+            ln = struct.unpack("!H", recv_exact2(2))[0]
+        elif ln == 127:
+            ln = struct.unpack("!Q", recv_exact2(8))[0]
+        data = recv_exact2(ln) if ln else b""
+        if op == 1:
+            text_q2.append(json.loads(data.decode()))
+    raise AssertionError(f"timeout waiting for WS2 SizeStreamMsg (seen={text_q2!r})")
+
+vb2 = pump_until2(lambda m: m.get("type") == "view_bound" and m.get("view_id", "").startswith("browser-1#"))
+canon2 = vb2["view_id"]
+assert canon2 != "browser-1", vb2
+
+raw_cmd2 = json.dumps({"type": "set_resolution", "request_id": 9, "target": {"mode": "fit", "view_id": "browser-1"}}).encode()
+mask2 = os.urandom(4)
+h2 = bytearray([0x81, 0x80 | len(raw_cmd2)]) + mask2
+sock2.sendall(bytes(h2) + bytes(b ^ mask2[i % 4] for i, b in enumerate(raw_cmd2)))
+st_c2 = pump_until2(lambda m: m.get("type") == "size_state" and m.get("policy", {}).get("controller") == canon2)
+assert st_c2["policy"]["controller"] == canon2, st_c2
+sock2.close()
 sock.close()
 PY
 

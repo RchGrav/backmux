@@ -276,7 +276,7 @@ async fn proxy_unix_pinot(
     if view_id.is_some() || claim_fit.is_some() {
         let bind = SizeControlCmd::BindView {
             view_id: view_id.unwrap_or_default(),
-            claim_fit: claim_fit != Some(0),
+            claim_fit: claim_fit == Some(1),
         }
         .encode_wire_packet();
         if unix.write_all(&bind).await.is_err() {

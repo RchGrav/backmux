@@ -313,3 +313,36 @@ fn v07_console_self_handoff_resumes_fit_but_never_steals_after_browser_disconnec
     assert!(!stole);
     assert_eq!(s_after.policy, SizePolicy::Fit { controller: None });
 }
+
+#[test]
+fn v07_colliding_multi_tab_view_ids_get_distinct_canonical_ids_and_elect_self() {
+    let mut auth = SizeAuthority::new(13, 120, 36, true);
+
+    // Tab A connects as "tap:1" (auto-claiming initial Fit), then binds requested "view-1".
+    auth.register_view("tap:1", true);
+    let id_a = auth.bind_unique_view("tap:1", "view-1", 1);
+    assert_eq!(id_a, "view-1");
+    assert!(auth.state().is_controller("view-1"));
+
+    // Tab B connects independently in another browser tab and ALSO requests "view-1"!
+    auth.register_view("tap:2", false);
+    let id_b = auth.bind_unique_view("tap:2", "view-1", 2);
+    assert_eq!(id_b, "view-1#2");
+    assert!(auth.state().is_controller("view-1"));
+    assert!(!auth.state().is_controller("view-1#2"));
+
+    // Even if Tab B sends SetResolution(Fit) naming its pre-rename requested alias "view-1",
+    // set_resolution_for_client MUST elect Tab B ("view-1#2"), NOT Tab A ("view-1")!
+    let elect_b = auth.set_resolution_for_client(
+        &id_b,
+        Some("view-1"),
+        SetResolution {
+            session_generation: Some(13),
+            request_id: 1,
+            target: SetResolutionTarget::Fit { view_id: "view-1".into() },
+        },
+    );
+    assert_eq!(elect_b.immediate_result.unwrap().status, SizeResultStatus::Applied);
+    assert!(auth.state().is_controller("view-1#2"));
+    assert!(!auth.state().is_controller("view-1"));
+}
