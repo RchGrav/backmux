@@ -497,6 +497,15 @@ fn revisions_isolate_adjacent_panes_and_retire_moved_geometry() {
         assert_eq!((revision.pane_id, revision.commit_seq), (id, generation));
         assert_eq!((run.col_start, run.col_end), (col, col + 1));
     }
+    // Exercise sparse damage after a full two-pane snapshot. Adjacent
+    // unchanged ink is consumed without becoming a source mutation.
+    s.dirty.extend([18, 19, 20]);
+    raw[19].ch = 68;
+    views[0].generation += 1;
+    sync(&mut s, &views, &raw);
+    assert_eq!(s.changes.len(), 1);
+    assert_eq!(s.source.cells[19].glyph, GlyphRef::Scalar('D'));
+    assert_eq!(s.source.cells[20].glyph, GlyphRef::Scalar('C'));
     let epoch = s.layout_seq;
     views[1].col = 0;
     raw[19].ch = 32;

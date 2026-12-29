@@ -83,6 +83,7 @@ impl Scene {
         let stable = !dirty && !views.is_empty() && self.views == views;
         let full = dirty || views.is_empty() || (self.dirty.is_empty() && !stable);
         let count = if full { raw.len() } else { self.dirty.len() };
+        let mut changed = 0;
         for k in 0..count {
             let j = if full { k } else { self.dirty[k] };
             let protected = mask[j];
@@ -136,6 +137,12 @@ impl Scene {
             }
             dirty = true;
             self.source.cells[j] = cell;
+            if !full {
+                // Compact the consumed damage prefix, including ownership
+                // and color edits that do not produce a semantic WriteRun.
+                self.dirty[changed] = j;
+                changed += 1;
+            }
             if layout || ownership || cell.glyph == prev.glyph {
                 continue;
             }
@@ -175,7 +182,7 @@ impl Scene {
         // ID zero represents the terminal display, reserved by the host.
         self.revision.commit_seq += 1;
         self.engine
-            .sync_snapshot_with_font(
+            .sync_snapshot_edits_with_font(
                 &TerminalSnapshotView {
                     source: self.revision,
                     scroll: ScrollLineage::default(),
@@ -193,6 +200,7 @@ impl Scene {
                         ..Default::default()
                     },
                 },
+                (!full).then_some(&self.dirty[..changed]),
                 |ch| backmux::font::unifont_glyph(ch as u32),
             )
             .ok()
