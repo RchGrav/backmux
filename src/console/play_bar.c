@@ -48,6 +48,61 @@ static void draw_progress(struct compositor *comp, int row, int col, int width, 
     }
 }
 
+/* Search match bar: 1/8-block density ONLY at subcolumns where the searched
+ * word appears; non-matching regions and zero-match searches draw empty track. */
+static void draw_search_matches(struct compositor *comp, int row, int col, int width,
+                                const struct play_bar *bar, const struct comp_style *fill) {
+    const struct comp_style empty = {0, fill->fg, 239};
+    const struct comp_style match_st = {0, 157, 239}, match_sw = {0, 239, 157};
+    const struct comp_style head_st = {BACKMUX_ATTR_BOLD, 221, 241}, head_sw = {BACKMUX_ATTR_BOLD, 241, 221};
+    if (width <= 0) return;
+    if (!bar->match_count || !bar->match_ns || !bar->total_ns) {
+        for (int x = 0; x < width; x++) comp_put(comp, row, col + x, ' ', &empty);
+        return;
+    }
+    const double total = (double)bar->total_ns;
+    const double total_e = (double)width * 8.0;
+    const uint64_t beat_ns = 62500000ULL;
+    double head_frac = (double)bar->done_ns / total;
+    if (head_frac < 0.0) head_frac = 0.0;
+    if (head_frac > 1.0) head_frac = 1.0;
+    int head_x = (int)(head_frac * (double)width);
+    if (head_x >= width) head_x = width - 1;
+
+    size_t idx = 0;
+    for (int x = 0; x < width; x++) {
+        long lo = (long)x * 8, hi = lo + 8;
+        uint8_t mask = 0;
+        for (size_t k = idx; k < bar->match_count; k++) {
+            uint64_t raw = bar->match_ns[k];
+            uint64_t rel = raw > bar->origin_ns ? raw - bar->origin_ns : 0;
+            if (rel > bar->total_ns) break;
+            long e0 = (long)floor(((double)rel / total) * total_e);
+            if (e0 >= (long)width * 8) e0 = (long)width * 8 - 1;
+            if (e0 >= hi) break;
+            uint64_t end_rel = rel + beat_ns > bar->total_ns ? bar->total_ns : rel + beat_ns;
+            long e1 = (long)ceil(((double)end_rel / total) * total_e);
+            if (e1 <= e0) e1 = e0 + 1;
+            if (e1 > (long)width * 8) e1 = (long)width * 8;
+            if (e1 <= lo) { idx = k + 1; continue; }
+            long s = e0 > lo ? e0 : lo, e = e1 < hi ? e1 : hi;
+            for (long sub = s; sub < e; sub++) mask |= (uint8_t)(1u << (sub - lo));
+        }
+        int in = 0;
+        for (uint8_t m = mask; m; m &= (uint8_t)(m - 1)) in++;
+        if (in == 0) {
+            comp_put(comp, row, col + x, ' ', &empty);
+            continue;
+        }
+        bool at_head = (x == head_x);
+        const struct comp_style *fg = at_head ? &head_st : &match_st;
+        const struct comp_style *sw = at_head ? &head_sw : &match_sw;
+        if (in >= 8) comp_put(comp, row, col + x, 0x2588, fg);
+        else if (!(mask & 1u) && (mask & 0x80u)) comp_put(comp, row, col + x, (uint32_t)(0x2590 - (8 - in)), sw);
+        else comp_put(comp, row, col + x, (uint32_t)(0x2590 - in), fg);
+    }
+}
+
 void play_bar_draw(struct compositor *comp, int row, int col, int width, const struct play_bar *bar, struct play_bar_hit *hit) {
     *hit = (struct play_bar_hit){.row = row};
     comp_fill(comp, row, col, width, &ST_BAR);
@@ -127,7 +182,12 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
         to = from + eighth;
         if (to > 1.0) from = 1.0 - eighth, to = 1.0;
     }
-    if (hit->bar_w > 0) draw_progress(comp, row, hit->bar_x, hit->bar_w, from, to, state);
+    if (hit->bar_w > 0) {
+        if (bar->search_active && !bar->range)
+            draw_search_matches(comp, row, hit->bar_x, hit->bar_w, bar, state);
+        else
+            draw_progress(comp, row, hit->bar_x, hit->bar_w, from, to, state);
+    }
 }
 
 enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col) {

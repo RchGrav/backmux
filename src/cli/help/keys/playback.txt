@@ -10,12 +10,11 @@ Playback
   j or Jog    37 columns. Drag for speed, center to pause, Esc to close
   IdleSkip    Jog -/+ or drag: 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 15s, Off.
               Gaps longer than the setting skip all empty beats.
-  f or Search  Search the recording or return to results
-  Right-click  Filter history in the selected region
-  Search      Type a phrase. Insert or click hides similar rows.
-              Delete or Ctrl-Z undo, Ctrl-R reset, Enter seek, Ctrl-C close
-              Backspace removes a character or undoes a hide when empty.
-              Ctrl-H search controls, Ctrl-F whole recording
+  f or Search  Open floating frame search over the Play screen
+  Search      Type to jump to matching frames; bar shows 1/8 match blocks.
+              Down/Enter/Tab/Next or Up/Shift-Tab/Prev step matches.
+              Play (Ctrl-G / Play button) and scrubbing skip non-match gaps.
+              Ctrl-R clears query; Esc or [x] closes search.
   Wheel       Scroll the recorded screen. Seeking returns to the prompt.
   PgUp PgDn   Scroll the recorded screen by a page
   Click       Use a button, or seek on the bar
