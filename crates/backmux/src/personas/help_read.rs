@@ -133,19 +133,7 @@ pub fn read_only_help_card(
                 .map(str::to_string)
         })?;
 
-    let account = db
-        .query_row(
-            "SELECT persona_id,display_name,is_custom_name,custom_color,status,consolidated_into,
-                    coin_balance,lifetime_earned_coins,gifted_coins_received,gifted_coins_sent,
-                    reincarnations,projects_count,completed_tickets,supervisor_commendations,
-                    recency_heat,skip_streak,last_selected_seq,created_ms,updated_ms
-             FROM personas WHERE persona_id=?1",
-            [&pid],
-            PersonaStore::row_to_account,
-        )
-        .optional()
-        .ok()
-        .flatten()?;
+    let account = store.get_by_id(&pid).ok().flatten()?;
 
     let rank: i64 = db
         .query_row(
@@ -158,6 +146,19 @@ pub fn read_only_help_card(
     let accomplishments = read_accomplishments(db, &account.persona_id, 3).unwrap_or_default();
     let project_notes =
         read_project_notes_conn(db, &account.persona_id, current_project_id).unwrap_or_default();
+    let current_project_label = current_project_id
+        .and_then(|cp| {
+            accomplishments
+                .iter()
+                .find(|a| a.project_id == cp)
+                .map(|a| a.project_label.clone())
+        })
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .and_then(|cwd| crate::project::Project::resolve(&cwd))
+                .and_then(|p| p.root.file_name().and_then(|s| s.to_str()).map(str::to_string))
+        });
 
     Some(HelpPersonaCard {
         account,
@@ -168,5 +169,6 @@ pub fn read_only_help_card(
         leaderboard_rank: rank.max(1) as u64,
         accomplishments,
         project_notes,
+        current_project_label,
     })
 }

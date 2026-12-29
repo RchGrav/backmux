@@ -93,7 +93,7 @@ async fn dispatch_request(
                     .await
                     .unwrap_or_else(|e| Err(format!("peer.alias_updated worker failed: {e}")))
                 }
-            } else if method == "todo.sync" || method.starts_with("todo.") {
+            } else if method == "todo.sync" || method == "persona.sync" || method.starts_with("todo.") {
                 if !caps.todo_sync {
                     Err("capability_denied: todo_sync not granted".into())
                 } else {

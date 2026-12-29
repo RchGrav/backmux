@@ -5,8 +5,9 @@
 mod form;
 mod global;
 mod input;
+mod leaderboard;
 mod live;
-mod matrix;
+pub(crate) mod matrix;
 mod render;
 mod render_form;
 #[cfg(test)]
@@ -82,7 +83,8 @@ pub struct AgentsPanel {
     profiles: Vec<AgentProfile>,
     live: Vec<LiveBrokerRow>,
     matrix_rows: Vec<MatrixRow>,
-    matrix_loading: bool,
+    pub(super) leaderboard_rows: Vec<crate::personas::PersonaAccount>,
+    pub(super) matrix_loading: bool,
     global: Option<String>,
     selected: usize,
     mode: AgentsMode,
@@ -109,6 +111,7 @@ impl AgentsPanel {
             profiles: Vec::new(),
             live: Vec::new(),
             matrix_rows: Vec::new(),
+            leaderboard_rows: Vec::new(),
             matrix_loading: false,
             global: None,
             selected: 0,
@@ -234,6 +237,18 @@ impl AgentsPanel {
                         }
                     }
                 }
+                AgentsResult::Leaderboard { rows } => {
+                    self.matrix_loading = false;
+                    if self.view == AgentsView::Leaderboard {
+                        self.leaderboard_rows = rows;
+                        let len = self.list_len();
+                        if len == 0 {
+                            self.selected = 0;
+                        } else if self.selected >= len {
+                            self.selected = len - 1;
+                        }
+                    }
+                }
                 AgentsResult::CustomRecipe { notice } => {
                     self.notice = Some(notice);
                 }
@@ -316,14 +331,21 @@ impl AgentsPanel {
             return;
         }
         self.matrix_loading = true;
-        self.worker.submit(AgentsJob::RefreshMatrix {
-            view: self.view,
-            cwd: std::env::current_dir().ok(),
-        });
+        if self.view == AgentsView::Leaderboard {
+            self.worker.submit(AgentsJob::RefreshLeaderboard);
+        } else {
+            self.worker.submit(AgentsJob::RefreshMatrix {
+                view: self.view,
+                cwd: std::env::current_dir().ok(),
+            });
+        }
         self.watch_mux.drain();
     }
 
     fn list_len(&self) -> usize {
+        if self.view == AgentsView::Leaderboard {
+            return self.leaderboard_rows.len();
+        }
         if self.view != AgentsView::Profiles {
             return self.matrix_rows.len();
         }
@@ -372,6 +394,10 @@ impl AgentsPanel {
     }
 
     fn launch_selected(&mut self) -> InboxAction {
+        if self.view == AgentsView::Leaderboard {
+            self.notice = Some(self.selected_leaderboard_summary());
+            return InboxAction::Redraw;
+        }
         if self.view != AgentsView::Profiles {
             let Some(row) = self.matrix_rows.get(self.selected).cloned() else {
                 self.notice = Some("No activated accounts or Vault keys match this view.".into());

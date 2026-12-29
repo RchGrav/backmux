@@ -23,6 +23,9 @@ pub(crate) fn parse_agents_cli(args: &[String]) -> Result<Request, String> {
         "consolidate" => parse_consolidate(words),
         "rename" => parse_rename(words),
         "color" => parse_color(words),
+        "workspace" | "ws" => parse_workspace(words),
+        "claim-ticket" | "claim" => parse_claim_ticket(words),
+        "team" => parse_team(words),
         "award" => parse_award(words),
         "propose-independent" => parse_independent(words),
         other => Err(format!(
@@ -67,7 +70,8 @@ pub(crate) fn parse_dossier<'a>(
     let mut params = json!({});
     while let Some(w) = words.next() {
         match w {
-            "--json" => {}
+            "--json" | "--self" => {}
+            "--brief" => params["brief"] = json!(true),
             "--search" => {
                 let v = words.next().ok_or("Provide keywords for --search.")?;
                 params["search"] = json!(v);
@@ -204,6 +208,91 @@ fn parse_color<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, 
     })
 }
 
+fn parse_workspace<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
+    let mut params = json!({ "perk": "personal_workspace" });
+    while let Some(w) = words.next() {
+        match w {
+            "--self" | "--json" => {}
+            "--persona" => {
+                params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?);
+            }
+            other => return Err(format!("Unknown workspace option '{other}'.")),
+        }
+    }
+    Ok(Request {
+        method: "persona.perk".into(),
+        params,
+    })
+}
+
+fn parse_claim_ticket<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
+    let mut params = json!({ "perk": "preferred_ticket_claim" });
+    while let Some(w) = words.next() {
+        match w {
+            "--self" | "--json" => {}
+            "--persona" => {
+                params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?);
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown claim-ticket option '{other}'."));
+            }
+            raw_id => {
+                if params.get("issue_id").is_some() {
+                    return Err("Specify <issue_id> only once.".into());
+                }
+                let clean = raw_id
+                    .strip_prefix("BM-")
+                    .or_else(|| raw_id.strip_prefix('#'))
+                    .unwrap_or(raw_id);
+                let id: i64 = clean
+                    .parse()
+                    .ok()
+                    .filter(|&n| n >= 1)
+                    .ok_or("Issue ID must be a positive integer.")?;
+                params["issue_id"] = json!(id);
+            }
+        }
+    }
+    if params.get("issue_id").is_none() {
+        return Err("Usage: backmux agents claim-ticket <issue_id> [--persona <p>]".into());
+    }
+    Ok(Request {
+        method: "persona.perk".into(),
+        params,
+    })
+}
+
+fn parse_team<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
+    let mut params = json!({ "perk": "team_emblem" });
+    while let Some(w) = words.next() {
+        match w {
+            "--self" | "--json" => {}
+            "--emblem" => {
+                params["emblem"] = json!(words.next().ok_or("Provide emblem for --emblem.")?);
+            }
+            "--persona" => {
+                params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?);
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown team option '{other}'."));
+            }
+            tname => {
+                if params.get("team").is_some() {
+                    return Err("Specify <team_name> only once.".into());
+                }
+                params["team"] = json!(tname);
+            }
+        }
+    }
+    if params.get("team").is_none() {
+        return Err("Usage: backmux agents team <team_name> [--emblem <emblem>] [--persona <p>]".into());
+    }
+    Ok(Request {
+        method: "persona.perk".into(),
+        params,
+    })
+}
+
 pub(crate) fn parse_award<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
     let mut params = json!({});
     while let Some(w) = words.next() {
@@ -290,19 +379,32 @@ pub(crate) fn format_lines(result: &Value) -> Vec<String> {
             .to_string()];
     }
     let d = &result["data"];
+    if d["brief"].as_bool() == Some(true) {
+        if let Some(briefing) = d["briefing"].as_str() {
+            return briefing.lines().map(str::to_string).collect();
+        }
+    }
     if let Some(rows) = d["leaderboard"].as_array() {
         if rows.is_empty() {
             return vec!["No agent personas recorded yet.".into()];
         }
         let mut out = vec![format!(
-            "{:<4} {:<18} {:<15} {:>7} {:>7} {:>6} {:>6} {:>7}  {}",
-            "#", "NAME", "PERSONA_ID", "EARNED", "BAL", "GIFT+", "TKTS", "RET", "STATUS"
+            "{:<4} {:<18} {:<14} {:<15} {:>7} {:>7} {:>6} {:>6} {:>7}  {}",
+            "#", "NAME", "TEAM", "PERSONA_ID", "EARNED", "BAL", "GIFT+", "TKTS", "RET", "STATUS"
         )];
         for (i, p) in rows.iter().enumerate() {
+            let team_disp = match p["team_name"].as_str().filter(|s| !s.is_empty()) {
+                Some(t) => match p["team_emblem"].as_str().filter(|s| !s.is_empty()) {
+                    Some(e) => format!("{e} {t}"),
+                    None => t.to_string(),
+                },
+                None => "-".into(),
+            };
             out.push(format!(
-                "{:<4} {:<18} {:<15} {:>7} {:>7} {:>6} {:>6} {:>7}  {}",
+                "{:<4} {:<18} {:<14} {:<15} {:>7} {:>7} {:>6} {:>6} {:>7}  {}",
                 i + 1,
                 p["display_name"].as_str().unwrap_or("?"),
+                team_disp,
                 p["persona_id"].as_str().unwrap_or("?"),
                 p["lifetime_earned_coins"].as_u64().unwrap_or(0),
                 p["coin_balance"].as_u64().unwrap_or(0),
@@ -332,12 +434,20 @@ pub(crate) fn format_lines(result: &Value) -> Vec<String> {
             .collect();
     }
     if let Some(p) = d.get("persona").filter(|v| v.is_object()) {
+        let team_part = match p["team_name"].as_str().filter(|s| !s.is_empty()) {
+            Some(t) => match p["team_emblem"].as_str().filter(|s| !s.is_empty()) {
+                Some(e) => format!("  Team: {e} {t}"),
+                None => format!("  Team: {t}"),
+            },
+            None => String::new(),
+        };
         let mut out = vec![
             format!(
-                "{} ({})  [{}]",
+                "{} ({})  [{}]{}",
                 p["display_name"].as_str().unwrap_or("?"),
                 p["persona_id"].as_str().unwrap_or("?"),
                 p["status"].as_str().unwrap_or("?"),
+                team_part,
             ),
             format!(
                 "  Balance: {} coins · Lifetime earned: {} · Received: {} · Sent: {}",
@@ -356,6 +466,12 @@ pub(crate) fn format_lines(result: &Value) -> Vec<String> {
                 p["skip_streak"].as_u64().unwrap_or(0),
             ),
         ];
+        if let Some(ws) = d["workspace_dir"].as_str() {
+            out.push(format!("  Workspace: {ws}"));
+        }
+        if let Some(cid) = d["claimed_issue_id"].as_i64() {
+            out.push(format!("  Claimed assignment: BM-{cid}"));
+        }
         if let Some(accs) = d["accomplishments"].as_array().filter(|a| !a.is_empty()) {
             out.push("Accomplishments:".into());
             for a in accs {

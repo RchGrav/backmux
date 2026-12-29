@@ -548,29 +548,27 @@ impl Flow {
     }
 
     pub fn render(&self, j: &Journal, id: i64, attempt: i64) -> Result<Value> {
-        let issue = j.normalized(id, &self.tracker)?;
-        self.render_issue(issue, attempt)
+        let sdir = j.db.path().filter(|p| !p.is_empty()).and_then(|p| Path::new(p).parent()?.parent()).map(Path::to_path_buf);
+        self.render_issue_with_store(j.normalized(id, &self.tracker)?, attempt, sdir.as_deref())
     }
     pub fn render_issue(&self, issue: Value, attempt: i64) -> Result<Value> {
+        self.render_issue_with_store(issue, attempt, None)
+    }
+    pub(crate) fn render_issue_with_store(&self, issue: Value, attempt: i64, store_dir: Option<&Path>) -> Result<Value> {
         let vars =
             liquid::to_object(&json!({"issue":issue,"attempt":(attempt>0).then_some(attempt),"integration_branch":self.integration_branch}))
                 .map_err(|_| invalid("Invalid issue context."))?;
-        let prompt = self
+        let mut prompt = self
             .template
             .as_ref()
             .map_err(|_| problem("template_parse_error", "Invalid Liquid template or filter."))?
             .render(&vars)
-            .map_err(|_| {
-                problem(
-                    "template_render_error",
-                    "Cannot render workflow. Check the issue variables.",
-                )
-            })?;
+            .map_err(|_| problem("template_render_error", "Cannot render workflow. Check the issue variables."))?;
         if prompt.trim().is_empty() {
-            return Err(problem(
-                "template_render_error",
-                "The rendered prompt is empty.",
-            ));
+            return Err(problem("template_render_error", "The rendered prompt is empty."));
+        }
+        if let Some(b) = crate::personas::briefing::workflow_briefing_for_assignee(store_dir, &self.watch_dir, issue["assignee"].as_str()) {
+            prompt = format!("{b}\n{prompt}");
         }
         Ok(
             json!({"workflow":self.source,"issue":issue,"settings":self.limits,"acp":self.acp,"worker":{"ssh_hosts":self.worker.ssh_hosts,"max_concurrent_agents_per_host":self.worker.max_concurrent_agents_per_host},"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),

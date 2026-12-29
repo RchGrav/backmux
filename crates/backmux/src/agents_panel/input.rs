@@ -56,6 +56,16 @@ impl AgentsPanel {
                 self.refresh_matrix();
                 InboxAction::Redraw
             }
+            b"l" | b"L" => {
+                self.view = if self.view == super::AgentsView::Leaderboard {
+                    super::AgentsView::Profiles
+                } else {
+                    super::AgentsView::Leaderboard
+                };
+                self.selected = 0;
+                self.refresh_matrix();
+                InboxAction::Redraw
+            }
             b"x" | b"X" => {
                 self.start_custom_recipe();
                 InboxAction::Redraw

@@ -20,6 +20,7 @@ pub enum AgentsView {
     Profiles = 0,
     ByHarness = 1,
     ByModel = 2,
+    Leaderboard = 3,
 }
 
 impl AgentsView {
@@ -27,7 +28,8 @@ impl AgentsView {
         match self {
             Self::Profiles => Self::ByHarness,
             Self::ByHarness => Self::ByModel,
-            Self::ByModel => Self::Profiles,
+            Self::ByModel => Self::Leaderboard,
+            Self::Leaderboard => Self::Profiles,
         }
     }
 
@@ -36,6 +38,7 @@ impl AgentsView {
             Self::Profiles => "Profiles",
             Self::ByHarness => "By Harness",
             Self::ByModel => "By Model",
+            Self::Leaderboard => "Leaderboard",
         }
     }
 }
@@ -54,7 +57,7 @@ pub struct MatrixRow {
 /// Builds the filtered `By Harness` or `By Model` matrix from real local
 /// accounts and Vault keys (never secret values).
 pub fn build_matrix(home: &Path, vault: Option<&Vault>, view: AgentsView) -> Vec<MatrixRow> {
-    if view == AgentsView::Profiles {
+    if matches!(view, AgentsView::Profiles | AgentsView::Leaderboard) {
         return Vec::new();
     }
     let access = discover_access(home, vault);
@@ -143,7 +146,7 @@ pub fn build_matrix_for_panel(
     vault: Option<&Vault>,
     view: AgentsView,
 ) -> Vec<MatrixRow> {
-    if view == AgentsView::Profiles {
+    if matches!(view, AgentsView::Profiles | AgentsView::Leaderboard) {
         return Vec::new();
     }
     if let Some(rows) = run_plan_recipe(store, cwd, home, view) {
@@ -320,17 +323,20 @@ pub fn build_native_shell_argv(
         }
     }
     let parent_id = std::env::var("BACKMUX_ID").ok().filter(|s| !s.is_empty());
+    let shell_script = r#"if [ -n "${BACKMUX_PERSONA_BRIEFING:-}" ] && [ -r "$BACKMUX_PERSONA_BRIEFING" ]; then cat "$BACKMUX_PERSONA_BRIEFING"; printf '\n'; elif [ -n "${BACKMUX_MCP_BIN:-}" ]; then "$BACKMUX_MCP_BIN" agents dossier --self --brief 2>/dev/null || true; fi; "$@"; exec "${SHELL:-/bin/sh}" -i"#;
     let mut argv = vec![
         "/bin/sh".into(),
         "-c".into(),
-        r#""$@"; exec "${SHELL:-/bin/sh}" -i"#.into(),
+        shell_script.into(),
         "--".into(),
+        "env".into(),
+        format!("BACKMUX_HARNESS={harness_id}"),
     ];
     if let Ok(inj) = crate::mcp::inject::prepare(
         &crate::mcp::inject::McpInjectOpts {
             harness: harness_id.to_string(),
             store_dir: store.to_path_buf(),
-            backmux_bin,
+            backmux_bin: backmux_bin.clone(),
             session_id: None,
             agent_name: Some(agent_name.to_string()),
             parent_id,
@@ -339,7 +345,6 @@ pub fn build_native_shell_argv(
         },
         &base_argv,
     ) {
-        argv.push("env".into());
         let reg_ver =
             crate::agent_registry::find_harness(harness_id).map_or("latest", |h| h.version);
         argv.push(format!(
@@ -359,6 +364,7 @@ pub fn build_native_shell_argv(
         argv.extend(base_argv);
         argv.extend(inj.extra_args);
     } else {
+        argv.push(format!("BACKMUX_MCP_BIN={backmux_bin}"));
         argv.extend(base_argv);
     }
     argv

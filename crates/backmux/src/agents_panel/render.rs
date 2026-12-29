@@ -76,7 +76,7 @@ pub(super) fn footer_hints(pairs: &[(&str, &str)]) -> Vec<InboxSpan> {
 }
 
 impl AgentsPanel {
-    pub(super) fn tab_header(&self) -> Vec<InboxSpan> {
+    pub(super) fn tab_header(&self, cols: usize) -> Vec<InboxSpan> {
         let bar = self.changes.bar_summary();
         let changes_label = if bar.unread_agents > 0 {
             format!(" Changes ●{} ", bar.total_files)
@@ -86,29 +86,42 @@ impl AgentsPanel {
             " Changes ".into()
         };
         let agents_count = self.list_len();
-        let agents_label = if agents_count > 0 {
+        let agents_label = if agents_count > 0 && self.view != AgentsView::Leaderboard {
             format!(" Agents ({agents_count}) ")
         } else {
             " Agents ".into()
         };
-        let (a_role, c_role) = match self.tab {
-            PanelTab::Agents => (CellRole::TabActive, CellRole::TabIdle),
-            PanelTab::Changes => (CellRole::TabIdle, CellRole::TabActive),
+        let lb_label = if cols < 52 {
+            " Rank ".into()
+        } else if !self.leaderboard_rows.is_empty() && self.view == AgentsView::Leaderboard {
+            format!(" Leaderboard ({}) ", self.leaderboard_rows.len())
+        } else {
+            " Leaderboard ".into()
         };
-        vec![
+        let (a_role, c_role, l_role) = match (self.tab, self.view == AgentsView::Leaderboard) {
+            (PanelTab::Changes, _) => (CellRole::TabIdle, CellRole::TabActive, CellRole::TabIdle),
+            (PanelTab::Agents, true) => (CellRole::TabIdle, CellRole::TabIdle, CellRole::TabActive),
+            (PanelTab::Agents, false) => (CellRole::TabActive, CellRole::TabIdle, CellRole::TabIdle),
+        };
+        let mut spans = vec![
             InboxSpan { role: CellRole::Dim, text: " ".into() },
             InboxSpan { role: a_role, text: agents_label },
             InboxSpan { role: CellRole::Dim, text: " ".into() },
             InboxSpan { role: c_role, text: changes_label },
-            InboxSpan { role: CellRole::Dim, text: "   Tab switches tab".into() },
-        ]
+            InboxSpan { role: CellRole::Dim, text: " ".into() },
+            InboxSpan { role: l_role, text: lb_label },
+        ];
+        if cols >= 56 {
+            spans.push(InboxSpan { role: CellRole::Dim, text: "  Tab/l".into() });
+        }
+        spans
     }
 
     pub fn render(&mut self, body_rows: usize, body_cols: usize) -> RenderedInbox {
         let _ = self.poll_worker();
         self.last_render_cols = Some(body_cols);
         if self.tab == PanelTab::Changes {
-            let header = self.tab_header();
+            let header = self.tab_header(body_cols);
             let mut inner = self.changes.render(body_rows.saturating_sub(1).max(1), body_cols);
             let mut rows = Vec::with_capacity(inner.rows.len() + 1);
             rows.push(header);
@@ -127,8 +140,11 @@ impl AgentsPanel {
     }
 
     fn render_list(&self, body_rows: usize, body_cols: usize) -> RenderedInbox {
-        let mut rows = vec![self.tab_header()];
+        let mut rows = vec![self.tab_header(body_cols)];
         let w = body_cols.max(40);
+        if self.view == AgentsView::Leaderboard {
+            return self.render_leaderboard(rows, body_rows, body_cols, w);
+        }
         if self.view != AgentsView::Profiles {
             return self.render_matrix(rows, body_rows, body_cols, w);
         }
@@ -238,7 +254,10 @@ impl AgentsPanel {
             keys.push(("Enter", operation));
         }
         keys.extend([("v", "Pivot"), ("x", "Custom"), ("e", "Edit"), ("g", global)]);
-        if body_cols >= 106 {
+        if body_cols >= 100 {
+            keys.push(("l", "Rank"));
+        }
+        if body_cols >= 114 {
             keys.extend([("r", "Rename"), ("k", "Keep"), ("d", "Delete")]);
         } else if body_cols >= 88 {
             keys.push(("d", "Del"));
@@ -342,8 +361,9 @@ impl AgentsPanel {
     }
 
     fn render_rename(&self, old: &str, draft: &str, body_rows: usize) -> RenderedInbox {
+        let cols = self.last_render_cols.unwrap_or(80);
         let mut rows = vec![
-            self.tab_header(),
+            self.tab_header(cols),
             plain(CellRole::Accent, format!(" Rename agent '{old}'")),
             plain(CellRole::Normal, ""),
             plain(CellRole::Selected, format!("  New name: {draft}▏")),

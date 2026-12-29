@@ -31,6 +31,16 @@ CREATE TABLE IF NOT EXISTS personas(
   skip_streak INTEGER NOT NULL DEFAULT 0,
   last_selected_seq INTEGER NOT NULL DEFAULT 0,
   created_ms INTEGER NOT NULL,
+  updated_ms INTEGER NOT NULL,
+  has_personal_workspace INTEGER NOT NULL DEFAULT 0,
+  team_name TEXT,
+  team_emblem TEXT
+);
+CREATE TABLE IF NOT EXISTS persona_teams(
+  team_name TEXT PRIMARY KEY,
+  emblem TEXT NOT NULL,
+  founder_persona_id TEXT NOT NULL,
+  created_ms INTEGER NOT NULL,
   updated_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS persona_events(
@@ -87,7 +97,42 @@ CREATE TABLE IF NOT EXISTS persona_active_leases(
 
 pub struct PersonaStore {
     pub(crate) db: Connection,
+    pub(crate) has_v2_cols: bool,
     _lock: Option<File>,
+}
+
+pub(crate) fn detect_v2_cols(db: &Connection) -> bool {
+    let Ok(mut stmt) = db.prepare("PRAGMA table_info(personas)") else {
+        return false;
+    };
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .collect();
+    cols.iter().any(|c| c == "has_personal_workspace")
+        && cols.iter().any(|c| c == "team_name")
+        && cols.iter().any(|c| c == "team_emblem")
+}
+
+pub(crate) fn personas_select_sql(has_v2_cols: bool) -> &'static str {
+    if has_v2_cols {
+        "SELECT persona_id,display_name,is_custom_name,custom_color,status,consolidated_into,
+                coin_balance,lifetime_earned_coins,gifted_coins_received,gifted_coins_sent,
+                reincarnations,projects_count,completed_tickets,supervisor_commendations,
+                recency_heat,skip_streak,last_selected_seq,created_ms,updated_ms,
+                has_personal_workspace,team_name,team_emblem
+         FROM personas"
+    } else {
+        "SELECT persona_id,display_name,is_custom_name,custom_color,status,consolidated_into,
+                coin_balance,lifetime_earned_coins,gifted_coins_received,gifted_coins_sent,
+                reincarnations,projects_count,completed_tickets,supervisor_commendations,
+                recency_heat,skip_streak,last_selected_seq,created_ms,updated_ms,
+                0,NULL,NULL
+         FROM personas"
+    }
 }
 
 pub fn ledger_path(store_dir: &Path) -> PathBuf {
@@ -170,12 +215,55 @@ impl PersonaStore {
         if create || empty {
             db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         }
-        let store = Self {
+        let mut store = Self {
             db,
+            has_v2_cols: false,
             _lock: Some(lock),
         };
         store.ensure_lease_schema()?;
+        store.ensure_v2_schema()?;
+        store.ensure_sync_schema()?;
         Ok(store)
+    }
+
+    fn ensure_v2_schema(&mut self) -> Result<(), String> {
+        let mut stmt = self
+            .db
+            .prepare("PRAGMA table_info(personas)")
+            .map_err(|e| e.to_string())?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        drop(stmt);
+        for (col, def) in [
+            ("has_personal_workspace", "INTEGER NOT NULL DEFAULT 0"),
+            ("team_name", "TEXT"),
+            ("team_emblem", "TEXT"),
+        ] {
+            if !cols.iter().any(|c| c == col) {
+                self.db
+                    .execute(
+                        &format!("ALTER TABLE personas ADD COLUMN {col} {def}"),
+                        [],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        self.db
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS persona_teams(
+                   team_name TEXT PRIMARY KEY,
+                   emblem TEXT NOT NULL,
+                   founder_persona_id TEXT NOT NULL,
+                   created_ms INTEGER NOT NULL,
+                   updated_ms INTEGER NOT NULL
+                 );",
+            )
+            .map_err(|e| e.to_string())?;
+        self.has_v2_cols = true;
+        Ok(())
     }
 
     /// Open `<store_dir>/personas/ledger.sqlite` strictly read-only.
@@ -209,8 +297,10 @@ impl PersonaStore {
         .map_err(|e| format!("sqlite read-only open failed: {e}"))?;
         db.busy_timeout(BUSY_TIMEOUT).map_err(|e| e.to_string())?;
         let _ = db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;");
+        let has_v2_cols = detect_v2_cols(&db);
         Ok(Some(Self {
             db,
+            has_v2_cols,
             _lock: shared_lock,
         }))
     }
@@ -248,6 +338,9 @@ impl PersonaStore {
             last_selected_seq: r.get::<_, i64>(16)?.max(0) as u64,
             created_ms: r.get(17)?,
             updated_ms: r.get(18)?,
+            has_personal_workspace: r.get::<_, i64>(19).unwrap_or(0) != 0,
+            team_name: r.get::<_, Option<String>>(20).unwrap_or(None),
+            team_emblem: r.get::<_, Option<String>>(21).unwrap_or(None),
         })
     }
 
@@ -319,16 +412,12 @@ impl PersonaStore {
     }
 
     pub fn get_by_id(&self, persona_id: &str) -> Result<Option<PersonaAccount>, String> {
+        let sql = format!(
+            "{} WHERE persona_id=?1",
+            personas_select_sql(self.has_v2_cols)
+        );
         self.db
-            .query_row(
-                "SELECT persona_id,display_name,is_custom_name,custom_color,status,consolidated_into,
-                        coin_balance,lifetime_earned_coins,gifted_coins_received,gifted_coins_sent,
-                        reincarnations,projects_count,completed_tickets,supervisor_commendations,
-                        recency_heat,skip_streak,last_selected_seq,created_ms,updated_ms
-                 FROM personas WHERE persona_id=?1",
-                [persona_id],
-                Self::row_to_account,
-            )
+            .query_row(&sql, [persona_id], Self::row_to_account)
             .optional()
             .map_err(|e| e.to_string())
     }
@@ -345,32 +434,23 @@ impl PersonaStore {
         if let Some(p) = self.resolve_active_run(sel)? {
             return Ok(Some(p));
         }
+        let sql = format!(
+            "{} WHERE lower(display_name)=lower(?1)
+             ORDER BY CASE WHEN status='consolidated' THEN 1 ELSE 0 END, updated_ms DESC LIMIT 1",
+            personas_select_sql(self.has_v2_cols)
+        );
         self.db
-            .query_row(
-                "SELECT persona_id,display_name,is_custom_name,custom_color,status,consolidated_into,
-                        coin_balance,lifetime_earned_coins,gifted_coins_received,gifted_coins_sent,
-                        reincarnations,projects_count,completed_tickets,supervisor_commendations,
-                        recency_heat,skip_streak,last_selected_seq,created_ms,updated_ms
-                 FROM personas WHERE lower(display_name)=lower(?1)
-                 ORDER BY CASE WHEN status='consolidated' THEN 1 ELSE 0 END, updated_ms DESC LIMIT 1",
-                [sel],
-                Self::row_to_account,
-            )
+            .query_row(&sql, [sel], Self::row_to_account)
             .optional()
             .map_err(|e| e.to_string())
     }
 
     pub fn list_all(&self) -> Result<Vec<PersonaAccount>, String> {
-        let mut q = self
-            .db
-            .prepare(
-                "SELECT persona_id,display_name,is_custom_name,custom_color,status,consolidated_into,
-                        coin_balance,lifetime_earned_coins,gifted_coins_received,gifted_coins_sent,
-                        reincarnations,projects_count,completed_tickets,supervisor_commendations,
-                        recency_heat,skip_streak,last_selected_seq,created_ms,updated_ms
-                 FROM personas ORDER BY lifetime_earned_coins DESC, coin_balance DESC, persona_id ASC",
-            )
-            .map_err(|e| e.to_string())?;
+        let sql = format!(
+            "{} ORDER BY lifetime_earned_coins DESC, coin_balance DESC, persona_id ASC",
+            personas_select_sql(self.has_v2_cols)
+        );
+        let mut q = self.db.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = q
             .query_map([], Self::row_to_account)
             .map_err(|e| e.to_string())?
@@ -399,11 +479,8 @@ impl PersonaStore {
             "WHERE status != 'consolidated'"
         };
         let sql = format!(
-            "SELECT persona_id,display_name,is_custom_name,custom_color,status,consolidated_into,
-                    coin_balance,lifetime_earned_coins,gifted_coins_received,gifted_coins_sent,
-                    reincarnations,projects_count,completed_tickets,supervisor_commendations,
-                    recency_heat,skip_streak,last_selected_seq,created_ms,updated_ms
-             FROM personas {filter} ORDER BY {order} LIMIT ?1"
+            "{} {filter} ORDER BY {order} LIMIT ?1",
+            personas_select_sql(self.has_v2_cols)
         );
         let mut q = self.db.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = q
