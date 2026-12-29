@@ -4,6 +4,22 @@
 #include "mux.h"
 #include "compose_internal.h"
 
+void mux_snapshot_view(struct mux *m, struct pane *p) {
+    struct compositor *c = m->comp;
+    c->reuse = false;
+    if (c->view_count >= 72 || p->row < 0 || p->col < 0 || p->row + p->rows > c->rows ||
+        p->col + p->cols > c->cols || p->rows < 1 || p->cols < 1) {
+        c->transient = true;
+        return;
+    }
+    uint64_t id = backmux_screen_surface_id(p->scr);
+    if (!id) { c->transient = true; return; }
+    /* A null cells pointer denotes a local snapshot, not a borrowed live PTY. */
+    c->sources[c->view_count] = (struct bm_source){.id = id, .row = p->row, .col = p->col,
+        .rows = p->rows, .cols = p->cols};
+    c->views[c->view_count++] = (struct bm_surface_view){id, (uint64_t)m->now, p->row, p->col, p->rows, p->cols, false};
+}
+
 static bool same_views(struct mux *m, struct pane **visible, int count) {
     struct compositor *c = m->comp;
     if (!c->shown_valid || !c->exposed || m->assumed || m->dry || m->zooming ||
@@ -11,7 +27,7 @@ static bool same_views(struct mux *m, struct pane **visible, int count) {
     for (int i = 0; i < count; ++i) {
         const struct pane *p = visible[i];
         const struct bm_source *v = &c->sources[i];
-        if (v->id != backmux_screen_surface_id(p->scr) || v->row != p->row || v->col != p->col ||
+        if (!v->cells || v->id != backmux_screen_surface_id(p->scr) || v->row != p->row || v->col != p->col ||
             v->rows != p->rows || v->cols != p->cols || v->pan_up || v->pan_right || p->pan_right || p->pan_up ||
             v->height != p->rows || v->width != p->cols || p->row < 0 || p->col < 0 ||
             p->row + p->rows > c->rows || p->col + p->cols > c->cols) return false;

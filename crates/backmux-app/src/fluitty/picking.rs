@@ -84,7 +84,7 @@ unsafe extern "C" fn bm_display_pick(
                 }
             }
             Key::Widget(tag, _) => out.layer = *tag,
-            Key::Snapshot => {}
+            Key::Snapshot | Key::History(_) => {}
         }
     }
     true

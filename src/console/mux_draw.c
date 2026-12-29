@@ -153,10 +153,12 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
         bool left = separate ? focus : backmux_lines_arm(&m->borders, bx, row, BACKMUX_LINE_LEFT) == BACKMUX_LINE_HEAVY;
         bool right = separate ? focus : backmux_lines_arm(&m->borders, bx + bw - 1, row, BACKMUX_LINE_RIGHT) == BACKMUX_LINE_HEAVY;
         comp_put(m->comp, row, bx, left ? 0x2525 : 0x2524, line);
+        if (!editing && !separate) m->comp->layer = BM_TITLE;
         comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
         /* typing: a text field, its cursor allowed the cell before ├ */
         if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
         else mux_put(m, row, bx + 2, bw - 4, shown, nst);
+        m->comp->layer = BM_LABEL;
         comp_put(m->comp, row, bx + bw - 1, right ? 0x251d : 0x251c, line);
     }
     int lx = col + 1, lend = bx - 1;
@@ -207,7 +209,9 @@ static void draw_empty(struct mux *m) {
 static void draw_content(struct mux *m, struct pane *p) {
     /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
     if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) {
-        m->comp->transient = true;
+        /* Playback, scrollback and copy are pane-local snapshots. Keep
+         * every other live session bound even while history is visible. */
+        mux_snapshot_view(m, p);
         return;
     }
     uint64_t id;

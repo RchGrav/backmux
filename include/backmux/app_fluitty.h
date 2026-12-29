@@ -14,7 +14,7 @@ struct backmux_cell;
 enum bm_layer {
     BM_LABEL = 1, BM_SPLITS, BM_BAR, BM_HELP, BM_CHAT, BM_TODO, BM_CHANGES, BM_WEB,
     BM_LAUNCHER, BM_MENU, BM_APPROVAL, BM_SELECTION_UI, BM_RECORDS, BM_SETTINGS,
-    BM_SEARCH, BM_PANELS = 20, BM_POPUPS = 40, BM_WATERMARK = 100, BM_FEEDBACK
+    BM_SEARCH, BM_TITLE, BM_PANELS = 20, BM_POPUPS = 40, BM_WATERMARK = 100, BM_FEEDBACK
 };
 struct bm_paint {
     uint32_t *indices;
@@ -37,6 +37,7 @@ struct bm_display {
     size_t edge_count;
     const struct bm_paint *paint;
     bool snapshot;
+    struct backmux_cell *shown; /* exclusive rows*cols host shadow, updated after accepted output */
 };
 struct bm_pick {
     uint64_t revision, source;

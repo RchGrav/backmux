@@ -1,6 +1,7 @@
 /* Playback reconstructs the active pane's recording at the playhead.
  * The playback bar (play_bar.c) covers the pane's last row. */
 #include "mux_th.h"
+#include "compose_internal.h"
 #include "mux_play_async.h"
 #include "play_search.h"
 #include "play_bar.h"
@@ -580,6 +581,8 @@ bool mux_play_blit(struct mux *m, const struct pane *p) {
     play_search_fill_bar(&pl->search, pl->first_ns, &bar);
     play_bar_draw(m->comp, p->row + p->rows - 1, p->col, p->cols, &bar, &pl->hit);
     play_jog_draw(&pl->jog, m->comp, pl->hit.row, p->col, p->rows, p->cols, &pl->vcr);
+    m->comp->layer = BM_SEARCH;
     play_search_draw(&pl->search, m->comp, p->row, p->col, p->rows, p->cols, r_off, c_off, pl->at_ns, pl->through_ns);
+    m->comp->layer = BM_LABEL;
     return true;
 }

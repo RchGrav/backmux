@@ -24,14 +24,13 @@ int mux_present(struct mux *m, const struct comp_want *w) {
                        w->bracketed_paste, w->focus_report, w->mouse, c->sync_output, w->bell, mux_bar_on(m)};
     char title[256];
     comp_sanitize_title(w->title, title, sizeof(title));
-    struct bm_display display = {c->sources, c->view_count, c->edges, c->edge_count, &c->paint, c->transient};
+    struct bm_display display = {c->sources, c->view_count, c->edges, c->edge_count, &c->paint, c->transient, c->shown};
     if (bm_present_frame(&m->presenter, c->frame, previous, c->chrome, c->roles, dims, modes, title, strlen(title),
                          backmux_marks, backmux_write_all, &display)) {
         comp_invalidate(c);
         return -1;
     }
     /* Keep the inspection snapshot in sync only after the write succeeded. */
-    memcpy(c->shown, c->frame, (size_t)c->rows * c->cols * sizeof(*c->shown));
     c->shown_valid = c->term_known = true;
     c->term.cursor_visible = w->cursor_visible;
     c->term.cursor_row = y;

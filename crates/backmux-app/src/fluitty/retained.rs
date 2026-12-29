@@ -69,6 +69,7 @@ pub(super) struct Display {
     edge_count: usize,
     paint: *const Paint,
     snapshot: bool,
+    pub(super) shown: *mut BackmuxCell,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -76,6 +77,7 @@ enum Key {
     Pane(u64),
     Zoom(u64),
     Widget(u16, usize),
+    History(u64),
     Snapshot,
 }
 
@@ -100,6 +102,7 @@ pub(super) struct Desktop {
     network: SurfaceId,
     group: JoinGroupId,
     style: Option<StrokeStyle>,
+    titles: Vec<Vec<LabelSlot>>,
     scratch: Vec<CellRecord>,
 }
 
@@ -135,6 +138,7 @@ impl Desktop {
             network,
             group,
             style: None,
+            titles: vec![],
             scratch: vec![],
         })
     }
@@ -294,8 +298,13 @@ impl Desktop {
         Some(())
     }
 
-    fn splits(&mut self, edges: &[Edge], style: Option<StrokeStyle>) -> Option<()> {
-        if self.edges == edges && self.style == style {
+    fn splits(
+        &mut self,
+        edges: &[Edge],
+        style: Option<StrokeStyle>,
+        titles: Vec<Vec<LabelSlot>>,
+    ) -> Option<()> {
+        if self.edges == edges && self.style == style && self.titles == titles {
             return Some(());
         }
         for stroke in self.strokes.drain(..) {
@@ -303,31 +312,37 @@ impl Desktop {
         }
         self.edges = edges.to_vec();
         self.style = style;
+        self.titles = titles;
         if let Some(style) = style {
-            for &Edge {
-                top,
-                left,
-                bottom,
-                right,
-                heavy,
-            } in edges
-            {
+            for (edge, labels) in edges.iter().zip(&self.titles) {
+                let Edge {
+                    top,
+                    left,
+                    bottom,
+                    right,
+                    heavy,
+                } = *edge;
                 let id = self.graph.alloc_stroke();
-                let p = CellPoint::new;
-                let path = StrokePath::polyline(vec![
-                    p(top, left),
-                    p(top, right),
-                    p(bottom, right),
-                    p(bottom, left),
-                    p(top, left),
-                ]);
+                let bounds = CellRect::new(
+                    top,
+                    left,
+                    (bottom - top + 1).try_into().ok()?,
+                    (right - left + 1).try_into().ok()?,
+                );
                 let weight = if heavy {
                     StrokeWeight::Heavy
                 } else {
                     StrokeWeight::Light
                 };
                 self.graph
-                    .stroke_on_surface(id, self.network, self.group, path, weight, style)
+                    .frame(
+                        id,
+                        self.network,
+                        self.group,
+                        bounds,
+                        FrameEdgeStyles::uniform(weight, style),
+                        labels.clone(),
+                    )
                     .ok()?;
                 self.strokes.push(id);
             }

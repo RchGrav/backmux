@@ -77,7 +77,7 @@ void mux_scene_prepare(struct mux *m) {
     bool storm = mode == STORM;
     struct compositor *c = m->comp;
     bool bar = mux_bar_on(m);
-    struct bm_display display = {c->sources, c->view_count, c->edges, c->edge_count, &c->paint, c->transient};
+    struct bm_display display = {c->sources, c->view_count, c->edges, c->edge_count, &c->paint, c->transient, NULL};
     struct bm_scene_input input = {
         .display = &display,
         .now = m->now, .percent = m->scene.percent,

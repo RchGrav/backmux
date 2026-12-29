@@ -3,6 +3,54 @@
 use super::*;
 
 impl Frame<'_> {
+    fn title(&self, y: u16, x: u16, end: u16, edge: &Edge) -> Option<LabelSlot> {
+        let row = usize::from(y) * usize::from(self.cols);
+        let span = self.raw.get(row + usize::from(x)..row + usize::from(end))?;
+        let mut clusters = ClusterTable::new();
+        let first = convert(
+            span.first()?,
+            self.marks,
+            SemanticFlags::default(),
+            &mut clusters,
+        )?;
+        let mut text = String::new();
+        for c in span {
+            let cell = convert(c, self.marks, SemanticFlags::default(), &mut clusters)?;
+            if (cell.fg, cell.bg, cell.attrs, cell.link_id)
+                != (first.fg, first.bg, first.attrs, first.link_id)
+            {
+                return None;
+            }
+            match cell.glyph {
+                GlyphRef::Scalar(ch) => text.push(ch),
+                GlyphRef::Cluster(h) => {
+                    let cluster = clusters.get(h)?;
+                    text.push(cluster.base);
+                    text.extend(&cluster.marks);
+                }
+                GlyphRef::Blank if c.width == 0 => {}
+                GlyphRef::Blank => text.push(' '),
+            }
+        }
+        if measure_single_line(&text, None).total_cols != end - x {
+            return None;
+        }
+        Some(LabelSlot {
+            edge: FrameEdge::Top,
+            offset: (i32::from(x) - edge.left).try_into().ok()?,
+            max_cols: end - x,
+            text,
+            style: TextRunStyle {
+                fg: first.fg,
+                bg: Some(first.bg),
+                attrs: first.attrs,
+                link_id: first.link_id,
+                opaque: true,
+            },
+            action: Some(HitActionId(16)),
+            action_priority: 1,
+        })
+    }
     fn flags(&self, i: usize) -> u8 {
         self.roles.get(i).copied().unwrap_or_default()
             | if self.mask[i] {
@@ -16,6 +64,7 @@ impl Frame<'_> {
 impl Desktop {
     pub(super) fn stage(&mut self, f: &Frame<'_>) -> Option<()> {
         let mut style = None;
+        let mut titles = Vec::new();
         let mut edges = &[][..];
         if let Some(display) = f.display.filter(|d| !d.snapshot && d.count > 0) {
             if display.count > 72
@@ -29,7 +78,20 @@ impl Desktop {
             let sources = unsafe { std::slice::from_raw_parts(display.sources, display.count) };
             edges = unsafe { std::slice::from_raw_parts(display.edges, display.edge_count) };
             for (i, source) in sources.iter().enumerate() {
-                self.pane(source, i as i32, f.marks)?;
+                if source.cells.is_null() {
+                    self.widget(
+                        f,
+                        Key::History(source.id),
+                        CellRect::new(
+                            source.row,
+                            source.col,
+                            source.rows.try_into().ok()?,
+                            source.cols.try_into().ok()?,
+                        ),
+                    )?;
+                } else {
+                    self.pane(source, i as i32, f.marks)?;
+                }
             }
             // SAFETY: paint arrays have display area capacity. Only indices
             // written this frame are read, including watermark and pointer ink.
@@ -70,6 +132,7 @@ impl Desktop {
                     (i % usize::from(f.cols)) as u16,
                 ));
             }
+            titles.resize_with(edges.len(), Vec::new);
             points.sort_unstable();
             // Coalesce each owner's adjacent equal-width rows. A covered
             // section is a separate region, never a transparent space.
@@ -81,6 +144,18 @@ impl Desktop {
                 while iter.peek() == Some(&(tag, y, end)) {
                     end += 1;
                     iter.next();
+                }
+                // A name occupies the inside of the existing ┤...├ control.
+                // Edited or clipped labels retain their exact styled cell runs.
+                if tag == 16 && style.is_some() {
+                    if let Some((index, edge)) = edges.iter().enumerate().find(|(_, e)| {
+                        e.top == i32::from(y) && e.left < i32::from(x) && e.right >= i32::from(end)
+                    }) {
+                        if let Some(slot) = f.title(y, x, end, edge) {
+                            titles[index].push(slot);
+                            continue;
+                        }
+                    }
                 }
                 let key = (tag, x, end);
                 if let Some(&idx) = prev.get(&key) {
@@ -108,7 +183,7 @@ impl Desktop {
             // live source handle. Bind their explicit immutable image.
             self.widget(f, Key::Snapshot, CellRect::new(0, 0, f.rows, f.cols))?;
         }
-        self.splits(edges, style)?;
+        self.splits(edges, style, titles)?;
         let stale: Vec<_> = self
             .layers
             .iter()
@@ -143,7 +218,7 @@ impl Desktop {
             if e.size == size {
                 e.seen = self.revision;
                 e.layer.place(&mut self.graph, rect, stack, None).ok()?;
-                if key != Key::Snapshot {
+                if !matches!(key, Key::Snapshot | Key::History(_)) {
                     for (r, row) in e.content.chunks_exact_mut(width).enumerate() {
                         let mut start = width;
                         let mut end = 0;
@@ -190,7 +265,7 @@ impl Desktop {
             .collect::<Option<Vec<_>>>()?;
         self.graph
             .publish_session_full(session, size.0, size.1, rev, cells, table);
-        let mode = if key == Key::Snapshot {
+        let mode = if matches!(key, Key::Snapshot | Key::History(_)) {
             RegionCaptureMode::Snapshot
         } else {
             RegionCaptureMode::Live

@@ -332,6 +332,17 @@ unsafe extern "C" fn bm_present_frame(
     let Ok(Some((batch_id, len))) = result else {
         return -1;
     };
+    // Publish the inspection shadow only after accepting the entire byte sequence.
+    if let Some(display) = unsafe { display.as_ref() } {
+        if !display.shown.is_null() {
+            let shown = unsafe { std::slice::from_raw_parts_mut(display.shown, raw.len()) };
+            for r in &grid.runs {
+                let i = usize::from(r.row) * usize::from(cols);
+                let span = i + usize::from(r.col_start)..i + usize::from(r.col_end);
+                shown[span.clone()].copy_from_slice(&raw[span]);
+            }
+        }
+    }
     if len == 0 {
         return 0;
     }
