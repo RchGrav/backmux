@@ -278,7 +278,7 @@ fn queued_press_uses_down_location_and_releases_outside() {
         q.now += 16;
         s.advance(&q).unwrap();
     }
-    assert!(s.engine.world().snow_ref().hand.balls.held.is_none());
+    assert!(s.engine.held_body().is_none());
     assert!(s.engine.environment_stock().drift_mass < stock);
     assert!(s.engine.environment_stock().snowball_mass > 0.);
 }

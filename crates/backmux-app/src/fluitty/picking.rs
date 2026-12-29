@@ -31,7 +31,7 @@ unsafe extern "C" fn bm_display_pick(
         return false;
     };
     let pt = CellPoint::new(row, col);
-    let (surface, source, grabbed, stroke) = if phase == 4 {
+    let (surface, source, grabbed, stroke, action) = if phase == 4 {
         let p = d.graph.inspect_at_point(pt);
         (
             p.visible_owner,
@@ -39,6 +39,7 @@ unsafe extern "C" fn bm_display_pick(
                 .map(|r| (r.session, r.source_row, r.source_col)),
             false,
             p.join_group.is_some(),
+            p.selected_action.map(|a| a.action),
         )
     } else {
         let event = match phase {
@@ -59,6 +60,7 @@ unsafe extern "C" fn bm_display_pick(
             hit.source_cell,
             hit.grabbed,
             hit.surface == d.network,
+            hit.action,
         )
     };
     let Some(surface) = surface else { return false };
@@ -68,7 +70,10 @@ unsafe extern "C" fn bm_display_pick(
         stroke,
         ..Default::default()
     };
-    if stroke {
+    if action == Some(HitActionId(16)) {
+        out.layer = 16;
+        out.stroke = false;
+    } else if stroke {
         out.layer = 2;
     }
     if let Some((key, _)) = d.layers.iter().find(|(_, e)| e.layer.surface() == surface) {

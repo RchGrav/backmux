@@ -27,7 +27,7 @@ static bool same_views(struct mux *m, struct pane **visible, int count) {
     for (int i = 0; i < count; ++i) {
         const struct pane *p = visible[i];
         const struct bm_source *v = &c->sources[i];
-        if (!v->cells || v->id != backmux_screen_surface_id(p->scr) || v->row != p->row || v->col != p->col ||
+        if (!v->height || v->id != backmux_screen_surface_id(p->scr) || v->row != p->row || v->col != p->col ||
             v->rows != p->rows || v->cols != p->cols || v->pan_up || v->pan_right || p->pan_right || p->pan_up ||
             v->height != p->rows || v->width != p->cols || p->row < 0 || p->col < 0 ||
             p->row + p->rows > c->rows || p->col + p->cols > c->cols) return false;

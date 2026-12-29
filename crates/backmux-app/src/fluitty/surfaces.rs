@@ -107,7 +107,8 @@ impl Scene {
                         && col < v.col.saturating_add(v.cols)
                 })
             };
-            if !dirty
+            if !layout
+                && !rebuild
                 && !ownership
                 && !views.is_empty()
                 && owner.is_none_or(|(i, v)| self.views[i].generation == v.generation)

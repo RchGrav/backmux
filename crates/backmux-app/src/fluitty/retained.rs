@@ -532,3 +532,7 @@ impl Display {
         Some(())
     }
 }
+
+#[cfg(test)]
+#[path = "retained_tests.rs"]
+mod tests;

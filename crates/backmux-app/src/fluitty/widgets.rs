@@ -256,8 +256,15 @@ impl Desktop {
                 }
             }
         }
-        self.retire(key)?;
-        let session = self.graph.alloc_session();
+        // Reuse the backing session when a region changes shape or when
+        // replacing an immutable history image. No other layer binds it.
+        let session = if let Some(old) = self.layers.remove(&key) {
+            let session = old.layer.session();
+            old.layer.detach(&mut self.graph).ok()?;
+            session
+        } else {
+            self.graph.alloc_session()
+        };
         let content = (0..count).map(at).collect::<Vec<_>>();
         let cells = content
             .iter()

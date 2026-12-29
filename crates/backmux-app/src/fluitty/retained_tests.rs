@@ -1,0 +1,146 @@
+use super::*;
+
+unsafe extern "C" fn marks(_: u32) -> *const u32 {
+    std::ptr::null()
+}
+
+#[test]
+fn view_span_frame_label_and_moving_help_share_committed_geometry() {
+    let blank = BackmuxCell {
+        width: 1,
+        ..Default::default()
+    };
+    let mut tty = [blank; 24];
+    tty[8].ch = 'a' as u32;
+    let damage = [
+        RowDamage { first: 0, end: 0 },
+        RowDamage { first: 0, end: 1 },
+        RowDamage { first: 0, end: 0 },
+    ];
+    let mut source = Source {
+        id: 7,
+        generation: 1,
+        base: 0,
+        row: 1,
+        col: 0,
+        rows: 3,
+        cols: 8,
+        height: 3,
+        width: 8,
+        pan_up: 0,
+        pan_right: 0,
+        alternate: false,
+        cells: tty.as_ptr(),
+        damage: damage.as_ptr(),
+    };
+    let edge = Edge {
+        top: 0,
+        left: -1,
+        bottom: 4,
+        right: 8,
+        heavy: true,
+    };
+    let mut grid = Grid::default();
+    let submit = |g: &mut Grid, src: &Source, help: usize| {
+        let mut image = [blank; 32];
+        let mut tags = [0; 32];
+        let mut indices = [0; 32];
+        for i in 0..8 {
+            tags[i] = 2;
+            indices[i] = i as u32;
+            image[i].fg = [11, 22, 33];
+            image[i].ch = '━' as u32;
+        }
+        image[4].ch = 'A' as u32;
+        image[4].fg = [77, 88, 99];
+        tags[4] = 16;
+        tags[help] = 4;
+        image[help].ch = '?' as u32;
+        indices[8] = help as u32;
+        let paint = Paint {
+            indices: indices.as_mut_ptr(),
+            tags: tags.as_mut_ptr(),
+            count: 9,
+        };
+        let display = Display {
+            sources: src,
+            count: 1,
+            edges: &edge,
+            edge_count: 1,
+            paint: &paint,
+            snapshot: false,
+            shown: std::ptr::null_mut(),
+        };
+        g.project_display(
+            Frame {
+                raw: &image,
+                mask: &tags.map(|t| t != 0),
+                roles: &[],
+                rows: 4,
+                cols: 8,
+                marks,
+                display: Some(&display),
+            },
+            false,
+            None,
+        )
+        .unwrap();
+    };
+    submit(&mut grid, &source, 9);
+    assert_eq!(grid.cells[16].glyph, GlyphRef::Scalar('a'));
+    assert_eq!(grid.chrome[0].glyph, GlyphRef::Scalar('━'));
+    assert_eq!(grid.chrome[0].fg.rgb, [11, 22, 33]);
+    assert_eq!(grid.chrome[4].glyph, GlyphRef::Scalar('A'));
+    assert_eq!(grid.chrome[4].fg.rgb, [77, 88, 99]);
+    let desk = grid.desktop.as_mut().unwrap();
+    let help = desk.layers[&Key::Widget(4, 0)].layer.surface();
+    assert_eq!(
+        desk.graph
+            .inspect_at_point(CellPoint::new(0, 4))
+            .selected_action
+            .map(|a| a.action),
+        Some(HitActionId(16))
+    );
+    assert_eq!(
+        desk.graph
+            .route_pointer(9, PointerPhase::Down, CellPoint::new(1, 1))
+            .unwrap()
+            .surface,
+        help
+    );
+    let pane = desk.layers[&Key::Pane(7)].layer.surface();
+    desk.graph.set_focused_surface(Some(pane));
+    submit(&mut grid, &source, 13);
+    let d = grid.desktop.as_mut().unwrap();
+    assert_eq!(
+        d.graph.inspect_at_point(CellPoint::new(1, 5)).visible_owner,
+        Some(help)
+    );
+    assert_eq!(
+        d.graph.inspect_at_point(CellPoint::new(1, 1)).visible_owner,
+        Some(pane)
+    );
+    assert_eq!(
+        d.graph
+            .route_pointer(9, PointerPhase::Up, CellPoint::new(1, 1))
+            .unwrap()
+            .surface,
+        help
+    );
+    tty[8].ch = 'b' as u32;
+    source.cells = tty.as_ptr();
+    source.base = 1;
+    source.generation = 2;
+    submit(&mut grid, &source, 13);
+    assert_eq!(grid.cells[16].glyph, GlyphRef::Scalar('b'));
+    assert_eq!(
+        grid.runs,
+        [DamageRun {
+            row: 2,
+            col_start: 0,
+            col_end: 1
+        }]
+    );
+    submit(&mut grid, &source, 13);
+    assert!(grid.runs.is_empty());
+}

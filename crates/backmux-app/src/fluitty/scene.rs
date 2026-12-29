@@ -5,7 +5,7 @@ use super::*;
 mod environment;
 #[path = "surfaces.rs"]
 mod surfaces;
-use fluitty_effects::{EnvImpulse, EnvironmentReport, SnowSeverity};
+use fluitty_effects::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverity};
 use fluitty_host_adapter::HostEngineSession;
 pub(super) use surfaces::View;
 
@@ -321,10 +321,7 @@ unsafe extern "C" fn bm_scene_pointer(
     if phase == PointerPhase::Move {
         return false;
     }
-    if phase == PointerPhase::Down
-        && !scene.environment
-        && !engine.world().snowballs().balls().iter().any(|b| b.held)
-    {
+    if phase == PointerPhase::Down && !scene.environment && engine.held_body().is_none() {
         engine.handle_pointer_event_timed(true, PointerPhase::Up, col as f32, row as f32, stamp);
         return false;
     }
