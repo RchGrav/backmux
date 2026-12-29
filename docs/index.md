@@ -46,21 +46,24 @@ input, waiting, messaging, and CI, with worked examples. The help pages
 under [src/cli/help](../src/cli/help) are compiled into the binary, so help
 is available without a network connection or separate documentation files.
 
-## Understand the design
+## Authoritative specifications
 
-- [System overview and architecture](general-spec.md): authoritative present-tense design covering process-first lifetime, `9×9×4` Homes, Pinot v3.0, 47-harness intelligence, binary personalities, 3-tier TLS and outbound `wss://` cords, `SPAKE2+` and `BMV1` vault, multi-node links, and NWS weather physics.
-- [Pinot unified transport and recording specification (v3.0)](pinotcord-spec.md): full byte-accurate master contract for two-buffer `50%` promotion, 1-bit adaptive `Cell-XOR | 6-Layer Byte-Plane XOR`, independent resting cursor, 1-byte glyph scoring, Dual-Primary `ED 3` 1D Carry-EOL scrollback, and `PNSTRM01`.
-- [Harness intelligence and 47-harness specification](harness-intelligence-spec.md): native CLI/TUI execution, SVG console watermarks, `Ctrl-O` -> `.traj.zst` interception, remote `$BROWSER` OAuth relay, `HarnessIntelligenceRecord` JSON schema, and Monty Python orchestration.
-- [47-harness deep research prompt and schema](harness-deep-research-prompt.md): roster, 4-tier evidence standard, and extraction checklist for populating verified `HarnessIntelligenceRecord` entries.
-- [Rex and Backmux](rex-comparison.md) compares recovery, remote work, agent activity and scripting, with proposals for further testing.
-- [Agents panel proposal](agents-panel-spec.md) covers background activity, file review, permissions and session management.
-- [Agent verification](agent-verification-20261219.md) records local checks for messaging, file review, selection and account access.
-- [Web interface proposal](web-interface-spec.md) covers remote agents, terminal sharing, recording playback and administration.
-- [Architecture research](architecture/README.md) covers the code at `a9ad0ec`, the experiments and the proposed roadmap.
-- [Application interface](internal-api.md) tracks the current implementation and remaining API consolidation work.
-- [Product model](backmux-identity.md): managed processes, launch modes, and command groups.
-- [Interactive controls](backmux.md): pane and window navigation, resizing, movement, and help.
+Read these first—they are the only active specifications (see [SPEC-STATUS.md](SPEC-STATUS.md) before treating any feature as live):
+
+- **[Ground-truth status & spec lock](SPEC-STATUS.md):** verified implementation status across Backmux, `libth`, and FluiTTY (`Verified Live` vs. `Partial / Broken` vs. `Not Implemented`) plus the non-negotiable product invariants.
+- **[System overview and architecture](general-spec.md):** target system architecture (process-first lifetime, `9×9×4` Homes, Pinot v3.0, 47-harness intelligence, binary personalities, 3-tier TLS, Bluetooth-simple LAN pairing, unified Rust holder/shim with SSH→WSS shift-over, `SPAKE2+` + `BMV1` vault, and weather physics).
+- **[Workspace map & panels](map-spec.md):** `9×9×4` Homes, Window Panel (Layout `0`), separate Layout Panel (`1–9`), and placement rules.
+- **[Terminal design](../DESIGN.md):** pane controls, motion, and non-negotiable UX invariants.
+- **[Pinot unified transport and recording specification (v3.0)](pinotcord-spec.md):** byte-accurate master contract for two-buffer `50%` promotion, 1-bit adaptive `Cell-XOR | 6-Layer Byte-Plane XOR`, independent resting cursor, 1-byte glyph scoring, Dual-Primary `ED 3` 1D Carry-EOL scrollback, and `PNSTRM01`.
+- **[Harness intelligence and 47-harness specification](harness-intelligence-spec.md):** native CLI/TUI execution, SVG console watermarks, `Ctrl-O` -> `.traj.zst` interception, remote `$BROWSER` OAuth relay, `HarnessIntelligenceRecord` JSON schema, and Monty Python orchestration.
+- **[47-harness deep research prompt and schema](harness-deep-research-prompt.md):** roster, 4-tier evidence standard, and extraction checklist for populating verified `HarnessIntelligenceRecord` entries.
+- **[Implementation invariants](SPEC.md):** on-disk store, record, and signal safety contract.
+
+## Mechanism references & subsystem guides
+
 - [Glossary](glossary.md): definitions and consistent product terminology.
+- [Interactive controls](backmux.md): pane and window navigation, resizing, movement, and help.
+- [Product model](backmux-identity.md): managed processes, launch modes, and command groups.
 - [Docker familiarity contract](docker-familiarity-contract.md): shared flag and table conventions.
 - [Console](console.md): terminal and pipe-backed processes, attaching, and detaching.
 - [Screens](screen.md): screen state, the control protocol, snapshots, and messages.
@@ -68,18 +71,18 @@ is available without a network connection or separate documentation files.
 - [Launcher](launcher.md): sessions, process groups, and launch behavior.
 - [Store](store.md): user-local and root-managed records and logs.
 - [Remote machines](remote.md): processes started on other computers with `--host`, the shim, and its protocol.
-- [Linked terminals](linked-workspaces.md): one map shared by a machine's terminals, linked machines, and the MCP and ACP adapters.
-- [The view redesign](view-redesign.md): one new-pane key, a keyboard-driven Window Panel, views of any size, the fill rule, and divider positions kept for each view.
-- [ACP agents and the Backmux interface](acp-interface.md): the design and build status for brokered ACP agents, the Backmux interface, first-run setup, workflows, CI, and sandboxes (partly built on `dev`).
-- [Events, not polling](events-not-polling.md): the places where code still wakes on a timer or sleeps and retries, and the order in which to replace them with events (proposed).
-- [Backmux interface plan](backmux-interface-plan.md): how the interface looks (transcript, input between rules, status line, diff panel), its keys and commands, and its build branches.
-- [Secrets](secrets.md): an encrypted vault bound to the machine and the person, secrets given to programs at launch, and masking.
-- [Managing SSH machines](ssh-manager.md): the sign-in check is built; the rest is proposed: machines from `~/.ssh/config`, keys, and one connection per machine.
-- [Editor pages](editor-pages.md): built on 2026-12-08: a page per record type in the Record Manager, with each field checked as it is typed.
+- [Linked terminals](linked-workspaces.md): one map shared by a machine's terminals, linked machines, and MCP.
+- [Secrets](secrets.md): encrypted vault bound to the machine and person, launch secrets, and streaming masking.
 - [Process identity](identity.md): validation before sending signals.
-- [Implementation invariants](SPEC.md): the on-disk contract.
 - [CI parity](CI-PARITY.md): local checks and their CI counterparts.
 - [Help maintenance](help.md): page organization, source evidence, and validation.
+
+## Proposals, research notes & archive
+
+- [Archive](archive/README.md): superseded and dated documents (historical only—do **not** treat as active specs).
+- [Architecture research](architecture/README.md): historical code inventory at `a9ad0ec`.
+- [View redesign note](view-redesign.md): historical design note referenced by C comments/tests (superseded by [map-spec.md](map-spec.md)).
+- [Application interface](internal-api.md), [Events, not polling](events-not-polling.md), [Backmux interface plan](backmux-interface-plan.md), [Agents panel proposal](agents-panel-spec.md), [Web interface proposal](web-interface-spec.md), [SSH manager note](ssh-manager.md), [Editor pages](editor-pages.md), [Rex and Backmux](rex-comparison.md): subsystem proposals and notes (verify status in [SPEC-STATUS.md](SPEC-STATUS.md)).
 
 ## Find the implementation
 

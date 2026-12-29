@@ -3,6 +3,28 @@
 Keep terminal content readable while the operator moves between panes.
 Use the same visual cues in the workspace, the Window Panel and Terminal zones.
 
+## Non-negotiable UX invariants
+
+See [docs/SPEC-STATUS.md](docs/SPEC-STATUS.md) for the full lock list. Every
+change to the TUI, compositor, or future Rust/FluiTTY rewrite MUST uphold:
+
+1. **Never steal, replace, or morph a window the user explicitly opened.**
+   - The **Window Panel** (Layout 0 ground truth) and the **Layout Panel**
+     (Custom Layouts 1–9) are separate floating windows that can stay open
+     side-by-side.
+   - **Help** latches to the topic the user explicitly opened and stays on
+     that topic while the user clicks elsewhere to work; it only switches
+     topics when the user explicitly requests another help page.
+   - Floating windows (`Chat`, `Help`, panels) respect user placement and
+     never shove onto active panes or fight the user.
+2. **Nothing disappears or teleports—always ease visibly.**
+   - Moving panes, rearranging windows, stepping aside floats, and sliding
+     across the grid must animate smoothly so the user sees where each item
+     moved and sees actual pane contents come into focus.
+3. **Never alter user-chosen colors or visual design without explicit sign-off.**
+   - Do not change divider focus colors, agent header badge fills, keybindings,
+     or layout semantics as a side effect of another task.
+
 ## Pane expansion
 
 Expand the whole pane. Divide its expanded area among its residents
@@ -17,8 +39,10 @@ for the order of operations, diagrams and regression tests.
 
 Draw shared edges once. Give each arm of a junction the heavier of the
 weights requested by its neighbors. Resolve the glyph with
-`backmux_lines_piece` before drawing labels. Use one shade of gray for both
-weights. The active pane has heavy edges.
+`backmux_lines_piece` before drawing labels. The active pane has heavy edges.
+*(Note: active-pane divider focus color and solid agent-colored header badge
+fills are under explicit user review—do not change divider or header colors
+without user sign-off; see [docs/SPEC-STATUS.md](docs/SPEC-STATUS.md).)*
 
 During movement, draw each pane as a complete box with the active pane
 in front. Place the side borders one column outside the content. Clip

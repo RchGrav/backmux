@@ -231,18 +231,28 @@ check the sizes received by processes.
    **(filled in)** While no process is on screen, typed keys reach no
    program, and a notice says "no process on screen". Why: the active process is
    out of sight, and keys sent to it would land unseen.
-3. **Custom Layouts.** Ctrl-Space 1–9 selects a slot in the current zone.
-   Ctrl-Space 0 restores the base arrangement. The Window Panel and named
-   layout files always use layout 0. An empty or active slot opens the
-   Layout Panel, which uses the map controls and shows source addresses
-   with the number above the letter. Closing saves the arrangement and
-   window geometry. Each slot maps positions directly from layout 0.
-   New slots start at the Base Layout positions. Missing sources keep their
-   assignments. Extra processes stay outside the custom window.
-   Saved slots appear between the map buttons. Click to select, click
-   the active number to edit, or right-click to delete immediately.
-   Delete in the editor removes that slot. Deleting the active slot
-   returns to layout 0 and leaves all processes running.
+3. **Custom Layouts (Separate Layout Panel — target contract, see [SPEC-STATUS.md](SPEC-STATUS.md)).**
+   Ctrl-Space 1–9 selects a custom layout slot in the current zone;
+   Ctrl-Space 0 restores the base arrangement (Layout 0).
+   - **Two separate windows (non-negotiable):** The **Window Panel**
+     always displays **Layout 0** (where every process actually lives,
+     with process names and agent colors) and MUST NEVER be replaced or
+     taken over by the Layout Panel. The **Layout Panel** is a separate
+     floating window so both can remain open side-by-side while
+     arranging screen positions and splits.
+   - **Positions, splits, and per-pane detach:** Each custom layout maps
+     Layout 0 home positions onto screen positions, preserves pane split
+     affinities (`[|]`/`[-]`) and divider ratios (`columns`/`rows`), and
+     supports detaching/removing individual positions from the custom
+     layout without ending those processes or deleting the whole layout.
+   - **Consistent new-pane placement:** Opening a new pane while in a
+     custom layout must never exile it off-screen or yank the viewport
+     using mismatched Layout 0 vs. projected coordinates.
+   - **UI and CLI reachability:** Custom Layouts 1–9 must be reachable
+     both by keyboard (`Ctrl-Space 1–9`) and by mouse UI controls (not
+     only after a slot has already been saved). Saved slots appear
+     between the map buttons; deleting the active slot returns to
+     layout 0 and leaves all processes running.
 4. **Ctrl-Space t.** Terminal zones opens (section 10). Arrows select
    an adjacent zone. Digits select a numbered zone. Switching restores
    that zone’s window, or keeps the current window on a first visit.

@@ -1,6 +1,6 @@
 # Backmux — System Overview & Architecture
 
-**Related specs:** [pinotcord-spec.md](pinotcord-spec.md) · [harness-intelligence-spec.md](harness-intelligence-spec.md) · [glossary.md](glossary.md)
+**Related specs:** [SPEC-STATUS.md](SPEC-STATUS.md) · [map-spec.md](map-spec.md) · [pinotcord-spec.md](pinotcord-spec.md) · [harness-intelligence-spec.md](harness-intelligence-spec.md) · [glossary.md](glossary.md)
 
 Backmux is a **single-binary terminal operating environment, durable process manager, reversible time-travel recorder (`Pinot` / `libth`), multi-workstation mesh, and native AI coding harness orchestrator**.
 
@@ -78,13 +78,12 @@ Backmux operates cleanly across three explicit network tiers plus zero-inbound-p
 
 ---
 
-## 7. Multi-Node Mesh & Bidirectional Linked Workspaces
+## 7. Multi-Node Mesh, LAN Pairing & Unified Holder/Shim
 
-- **Zero-Install `--host` Execution:** `backmux run --host NAME ...` pushes the content-hashed `< 1 MB` static `backmux-shim` over SSH. The remote holder owns the PTY, VT parser, monotonic recording clock, and spool locally, survives disconnects, and removes its runtime directory on exit.
-- **Bidirectional Linked Workspaces (`backmux remote link`):** Persistent event-driven peer links unite machines (`local`, `@mac`, `@pi`) into one workspace:
-  - Live synchronization of process lists (deduplicated by store UUID), foreground agent badges, and saved layouts.
-  - Transparent `name@machine` addressing across panes, Record Manager tabs, `attach`, `screenshot`, and cross-host `backmux msg` / chat (queued across offline gaps and flushed on reconnect).
-  - Reverse console and command streams across NAT-initiated links, plus origin-stamped `backmux todo` issue replication.
+- **One Tiny Rust Holder/Shim Everywhere (Target Architecture):** Both local panes and SSH-pushed remote panes run inside one tiny standalone Rust holder/shim backed by an owned Rust VT (retiring `libvterm` and C `broker.c` so local panes never fork the full monolithic `backmux` binary).
+- **Path 1 — Bluetooth-Simple Local LAN Pairing (WSS):** Backmux instances on the local LAN auto-discover each other and pair via an explicit user **Allow / Deny** permission prompt over verified TLS/Ed25519 WSS (`BMPEER01`)—no manual URL/CA/CLI plumbing.
+- **Path 2 — SSH-Pushed Remote Shim with WSS Shift-Over:** `backmux run --host NAME ...` pushes the static holder over SSH with remote `$BROWSER` OAuth callback tunneling. It stays zero-footprint by default (removing its runtime directory on exit) unless explicitly promoted to a paired node, stays connected over SSH while SSH is up, and **shifts automatically onto an outbound `wss://` cord** when the hub's WSS channel is available.
+- **Unified Linked Workspaces:** Transparent `name@machine` addressing across panes, Record Manager, `attach`, `screenshot`, `exec`, cross-host `backmux msg` / chat, and origin-stamped `backmux todo` sync.
 
 ---
 
@@ -102,5 +101,5 @@ Backmux integrates a real-time 2D physics weather layer driven directly by **Nat
 
 ---
 
-> [!NOTE]
-> **Side Note — Current Build Snapshot (`0.6.8` @ `2b8a6d14` / `libth 4643aec`):** The process engine, event-driven zero-polling loop, Mode 2026 resize latch, `LiveRows` no-wrap scrollback, `PNCH006` two-buffer recorder/player, `PNSTRM01`, `SpoolDir`, `BMV1` vault + masking, LAN CA / ACME / `SPAKE2+`, Bomgar `wss://` cords, static SSH shim + linked machines, variant SBOM gates, and NWS weather physics are running today. Pieces still completing cutover in code are: (1) populating the 47-harness `HarnessIntelligenceRecord` set and wiring `Ctrl-O` -> `.traj.zst`, (2) landing Pinot v3.0's 1-bit adaptive selector, Dual-Primary `ED 3` 1D Carry-EOL scrollback, appended `RUN_BOUNDARY` restarts, 1-byte decay-then-pack glyph scorer, and retiring `src/term/output.c`'s isolated-16 KiB-frame `.log` duplication, (3) splitting the `90K`-line `crates/backmux` crate into domain workspace crates and finishing bounded-channel `web/` actor isolation, and (4) retiring the remaining C `broker.c` / `libvterm` path in favor of one Rust PTY holder.
+> [!IMPORTANT]
+> **Implementation Status (`0.7.2-alpha`, audited 2026-12-29):** This document defines the **target architecture**. Several capabilities described above are **alpha, partial, or not yet implemented**—including the owned Rust VT, unifying local/remote panes into one tiny Rust holder/shim, SSH-to-WSS shift-over, Bluetooth-style LAN auto-discovery, `.traj.zst` / `Ctrl-O` trajectory interception, splitting `crates/backmux` into domain crates, and refactoring FluiTTY's hardcoded snow/weather code onto genuine primitives. **Always check [docs/SPEC-STATUS.md](SPEC-STATUS.md) for verified live reality and non-negotiable invariants before building or claiming completion.**
