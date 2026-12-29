@@ -106,10 +106,15 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     } else {
         WebMode::Edge
     };
+    let startup_fp = crate::executable::startup_binary_fingerprint();
     let tracker = StatusTracker::new(
         &store_dir,
         WebStatusFile {
             execution: cfg.execution.clone(),
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            exe_path: startup_fp.map(|fp| fp.path.display().to_string()),
+            exe_dev: startup_fp.map(|fp| fp.dev),
+            exe_ino: startup_fp.map(|fp| fp.ino),
             pid: Some(std::process::id()),
             running: false,
             mode,
@@ -134,6 +139,16 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             ..Default::default()
         },
     );
+    if cfg.execution.is_some() {
+        if let Some(h) = super::upgrade_watch::spawn_binary_upgrade_watcher(
+            store_dir.clone(),
+            project_root.clone(),
+            Arc::clone(&tracker),
+            shutdown_rx.clone(),
+        ) {
+            bg_tasks.push(h);
+        }
+    }
     #[cfg(feature = "ai")]
     let project_root_for_rep = project_root.clone();
     let state = WebState::new(

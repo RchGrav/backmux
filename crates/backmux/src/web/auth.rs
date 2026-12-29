@@ -392,7 +392,7 @@ impl AuthStore {
 }
 
 pub fn open_role_host(role: Role, store_dir: &Path, project_root: &Path) -> Result<api::Host, String> {
-    let backmux_bin = std::env::current_exe()
+    let backmux_bin = crate::executable::resolve_installed_self_exe()
         .map_err(|e| format!("Failed to locate backmux binary: {e}"))?
         .display()
         .to_string();

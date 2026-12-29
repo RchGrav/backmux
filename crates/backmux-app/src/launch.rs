@@ -20,7 +20,8 @@ pub fn start() -> io::Result<Command> {
     #[cfg(target_os = "linux")]
     let mut cmd = Command::new("/proc/self/exe");
     #[cfg(not(target_os = "linux"))]
-    let mut cmd = Command::new(std::env::current_exe()?);
+    let mut cmd =
+        Command::new(backmux::executable::resolve_installed_self_exe().map_err(io::Error::other)?);
     cmd.arg0(WORKER);
     Ok(cmd)
 }

@@ -389,6 +389,11 @@ fn run_shell_command(
             cmd.current_dir(dir);
         }
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to spawn '{prog}': {e}"))?;

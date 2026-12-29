@@ -427,9 +427,7 @@ impl LauncherPanel {
         entry: &LauncherEntry,
         remote: Option<&str>,
     ) -> Result<(String, String), String> {
-        let backmux_bin = std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "backmux".into());
+        let backmux_bin = crate::util::sys::resolve_backmux_bin();
         let (mut args, mut launch_name) = self.build_launch_payload(entry, remote, &backmux_bin)?;
         let cfg = api::Config {
             session_id: "launcher".into(),

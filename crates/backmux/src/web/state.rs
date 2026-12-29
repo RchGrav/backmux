@@ -290,6 +290,14 @@ pub struct CertSlotStatus {
 pub struct WebStatusFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution: Option<crate::api::ExecutionRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe_dev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe_ino: Option<u64>,
     pub pid: Option<u32>,
     pub running: bool,
     pub mode: WebMode,

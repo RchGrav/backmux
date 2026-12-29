@@ -17,6 +17,7 @@ mod cord_registry;
 pub mod cord_ws;
 pub mod events;
 pub mod lan_ca;
+mod legacy_daemon;
 pub(crate) mod listeners;
 pub mod manage;
 #[cfg(feature = "ai")]
@@ -48,6 +49,7 @@ mod ui_js_core;
 mod ui_js_extra;
 mod ui_js_live_issues;
 mod ui_js_today_review;
+mod upgrade_watch;
 pub mod webauthn;
 pub mod ws;
 

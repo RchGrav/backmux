@@ -583,7 +583,7 @@ pub(crate) fn apply_store_env(cmd: &mut Command, store: &Path) {
 }
 
 fn run_manager_export(store: &Path, target: &str, kind: &str, out: &str, extra: &[String]) -> Result<i32, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::executable::resolve_installed_self_exe()?;
     let mut cmd = Command::new(exe);
     apply_store_env(&mut cmd, store);
     let status = cmd

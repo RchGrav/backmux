@@ -192,6 +192,7 @@ mod entry {
                 }
             }
         }
+        backmux::executable::capture_startup_self_bin();
         #[cfg(unix)]
         {
             for loc in [c"C.UTF-8", c"UTF-8", c"en_US.UTF-8", c""] {

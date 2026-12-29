@@ -199,7 +199,7 @@ pub fn spawn_managed_shell(
     command: Option<Vec<String>>,
     console: bool,
 ) -> Result<(String, String), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::executable::resolve_installed_self_exe()?;
     let command: Vec<OsString> = match (console, command) {
         (true, Some(_)) => return Err("Choose a console or a command.".to_owned()),
         (true, None) => vec![exe.as_os_str().to_os_string(), OsString::from("shell")],

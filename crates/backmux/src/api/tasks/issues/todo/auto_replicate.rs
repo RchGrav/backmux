@@ -191,6 +191,7 @@ pub(crate) fn spawn_replication_actor(
                 .ok()
             });
 
+        let mut pull_from_peers = true;
         loop {
             // Subscribe AND enable waiters BEFORE checking state or running `spawn_blocking`
             // so no `notify_waiters()` edge during the push is ever lost.
@@ -201,23 +202,44 @@ pub(crate) fn spawn_replication_actor(
             commit_fut.as_mut().enable();
             peer_fut.as_mut().enable();
 
-            let active = session_pool::active_peer_ids();
-            if !active.is_empty() {
+            let mut target_peers: std::collections::BTreeSet<String> =
+                session_pool::active_peer_ids().into_iter().collect();
+            if let Ok(roster) = crate::peer_mesh::roster::PeerRoster::load(&store_dir) {
+                for tp in roster.trusted_peers {
+                    if tp.capabilities.todo_sync
+                        && (tp.wss_url.is_some() || tp.ssh_target.is_some())
+                    {
+                        target_peers.insert(tp.node_id);
+                    }
+                }
+            }
+            if !target_peers.is_empty() {
                 let s = store_dir.clone();
                 let jp = journal_path.clone();
                 let pr = project_root.clone();
+                let do_pull = pull_from_peers;
+                pull_from_peers = false;
                 let _ = tokio::task::spawn_blocking(move || {
                     let proj = Project::resolve(&pr);
                     if let Ok(j) = open(&jp, false) {
                         let pid = ensure_project_id(&j, &s, proj.as_ref()).ok();
                         drop(j);
-                        for peer_id in active {
-                            let _ = replicate::push_delta_to_peer_id(
-                                &s,
-                                &jp,
-                                &peer_id,
-                                pid.as_deref(),
-                            );
+                        for peer_id in target_peers {
+                            if do_pull {
+                                let _ = replicate::sync_delta_with_peer_id(
+                                    &s,
+                                    &jp,
+                                    &peer_id,
+                                    pid.as_deref(),
+                                );
+                            } else {
+                                let _ = replicate::push_delta_to_peer_id(
+                                    &s,
+                                    &jp,
+                                    &peer_id,
+                                    pid.as_deref(),
+                                );
+                            }
                         }
                     }
                 })
@@ -232,7 +254,9 @@ pub(crate) fn spawn_replication_actor(
                         }
                     }
                     _ = &mut commit_fut => {}
-                    _ = &mut peer_fut => {}
+                    _ = &mut peer_fut => {
+                        pull_from_peers = true;
+                    }
                     ready = afd.readable_mut() => {
                         match ready {
                             Ok(mut guard) => {
@@ -257,7 +281,9 @@ pub(crate) fn spawn_replication_actor(
                         }
                     }
                     _ = &mut commit_fut => {}
-                    _ = &mut peer_fut => {}
+                    _ = &mut peer_fut => {
+                        pull_from_peers = true;
+                    }
                 }
             }
         }

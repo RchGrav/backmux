@@ -109,6 +109,23 @@ fn wait_pid_event(_pid: i32, _deadline: Instant) -> PidWaitOutcome {
     PidWaitOutcome::Unsupported
 }
 
+/// Wait for an arbitrary Unix PID (need not be a direct child) to exit using
+/// kernel exit notifications (`pidfd_open`+`poll` on Linux, `EVFILT_PROC` on macOS).
+#[cfg(unix)]
+pub(crate) fn wait_pid_exit(pid: u32, timeout: Duration) -> bool {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return true;
+    }
+    let alive = |p: u32| -> bool {
+        let rc = unsafe { libc::kill(p as libc::pid_t, 0) };
+        rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    };
+    wait_for_pid_poll(pid, timeout, |_| Ok((!alive(pid)).then_some(())))
+        .ok()
+        .flatten()
+        .is_some()
+}
+
 #[cfg(feature = "ai")]
 pub(crate) fn wait_child_exit(
     child: &mut Child,
@@ -126,8 +143,16 @@ pub(crate) fn wait_child_exit(
 pub(crate) fn wait_for_exit(
     id: u32,
     timeout: Duration,
-    mut check: impl FnMut(bool) -> io::Result<Option<std::process::ExitStatus>>,
+    check: impl FnMut(bool) -> io::Result<Option<std::process::ExitStatus>>,
 ) -> io::Result<Option<std::process::ExitStatus>> {
+    wait_for_pid_poll(id, timeout, check)
+}
+
+fn wait_for_pid_poll<T>(
+    id: u32,
+    timeout: Duration,
+    mut check: impl FnMut(bool) -> io::Result<Option<T>>,
+) -> io::Result<Option<T>> {
     if let Some(st) = check(false)? {
         return Ok(Some(st));
     }

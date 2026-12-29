@@ -12,8 +12,7 @@ pub mod agent_registry;
 #[cfg(feature = "ai")]
 pub mod agents_panel;
 mod agent_text;
-#[cfg(feature = "web")]
-mod executable;
+pub mod executable;
 pub mod events;
 #[cfg(feature = "api-core")]
 pub mod api;

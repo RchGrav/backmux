@@ -55,9 +55,7 @@ impl McpHttpHub {
     }
 
     fn open_server(state: &WebState, role: Role, session_id: &str) -> Result<McpServer, String> {
-        let backmux_bin = std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "backmux".into());
+        let backmux_bin = crate::util::sys::resolve_backmux_bin();
         let (verbs, operator, local_account) = match role {
             Role::Operator => (
                 vec![

@@ -3,9 +3,12 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
+import time
 from urllib.request import ProxyHandler, build_opener
 
 binary = sys.argv[1]
@@ -128,6 +131,80 @@ with subprocess.Popen([binary, "web", "--http-only", address],
     finally:
         foreground.terminate()
         foreground.wait(timeout=8)
+
+# A pre-9d44ce07 detached daemon (PPID == 1, PGID == pid, stdio -> web/server.log)
+# must migrate cleanly into the managed backmux-web service on `web start`.
+legacy_log = status.with_name("server.log")
+if legacy_log.is_symlink():
+    legacy_log.unlink()
+spawn_legacy = (
+    "import os, subprocess, sys; "
+    "f = open(sys.argv[2], 'ab', buffering=0); "
+    "p = subprocess.Popen([sys.argv[1], 'web', '--http-only', sys.argv[3]], "
+    "stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True); "
+    "print(p.pid)"
+)
+legacy_pid = int(subprocess.check_output(
+    [sys.executable, "-c", spawn_legacy, binary, str(legacy_log), address],
+    text=True,
+    timeout=10,
+).strip())
+try:
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        cur = json.loads(status.read_text())
+        if cur.get("running") and cur.get("pid") == legacy_pid:
+            break
+        select.select([], [], [], 0.05)
+    else:
+        raise AssertionError(f"legacy daemon {legacy_pid} never published status")
+    command("web", "start")
+    migrated = running()
+    assert migrated["id"] == first["id"]
+    command("web", "stop")
+    assert observe()["state"] == "exited"
+finally:
+    try:
+        os.kill(legacy_pid, 15)
+    except ProcessLookupError:
+        pass
+
+# Atomic binary upgrade on disk must automatically roll managed backmux-web
+# onto the replaced executable inode via DirWatcher without manual intervention.
+with tempfile.TemporaryDirectory(prefix="bm-web-roll-") as bin_dir:
+    inst_bin = Path(bin_dir) / "backmux"
+    shutil.copy2(binary, inst_bin)
+    inst_bin.chmod(0o755)
+    first_ino = inst_bin.stat().st_ino
+    subprocess.run([str(inst_bin), "web", "start"], check=True, capture_output=True, timeout=20)
+    pre_roll = running()
+    pre_st = json.loads(status.read_text())
+    assert pre_st.get("exe_ino") == first_ino, pre_st
+
+    staged_bin = Path(bin_dir) / "backmux.next"
+    shutil.copy2(binary, staged_bin)
+    staged_bin.chmod(0o755)
+    next_ino = staged_bin.stat().st_ino
+    assert next_ino != first_ino
+    os.replace(staged_bin, inst_bin)
+
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        cur = json.loads(status.read_text())
+        if (cur.get("running")
+                and cur.get("exe_ino") == next_ino
+                and cur.get("execution") != pre_roll["execution"]):
+            break
+        select.select([], [], [], 0.05)
+    else:
+        raise AssertionError(f"auto-rollover did not switch to new inode {next_ino}: {status.read_text()}")
+    post_roll = running()
+    assert post_roll["id"] == first["id"] and post_roll["execution"] != pre_roll["execution"]
+    subprocess.run([str(inst_bin), "web", "stop"], check=True, capture_output=True, timeout=20)
+    assert observe()["state"] == "exited"
+# Restore program path on the saved record to `binary` before final assertions.
+command("web", "start")
+command("web", "stop")
 
 # A name match alone cannot claim a different service or relaunch its command.
 command("rename", first["id"], "previous-web")

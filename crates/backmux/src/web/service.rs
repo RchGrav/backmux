@@ -145,7 +145,7 @@ pub(super) fn configuration(store: &Path, args: &[String]) -> Result<ServerConfi
 }
 
 fn launch(host: &mut Host, project: Option<&Path>) -> Result<ExecutionRef, String> {
-    let exe = fs::canonicalize(crate::executable::resolve_unchanged_self_exe()?)
+    let exe = fs::canonicalize(crate::executable::resolve_installed_self_exe()?)
         .map_err(|e| format!("Cannot resolve the Backmux executable. {e}"))?;
     let exe = exe.to_str().ok_or("Invalid Backmux executable path.")?;
     let argv = vec![exe.to_owned(), "web".into(), "--managed".into()];
@@ -220,6 +220,19 @@ fn failure(host: &mut Host, execution: &ExecutionRef) -> String {
     format!("{line} {hint}")
 }
 
+fn saved_managed_program(store: &Path, status: &WebStatusFile) -> Option<String> {
+    let execution = status.execution.as_ref()?;
+    let mut h = host(store).ok()?;
+    let info = h
+        .call("process.inspect", json!({"target": execution.process.id()}), None)
+        .ok()?;
+    info.body["data"]["record"]["argv"]
+        .as_array()
+        .and_then(|v| v.first())
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
 pub fn start_service(
     store: &Path,
     project: Option<&Path>,
@@ -235,15 +248,36 @@ pub fn start_service(
         return Err("Cannot watch web service readiness.".into());
     }
     let ready = Notification::new().map_err(|e| e.to_string())?;
-    let current = published_status(store);
+    let mut current = published_status(store);
     if current.running {
         if current.execution.is_none() {
-            return Err("A web server is running outside the web service. Stop it where it was launched before starting backmux-web.".into());
+            if let Some(legacy_pid) =
+                super::legacy_daemon::detect_legacy_detached_web_daemon(store, &current)
+            {
+                current = super::legacy_daemon::stop_legacy_detached_web_daemon(store, legacy_pid)?;
+            } else {
+                return Err("A web server is running outside the web service. Stop it where it was launched before starting backmux-web.".into());
+            }
+        } else {
+            if !is_current(store, &current)? {
+                return Err("The web service execution changed. Check backmux ps.".into());
+            }
+            if let Ok(invoking_exe) = crate::executable::resolve_installed_self_exe() {
+                let saved_prog = saved_managed_program(store, &current);
+                if super::upgrade_watch::is_running_stale_managed_binary(
+                    &current,
+                    &invoking_exe,
+                    saved_prog.as_deref(),
+                ) {
+                    if let Some(cfg) = cfg_override {
+                        cfg.validate()?;
+                        cfg.save(store)?;
+                    }
+                    return restart_service(store, project);
+                }
+            }
+            return Ok(current);
         }
-        if !is_current(store, &current)? {
-            return Err("The web service execution changed. Check backmux ps.".into());
-        }
-        return Ok(current);
     }
     let cfg = match cfg_override {
         Some(cfg) => {
@@ -288,7 +322,16 @@ pub fn start_service(
 /// Preflight before stopping the exact execution. A name-only restart
 /// could select a different program after a rename or a concurrent start.
 pub fn restart_service(store: &Path, project: Option<&Path>) -> Result<WebStatusFile, String> {
-    listeners::check(store, &WebConfigFile::load(store), &read_live_status(store))?;
+    super::upgrade_watch::maybe_wait_for_caller_exit();
+    let live = read_live_status(store);
+    listeners::check(store, &WebConfigFile::load(store), &live)?;
+    if super::upgrade_watch::should_detach_self_restart(&live) {
+        let exe = crate::executable::resolve_installed_self_exe()
+            .map_err(|e| format!("Cannot resolve the Backmux executable. {e}"))?;
+        let wait_pid = (live.pid != Some(std::process::id())).then(std::process::id);
+        super::upgrade_watch::spawn_detached_web_restart(&exe, store, project, wait_pid)?;
+        return Ok(live);
+    }
     stop_service(store)?;
     start_service(store, project, None)
 }
@@ -300,6 +343,17 @@ pub fn stop_service(store: &Path) -> Result<WebStatusFile, String> {
     // status cannot select a process, so resolve the managed name instead.
     let mut host = host(store)?;
     let record = if current.running {
+        if current.execution.is_none() {
+            if let Some(legacy_pid) =
+                super::legacy_daemon::detect_legacy_detached_web_daemon(store, &current)
+            {
+                return super::legacy_daemon::stop_legacy_detached_web_daemon(store, legacy_pid);
+            }
+            return Err(
+                "This server was started outside the web service. Stop it where it was launched."
+                    .into(),
+            );
+        }
         let execution = current.execution.as_ref().ok_or(
             "This server was started outside the web service. Stop it where it was launched.",
         )?;

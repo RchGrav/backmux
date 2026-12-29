@@ -107,8 +107,7 @@ impl Application {
             if !config.store_dir.as_os_str().is_empty() {
                 config.vault_path = Some(config.store_dir.join("vault"));
             }
-            config.backmux_bin = std::env::current_exe()
-                .map_err(|e| e.to_string())?
+            config.backmux_bin = crate::executable::resolve_installed_self_exe()?
                 .display()
                 .to_string();
             self.actions = Some(api::Host::open(config).map_err(|e| e.to_string())?);

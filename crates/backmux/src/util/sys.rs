@@ -79,7 +79,7 @@ fn passwd_home_for_uid(uid: libc::uid_t) -> Option<PathBuf> {
 }
 
 pub fn resolve_backmux_bin() -> String {
-    std::env::current_exe()
+    crate::executable::resolve_installed_self_exe()
         .ok()
         .and_then(|p| p.into_os_string().into_string().ok())
         .filter(|s| !s.is_empty())

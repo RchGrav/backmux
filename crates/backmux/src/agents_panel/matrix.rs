@@ -158,9 +158,7 @@ fn run_plan_recipe(
     home: &Path,
     view: AgentsView,
 ) -> Option<Vec<MatrixRow>> {
-    let backmux_bin = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "backmux".into());
+    let backmux_bin = crate::util::sys::resolve_backmux_bin();
     let cfg = api::Config {
         session_id: "agents-panel".into(),
         store_dir: store.to_path_buf(),
@@ -260,9 +258,7 @@ fn run_plan_recipe(
 /// Runs the built-in `agent_custom` Monty recipe (or `.backmux/scripts/agent_custom.py`
 /// override when present) and returns a single-line summary without secrets.
 pub fn run_custom_recipe(store: &Path, cwd: Option<&Path>) -> String {
-    let backmux_bin = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "backmux".into());
+    let backmux_bin = crate::util::sys::resolve_backmux_bin();
     let cfg = api::Config {
         session_id: "agents-panel".into(),
         store_dir: store.to_path_buf(),
@@ -315,9 +311,7 @@ pub fn build_native_shell_argv(
     let bin = crate::agent_registry::find_harness(harness_id)
         .map(|h| h.bin)
         .unwrap_or(harness_id);
-    let backmux_bin = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "backmux".into());
+    let backmux_bin = crate::util::sys::resolve_backmux_bin();
     let mut base_argv = vec![bin.to_string()];
     if let Some(m) = model.filter(|s| !s.is_empty()) {
         if matches!(harness_id, "claude" | "codex" | "gemini" | "opencode" | "aider") {

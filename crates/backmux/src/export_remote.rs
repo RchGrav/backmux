@@ -98,7 +98,7 @@ pub fn resolve_remote_id(store: &Path, target: &str, machine: &str) -> Result<(S
     if is_hex_id(target) {
         return Ok((target.to_ascii_lowercase(), target.to_owned()));
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::executable::resolve_installed_self_exe()?;
     let mut cmd = Command::new(exe);
     super::apply_store_env(&mut cmd, store);
     let out = cmd
@@ -128,7 +128,7 @@ struct FilesClient {
 
 impl FilesClient {
     fn open(store: &Path, machine: &str, id: &str) -> Result<Self, String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = crate::executable::resolve_installed_self_exe()?;
         let mut cmd = Command::new(exe);
         super::apply_store_env(&mut cmd, store);
         let mut child = cmd
@@ -272,7 +272,7 @@ pub fn stage_remote_into_dir(
             got_log = true;
         } else {
             // Pre-upgrade peers may not serve `log` over `remote serve --files`.
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let exe = crate::executable::resolve_installed_self_exe()?;
             let mut cmd = Command::new(exe);
             super::apply_store_env(&mut cmd, store);
             let out = cmd
@@ -405,7 +405,7 @@ pub fn run_remote_manager_recording(
             cmd_args.push(args[i].clone());
             i += 1;
         }
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = crate::executable::resolve_installed_self_exe()?;
         let mut cmd = Command::new(exe);
         cmd.env("XDG_STATE_HOME", temp.path())
             .env("BACKMUX_STORE", &temp_store)

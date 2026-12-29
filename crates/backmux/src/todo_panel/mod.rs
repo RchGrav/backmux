@@ -295,8 +295,7 @@ impl TodoPanel {
 
     pub(super) fn ensure_host(&mut self) -> Result<&mut api::Host, String> {
         if self.host.is_none() {
-            let backmux_bin = std::env::current_exe()
-                .map_err(|e| e.to_string())?
+            let backmux_bin = crate::executable::resolve_installed_self_exe()?
                 .display()
                 .to_string();
             let cfg = api::Config {

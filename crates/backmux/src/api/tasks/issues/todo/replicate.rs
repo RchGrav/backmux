@@ -321,6 +321,16 @@ pub(super) fn push_delta_to_peer_id(
     sync_one_peer(store_dir, path, peer_node_id, None, "push", project_id)
 }
 
+/// Bidirectionally pull + push incremental deltas with a connected peer session.
+pub(super) fn sync_delta_with_peer_id(
+    store_dir: &Path,
+    path: &Path,
+    peer_node_id: &str,
+    project_id: Option<&str>,
+) -> Result<Value> {
+    sync_one_peer(store_dir, path, peer_node_id, None, "sync", project_id)
+}
+
 fn sync_one_peer(
     store_dir: &Path,
     path: &Path,

@@ -15,8 +15,7 @@ fn send(args: &[&str]) -> Result<bool, String> {
     let mut words = Vec::new();
     let mut stdin = false;
     let mut config = Config {
-        backmux_bin: std::env::current_exe()
-            .map_err(|e| e.to_string())?
+        backmux_bin: backmux::executable::resolve_installed_self_exe()?
             .into_os_string()
             .into_string()
             .map_err(|_| "Cannot encode the executable path.")?,
