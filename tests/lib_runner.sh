@@ -16,12 +16,59 @@
 # BACKMUX_TEST_SLOWEST tests (default 10; 0 lists none). With several jobs,
 # tests share the CPUs, so a time is longer than the test alone would take.
 #
-# Written for bash 3.2 (macOS): no wait -n and no associative arrays.
+# BACKMUX_TEST_SHARD=k/N (1 <= k <= N) runs only shard k of N matched tests
+# using modulo partitioning: (TEST_INDEX - 1) % N == (k - 1).
+#
+# Compatible with bash 3.2 (macOS) and bash >= 4.3 (uses event-driven wait -n).
 
 TEST_JOBS=""
 TEST_PIDS=()
 TEST_OUTS=()
 TEST_SEQ=0
+TEST_INDEX=0
+TEST_SHARD_INDEX=1
+TEST_SHARD_TOTAL=1
+TEST_HAS_WAIT_N=0
+if [ "${BASH_VERSINFO[0]:-0}" -gt 4 ] ||
+   { [ "${BASH_VERSINFO[0]:-0}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 3 ]; }; then
+  TEST_HAS_WAIT_N=1
+fi
+
+if [ -n "${BACKMUX_TEST_SHARD:-}" ]; then
+  case "$BACKMUX_TEST_SHARD" in
+    */*/*|/*|*/|*[!0-9/]*)
+      echo "FATAL: BACKMUX_TEST_SHARD must be k/N (1 <= k <= N), got '$BACKMUX_TEST_SHARD'" >&2
+      exit 1
+      ;;
+    */*)
+      TEST_SHARD_INDEX=${BACKMUX_TEST_SHARD%%/*}
+      TEST_SHARD_TOTAL=${BACKMUX_TEST_SHARD#*/}
+      if [ -z "$TEST_SHARD_INDEX" ] || [ -z "$TEST_SHARD_TOTAL" ] ||
+         [ "$((10#$TEST_SHARD_TOTAL))" -lt 1 ] ||
+         [ "$((10#$TEST_SHARD_INDEX))" -lt 1 ] ||
+         [ "$((10#$TEST_SHARD_INDEX))" -gt "$((10#$TEST_SHARD_TOTAL))" ]; then
+        echo "FATAL: BACKMUX_TEST_SHARD must be k/N (1 <= k <= N), got '$BACKMUX_TEST_SHARD'" >&2
+        exit 1
+      fi
+      TEST_SHARD_INDEX=$((10#$TEST_SHARD_INDEX))
+      TEST_SHARD_TOTAL=$((10#$TEST_SHARD_TOTAL))
+      ;;
+    *)
+      echo "FATAL: BACKMUX_TEST_SHARD must be k/N (1 <= k <= N), got '$BACKMUX_TEST_SHARD'" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+wait_for_slot() {
+  if [ "$TEST_HAS_WAIT_N" -eq 1 ]; then
+    local rc=0
+    wait -n 2>/dev/null || rc=$?
+    [ "$rc" -ne 127 ] || sleep 0.05
+  else
+    sleep 0.1
+  fi
+}
 
 # Milliseconds since the epoch; whole seconds where bash has no EPOCHREALTIME.
 now_ms() {
@@ -37,7 +84,9 @@ now_ms() {
 # pass, fail or skip, a tab, the run time in milliseconds, a tab, then the
 # description. $4: the deadline's multiple (run_test's TIMES).
 run_one() {
-  local verdict_file="$1" desc="$2" fn="$3" times="${4:-1}" rc="" pid deadline verdict started
+  local verdict_file="$1" desc="$2" fn="$3" times="${4:-1}" rc="" pid verdict started
+  local timeout_secs=$((BACKMUX_TEST_TIMEOUT * times))
+  local timed_out_file="$verdict_file.timeout" watchdog_pid=""
   echo "RUN: $desc"
   started=$(now_ms)
   if ! new_env; then
@@ -50,6 +99,7 @@ run_one() {
   # Help is for its reader (runtime/help_reader.c); the suite reads the
   # person's pages whoever runs it, an agent included. Reader tests set it.
   export BACKMUX_TEST_HELP_READER=person
+  rm -f "$timed_out_file"
   set +e
   # On failure, name the last step that ran (a `|| return 1` says nothing).
   ( set -Eeuo pipefail; set -T
@@ -58,22 +108,31 @@ run_one() {
     trap 'bm_rc=$?; trap - DEBUG; case $bm_rc in 0|77|78) ;; *) printf "failed at: %s\n" "${bm_step:-?}" >&2 ;; esac' EXIT
     "$fn" ) &
   pid=$!
-  deadline=$((SECONDS + BACKMUX_TEST_TIMEOUT * times))
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      print_timeout_diagnostics "$desc" "$fn" $((BACKMUX_TEST_TIMEOUT * times))
+  # Event-driven timeout watchdog: wait "$pid" returns immediately on exit
+  # without paying sleep-polling latency on every fast test.
+  (
+    trap 'kill "${sleep_pid:-$!}" 2>/dev/null || true; exit 0' TERM INT
+    sleep "$timeout_secs" </dev/null >/dev/null 2>&1 &
+    sleep_pid=$!
+    wait "$sleep_pid" 2>/dev/null || exit 0
+    if kill -0 "$pid" 2>/dev/null; then
+      : >"$timed_out_file"
+      print_timeout_diagnostics "$desc" "$fn" "$timeout_secs"
       terminate_pid_tree "$pid" TERM
       sleep 0.5
       terminate_pid_tree "$pid" KILL
-      wait "$pid" 2>/dev/null || true
-      rc=124
-      break
     fi
-    sleep 0.1
-  done
-  if [ -z "$rc" ]; then
-    wait "$pid"
-    rc=$?
+  ) &
+  watchdog_pid=$!
+  wait "$pid"
+  rc=$?
+  if [ -f "$timed_out_file" ]; then
+    wait "$watchdog_pid" 2>/dev/null || true
+    rm -f "$timed_out_file"
+    rc=124
+  else
+    kill "$watchdog_pid" 2>/dev/null || true
+    wait "$watchdog_pid" 2>/dev/null || true
   fi
   set -e
   if [ "$rc" -eq 0 ]; then
@@ -130,6 +189,10 @@ run_test() {
   local desc="$1" fn="$2" times="${3:-1}" out
   # BACKMUX_TEST_ONLY=<regex>: run only tests whose function or description match.
   if [ -n "${BACKMUX_TEST_ONLY:-}" ] && ! [[ "$fn $desc" =~ $BACKMUX_TEST_ONLY ]]; then return 0; fi
+  TEST_INDEX=$((TEST_INDEX + 1))
+  if [ "$TEST_SHARD_TOTAL" -gt 1 ] && [ $(( (TEST_INDEX - 1) % TEST_SHARD_TOTAL )) -ne $((TEST_SHARD_INDEX - 1)) ]; then
+    return 0
+  fi
   if [ -z "$TEST_JOBS" ]; then
     TEST_JOBS=${BACKMUX_TEST_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
     if [ -z "${BACKMUX_TEST_JOBS:-}" ] && [ -r /proc/sys/fs/inotify/max_user_instances ]; then
@@ -152,7 +215,7 @@ run_test() {
   fi
   while [ "${#TEST_PIDS[@]}" -ge "$TEST_JOBS" ]; do
     collect_tests
-    [ "${#TEST_PIDS[@]}" -lt "$TEST_JOBS" ] || sleep 0.1
+    [ "${#TEST_PIDS[@]}" -lt "$TEST_JOBS" ] || wait_for_slot
   done
   ( run_one "$out.verdict" "$desc" "$fn" "$times" ) >"$out" 2>&1 &
   TEST_PIDS+=("$!")
@@ -164,7 +227,7 @@ finish_tests() {
   local n=${BACKMUX_TEST_SLOWEST:-10}
   while [ "${#TEST_PIDS[@]}" -gt 0 ]; do
     collect_tests
-    [ "${#TEST_PIDS[@]}" -eq 0 ] || sleep 0.1
+    [ "${#TEST_PIDS[@]}" -eq 0 ] || wait_for_slot
   done
   [ "$n" -gt 0 ] && [ -s "$SUITE_ROOT/test-times" ] || return 0
   echo "slowest tests (seconds, $TEST_JOBS at a time):"
