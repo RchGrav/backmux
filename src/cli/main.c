@@ -322,8 +322,17 @@ int backmux_cli_main(int argc, char **argv) {
     } else if (!strcmp(canon, "save")) {
         rc = backmux_cmd_save_action(&inv, &user_store, &system_store, cmd_argv[0]);
     } else if (!strcmp(canon, "rename")) {
-        rc = cli_refuse_verb_name(cmd_argv[1]);
-        if (rc == 0) rc = backmux_cmd_rename_action(&inv, &user_store, &system_store, cmd_argv[0], cmd_argv[1]);
+        if (cmd_argc == 2 && !strcmp(cmd_argv[0], "--self") && cmd_argv[1][0] != '-') {
+            char *self_argv[3] = {"rename", "--self", cmd_argv[1]};
+            rc = bm_cli_operation("agents", 3, self_argv);
+        } else if (cmd_argv[0][0] == '-' || cmd_argv[1][0] == '-') {
+            const char *bad = cmd_argv[0][0] == '-' ? cmd_argv[0] : cmd_argv[1];
+            fprintf(stderr, "backmux: error: unknown flag '%s'\n%s\n", bad, backmux_cli_command_usage(command));
+            rc = BACKMUX_EXIT_USAGE;
+        } else {
+            rc = cli_refuse_verb_name(cmd_argv[1]);
+            if (rc == 0) rc = backmux_cmd_rename_action(&inv, &user_store, &system_store, cmd_argv[0], cmd_argv[1]);
+        }
     } else if (!strcmp(canon, "ps")) {
         rc = backmux_cmd_ps(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "list")) {
@@ -438,7 +447,7 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_cmd_signal_action(&inv, &user_store, &system_store, "stop", cmd_argc, cmd_argv, BACKMUX_SIG_END, true, false, oo.print_cmd);
     } else if (!strcmp(canon, "kill") || !strcmp(canon, "stop") || !strcmp(canon, "start") || !strcmp(canon, "restart")) {
         rc = backmux_cmd_docker_lifecycle(&inv, &user_store, &system_store, canon, cmd_argc, cmd_argv, oo.print_cmd);
-    } else if (!strcmp(canon, "todo") || !strcmp(canon, "issue") || !strcmp(canon, "provider") || !strcmp(canon, "models") || !strcmp(canon, "api") || !strcmp(canon, "web") || !strcmp(canon, "holder") || !strcmp(canon, "export")) {
+    } else if (!strcmp(canon, "todo") || !strcmp(canon, "agents") || !strcmp(canon, "issue") || !strcmp(canon, "provider") || !strcmp(canon, "models") || !strcmp(canon, "api") || !strcmp(canon, "web") || !strcmp(canon, "holder") || !strcmp(canon, "export")) {
         rc = bm_cli_operation(canon, cmd_argc, cmd_argv);
     } else {
         backmux_usage();

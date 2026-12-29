@@ -1,7 +1,7 @@
 //! The host supplies both project membership and the participant. Action
 //! arguments can name a task but can never assign work to another caller.
 mod activity;
-mod issues;
+pub(crate) mod issues;
 mod evidence;
 mod receipts;
 pub(super) use receipts::{finish, Binding};
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 impl Runner<'_> {
-    fn task_path(&self) -> Result<PathBuf, Reply> {
+    pub(in crate::api) fn task_path(&self) -> Result<PathBuf, Reply> {
         let invalid = || {
             Reply::fail(
                 "invalid_project",

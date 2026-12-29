@@ -154,8 +154,9 @@ static void last_message(const struct backmux_store *s, const char *id, char *fr
 void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     static char name[ALIAS_MAX_LEN + 1], name_d[ALIAS_MAX_LEN + 1], parent[ALIAS_MAX_LEN + 1],
         parent_d[ALIAS_MAX_LEN + 1], from[ALIAS_MAX_LEN + 1], from_d[ALIAS_MAX_LEN + 1], at[8],
-        inbox[ALIAS_MAX_LEN + 1], inbox_d[ALIAS_MAX_LEN + 1], chat[ALIAS_MAX_LEN + 1];
-    static struct backmux_help_var vars[15];
+        inbox[ALIAS_MAX_LEN + 1], inbox_d[ALIAS_MAX_LEN + 1], chat[ALIAS_MAX_LEN + 1],
+        run_id_buf[ID_STR_LEN], persona_buf[64];
+    static struct backmux_help_var vars[18];
     static char broker[ID_STR_LEN], store_path[BACKMUX_PATH_MAX];
     memset(view, 0, sizeof(*view));
     view->full = full;
@@ -209,9 +210,19 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     vars[k++] = (struct backmux_help_var){"chat", is_person ? chat : ""};
     vars[k++] = (struct backmux_help_var){"vault", managed ? "--secret ENV=NAME" : ""};
     vars[k++] = (struct backmux_help_var){"vault_help", managed ? "backmux help vault" : ""};
-    if (managed && have_store) {
+    run_id_buf[0] = persona_buf[0] = '\0';
+    if (view->inside && id && *id) {
+        snprintf(run_id_buf, sizeof(run_id_buf), "%s", id);
+    }
+    const char *env_persona = getenv("BACKMUX_PERSONA_ID");
+    if (env_persona && *env_persona) {
+        snprintf(persona_buf, sizeof(persona_buf), "%s", env_persona);
+    }
+    vars[k++] = (struct backmux_help_var){"id", run_id_buf};
+    vars[k++] = (struct backmux_help_var){"persona_id", persona_buf};
+    if (have_store && (managed || view->inside)) {
         snprintf(store_path, sizeof(store_path), "%s", s.base);
-        vars[k++] = (struct backmux_help_var){"broker_id", broker};
+        vars[k++] = (struct backmux_help_var){"broker_id", managed ? broker : run_id_buf};
         vars[k++] = (struct backmux_help_var){"broker_store", store_path};
     }
     view->vars = vars;

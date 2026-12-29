@@ -104,6 +104,11 @@ impl Runner<'_> {
             stdout = masker.mask_str(&stdout);
             stderr = masker.mask_str(&stderr);
         }
+        #[cfg(feature = "ai")]
+        crate::personas::store::release_lease_if_present(
+            &self.config.store_dir,
+            record.process.id(),
+        );
         Ok(RemovalReceipt {
             action,
             process: record.process,

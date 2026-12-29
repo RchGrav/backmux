@@ -141,6 +141,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 /// Deterministic SHA-256 chain link for a single `issue_events` row.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_event_hash(
     prev_hash: &str,
     seq: i64,

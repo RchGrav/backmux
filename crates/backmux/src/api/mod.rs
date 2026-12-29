@@ -37,6 +37,7 @@ mod peer;
 mod peer_api;
 #[cfg(not(feature = "http"))]
 use disabled::peer_api;
+mod persona_api;
 mod private;
 #[cfg(feature = "ai")]
 pub(crate) use process::managed_agent_caller;
@@ -57,7 +58,7 @@ pub(crate) mod settings;
 #[cfg(feature = "web")]
 mod web;
 #[cfg(feature = "ai")]
-mod tasks;
+pub(crate) mod tasks;
 #[cfg(not(feature = "ai"))]
 use disabled::tasks;
 pub mod terminal;

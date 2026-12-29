@@ -120,8 +120,8 @@ pub(super) fn escalate_to_state(
 }
 
 /// If a ticket in `Agent Review` requires escalation, move it to
-/// `cfg.escalation_state` (`Human Review` by default, or `Supervisor Review`)
-/// and return `true` so the scheduler pauses or reroutes it cleanly.
+/// `"Supervisor Review"` whenever a `supervisor_id` is bound on the ticket
+/// (or `BACKMUX_SUPERVISOR_ID` is set), otherwise `cfg.escalation_state`.
 pub(super) fn escalate_if_flagged(
     j: &Journal,
     id: i64,
@@ -131,7 +131,15 @@ pub(super) fn escalate_if_flagged(
     if !requires_human_review(j, id, cfg)? {
         return Ok(false);
     }
-    let target = cfg.normalized_escalation_state()?;
+    let has_supervisor = supervisor_gate::ticket_supervisor_id(j, id)?.is_some()
+        || std::env::var("BACKMUX_SUPERVISOR_ID")
+            .ok()
+            .is_some_and(|s| !s.trim().is_empty());
+    let target = if has_supervisor {
+        "Supervisor Review"
+    } else {
+        cfg.normalized_escalation_state()?
+    };
     escalate_to_state(
         j,
         id,

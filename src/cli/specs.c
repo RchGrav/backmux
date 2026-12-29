@@ -79,6 +79,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control] | add <name> ... -- <cmd>... | ls | mode <name> <mode> | rm <name>"},
     {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
     {"todo", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux todo [<action> [<args>...]]"},
+    {"agents", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux agents <leaderboard|dossier|note-self|transfer|gift|consolidate|rename|color|award> [options]"},
     {"issue", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux issue [<action> [<args>...]]"},
     {"web", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux web [options]"},
     {"peer", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux peer [<subcommand> [options]]"},
@@ -152,7 +153,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      * argument" message (runtime/remove.c), not the generic usage line. */
     {"rm", NULL, 0, -1, SPEC_FORCE | SPEC_STRICT | SPEC_PS_DOCKER, usage_rm},
     {"save", NULL, 1, 1, SPEC_STRICT, "usage: backmux save <target>"},
-    {"rename", NULL, 2, 2, SPEC_STRICT, "usage: backmux rename <target> <name>"},
+    {"rename", NULL, 2, 2, SPEC_STRICT, "usage: backmux rename <target> <name> | backmux rename --self <name>"},
     {"help", NULL, 0, -1, 0, "usage: backmux help [--full] [--page N] [topic | search words...]"},
 };
 
@@ -244,6 +245,10 @@ int backmux_cli_collect_owned_args(const char *command, int argc, char **argv,
             if ((allowed & SPEC_KEYS) && !strncmp(arg, "--detach-keys", 13) && (!arg[13] || arg[13] == '=')) {
                 cmd_argv[(*cmd_argc)++] = arg; /* its caller reads it, and the value after it */
                 if (!arg[13] && i + 1 < argc) cmd_argv[(*cmd_argc)++] = argv[++i];
+                continue;
+            }
+            if (command && !strcmp(command, "rename") && !strcmp(arg, "--self")) {
+                cmd_argv[(*cmd_argc)++] = arg;
                 continue;
             }
             if ((allowed & SPEC_STRICT) && arg[0] == '-') {

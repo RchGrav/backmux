@@ -153,6 +153,29 @@ impl Journal {
                 if note.len() > 200 || note.chars().any(char::is_control) {
                     return Err(invalid("Use a short participant name."));
                 }
+                if self
+                    .db
+                    .table_exists(None, "todo_assignee_history")
+                    .unwrap_or(false)
+                {
+                    let ts = super::now();
+                    if let Some(prev) = item["assignee"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        let _ = self.db.execute(
+                            "INSERT INTO todo_assignee_history(issue,assignee,assigned_by,ts_ms)
+                             SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(
+                               SELECT 1 FROM todo_assignee_history WHERE issue=?1 AND lower(assignee)=lower(?2)
+                             )",
+                            params![id, prev, actor, ts],
+                        );
+                    }
+                    let _ = self.db.execute(
+                        "INSERT INTO todo_assignee_history(issue,assignee,assigned_by,ts_ms)
+                         SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(
+                           SELECT 1 FROM todo_assignee_history WHERE issue=?1 AND lower(assignee)=lower(?2)
+                         )",
+                        params![id, note, actor, ts],
+                    );
+                }
                 self.db
                     .execute(
                         "UPDATE issues SET assignee=?2 WHERE id=?1",

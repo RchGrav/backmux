@@ -1,6 +1,8 @@
 backmux operator help
 [inside]
-Your Agent ID: {name} ({name_raw})
+Hello, {name} ({name_raw})
+Backmux ID: {id}
+Persona ID: {persona_id}
 {mcp_status}
 Direct parent: {parent}
 Report back: backmux msg {parent_raw} "..."

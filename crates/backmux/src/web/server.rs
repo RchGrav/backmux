@@ -10,6 +10,7 @@ use super::browser::launch_browser_with_code;
 use super::events::{spawn_watchers, EventHub};
 use super::lan_ca::issue_lan_server_pem;
 use super::listeners::write_status_file;
+use super::port_diag::bind_listener_with_diag;
 pub use super::server_args::{parse_args, ServerConfig};
 use super::server_loops::{serve_plain_loop, serve_tls_endpoints, LoopGate};
 use super::state::{CertSlotStatus, StatusTracker, WebMode, WebStatusFile};
@@ -20,7 +21,6 @@ use instant_acme::LetsEncrypt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
 use tokio::sync::{watch, Notify};
 use tokio_rustls::TlsAcceptor;
 
@@ -134,6 +134,8 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             ..Default::default()
         },
     );
+    #[cfg(feature = "ai")]
+    let project_root_for_rep = project_root.clone();
     let state = WebState::new(
         store_dir.clone(),
         project_root,
@@ -156,11 +158,19 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         cfg.acme_ca_cert.clone(),
     );
     let app = build_app_router(state);
+    #[cfg(feature = "ai")]
+    if let Some(proj) = crate::project::Project::resolve(&project_root_for_rep) {
+        let jpath = store_dir.join("tasks").join(format!("{}.sqlite", proj.scope));
+        bg_tasks.push(crate::api::tasks::issues::todo::auto_replicate::spawn_replication_actor(
+            store_dir.clone(),
+            jpath,
+            proj.root,
+            shutdown_rx.clone(),
+        ));
+    }
 
     if let Some(plain_addr) = cfg.http_only {
-        let listener = TcpListener::bind(plain_addr)
-            .await
-            .map_err(|e| format!("Failed to bind --http-only {plain_addr}: {e}"))?;
+        let listener = bind_listener_with_diag("--http-only", plain_addr).await?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
         let host = if bound.ip().is_unspecified() {
             if bound.is_ipv6() { "[::1]".into() } else { "127.0.0.1".into() }
@@ -190,9 +200,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
 
     if let Some(local_addr) = cfg.local_http {
-        let local_listener = TcpListener::bind(local_addr)
-            .await
-            .map_err(|e| format!("Failed to bind --local-http {local_addr}: {e}"))?;
+        let local_listener = bind_listener_with_diag("--local-http", local_addr).await?;
         let bound = local_listener.local_addr().map_err(|e| e.to_string())?;
         let local_gate = LoopGate {
             listener_is_loopback: true,
@@ -225,9 +233,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
 
     if let Some(proxy_addr) = cfg.proxy_http {
-        let proxy_listener = TcpListener::bind(proxy_addr)
-            .await
-            .map_err(|e| format!("Failed to bind --proxy-http {proxy_addr}: {e}"))?;
+        let proxy_listener = bind_listener_with_diag("--proxy-http", proxy_addr).await?;
         let bound = proxy_listener.local_addr().map_err(|e| e.to_string())?;
         let proxy_gate = LoopGate {
             listener_is_loopback: false,
@@ -302,14 +308,11 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         (None, None) => false,
     };
 
-    let https_listener = TcpListener::bind(tls_bind)
-        .await
-        .map_err(|e| format!("Failed to bind HTTPS listener {tls_bind}: {e}"))?;
+    let https_listener = bind_listener_with_diag("HTTPS listener", tls_bind).await?;
     let https_bound = https_listener.local_addr().map_err(|e| e.to_string())?;
 
     let proxy_tls = if let Some(addr) = cfg.proxy_https.filter(|_| cfg.remote_enabled) {
-        let listener = TcpListener::bind(addr).await
-            .map_err(|e| format!("Failed to bind --proxy-https {addr}: {e}"))?;
+        let listener = bind_listener_with_diag("--proxy-https", addr).await?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
         tracker.update(|st| st.proxy_https_addr = Some(bound.to_string()));
         Some(listener)
@@ -317,9 +320,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
 
     let mut http_bound = None;
     if !manual_tls {
-        let http_listener = TcpListener::bind(cfg.http_addr)
-            .await
-            .map_err(|e| format!("Failed to bind HTTP-01 listener {}: {e}", cfg.http_addr))?;
+        let http_listener = bind_listener_with_diag("HTTP-01 listener", cfg.http_addr).await?;
         http_bound = Some(http_listener.local_addr().map_err(|e| e.to_string())?);
 
         let tokens = new_challenge_tokens();
