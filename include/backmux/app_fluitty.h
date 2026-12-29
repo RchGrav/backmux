@@ -19,7 +19,7 @@ enum bm_layer {
 struct bm_paint {
     uint32_t *indices;
     uint16_t *tags;
-    size_t count;
+    size_t count, capacity;
 };
 struct bm_source {
     uint64_t id, generation, base;

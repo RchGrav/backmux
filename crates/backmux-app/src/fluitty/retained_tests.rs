@@ -61,6 +61,7 @@ fn view_span_frame_label_and_moving_help_share_committed_geometry() {
             indices: indices.as_mut_ptr(),
             tags: tags.as_mut_ptr(),
             count: 9,
+            capacity: 32,
         };
         let display = Display {
             sources: src,
@@ -143,4 +144,65 @@ fn view_span_frame_label_and_moving_help_share_committed_geometry() {
     );
     submit(&mut grid, &source, 13);
     assert!(grid.runs.is_empty());
+}
+
+// A cluster read requires a call back to the host. Reject any attempted
+// conversion during camera movement, even if the pixels would compare equal.
+#[test]
+fn zoom_moves_a_second_view_without_recapturing_its_session() {
+    unsafe extern "C" fn unavailable(_: u32) -> *const u32 {
+        std::ptr::null()
+    }
+    unsafe extern "C" fn accent(_: u32) -> *const u32 {
+        static DATA: [u32; 2] = [0x301, 0];
+        DATA.as_ptr()
+    }
+    let cells = [BackmuxCell {
+        ch: 'e' as u32,
+        width: 1,
+        marks: 1,
+        ..Default::default()
+    }; 40];
+    let mut source = Source {
+        id: 37,
+        generation: 22,
+        base: 0,
+        row: 1,
+        col: 0,
+        rows: 3,
+        cols: 4,
+        height: 5,
+        width: 8,
+        pan_up: 0,
+        pan_right: 0,
+        alternate: false,
+        cells: cells.as_ptr(),
+        damage: std::ptr::null(),
+    };
+    let mut desk = Desktop::new(6, 10).unwrap();
+    desk.revision = 1;
+    desk.pane(&source, 0, accent).unwrap();
+    desk.graph.commit(1);
+    let session = desk.layers[&Key::Pane(37)].layer.session();
+    for i in 2..=5 {
+        desk.revision = i;
+        source.col = 0;
+        source.rows = 3;
+        desk.pane(&source, 0, unavailable).unwrap();
+        source.col = i as i32;
+        source.rows = i as i32;
+        desk.pane(&source, 1, unavailable).unwrap();
+        let report = desk.graph.commit(i);
+        assert_eq!(report.telemetry.pty_resize_requests, 0);
+        let hit = desk.graph.inspect_at_point(CellPoint::new(1, i as i32));
+        assert_eq!(
+            hit.visible_owner,
+            Some(desk.layers[&Key::Zoom(37)].layer.surface())
+        );
+        let loc = hit.source_range.unwrap();
+        assert_eq!(
+            (loc.session, loc.source_row, loc.source_col),
+            (session, 5 - i as u16, 0)
+        );
+    }
 }

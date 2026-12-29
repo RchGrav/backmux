@@ -174,7 +174,13 @@ unsafe extern "C" fn bm_present_frame(
     let [rows, cols, cursor_row, cursor_col] = unsafe { *dims.cast::<[u16; 4]>() };
     let m = unsafe { *modes.cast::<[u8; 10]>() };
     let title = unsafe { std::slice::from_raw_parts(title, title_len) };
-    if rows == 0 || cols == 0 || cursor_row >= rows || cursor_col >= cols {
+    if rows == 0
+        || cols == 0
+        || rows > 1000
+        || cols > 1000
+        || cursor_row >= rows
+        || cursor_col >= cols
+    {
         return -1;
     }
     if usize::from(rows) * usize::from(cols) > (isize::MAX as usize) / size_of::<BackmuxCell>() {

@@ -66,7 +66,7 @@ impl Desktop {
         let mut style = None;
         let mut titles = Vec::new();
         let mut edges = &[][..];
-        if let Some(display) = f.display.filter(|d| !d.snapshot && d.count > 0) {
+        if let Some(display) = f.display.filter(|d| !d.snapshot) {
             if display.count > 72
                 || display.edge_count > 72
                 || display.sources.is_null()
@@ -96,7 +96,11 @@ impl Desktop {
             // SAFETY: paint arrays have display area capacity. Only indices
             // written this frame are read, including watermark and pointer ink.
             let paint = unsafe { display.paint.as_ref() }?;
-            if paint.count > f.raw.len() || paint.tags.is_null() || paint.indices.is_null() {
+            if paint.capacity != f.raw.len()
+                || paint.count > f.raw.len()
+                || paint.tags.is_null()
+                || paint.indices.is_null()
+            {
                 return None;
             }
             let tags = unsafe { std::slice::from_raw_parts(paint.tags, f.raw.len()) };

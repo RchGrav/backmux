@@ -9,12 +9,16 @@ pub(crate) struct Paint {
     indices: *mut u32,
     tags: *mut u16,
     count: usize,
+    capacity: usize,
 }
 
 impl Paint {
     // The display owns one entry per cell. Watermarks and feedback use the
     // same validated index they just wrote in the display buffer.
     pub(crate) fn mark(&mut self, index: usize, tag: u16) {
+        if index >= self.capacity {
+            return;
+        }
         // SAFETY: only the console constructs this journal, with frame capacity.
         unsafe {
             let slot = &mut *self.tags.add(index);

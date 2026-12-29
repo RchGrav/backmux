@@ -65,7 +65,7 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
     struct backmux_cell *frame = calloc(n, sizeof(*frame)), *shown = calloc(n, sizeof(*shown));
     bool *chrome = calloc(n, sizeof(*chrome));
     uint8_t *roles = calloc(n, 1);
-    struct bm_paint paint = {calloc(n, sizeof(uint32_t)), calloc(n, sizeof(uint16_t)), 0};
+    struct bm_paint paint = {calloc(n, sizeof(uint32_t)), calloc(n, sizeof(uint16_t)), 0, n};
     if (!frame || !shown || !chrome || !roles || !paint.indices || !paint.tags) {
         free(paint.indices);
         free(paint.tags);
