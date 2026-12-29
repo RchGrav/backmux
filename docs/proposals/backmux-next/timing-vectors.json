@@ -1,0 +1,152 @@
+{
+  "title": "Backmux behavioral time reference vectors v1",
+  "units": "ns from session origin except where named",
+  "beat_ns": 62500000,
+  "tick_rate_hz": 240,
+  "gesture": {
+    "events": [
+      "secondary_down",
+      "motion",
+      "motion",
+      "secondary_up"
+    ],
+    "columns": [
+      0,
+      4,
+      8,
+      12
+    ],
+    "legacy_display_ns": [
+      7812500,
+      23437500,
+      39062500,
+      54687500
+    ],
+    "cases": [
+      {
+        "name": "flick",
+        "accepted_ns": [
+          1000000,
+          3000000,
+          5000000,
+          7000000
+        ],
+        "first_boundary": [
+          1,
+          1,
+          2,
+          2
+        ],
+        "velocity_cells_per_second_ratio": [
+          2000,
+          1
+        ]
+      },
+      {
+        "name": "drag",
+        "accepted_ns": [
+          1000000,
+          19000000,
+          37000000,
+          55000000
+        ],
+        "first_boundary": [
+          1,
+          5,
+          9,
+          14
+        ],
+        "velocity_cells_per_second_ratio": [
+          2000,
+          9
+        ]
+      }
+    ]
+  },
+  "ordering": {
+    "events": [
+      {
+        "accepted_ns": 62500000,
+        "sequence": 41,
+        "action": "support_removed"
+      },
+      {
+        "accepted_ns": 62500000,
+        "sequence": 42,
+        "action": "impulse"
+      },
+      {
+        "accepted_ns": 62500000,
+        "sequence": 43,
+        "action": "release"
+      }
+    ],
+    "arrival_sequence": [
+      43,
+      41,
+      41,
+      42
+    ],
+    "committed_sequence": [
+      41,
+      42,
+      43
+    ]
+  },
+  "boundaries": [
+    {
+      "ns": 0,
+      "beat": 0,
+      "offset_ns": 0,
+      "steps": 0
+    },
+    {
+      "ns": 4166666,
+      "beat": 0,
+      "offset_ns": 4166666,
+      "steps": 0
+    },
+    {
+      "ns": 4166667,
+      "beat": 0,
+      "offset_ns": 4166667,
+      "steps": 1
+    },
+    {
+      "ns": 62499999,
+      "beat": 0,
+      "offset_ns": 62499999,
+      "steps": 14
+    },
+    {
+      "ns": 62500000,
+      "beat": 1,
+      "offset_ns": 0,
+      "steps": 15
+    },
+    {
+      "ns": 600000000,
+      "beat": 9,
+      "offset_ns": 37500000,
+      "steps": 144
+    },
+    {
+      "ns": 239999999999,
+      "beat": 3839,
+      "offset_ns": 62499999,
+      "steps": 57599
+    },
+    {
+      "ns": 240000000000,
+      "beat": 3840,
+      "offset_ns": 0,
+      "steps": 57600
+    },
+    {
+      "ns": 86400000000000,
+      "beat": 1382400,
+      "offset_ns": 0,
+      "steps": 20736000
+    }
+  ]
+}
