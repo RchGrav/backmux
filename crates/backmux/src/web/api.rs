@@ -173,6 +173,29 @@ impl WebState {
                 ),
             ));
         }
+        if action == "remote.list" {
+            // Keep the remote verb out of reusable role hosts. This short-lived
+            // client only reads the registry. Never return launch commands or
+            // the CLI transcript, which may contain private connection details.
+            if args != json!({}) {
+                return Err((StatusCode::BAD_REQUEST, "remote.list takes no options.".into()));
+            }
+            let mut host = api::Host::open(api::Config {
+                session_id: format!("web-machines-{}", role.as_str()),
+                store_dir: self.store_dir.clone(),
+                vault_path: Some(self.store_dir.join("vault")),
+                control: true,
+                verbs: vec!["remote".into()],
+                ..Default::default()
+            }).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            let list = host.machine_registry(api::MachineAction::List)
+                .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "Cannot read saved machines.".into()))?;
+            let rows: Vec<_> = list.machines.into_iter().map(|m| json!({
+                "machine": m.machine, "cached_probe": m.cached_probe,
+                "link_enabled": m.link_enabled, "link_status": m.link_status,
+            })).collect();
+            return Ok((json!({"status":"ok", "data":{"machines":rows}}), None));
+        }
         let host_arc = match role {
             Role::Operator => Arc::clone(&self.operator_host),
             Role::Viewer => Arc::clone(&self.viewer_host),
@@ -199,6 +222,7 @@ impl WebState {
 pub fn build_app_router(state: WebState) -> Router {
     let router = Router::new()
         .route("/", get(super::term_ui::serve_terminal_index))
+        .route("/desktop.js", get(super::term_ui::desktop_module))
         .route("/app.css", get(serve_css))
         .route("/app.js", get(serve_js))
         .route("/spake2.js", get(super::auth_handlers::serve_spake2_js))
@@ -527,4 +551,8 @@ async fn handle_action(
             .into_response(),
     }
 }
+
+#[cfg(test)]
+#[path = "api_tests.rs"]
+mod tests;
 

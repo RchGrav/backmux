@@ -1,0 +1,283 @@
+#workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+#toolbar {
+  height: 51px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+#toolbar strong {
+  font-size: 14px;
+  margin-right: 8px;
+}
+#toolbar button {
+  padding: 6px 9px;
+  color: #c0ccda;
+}
+#export {
+  border: 1px solid var(--line);
+}
+#grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 7px;
+  margin: 0 12px;
+  /* Leave space for a terminal above wrapped playback and search controls. */
+  overflow: auto;
+  grid-auto-rows: minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+#grid:is([data-count='2'], [data-count='3'], [data-count='4']) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rows #grid[data-count='2'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+#grid[data-count='3'] .pane:first-child {
+  grid-row: span 2;
+}
+.rows #grid[data-count='3'] .pane:first-child {
+  grid-column: span 2;
+  grid-row: auto;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #16181d;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.pane.active {
+  border-color: #468577;
+}
+.pane-bar {
+  height: 36px;
+  padding: 0 4px;
+  background: #1b222d;
+  border-bottom: 1px solid var(--line);
+}
+.active .pane-bar {
+  background: #1a2a2e;
+}
+.pane-name {
+  color: var(--soft);
+  font: 12px var(--mono);
+  padding: 5px;
+  justify-content: flex-start;
+}
+.active .pane-name {
+  color: var(--mint);
+}
+.state {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--soft);
+}
+[data-state='Disconnected'] .state {
+  color: #ffbc90;
+}
+.surface {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+iframe {
+  display: block;
+  border: none;
+  width: 100%;
+  height: 100%;
+}
+footer {
+  font-size: 11px;
+  padding: 0 16px;
+  height: 29px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+#empty {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  margin: 0 12px;
+  border-radius: 10px;
+  background:
+    radial-gradient(ellipse at 50% 40%, #19292d55, transparent 60%),
+    radial-gradient(#26313d 0.7px, transparent 0.8px) 0 0/20px 20px;
+}
+.intro {
+  text-align: center;
+  max-width: 444px;
+  margin: auto;
+  padding: 28px 20px;
+  overflow: auto;
+}
+.intro h1 {
+  font-size: 26px;
+  letter-spacing: -0.7px;
+}
+.intro h2 {
+  overflow-wrap: anywhere;
+}
+.mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 15px;
+  font-size: 32px;
+  margin: 0 auto 19px;
+}
+.intro p {
+  margin: 10px 0 18px;
+}
+.intro button,
+.intro a,
+dialog button:not(.icon),
+dialog a {
+  background: var(--lift);
+  padding: 10px 14px;
+}
+.intro button.primary,
+dialog button.primary {
+  background: var(--mint);
+}
+.intro button.link {
+  background: none;
+  color: var(--soft);
+  font-size: 13px;
+  margin-top: 10px;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+.login {
+  text-align: left;
+  width: 100%;
+  padding: 26px;
+}
+.login h1 {
+  text-align: center;
+}
+.login :is(button, a) {
+  width: 100%;
+  margin-bottom: 9px;
+}
+.login details {
+  margin: 12px 0;
+}
+.login [role='alert'] {
+  color: #ffc9ab;
+}
+dialog {
+  background: var(--side);
+  color: inherit;
+  border-radius: 14px;
+  border: 1px solid #394859;
+  box-shadow: 0 20px 80px #0008;
+  padding: 0;
+  width: min(480px, 94vw);
+  max-height: 88dvh;
+}
+dialog::backdrop {
+  background: #030612a8;
+  backdrop-filter: blur(3px);
+}
+dialog .heading {
+  position: sticky;
+  top: 0;
+  padding: 12px 16px 12px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+}
+dialog h1 {
+  font-size: 18px;
+}
+#content {
+  padding: 18px 22px 22px;
+  overflow-wrap: anywhere;
+}
+#content h2 {
+  margin: 20px 0 5px;
+}
+#content h2:first-child {
+  margin-top: 0;
+}
+#content p {
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+#content .choice {
+  width: 100%;
+  margin-top: 8px;
+  align-items: flex-start;
+  flex-direction: column;
+  white-space: normal;
+  text-align: left;
+  font-size: 14px;
+  gap: 4px;
+}
+div.choice {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+small {
+  display: block;
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 400;
+}
+label {
+  display: block;
+  margin: 10px 0 15px;
+}
+label input[type='checkbox'] {
+  margin: 0 12px 0 0;
+}
+label input:not([type='checkbox']),
+label select {
+  margin-top: 6px;
+}
+.detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 0;
+  font-size: 13px;
+}
+.detail span {
+  color: var(--soft);
+  flex: none;
+}
+.detail strong {
+  white-space: normal;
+  text-align: right;
+  font-weight: 500;
+}
+
+/* A hidden iframe can report a zero-size viewport to the PTY. Keep the
+   original grid allocation while expanding only the selected view. */
+#grid {
+  position: relative;
+}
+#grid.zoom {
+  overflow: clip;
+}
+#grid.zoom .pane:not(.active) {
+  visibility: hidden;
+}
+#grid.zoom .pane.active {
+  position: absolute;
+  inset: 0;
+  grid-area: auto;
+  z-index: 1;
+}

@@ -10,6 +10,7 @@
 
 use crate::export::store_dirs;
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -57,7 +58,8 @@ pub fn list_local_sessions(store: &Path) -> Vec<LocalSessionInfo> {
         let state = v.get("state").and_then(Value::as_str).unwrap_or("");
         let pinot_sock = console_dir.join(format!("{id}.pinot.sock"));
         let proc_alive = state != "exited" && state != "lost" && (pid_alive(bpid) || pid_alive(ppid));
-        if !proc_alive {
+        // A detached service also has a live PID, but no terminal to attach.
+        if !proc_alive || (v["mode"].is_object() && v["mode"]["tty"] != true && bpid <= 1) {
             continue;
         }
         let has_pinot_sock = pinot_sock.exists() && (bpid <= 1 || pid_alive(bpid));
@@ -153,19 +155,25 @@ pub fn spawn_managed_shell(
     rows: u16,
     cols: u16,
     cwd: &Path,
-    command: Vec<String>,
+    command: Option<Vec<String>>,
+    console: bool,
 ) -> Result<(String, String), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let command: Vec<OsString> = match (console, command) {
+        (true, Some(_)) => return Err("Choose a console or a command.".to_owned()),
+        (true, None) => vec![exe.as_os_str().to_os_string(), OsString::from("shell")],
+        (false, args) => args.unwrap_or_default().into_iter().map(OsString::from).collect(),
+    };
     let rows = rows.clamp(5, 200);
     let cols = cols.clamp(20, 400);
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::new(&exe);
     cmd.arg("detach");
     if let Some(n) = name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         cmd.args(["--name", n]);
     }
     cmd.args(["--size", &cols.to_string(), &rows.to_string(), "--"]);
     if command.is_empty() {
-        cmd.arg(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+        cmd.arg(std::env::var_os("SHELL").unwrap_or_else(|| OsString::from("/bin/sh")));
     } else {
         cmd.args(&command);
     }
