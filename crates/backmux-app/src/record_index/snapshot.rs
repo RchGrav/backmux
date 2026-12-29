@@ -51,6 +51,7 @@ pub(crate) fn build_snapshot(idx: &IncrementalIndex) -> IndexSnapshot {
             entry.created_ns = rec.created_ns;
             entry.command = rec.command.clone();
             entry.detail = rec.detail.clone();
+            entry.pid = rec.pid;
             entry.kind = record_kind(rec, idx.paths.boot_id.as_deref(), idx.paths.pid_ns);
             entry.needs_prior_boot_reconcile = rec.needs_prior_boot_reconcile;
         }
@@ -244,6 +245,7 @@ pub(crate) fn build_snapshot(idx: &IncrementalIndex) -> IndexSnapshot {
 
     IndexSnapshot {
         generation: idx.generation,
+        records_digest: idx.records_digest,
         recording_bytes,
         n_tty,
         n_scroll,

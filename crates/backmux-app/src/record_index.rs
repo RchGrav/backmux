@@ -5,8 +5,11 @@ mod actor;
 mod fs_io;
 mod model;
 mod parse;
+mod proc_watch;
 mod scan;
 mod snapshot;
+#[cfg(test)]
+mod adversarial_tests;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +24,7 @@ use std::sync::Arc;
 #[repr(C)]
 pub struct BmRecordStats {
     pub generation: u64,
+    pub records_digest: u64,
     pub recording_bytes: u64,
     pub n_tty: i32,
     pub n_scroll: i32,
@@ -50,6 +54,7 @@ pub struct BmRecordRow {
     pub run_ns: u64,
     pub screen_ns: u64,
     pub kind: i32,
+    pub pid: i32,
     pub exit_code: i32,
     pub has_record: bool,
     pub saved: bool,
@@ -313,6 +318,7 @@ pub unsafe extern "C" fn bm_record_index_stats(
     }
     *out = BmRecordStats {
         generation: s.generation,
+        records_digest: s.records_digest,
         recording_bytes: s.recording_bytes,
         n_tty: s.n_tty,
         n_scroll: s.n_scroll,
@@ -368,6 +374,7 @@ pub unsafe extern "C" fn bm_record_index_record_at(
         run_ns: r.coverage.run_ns,
         screen_ns: r.coverage.screen_ns,
         kind: r.kind,
+        pid: r.pid,
         exit_code: r.detail.exit_code,
         has_record: r.has_record,
         saved: r.saved,

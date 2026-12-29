@@ -3,8 +3,8 @@
 //! Caches per-file `FileStamp`s so unchanged records, `.runs`, `.pinot` chunk
 //! trees, layouts, and remote metadata are never re-opened or re-parsed.
 use super::fs_io::{
-    read_capped_no_symlink, read_gap_value, read_runs_count, record_kind, resolve_settings_path,
-    scan_pinot_dir, stamp_of, stat_dir,
+    pinot_running_changed, read_capped_no_symlink, read_gap_value, read_runs_count, record_kind,
+    resolve_settings_path, scan_pinot_dir, stamp_of, stat_dir,
 };
 use super::model::{
     diff_stamps, valid_alias, valid_id, ConfigMeta, Coverage, FileStamp, HeldInfo, HistoryMeta,
@@ -15,9 +15,11 @@ use super::parse::{
     parse_record_json, parse_said_line,
 };
 use super::snapshot::build_snapshot;
+use backmux::agent_registry::{self, AgentMatcher};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 
 const MAX_SMALL_FILE: u64 = 256 * 1024;
 const MAX_LAYOUT_BYTES: u64 = 256 * 1024;
@@ -51,6 +53,9 @@ impl StorePaths {
 pub(crate) struct CachedPinot {
     pub bytes: u64,
     pub active_launch_dirs: Vec<PathBuf>,
+    pub latest_chunk: Option<PathBuf>,
+    pub latest_chunk_stamp: Option<(u64, i64, i64)>,
+    pub launch_stamps: Vec<(i64, i64)>,
 }
 
 #[derive(Default)]
@@ -69,6 +74,7 @@ pub(crate) struct CachedHistory {
 pub(crate) struct IncrementalIndex {
     pub(crate) paths: StorePaths,
     pub(crate) generation: u64,
+    pub(crate) records_digest: u64,
     record_stamps: BTreeMap<String, FileStamp>,
     pub(crate) log_stamps: BTreeMap<String, FileStamp>,
     pub(crate) link_stamps: BTreeMap<String, FileStamp>,
@@ -84,13 +90,19 @@ pub(crate) struct IncrementalIndex {
     pub(crate) link_said_cache: BTreeMap<String, String>,
     pub(crate) held_cache: BTreeMap<String, Option<HeldInfo>>,
     pub(crate) config_meta: ConfigMeta,
+    agent_matcher: AgentMatcher,
+    matcher_extra: String,
 }
 
 impl IncrementalIndex {
     pub fn new(paths: StorePaths) -> Self {
+        let home = paths.home_dir.as_deref().unwrap_or_else(|| Path::new(""));
+        let registry = agent_registry::load_manifest_cached_only_with(home, None);
+        let agent_matcher = AgentMatcher::new(&registry, "");
         Self {
             paths,
             generation: 0,
+            records_digest: 0,
             record_stamps: BTreeMap::new(),
             log_stamps: BTreeMap::new(),
             link_stamps: BTreeMap::new(),
@@ -106,6 +118,8 @@ impl IncrementalIndex {
             link_said_cache: BTreeMap::new(),
             held_cache: BTreeMap::new(),
             config_meta: ConfigMeta::default(),
+            agent_matcher,
+            matcher_extra: String::new(),
         }
     }
 
@@ -127,9 +141,14 @@ impl IncrementalIndex {
             if let Some(parent) = cfg.parent() {
                 if parent.is_dir() {
                     dirs.insert(parent.to_path_buf());
-                } else if let Some(gp) = parent.parent() {
+                }
+                if let Some(gp) = parent.parent() {
                     if gp.is_dir() {
                         dirs.insert(gp.to_path_buf());
+                    } else if let Some(home) = &self.paths.home_dir {
+                        if home.is_dir() {
+                            dirs.insert(home.clone());
+                        }
                     }
                 }
             }
@@ -162,7 +181,8 @@ impl IncrementalIndex {
         dirs
     }
 
-    /// Individual files to watch on macOS for in-place writes (bounded for fd limits).
+    /// Individual files to watch on macOS for in-place writes. Each category
+    /// has a dedicated slot cap so links files cannot crowd out active recordings.
     pub fn watch_files(&self) -> Vec<PathBuf> {
         let mut files = Vec::new();
         if let Some(cfg) = self.paths.config_path() {
@@ -170,33 +190,70 @@ impl IncrementalIndex {
                 files.push(cfg);
             }
         }
+        let mut runs_added = 0usize;
+        let mut chunks_added = 0usize;
+        for (id, rec) in &self.parsed_records {
+            if runs_added >= 8 && chunks_added >= 8 {
+                break;
+            }
+            if record_kind(rec, self.paths.boot_id.as_deref(), self.paths.pid_ns) == PK_ENDED {
+                continue;
+            }
+            if runs_added < 8 {
+                let runs = self.paths.log_dir.join(format!("{id}.runs"));
+                if runs.is_file() {
+                    files.push(runs);
+                    runs_added += 1;
+                }
+            }
+            if chunks_added < 8 {
+                if let Some(chunk) = self
+                    .pinot_cache
+                    .get(id)
+                    .and_then(|pc| pc.latest_chunk.as_ref())
+                {
+                    if chunk.is_file() {
+                        files.push(chunk.clone());
+                        chunks_added += 1;
+                    }
+                }
+            }
+        }
+        let mut links_added = 0usize;
         for name in self.link_stamps.keys() {
-            if files.len() >= 20 {
+            if links_added >= 16 {
                 break;
             }
             if name.ends_with(".status") || name.ends_with(".said") || name.ends_with(".held") {
                 files.push(self.paths.links_dir.join(name));
-            }
-        }
-        for (id, rec) in &self.parsed_records {
-            if files.len() >= 28 {
-                break;
-            }
-            if record_kind(rec, self.paths.boot_id.as_deref(), self.paths.pid_ns) != PK_ENDED {
-                let runs = self.paths.log_dir.join(format!("{id}.runs"));
-                if runs.is_file() {
-                    files.push(runs);
-                }
+                links_added += 1;
             }
         }
         files
     }
 
+    /// Running process and broker PIDs to monitor via `EVFILT_PROC` / `pidfd`.
+    pub fn running_pids(&self) -> BTreeSet<i32> {
+        let mut pids = BTreeSet::new();
+        for rec in self.parsed_records.values() {
+            if record_kind(rec, self.paths.boot_id.as_deref(), self.paths.pid_ns) == PK_ENDED {
+                continue;
+            }
+            if rec.pid > 1 {
+                pids.insert(rec.pid);
+            }
+            if rec.broker_pid > 1 {
+                pids.insert(rec.broker_pid);
+            }
+        }
+        pids
+    }
+
     /// Performs an incremental refresh, only re-opening files whose `FileStamp` changed.
     pub fn scan(&mut self, force_running_pinot: bool) -> IndexSnapshot {
+        self.scan_config();
         self.scan_records();
         self.scan_logs(force_running_pinot);
-        self.scan_config();
         self.scan_layouts();
         self.scan_links();
         self.generation += 1;
@@ -219,9 +276,14 @@ impl IncrementalIndex {
                 continue;
             }
             let path = self.paths.record_dir.join(name);
-            match read_capped_no_symlink(&path, MAX_SMALL_FILE)
-                .and_then(|s| parse_record_json(id, &s, self.paths.boot_id.as_deref()))
-            {
+            match read_capped_no_symlink(&path, MAX_SMALL_FILE).and_then(|s| {
+                parse_record_json(
+                    id,
+                    &s,
+                    self.paths.boot_id.as_deref(),
+                    Some(&self.agent_matcher),
+                )
+            }) {
                 Some(rec) => {
                     self.parsed_records.insert(id.to_string(), rec);
                 }
@@ -231,6 +293,21 @@ impl IncrementalIndex {
             }
         }
         self.record_stamps = next;
+        let mut digest = 1469598103934665603u64;
+        for (k, st) in &self.record_stamps {
+            for b in k.as_bytes() {
+                digest = (digest ^ u64::from(*b)).wrapping_mul(1099511628211);
+            }
+            for v in [
+                st.mtime_sec as u64,
+                st.mtime_nsec as u64,
+                st.size,
+                st.ino,
+            ] {
+                digest = (digest ^ v).wrapping_mul(1099511628211);
+            }
+        }
+        self.records_digest = digest;
     }
 
     fn scan_logs(&mut self, force_running_pinot: bool) {
@@ -250,6 +327,7 @@ impl IncrementalIndex {
             }
         }
 
+        let mut refreshed_pinot: BTreeSet<String> = BTreeSet::new();
         for name in diff.added.iter().chain(diff.modified.iter()) {
             let Some(&stamp) = next.get(name) else {
                 continue;
@@ -268,6 +346,7 @@ impl IncrementalIndex {
             } else if let Some(id) = name.strip_suffix(".pinot") {
                 if valid_id(id) && stamp.is_dir {
                     self.refresh_pinot_entry(id);
+                    refreshed_pinot.insert(id.to_string());
                 }
             } else if let Some(id) = name.strip_suffix(".history") {
                 if valid_id(id) && !stamp.is_dir {
@@ -288,20 +367,32 @@ impl IncrementalIndex {
             }
         }
 
-        if force_running_pinot {
-            let running_ids: Vec<String> = self
-                .parsed_records
-                .iter()
-                .filter(|(_, rec)| {
-                    record_kind(rec, self.paths.boot_id.as_deref(), self.paths.pid_ns) != PK_ENDED
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in running_ids {
-                let pname = format!("{id}.pinot");
-                if next.get(&pname).is_some_and(|st| st.is_dir) {
-                    self.refresh_pinot_entry(&id);
-                }
+        let running_ids: Vec<String> = self
+            .parsed_records
+            .iter()
+            .filter(|(id, rec)| {
+                !refreshed_pinot.contains(id.as_str())
+                    && record_kind(rec, self.paths.boot_id.as_deref(), self.paths.pid_ns)
+                        != PK_ENDED
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in running_ids {
+            let pname = format!("{id}.pinot");
+            if !next.get(&pname).is_some_and(|st| st.is_dir) {
+                continue;
+            }
+            let changed = force_running_pinot
+                || self.pinot_cache.get(&id).is_none_or(|pc| {
+                    pinot_running_changed(
+                        &pc.active_launch_dirs,
+                        pc.latest_chunk.as_deref(),
+                        pc.latest_chunk_stamp,
+                        &pc.launch_stamps,
+                    )
+                });
+            if changed {
+                self.refresh_pinot_entry(&id);
             }
         }
 
@@ -329,31 +420,29 @@ impl IncrementalIndex {
 
     fn refresh_pinot_entry(&mut self, id: &str) {
         let dir = self.paths.log_dir.join(format!("{id}.pinot"));
-        let bytes = scan_pinot_dir(&dir);
-        let mut active_launch_dirs = Vec::new();
-        if let Ok(rd) = fs::read_dir(&dir) {
-            for ent in rd.flatten() {
-                let name = ent.file_name();
-                if let Some(n) = name.to_str() {
-                    if n.len() == 16 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-                        let p = ent.path();
-                        if p.is_dir() {
-                            active_launch_dirs.push(p);
-                        }
-                    }
-                }
-            }
-        }
-        active_launch_dirs.sort();
-        if active_launch_dirs.len() > 2 {
-            let keep = active_launch_dirs.split_off(active_launch_dirs.len() - 2);
-            active_launch_dirs = keep;
-        }
+        let scanned = scan_pinot_dir(&dir);
+        let launch_stamps = scanned
+            .active_launch_dirs
+            .iter()
+            .map(|p| {
+                fs::symlink_metadata(p)
+                    .map(|m| (m.mtime(), m.mtime_nsec()))
+                    .unwrap_or((0, 0))
+            })
+            .collect();
+        let latest_chunk_stamp = scanned.latest_chunk.as_ref().and_then(|p| {
+            fs::symlink_metadata(p)
+                .ok()
+                .map(|m| (m.blocks(), m.mtime(), m.mtime_nsec()))
+        });
         self.pinot_cache.insert(
             id.to_string(),
             CachedPinot {
-                bytes,
-                active_launch_dirs,
+                bytes: scanned.bytes,
+                active_launch_dirs: scanned.active_launch_dirs,
+                latest_chunk: scanned.latest_chunk,
+                latest_chunk_stamp,
+                launch_stamps,
             },
         );
     }
@@ -376,6 +465,13 @@ impl IncrementalIndex {
             .and_then(|_| read_capped_no_symlink(&cfg, MAX_SMALL_FILE))
             .map(|text| parse_config_settings(&text))
             .unwrap_or_default();
+        if self.config_meta.agents_extra != self.matcher_extra {
+            self.matcher_extra = self.config_meta.agents_extra.clone();
+            let home = self.paths.home_dir.as_deref().unwrap_or_else(|| Path::new(""));
+            let registry = agent_registry::load_manifest_cached_only_with(home, None);
+            self.agent_matcher = AgentMatcher::new(&registry, &self.matcher_extra);
+            self.record_stamps.clear();
+        }
     }
 
     fn scan_layouts(&mut self) {

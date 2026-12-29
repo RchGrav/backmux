@@ -312,6 +312,56 @@ static void scroll_perf_regression(void) {
     free(m);
 }
 
+static void reconcile_unwritable_no_spin_regression(void) {
+    /* #22.3: An unwritable/unreconcilable prior-boot record must NOT trigger
+     * a compositor<->actor infinite refresh loop. */
+    assert(!mkdir("ro_store", 0700) && !mkdir("ro_store/console", 0700));
+    FILE *f = fopen("ro_store/fedcba987654.json", "w");
+    assert(f);
+    fprintf(f, "{\"version\":1,\"id\":\"fedcba987654\",\"name\":\"stale\",\"pid\":999999,"
+               "\"pgid\":999999,\"sid\":999999,\"uid\":0,\"gid\":0,"
+               "\"proc_starttime_ticks\":1,\"exe_dev\":1,\"exe_ino\":1,"
+               "\"state\":\"running\",\"boot_id\":\"other-prior-boot-id\","
+               "\"start_unix_ns\":1000,\"created_unix_ns\":0,\"argv\":[\"sh\"]}\n");
+    assert(!fclose(f));
+    /* Lock down the store dir so backmux_reconcile_prior_boot cannot rewrite it. */
+    assert(!chmod("ro_store/fedcba987654.json", 0400));
+    assert(!chmod("ro_store", 0500));
+
+    struct backmux_store ro = {
+        .kind = STORE_USER_LOCAL,
+        .base = "ro_store",
+        .record_dir = "ro_store",
+        .log_dir = "ro_store",
+        .console_dir = "ro_store/console",
+    };
+    struct mux *m = calloc(1, sizeof(*m));
+    assert(m);
+    m->store = &ro;
+    m->now = mux_mono_ms();
+    mux_record_index_open(m);
+    struct bm_record_index *idx = mux_record_index_get(m);
+    assert(idx != NULL);
+    assert(bm_record_index_sync_now(idx));
+    uint64_t gen0 = bm_record_index_generation(idx);
+    assert(gen0 > 0);
+
+    /* Calling mux_refresh_stats repeatedly must attempt reconcile at most once
+     * and must NOT re-trigger wake_fd or advance generation. */
+    for (int i = 0; i < 5; i++) {
+        m->next_stats = 0;
+        mux_refresh_stats(m);
+    }
+    struct pollfd pfd = {.fd = mux_record_index_fd(m), .events = POLLIN};
+    assert(poll(&pfd, 1, 100) == 0);
+    assert(bm_record_index_generation(idx) == gen0);
+
+    mux_record_index_close(m);
+    free(m);
+    assert(!chmod("ro_store", 0700));
+    assert(!chmod("ro_store/fedcba987654.json", 0600));
+}
+
 int backmux_cli_main(int argc, char **argv) {
     assert(argc == 1);
     (void)argv;
@@ -320,5 +370,6 @@ int backmux_cli_main(int argc, char **argv) {
     relay();
     legacy_gc();
     scroll_perf_regression();
+    reconcile_unwritable_no_spin_regression();
     return 0;
 }

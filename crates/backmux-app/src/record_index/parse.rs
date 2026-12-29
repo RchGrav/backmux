@@ -4,6 +4,7 @@ use super::model::{
     valid_alias, valid_id, ConfigMeta, HeldInfo, HistoryMeta, ParsedRecord, PickDetail,
     RemoteConfigEntry, REMOTE_COLORS, REMOTE_MAX,
 };
+use backmux::agent_registry::AgentMatcher;
 
 fn format_arg_human(arg: &str) -> String {
     if arg.is_empty() {
@@ -76,6 +77,7 @@ pub(crate) fn parse_record_json(
     expected_id: &str,
     json: &str,
     current_boot: Option<&str>,
+    agent_matcher: Option<&AgentMatcher>,
 ) -> Option<ParsedRecord> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let obj = v.as_object()?;
@@ -95,10 +97,15 @@ pub(crate) fn parse_record_json(
         .get("start_unix_ns")
         .and_then(|x| x.as_i64())
         .unwrap_or(0);
-    let created_ns = obj
+    let created_raw = obj
         .get("created_unix_ns")
         .and_then(|x| x.as_i64())
-        .unwrap_or(start_ns);
+        .unwrap_or(0);
+    let created_ns = if created_raw == 0 {
+        start_ns
+    } else {
+        created_raw
+    };
     let name = obj
         .get("name")
         .and_then(|x| x.as_str())
@@ -195,6 +202,12 @@ pub(crate) fn parse_record_json(
         .and_then(|x| x.as_str())
         .filter(|s| s.starts_with('/'))
         .or_else(|| {
+            obj.get("observed")
+                .and_then(|o| o.get("cwd"))
+                .and_then(|x| x.as_str())
+                .filter(|s| s.starts_with('/'))
+        })
+        .or_else(|| {
             obj.get("observed_cwd")
                 .and_then(|x| x.as_str())
                 .filter(|s| s.starts_with('/'))
@@ -225,6 +238,16 @@ pub(crate) fn parse_record_json(
         command = format_command_text(&argv);
     }
 
+    let agent = if let Some(matcher) = agent_matcher {
+        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        matcher
+            .label(&words, true)
+            .map(ToOwned::to_owned)
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
     let detail = PickDetail {
         id: id.to_string(),
         name: if !name.is_empty() {
@@ -241,7 +264,7 @@ pub(crate) fn parse_record_json(
         },
         working,
         started: started_at,
-        agent: String::new(),
+        agent,
         tty: mode_tty,
         pipe: has_console && !mode_tty,
         shell: mode_shell,
@@ -312,6 +335,9 @@ pub(crate) fn parse_config_settings(text: &str) -> ConfigMeta {
     }
 
     for &(key, val) in &lines {
+        if key == "agents" {
+            meta.agents_extra = val.to_string();
+        }
         if let Some(rest) = key.strip_prefix("remote.") {
             if meta.remotes.len() < REMOTE_MAX
                 && valid_alias(rest)

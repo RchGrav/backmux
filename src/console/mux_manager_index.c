@@ -6,6 +6,125 @@
 #include "mux_links.h"
 #include "link_lists.h"
 #include "backmux/app_record_index.h"
+#include "backmux/platform.h"
+
+struct mux_index_slot {
+    const struct mux *owner;
+    struct bm_record_index *idx;
+    uint64_t last_pane_gen;
+    uint64_t reconciled_digest;
+    bool reconcile_attempted;
+    struct mux_index_slot *next;
+};
+
+static struct mux_index_slot *g_record_indices;
+
+static struct mux_index_slot *index_slot_find(const struct mux *m) {
+    for (struct mux_index_slot *s = g_record_indices; m && s; s = s->next)
+        if (s->owner == m) return s;
+    return NULL;
+}
+
+struct bm_record_index *mux_record_index_get(const struct mux *m) {
+    struct mux_index_slot *slot = index_slot_find(m);
+    return slot ? slot->idx : NULL;
+}
+
+void mux_record_index_open(struct mux *m) {
+    if (!m || !m->store || index_slot_find(m)) return;
+    struct mux_index_slot *slot = calloc(1, sizeof(*slot));
+    if (!slot) return;
+    char boot[128];
+    const char *boot_id = backmux_boot_id_or_null(boot);
+    const char *self_id = getenv("BACKMUX_ID");
+    const char *home = backmux_console_home();
+    struct bm_record_index *idx = bm_record_index_open(
+        m->store->base, m->store->record_dir, m->store->log_dir, m->store->console_dir,
+        home, boot_id, self_id, backmux_current_pid_ns());
+    if (!idx) {
+        free(slot);
+        return;
+    }
+    slot->owner = m;
+    slot->idx = idx;
+    slot->next = g_record_indices;
+    g_record_indices = slot;
+}
+
+void mux_record_index_close(struct mux *m) {
+    for (struct mux_index_slot **pp = &g_record_indices; m && *pp; pp = &(*pp)->next) {
+        if ((*pp)->owner != m) continue;
+        struct mux_index_slot *slot = *pp;
+        *pp = slot->next;
+        bm_record_index_close(slot->idx);
+        free(slot);
+        return;
+    }
+}
+
+int mux_record_index_fd(const struct mux *m) {
+    struct bm_record_index *idx = mux_record_index_get(m);
+    return idx ? bm_record_index_fd(idx) : -1;
+}
+
+/* Attempt prior-boot reconciliation at most once per distinct record_dir digest
+ * so an unwritable/unreconcilable record never triggers a refresh spin loop. */
+static void maybe_reconcile(struct mux *m, struct mux_index_slot *slot, const struct bm_record_stats *st) {
+    if (!st->need_reconcile) {
+        slot->reconcile_attempted = false;
+        return;
+    }
+    if (slot->reconcile_attempted && slot->reconciled_digest == st->records_digest) return;
+    slot->reconcile_attempted = true;
+    slot->reconciled_digest = st->records_digest;
+    backmux_reconcile_prior_boot(m->store);
+}
+
+static void apply_cached_layouts(struct mux *m, struct bm_record_index *idx) {
+    size_t nlay = bm_record_index_layout_count(idx);
+    if (nlay > MUX_LAYOUT_MAX) nlay = MUX_LAYOUT_MAX;
+    m->nlay = (int)nlay;
+    for (size_t i = 0; i < nlay; i++) {
+        struct bm_record_layout_row row = {0};
+        if (bm_record_index_layout_at(idx, i, &row) && row.name)
+            snprintf(m->lay_names[i], sizeof(m->lay_names[0]), "%s", row.name);
+        else m->lay_names[i][0] = '\0';
+    }
+    for (int z = 0; z < MUX_ZONES; z++) {
+        const char *al = bm_record_index_autoload(idx, z + 1);
+        snprintf(m->lay_autoload[z], sizeof(m->lay_autoload[0]), "%s", al ? al : "");
+    }
+}
+
+bool mux_record_index_apply_stats(struct mux *m, bool *store_changed) {
+    struct mux_index_slot *slot = index_slot_find(m);
+    if (!slot || !slot->idx) return false;
+    struct bm_record_stats st = {0};
+    if (bm_record_index_stats(slot->idx, &st)) {
+        m->n_tty = st.n_tty;
+        m->n_scroll = st.n_scroll;
+        m->n_ended = st.n_ended;
+        m->recording_bytes = st.recording_bytes;
+        maybe_reconcile(m, slot, &st);
+        if (st.generation != slot->last_pane_gen) {
+            slot->last_pane_gen = st.generation;
+            if (store_changed) *store_changed = true;
+        }
+    }
+    return true;
+}
+
+bool mux_record_index_on_ready(struct mux *m) {
+    struct mux_index_slot *slot = index_slot_find(m);
+    if (!slot || !slot->idx || !bm_record_index_on_ready(slot->idx)) return false;
+    (void)mux_record_index_apply_stats(m, NULL);
+    apply_cached_layouts(m, slot->idx);
+    if (m->manager && !m->manager->playback_only && !m->manager->player && !m->manager->export_step &&
+        !m->manager->editing && !m->manager->naming && !m->manager->removing &&
+        !(m->manager->attach_here && m->manager->tab == TAB_RUNNING))
+        mux_manager_sync_snapshot(m);
+    return true;
+}
 
 struct listed {
     struct backmux_session_item item;
@@ -166,6 +285,8 @@ static void copy_index_row(const struct bm_record_row *src, struct listed *dst, 
         .log_end = src->log_end, .run_ns = src->run_ns, .screen_ns = src->screen_ns,
     };
     snprintf(dst->command, sizeof(dst->command), "%s", src->command ? src->command : "");
+    if ((src->kind == PK_TTY || src->kind == PK_SCROLL) && src->pid > 1)
+        mux_proc_live_command(src->pid, src->kind, dst->command, sizeof(dst->command));
     struct mux_manager_row_meta *rm = &dst->meta;
     rm->detail_cached = true;
     if (src->has_record) {

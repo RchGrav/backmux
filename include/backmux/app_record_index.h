@@ -13,6 +13,7 @@ struct bm_record_index;
 
 struct bm_record_stats {
     uint64_t generation;
+    uint64_t records_digest;
     uint64_t recording_bytes;
     int32_t n_tty;
     int32_t n_scroll;
@@ -41,6 +42,7 @@ struct bm_record_row {
     uint64_t run_ns;
     uint64_t screen_ns;
     int32_t kind;
+    int32_t pid;
     int32_t exit_code;
     bool has_record;
     bool saved;
@@ -120,3 +122,10 @@ void mux_record_index_close(struct mux *m);
 int mux_record_index_fd(const struct mux *m);
 bool mux_record_index_on_ready(struct mux *m);
 struct bm_record_index *mux_record_index_get(const struct mux *m);
+/* Applies latched snapshot counters and runs bounded one-shot prior-boot
+ * reconciliation per record_dir digest. Sets *store_changed when generation
+ * advanced since the previous pane-identify pass. Returns false if no actor. */
+bool mux_record_index_apply_stats(struct mux *m, bool *store_changed);
+/* Live command query for a running process using OS process tables only
+ * (zero store disk reads). Leaves out untouched if unavailable. */
+void mux_proc_live_command(int32_t pid, int kind, char *out, size_t n);

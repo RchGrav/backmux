@@ -75,7 +75,8 @@ fn pure_core_parsers_match_store_formats() {
         "argv": ["/bin/sh", "-c", "echo hi world"],
         "mode": {"tty": true, "shell": false}
     }"#;
-    let rec = parse_record_json("012345abcdef", json, Some("boot-1")).expect("parse record");
+    let rec =
+        parse_record_json("012345abcdef", json, Some("boot-1"), None).expect("parse record");
     assert_eq!(rec.name, "agent-1");
     assert!(rec.saved);
     assert!(!rec.keep_running);

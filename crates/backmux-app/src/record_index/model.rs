@@ -137,6 +137,7 @@ pub(crate) struct RecordEntry {
     pub recording_protected: bool,
     pub coverage: Coverage,
     pub kind: i32,
+    pub pid: i32,
     pub detail: PickDetail,
     pub runs_known: bool,
     pub run_count: u64,
@@ -164,6 +165,7 @@ pub(crate) struct ConfigMeta {
     pub remotes: Vec<RemoteConfigEntry>,
     pub colors: BTreeMap<String, i32>,
     pub autoload: [String; 9],
+    pub agents_extra: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -180,6 +182,7 @@ pub(crate) struct RemoteEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct IndexSnapshot {
     pub generation: u64,
+    pub records_digest: u64,
     pub recording_bytes: u64,
     pub n_tty: i32,
     pub n_scroll: i32,

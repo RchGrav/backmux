@@ -100,9 +100,22 @@ pub(crate) fn record_kind(r: &ParsedRecord, current_boot: Option<&str>, pid_ns: 
     }
 }
 
-/// Computes allocated bytes for `<id>.pinot` matching `src/store/artifacts.c:pinot_tree`.
-pub(crate) fn scan_pinot_dir(dir: &Path) -> u64 {
-    fn walk(path: &Path, launch: bool, total: &mut u64) -> bool {
+pub(crate) struct PinotScan {
+    pub bytes: u64,
+    pub active_launch_dirs: Vec<PathBuf>,
+    pub latest_chunk: Option<PathBuf>,
+}
+
+/// Computes allocated bytes for `<id>.pinot` matching `src/store/artifacts.c:pinot_tree`,
+/// collecting active launch subdirs and the newest chunk file in a single pass.
+pub(crate) fn scan_pinot_dir(dir: &Path) -> PinotScan {
+    fn walk(
+        path: &Path,
+        launch: bool,
+        total: &mut u64,
+        launches: &mut Vec<PathBuf>,
+        latest: &mut Option<(i64, i64, PathBuf)>,
+    ) -> bool {
         let Ok(rd) = fs::read_dir(path) else {
             return false;
         };
@@ -118,7 +131,8 @@ pub(crate) fn scan_pinot_dir(dir: &Path) -> u64 {
                 && n.len() == 16
                 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             {
-                if !walk(&child, true, total) {
+                launches.push(child.clone());
+                if !walk(&child, true, total, launches, latest) {
                     return false;
                 }
                 continue;
@@ -133,17 +147,59 @@ pub(crate) fn scan_pinot_dir(dir: &Path) -> u64 {
                     && b.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
                 {
                     *total = total.saturating_add(meta.blocks().saturating_mul(512));
+                    let key = (meta.mtime(), meta.mtime_nsec());
+                    if latest.as_ref().is_none_or(|(s, ns, _)| key > (*s, *ns)) {
+                        *latest = Some((key.0, key.1, child));
+                    }
                 }
             }
         }
         true
     }
     let mut total = 0u64;
-    if !walk(dir, false, &mut total) {
-        u64::MAX
-    } else {
-        total
+    let mut launches = Vec::new();
+    let mut latest = None;
+    let ok = walk(dir, false, &mut total, &mut launches, &mut latest);
+    launches.sort();
+    if launches.len() > 2 {
+        launches = launches.split_off(launches.len() - 2);
     }
+    PinotScan {
+        bytes: if ok { total } else { u64::MAX },
+        active_launch_dirs: launches,
+        latest_chunk: latest.map(|(_, _, p)| p),
+    }
+}
+
+/// Fast metadata check on active launch subdirs & latest chunk file (zero `read_dir`)
+/// to detect whether a running `.pinot` tree grew since the last scan.
+pub(crate) fn pinot_running_changed(
+    launches: &[PathBuf],
+    latest_chunk: Option<&Path>,
+    prev_size: Option<(u64, i64, i64)>,
+    prev_launch_stamps: &[(i64, i64)],
+) -> bool {
+    if launches.len() != prev_launch_stamps.len() {
+        return true;
+    }
+    for (p, &(sec, nsec)) in launches.iter().zip(prev_launch_stamps.iter()) {
+        let Ok(m) = fs::symlink_metadata(p) else {
+            return true;
+        };
+        if m.mtime() != sec || m.mtime_nsec() != nsec {
+            return true;
+        }
+    }
+    if let Some(chunk) = latest_chunk {
+        let Ok(m) = fs::symlink_metadata(chunk) else {
+            return true;
+        };
+        let cur = (m.blocks(), m.mtime(), m.mtime_nsec());
+        if prev_size != Some(cur) {
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) fn read_gap_value(path: &Path) -> u64 {
