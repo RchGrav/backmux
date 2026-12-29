@@ -787,7 +787,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 [[package]]
 name = "fluitty-core"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=bb9df8e7c064c5649ddac4574c3c3ebd07800766#bb9df8e7c064c5649ddac4574c3c3ebd07800766"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=8feb78858227315be5fd578b7346bfdbc3d35bc1#8feb78858227315be5fd578b7346bfdbc3d35bc1"
 dependencies = [
  "fluitty-scene-api",
  "fluitty-scheduler",
@@ -798,7 +798,7 @@ dependencies = [
 [[package]]
 name = "fluitty-effects"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=bb9df8e7c064c5649ddac4574c3c3ebd07800766#bb9df8e7c064c5649ddac4574c3c3ebd07800766"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=8feb78858227315be5fd578b7346bfdbc3d35bc1#8feb78858227315be5fd578b7346bfdbc3d35bc1"
 dependencies = [
  "fluitty-scene-api",
  "serde",
@@ -808,7 +808,7 @@ dependencies = [
 [[package]]
 name = "fluitty-host-adapter"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=bb9df8e7c064c5649ddac4574c3c3ebd07800766#bb9df8e7c064c5649ddac4574c3c3ebd07800766"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=8feb78858227315be5fd578b7346bfdbc3d35bc1#8feb78858227315be5fd578b7346bfdbc3d35bc1"
 dependencies = [
  "fluitty-core",
  "fluitty-present",
@@ -821,7 +821,7 @@ dependencies = [
 [[package]]
 name = "fluitty-present"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=bb9df8e7c064c5649ddac4574c3c3ebd07800766#bb9df8e7c064c5649ddac4574c3c3ebd07800766"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=8feb78858227315be5fd578b7346bfdbc3d35bc1#8feb78858227315be5fd578b7346bfdbc3d35bc1"
 dependencies = [
  "fluitty-scene-api",
  "fluitty-scheduler",
@@ -831,7 +831,7 @@ dependencies = [
 [[package]]
 name = "fluitty-render"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=bb9df8e7c064c5649ddac4574c3c3ebd07800766#bb9df8e7c064c5649ddac4574c3c3ebd07800766"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=8feb78858227315be5fd578b7346bfdbc3d35bc1#8feb78858227315be5fd578b7346bfdbc3d35bc1"
 dependencies = [
  "fluitty-core",
  "fluitty-scene-api",
@@ -842,7 +842,7 @@ dependencies = [
 [[package]]
 name = "fluitty-scene-api"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=bb9df8e7c064c5649ddac4574c3c3ebd07800766#bb9df8e7c064c5649ddac4574c3c3ebd07800766"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=8feb78858227315be5fd578b7346bfdbc3d35bc1#8feb78858227315be5fd578b7346bfdbc3d35bc1"
 dependencies = [
  "serde",
  "serde_json",
@@ -851,7 +851,7 @@ dependencies = [
 [[package]]
 name = "fluitty-scheduler"
 version = "0.1.0"
-source = "git+https://github.com/RchGrav/FluiTTY.git?rev=bb9df8e7c064c5649ddac4574c3c3ebd07800766#bb9df8e7c064c5649ddac4574c3c3ebd07800766"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=8feb78858227315be5fd578b7346bfdbc3d35bc1#8feb78858227315be5fd578b7346bfdbc3d35bc1"
 dependencies = [
  "fluitty-scene-api",
  "rayon",
