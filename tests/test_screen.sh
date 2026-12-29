@@ -591,3 +591,7 @@ test_registry_watermark() {
   "$b" screenshot term --text >"$TEST_ROOT/compact.txt" || return 1
   ! grep -q '⣿⣿⣿⣿⣿⣿⣿⣿⣿' "$TEST_ROOT/compact.txt"
 }
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  BACKMUX_TEST_ONLY='^(test_grid_new_terminals|test_shell_is_the_persons_screen|test_chat_agents_only_and_assist|test_bar_counters_launch|test_slide_shows_frames_between|test_places_name_panes_for_every_verb|test_map_moves_and_zones|test_bare_backmux_opens_the_workspace|test_new_terminal_after_reinstall|test_chat_picker_assist_and_first_tab|test_map_move_leaves_a_pane_moved_on_purpose|test_dragging_a_line_is_kept|test_name_bar_and_foreground_program|test_bash_divider_reflow|test_send_mouse_off_is_reported|test_registry_watermark) ' exec bash "$(dirname "$0")/test_backmux.sh" "$@"
+fi

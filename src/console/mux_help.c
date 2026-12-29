@@ -115,7 +115,7 @@ static struct help_layout compute_layout(const struct mux *m, const struct help_
     return (struct help_layout){chosen_l, chosen_r, chosen_split, w, h, pad, chosen_split < n, fits};
 }
 
-enum key_page { PREFIX_KEYS, WINDOW_KEYS, ZONE_KEYS, PLAY_KEYS, SCROLL_KEYS };
+enum key_page { PREFIX_KEYS, WINDOW_KEYS, ZONE_KEYS, PLAY_KEYS, SCROLL_KEYS, KEY_PAGE_COUNT };
 
 static enum key_page help_page(struct mux *m) {
     int panel = mux_panel_is_open(m, m->pn.keys) ? m->pn.keys : PANEL_NONE;
@@ -126,28 +126,69 @@ static enum key_page help_page(struct mux *m) {
     return PREFIX_KEYS;
 }
 
+static enum key_page latched_help_page(struct mux *m) {
+    if (!m->help_ui.latched || m->help_ui.latched_page < 0 || m->help_ui.latched_page >= KEY_PAGE_COUNT) {
+        m->help_ui.latched_page = (int)help_page(m);
+        m->help_ui.latched = true;
+    }
+    return (enum key_page)m->help_ui.latched_page;
+}
+
+void mux_help_open(struct mux *m) {
+    if (!m->help || !m->help_ui.latched) {
+        m->help_ui.latched_page = (int)help_page(m);
+        m->help_ui.latched = true;
+    }
+    m->help = true;
+    m->help_ui.focused = true;
+}
+
+void mux_help_close(struct mux *m) {
+    m->help = false;
+    m->help_ui.focused = false;
+    m->help_ui.latched = false;
+}
+
 bool mux_help_key(struct mux *m, const unsigned char *k, size_t n) {
-    switch (help_page(m)) {
-    case PREFIX_KEYS: return false;
+    enum key_page which = latched_help_page(m);
+    if (n == 1 && *k == '\t') {
+        m->help_ui.latched_page = ((int)which + 1) % KEY_PAGE_COUNT;
+        m->dirty = true;
+        return true;
+    }
+    if (n == 3 && !memcmp(k, "\033[Z", 3)) {
+        m->help_ui.latched_page = ((int)which + KEY_PAGE_COUNT - 1) % KEY_PAGE_COUNT;
+        m->dirty = true;
+        return true;
+    }
+    switch (which) {
+    case PREFIX_KEYS:
+    case KEY_PAGE_COUNT: return false;
     case WINDOW_KEYS:
-    case ZONE_KEYS: (void)mux_panel_key(m, k, n); break;
+    case ZONE_KEYS:
+        if (!mux_panel_is_open(m, m->pn.keys)) return false;
+        (void)mux_panel_key(m, k, n);
+        break;
     case PLAY_KEYS:
         if (n == 1 && *k == 'h') {
-            m->help = false;
-            m->help_ui.focused = false;
-        } else {
+            mux_help_close(m);
+        } else if (mux_play_on(m, m->active)) {
             (void)mux_play_key(m, k, n);
+        } else {
+            return false;
         }
         break;
-    case SCROLL_KEYS: (void)mux_scroll_key(m, k, n); break;
+    case SCROLL_KEYS:
+        if (!mux_scroll_on(m, m->active)) return false;
+        (void)mux_scroll_key(m, k, n);
+        break;
     }
     return true;
 }
 
 void mux_help_toggle(struct mux *m) {
     if (!m->help) {
-        m->help = true;
-        m->help_ui.focused = true;
+        mux_help_open(m);
         m->settings_ui.focused = false;
         if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
     } else if (!m->help_ui.focused) {
@@ -155,8 +196,7 @@ void mux_help_toggle(struct mux *m) {
         m->settings_ui.focused = false;
         if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
     } else {
-        m->help = false;
-        m->help_ui.focused = false;
+        mux_help_close(m);
     }
     m->dirty = true;
 }
@@ -207,7 +247,7 @@ void mux_draw_help(struct mux *m) {
     mux_key_label(m->prefix, pk);
     mux_key_label(m->detach_key, dk);
     static const char *const pages[] = {"keys/prefix", "keys/windows", "keys/terminal", "keys/playback", "keys/scrollback"};
-    enum key_page which = help_page(m);
+    enum key_page which = latched_help_page(m);
     const char *page = pages[which];
     int n = load_keys(page, pk, dk, false);
     const struct help_line *l = g_keys;
@@ -298,8 +338,7 @@ bool mux_help_mouse(struct mux *m, int b, int row, int col, bool release) {
     m->dirty = true;
     if (row == u->y) {
         if (u->close_x >= 0 && col >= u->close_x && col <= u->close_x + 2) {
-            m->help = false;
-            u->focused = false;
+            mux_help_close(m);
             m->dismiss_press = true;
             return true;
         }

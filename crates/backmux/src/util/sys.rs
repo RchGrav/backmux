@@ -214,10 +214,32 @@ where
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let prev = std::env::current_dir()?;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+        let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let cwd_file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+            .open(".")
+            .ok();
+        let prev_path = if cwd_file.is_none() {
+            Some(std::env::current_dir()?)
+        } else {
+            None
+        };
         std::env::set_current_dir(parent)?;
         let res = op(Path::new(file_name));
-        let restore = std::env::set_current_dir(&prev);
+        let restore = if let Some(f) = cwd_file {
+            if unsafe { libc::fchdir(f.as_raw_fd()) } == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        } else if let Some(prev) = prev_path {
+            std::env::set_current_dir(&prev)
+        } else {
+            Ok(())
+        };
         restore?;
         res
     }
@@ -225,6 +247,27 @@ where
 
 pub fn connect_unix_socket_io(path: &Path) -> io::Result<UnixStream> {
     with_parent_dir_io(path, |p| UnixStream::connect(p))
+}
+
+/// Bind a `0600` `UnixListener` in an existing parent directory, handling paths
+/// longer than `sockaddr_un.sun_path` (`104` bytes on macOS, `108` on Linux).
+/// Only removes an existing stale socket entry—never a regular file.
+pub fn bind_unix_listener_io(path: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::FileTypeExt;
+    with_parent_dir_io(path, |p| {
+        if p.symlink_metadata().is_ok_and(|m| m.file_type().is_socket()) {
+            let _ = fs::remove_file(p);
+        }
+        let old_mask = unsafe { libc::umask(0o077) };
+        let res = UnixListener::bind(p);
+        unsafe {
+            libc::umask(old_mask);
+        }
+        if res.is_ok() {
+            let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o600));
+        }
+        res
+    })
 }
 
 pub fn bind_service_socket(path: &Path) -> Result<UnixListener, String> {
@@ -235,20 +278,7 @@ pub fn bind_service_socket(path: &Path) -> Result<UnixListener, String> {
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
-    let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    use std::os::unix::fs::FileTypeExt;
-    if path.symlink_metadata().is_ok_and(|m| m.file_type().is_socket()) {
-        let _ = fs::remove_file(path);
-    }
-    let old_mask = unsafe { libc::umask(0o077) };
-    let res = with_parent_dir_io(path, |p| UnixListener::bind(p));
-    unsafe {
-        libc::umask(old_mask);
-    }
-    if res.is_ok() {
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
-    res.map_err(|e| format!("{}: {e}", path.display()))
+    bind_unix_listener_io(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn remote_stream(host: &str, argv: &[String]) -> Result<Command, String> {

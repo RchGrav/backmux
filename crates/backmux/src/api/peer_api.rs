@@ -1,8 +1,8 @@
 //! Typed `peer.*` API / MCP handlers backed by `crate::peer_mesh`.
 use super::native::Runner;
 use super::reply::Reply;
+use crate::peer_mesh::aliases::resolve_local_sender_meta;
 use crate::peer_mesh::identity::NodeIdentity;
-use crate::peer_mesh::mux::MsgEnvelopeMeta;
 use crate::peer_mesh::roster::{ApprovedJoinCard, InviteBundle, PeerCapabilities, PeerRoster};
 use crate::peer_mesh::session_pool;
 use crate::peer_mesh::transport_ssh::{handle_ssh_exchange, join_over_ssh, SshExchangeCard};
@@ -72,30 +72,13 @@ impl Runner<'_> {
             .map(|id| id.node_id)
             .ok();
         let participant = self.participant().ok();
-        let run_id = participant
-            .as_ref()
-            .and_then(|p| p["process"].as_str().map(str::to_string))
-            .or_else(|| {
-                (!self.config.session_id.is_empty() && self.config.session_id != "default")
-                    .then(|| self.config.session_id.clone())
-            });
-        let display_name = participant
-            .as_ref()
-            .and_then(|p| p["name"].as_str().map(str::to_string))
-            .or_else(|| std::env::var("BACKMUX_NAME").ok().filter(|s| !s.is_empty()));
-        let persona_id = participant
-            .as_ref()
-            .and_then(|p| p["persona_id"].as_str().map(str::to_string));
-        let sender = display_name
-            .clone()
-            .or_else(|| run_id.clone())
-            .unwrap_or_else(|| self.config.session_id.clone());
-        let meta = MsgEnvelopeMeta {
-            sender_node_id: local_node_id,
-            sender_run_id: run_id,
-            sender_persona_id: persona_id,
-            sender_display_name: display_name,
-        };
+        let (resolved_sender, meta) = resolve_local_sender_meta(
+            store,
+            local_node_id.as_deref(),
+            &self.config.session_id,
+            participant.as_ref(),
+        );
+        let sender = resolved_sender.unwrap_or_else(|| self.config.session_id.clone());
         let store_buf = store.clone();
         let peer_id = peer.node_id.clone();
         let recipient_s = recipient.to_string();
@@ -290,11 +273,21 @@ impl Runner<'_> {
                 let text = x["text"].as_str().ok_or_else(|| Reply::fail("invalid_operand", "provide text", name))?;
                 let mode = PeerDialMode::parse(x["transport"].as_str()).map_err(fail)?;
                 let id = NodeIdentity::load_or_create(store).map_err(fail)?;
+                let participant = self.participant().ok();
+                let (resolved_sender, meta) = resolve_local_sender_meta(
+                    store,
+                    Some(&id.node_id),
+                    &self.config.session_id,
+                    participant.as_ref(),
+                );
+                let sender = resolved_sender.unwrap_or_else(|| id.alias.clone());
                 let store_buf = store.clone();
                 let (peer_s, target_s, text_s) = (peer.to_string(), target.to_string(), text.to_string());
                 let data = run_rt(async move {
                     let (mux, transport, task) = connect_peer(&store_buf, &peer_s, mode).await?;
-                    let receipt = mux.send_msg(&target_s, &id.alias, &text_s, Duration::from_secs(15)).await?;
+                    let receipt = mux
+                        .send_msg_with_meta(&target_s, &sender, &text_s, meta, Duration::from_secs(15))
+                        .await?;
                     mux.shutdown();
                     let _ = task.await;
                     Ok(json!({ "transport": transport, "receipt": receipt }))

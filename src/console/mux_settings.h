@@ -11,8 +11,8 @@ struct mux;
 struct comp_want;
 
 struct mux_help_ui {
-    bool tall, focused, placed, drag, toggle_fits;
-    int x, y, w, h, dx, dy, close_x, toggle_x;
+    bool tall, focused, placed, drag, toggle_fits, latched;
+    int x, y, w, h, dx, dy, close_x, toggle_x, latched_page;
 };
 
 struct mux_settings_ui {
@@ -29,6 +29,8 @@ bool mux_settings_mouse(struct mux *m, int b, int row, int col, bool release);
 
 /* mux_help.c */
 void mux_draw_actions(struct mux *m);
+void mux_help_open(struct mux *m);
+void mux_help_close(struct mux *m);
 void mux_help_toggle(struct mux *m);
 bool mux_help_mouse(struct mux *m, int b, int row, int col, bool release);
 

@@ -12,7 +12,6 @@ use crate::holder::hooks::make_wake_pipe;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc,Arc, Mutex};
@@ -100,10 +99,19 @@ pub struct BrokerTap {
 
 impl BrokerTap {
     pub fn open(sock_path: &Path, rows: u16, cols: u16, is_pty: bool) -> io::Result<Self> {
-        let _ = std::fs::remove_file(sock_path);
-        let listener = UnixListener::bind(sock_path)?;
-        let _ = std::fs::set_permissions(sock_path, std::fs::Permissions::from_mode(0o600));
-        listener.set_nonblocking(true)?;
+        let fifo_only = std::env::var("BACKMUX_CONSOLE_TRANSPORT").ok().as_deref() == Some("fifo");
+        let listener = if fifo_only {
+            None
+        } else {
+            match crate::util::sys::bind_unix_listener_io(sock_path) {
+                Ok(l) => {
+                    l.set_nonblocking(true)?;
+                    Some(l)
+                }
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => None,
+                Err(e) => return Err(e),
+            }
+        };
         let (to_tap_rd, to_tap_wr) = make_wake_pipe()?;
         let (to_broker_rd, to_broker_wr) = make_wake_pipe()?;
         let shared = Arc::new(TapShared {
@@ -267,7 +275,7 @@ fn feed_observer_bytes(core: &mut HolderCore<()>, bytes: &[u8], is_pty: bool) {
 }
 
 fn run_tap_loop(
-    listener: UnixListener,
+    listener: Option<UnixListener>,
     wake_rd: i32,
     shared: Arc<TapShared>,
     rows: u16,
@@ -347,7 +355,7 @@ fn run_tap_loop(
         if shared.pending.load(std::sync::atomic::Ordering::Acquire)>0 {shared.wake_tap();}
         let mut pfds = Vec::with_capacity(2 + clients.len());
         pfds.push(libc::pollfd {
-            fd: listener.as_raw_fd(),
+            fd: listener.as_ref().map_or(-1, AsRawFd::as_raw_fd),
             events: libc::POLLIN,
             revents: 0,
         });
@@ -385,8 +393,8 @@ fn run_tap_loop(
                 while libc::read(wake_rd, drain.as_mut_ptr().cast(), drain.len()) > 0 {}
             }
         }
-        if (pfds[0].revents & libc::POLLIN) != 0 {
-            while let Ok((stream, _)) = listener.accept() {
+        if let Some(ref l) = listener.as_ref().filter(|_| (pfds[0].revents & libc::POLLIN) != 0) {
+            while let Ok((stream, _)) = l.accept() {
                 if clients.len() >= MAX_TAP_CLIENTS {
                     drop(stream);
                     continue;

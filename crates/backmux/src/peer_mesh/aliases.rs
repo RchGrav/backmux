@@ -217,33 +217,190 @@ fn is_hex_run_id(s: &str) -> bool {
     s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Inspect `<store>/records/*.json` (read-only) to find a matching run by ID or current name.
-fn lookup_local_record(store_dir: &Path, selector: &str) -> Option<(String, Option<String>)> {
-    let rec_dir = store_dir.join("records");
-    let entries = std::fs::read_dir(&rec_dir).ok()?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.extension().and_then(|s| s.to_str()) != Some("json") {
-            continue;
+fn parse_record_file(path: &Path) -> Option<(String, Option<String>)> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let val = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let id = val["id"].as_str().unwrap_or(stem);
+    if !is_hex_run_id(id) {
+        return None;
+    }
+    let name = val["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some((id.to_ascii_lowercase(), name))
+}
+
+/// Inspect `<store>/*.json`, `<store>/records/*.json`, and `<store>/runs/*.json`
+/// (read-only) to find a matching run by 12-hex ID or current decorative name.
+pub(crate) fn lookup_local_record(
+    store_dir: &Path,
+    selector: &str,
+) -> Option<(String, Option<String>)> {
+    let sel = selector.trim();
+    if sel.is_empty() || store_dir.as_os_str().is_empty() {
+        return None;
+    }
+    let candidate_dirs = [
+        store_dir.to_path_buf(),
+        store_dir.join("records"),
+        store_dir.join("runs"),
+    ];
+    if is_hex_run_id(sel) {
+        let low = sel.to_ascii_lowercase();
+        for dir in &candidate_dirs {
+            let p = dir.join(format!("{low}.json"));
+            if let Some((id, name)) = parse_record_file(&p) {
+                if id.eq_ignore_ascii_case(&low) {
+                    return Some((id, name));
+                }
+            }
         }
-        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        let Ok(raw) = std::fs::read_to_string(&p) else {
+    }
+    for dir in &candidate_dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            continue;
-        };
-        let id = val["id"].as_str().unwrap_or(stem);
-        let name = val["name"].as_str().map(str::to_string);
-        if id.eq_ignore_ascii_case(selector)
-            || name
-                .as_deref()
-                .is_some_and(|n| n.eq_ignore_ascii_case(selector))
-        {
-            return Some((id.to_ascii_lowercase(), name));
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            let Some((id, name)) = parse_record_file(&p) else {
+                continue;
+            };
+            if id.eq_ignore_ascii_case(sel)
+                || name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(sel))
+            {
+                return Some((id, name));
+            }
         }
     }
     None
+}
+
+/// Resolve canonical `(sender_label, MsgEnvelopeMeta)` for an outbound peer-mesh message,
+/// consulting `participant`, the local process record `<store>/<id>.json`, any active
+/// persona lease (`PersonaAccount.display_name`), and `AliasDirectory` before falling back
+/// to the raw 12-hex `run_id`.
+pub fn resolve_local_sender_meta(
+    store_dir: &Path,
+    local_node_id: Option<&str>,
+    session_id: &str,
+    participant: Option<&serde_json::Value>,
+) -> (Option<String>, super::mux::MsgEnvelopeMeta) {
+    let sess = session_id.trim();
+    let generic_session =
+        sess.is_empty() || matches!(sess, "default" | "peer-mesh" | "web-operator");
+
+    let mut run_id = participant
+        .and_then(|p| p["process"].as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_ascii_lowercase());
+
+    let mut record_name = None;
+    if let Some(ref rid) = run_id {
+        if let Some((_, name)) = lookup_local_record(store_dir, rid) {
+            record_name = name;
+        }
+    } else if !generic_session {
+        if let Some((rid, name)) = lookup_local_record(store_dir, sess) {
+            run_id = Some(rid);
+            record_name = name;
+        } else if is_hex_run_id(sess) {
+            run_id = Some(sess.to_ascii_lowercase());
+        }
+    }
+
+    #[cfg(feature = "ai")]
+    let persona_card = (!store_dir.as_os_str().is_empty()).then(|| {
+        let env_pid = std::env::var("BACKMUX_PERSONA_ID").ok();
+        crate::personas::help_read::read_only_help_card(
+            store_dir,
+            run_id.as_deref(),
+            env_pid.as_deref(),
+            None,
+        )
+    }).flatten();
+
+    let persona_id = participant
+        .and_then(|p| p["persona_id"].as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            #[cfg(feature = "ai")]
+            {
+                persona_card.as_ref().map(|c| c.account.persona_id.clone())
+            }
+            #[cfg(not(feature = "ai"))]
+            {
+                None
+            }
+        });
+
+    let persona_name: Option<String> = {
+        #[cfg(feature = "ai")]
+        {
+            persona_card
+                .as_ref()
+                .map(|c| c.account.display_name.trim().to_string())
+                .filter(|s| !s.is_empty())
+        }
+        #[cfg(not(feature = "ai"))]
+        {
+            None
+        }
+    };
+
+    let alias_name = (!store_dir.as_os_str().is_empty())
+        .then(|| {
+            let key = run_id.as_deref().or((!generic_session).then_some(sess))?;
+            let dir = AliasDirectory::load(store_dir);
+            dir.find_for_node(local_node_id.unwrap_or(""), key)
+                .map(|e| e.display_name.trim().to_string())
+                .filter(|s| !s.is_empty() && !is_hex_run_id(s))
+        })
+        .flatten();
+
+    let display_name = participant
+        .and_then(|p| p["name"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(record_name)
+        .or(persona_name)
+        .or(alias_name)
+        .or_else(|| {
+            std::env::var("BACKMUX_NAME")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            (!generic_session && !is_hex_run_id(sess) && crate::chat_addresses::valid_peer_token(sess))
+                .then(|| sess.to_string())
+        });
+
+    let sender = display_name
+        .clone()
+        .filter(|s| crate::chat_addresses::valid_peer_token(s))
+        .or_else(|| run_id.clone())
+        .or_else(|| {
+            (!generic_session && crate::chat_addresses::valid_peer_token(sess))
+                .then(|| sess.to_string())
+        });
+
+    let meta = super::mux::MsgEnvelopeMeta {
+        sender_node_id: local_node_id.map(str::to_string),
+        sender_run_id: run_id,
+        sender_persona_id: persona_id,
+        sender_display_name: display_name,
+    };
+    (sender, meta)
 }
 
 fn operator_inbox_exists(store_dir: &Path, selector: &str) -> Option<String> {
@@ -309,4 +466,78 @@ pub fn resolve_local_target(
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn resolve_local_sender_meta_prefers_process_record_name_over_hex_session_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let run_id = "d33946cab78e";
+        // User-store layout writes `<store>/<id>.json` directly in `store_dir`.
+        std::fs::write(
+            tmp.path().join(format!("{run_id}.json")),
+            serde_json::to_vec(&json!({
+                "id": run_id,
+                "name": "square_earth",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let conn_participant = json!({
+            "kind": "connection",
+            "id": "connection:0123456789abcdef0123456789abcdef",
+        });
+        let (sender, meta) = resolve_local_sender_meta(
+            tmp.path(),
+            Some("node-richardacstudio"),
+            run_id,
+            Some(&conn_participant),
+        );
+        assert_eq!(sender.as_deref(), Some("square_earth"));
+        assert_eq!(meta.sender_run_id.as_deref(), Some(run_id));
+        assert_eq!(meta.sender_display_name.as_deref(), Some("square_earth"));
+        assert_eq!(
+            meta.sender_node_id.as_deref(),
+            Some("node-richardacstudio")
+        );
+
+        // Also verify `resolve_local_target` finds top-level user-store `<id>.json` by name.
+        assert_eq!(
+            resolve_local_target(tmp.path(), "node-richardacstudio", "square_earth"),
+            Some(ResolvedLocalTarget::LiveProcess {
+                run_id: run_id.to_string(),
+                display_name: Some("square_earth".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn resolve_local_sender_meta_falls_back_to_alias_directory_when_record_unnamed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let run_id = "a1b2c3d4e5f6";
+        std::fs::write(
+            tmp.path().join(format!("{run_id}.json")),
+            serde_json::to_vec(&json!({ "id": run_id })).unwrap(),
+        )
+        .unwrap();
+        record_alias_update(
+            tmp.path(),
+            "node-studio",
+            run_id,
+            Some("persona-qf"),
+            "quartz_forge",
+        )
+        .unwrap();
+
+        let (sender, meta) =
+            resolve_local_sender_meta(tmp.path(), Some("node-studio"), run_id, None);
+        assert_eq!(sender.as_deref(), Some("quartz_forge"));
+        assert_eq!(meta.sender_run_id.as_deref(), Some(run_id));
+        assert_eq!(meta.sender_display_name.as_deref(), Some("quartz_forge"));
+    }
 }
