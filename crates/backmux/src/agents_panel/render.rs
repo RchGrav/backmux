@@ -105,7 +105,7 @@ impl AgentsPanel {
     }
 
     pub fn render(&mut self, body_rows: usize, body_cols: usize) -> RenderedInbox {
-        let _ = self.poll_catalog_fetch();
+        let _ = self.poll_worker();
         self.last_render_cols = Some(body_cols);
         if self.tab == PanelTab::Changes {
             let header = self.tab_header();
@@ -282,8 +282,12 @@ impl AgentsPanel {
         let total = self.matrix_rows.len();
         if total == 0 {
             rows.push(plain(CellRole::Normal, ""));
-            rows.push(plain(CellRole::Normal, "  No activated accounts or Vault keys found."));
-            rows.push(plain(CellRole::Dim, "  Sign in to a harness CLI or add a key in Backmux Vault."));
+            if self.matrix_loading {
+                rows.push(plain(CellRole::Dim, "  Loading active accounts and Vault keys…"));
+            } else {
+                rows.push(plain(CellRole::Normal, "  No activated accounts or Vault keys found."));
+                rows.push(plain(CellRole::Dim, "  Sign in to a harness CLI or add a key in Backmux Vault."));
+            }
         } else {
             let start = if total > vp && self.selected >= vp {
                 (self.selected + 1 - vp).min(total - vp)
@@ -437,9 +441,13 @@ mod tests {
             events: libc::POLLIN,
             revents: 0,
         };
-        let prc = unsafe { libc::poll(&mut pfd, 1, 5000) };
-        assert_eq!(prc, 1, "expected wake pipe readiness on catalog fetch");
-        assert!(panel.on_watch_ready());
+        let mut saw_ready = false;
+        while matches!(&panel.mode, AgentsMode::Form(f) if f.catalog_loading) {
+            let prc = unsafe { libc::poll(&mut pfd, 1, 5000) };
+            assert_eq!(prc, 1, "expected wake pipe readiness on catalog fetch");
+            saw_ready |= panel.on_watch_ready();
+        }
+        assert!(saw_ready, "expected on_watch_ready() to apply catalog fetch");
         let AgentsMode::Form(f) = &panel.mode else { panic!() };
         assert!(!f.catalog_loading);
         assert_eq!(f.models.len(), 1);
