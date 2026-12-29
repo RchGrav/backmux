@@ -139,12 +139,12 @@ impl BmZoomMotion {
         ];
         if self.active && self.pane_id == pane_id {
             let elapsed = (now_ms - self.start_ms).max(0) as f64;
-            for i in 0..4 {
-                let (p_cur, v_cur) = self.tracks[i].eval(elapsed, self.duration_ms);
-                self.tracks[i] = Hermite1D {
+            for (track, &target_value) in self.tracks.iter_mut().zip(&targets) {
+                let (p_cur, v_cur) = track.eval(elapsed, self.duration_ms);
+                *track = Hermite1D {
                     p0: p_cur,
                     v0: v_cur,
-                    p1: targets[i],
+                    p1: target_value,
                 };
             }
         } else {
@@ -154,11 +154,13 @@ impl BmZoomMotion {
                 f64::from(from_if_idle.r1),
                 f64::from(from_if_idle.c1),
             ];
-            for i in 0..4 {
-                self.tracks[i] = Hermite1D {
-                    p0: starts[i],
+            for ((track, &start_value), &target_value) in
+                self.tracks.iter_mut().zip(&starts).zip(&targets)
+            {
+                *track = Hermite1D {
+                    p0: start_value,
                     v0: 0.0,
-                    p1: targets[i],
+                    p1: target_value,
                 };
             }
         }
