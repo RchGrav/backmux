@@ -12,10 +12,19 @@ MAKE
   diff -u "$expected" "$actual"
 }
 
-# Locate the active Rust archive directory across dev-fast, release, and
-# release-size profiles (preferring an explicit profile, else the newest pair).
+# Locate the active Rust archive directory across explicit BACKMUX_RUST_ARCHIVE_DIR,
+# dev-fast, release, and release-size profiles (preferring an explicit profile,
+# else the newest pair).
 find_rust_archive_dir() {
   local pref="${BACKMUX_CARGO_PROFILE:-${CARGO_PROFILE:-}}" d best=""
+  if [ -n "${BACKMUX_RUST_ARCHIVE_DIR:-}" ]; then
+    if [ -f "$BACKMUX_RUST_ARCHIVE_DIR/libth.a" ] && [ -f "$BACKMUX_RUST_ARCHIVE_DIR/libbackmux_app.a" ]; then
+      printf '%s\n' "$BACKMUX_RUST_ARCHIVE_DIR"
+      return 0
+    fi
+    echo "test_build: BACKMUX_RUST_ARCHIVE_DIR missing libth.a/libbackmux_app.a: $BACKMUX_RUST_ARCHIVE_DIR" >&2
+    return 1
+  fi
   if [ -n "$pref" ]; then
     for d in \
       "$PWD/target/$pref" \

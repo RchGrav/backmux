@@ -36,6 +36,10 @@ if [ -n "${BACKMUX_PREBUILT_TEST_BIN:-}" ]; then
   fi
   prebuilt_bin="$(CDPATH= cd -- "$(dirname -- "$BACKMUX_PREBUILT_TEST_BIN")" && pwd)/$(basename -- "$BACKMUX_PREBUILT_TEST_BIN")"
 fi
+if [ -n "${BACKMUX_RUST_ARCHIVE_DIR:-}" ] && [ -d "$BACKMUX_RUST_ARCHIVE_DIR" ]; then
+  BACKMUX_RUST_ARCHIVE_DIR="$(CDPATH= cd -- "$BACKMUX_RUST_ARCHIVE_DIR" && pwd)"
+  export BACKMUX_RUST_ARCHIVE_DIR
+fi
 
 # Complete list of root/sudo/system/namespace privilege-sensitive tests in tests/.
 # Used when BACKMUX_ROOT_ONLY=1 to avoid re-running unrelated unprivileged tests.
@@ -60,11 +64,32 @@ umask 022
 if [ -n "$prebuilt_bin" ]; then
   # Reuse prebuilt test binary directly (no make clean / Rust / C recompile).
   prebuilt_dir="$(dirname -- "$prebuilt_bin")"
+  archive_pref="${BACKMUX_CARGO_PROFILE:-${CARGO_PROFILE:-}}"
+  if [ -z "${BACKMUX_RUST_ARCHIVE_DIR:-}" ]; then
+    archive_best=""
+    for cand in \
+      ${archive_pref:+"$src/target/$archive_pref"} \
+      ${archive_pref:+"$src/target/release-size/$archive_pref"} \
+      "$prebuilt_dir" \
+      "$src/target/dev-fast" \
+      "$src/target/release" \
+      "$src/target/release-size/release"; do
+      if [ -f "$cand/libth.a" ] && [ -f "$cand/libbackmux_app.a" ]; then
+        if [ -z "$archive_best" ] || [ "$cand/libbackmux_app.a" -nt "$archive_best/libbackmux_app.a" ]; then
+          archive_best="$cand"
+        fi
+        [ -z "$archive_pref" ] || break
+      fi
+    done
+    [ -z "$archive_best" ] || export BACKMUX_RUST_ARCHIVE_DIR="$archive_best"
+  fi
   if [ -z "${TH6_TEXT:-}" ]; then
     for cand in \
       "$prebuilt_dir/th6_text" \
-      "$src/target/${BACKMUX_CARGO_PROFILE:-${CARGO_PROFILE:-dev-fast}}/examples/th6_text" \
-      "$src/target/release/examples/th6_text"; do
+      ${archive_pref:+"$src/target/$archive_pref/examples/th6_text"} \
+      "$src/target/dev-fast/examples/th6_text" \
+      "$src/target/release/examples/th6_text" \
+      "$src/target/release-size/release/examples/th6_text"; do
       if [ -x "$cand" ]; then
         export TH6_TEXT="$cand"
         break
@@ -74,8 +99,10 @@ if [ -n "$prebuilt_bin" ]; then
   if [ -z "${STREAM_PROBE:-}" ]; then
     for cand in \
       "$prebuilt_dir/stream_probe" \
-      "$src/target/${BACKMUX_CARGO_PROFILE:-${CARGO_PROFILE:-dev-fast}}/examples/stream_probe" \
-      "$src/target/release/examples/stream_probe"; do
+      ${archive_pref:+"$src/target/$archive_pref/examples/stream_probe"} \
+      "$src/target/dev-fast/examples/stream_probe" \
+      "$src/target/release/examples/stream_probe" \
+      "$src/target/release-size/release/examples/stream_probe"; do
       if [ -x "$cand" ]; then
         export STREAM_PROBE="$cand"
         break
@@ -90,7 +117,8 @@ if [ -n "$prebuilt_bin" ]; then
     BACKMUX_REQUIRE_ROOT_TESTS=1 BACKMUX_TEST_BIN="$prebuilt_bin" \
       bash tests/test_backmux.sh
   fi
-  sudo -n env BACKMUX_TEST_BIN="$prebuilt_bin" bash tests/test_root.sh
+  sudo -n env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+    BACKMUX_TEST_BIN="$prebuilt_bin" bash tests/test_root.sh
 elif [ "$root_only" = "1" ]; then
   jobs=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
   make clean
@@ -98,7 +126,8 @@ elif [ "$root_only" = "1" ]; then
   BACKMUX_REQUIRE_ROOT_TESTS=1 BACKMUX_TEST_BIN="$PWD/backmux-test" \
     BACKMUX_TEST_ONLY="${BACKMUX_TEST_ONLY:-$root_test_only}" \
     bash tests/test_backmux.sh
-  sudo -n env BACKMUX_TEST_BIN="$PWD/backmux-test" bash tests/test_root.sh
+  sudo -n env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+    BACKMUX_TEST_BIN="$PWD/backmux-test" bash tests/test_root.sh
 else
   make clean
   BACKMUX_REQUIRE_ROOT_TESTS=1 make test CFLAGS="$werror"

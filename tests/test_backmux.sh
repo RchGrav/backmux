@@ -1875,6 +1875,7 @@ test_rm_removed_on_kill_end_and_wait_reports_code() {
     # wait after it was already removed: the exit it left behind
     local rmg_id
     rmg_id=$("$BACKMUX_TEST_BIN" $f --rm --name rmg -- /bin/sh -c 'exit 7' | extract_id) || return 1
+    [ -n "$rmg_id" ] || return 1
     python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$HOME/.local/state/backmux/${rmg_id}*.json" --absent --timeout 5 || return 1
     out=$("$BACKMUX_TEST_BIN" wait rmg) || { echo "$f: wait on a removed --rm process failed" >&2; return 1; }
     [ "$out" = 7 ] || { echo "$f: wait after removal printed '$out', want 7" >&2; return 1; }

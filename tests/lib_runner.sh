@@ -86,7 +86,7 @@ now_ms() {
 run_one() {
   local verdict_file="$1" desc="$2" fn="$3" times="${4:-1}" rc="" pid verdict started
   local timeout_secs=$((BACKMUX_TEST_TIMEOUT * times))
-  local timed_out_file="$verdict_file.timeout" watchdog_pid=""
+  local timed_out_file="$verdict_file.timeout" wd_fifo="$verdict_file.wd" watchdog_pid=""
   echo "RUN: $desc"
   started=$(now_ms)
   if ! new_env; then
@@ -99,7 +99,8 @@ run_one() {
   # Help is for its reader (runtime/help_reader.c); the suite reads the
   # person's pages whoever runs it, an agent included. Reader tests set it.
   export BACKMUX_TEST_HELP_READER=person
-  rm -f "$timed_out_file"
+  rm -f "$timed_out_file" "$wd_fifo"
+  mkfifo "$wd_fifo"
   set +e
   # On failure, name the last step that ran (a `|| return 1` says nothing).
   ( set -Eeuo pipefail; set -T
@@ -108,13 +109,12 @@ run_one() {
     trap 'bm_rc=$?; trap - DEBUG; case $bm_rc in 0|77|78) ;; *) printf "failed at: %s\n" "${bm_step:-?}" >&2 ;; esac' EXIT
     "$fn" ) &
   pid=$!
-  # Event-driven timeout watchdog: wait "$pid" returns immediately on exit
-  # without paying sleep-polling latency on every fast test.
+  # Event-driven timeout watchdog using builtin `read -t` on a FIFO (zero child
+  # `sleep` processes, so nothing can orphan to PPID=1 on fast tests).
   (
-    trap 'kill "${sleep_pid:-$!}" 2>/dev/null || true; exit 0' TERM INT
-    sleep "$timeout_secs" </dev/null >/dev/null 2>&1 &
-    sleep_pid=$!
-    wait "$sleep_pid" 2>/dev/null || exit 0
+    if read -r -t "$timeout_secs" _ <>"$wd_fifo" 2>/dev/null; then
+      exit 0
+    fi
     if kill -0 "$pid" 2>/dev/null; then
       : >"$timed_out_file"
       print_timeout_diagnostics "$desc" "$fn" "$timeout_secs"
@@ -128,11 +128,13 @@ run_one() {
   rc=$?
   if [ -f "$timed_out_file" ]; then
     wait "$watchdog_pid" 2>/dev/null || true
-    rm -f "$timed_out_file"
+    rm -f "$timed_out_file" "$wd_fifo"
     rc=124
   else
+    printf '\n' 1<>"$wd_fifo" 2>/dev/null || true
     kill "$watchdog_pid" 2>/dev/null || true
     wait "$watchdog_pid" 2>/dev/null || true
+    rm -f "$wd_fifo"
   fi
   set -e
   if [ "$rc" -eq 0 ]; then
