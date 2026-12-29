@@ -1,8 +1,13 @@
 //! Terminal pages join the same soft-wrapped rows as the live viewport.
 //! Search also returns overwritten text through occurrence references.
-use super::{snippet, Catalog, Session};
+#[path = "pinot_pages.rs"]
+mod pinot;
+
 #[cfg(test)]
 use super::Turn;
+use super::{snippet, Catalog, Session};
+pub(crate) use pinot::visit_pinot_archive_lines;
+use pinot::{paginate_pinot_runs_with, paginate_single_archive};
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -130,31 +135,33 @@ impl Catalog<'_> {
                 return Err("History request cancelled.".into());
             }
             let pinot_dir = path.with_extension("pinot");
-            let mut lines = Vec::new();
-            let count = visit_pinot_runs(
+            let (total, saw_any) = paginate_pinot_runs_with(
                 path,
-                &pinot_dir,
+                context,
+                offset,
+                limit,
                 self.cancel.flag(),
-                None,
-                |_off, _run, _hit_line, text| {
-                    lines.push(text.to_owned());
-                    true
-                },
+                |start_ns| th::pinot::chunks::at_time(&pinot_dir, start_ns).ok().flatten(),
+                |i, line| !self.cancel.is_cancelled() && visit(i, "terminal", self.clean(line)),
             )
             .map_err(str::to_owned)?;
-            if count == 0 {
+            if !saw_any {
                 if let Ok((archive, _)) = th::pinot::chunks::open(&pinot_dir) {
-                    visit_pinot_archive_lines(&archive, self.cancel.flag(), None, |_, text| {
-                        lines.push(text.to_owned());
-                        true
-                    })
+                    let single_total = paginate_single_archive(
+                        &archive,
+                        context,
+                        offset,
+                        limit,
+                        self.cancel.flag(),
+                        |i, line| {
+                            !self.cancel.is_cancelled() && visit(i, "terminal", self.clean(line))
+                        },
+                    )
                     .map_err(str::to_owned)?;
-                }
-            }
-            let total = lines.len();
-            for (i, line) in lines.into_iter().enumerate().skip(start(total)).take(limit) {
-                if self.cancel.is_cancelled() || !visit(i, "terminal", self.clean(&line)) {
-                    break;
+                    if self.cancel.is_cancelled() {
+                        return Err("History request cancelled.".into());
+                    }
+                    return Ok(single_total);
                 }
             }
             if self.cancel.is_cancelled() {
@@ -236,98 +243,6 @@ impl Catalog<'_> {
     }
 }
 
-pub(crate) fn visit_pinot_archive_lines(
-    pa: &th::pinot::archive::PinotArchive,
-    cancelled: &std::sync::atomic::AtomicBool,
-    deadline: Option<std::time::Instant>,
-    mut visit: impl FnMut(u64, &str) -> bool,
-) -> Result<(), &'static str> {
-    let mut player = th::pinot::player::PinotPlayer::from_archive(pa.clone());
-    for blk in &pa.blocks {
-        for rec in &blk.records {
-            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err("History request cancelled.");
-            }
-            if deadline.is_some_and(|t| std::time::Instant::now() >= t) {
-                return Err("timeout");
-            }
-            player.apply_forward(rec).map_err(|_| UNREADABLE)?;
-        }
-    }
-    let total_log = (player.logical_head as usize).max(pa.logical.lines.len());
-    let skip = usize::from(pa.logical.inherited_rows).min(total_log);
-    for id in skip..total_log {
-        if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("History request cancelled.");
-        }
-        if deadline.is_some_and(|t| std::time::Instant::now() >= t) {
-            return Err("timeout");
-        }
-        if let Some(line) = player.get_line(id) {
-            if !line.truncated && !visit(id as u64 + 1, line.text.trim_end()) {
-                return Ok(());
-            }
-        }
-    }
-    if player.spatial.h_spatial > 0 {
-        let text = th::pinot::search_pinot::dump_screen_text(&player.spatial.grid, &player.glyphs);
-        let lines: Vec<&str> = text.lines().collect();
-        let live = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |idx| idx + 1);
-        for (r, line) in lines[..live].iter().enumerate() {
-            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err("History request cancelled.");
-            }
-            if deadline.is_some_and(|t| std::time::Instant::now() >= t) {
-                return Err("timeout");
-            }
-            let hit_line = player.logical_head + r as u64 + 1;
-            if !visit(hit_line, line) {
-                return Ok(());
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn visit_pinot_runs(
-    runs_path: &Path,
-    pinot_dir: &Path,
-    cancelled: &std::sync::atomic::AtomicBool,
-    deadline: Option<std::time::Instant>,
-    mut visit: impl FnMut(usize, u64, u64, &str) -> bool,
-) -> Result<usize, &'static str> {
-    let file = open_file(runs_path).map_err(|_| UNREADABLE)?;
-    let reader = th::reader::Reader::open(th::io::FileStorage::new(file)).map_err(|_| UNREADABLE)?;
-    let count = reader.committed_run_count().map_err(|_| UNREADABLE)?;
-    let mut global_offset = 0usize;
-    for run_num in 1..=count {
-        if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("History request cancelled.");
-        }
-        if deadline.is_some_and(|t| std::time::Instant::now() >= t) {
-            return Err("timeout");
-        }
-        let Ok((window, _)) = reader.run_window(run_num, None) else {
-            continue;
-        };
-        let Ok(Some((origin, pa))) = th::pinot::chunks::at_time(pinot_dir, window.start_ns) else {
-            continue;
-        };
-        if origin != window.start_ns {
-            continue;
-        }
-        let mut keep_going = true;
-        visit_pinot_archive_lines(&pa, cancelled, deadline, |hit_line, text| {
-            let cont = visit(global_offset, run_num, hit_line, text);
-            global_offset += 1;
-            if !cont {
-                keep_going = false;
-            }
-            cont
-        })?;
-        if !keep_going {
-            break;
-        }
-    }
-    Ok(global_offset)
-}
+#[cfg(test)]
+#[path = "pages_tests.rs"]
+mod tests;

@@ -15,7 +15,7 @@ mod skills;
 mod snapshot;
 pub(crate) mod state_norm;
 mod supervisor;
-mod supervisor_gate;
+pub(crate) mod supervisor_gate;
 mod sync;
 mod telemetry;
 mod tickets;

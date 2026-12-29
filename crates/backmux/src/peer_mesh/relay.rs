@@ -326,7 +326,12 @@ fn deliver_local_msg(
                         "channel": "chat_log",
                     }));
                 }
-                Err(r.body["error"]["message"].as_str().unwrap_or("Delivery failed.").to_owned())
+                let msg = r.body["error"]["message"].as_str().unwrap_or("Delivery failed.");
+                if resolved.is_none() {
+                    Err(format!("target_not_found: {msg}"))
+                } else {
+                    Err(msg.to_owned())
+                }
             }
         }
     }

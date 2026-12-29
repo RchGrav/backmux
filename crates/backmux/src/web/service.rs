@@ -47,10 +47,30 @@ fn refresh_log_symlink(web: &Path, id: &str) {
     let _ = symlink(&target, &link);
 }
 
+fn canonical_store(store: &Path) -> PathBuf {
+    if let Ok(p) = fs::canonicalize(store) {
+        return p;
+    }
+    let mut tail = Vec::new();
+    let mut cur = store;
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else { break };
+        if let Ok(mut base) = fs::canonicalize(parent) {
+            for part in tail.into_iter().rev() {
+                base.push(part);
+            }
+            return base;
+        }
+        cur = parent;
+    }
+    store.into()
+}
+
 fn host(store: &Path) -> Result<Host, String> {
     Host::open(Config {
-        store_dir: store.into(),
-        verbs: ["run", "server", "set", "start", "stop"]
+        store_dir: canonical_store(store),
+        verbs: ["manager", "run", "server", "set", "start", "stop"]
             .map(String::from)
             .into(),
         ..Default::default()

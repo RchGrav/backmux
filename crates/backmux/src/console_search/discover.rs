@@ -27,32 +27,77 @@ pub struct DiscoveredSource {
     pub mtime_ms: i64,
 }
 
+fn saturating_len_i64(len: u64) -> i64 {
+    i64::try_from(len).unwrap_or(i64::MAX)
+}
+
+fn mtime_ms(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn is_launch_subdir_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn accumulate_dir_files(dir: &Path, total: &mut i64, latest: &mut i64) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            continue;
+        }
+        if let Ok(m) = entry.metadata() {
+            *total = total.saturating_add(saturating_len_i64(m.len()));
+            *latest = (*latest).max(mtime_ms(&m));
+        }
+    }
+}
+
+/// Measure only the single latest launch subdir (or flat `.pinot` dir) that
+/// `th::pinot::chunks::read_chunks` reads, so historical runs never cause
+/// false `MAX_PINOT_BYTES` rejections.
+pub(crate) fn latest_pinot_session_bytes(path: &Path) -> Option<u64> {
+    let session_dir = th::pinot::chunks::session(path, None).ok()?;
+    let meta = fs::symlink_metadata(&session_dir).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    let mut total = 0u64;
+    for entry in fs::read_dir(&session_dir).ok()?.flatten() {
+        if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            continue;
+        }
+        if let Ok(m) = entry.metadata() {
+            total = total.saturating_add(m.len());
+        }
+    }
+    Some(total)
+}
+
 pub(crate) fn file_stats(path: &Path) -> Option<(i64, i64)> {
     let meta = fs::symlink_metadata(path).ok()?;
     if meta.is_file() {
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as i64);
-        return Some((meta.len() as i64, mtime));
+        return Some((saturating_len_i64(meta.len()), mtime_ms(&meta)));
     }
     if meta.is_dir() {
         let mut total = 0i64;
         let mut latest = 0i64;
         for entry in fs::read_dir(path).ok()?.flatten() {
-            if let Ok(m) = entry.metadata() {
-                if m.is_file() {
-                    total = total.saturating_add(m.len() as i64);
-                    let mt = m
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_millis() as i64);
-                    if mt > latest {
-                        latest = mt;
-                    }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_file() {
+                if let Ok(m) = entry.metadata() {
+                    total = total.saturating_add(saturating_len_i64(m.len()));
+                    latest = latest.max(mtime_ms(&m));
                 }
+            } else if ft.is_dir() && is_launch_subdir_name(&entry.file_name()) {
+                accumulate_dir_files(&entry.path(), &mut total, &mut latest);
             }
         }
         return Some((total, latest));
@@ -295,4 +340,142 @@ pub(crate) fn discover_sources(project: &Project, store_dir: &Path) -> Vec<Disco
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::console_search::{ConsoleSearchStore, SearchQuery};
+    use crate::vault::mask::SecretMasker;
+    use th::pinot::{chunks::ChunkWriter, recorder::PinotRecorder, vt::PinotVt, Codec};
+
+    #[test]
+    fn file_stats_detects_nested_pinot_launch_subdir_chunk_growth() {
+        let dir = tempfile::tempdir().unwrap();
+        let pinot_dir = dir.path().join("0123456789ab.pinot");
+        let launch_dir = pinot_dir.join(format!("{:016x}", 0x0000_0000_0001_0000u64));
+        fs::create_dir_all(&launch_dir).unwrap();
+
+        let (sz0, mt0) = file_stats(&pinot_dir).unwrap();
+        assert_eq!((sz0, mt0), (0, 0));
+
+        let chunk0 = launch_dir.join("0_10000");
+        fs::write(&chunk0, b"initial chunk bytes").unwrap();
+        let (sz1, mt1) = file_stats(&pinot_dir).unwrap();
+        assert_eq!(sz1, 19);
+        assert!(mt1 > 0);
+
+        // Appending/adding a second chunk in the same or newer launch subdir increases total size.
+        let chunk1 = launch_dir.join("1_20000");
+        fs::write(&chunk1, b"additional chunk payload bytes").unwrap();
+        let (sz2, mt2) = file_stats(&pinot_dir).unwrap();
+        assert_eq!(sz2, 19 + 30);
+        assert!(mt2 >= mt1);
+
+        // Non-16-hex subdirectories are ignored.
+        let ignored = pinot_dir.join("not-a-launch");
+        fs::create_dir_all(&ignored).unwrap();
+        fs::write(ignored.join("extra"), b"ignored payload").unwrap();
+        let (sz3, _) = file_stats(&pinot_dir).unwrap();
+        assert_eq!(sz3, sz2);
+    }
+
+    #[test]
+    fn incremental_sync_reindexes_when_nested_pinot_launch_chunk_grows() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let store = dir.path().join("store");
+        fs::create_dir_all(repo.join(".backmux")).unwrap();
+        fs::create_dir_all(&store).unwrap();
+        fs::write(repo.join(".backmux/project.toml"), "id = \"proj-nested\"\n").unwrap();
+
+        let id = "aabbccddeeff";
+        fs::write(
+            store.join(format!("{id}.json")),
+            serde_json::json!({ "id": id, "name": "nested", "working": repo }).to_string(),
+        )
+        .unwrap();
+
+        let pinot_dir = store.join(format!("{id}.pinot"));
+        let launch1 = pinot_dir.join(format!("{:016x}", 1_000u64));
+        fs::create_dir_all(&launch1).unwrap();
+        let mut cw = ChunkWriter::new(&launch1, 1_000).unwrap();
+        let mut rec = PinotRecorder::new(6, 60, Codec::Stored);
+        let mut vt = PinotVt::new(6, 60);
+        vt.feed(&mut rec, b"FIRST_NESTED_TOKEN\r\n");
+        let f0 = rec.commit_beat(0).unwrap();
+        cw.append(&rec, &f0).unwrap();
+        cw.seal().unwrap();
+
+        let project = Project::resolve(&repo).unwrap();
+        let mut idx = ConsoleSearchStore::open_for_project(&project).unwrap();
+        let masker = SecretMasker::default();
+
+        let s1 = discover_sources(&project, &store);
+        assert_eq!(s1.len(), 1);
+        assert!(s1[0].file_size > 0);
+        let sum1 = idx.sync(&s1, &masker, false).unwrap();
+        assert_eq!(sum1.files_updated, 1);
+
+        // Unchanged nested chunks are skipped.
+        let sum2 = idx.sync(&discover_sources(&project, &store), &masker, false).unwrap();
+        assert_eq!(sum2.files_skipped, 1);
+
+        // A newer launch subdir with new output changes file_stats and triggers incremental reindex.
+        let launch2 = pinot_dir.join(format!("{:016x}", 5_000_000_000u64));
+        fs::create_dir_all(&launch2).unwrap();
+        let mut cw2 = ChunkWriter::new(&launch2, 5_000_000_000).unwrap();
+        let mut rec2 = PinotRecorder::new(6, 60, Codec::Stored);
+        let mut vt2 = PinotVt::new(6, 60);
+        vt2.feed(&mut rec2, b"SECOND_NESTED_GROWTH_TOKEN\r\n");
+        let f1 = rec2.commit_beat(0).unwrap();
+        cw2.append(&rec2, &f1).unwrap();
+        cw2.seal().unwrap();
+
+        let s3 = discover_sources(&project, &store);
+        assert!(s3[0].file_size > s1[0].file_size);
+        let sum3 = idx.sync(&s3, &masker, false).unwrap();
+        assert_eq!(sum3.files_updated, 1);
+        let hits = idx
+            .search(&SearchQuery { query: "SECOND_NESTED_GROWTH_TOKEN".into(), limit: 5, ..Default::default() })
+            .unwrap();
+        assert_eq!(hits.total_hits, 1);
+    }
+
+    #[test]
+    fn extract_pinot_size_limit_measures_only_latest_launch_subdir() {
+        let dir = tempfile::tempdir().unwrap();
+        let pinot_dir = dir.path().join("multi.pinot");
+        let old_launch = pinot_dir.join(format!("{:016x}", 1_000u64));
+        let new_launch = pinot_dir.join(format!("{:016x}", 5_000_000_000u64));
+        fs::create_dir_all(&old_launch).unwrap();
+        fs::create_dir_all(&new_launch).unwrap();
+        fs::write(old_launch.join("0_3e8"), vec![0u8; 8192]).unwrap();
+
+        let mut cw = ChunkWriter::new(&new_launch, 5_000_000_000).unwrap();
+        let mut rec = PinotRecorder::new(6, 60, Codec::Stored);
+        let mut vt = PinotVt::new(6, 60);
+        vt.feed(&mut rec, b"LATEST_LAUNCH_OK\r\n");
+        let f = rec.commit_beat(0).unwrap();
+        cw.append(&rec, &f).unwrap();
+        cw.seal().unwrap();
+
+        let (all_bytes, _) = file_stats(&pinot_dir).unwrap();
+        let latest_bytes = latest_pinot_session_bytes(&pinot_dir).unwrap();
+        assert!(all_bytes > 4096);
+        assert!(latest_bytes < 4096);
+        let got = super::super::extract::extract_pinot_file_with_limit(
+            &pinot_dir,
+            &SecretMasker::default(),
+            4096,
+        )
+        .unwrap();
+        assert!(got.iter().any(|l| l.text.contains("LATEST_LAUNCH_OK")));
+        assert!(super::super::extract::extract_pinot_file_with_limit(
+            &pinot_dir,
+            &SecretMasker::default(),
+            16,
+        )
+        .is_err());
+    }
 }

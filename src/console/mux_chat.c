@@ -48,25 +48,12 @@ static bool chat_elsewhere(const struct mux *m) {
 }
 
 /* Who a name is: a process (its id, so a rename keeps the conversation) or a
- * sender outside any process (its inbox name). */
-struct find_walk {
-    const char *name;
-    char id[ID_STR_LEN];
-};
-
-static int find_cb(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
-    (void)path;
-    struct find_walk *f = ctx;
-    if (!r || !r->has_name || strcmp(r->name, f->name) != 0) return 0;
-    snprintf(f->id, sizeof(f->id), "%s", id);
-    return 1;
-}
-
+ * sender outside any process (its inbox name). Resolved in O(1) via the
+ * event-driven in-memory chat record cache (zero per-message disk walks). */
 bool mux_chat_call_id_of(const struct mux *m, const char *name, char *id, size_t n) {
-    struct find_walk f = {.name = name};
-    (void)backmux_for_each_record(m->store->record_dir, find_cb, &f);
-    snprintf(id, n, "%s", f.id);
-    return f.id[0] != '\0';
+    if (m->chat) return chat_lookup_call_id(m->chat, name, id, n);
+    if (id && n) id[0] = '\0';
+    return false;
 }
 
 /* The conversation log (store/chat_log.c). */

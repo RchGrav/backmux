@@ -1,4 +1,5 @@
 //! Operator actions executed by the native floating Todo panel.
+use super::worker::TodoJob;
 use super::{EditorMode, TodoAction, TodoPanel};
 use serde_json::json;
 
@@ -243,47 +244,21 @@ impl TodoPanel {
             self.message = Some(("Target ID and query are required.".into(), true));
             return TodoAction::Redraw;
         }
-        let opened = self.call_api(
-            "recording.search.open",
-            json!({ "target": target, "query": q, "height": 24 }),
-            false,
-        );
-        match opened {
-            Ok(d) => {
-                let h = d["id"].as_str().unwrap_or_default().to_string();
-                self.replay_handle = Some(h.clone());
-                match self.call_api(
-                    "recording.search.read",
-                    json!({ "id": h, "cursor": "0", "wait_ms": 1500, "until": "complete" }),
-                    false,
-                ) {
-                    Ok(rd) => {
-                        self.replay_text = serde_json::to_string_pretty(&rd).unwrap_or_default();
-                    }
-                    Err(e) => self.replay_text = e,
-                }
-            }
-            Err(e) => self.replay_text = e,
-        }
+        self.replay_text = "Searching recording…".into();
+        self.worker
+            .submit(TodoJob::ReplaySearch { target, query: q });
         TodoAction::Redraw
     }
 
     pub(super) fn replay_edit(&mut self, command: &str) -> TodoAction {
-        let Some(h) = self.replay_handle.clone() else {
+        let Some(handle) = self.replay_handle.clone() else {
             return TodoAction::None;
         };
-        let _ = self.call_api(
-            "recording.search.edit",
-            json!({ "id": h, "command": command }),
-            false,
-        );
-        if let Ok(rd) = self.call_api(
-            "recording.search.read",
-            json!({ "id": h, "cursor": "0", "wait_ms": 1000 }),
-            false,
-        ) {
-            self.replay_text = serde_json::to_string_pretty(&rd).unwrap_or_default();
-        }
+        self.replay_text = "Updating recording search…".into();
+        self.worker.submit(TodoJob::ReplayEdit {
+            handle,
+            command: command.to_string(),
+        });
         TodoAction::Redraw
     }
 
@@ -293,47 +268,18 @@ impl TodoPanel {
         run: Option<i64>,
         time_ms: Option<i64>,
     ) -> TodoAction {
-        let Some(id) = self.selected_id else {
+        let Some(issue_id) = self.selected_id else {
             return TodoAction::None;
         };
-        let mut args = json!({ "id": id, "format": "text", "cols": 80, "rows": 24 });
-        if let Some(seq) = event_seq {
-            args["event_seq"] = json!(seq);
-        }
-        if let Some(r) = run {
-            args["run"] = json!(r);
-        }
-        if let Some(ms) = time_ms {
-            args["time_ms"] = json!(ms);
-        }
-        match self.call_api("todo.replay", args, false) {
-            Ok(d) if d["available"] == true => {
-                let hdr = format!(
-                    "target {} run {} · event {}ms · frame {}ms (elapsed {}ms{})",
-                    d["target"].as_str().unwrap_or("?"),
-                    d["run"].as_u64().unwrap_or(0),
-                    d["event_time_ms"].as_i64().unwrap_or(0),
-                    d["frame_time_ms"].as_i64().unwrap_or(0),
-                    d["elapsed_ms"].as_u64().unwrap_or(0),
-                    if d["clamped"] == true { ", clamped" } else { "" },
-                );
-                let body = d["text"].as_str().unwrap_or("");
-                self.replay_text = format!("{hdr}\n{body}");
-                self.detail_tab = super::DetailSubTab::Replay;
-                self.detail_scroll = 0;
-                self.message = Some((format!("Opened recording for BM-{id}."), false));
-            }
-            Ok(d) => {
-                let reason = d["reason"]
-                    .as_str()
-                    .unwrap_or("Recording unavailable for this event.");
-                self.replay_text = reason.to_string();
-                self.detail_tab = super::DetailSubTab::Replay;
-                self.detail_scroll = 0;
-                self.message = Some((reason.to_string(), true));
-            }
-            Err(e) => self.message = Some((e, true)),
-        }
+        self.detail_tab = super::DetailSubTab::Replay;
+        self.detail_scroll = 0;
+        self.replay_text = "Loading recording…".into();
+        self.worker.submit(TodoJob::OpenReplayAt {
+            issue_id,
+            event_seq,
+            run,
+            time_ms,
+        });
         TodoAction::Redraw
     }
 
@@ -380,11 +326,9 @@ impl TodoPanel {
                 TodoAction::Redraw
             }
             "preview" => {
-                if let Some(id) = self.selected_id {
-                    match self.call_api("todo.preview", json!({ "id": id }), false) {
-                        Ok(d) => self.preview_text = d["prompt"].as_str().map(String::from),
-                        Err(e) => self.message = Some((e, true)),
-                    }
+                if let Some(issue_id) = self.selected_id {
+                    self.preview_text = Some("Loading prompt preview…".into());
+                    self.worker.submit(TodoJob::Preview { issue_id });
                 }
                 TodoAction::Redraw
             }

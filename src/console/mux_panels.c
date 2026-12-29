@@ -12,6 +12,8 @@
  * they stay open: the person can click through windows and zones and watch
  * the screen follow, or drag a pane from one panel into the other. */
 #include "mux.h"
+#include "backmux/app_web.h"
+#include "backmux/app_launcher.h"
 
 static int body_w(int which) {
     return which == PANEL_WINDOWS ? WINDOWS_PANEL_W : which == PANEL_ZONES ? ZONE_PANEL_W : ZOOM_PANEL_W;
@@ -322,4 +324,26 @@ void mux_panels_draw(struct mux *m, struct comp_want *want) {
         if (i != last) draw_one(m, i);
     draw_one(m, last);
     if (m->pn.keys != PANEL_NONE) want->cursor_visible = false;
+}
+
+void mux_rust_panels_open(struct mux *m, const struct pane *first) {
+    m->changes = bm_changes_open(m->store->base);
+    char init_cwd[BACKMUX_PATH_MAX] = "";
+    if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
+    const char *cwd = init_cwd[0] ? init_cwd : NULL;
+    m->todo = bm_todo_open(m->store->base, cwd);
+    m->web = bm_web_open(m->store->base, cwd);
+    m->launcher = bm_launcher_open(m->store->base, cwd);
+    if (m->todo) {
+        char note[192];
+        if (bm_todo_take_notice(m->todo, note, sizeof(note)) > 0) mux_notice(m, "%s", note);
+    }
+}
+
+void mux_rust_panels_close(struct mux *m) {
+    if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
+    if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }
+    if (m->web) { bm_web_close(m->web); m->web = NULL; }
+    if (m->launcher) { bm_launcher_close(m->launcher); m->launcher = NULL; }
+    if (m->comp_cap) { bm_comp_capture_close(m->comp_cap); m->comp_cap = NULL; }
 }

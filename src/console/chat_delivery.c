@@ -271,30 +271,17 @@ void chat_reap_sends(struct chat *c) {
 }
 
 int chat_poll_fds(const struct chat *c, struct pollfd *pfds, int max) {
-    int n = 0;
+    int n = chat_extra_poll_fds(c, pfds, max);
     for (int i = 0; i < CHAT_MAX_OUTBOUND && n < max; i++)
         if (c->out[i].pid && c->out[i].fd >= 0) pfds[n++] = (struct pollfd){.fd = c->out[i].fd, .events = POLLIN};
-    if (c->record_watch.watching_path && c->record_watch.watch_fd >= 0 && n < max)
-        pfds[n++] = (struct pollfd){.fd = c->record_watch.watch_fd, .events = POLLIN};
     return n;
 }
 
 void chat_poll_done(struct chat *c, const struct pollfd *pfds, int n, int64_t now) {
     c->now = now;
+    chat_extra_poll_done(c, pfds, n);
     for (int k = 0; k < n; k++) {
         if (!(pfds[k].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) continue;
-        if (c->record_watch.watching_path && pfds[k].fd == c->record_watch.watch_fd) {
-            (void)backmux_event_watch_drain(&c->record_watch);
-            c->prune_ms = now;
-            chat_prune_threads(c);
-            if (c->visible && c->picking) {
-                chat_refresh_picks(c);
-                int cnt = chat_pick_count(c);
-                if (c->pick_sel >= cnt) c->pick_sel = cnt > 0 ? cnt - 1 : 0;
-                c->dirty = true;
-            }
-            continue;
-        }
         for (int i = 0; i < CHAT_MAX_OUTBOUND; i++) {
             struct outbound *o = &c->out[i];
             if (!o->pid || o->fd != pfds[k].fd) continue;

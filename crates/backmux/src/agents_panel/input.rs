@@ -18,7 +18,7 @@ impl AgentsPanel {
         if !self.open || key.is_empty() {
             return InboxAction::None;
         }
-        let _ = self.poll_catalog_fetch();
+        let _ = self.poll_worker();
         if self.tab == PanelTab::Changes {
             if key == b"\t" {
                 self.switch_tab(PanelTab::Agents);
@@ -57,8 +57,7 @@ impl AgentsPanel {
                 InboxAction::Redraw
             }
             b"x" | b"X" => {
-                let cwd = std::env::current_dir().ok();
-                self.notice = Some(super::matrix::run_custom_recipe(&self.store, cwd.as_deref()));
+                self.start_custom_recipe();
                 InboxAction::Redraw
             }
             b"\x1b[A" if self.list_len() > 0 => {
@@ -72,6 +71,7 @@ impl AgentsPanel {
             b"n" | b"N" => {
                 let form = AgentForm::new_profile(&self.store, &self.profiles);
                 self.mode = AgentsMode::Form(Box::new(form));
+                self.start_form_meta_load();
                 InboxAction::Redraw
             }
             b"e" | b"E" if self.view == super::AgentsView::Profiles => self.edit_selected(false),

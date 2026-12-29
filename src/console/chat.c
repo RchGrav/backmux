@@ -241,10 +241,12 @@ int64_t chat_due_in(const struct chat *c, int64_t now) {
         d = c->notice_until_ms - now;
         if (d < due) due = d;
     }
-    if (c->attached && c->visible && c->picking) {
+    /* Only fall back to periodic picker polling when the OS provides no
+     * directory change notification fd (bm_chat_cache_watch_fd < 0). */
+    if (c->attached && c->visible && c->picking && bm_chat_cache_watch_fd(c->cache) < 0) {
         d = c->picks_ms + CHAT_PICK_REFRESH_MS - now;
         if (d < due) due = d;
-    } else if (!c->record_watch.watching_path && c->attached && c->visible && c->current) {
+    } else if (bm_chat_cache_watch_fd(c->cache) < 0 && c->attached && c->visible && c->current) {
         /* Fallback only when OS provides no directory watch for record_dir. */
         d = c->prune_ms + CHAT_PICK_REFRESH_MS - now;
         if (d < due) due = d;
@@ -265,11 +267,14 @@ void chat_tick(struct chat *c, int64_t now) {
         c->notice[0] = '\0';
         c->dirty = true;
     }
-    if (now - c->prune_ms >= CHAT_PICK_REFRESH_MS) {
+    bool watching = bm_chat_cache_watch_fd(c->cache) >= 0;
+    if (!watching && now - c->prune_ms >= CHAT_PICK_REFRESH_MS) {
         c->prune_ms = now;
+        bm_chat_cache_mark_dirty(c->cache);
         chat_prune_threads(c);
     }
-    if (c->attached && c->visible && c->picking && now - c->picks_ms >= CHAT_PICK_REFRESH_MS) {
+    if (!watching && c->attached && c->visible && c->picking && now - c->picks_ms >= CHAT_PICK_REFRESH_MS) {
+        bm_chat_cache_mark_dirty(c->cache);
         chat_refresh_picks(c);
         int n = chat_pick_count(c);
         if (c->pick_sel >= n) c->pick_sel = n > 0 ? n - 1 : 0;
@@ -351,18 +356,17 @@ struct chat *chat_new(const struct chat_host *host) {
         return NULL;
     }
     c->selection = bm_chat_new();
-    backmux_event_watch_init(&c->record_watch);
-    if (c->host.store && c->host.store->record_dir[0])
-        (void)backmux_event_watch_add_dir(&c->record_watch, c->host.store->record_dir);
+    if (c->host.store)
+        c->cache = bm_chat_cache_open(c->host.store->base, c->host.store->record_dir);
     return c;
 }
 
 void chat_free(struct chat *c) {
     if (!c) return;
-    backmux_event_watch_close(&c->record_watch);
     for (int i = 0; i < c->nthreads; i++) chat_free_thread(c->threads[i]);
     for (int i = 0; i < CHAT_MAX_OUTBOUND; i++)
         if (c->out[i].pid && c->out[i].fd >= 0) close(c->out[i].fd);
+    bm_chat_cache_close(c->cache);
     bm_chat_free(c->selection);
     comp_free(c->comp);
     free(c->input);
@@ -492,13 +496,28 @@ void chat_set_on_sent(struct chat *c, void (*fn)(void *app, const char *label, c
     c->on_sent = fn;
 }
 
+void chat_bind_history(struct chat *c, struct bm_chat_history *hist, void (*on_ready)(void *app)) {
+    if (!c) return;
+    c->hist = hist;
+    c->on_hist_ready = on_ready;
+}
+
 void chat_replay(struct chat *c, bool mine, const char *key, const char *label, bool operator, time_t at,
                  const char *text, size_t len) {
     struct chat_thread *t = key && *key ? chat_get_thread(c, operator ? TH_OPERATOR : TH_CALL, key, label ? label : key)
                                         : chat_get_thread(c, TH_OUTSIDE, "", "outside backmux");
     if (!t) return;
     struct chat_msg *m = chat_add_msg(t, mine ? MSG_SENT : MSG_IN, text, len);
-    if (m) m->at = at;
+    if (!m) return;
+    m->at = at;
+    /* Keep chronological order if live messages arrived before async replay finished. */
+    int i = t->count - 1;
+    while (i > 0 && t->msgs[i - 1].at > at) {
+        struct chat_msg tmp = t->msgs[i];
+        t->msgs[i] = t->msgs[i - 1];
+        t->msgs[i - 1] = tmp;
+        i--;
+    }
 }
 
 void chat_draw(struct chat *c, struct compositor *comp, int64_t now, struct comp_want *want) {

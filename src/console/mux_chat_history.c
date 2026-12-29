@@ -138,96 +138,100 @@ static int by_time(const void *a, const void *b) {
     return x->order < y->order ? -1 : x->order > y->order;
 }
 
-struct peer_entry {
-    char name[ALIAS_MAX_LEN + 1];
-    char id[ID_STR_LEN];
-};
-
-struct peer_map {
-    struct peer_entry *v;
-    size_t n, cap;
-};
-
-static const char *peer_map_find(const struct peer_map *pm, const char *name) {
-    for (size_t i = 0; i < pm->n; i++) {
-        if (strcmp(pm->v[i].name, name) == 0) return pm->v[i].id;
+/* Resolve a history peer label into (address, label, is_call) using both
+ * `bm_chat_address` (linked/peer canonicalization) and the O(1) `BmChatCache`. */
+static void resolve_history_peer(const struct mux *m, struct bm_chat_addresses *book,
+                                 const char *raw_peer, char *id_buf, size_t id_cap,
+                                 char *peer_buf, size_t peer_cap,
+                                 char *key_buf, char *disp_buf,
+                                 const char **address_out, const char **label_out, bool *call_out) {
+    snprintf(peer_buf, peer_cap, "%s", raw_peer);
+    bool call = false;
+    if (backmux_valid_id(peer_buf)) {
+        /* A linked log addressed this machine by process ID. */
+        struct backmux_run_record record;
+        char path[BACKMUX_PATH_MAX];
+        if (!backmux_load_record_by_id(m->store->record_dir, peer_buf, &record, path, sizeof(path))) {
+            snprintf(id_buf, id_cap, "%s", record.id);
+            if (record.has_name) snprintf(peer_buf, peer_cap, "%s", record.name);
+            backmux_free_run_record(&record);
+            call = true;
+        }
+    } else {
+        call = mux_chat_call_id_of(m, peer_buf, id_buf, id_cap);
     }
-    return NULL;
-}
-
-static int collect_peer_cb(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
-    (void)path;
-    struct peer_map *pm = ctx;
-    if (!r || !r->has_name || !r->name[0] || peer_map_find(pm, r->name)) return 0;
-    if (pm->n == pm->cap) {
-        size_t cap = pm->cap ? pm->cap * 2 : 64;
-        struct peer_entry *v = realloc(pm->v, cap * sizeof(*v));
-        if (!v) return 1;
-        pm->v = v;
-        pm->cap = cap;
-    }
-    snprintf(pm->v[pm->n].name, sizeof(pm->v[pm->n].name), "%s", r->name);
-    snprintf(pm->v[pm->n].id, sizeof(pm->v[pm->n].id), "%s", id);
-    pm->n++;
-    return 0;
+    bool linked = bm_chat_address(book, peer_buf, key_buf, disp_buf);
+    *address_out = linked ? key_buf : call ? id_buf : peer_buf;
+    *label_out = linked ? disp_buf : peer_buf;
+    *call_out = call;
 }
 
 /* Into chat, oldest first. live: lines a linked machine wrote since this
  * terminal started; a message received there is new here too (section 12,
  * rule 8: one person). */
 static void replay_history(struct mux *m, struct hist *h, bool live) {
-    struct peer_map pm = {0};
     struct bm_chat_addresses *book = h->n ? bm_chat_addresses_open(m->store->base) : NULL;
-    bool use_map = h->n > 1;
-    if (use_map) (void)backmux_for_each_record(m->store->record_dir, collect_peer_cb, &pm);
     if (h->n) qsort(h->v, h->n, sizeof(*h->v), by_time);
     for (size_t i = 0; i < h->n; i++) {
         struct hist_line *l = &h->v[i];
-        char id[ID_STR_LEN];
-        bool call = false;
-        if (backmux_valid_id(l->peer)) {
-            /* A linked log addressed this machine by process ID. */
-            struct backmux_run_record record;
-            char path[BACKMUX_PATH_MAX];
-            if (!backmux_load_record_by_id(m->store->record_dir, l->peer, &record, path, sizeof(path))) {
-                memcpy(id, record.id, sizeof(id));
-                if (record.has_name) snprintf(l->peer, sizeof(l->peer), "%s", record.name);
-                backmux_free_run_record(&record);
-                call = true;
-            }
-        } else if (use_map) {
-            const char *found = peer_map_find(&pm, l->peer);
-            if (found) {
-                snprintf(id, sizeof(id), "%s", found);
-                call = true;
-            }
-        } else {
-            call = mux_chat_call_id_of(m, l->peer, id, sizeof(id));
-        }
+        char id[ID_STR_LEN], peer_buf[BM_CHAT_ADDRESS_CAP];
         char key[BM_CHAT_ADDRESS_CAP], display[BM_CHAT_ADDRESS_CAP];
-        bool linked = bm_chat_address(book, l->peer, key, display);
-        const char *address = linked ? key : call ? id : l->peer;
-        const char *label = linked ? display : l->peer;
+        const char *address = NULL, *label = NULL;
+        bool call = false;
+        resolve_history_peer(m, book, l->peer, id, sizeof(id), peer_buf, sizeof(peer_buf),
+                             key, display, &address, &label, &call);
         if (m->chat && live && !l->mine && !l->past) chat_inbound(m->chat, address, label, !call, l->text, l->len);
         else if (m->chat) chat_replay(m->chat, l->mine, address, label, !call, (time_t)l->at, l->text, l->len);
         free(l->text);
     }
     bm_chat_addresses_close(book);
-    free(pm.v);
     free(h->v);
     if (h->n) m->dirty = true;
 }
 
-/* The history, into the chat window, the first time this terminal shows it. */
+static void drain_async_history(void *app) {
+    struct mux *m = app;
+    if (!m || !m->chat || !m->chat_hist) return;
+    struct bm_chat_history_line line;
+    struct bm_chat_addresses *book = NULL;
+    bool any = false;
+    while (bm_chat_history_take_line(m->chat_hist, &line)) {
+        if (!book) book = bm_chat_addresses_open(m->store->base);
+        char id[ID_STR_LEN], peer_buf[BM_CHAT_ADDRESS_CAP];
+        char key[BM_CHAT_ADDRESS_CAP], display[BM_CHAT_ADDRESS_CAP];
+        const char *address = NULL, *label = NULL;
+        bool call = false;
+        resolve_history_peer(m, book, line.peer, id, sizeof(id), peer_buf, sizeof(peer_buf),
+                             key, display, &address, &label, &call);
+        chat_replay(m->chat, line.mine, address, label, !call,
+                    (time_t)line.at, line.text, line.text_len);
+        any = true;
+    }
+    bm_chat_addresses_close(book);
+    if (any) m->dirty = true;
+}
+
+static void stage_linked_history(struct mux *m, const char *id, const char *path, const char *machine, void *ctx) {
+    (void)ctx;
+    char as[ALIAS_MAX_LEN + 1];
+    const char *known = link_lists_known_as(m->store, machine, as, sizeof(as)) ? as : NULL;
+    struct stat st;
+    uint64_t start = 0, fsize = stat(path, &st) == 0 && st.st_size > 0 ? (uint64_t)st.st_size : 0;
+    int64_t limit = -1;
+    if (!bm_chat_history_begin_peer(m->chat_hist, id, fsize, true, &start, &limit)) return;
+    bm_chat_history_stage_source(m->chat_hist, id, path, limit, machine, known);
+}
+
+/* Load the tail-first bounded page of conversation history asynchronously
+ * via background worker + wake pipe instead of blocking Ctrl-Space c. */
 void mux_chat_replay_log(struct mux *m) {
     char path[BACKMUX_PATH_MAX];
+    if (m->chat && m->chat_hist) chat_bind_history(m->chat, m->chat_hist, drain_async_history);
     if (bm_chat_history_is_loaded(m->chat_hist) || mux_chat_path(m, "log", path, sizeof(path)) != 0) return;
     bm_chat_history_mark_loaded(m->chat_hist);
-    struct gather g = {.past = true};
-    off_t own = 0;
-    read_history(m, NULL, path, &own, -1, 0, NULL, NULL, &g.h);
-    each_history(m, gather_history, &g);
-    replay_history(m, &g.h, false);
+    bm_chat_history_stage_source(m->chat_hist, NULL, path, -1, NULL, NULL);
+    each_history(m, stage_linked_history, NULL);
+    (void)bm_chat_history_start_async(m->chat_hist);
 }
 
 /* What linked machines' history gained since this terminal first looked:

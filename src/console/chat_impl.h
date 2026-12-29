@@ -154,7 +154,6 @@ struct chat {
     int64_t notice_until_ms;
 
     struct outbound out[CHAT_MAX_OUTBOUND];
-    struct backmux_event_watch record_watch;
     uint32_t serial;
 
     bool dirty, screen_dirty;
@@ -165,6 +164,9 @@ struct chat {
     int body_rows;        /* of the last frame, for paging */
     int64_t now;
     struct bm_float_mgr *float_mgr;
+    struct bm_chat_cache *cache;
+    struct bm_chat_history *hist;
+    void (*on_hist_ready)(void *app);
 };
 
 /* chat_window.c */
@@ -202,6 +204,9 @@ void chat_open_chat(struct chat *c);
 void chat_key(struct chat *c);
 
 /* chat_picker.c */
+void chat_cache_sync(struct chat *c);
+int chat_extra_poll_fds(const struct chat *c, struct pollfd *pfds, int max);
+void chat_extra_poll_done(struct chat *c, const struct pollfd *pfds, int n);
 void chat_refresh_picks(struct chat *c);
 void chat_prune_threads(struct chat *c);
 const struct pick_entry *chat_pick_at(const struct chat *c, int n);

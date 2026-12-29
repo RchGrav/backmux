@@ -9,13 +9,19 @@ impl ChangesInbox {
         match &self.view {
             InboxView::Agents => self.agents.len(),
             InboxView::Files { .. } => self.current_agent().map_or(0, |a| a.files.len()),
-            InboxView::File { mode, .. } => self
-                .current_file()
-                .map_or(0, |(_, f)| self.visible_file_rows(f, *mode).len()),
+            InboxView::File { mode, .. } => {
+                if let Some(rows) = self.cached_visible_file_rows() {
+                    rows.len()
+                } else {
+                    self.current_file()
+                        .map_or(0, |(_, f)| self.compute_visible_file_rows(f, *mode).len())
+                }
+            }
         }
     }
 
     pub fn clamp_selection(&mut self, viewport_rows: usize) {
+        self.ensure_visible_file_rows();
         let len = self.list_len();
         if len == 0 {
             self.selected = 0;
@@ -55,6 +61,7 @@ impl ChangesInbox {
         if !self.is_open() || key.is_empty() {
             return InboxAction::None;
         }
+        self.ensure_visible_file_rows();
         let filter_shown =
             self.filter_editing || !self.filter_query.is_empty() || !self.exclusions.is_empty();
         let vp = Self::viewport_rows(body_rows, &self.view, filter_shown);
@@ -164,7 +171,7 @@ impl ChangesInbox {
                             self.selected = 0;
                             self.scroll = 0;
                             self.filter_query.clear();
-                            self.exclusions.clear();
+                            self.clear_exclusions();
                         }
                     }
                     return InboxAction::Redraw;
@@ -200,7 +207,7 @@ impl ChangesInbox {
                     }
                     b"c" => {
                         self.filter_query.clear();
-                        self.exclusions.clear();
+                        self.clear_exclusions();
                         self.clamp_selection(vp);
                     }
                     b"n" | b"p" if mode == FileMode::Diff => {
@@ -220,6 +227,7 @@ impl ChangesInbox {
             b"\x1b" => {
                 self.filter_editing = false;
                 self.filter_query.clear();
+                self.invalidate_visible_rows();
                 self.selected = 0;
                 self.scroll = 0;
             }
@@ -229,6 +237,7 @@ impl ChangesInbox {
             }
             b"\x7f" | b"\x08" => {
                 self.filter_query.pop();
+                self.invalidate_visible_rows();
                 self.selected = 0;
                 self.scroll = 0;
             }
@@ -239,6 +248,7 @@ impl ChangesInbox {
                             self.filter_query.push(ch);
                         }
                     }
+                    self.invalidate_visible_rows();
                     self.selected = 0;
                     self.scroll = 0;
                 }
@@ -251,6 +261,7 @@ impl ChangesInbox {
         if let InboxView::File { mode, .. } = &mut self.view {
             if *mode != next {
                 *mode = next;
+                self.invalidate_visible_rows();
                 self.selected = 0;
                 self.scroll = 0;
                 self.clamp_selection(vp);
@@ -259,13 +270,13 @@ impl ChangesInbox {
     }
 
     fn jump_hunk(&mut self, forward: bool, vp: usize) {
-        let InboxView::File { mode, .. } = self.view else {
+        if !matches!(self.view, InboxView::File { .. }) {
+            return;
+        }
+        self.ensure_visible_file_rows();
+        let Some(rows) = self.cached_visible_file_rows() else {
             return;
         };
-        let Some((_, file)) = self.current_file() else {
-            return;
-        };
-        let rows = self.visible_file_rows(file, mode);
         if forward {
             if let Some(pos) = rows
                 .iter()
@@ -301,6 +312,7 @@ impl ChangesInbox {
         if !self.is_open() {
             return InboxAction::None;
         }
+        self.ensure_visible_file_rows();
         let wheel = (b & 64) != 0;
         let motion = (b & 32) != 0;
         let filter_shown =
