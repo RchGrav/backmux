@@ -59,3 +59,35 @@ export function connection(origin = location.origin) {
     board: (view) => at('/board?view=' + encodeURIComponent(view)),
   }
 }
+
+export function coalescer(run) {
+  let active = null
+  let queued = null
+  const start = () => {
+    const task = (async () => {
+      try {
+        return await run()
+      } finally {
+        if (active === task) active = null
+      }
+    })()
+    active = task
+    return task
+  }
+  return (fresh = false) => {
+    if (!active) return start()
+    if (!fresh) return active
+    if (!queued) {
+      const next = () => {
+        queued = null
+        return active || start()
+      }
+      queued = active.then(next, next)
+    }
+    return queued
+  }
+}
+
+export function escapeStyle(css) {
+  return String(css).replace(/<\/(style)/gi, '<\\/$1')
+}

@@ -31,6 +31,7 @@ pub mod spake2p;
 mod spake2p_field;
 pub mod spake2p_js;
 pub mod state;
+mod term_export;
 mod term_ui;
 pub mod term_ws;
 pub mod tls_resolver;

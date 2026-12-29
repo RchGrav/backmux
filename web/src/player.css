@@ -1,4 +1,9 @@
 /* Scoped to the standalone libth document, never the native compositor. */
+@font-face {
+  font-family: 'BackmuxMono';
+  src: url('/assets/mono.ttf?v=2') format('truetype');
+  font-display: swap;
+}
 html,
 body {
   margin: 0;

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { connection } from '../src/connection.js'
+import { connection, coalescer, escapeStyle } from '../src/connection.js'
 
 test('stream and export URLs stay on the configured server', () => {
   const api = connection('https://[::1]:8787')
@@ -35,4 +35,55 @@ test('errors retain the server explanation and status', async (t) => {
     message: 'Operator required',
     status: 403,
   })
+})
+
+test('coalescer shares in-flight loads, propagates errors and supports fresh follow-up', async () => {
+  let calls = 0
+  let release
+  const load = coalescer(async () => {
+    const seq = ++calls
+    await new Promise((resolve) => {
+      release = resolve
+    })
+    return seq
+  })
+  const p1 = load()
+  const p2 = load()
+  const p3 = load()
+  assert.equal(calls, 1)
+  assert.equal(p1, p2)
+  assert.equal(p2, p3)
+  release()
+  assert.deepEqual(await Promise.all([p1, p2, p3]), [1, 1, 1])
+
+  // Fresh request while another load is in flight queues one follow-up fetch.
+  const first = load()
+  const freshA = load(true)
+  const freshB = load(true)
+  assert.equal(calls, 2)
+  release()
+  assert.equal(await first, 2)
+  assert.equal(calls, 3)
+  release()
+  assert.deepEqual(await Promise.all([freshA, freshB]), [3, 3])
+
+  // Errors reject every concurrent caller and clear in-flight state for retry.
+  let fail = true
+  const flaky = coalescer(async () => {
+    if (fail) throw Error('boom')
+    return 'ok'
+  })
+  const [r1, r2] = await Promise.allSettled([flaky(), flaky()])
+  assert.equal(r1.status, 'rejected')
+  assert.equal(r2.status, 'rejected')
+  fail = false
+  assert.equal(await flaky(), 'ok')
+})
+
+test('escapeStyle neutralizes closing style tags case-insensitively', () => {
+  assert.equal(
+    escapeStyle('body{content:"</style></STYLE></Style >"}'),
+    'body{content:"<\\/style><\\/STYLE><\\/Style >"}',
+  )
+  assert.equal(escapeStyle('html{color:#fff}'), 'html{color:#fff}')
 })

@@ -1,4 +1,4 @@
-import { connection } from './connection'
+import { connection, coalescer } from './connection'
 import { authenticate, startupError } from './auth'
 import { Pane, unavailable } from './player'
 import { showPanel } from './panels'
@@ -21,6 +21,20 @@ class Workspace {
   zoom = false
   busy = false
   selection = 0
+  refreshing = 0
+  loader = coalescer(async () => {
+    const data = await api.list()
+    if (this.lifecycle.signal.aborted) return false
+    if (data.role !== this.session.role) {
+      location.reload()
+      return false
+    }
+    this.items = data.terminals
+    $('#board').hidden = !data.features.ai
+    $('#error').hidden = true
+    this.render()
+    return true
+  })
 
   constructor(session) {
     this.api = api
@@ -136,22 +150,12 @@ class Workspace {
     this.sidebarState()
   }
 
-  async load() {
-    const revision = (this.revision = Symbol())
-    const data = await api.list()
-    if (this.lifecycle.signal.aborted || revision !== this.revision) return false
-    if (data.role !== this.session.role) {
-      location.reload()
-      return false
-    }
-    this.items = data.terminals
-    $('#board').hidden = !data.features.ai
-    $('#error').hidden = true
-    this.render()
-    return true
+  load(fresh = false) {
+    return this.loader(fresh)
   }
 
   async refresh(reconnect = false) {
+    this.refreshing++
     $('#refresh').disabled = true
     try {
       if (!(await this.load())) return
@@ -176,7 +180,7 @@ class Workspace {
     } catch (error) {
       failure(error, () => this.refresh(reconnect))
     } finally {
-      if (!this.lifecycle.signal.aborted) $('#refresh').disabled = false
+      if (--this.refreshing === 0 && !this.lifecycle.signal.aborted) $('#refresh').disabled = false
     }
   }
 
@@ -187,9 +191,9 @@ class Workspace {
   async reconnect(pane) {
     pane.status('Connecting')
     try {
-      if ((await this.load()) && this.panes.includes(pane)) pane.connect(this.item(pane.id))
+      if ((await this.load()) && this.panes.includes(pane) && !pane.frame) pane.connect(this.item(pane.id))
     } catch (error) {
-      pane.disconnected(error.message)
+      if (this.panes.includes(pane)) pane.disconnected(error.message)
       failure(error)
     }
   }
@@ -206,7 +210,7 @@ class Workspace {
       if (!result.session_id) throw Error('Refresh to check whether Backmux started the shell.')
       const id = result.session_id
       try {
-        await this.load()
+        await this.load(true)
       } catch (error) {
         failure(Error('The shell started, but its details could not load. Refresh to reconnect.'), () =>
           this.refresh(true),

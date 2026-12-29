@@ -183,6 +183,7 @@ impl WebState {
             let mut host = api::Host::open(api::Config {
                 session_id: format!("web-machines-{}", role.as_str()),
                 store_dir: self.store_dir.clone(),
+                vault_path: Some(self.store_dir.join("vault")),
                 control: true,
                 verbs: vec!["remote".into()],
                 ..Default::default()
@@ -550,4 +551,8 @@ async fn handle_action(
             .into_response(),
     }
 }
+
+#[cfg(test)]
+#[path = "api_tests.rs"]
+mod tests;
 

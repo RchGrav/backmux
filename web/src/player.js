@@ -1,4 +1,5 @@
 import styles from './player.css?inline'
+import { escapeStyle } from './connection'
 import { $, el, button, icon } from './ui'
 
 // Each player owns document-level keyboard, pointer and selection handlers.
@@ -13,7 +14,7 @@ function source(url, operator, resize) {
     '<!doctype html><html lang="en"><meta charset="utf-8"><body data-th-standalone>' +
     copy.innerHTML +
     '<style>' +
-    styles +
+    escapeStyle(styles) +
     '</style></body></html>'
   )
 }
@@ -79,7 +80,7 @@ export class Pane {
     if (!doc) return
     const nav = $('nav', doc)
     if (!nav) return
-    if (nav.hidden) $('[data-show-controls]', doc).click()
+    if (nav.hidden) $('[data-show-controls]', doc)?.click()
     else if (!find) {
       if (!$('[data-search-ui]', doc)?.hidden) $('[data-search-close]', doc)?.click()
       $('[data-hide-controls]', doc)?.click()
@@ -136,8 +137,8 @@ export class Pane {
       live?.addEventListener(
         'click',
         () => {
-          root.thPlayer.pause()
-          if (search && !search.hidden) $('[data-search-close]', search).click()
+          root.thPlayer?.pause()
+          if (search && !search.hidden) $('[data-search-close]', search)?.click()
           this.focus()
         },
         true,
@@ -146,7 +147,7 @@ export class Pane {
         if (this.frame !== frame) return
         if (status.hidden) {
           clearTimeout(this.deadline)
-          if (live?.hidden && $('[data-playback][data-playing]', root)) root.thPlayer.pause()
+          if (live?.hidden && $('[data-playback][data-playing]', root)) root.thPlayer?.pause()
           this.status(this.workspace.operator ? 'Connected' : 'Viewing')
         } else if (/closed|error|could not/i.test(status.textContent)) {
           this.disconnected('The stream closed. The process may still be running.')
@@ -156,7 +157,8 @@ export class Pane {
       this.observer.observe(status, { attributes: true, childList: true, subtree: true })
       if (live) this.observer.observe(live, { attributes: true, attributeFilter: ['hidden'] })
       if (search) {
-        root.insertBefore(search, $('nav', root))
+        const nav = $('nav', root)
+        if (nav) root.insertBefore(search, nav)
         search.setAttribute('role', 'search')
         $('[data-search-input]', search)?.setAttribute('aria-label', 'Search terminal history')
         search.addEventListener('paste', (e) => e.stopPropagation())
@@ -165,7 +167,7 @@ export class Pane {
         'pointerdown',
         (event) => {
           this.workspace.activate(this)
-          if (event.button === 0 && event.target.closest('[data-frame]')) this.focus()
+          if (event.button === 0 && event.target?.closest?.('[data-frame]')) this.focus()
         },
         true,
       )

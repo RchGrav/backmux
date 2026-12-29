@@ -10,6 +10,7 @@
 
 use crate::export::store_dirs;
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -158,21 +159,21 @@ pub fn spawn_managed_shell(
     console: bool,
 ) -> Result<(String, String), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let command = match (console, command) {
+    let command: Vec<OsString> = match (console, command) {
         (true, Some(_)) => return Err("Choose a console or a command.".to_owned()),
-        (true, None) => vec![exe.to_string_lossy().into_owned(), "shell".to_owned()],
-        (false, args) => args.unwrap_or_default(),
+        (true, None) => vec![exe.as_os_str().to_os_string(), OsString::from("shell")],
+        (false, args) => args.unwrap_or_default().into_iter().map(OsString::from).collect(),
     };
     let rows = rows.clamp(5, 200);
     let cols = cols.clamp(20, 400);
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::new(&exe);
     cmd.arg("detach");
     if let Some(n) = name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         cmd.args(["--name", n]);
     }
     cmd.args(["--size", &cols.to_string(), &rows.to_string(), "--"]);
     if command.is_empty() {
-        cmd.arg(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+        cmd.arg(std::env::var_os("SHELL").unwrap_or_else(|| OsString::from("/bin/sh")));
     } else {
         cmd.args(&command);
     }

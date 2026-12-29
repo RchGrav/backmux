@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { fixture } from './fixture.js'
 
-await fixture(async ({ page, browser, origin, bm, api, token }) => {
+await fixture(async ({ page, browser, origin, bm, bmInput, api, token }) => {
   const errors = []
   const monitor = (p) => {
     p.on('pageerror', (error) => errors.push(error.message))
@@ -32,9 +32,15 @@ await fixture(async ({ page, browser, origin, bm, api, token }) => {
   }
   await page.goto(origin)
   await page.locator('#empty h1').getByText('Welcome to Backmux').waitFor()
-  const service = api('process.observe', { target: 'backmux-web' })
-  assert.equal(service.type, 'Service')
-  assert.equal(service.pid, api('web.status').pid)
+  const webStatus = api('web.status')
+  assert.equal(webStatus.running, true)
+  assert.ok(webStatus.pid > 0)
+  const hasManagedWeb = api('process.list').records.some((row) => row.name === 'backmux-web')
+  if (hasManagedWeb) {
+    const service = api('process.observe', { target: 'backmux-web' })
+    assert.equal(service.type, 'Service')
+    assert.equal(service.pid, webStatus.pid)
+  }
   assert.equal(terminals().length, 0)
   assert.equal(await page.locator('#count').innerText(), '0')
   await click('#connection')
@@ -44,23 +50,53 @@ await fixture(async ({ page, browser, origin, bm, api, token }) => {
   await connected(0)
   const [id] = ids()
   assert.equal(terminals()[0].id, id)
+  const loadedMono = await first.locator('body').evaluate(async () => {
+    await document.fonts.ready
+    return [...document.fonts].some(
+      (f) => f.family.replaceAll('"', '').replaceAll("'", '') === 'BackmuxMono' && f.status === 'loaded',
+    )
+  })
+  assert.ok(loadedMono, 'BackmuxMono @font-face must load inside terminal iframe')
   await type(first, 'echo $((401+530))')
   wait(id, '931')
   const initial = terminals()[0].pid
   const columns = await terminalCols('original')
   const before = await first.locator('body').evaluate((el) => el.clientWidth)
-  console.log('PASS explicit creation, operator input and native process identity')
+  console.log('PASS explicit creation, BackmuxMono font, operator input and native process identity')
   await click('#find')
   const input = first.locator('[data-search-input]')
   await input.fill('931')
+  // Verify paste into search input does not bubble to libth or leak to live PTY (#87).
+  const pasteBubbled = await first.locator('[data-search-input]').evaluate((node) => {
+    let leaked = false
+    const root = document.querySelector('[data-th-recording]')
+    const probe = () => {
+      leaked = true
+    }
+    root.addEventListener('paste', probe)
+    const dt = new DataTransfer()
+    dt.setData('text/plain', 'echo PASTE_LEAK_87\n')
+    node.focus()
+    node.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }))
+    root.removeEventListener('paste', probe)
+    return leaked
+  })
+  assert.equal(pasteBubbled, false, 'search input paste must not bubble to terminal root')
   await page.keyboard.press('Escape')
   await input.waitFor({ state: 'hidden' })
+  await type(first, 'echo AFTER_PASTE_87')
+  wait(id, 'AFTER_PASTE_87')
+  assert.ok(!bm('screenshot', id, '--text').includes('PASTE_LEAK_87'))
+  console.log('PASS search-input paste isolation (#87)')
   await click('#timeline')
   await click('#export')
   await page.locator('#content a[download]').first().waitFor()
   await page.keyboard.press('Escape')
   await click('[data-panel=records]')
-  await page.locator('#content .choice').filter({ hasText: 'backmux-web' }).waitFor()
+  await page
+    .locator('#content .choice')
+    .filter({ hasText: hasManagedWeb ? 'backmux-web' : id })
+    .waitFor()
   await page.keyboard.press('Escape')
   await click('[data-panel=machines]')
   await page.getByText(/No machines configured/).waitFor()
@@ -153,11 +189,25 @@ await fixture(async ({ page, browser, origin, bm, api, token }) => {
   assert.equal(rejected.status(), 403)
   console.log('PASS viewer session, denied console creation, cross-origin denial')
 
-  await page.setViewportSize({ width: 360, height: 640 })
-  await click('#find')
-  await input.waitFor()
-  assert.ok(await input.evaluate((node) => node.getBoundingClientRect().right <= innerWidth))
-  await page.keyboard.press('Escape')
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 360, height: 640 },
+  ]) {
+    await page.setViewportSize(viewport)
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      'no horizontal page overflow at ' + viewport.width + 'px',
+    )
+    await click('#find')
+    await input.waitFor()
+    assert.ok(
+      await input.evaluate((node) => node.getBoundingClientRect().right <= innerWidth),
+      'search input fits within ' + viewport.width + 'px',
+    )
+    await page.keyboard.press('Escape')
+    await input.waitFor({ state: 'hidden' })
+  }
+  await page.setViewportSize({ width: 320, height: 568 })
   async function reachable(selector) {
     const target = first.locator(selector)
     await target.waitFor()
@@ -196,17 +246,20 @@ await fixture(async ({ page, browser, origin, bm, api, token }) => {
   await connected(1)
   const native = ids()[1]
   wait(native, '≡')
-  console.log('PASS narrow search, sidebar filtering and managed native console')
+  console.log('PASS 320px/360px narrow search, sidebar filtering and managed native console')
 
+  // When the web service is managed (4b7b1b4b + 96354e7f), also verify in-place web restart.
   await page.locator('.pane').nth(1).locator('.icon').click()
-  bm('web', 'restart')
-  await page.getByText('Reconnect', { exact: true }).waitFor()
-  await page.getByText('Reconnect', { exact: true }).click()
-  await connected(0)
-  await type(first, 'echo $((600+365))')
-  wait(id, '965')
-  assert.equal(terminals().find((t) => t.id === id).pid, initial)
-  console.log('PASS managed server restart and explicit stream reconnect')
+  if (hasManagedWeb) {
+    bm('web', 'restart')
+    await page.getByText('Reconnect', { exact: true }).waitFor()
+    await page.getByText('Reconnect', { exact: true }).click()
+    await connected(0)
+    await type(first, 'echo $((600+365))')
+    wait(id, '965')
+    assert.equal(terminals().find((t) => t.id === id).pid, initial)
+    console.log('PASS managed server restart and explicit stream reconnect')
+  }
   if (await page.locator('#board').isVisible()) {
     const [board] = await Promise.all([page.context().waitForEvent('page'), click('[data-view=issues]')])
     await board.locator('.nav-item.active[data-view=issues]').waitFor({ timeout: 6000 })
@@ -291,4 +344,111 @@ await fixture(async ({ page, origin, bm }) => {
   const grid = await page.locator('#grid').boundingBox()
   assert.ok(restored.y >= grid.y && restored.y + restored.height <= grid.y + grid.height)
   console.log('PASS small split keeps terminal, Find controls and restored selection reachable')
+
+  // Concurrent load() regressions (#47.1):
+  // 1) Clicking Reconnect on 2+ disconnected panes + visibilitychange while GET /api/terminals is in flight.
+  // 2) Overlapping online (refresh(true)) + visibilitychange (refresh(false)) while GET /api/terminals is in flight.
+  let dropStreams = true
+  await page.routeWebSocket('**/ws/terminal/*', (ws) => {
+    if (dropStreams) {
+      ws.close({ code: 1006, reason: 'simulated drop' })
+      return
+    }
+    const server = ws.connectToServer()
+    ws.onMessage((msg) => server.send(msg))
+    server.onMessage((msg) => ws.send(msg))
+    ws.onClose(() => server.close())
+    server.onClose(() => ws.close())
+  })
+  await page.reload()
+  for (const idx of [0, 1, 2])
+    await page.locator('.pane').nth(idx).getByText('Reconnect', { exact: true }).waitFor()
+  dropStreams = false
+  let releaseClicks
+  const holdClicks = new Promise((resolve) => {
+    releaseClicks = resolve
+  })
+  let clickHits = 0
+  await page.route('**/api/terminals', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    clickHits++
+    const response = await route.fetch()
+    await holdClicks
+    await route.fulfill({ response })
+  })
+  await page.locator('.pane').nth(0).getByText('Reconnect', { exact: true }).click()
+  await page.locator('.pane').nth(1).getByText('Reconnect', { exact: true }).click()
+  await page.locator('.pane').nth(2).getByText('Reconnect', { exact: true }).click()
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  releaseClicks()
+  for (const idx of [0, 1, 2]) await panes.nth(idx).waitFor()
+  await page.unroute('**/api/terminals')
+  assert.equal(clickHits, 1, 'concurrent reconnect clicks + visibilitychange should coalesce to one load')
+
+  dropStreams = true
+  await page.reload()
+  for (const idx of [0, 1, 2])
+    await page.locator('.pane').nth(idx).getByText('Reconnect', { exact: true }).waitFor()
+  dropStreams = false
+  let releaseOnline
+  const holdOnline = new Promise((resolve) => {
+    releaseOnline = resolve
+  })
+  let onlineHits = 0
+  await page.route('**/api/terminals', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    onlineHits++
+    const response = await route.fetch()
+    await holdOnline
+    await route.fulfill({ response })
+  })
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('online'))
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  releaseOnline()
+  for (const idx of [0, 1, 2]) await panes.nth(idx).waitFor()
+  await page.unroute('**/api/terminals')
+  assert.equal(onlineHits, 1, 'overlapping online + visibilitychange should coalesce to one load')
+  console.log('PASS concurrent Reconnect clicks and online/visibilitychange coalescing (#47.1)')
 })
+
+// SPAKE2+ password login regression test (#136): works even when replacing a Viewer cookie.
+const spakePassword = 'backmux-spake2-pass-42'
+await fixture(
+  async ({ browser, origin, token }) => {
+    const ctx = await browser.newContext()
+    ctx.setDefaultTimeout(6000)
+    const p = await ctx.newPage()
+    const errors = []
+    p.on('pageerror', (error) => errors.push(error.message))
+    await p.goto(origin + '/#login=expired')
+    await p.locator('#spake2-form').waitFor({ state: 'visible' })
+    await p.locator('details summary').click()
+    await p.locator('#auth-form input').fill(token('viewer'))
+    await p.locator('#auth-form button').click()
+    await p.locator('#role').getByText('Viewer', { exact: false }).waitFor()
+    await p.goto(origin + '/?reauth=1#login=expired')
+    await p.locator('#spake2-form').waitFor({ state: 'visible' })
+    await p.locator('#spake2-form input').fill('wrong-password-999')
+    await p.locator('#spake2-form button').click()
+    await p
+      .locator('[role=alert]')
+      .filter({ hasText: /invalid|failed|incorrect|auth|password/i })
+      .waitFor()
+    await p.locator('#spake2-form input').fill(spakePassword)
+    await p.locator('#spake2-form button').click()
+    await p.locator('#role').getByText('Operator', { exact: true }).waitFor()
+    assert.ok(await p.locator('#new').isVisible())
+    const session = await p.evaluate(() => fetch('/api/auth/session').then((r) => r.json()))
+    assert.equal(session.authenticated, true)
+    assert.equal(session.role, 'operator')
+    assert.notEqual(session.auth_origin, 'loopback_auto')
+    assert.deepEqual(errors, [])
+    await ctx.close()
+    console.log('PASS SPAKE2+ password login regression (#136)')
+  },
+  ({ bmInput }) => {
+    bmInput(spakePassword + '\n', 'web', 'password')
+  },
+)

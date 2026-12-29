@@ -17,7 +17,8 @@ async function passkey(api) {
       allowCredentials: (challenge.allowCredentials || []).map((c) => ({ type: c.type, id: decode(c.id) })),
     },
   })
-  const response = result.response
+  const response = result?.response
+  if (!response) throw Error('Passkey sign-in was cancelled.')
   await api.auth('webauthn/login/finish', {
     challenge: challenge.challenge,
     credential_id: encode(result.rawId),
