@@ -138,6 +138,18 @@ exec /bin/sh -c "$2"
     assert not r.get("error") and not r["result"].get("isError"), r
     run(desk, "wait", "nearby", "--match", "local_agent_input", "--timeout", "5000")
     assert proc + "@mac" in run(desk, "screenshot", "nearby", "--text").stdout
+    # Dotted peer aliases (e.g. studio.local) must keep authenticated sender identity
+    # in broker.c rather than being stripped to anonymous when no SSH link maps them.
+    listing.unlink()
+    run(mac, "peer", "alias", "studio.local")
+    run(desk, "peer", "join", "--ssh", "studio", "--caps", "messaging")
+    r = send(mac, proc, "nearby@desktop", "dotted_alias_note")
+    assert not r.get("error") and not r["result"].get("isError"), r
+    run(desk, "wait", "nearby", "--match", "dotted_alias_note", "--timeout", "5000")
+    assert proc + "@studio.local" in run(desk, "screenshot", "nearby", "--text").stdout
+    run(mac, "peer", "alias", "studio")
+    run(desk, "peer", "join", "--ssh", "studio", "--caps", "messaging")
+    publish("late_name")
     expired = store / "inbox/expired_name.who"
     expired.write_text("operator uid 0\n")
     os.utime(expired, (1, 1))

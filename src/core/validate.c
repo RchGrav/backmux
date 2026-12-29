@@ -63,13 +63,36 @@ bool backmux_valid_id_prefix(const char *id) {
     return len >= 1 && len <= ID_HEX_LEN && all_lower_hex(id, len);
 }
 
+/* A peer sender or alias token in an @machine claim: 1..=ALIAS_MAX_LEN ASCII
+ * bytes from [A-Za-z0-9_.-], never starting with '-' or '.', never ending
+ * with '.', and never containing "..". Kept aligned with Rust
+ * chat_addresses::valid_peer_token() so broker.c never strips valid peer claims. */
+static bool valid_peer_token(const char *s) {
+    if (!s) return false;
+    size_t len = strlen(s);
+    if (len == 0 || len > ALIAS_MAX_LEN || s[0] == '-' || s[0] == '.' || s[len - 1] == '.') return false;
+    bool prev_dot = false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '.') {
+            if (prev_dot) return false;
+            prev_dot = true;
+        } else if (isalnum(c) || c == '_' || c == '-') {
+            prev_dot = false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool backmux_valid_at_machine(const char *word) {
     const char *at = word ? strchr(word, '@') : NULL;
     char name[ALIAS_MAX_LEN + 1];
     if (!at || (size_t)(at - word) >= sizeof(name) || strchr(at + 1, '@')) return false;
     memcpy(name, word, (size_t)(at - word));
     name[at - word] = '\0';
-    return (backmux_valid_alias(name) || backmux_valid_id_prefix(name)) && backmux_valid_alias(at + 1);
+    return (valid_peer_token(name) || backmux_valid_id_prefix(name)) && valid_peer_token(at + 1);
 }
 
 /* Process and inbox names exclude full process IDs to avoid ambiguity with

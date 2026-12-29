@@ -1,4 +1,5 @@
 """Workspace operations on a Symphony SSH worker. Communicate over SSH stdio."""
+from collections import deque
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
+
+MAX_REQUEST_BYTES = 1024 * 1024
+CLIENT_IDLE_TIMEOUT = 15.0
+MAX_PENDING_CLIENTS = 64
 
 
 def ensure(condition):
@@ -32,37 +38,131 @@ def deploy(path, files):
             ensure(not target.is_symlink() and target.is_file() and target.read_text() == text)
 
 
-def serve(path):
+def _close_quietly(sock):
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
+def serve(path, stdin_buf=None):
     # The remote holder keeps this listener alive through SSH reconnects.
     # Unwind the temporary directory on an explicit stop.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    stdin_fd = sys.stdin.fileno()
+    host_buf = bytearray(stdin_buf) if stdin_buf else bytearray()
     with tempfile.TemporaryDirectory(prefix="bm-todo-") as tmp, socket.socket(socket.AF_UNIX) as listener:
         address = str(Path(tmp) / "api")
         listener.bind(address)
-        listener.listen(8)
+        listener.listen(16)
+        listener.setblocking(False)
         pointer = path / ".agents/skills/backmux-todo/.relay"
         pointer.unlink(missing_ok=True)
         with pointer.open("x") as target:
             target.write(address)
         print(json.dumps({"address": address}), flush=True)
-        while True:
-            available, _, _ = select.select([listener, sys.stdin], [], [])
-            if sys.stdin in available:
-                return
-            with listener.accept()[0] as client:
-                client.settimeout(15)
-                try:
-                    request = client.makefile("rb").readline(1024 * 1024)
-                    if not request.endswith(b"\n"):
-                        continue
-                    sys.stdout.buffer.write(request)
-                    sys.stdout.buffer.flush()
-                    response = sys.stdin.buffer.readline()
-                    if not response:
+
+        # Event-driven multiplexing: idle/stalled clients never block other
+        # clients or delay shutdown when the host closes stdin.
+        clients = {}  # sock -> [bytearray, deadline]
+        ready = deque()  # (sock, request_bytes)
+        inflight = None
+        try:
+            while True:
+                if inflight is None and ready:
+                    client, request = ready.popleft()
+                    try:
+                        sys.stdout.buffer.write(request)
+                        sys.stdout.buffer.flush()
+                    except OSError:
+                        _close_quietly(client)
                         return
-                    client.sendall(response)
-                except (TimeoutError, ConnectionError):
+                    inflight = client
+
+                if inflight is not None and b"\n" in host_buf:
+                    nl = host_buf.index(b"\n") + 1
+                    response = bytes(host_buf[:nl])
+                    del host_buf[:nl]
+                    try:
+                        inflight.setblocking(True)
+                        inflight.settimeout(5.0)
+                        inflight.sendall(response)
+                    except OSError:
+                        pass
+                    finally:
+                        _close_quietly(inflight)
+                        inflight = None
                     continue
+
+                now = time.monotonic()
+                expired = [s for s, (_, deadline) in clients.items() if deadline <= now]
+                for sock in expired:
+                    clients.pop(sock, None)
+                    _close_quietly(sock)
+
+                timeout = None
+                if clients:
+                    timeout = max(0.0, min(d for _, d in clients.values()) - now)
+
+                watch = [stdin_fd, *clients.keys()]
+                if len(clients) + len(ready) < MAX_PENDING_CLIENTS:
+                    watch.append(listener)
+
+                available, _, _ = select.select(watch, [], [], timeout)
+
+                if stdin_fd in available:
+                    chunk = os.read(stdin_fd, 65536)
+                    if not chunk:
+                        return
+                    if inflight is None:
+                        return
+                    host_buf.extend(chunk)
+
+                if listener in available:
+                    while len(clients) + len(ready) < MAX_PENDING_CLIENTS:
+                        try:
+                            client, _ = listener.accept()
+                        except BlockingIOError:
+                            break
+                        except OSError:
+                            break
+                        client.setblocking(False)
+                        clients[client] = [bytearray(), time.monotonic() + CLIENT_IDLE_TIMEOUT]
+
+                for sock in list(available):
+                    if sock not in clients:
+                        continue
+                    buf, _ = clients[sock]
+                    try:
+                        chunk = sock.recv(65536)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        clients.pop(sock, None)
+                        _close_quietly(sock)
+                        continue
+                    if not chunk:
+                        clients.pop(sock, None)
+                        _close_quietly(sock)
+                        continue
+                    buf.extend(chunk)
+                    nl = buf.find(b"\n")
+                    if nl != -1:
+                        clients.pop(sock, None)
+                        if nl + 1 <= MAX_REQUEST_BYTES:
+                            ready.append((sock, bytes(buf[: nl + 1])))
+                        else:
+                            _close_quietly(sock)
+                    elif len(buf) > MAX_REQUEST_BYTES:
+                        clients.pop(sock, None)
+                        _close_quietly(sock)
+        finally:
+            if inflight is not None:
+                _close_quietly(inflight)
+            for sock in list(clients.keys()):
+                _close_quietly(sock)
+            while ready:
+                _close_quietly(ready.popleft()[0])
 
 
 def stage_files(path, files, remove):
@@ -106,7 +206,7 @@ def read_rel_file(path, relative):
         return {"exists": True, "content": f.read(65536)}
 
 
-def main(request):
+def main(request, stdin_buf=None):
     os.umask(0o077)
     op = request["op"]
     if op == "share":
@@ -114,14 +214,18 @@ def main(request):
         import uuid
 
         project = str(uuid.UUID(request["project"]))
-        path = Path.home() / ".local/state/backmux/todo-links" / project
+        # Resolve $HOME itself (macOS /var -> /private/var, Silverblue /home -> /var/home)
+        # while still rejecting any symlink inside the Backmux state/skills tree.
+        home = Path.home().resolve()
+        path = home / ".local/state/backmux/todo-links" / project
         directory = path / ".agents/skills/backmux-todo"
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        ensure(directory.resolve() == directory)
+        ensure(path.resolve() == path and directory.resolve() == directory)
         ensure(path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077)
+        ensure(directory.stat().st_uid == os.getuid() and not directory.stat().st_mode & 0o077)
         with open(path / ".owner", "a") as owner:
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            serve(path)
+            serve(path, stdin_buf=stdin_buf)
         return
     raw = request["root"]
     if raw.startswith("$"):
@@ -209,10 +313,23 @@ def main(request):
         return
     elif op == "serve":
         deploy(path, request["files"])
-        serve(path)
+        serve(path, stdin_buf=stdin_buf)
         return
     print(json.dumps({"created": created, "identity": identity, "path": str(path)}), flush=True)
 
 
+def _read_initial_request():
+    fd = sys.stdin.fileno()
+    buf = bytearray()
+    while b"\n" not in buf:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            raise EOFError("Missing initial request")
+        buf.extend(chunk)
+    nl = buf.index(b"\n") + 1
+    return json.loads(buf[:nl]), buf[nl:]
+
+
 if __name__ == "__main__":
-    main(json.loads(sys.stdin.buffer.readline()))
+    req, leftover = _read_initial_request()
+    main(req, stdin_buf=leftover)

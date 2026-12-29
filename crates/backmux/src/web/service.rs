@@ -13,15 +13,39 @@ use crate::{
     },
     events::{DirWatcher, Notification},
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     env, fs,
     os::unix::fs::{symlink, PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 const NAME: &str = "backmux-web";
+
+fn is_managed_web_argv(argv: Option<&Vec<Value>>) -> bool {
+    matches!(
+        argv.map(Vec::as_slice),
+        Some([program, command, flag])
+            if program.as_str().is_some_and(|s| !s.is_empty())
+                && command == "web"
+                && flag == "--managed"
+    )
+}
+
+fn refresh_log_symlink(web: &Path, id: &str) {
+    let link = web.join("server.log");
+    let target = PathBuf::from(format!("../{id}.log"));
+    // Keep the historical log path for fresh installs and never replace a
+    // previous release's regular log file, but refresh a stale symlink if
+    // backmux-web was renamed and recreated with a new process ID.
+    if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink())
+        && fs::read_link(&link).ok().as_deref() != Some(target.as_path())
+    {
+        let _ = fs::remove_file(&link);
+    }
+    let _ = symlink(&target, &link);
+}
 
 fn host(store: &Path) -> Result<Host, String> {
     Host::open(Config {
@@ -113,9 +137,10 @@ fn launch(host: &mut Host, project: Option<&Path>) -> Result<ExecutionRef, Strin
         let info = host
             .call("process.inspect", json!({"target":target}), None)
             .map_err(|e| e.to_string())?;
+        let saved_argv = info.body["data"]["record"]["argv"].as_array();
         if record.kind != "Service"
             || !record.records_exit
-            || info.body["data"]["record"]["argv"] != json!(argv)
+            || !is_managed_web_argv(saved_argv)
         {
             return Err(format!(
                 "Another program uses the name {NAME}. Rename it before starting Web."
@@ -125,6 +150,16 @@ fn launch(host: &mut Host, project: Option<&Path>) -> Result<ExecutionRef, Strin
             return record
                 .execution
                 .ok_or_else(|| "Missing web execution identity.".into());
+        }
+        if saved_argv.and_then(|v| v.first()).and_then(Value::as_str) != Some(exe) {
+            host.edit_process(
+                RecordEdit::Setting(LaunchSetting::Set {
+                    key: "program",
+                    value: exe,
+                }),
+                target,
+            )
+            .map_err(diagnostic)?;
         }
         if let Some(path) = cwd {
             host.edit_process(
@@ -202,9 +237,7 @@ pub fn start_service(
     let mut host = host(store)?;
     let execution = launch(&mut host, project)?;
     let id = execution.process.id();
-    // Keep the historical log path for fresh installs. Never replace a
-    // previous release's log. The manager owns retention and log rotation.
-    let _ = symlink(format!("../{id}.log"), web.join("server.log"));
+    refresh_log_symlink(&web, id);
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         watcher.drain();
@@ -270,7 +303,7 @@ pub fn stop_service(store: &Path) -> Result<WebStatusFile, String> {
         .call("process.inspect", json!({"target":record.id}), None)
         .map_err(|e| e.to_string())?;
     let program = info.body["data"]["record"]["observed"]["argv"].as_array();
-    if !matches!(program.map(Vec::as_slice), Some([_, command, flag]) if command == "web" && flag == "--managed")
+    if !is_managed_web_argv(program)
         || record.kind != "Service"
         || !record.records_exit
         || info.body["data"]["execution"] != json!(execution)
@@ -292,4 +325,54 @@ pub fn stop_service(store: &Path) -> Result<WebStatusFile, String> {
     host.wait_execution(execution, Duration::from_secs(5))
         .map_err(diagnostic)?;
     Ok(read_live_status(store))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_web_argv_matches_across_binary_path_changes() {
+        let old = json!(["/opt/homebrew/Cellar/backmux/0.7.1/bin/backmux", "web", "--managed"]);
+        let local = json!(["/tmp/build/backmux", "web", "--managed"]);
+        assert!(is_managed_web_argv(old.as_array()));
+        assert!(is_managed_web_argv(local.as_array()));
+
+        for other in [
+            json!(["", "web", "--managed"]),
+            json!(["/usr/bin/python3", "app.py"]),
+            json!(["/usr/local/bin/backmux", "web", "--http-only", "127.0.0.1:8787"]),
+            json!(["/usr/local/bin/backmux", "web"]),
+        ] {
+            assert!(!is_managed_web_argv(other.as_array()), "unexpected match: {other}");
+        }
+        assert!(!is_managed_web_argv(None));
+    }
+
+    #[test]
+    fn refresh_log_symlink_replaces_stale_symlink_without_touching_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let web = dir.path().join("web");
+        fs::create_dir_all(&web).unwrap();
+
+        refresh_log_symlink(&web, "aaaa11112222");
+        assert_eq!(
+            fs::read_link(web.join("server.log")).unwrap(),
+            PathBuf::from("../aaaa11112222.log")
+        );
+
+        // Stale symlink after rename/recreate is updated to the new process ID.
+        refresh_log_symlink(&web, "bbbb33334444");
+        assert_eq!(
+            fs::read_link(web.join("server.log")).unwrap(),
+            PathBuf::from("../bbbb33334444.log")
+        );
+
+        // A regular log file from a previous release is preserved.
+        fs::remove_file(web.join("server.log")).unwrap();
+        fs::write(web.join("server.log"), "legacy log").unwrap();
+        refresh_log_symlink(&web, "cccc55556666");
+        assert!(!fs::symlink_metadata(web.join("server.log")).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(web.join("server.log")).unwrap(), "legacy log");
+    }
 }

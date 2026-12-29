@@ -32,10 +32,8 @@ static bool pick_linked(const struct link_row *row, void *vctx) {
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
     e->kind = TH_OPERATOR;
-    char key[BACKMUX_AT_MACHINE_MAX];
-    snprintf(key, sizeof(key), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
     snprintf(e->key, sizeof(e->key), "%s@%s", row->id, row->machine);
-    snprintf(e->label, sizeof(e->label), "%.*s", (int)sizeof(e->label) - 1, key);
+    snprintf(e->label, sizeof(e->label), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
     bm_agent_display_name(row->agent, row->kind == LINK_ACP ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
                           e->agent, sizeof(e->agent));
     e->running = true;

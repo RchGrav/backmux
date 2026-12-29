@@ -175,7 +175,7 @@ impl WebPanel {
                 cursor = label.chars().count().saturating_sub(1);
                 label
             } else if self.editing == Some(field) {
-                let (visible, col) = self.edit_view(w - 18);
+                let (visible, col) = self.edit_view(w.saturating_sub(18));
                 cursor = col;
                 visible
             } else {

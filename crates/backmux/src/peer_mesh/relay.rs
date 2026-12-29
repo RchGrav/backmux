@@ -173,9 +173,9 @@ fn deliver_local_msg(
     let sender = if sender.is_empty() { "peer" } else { sender };
     let valid = |s: &str| !s.is_empty() && s.len() <= 64 && !s.starts_with('-')
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
-    let valid_alias = |alias: &str| !alias.is_empty() && alias.len() <= 64
-        && alias.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
-    if !valid_alias(sender) || !valid_alias(peer_alias) {
+    if !crate::chat_addresses::valid_peer_token(sender)
+        || !crate::chat_addresses::valid_peer_token(peer_alias)
+    {
         return Err("Invalid peer sender address.".into());
     }
     if !valid(clean_target) && clean_target != ":user" {
@@ -396,5 +396,32 @@ impl PortRelayHandle {
     pub async fn stop(self) {
         let _ = self.shutdown_tx.send(true);
         let _ = self.task.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deliver_local_msg_accepts_dotted_alias_and_rejects_leading_dash_or_traversal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ok = deliver_local_msg(tmp.path(), "inbox", "codex", "studio.local", "hi").unwrap();
+        assert_eq!(ok["delivered"], true);
+        assert_eq!(ok["from"], "codex@studio.local");
+
+        for (sender, alias) in [
+            ("-bad", "studio.local"),
+            ("codex", "-studio"),
+            ("codex", ".studio"),
+            ("codex", "studio."),
+            ("codex", "studio..local"),
+        ] {
+            let err = deliver_local_msg(tmp.path(), "inbox", sender, alias, "hi").unwrap_err();
+            assert!(
+                err.contains("Invalid peer sender address"),
+                "expected rejection for {sender}@{alias}, got: {err}"
+            );
+        }
     }
 }

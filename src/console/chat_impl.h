@@ -27,9 +27,10 @@
 #define CHAT_PICK_REFRESH_MS 1000
 #define CHAT_MOUSE_TAIL_MS 300 /* reports still in flight after reporting is turned off */
 #define CHAT_MAX_PICK 64
-/* A conversation's key (the process's id) and its title. */
+/* A conversation's key (the process's id) and its title. Keep CHAT_LABEL_LEN >= 160
+ * so full 129-byte linked name@machine labels (64 + '@' + 64) never truncate. */
 #define CHAT_KEY_LEN BACKMUX_AT_MACHINE_MAX
-#define CHAT_LABEL_LEN (ALIAS_MAX_LEN + ID_STR_LEN + 16)
+#define CHAT_LABEL_LEN (BACKMUX_AT_MACHINE_MAX + 32)
 
 /* TH_OPERATOR: an agent outside any process; its replies go to its inbox under
  * that name (store/inbox.c), not to a broker. */

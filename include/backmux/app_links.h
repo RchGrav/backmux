@@ -10,10 +10,12 @@
 uint8_t bm_link_color_fg(uint8_t color);
 
 /* One owned snapshot per batch. Borrow strings during calls. Resolve
- * writes two non-overlapping 130-byte caller buffers on success. */
+ * writes two non-overlapping BM_CHAT_ADDRESS_CAP-byte caller buffers on success. */
+#define BM_CHAT_ADDRESS_CAP 160
 struct bm_chat_addresses;
 struct bm_chat_addresses *bm_chat_addresses_open(const char *store);
-bool bm_chat_address(const struct bm_chat_addresses *book, const char *address, char key[130], char label[130]);
+bool bm_chat_address(const struct bm_chat_addresses *book, const char *address,
+                     char key[BM_CHAT_ADDRESS_CAP], char label[BM_CHAT_ADDRESS_CAP]);
 void bm_chat_addresses_close(struct bm_chat_addresses *book);
 
 /* Opaque cursor/deduplication state for linked-machine chat history. */
