@@ -128,8 +128,11 @@ impl Desktop {
         let mut graph = RetainedCompositor::new(rows, cols);
         let group = graph.alloc_join_group();
         let network = graph.alloc_surface();
+        // Split gutters and name rows are outside the PTY rectangles.
+        // Keep their shared stroke surface below opaque views so transparent
+        // frame interiors do not disable contiguous row evaluation.
         graph
-            .surface(network, None, CellRect::new(0, 0, rows, cols), 100)
+            .surface(network, None, CellRect::new(0, 0, rows, cols), -1)
             .ok()?;
         Some(Self {
             graph,

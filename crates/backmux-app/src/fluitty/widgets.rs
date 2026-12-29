@@ -105,6 +105,9 @@ impl Desktop {
             }
             let tags = unsafe { std::slice::from_raw_parts(paint.tags, f.raw.len()) };
             let indices = unsafe { std::slice::from_raw_parts(paint.indices, paint.count) };
+            // Editing a name with Info hidden, or a one-row pane, can
+            // temporarily put a name bar inside the first PTY row.
+            let top_overlap = sources.iter().any(|s| s.row == 0);
             let mut points = Vec::with_capacity(indices.len());
             for &pos in indices {
                 let i = pos as usize;
@@ -113,7 +116,12 @@ impl Desktop {
                 if !f.mask[i] && tag < 100 {
                     continue;
                 }
-                if tag == 2 && !edges.is_empty() {
+                let over_text = top_overlap
+                    && i < usize::from(f.cols)
+                    && sources.iter().any(|s| {
+                        s.row == 0 && s.col <= i as i32 && (i as i32) < s.col.saturating_add(s.cols)
+                    });
+                if tag == 2 && !edges.is_empty() && !over_text {
                     if style.is_none() {
                         let cell = convert(
                             &f.raw[i],
@@ -131,7 +139,7 @@ impl Desktop {
                     continue;
                 }
                 points.push((
-                    tag,
+                    if tag == 16 && over_text { 1 } else { tag },
                     (i / usize::from(f.cols)) as u16,
                     (i % usize::from(f.cols)) as u16,
                 ));

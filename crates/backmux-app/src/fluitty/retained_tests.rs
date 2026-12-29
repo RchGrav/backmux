@@ -109,6 +109,9 @@ fn view_span_frame_label_and_moving_help_share_committed_geometry() {
             .surface,
         help
     );
+    let session = desk.layers[&Key::Pane(7)].layer.session();
+    let unchanged = desk.graph.committed_session_row_arc(session, 0).unwrap();
+    let edited = desk.graph.committed_session_row_arc(session, 1).unwrap();
     let pane = desk.layers[&Key::Pane(7)].layer.surface();
     desk.graph.set_focused_surface(Some(pane));
     submit(&mut grid, &source, 13);
@@ -133,6 +136,15 @@ fn view_span_frame_label_and_moving_help_share_committed_geometry() {
     source.base = 1;
     source.generation = 2;
     submit(&mut grid, &source, 13);
+    let graph = &grid.desktop.as_ref().unwrap().graph;
+    assert!(std::sync::Arc::ptr_eq(
+        &unchanged,
+        &graph.committed_session_row_arc(session, 0).unwrap()
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &edited,
+        &graph.committed_session_row_arc(session, 1).unwrap()
+    ));
     assert_eq!(grid.cells[16].glyph, GlyphRef::Scalar('b'));
     assert_eq!(
         grid.runs,
