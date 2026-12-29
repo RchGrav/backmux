@@ -1,16 +1,15 @@
 //! XNU-safe SQLite ledger for persistent Agent Personas, global accomplishments,
 //! active harness-thread leases, and strictly project-scoped self-notes (#133).
-use super::help_read::{read_accomplishments, read_project_notes_conn, row_to_acc};
-use super::{
-    now_ms, AccomplishmentRecord, PersonaAccount, PersonaStatus, SelfNoteRecord,
-    MAX_PROJECT_NOTES_RING, REENTRY_COST,
-};
 pub use super::help_read::read_only_help_card;
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+pub use super::leases::{reclaim_stale_leases_if_present, release_lease_if_present};
+use super::{now_ms, PersonaAccount, PersonaStatus};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS personas(
@@ -81,11 +80,9 @@ CREATE TABLE IF NOT EXISTS persona_active_leases(
   persona_id TEXT NOT NULL,
   node_id TEXT NOT NULL,
   harness_thread_id TEXT,
-  started_ms INTEGER NOT NULL
+  started_ms INTEGER NOT NULL,
+  pid INTEGER
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_persona_per_thread
-  ON persona_active_leases(harness_thread_id)
-  WHERE harness_thread_id IS NOT NULL AND harness_thread_id != '';
 ";
 
 pub struct PersonaStore {
@@ -108,8 +105,22 @@ fn new_tx_id() -> String {
     s
 }
 
+fn validate_personas_dir(dir: &Path) -> Result<PathBuf, String> {
+    let dir_meta = dir
+        .symlink_metadata()
+        .map_err(|e| format!("personas store unavailable: {e}"))?;
+    if !dir_meta.is_dir()
+        || dir_meta.uid() != unsafe { libc::geteuid() }
+        || (dir_meta.mode() & 0o077) != 0
+    {
+        return Err("personas store directory has unsafe ownership or permissions".into());
+    }
+    dir.canonicalize().map_err(|e| e.to_string())
+}
+
 impl PersonaStore {
-    /// Open or create `<store_dir>/personas/ledger.sqlite` using an XNU-safe sibling `.sqlite.lock`.
+    /// Open or create `<store_dir>/personas/ledger.sqlite` for writing with
+    /// WAL mode, 5s `busy_timeout`, `BEGIN IMMEDIATE`, and an XNU-safe exclusive `.sqlite.lock`.
     pub fn open(store_dir: &Path, create: bool) -> Result<Self, String> {
         let dir = store_dir.join("personas");
         if create {
@@ -119,16 +130,7 @@ impl PersonaStore {
                 .create(&dir)
                 .map_err(|e| format!("cannot create personas dir: {e}"))?;
         }
-        let dir_meta = dir
-            .symlink_metadata()
-            .map_err(|e| format!("personas store unavailable: {e}"))?;
-        if !dir_meta.is_dir()
-            || dir_meta.uid() != unsafe { libc::geteuid() }
-            || (dir_meta.mode() & 0o077) != 0
-        {
-            return Err("personas store directory has unsafe ownership or permissions".into());
-        }
-        let real_dir = dir.canonicalize().map_err(|e| e.to_string())?;
+        let real_dir = validate_personas_dir(&dir)?;
         let db_path = real_dir.join("ledger.sqlite");
         let lock_path = real_dir.join("ledger.sqlite.lock");
         let lock = OpenOptions::new()
@@ -160,20 +162,63 @@ impl PersonaStore {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(|e| format!("sqlite open failed: {e}"))?;
-        db.busy_timeout(Duration::ZERO).map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")
-            .map_err(|e| e.to_string())?;
+        db.busy_timeout(BUSY_TIMEOUT).map_err(|e| e.to_string())?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;",
+        )
+        .map_err(|e| e.to_string())?;
         if create || empty {
             db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         }
-        Ok(Self {
+        let store = Self {
             db,
             _lock: Some(lock),
-        })
+        };
+        store.ensure_lease_schema()?;
+        Ok(store)
     }
 
+    /// Open `<store_dir>/personas/ledger.sqlite` strictly read-only.
+    /// NEVER creates directories, `.sqlite.lock`, or database files when absent,
+    /// and NEVER acquires an exclusive write lock.
+    pub fn open_readonly(store_dir: &Path) -> Result<Option<Self>, String> {
+        let dir = store_dir.join("personas");
+        if dir.symlink_metadata().is_err() {
+            return Ok(None);
+        }
+        let real_dir = validate_personas_dir(&dir)?;
+        let db_path = real_dir.join("ledger.sqlite");
+        let Ok(meta) = db_path.symlink_metadata() else {
+            return Ok(None);
+        };
+        if !meta.is_file() || meta.len() == 0 {
+            return Ok(None);
+        }
+        let lock_path = real_dir.join("ledger.sqlite.lock");
+        let shared_lock = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&lock_path)
+            .ok()
+            .and_then(|f| f.lock_shared().ok().map(|()| f));
+
+        let db = Connection::open_with_flags(
+            &db_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(|e| format!("sqlite read-only open failed: {e}"))?;
+        db.busy_timeout(BUSY_TIMEOUT).map_err(|e| e.to_string())?;
+        let _ = db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;");
+        Ok(Some(Self {
+            db,
+            _lock: shared_lock,
+        }))
+    }
+
+    /// Run an atomic `BEGIN IMMEDIATE` write transaction so readers never provoke `SQLITE_BUSY` upgrades.
     pub fn transaction<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-        let tx = self.db.unchecked_transaction().map_err(|e| e.to_string())?;
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         let out = f()?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(out)
@@ -297,17 +342,8 @@ impl PersonaStore {
         if let Some(p) = self.get_by_id(sel)? {
             return Ok(Some(p));
         }
-        if let Some(pid) = self
-            .db
-            .query_row(
-                "SELECT persona_id FROM persona_active_leases WHERE lower(run_id)=lower(?1)",
-                [sel],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-        {
-            return self.get_by_id(&pid);
+        if let Some(p) = self.resolve_active_run(sel)? {
+            return Ok(Some(p));
         }
         self.db
             .query_row(
@@ -376,202 +412,5 @@ impl PersonaStore {
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
         Ok(rows)
-    }
-
-    pub fn accomplishments_for(
-        &self,
-        persona_id: &str,
-        limit: usize,
-    ) -> Result<Vec<AccomplishmentRecord>, String> {
-        read_accomplishments(&self.db, persona_id, limit)
-    }
-
-    pub fn search_accomplishments(
-        &self,
-        keywords: &str,
-        limit: usize,
-    ) -> Result<Vec<(PersonaAccount, AccomplishmentRecord)>, String> {
-        let pat = format!("%{}%", keywords.trim().to_ascii_lowercase());
-        let mut q = self
-            .db
-            .prepare(
-                "SELECT id,persona_id,earned_by_persona_id,project_id,project_label,issue_id,award_kind,supervisor_id,summary,created_ms
-                 FROM persona_accomplishments
-                 WHERE lower(summary) LIKE ?1 OR lower(project_label) LIKE ?1
-                 ORDER BY id DESC LIMIT ?2",
-            )
-            .map_err(|e| e.to_string())?;
-        let accs = q
-            .query_map(params![pat, limit.clamp(1, 100) as i64], row_to_acc)
-            .map_err(|e| e.to_string())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        for a in accs {
-            if let Some(p) = self.get_by_id(&a.persona_id)? {
-                out.push((p, a));
-            }
-        }
-        Ok(out)
-    }
-
-    /// Record a strictly project-scoped "Note to Future Self" (bounded ring of latest 3 per project).
-    pub fn record_self_note(
-        &self,
-        project_id: &str,
-        persona_id: &str,
-        raw_body: &str,
-        actor_id: &str,
-    ) -> Result<SelfNoteRecord, String> {
-        if project_id.trim().is_empty() {
-            return Err("Notes to Future Self require an active project_id.".into());
-        }
-        let body = crate::agent_text::sanitize_agent_text(raw_body)
-            .replace(['\r', '\n'], " ")
-            .trim()
-            .chars()
-            .take(super::MAX_SELF_NOTE_CHARS)
-            .collect::<String>();
-        if body.is_empty() {
-            return Err("Self-note text must not be empty.".into());
-        }
-        let ts = now_ms();
-        self.transaction(|| {
-            if self.get_by_id(persona_id)?.is_none() {
-                return Err(format!("Unknown persona '{persona_id}'."));
-            }
-            self.db
-                .execute(
-                    "INSERT INTO persona_project_notes(project_id,persona_id,body,created_ms) VALUES(?1,?2,?3,?4)",
-                    params![project_id, persona_id, body, ts],
-                )
-                .map_err(|e| e.to_string())?;
-            let id = self.db.last_insert_rowid();
-            self.db
-                .execute(
-                    "DELETE FROM persona_project_notes
-                     WHERE project_id=?1 AND persona_id=?2
-                       AND id NOT IN (
-                         SELECT id FROM persona_project_notes
-                         WHERE project_id=?1 AND persona_id=?2
-                         ORDER BY id DESC LIMIT ?3
-                       )",
-                    params![project_id, persona_id, MAX_PROJECT_NOTES_RING as i64],
-                )
-                .map_err(|e| e.to_string())?;
-            self.append_event(
-                "SelfNoteRecorded",
-                persona_id,
-                None,
-                Some(project_id),
-                None,
-                0,
-                0,
-                actor_id,
-                Some(&body),
-                None,
-            )?;
-            Ok(SelfNoteRecord {
-                id,
-                project_id: project_id.to_string(),
-                persona_id: persona_id.to_string(),
-                body,
-                created_ms: ts,
-            })
-        })
-    }
-
-    /// Read self-notes filtered strictly to `caller_current_project_id` (empty if `None`).
-    pub fn read_project_notes(
-        &self,
-        persona_id: &str,
-        caller_current_project_id: Option<&str>,
-    ) -> Result<Vec<SelfNoteRecord>, String> {
-        read_project_notes_conn(&self.db, persona_id, caller_current_project_id)
-    }
-
-    /// Bind an active `(run_id, harness_thread_id) -> persona_id` lease.
-    pub fn bind_active_lease(
-        &self,
-        run_id: &str,
-        persona_id: &str,
-        node_id: &str,
-        harness_thread_id: Option<&str>,
-    ) -> Result<(), String> {
-        let tid = harness_thread_id.map(str::trim).filter(|s| !s.is_empty());
-        self.db
-            .execute(
-                "INSERT INTO persona_active_leases(run_id,persona_id,node_id,harness_thread_id,started_ms)
-                 VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(run_id) DO UPDATE SET
-                   persona_id=excluded.persona_id,
-                   node_id=excluded.node_id,
-                   harness_thread_id=COALESCE(excluded.harness_thread_id, persona_active_leases.harness_thread_id)",
-                params![run_id, persona_id, node_id, tid, now_ms()],
-            )
-            .map_err(|e| format!("cannot bind persona lease: {e}"))?;
-        self.db
-            .execute(
-                "UPDATE personas SET status='active', updated_ms=?1 WHERE persona_id=?2 AND status!='consolidated'",
-                params![now_ms(), persona_id],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    /// Look up existing persona leased to a shared `harness_thread_id` (`CODEX_THREAD_ID`, Invariant A).
-    pub fn lookup_lease_by_thread(&self, harness_thread_id: &str) -> Result<Option<String>, String> {
-        let tid = harness_thread_id.trim();
-        if tid.is_empty() {
-            return Ok(None);
-        }
-        self.db
-            .query_row(
-                "SELECT persona_id FROM persona_active_leases WHERE harness_thread_id=?1",
-                [tid],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())
-    }
-
-    /// Release an active `run_id` lease, transitioning `Active -> Eligible` (>=10 coins) or `Retired`.
-    pub fn release_lease(&self, run_id: &str) -> Result<(), String> {
-        let pid: Option<String> = self
-            .db
-            .query_row(
-                "SELECT persona_id FROM persona_active_leases WHERE run_id=?1",
-                [run_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        self.db
-            .execute("DELETE FROM persona_active_leases WHERE run_id=?1", [run_id])
-            .map_err(|e| e.to_string())?;
-        if let Some(persona_id) = pid {
-            let still_active: i64 = self
-                .db
-                .query_row(
-                    "SELECT COUNT(*) FROM persona_active_leases WHERE persona_id=?1",
-                    [&persona_id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if still_active == 0 {
-                self.db
-                    .execute(
-                        "UPDATE personas
-                         SET status=CASE WHEN status='consolidated' THEN 'consolidated'
-                                         WHEN coin_balance>=?1 THEN 'eligible'
-                                         ELSE 'retired' END,
-                             updated_ms=?2
-                         WHERE persona_id=?3",
-                        params![REENTRY_COST as i64, now_ms(), persona_id],
-                    )
-                    .map_err(|e| e.to_string())?;
-            }
-        }
-        Ok(())
     }
 }

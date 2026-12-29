@@ -237,6 +237,13 @@ impl Runner<'_> {
             cli_status: result.status,
         };
         if result.status != 0 {
+            #[cfg(feature = "ai")]
+            if result.inactive {
+                crate::personas::store::release_lease_if_present(
+                    &self.config.store_dir,
+                    receipt.process.id(),
+                );
+            }
             if result.status == 12 {
                 if let Some(wanted) = &receipt.execution {
                     return Err(changed(phase, wanted));
@@ -283,6 +290,11 @@ impl Runner<'_> {
             receipt.stdout = masker.mask_str(&receipt.stdout);
             receipt.stderr = masker.mask_str(&receipt.stderr);
         }
+        #[cfg(feature = "ai")]
+        crate::personas::store::release_lease_if_present(
+            &self.config.store_dir,
+            receipt.process.id(),
+        );
         Ok(receipt)
     }
 }

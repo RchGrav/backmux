@@ -1,6 +1,6 @@
 //! Autonomy coin perks (`custom_name`, `custom_color`, `independent_project`)
 //! and managed-harness launch reincarnation hook (#133).
-use super::lottery::select_reincarnation;
+use super::lottery::{select_reincarnation, select_reincarnation_with_rng};
 use super::store::PersonaStore;
 use super::{
     new_persona_id, now_ms, PersonaAccount, PersonaStatus, PERK_CUSTOM_COLOR_COST,
@@ -345,34 +345,81 @@ pub fn claim_or_reincarnate_on_launch(
     explicit_persona: Option<&str>,
     deterministic_seed: Option<u64>,
 ) -> Result<(PersonaAccount, bool), String> {
+    claim_or_reincarnate_on_launch_with_pid(
+        store_dir,
+        run_id,
+        node_id,
+        requested_name,
+        harness_thread_id,
+        explicit_persona,
+        None,
+        deterministic_seed,
+    )
+}
+
+/// Launch-time reincarnation hook recording the owning process PID for dead-PID lease reclamation.
+#[allow(clippy::too_many_arguments)]
+pub fn claim_or_reincarnate_on_launch_with_pid(
+    store_dir: &Path,
+    run_id: &str,
+    node_id: &str,
+    requested_name: Option<&str>,
+    harness_thread_id: Option<&str>,
+    explicit_persona: Option<&str>,
+    pid: Option<i32>,
+    deterministic_seed: Option<u64>,
+) -> Result<(PersonaAccount, bool), String> {
     let store = PersonaStore::open(store_dir, true)?;
     store.transaction(|| {
+        // Reclaim dead-PID / exited-record leases before inspecting thread locks or eligibility.
+        let _ = store.reclaim_stale_leases(store_dir, node_id);
         if let Some(tid) = harness_thread_id.map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(existing_pid) = store.lookup_lease_by_thread(tid)? {
                 if let Some(acct) = store.get_by_id(&existing_pid)? {
-                    store.bind_active_lease(run_id, &acct.persona_id, node_id, None)?;
-                    return Ok((acct, false));
+                    store.bind_active_lease_with_pid(
+                        run_id,
+                        &acct.persona_id,
+                        node_id,
+                        Some(tid),
+                        pid,
+                    )?;
+                    return Ok((store.get_by_id(&acct.persona_id)?.unwrap(), false));
                 }
             }
         }
         if let Some(exp) = explicit_persona.map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(acct) = store.resolve(exp)? {
                 if acct.consolidated_into.is_none() {
-                    store.bind_active_lease(run_id, &acct.persona_id, node_id, harness_thread_id)?;
+                    store.bind_active_lease_with_pid(
+                        run_id,
+                        &acct.persona_id,
+                        node_id,
+                        harness_thread_id,
+                        pid,
+                    )?;
                     return Ok((store.get_by_id(&acct.persona_id)?.unwrap(), false));
                 }
             }
         }
         let all = store.list_all()?;
-        let rand_val = deterministic_seed.unwrap_or_else(|| {
-            use rand::RngCore;
-            rand::rngs::OsRng.next_u64()
-        });
         let next_seq: i64 = store
             .db
             .query_row("SELECT COALESCE(MAX(seq),0)+1 FROM persona_events", [], |r| r.get(0))
             .unwrap_or(1);
-        if let Some(draw) = select_reincarnation(&all, rand_val, next_seq as u64) {
+        let draw_opt = match deterministic_seed {
+            Some(seed) => select_reincarnation(&all, seed, next_seq as u64),
+            None => select_reincarnation_with_rng(
+                &all,
+                || {
+                    use rand::RngCore;
+                    let mut buf = [0u8; 16];
+                    rand::rngs::OsRng.fill_bytes(&mut buf);
+                    u128::from_le_bytes(buf)
+                },
+                next_seq as u64,
+            ),
+        };
+        if let Some(draw) = draw_opt {
             let ts = now_ms();
             for p in &draw.updated_accounts {
                 store
@@ -426,18 +473,24 @@ pub fn claim_or_reincarnate_on_launch(
                     )?;
                 }
             }
-            store.bind_active_lease(run_id, &draw.winner_persona_id, node_id, harness_thread_id)?;
+            store.bind_active_lease_with_pid(
+                run_id,
+                &draw.winner_persona_id,
+                node_id,
+                harness_thread_id,
+                pid,
+            )?;
             let winner = store.get_by_id(&draw.winner_persona_id)?.unwrap();
             return Ok((winner, true));
         }
-        let pid = new_persona_id();
+        let pid_str = new_persona_id();
         let dname = requested_name
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| format!("agent_{}", &pid[3..9]));
-        let created = store.create_persona(&pid, &dname, node_id)?;
-        store.bind_active_lease(run_id, &created.persona_id, node_id, harness_thread_id)?;
+            .unwrap_or_else(|| format!("agent_{}", &pid_str[3..9]));
+        let created = store.create_persona(&pid_str, &dname, node_id)?;
+        store.bind_active_lease_with_pid(run_id, &created.persona_id, node_id, harness_thread_id, pid)?;
         Ok((store.get_by_id(&created.persona_id)?.unwrap(), false))
     })
 }

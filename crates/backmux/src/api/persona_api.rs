@@ -1,6 +1,6 @@
 //! Typed `persona.*` API handlers for persistent Agent Personas & Coin economy (#133).
 #[cfg(feature = "ai")]
-use crate::personas::{perks, store::PersonaStore, AwardKind};
+use crate::personas::{perks, store::PersonaStore, AwardKind, PersonaAccount};
 use super::{native::Runner, Reply};
 #[cfg(feature = "ai")]
 use serde_json::json;
@@ -31,20 +31,112 @@ fn current_project_id_and_label(r: &Runner<'_>) -> (Option<String>, String) {
     (Some(pid), label)
 }
 
+/// True ONLY when the caller is a trusted human operator (local account, non-ACP human shell
+/// without a bound persona lease, or host-authenticated operator MCP session).
 #[cfg(feature = "ai")]
-fn caller_persona_selector(r: &Runner<'_>, actor: &Value) -> Option<String> {
-    if let Ok(env_pid) = std::env::var("BACKMUX_PERSONA_ID") {
-        if !env_pid.trim().is_empty() {
-            return Some(env_pid.trim().to_string());
+pub(super) fn is_persona_operator(r: &Runner<'_>, actor: &Value) -> bool {
+    if actor["persona_id"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return false;
+    }
+    if r.local_processes("").is_some_and(|s| s.agent_origin()) {
+        return false;
+    }
+    if r.config.caller.operator {
+        return actor["kind"] != "process";
+    }
+    if !r.config.caller.local_account {
+        return false;
+    }
+    match actor["kind"].as_str() {
+        Some("account") => true,
+        Some("process") => r
+            .local_processes("")
+            .and_then(|source| {
+                let id = actor["process"].as_str()?;
+                source.read(&r.config.store_dir, id).ok()
+            })
+            .is_some_and(|record| !record.acp),
+        _ => false,
+    }
+}
+
+/// Resolve the caller's authenticated persona strictly from the verified `Host` actor
+/// (`actor["persona_id"]` or bound `actor["process"]` active lease).
+/// NEVER trusts `BACKMUX_PERSONA_ID` env var, session_id, or decorative display names.
+#[cfg(feature = "ai")]
+fn authenticated_caller_persona(
+    store: &PersonaStore,
+    actor: &Value,
+) -> Result<Option<PersonaAccount>, String> {
+    if let Some(pid) = actor["persona_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(p) = store.get_by_id(pid)? {
+            return Ok(Some(p));
         }
     }
-    if let Some(proc_id) = actor["process"].as_str().filter(|s| !s.is_empty()) {
-        return Some(proc_id.to_string());
+    if let Some(run_id) = actor["process"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(p) = store.resolve_active_run(run_id)? {
+            return Ok(Some(p));
+        }
     }
-    if !r.config.session_id.is_empty() && r.config.session_id != "default" {
-        return Some(r.config.session_id.clone());
+    Ok(None)
+}
+
+/// Resolve the target persona for self-scoped mutations (`persona.note_self`, `persona.perk`).
+/// Non-human callers may ONLY mutate their own authenticated bound persona.
+#[cfg(feature = "ai")]
+fn resolve_owned_target(
+    store: &PersonaStore,
+    actor: &Value,
+    human: bool,
+    requested: Option<&str>,
+    action: &str,
+) -> Result<PersonaAccount, Reply> {
+    let fail = |e: String| Reply::fail("persona_error", &e, action);
+    if human {
+        if let Some(sel) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+            return store.resolve(sel).map_err(fail)?.ok_or_else(|| {
+                Reply::fail("not_found", &format!("Unknown persona '{sel}'."), action)
+            });
+        }
+        return authenticated_caller_persona(store, actor)
+            .map_err(fail)?
+            .ok_or_else(|| {
+                Reply::fail("invalid_operand", "Specify a target persona.", action)
+            });
     }
-    actor["name"].as_str().map(str::to_string)
+    let caller_p = authenticated_caller_persona(store, actor)
+        .map_err(fail)?
+        .ok_or_else(|| {
+            Reply::fail(
+                "caller_unavailable",
+                "Cannot verify caller persona from an active Backmux process lease.",
+                action,
+            )
+        })?;
+    if let Some(sel) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        let resolved = store.resolve(sel).map_err(fail)?.ok_or_else(|| {
+            Reply::fail("not_found", &format!("Unknown persona '{sel}'."), action)
+        })?;
+        if resolved.persona_id != caller_p.persona_id {
+            return Err(Reply::fail(
+                "forbidden",
+                "Agents may only act on their own bound persona.",
+                action,
+            ));
+        }
+    }
+    Ok(caller_p)
 }
 
 impl Runner<'_> {
@@ -71,9 +163,8 @@ impl Runner<'_> {
         let (proj_id_opt, proj_label) = current_project_id_and_label(self);
         match name {
             "persona.leaderboard" => {
-                let store = match PersonaStore::open(store_dir, false) {
-                    Ok(s) => s,
-                    Err(_) => return Ok(Reply::ok(json!({ "leaderboard": [] }))),
+                let Some(store) = PersonaStore::open_readonly(store_dir).map_err(fail)? else {
+                    return Ok(Reply::ok(json!({ "leaderboard": [] })));
                 };
                 let all = x["all"].as_bool().unwrap_or(false);
                 let active = x["active"].as_bool().unwrap_or(false);
@@ -85,7 +176,15 @@ impl Runner<'_> {
                 Ok(Reply::ok(json!({ "leaderboard": rows })))
             }
             "persona.dossier" => {
-                let store = PersonaStore::open(store_dir, false).map_err(fail)?;
+                let Some(store) = PersonaStore::open_readonly(store_dir).map_err(fail)? else {
+                    if x["search"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty())
+                    {
+                        return Ok(Reply::ok(json!({ "search_matches": [] })));
+                    }
+                    return Err(Reply::fail("not_found", "No agent personas recorded yet.", name));
+                };
                 if let Some(kw) = x["search"].as_str().filter(|s| !s.trim().is_empty()) {
                     let hits = store.search_accomplishments(kw, 50).map_err(fail)?;
                     let rows: Vec<Value> = hits
@@ -106,15 +205,17 @@ impl Runner<'_> {
                     return Ok(Reply::ok(json!({ "search_matches": rows })));
                 }
                 let actor = self.participant().unwrap_or_else(|_| json!({}));
-                let target = x["target"]
-                    .as_str()
-                    .map(str::to_string)
-                    .or_else(|| caller_persona_selector(self, &actor))
-                    .ok_or_else(|| Reply::fail("invalid_operand", "Specify a persona ID or name.", name))?;
-                let p = store
-                    .resolve(&target)
-                    .map_err(fail)?
-                    .ok_or_else(|| Reply::fail("not_found", &format!("Unknown persona '{target}'."), name))?;
+                let p = if let Some(sel) = x["target"].as_str().filter(|s| !s.trim().is_empty()) {
+                    store.resolve(sel).map_err(fail)?.ok_or_else(|| {
+                        Reply::fail("not_found", &format!("Unknown persona '{sel}'."), name)
+                    })?
+                } else {
+                    authenticated_caller_persona(&store, &actor)
+                        .map_err(fail)?
+                        .ok_or_else(|| {
+                            Reply::fail("invalid_operand", "Specify a persona ID or name.", name)
+                        })?
+                };
                 let accs = store.accomplishments_for(&p.persona_id, 20).map_err(fail)?;
                 // Strict Comment 551 isolation: ONLY return notes matching caller's current project_id!
                 let notes = store
@@ -129,6 +230,7 @@ impl Runner<'_> {
             }
             "persona.note_self" => {
                 let actor = self.participant()?;
+                let human = is_persona_operator(self, &actor);
                 let pid = proj_id_opt.ok_or_else(|| {
                     Reply::fail(
                         "invalid_project",
@@ -136,19 +238,12 @@ impl Runner<'_> {
                         name,
                     )
                 })?;
-                let target = x["target"]
-                    .as_str()
-                    .map(str::to_string)
-                    .or_else(|| caller_persona_selector(self, &actor))
-                    .ok_or_else(|| Reply::fail("caller_unavailable", "Cannot determine caller persona.", name))?;
                 let body = x["body"]
                     .as_str()
                     .ok_or_else(|| Reply::fail("invalid_operand", "Provide note body.", name))?;
                 let store = PersonaStore::open(store_dir, true).map_err(fail)?;
-                let persona = store
-                    .resolve(&target)
-                    .map_err(fail)?
-                    .ok_or_else(|| Reply::fail("not_found", &format!("Unknown persona '{target}'."), name))?;
+                let persona =
+                    resolve_owned_target(&store, &actor, human, x["target"].as_str(), name)?;
                 let actor_id = actor["id"].as_str().unwrap_or(&persona.persona_id);
                 let note = store
                     .record_self_note(&pid, &persona.persona_id, body, actor_id)
@@ -157,9 +252,8 @@ impl Runner<'_> {
             }
             "persona.award" => {
                 let actor = self.participant()?;
-                let human = actor["kind"] == "account" || self.config.caller.operator;
+                let human = is_persona_operator(self, &actor);
                 let actor_id = actor["id"].as_str().unwrap_or("unknown");
-                let actor_pid = caller_persona_selector(self, &actor);
                 let to = x["to"]
                     .as_str()
                     .ok_or_else(|| Reply::fail("invalid_operand", "Provide recipient persona (--to).", name))?;
@@ -172,8 +266,26 @@ impl Runner<'_> {
                     .ok_or_else(|| Reply::fail("invalid_operand", "Provide --accomplishment.", name))?;
                 let issue_id = x["issue_id"].as_i64();
                 let bonus = x["bonus"].as_bool().unwrap_or(false) && human;
+                if !human {
+                    let iid = issue_id.ok_or_else(|| {
+                        Reply::fail(
+                            "forbidden",
+                            "Only a human operator or the bound ticket supervisor (--issue <id>) may mint coin awards.",
+                            name,
+                        )
+                    })?;
+                    let task_path = self.task_path()?;
+                    crate::api::tasks::issues::todo::verify_supervisor_award_authority(
+                        &task_path,
+                        iid,
+                        &actor,
+                    )?;
+                }
                 let pid = proj_id_opt.unwrap_or_else(|| "global".into());
                 let store = PersonaStore::open(store_dir, true).map_err(fail)?;
+                let caller_pid = authenticated_caller_persona(&store, &actor)
+                    .map_err(fail)?
+                    .map(|p| p.persona_id);
                 let (updated, seq) = perks::award_verified_coins(
                     &store,
                     to,
@@ -184,7 +296,7 @@ impl Runner<'_> {
                     issue_id,
                     acc,
                     actor_id,
-                    actor_pid.as_deref(),
+                    caller_pid.as_deref(),
                     human,
                     bonus,
                 )
@@ -193,8 +305,9 @@ impl Runner<'_> {
             }
             "persona.transfer" => {
                 let actor = self.participant()?;
-                let human = actor["kind"] == "account" || self.config.caller.operator;
+                let human = is_persona_operator(self, &actor);
                 let actor_id = actor["id"].as_str().unwrap_or("unknown");
+                let store = PersonaStore::open(store_dir, true).map_err(fail)?;
                 let from = if let Some(f) = x["from"].as_str() {
                     if !human {
                         return Err(Reply::fail(
@@ -205,9 +318,16 @@ impl Runner<'_> {
                     }
                     f.to_string()
                 } else {
-                    caller_persona_selector(self, &actor).ok_or_else(|| {
-                        Reply::fail("caller_unavailable", "Cannot verify caller persona for transfer.", name)
-                    })?
+                    authenticated_caller_persona(&store, &actor)
+                        .map_err(fail)?
+                        .ok_or_else(|| {
+                            Reply::fail(
+                                "caller_unavailable",
+                                "Cannot verify caller persona for transfer.",
+                                name,
+                            )
+                        })?
+                        .persona_id
                 };
                 let to = x["to"]
                     .as_str()
@@ -215,7 +335,6 @@ impl Runner<'_> {
                 let amount = x["amount"]
                     .as_u64()
                     .ok_or_else(|| Reply::fail("invalid_operand", "Provide transfer amount.", name))?;
-                let store = PersonaStore::open(store_dir, true).map_err(fail)?;
                 let (from_p, to_p, delta_h) = perks::transfer_coins(
                     &store,
                     &from,
@@ -234,6 +353,13 @@ impl Runner<'_> {
             }
             "persona.consolidate" => {
                 let actor = self.participant()?;
+                if !is_persona_operator(self, &actor) {
+                    return Err(Reply::fail(
+                        "forbidden",
+                        "Only a human operator may consolidate personas.",
+                        name,
+                    ));
+                }
                 let actor_id = actor["id"].as_str().unwrap_or("unknown");
                 let from = x["from"]
                     .as_str()
@@ -248,20 +374,19 @@ impl Runner<'_> {
             }
             "persona.perk" => {
                 let actor = self.participant()?;
+                let human = is_persona_operator(self, &actor);
                 let actor_id = actor["id"].as_str().unwrap_or("unknown");
-                let target = x["target"]
-                    .as_str()
-                    .map(str::to_string)
-                    .or_else(|| caller_persona_selector(self, &actor))
-                    .ok_or_else(|| Reply::fail("caller_unavailable", "Cannot determine caller persona.", name))?;
                 let perk = x["perk"].as_str().unwrap_or("");
                 let store = PersonaStore::open(store_dir, true).map_err(fail)?;
+                let target_p =
+                    resolve_owned_target(&store, &actor, human, x["target"].as_str(), name)?;
+                let target = &target_p.persona_id;
                 match perk {
                     "custom_name" => {
                         let val = x["value"].as_str().ok_or_else(|| {
                             Reply::fail("invalid_operand", "Provide new name.", name)
                         })?;
-                        let p = perks::purchase_custom_name(&store, store_dir, &target, val, actor_id)
+                        let p = perks::purchase_custom_name(&store, store_dir, target, val, actor_id)
                             .map_err(fail)?;
                         Ok(Reply::ok(json!({ "persona": p })))
                     }
@@ -269,7 +394,7 @@ impl Runner<'_> {
                         let val = x["value"].as_str().ok_or_else(|| {
                             Reply::fail("invalid_operand", "Provide color.", name)
                         })?;
-                        let p = perks::purchase_custom_color(&store, store_dir, &target, val, actor_id)
+                        let p = perks::purchase_custom_color(&store, store_dir, target, val, actor_id)
                             .map_err(fail)?;
                         Ok(Reply::ok(json!({ "persona": p })))
                     }
@@ -283,7 +408,7 @@ impl Runner<'_> {
                         let (p, dir, manifest) = perks::propose_independent_project(
                             &store,
                             store_dir,
-                            &target,
+                            target,
                             slug,
                             title,
                             perk == "scratch_creation",
@@ -305,6 +430,14 @@ impl Runner<'_> {
                 }
             }
             "persona.reincarnate" => {
+                let actor = self.participant()?;
+                if !is_persona_operator(self, &actor) {
+                    return Err(Reply::fail(
+                        "forbidden",
+                        "Only a human operator or launcher may invoke persona.reincarnate.",
+                        name,
+                    ));
+                }
                 let run_id = x["run_id"]
                     .as_str()
                     .filter(|s| !s.is_empty())

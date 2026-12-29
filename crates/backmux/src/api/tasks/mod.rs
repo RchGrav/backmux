@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 impl Runner<'_> {
-    fn task_path(&self) -> Result<PathBuf, Reply> {
+    pub(in crate::api) fn task_path(&self) -> Result<PathBuf, Reply> {
         let invalid = || {
             Reply::fail(
                 "invalid_project",

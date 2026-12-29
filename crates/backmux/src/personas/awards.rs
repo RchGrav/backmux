@@ -47,15 +47,40 @@ pub fn award_verified_coins(
                 recipient.consolidated_into.as_deref().unwrap_or("")
             ));
         }
-        // Invariant 1: Zero self-certified minting.
+        // Invariant 1: Zero self-certified minting across BOTH resolved persona_id AND run_id.
         if !human {
-            if let Some(ap) = actor_persona_id {
-                if ap.eq_ignore_ascii_case(&recipient.persona_id) {
-                    return Err("self_certified_minting_forbidden: agents cannot mint coins for themselves.".into());
+            let mut actor_tokens: Vec<&str> = Vec::new();
+            if let Some(ap) = actor_persona_id.map(str::trim).filter(|s| !s.is_empty()) {
+                actor_tokens.push(ap);
+            }
+            let aid = actor_id.trim();
+            if !aid.is_empty() {
+                actor_tokens.push(aid);
+                if let Some(rest) = aid.strip_prefix("process:") {
+                    for seg in rest.split(':') {
+                        if seg.len() == 12 && seg.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            actor_tokens.push(seg);
+                        }
+                    }
                 }
             }
-            if actor_id.eq_ignore_ascii_case(&recipient.persona_id) {
-                return Err("self_certified_minting_forbidden: agents cannot mint coins for themselves.".into());
+            for tok in actor_tokens {
+                if tok.eq_ignore_ascii_case(&recipient.persona_id)
+                    || tok.eq_ignore_ascii_case(recipient_selector.trim())
+                {
+                    return Err(
+                        "self_certified_minting_forbidden: agents cannot mint coins for themselves."
+                            .into(),
+                    );
+                }
+                if let Some(leased) = store.resolve_active_run(tok)? {
+                    if leased.persona_id.eq_ignore_ascii_case(&recipient.persona_id) {
+                        return Err(
+                            "self_certified_minting_forbidden: agents cannot mint coins for themselves."
+                                .into(),
+                        );
+                    }
+                }
             }
         }
         // Prevent double-minting TicketCompletion for the same (project_id, issue_id).

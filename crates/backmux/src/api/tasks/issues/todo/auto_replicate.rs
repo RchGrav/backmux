@@ -1,6 +1,7 @@
 //! Canonical `project_id` resolution, local project index, and event-driven
 //! Todo replication actor (`Notify`-based, zero polling loops) (#131).
 use super::{failure, now, open, replicate, Journal, Result};
+use crate::events::DirWatcher;
 use crate::peer_mesh::session_pool;
 use crate::project::Project;
 use rusqlite::{params, OptionalExtension};
@@ -8,11 +9,21 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
+use tokio::io::unix::AsyncFd;
 use tokio::sync::{watch, Notify};
+
+struct TasksWatcherFd(DirWatcher);
+
+impl AsRawFd for TasksWatcherFd {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.fd()
+    }
+}
 
 static COMMIT_NOTIFY: OnceLock<Arc<Notify>> = OnceLock::new();
 
@@ -146,7 +157,9 @@ pub(super) fn ensure_project_id(
 
 /// Spawn a cancellation-safe, event-driven replication actor that pushes local
 /// Todo journal commits to all active `PeerSessionPool` peers whenever a commit
-/// lands or a peer reconnects. Registers notifications *before* checking state.
+/// lands (in-process via `Notify` OR cross-process via OS `DirWatcher` on the
+/// Todo store tasks directory) or a peer reconnects.
+/// Registers all notifications (`enable()` + `DirWatcher`) *before* checking state.
 pub(crate) fn spawn_replication_actor(
     store_dir: PathBuf,
     journal_path: PathBuf,
@@ -156,12 +169,37 @@ pub(crate) fn spawn_replication_actor(
     tokio::spawn(async move {
         let commits = commit_notify();
         let peers_changed = session_pool::session_notify();
+        // Arm OS directory watcher on the tasks dir BEFORE the first pass so
+        // separate-process CLI writes (`backmux todo ...`) wake the web actor.
+        let tasks_dir = journal_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| store_dir.join("tasks"));
+        let _ = std::fs::create_dir_all(&tasks_dir);
+        let _ = std::fs::set_permissions(&tasks_dir, std::fs::Permissions::from_mode(0o700));
+        let mut dir_fd = DirWatcher::database_dirs(&[tasks_dir.as_path()])
+            .ok()
+            .filter(|w| w.fd() >= 0)
+            .and_then(|w| {
+                // SAFETY: `TasksWatcherFd` owns `DirWatcher`, whose fd stays valid for `AsyncFd`.
+                unsafe {
+                    AsyncFd::register_with_interest(
+                        TasksWatcherFd(w),
+                        tokio::io::Interest::READABLE,
+                    )
+                }
+                .ok()
+            });
+
         loop {
-            // Subscribe before inspecting state so no commit or connect edge is missed.
+            // Subscribe AND enable waiters BEFORE checking state or running `spawn_blocking`
+            // so no `notify_waiters()` edge during the push is ever lost.
             let commit_fut = commits.notified();
             let peer_fut = peers_changed.notified();
             tokio::pin!(commit_fut);
             tokio::pin!(peer_fut);
+            commit_fut.as_mut().enable();
+            peer_fut.as_mut().enable();
 
             let active = session_pool::active_peer_ids();
             if !active.is_empty() {
@@ -186,14 +224,41 @@ pub(crate) fn spawn_replication_actor(
                 .await;
             }
 
-            tokio::select! {
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
-                        break;
+            if let Some(ref mut afd) = dir_fd {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = &mut commit_fut => {}
+                    _ = &mut peer_fut => {}
+                    ready = afd.readable_mut() => {
+                        match ready {
+                            Ok(mut guard) => {
+                                let changed = guard.get_inner_mut().0.drain();
+                                guard.clear_ready();
+                                if !changed {
+                                    continue;
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => {
+                                dir_fd = None;
+                            }
+                        }
                     }
                 }
-                _ = &mut commit_fut => {}
-                _ = &mut peer_fut => {}
+            } else {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = &mut commit_fut => {}
+                    _ = &mut peer_fut => {}
+                }
             }
         }
     })

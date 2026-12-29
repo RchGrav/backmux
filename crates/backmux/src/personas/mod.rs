@@ -6,13 +6,19 @@ pub mod awards;
 pub mod cli;
 #[cfg(feature = "ai")]
 pub mod help_read;
+#[cfg(feature = "ai")]
+pub mod leases;
 pub mod lottery;
+#[cfg(feature = "ai")]
+mod notes;
 #[cfg(feature = "ai")]
 pub mod perks;
 #[cfg(feature = "ai")]
 pub mod store;
 #[cfg(all(test, feature = "ai"))]
 mod tests;
+#[cfg(all(test, feature = "ai"))]
+mod tests_hardening;
 
 use serde::{Deserialize, Serialize};
 

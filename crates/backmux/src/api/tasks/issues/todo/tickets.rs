@@ -240,17 +240,15 @@ impl Journal {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                if !create {
-                    supervisor_gate::enforce_transition(
-                        self,
-                        id,
-                        &prev_state,
-                        state,
-                        &note,
-                        actor,
-                        human,
-                    )?;
-                }
+                supervisor_gate::enforce_transition(
+                    self,
+                    id,
+                    &prev_state,
+                    state,
+                    &note,
+                    actor,
+                    human,
+                )?;
                 self.db
                     .execute(
                         "UPDATE issues SET state=?,duplicate_of=NULL WHERE id=?",
@@ -324,7 +322,17 @@ impl Journal {
                     .as_i64()
                     .ok_or_else(|| invalid("Supply related."))?,
             )?,
-            "labels" | "priority" | "assign" | "block" | "unblock" => {
+            "assign" => {
+                supervisor_gate::enforce_assign(
+                    self,
+                    id,
+                    x["note"].as_str().unwrap_or(""),
+                    actor,
+                    human,
+                )?;
+                return self.record_issue("issue.update", x, actor, human);
+            }
+            "labels" | "priority" | "block" | "unblock" => {
                 return self.record_issue("issue.update", x, actor, human)
             }
             _ => return Err(invalid("Unknown Todo update.")),

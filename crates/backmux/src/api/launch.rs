@@ -340,37 +340,41 @@ impl Runner<'_> {
 
     pub(super) fn launch(
         &self,
-        #[allow(unused_mut)] mut plan: LaunchPlan,
+        plan: LaunchPlan,
         policy: Option<String>,
     ) -> Result<LaunchReceipt, Reply> {
-        #[cfg(feature = "ai")]
-        self.apply_persona_reincarnation(&mut plan);
         let mode = plan.mode;
-        self.publish(
-            Plan::Launch {
-                plan: Box::new(plan),
-                policy,
-            },
-            move |r: &LaunchReceipt, req| {
-                r.mode == mode
-                    && if r.system_store {
-                        req.allow_system
-                    } else {
-                        req.store == r.execution.store
-                    }
-            },
-        )
-        .map(|(receipt, _)| receipt)
+        #[cfg(feature = "ai")]
+        let persona_meta = self.extract_persona_launch_meta(&plan);
+        let receipt = self
+            .publish(
+                Plan::Launch {
+                    plan: Box::new(plan),
+                    policy,
+                },
+                move |r: &LaunchReceipt, req| {
+                    r.mode == mode
+                        && if r.system_store {
+                            req.allow_system
+                        } else {
+                            req.store == r.execution.store
+                        }
+                },
+            )
+            .map(|(receipt, _)| receipt)?;
+        #[cfg(feature = "ai")]
+        if let Some(meta) = persona_meta {
+            self.bind_persona_after_launch(&receipt, meta);
+        }
+        Ok(receipt)
     }
 
     #[cfg(feature = "ai")]
-    fn apply_persona_reincarnation(&self, plan: &mut LaunchPlan) {
+    fn extract_persona_launch_meta(&self, plan: &LaunchPlan) -> Option<PersonaLaunchMeta> {
         if self.config.store_dir.as_os_str().is_empty() {
-            return;
+            return None;
         }
-        let Some(prog) = plan.argv.first().map(String::as_str) else {
-            return;
-        };
+        let prog = plan.argv.first().map(String::as_str)?;
         let bin = Path::new(prog)
             .file_name()
             .and_then(|s| s.to_str())
@@ -378,10 +382,21 @@ impl Runner<'_> {
             .to_ascii_lowercase();
         let known_harness = matches!(
             bin.as_str(),
-            "claude" | "codex" | "gemini" | "agy" | "antigravity" | "aider" | "copilot" | "cursor" | "cursor-agent" | "opencode" | "goose" | "cline"
+            "claude"
+                | "codex"
+                | "gemini"
+                | "agy"
+                | "antigravity"
+                | "aider"
+                | "copilot"
+                | "cursor"
+                | "cursor-agent"
+                | "opencode"
+                | "goose"
+                | "cline"
         );
         if !known_harness && !plan.env.contains_key("BACKMUX_HARNESS_THREAD_ID") {
-            return;
+            return None;
         }
         let thread_id = plan
             .env
@@ -389,25 +404,59 @@ impl Runner<'_> {
             .or_else(|| plan.env.get("CLAUDE_SESSION_ID"))
             .or_else(|| plan.env.get("BACKMUX_HARNESS_THREAD_ID"))
             .cloned();
-        let explicit_persona = plan.env.get("BACKMUX_PERSONA_ID").cloned();
-        let node_id = crate::peer_mesh::identity::NodeIdentity::load_or_create(&self.config.store_dir)
-            .map(|n| n.node_id)
-            .unwrap_or_else(|_| "local".into());
-        let run_hint = format!("launch_{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
-        if let Ok((persona, reincarnated)) = crate::personas::claim_or_reincarnate_on_launch(
-            &self.config.store_dir,
-            &run_hint,
-            &node_id,
-            plan.name.as_deref(),
-            thread_id.as_deref(),
-            explicit_persona.as_deref(),
-            None,
-        ) {
-            plan.env
-                .insert("BACKMUX_PERSONA_ID".into(), persona.persona_id);
-            if plan.name.is_none() && reincarnated {
-                plan.name = Some(persona.display_name);
+        let allow_explicit = self
+            .participant()
+            .ok()
+            .is_some_and(|actor| super::persona_api::is_persona_operator(self, &actor));
+        let explicit_persona = if allow_explicit {
+            plan.env.get("BACKMUX_PERSONA_ID").cloned()
+        } else {
+            None
+        };
+        Some(PersonaLaunchMeta {
+            requested_name: plan.name.clone(),
+            thread_id,
+            explicit_persona,
+        })
+    }
+
+    #[cfg(feature = "ai")]
+    fn bind_persona_after_launch(&self, receipt: &LaunchReceipt, meta: PersonaLaunchMeta) {
+        let node_id =
+            crate::peer_mesh::identity::NodeIdentity::load_or_create(&self.config.store_dir)
+                .map(|n| n.node_id)
+                .unwrap_or_else(|_| "local".into());
+        let run_id = receipt.run_id.id();
+        let pid = (receipt.pid > 0).then_some(receipt.pid);
+        if let Ok((persona, _reincarnated)) =
+            crate::personas::perks::claim_or_reincarnate_on_launch_with_pid(
+                &self.config.store_dir,
+                run_id,
+                &node_id,
+                meta.requested_name.as_deref(),
+                meta.thread_id.as_deref(),
+                meta.explicit_persona.as_deref(),
+                pid,
+                None,
+            )
+        {
+            #[cfg(feature = "http")]
+            {
+                let _ = crate::peer_mesh::aliases::record_alias_update(
+                    &self.config.store_dir,
+                    &node_id,
+                    run_id,
+                    Some(&persona.persona_id),
+                    &persona.display_name,
+                );
             }
         }
     }
+}
+
+#[cfg(feature = "ai")]
+struct PersonaLaunchMeta {
+    requested_name: Option<String>,
+    thread_id: Option<String>,
+    explicit_persona: Option<String>,
 }

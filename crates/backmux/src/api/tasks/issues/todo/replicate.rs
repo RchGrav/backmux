@@ -429,19 +429,31 @@ fn sync_one_peer(
                 pushed_applied += res["applied"].as_u64().unwrap_or(0);
                 pushed_skipped += res["skipped"].as_u64().unwrap_or(0);
             }
+            let prev_pushed = last_pushed;
             last_pushed = last_pushed.max(next_seq);
-            let j = open(path, true)?;
-            let _ = merge_legacy_cursor_rows(&j, &cursor_key, peer, peer_sid.as_deref());
-            j.db.execute(
-                "INSERT INTO todo_sync_cursors(peer,peer_store_id,last_pulled_seq,last_pushed_seq,updated_ms)
-                 VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(peer) DO UPDATE SET
-                   peer_store_id=COALESCE(excluded.peer_store_id,todo_sync_cursors.peer_store_id),
-                   last_pushed_seq=MAX(todo_sync_cursors.last_pushed_seq,excluded.last_pushed_seq),
-                   updated_ms=excluded.updated_ms",
-                params![cursor_key, peer_sid, last_pulled, last_pushed, now()],
-            )
-            .map_err(failure)?;
+            let cursor_exists: bool = {
+                let j = open(path, false)?;
+                j.db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM todo_sync_cursors WHERE peer=?1)",
+                    [&cursor_key],
+                    |r| r.get(0),
+                )
+                .unwrap_or(false)
+            };
+            if has_events || last_pushed > prev_pushed || !cursor_exists {
+                let j = open(path, true)?;
+                let _ = merge_legacy_cursor_rows(&j, &cursor_key, peer, peer_sid.as_deref());
+                j.db.execute(
+                    "INSERT INTO todo_sync_cursors(peer,peer_store_id,last_pulled_seq,last_pushed_seq,updated_ms)
+                     VALUES(?1,?2,?3,?4,?5)
+                     ON CONFLICT(peer) DO UPDATE SET
+                       peer_store_id=COALESCE(excluded.peer_store_id,todo_sync_cursors.peer_store_id),
+                       last_pushed_seq=MAX(todo_sync_cursors.last_pushed_seq,excluded.last_pushed_seq),
+                       updated_ms=excluded.updated_ms",
+                    params![cursor_key, peer_sid, last_pulled, last_pushed, now()],
+                )
+                .map_err(failure)?;
+            }
             if page["has_more"] != true {
                 break;
             }

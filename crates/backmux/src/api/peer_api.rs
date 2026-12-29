@@ -83,9 +83,9 @@ impl Runner<'_> {
             .as_ref()
             .and_then(|p| p["name"].as_str().map(str::to_string))
             .or_else(|| std::env::var("BACKMUX_NAME").ok().filter(|s| !s.is_empty()));
-        let persona_id = std::env::var("BACKMUX_PERSONA_ID")
-            .ok()
-            .filter(|s| !s.trim().is_empty());
+        let persona_id = participant
+            .as_ref()
+            .and_then(|p| p["persona_id"].as_str().map(str::to_string));
         let sender = display_name
             .clone()
             .or_else(|| run_id.clone())

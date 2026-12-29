@@ -11,6 +11,7 @@ pub mod cli;
 pub mod handshake;
 pub mod identity;
 pub mod mux;
+mod mux_proto;
 pub mod relay;
 pub mod roster;
 pub mod session_pool;
@@ -20,6 +21,8 @@ pub mod transport_wss;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_hardening;
 #[cfg(test)]
 mod tests_lan_sync;
 

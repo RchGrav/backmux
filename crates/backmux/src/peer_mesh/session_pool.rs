@@ -11,15 +11,20 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use tokio::sync::Notify;
+use tokio::sync::{mpsc, Notify};
+
+const ALIAS_BROADCAST_QUEUE_CAP: usize = 64;
 
 struct PoolInner {
     sessions: Mutex<HashMap<String, MuxHandle>>,
     changed: Arc<Notify>,
 }
 
+type AliasBroadcastMsg = (Vec<String>, Value);
+
 static POOL: OnceLock<PoolInner> = OnceLock::new();
 static SHARED_RT: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+static ALIAS_TX: OnceLock<Option<mpsc::Sender<AliasBroadcastMsg>>> = OnceLock::new();
 
 fn pool() -> &'static PoolInner {
     POOL.get_or_init(|| PoolInner {
@@ -28,15 +33,7 @@ fn pool() -> &'static PoolInner {
     })
 }
 
-/// Shared lazy Tokio runtime for synchronous callers (`todo.sync`, `peer_api`),
-/// avoiding per-RPC thread-pool creation/teardown overhead.
-pub fn run_async<F, T>(fut: F) -> Result<T, String>
-where
-    F: std::future::Future<Output = Result<T, String>>,
-{
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        return tokio::task::block_in_place(|| handle.block_on(fut));
-    }
+fn shared_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
     let rt = SHARED_RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -46,9 +43,29 @@ where
             .map_err(|e| format!("cannot start peer mesh runtime: {e}"))
     });
     match rt {
-        Ok(runtime) => runtime.block_on(fut),
+        Ok(runtime) => Ok(runtime),
         Err(e) => Err(e.clone()),
     }
+}
+
+/// Shared lazy Tokio runtime for synchronous callers (`todo.sync`, `peer_api`),
+/// avoiding per-RPC thread-pool creation/teardown overhead.
+pub fn run_async<F, T>(fut: F) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>> + Send,
+    T: Send,
+{
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+            return tokio::task::block_in_place(|| handle.block_on(fut));
+        }
+        return std::thread::scope(|s| {
+            s.spawn(|| shared_runtime()?.block_on(fut))
+                .join()
+                .unwrap_or_else(|_| Err("peer mesh async worker panicked".into()))
+        });
+    }
+    shared_runtime()?.block_on(fut)
 }
 
 /// Register a live authenticated bidirectional `MuxHandle` (inbound or outbound)
@@ -155,8 +172,38 @@ pub async fn send_msg(
     Ok((transport.to_string(), receipt))
 }
 
+async fn dispatch_alias_broadcast(peers: Vec<String>, payload: Value) {
+    let mut tasks = Vec::with_capacity(peers.len());
+    for peer_id in peers {
+        if let Some(mux) = get_active(&peer_id) {
+            let p = payload.clone();
+            tasks.push(tokio::spawn(async move {
+                let _ = mux.rpc("peer.alias_updated", p, Duration::from_secs(5)).await;
+            }));
+        }
+    }
+    for t in tasks {
+        let _ = t.await;
+    }
+}
+
+fn alias_broadcast_tx() -> Option<&'static mpsc::Sender<AliasBroadcastMsg>> {
+    ALIAS_TX
+        .get_or_init(|| {
+            let rt = shared_runtime().ok()?;
+            let (tx, mut rx) = mpsc::channel::<AliasBroadcastMsg>(ALIAS_BROADCAST_QUEUE_CAP);
+            rt.spawn(async move {
+                while let Some((peers, payload)) = rx.recv().await {
+                    dispatch_alias_broadcast(peers, payload).await;
+                }
+            });
+            Some(tx)
+        })
+        .as_ref()
+}
+
 /// Broadcast a local alias rename event (`peer.alias_updated`) over all active peer cords.
-/// Event-driven and non-blocking (spawns bounded async sends; zero polling).
+/// Genuinely non-blocking across both `current_thread`/`multi_thread` Tokio runtimes and sync callers.
 pub fn broadcast_alias_updated(
     node_id: &str,
     run_id: &str,
@@ -173,14 +220,11 @@ pub fn broadcast_alias_updated(
         "persona_id": persona_id,
         "display_name": display_name,
     });
-    let _ = run_async(async move {
-        for peer_id in peers {
-            if let Some(mux) = get_active(&peer_id) {
-                let _ = mux
-                    .rpc("peer.alias_updated", payload.clone(), Duration::from_secs(5))
-                    .await;
-            }
-        }
-        Ok(())
-    });
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(dispatch_alias_broadcast(peers, payload));
+        return;
+    }
+    if let Some(tx) = alias_broadcast_tx() {
+        let _ = tx.try_send((peers, payload));
+    }
 }

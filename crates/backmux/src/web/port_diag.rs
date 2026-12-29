@@ -1,17 +1,29 @@
 //! Actionable same-UID port conflict diagnostics for `backmux web` / peer listeners (#131).
 //!
 //! When `TcpListener::bind` fails with `EADDRINUSE`, inspects same-UID listening
-//! TCP sockets (`lsof` on macOS, `/proc/net/tcp*` + `/proc/<pid>/fd` on Linux)
-//! and reports exact owning `PID`, executable `comm`, bound `addr:port`, and
-//! concrete recovery commands.
+//! TCP sockets (`lsof -b` on macOS with a 2s bounded timeout inside `spawn_blocking`,
+//! `/proc/net/tcp*` + `/proc/<pid>/fd` on Linux) and reports exact owning `PID`,
+//! executable `comm`, bound `addr:port`, and concrete recovery commands.
 use std::net::SocketAddr;
+use std::time::Duration;
 use tokio::net::TcpListener;
+
+const LSOF_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PortOwner {
     pub pid: u32,
     pub comm: String,
     pub addr: String,
+}
+
+/// Suggest a valid non-privileged alternative port distinct from `port` (safely wrapping `65535`).
+pub fn suggest_alt_port(port: u16) -> u16 {
+    if port == u16::MAX {
+        1024
+    } else {
+        port.saturating_add(1).max(1024)
+    }
 }
 
 /// Bind `addr` or return an actionable diagnostic naming any same-UID process holding the port.
@@ -22,7 +34,16 @@ pub(super) async fn bind_listener_with_diag(
     match TcpListener::bind(addr).await {
         Ok(listener) => Ok(listener),
         Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
-            Err(format_addr_in_use(label, addr, &err))
+            let port = addr.port();
+            let owners = tokio::time::timeout(
+                LSOF_TIMEOUT,
+                tokio::task::spawn_blocking(move || find_same_uid_port_owners(port)),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+            Err(format_addr_in_use_with_owners(label, addr, &err, &owners))
         }
         Err(err) => Err(format!("Failed to bind {label} {addr}: {err}")),
     }
@@ -31,7 +52,16 @@ pub(super) async fn bind_listener_with_diag(
 /// Format an actionable `EADDRINUSE` diagnostic including same-UID socket owner lookup.
 pub fn format_addr_in_use(label: &str, addr: SocketAddr, err: &std::io::Error) -> String {
     let owners = find_same_uid_port_owners(addr.port());
-    let alt_port = addr.port().saturating_add(1).max(1024);
+    format_addr_in_use_with_owners(label, addr, err, &owners)
+}
+
+fn format_addr_in_use_with_owners(
+    label: &str,
+    addr: SocketAddr,
+    err: &std::io::Error,
+    owners: &[PortOwner],
+) -> String {
+    let alt_port = suggest_alt_port(addr.port());
     if let Some(owner) = owners.first() {
         format!(
             "Failed to bind {label} {addr}: {err}. Port {} is already held by same-UID process '{}' (PID {}, {}). Recovery: stop it (`kill {}`), bind another port (`backmux web --https-addr {}:{}`), or use SSH-cord peer mode (`backmux peer join --ssh ...`).",
@@ -54,24 +84,95 @@ pub fn format_addr_in_use(label: &str, addr: SocketAddr, err: &std::io::Error) -
     }
 }
 
+/// Read all stdout from a spawned child with a strict OS `poll(2)` deadline (zero busy-wait),
+/// killing and reaping the child if it exceeds `timeout`.
+#[cfg(target_os = "macos")]
+fn read_child_stdout_bounded(
+    mut child: std::process::Child,
+    timeout: Duration,
+) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::time::Instant;
+
+    let mut stdout = child.stdout.take()?;
+    let fd = stdout.as_raw_fd();
+    let deadline = Instant::now() + timeout;
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        let ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pfd, 1, ms.max(1)) };
+        if rc < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        if rc == 0 {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        match stdout.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                out.extend_from_slice(&buf[..n]);
+                if out.len() > 256 * 1024 {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let _ = child.wait();
+    Some(out)
+}
+
 /// Find same-UID processes currently listening on TCP `port` on macOS (invoked only on `EADDRINUSE`).
+/// Uses `-b` to avoid blocking on dead kernel/FUSE/NFS mounts and enforces a 2s bounded timeout.
 #[cfg(target_os = "macos")]
 pub fn find_same_uid_port_owners(port: u16) -> Vec<PortOwner> {
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     let uid = unsafe { libc::geteuid() };
     let mut owners = Vec::new();
-    let out = Command::new("/usr/sbin/lsof")
+    let Ok(child) = Command::new("/usr/sbin/lsof")
         .args([
+            "-b",
             "-nP",
             &format!("-iTCP:{port}"),
             "-sTCP:LISTEN",
             "-Fpcnu",
         ])
-        .output();
-    let Ok(out) = out else {
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
         return owners;
     };
-    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(bytes) = read_child_stdout_bounded(child, LSOF_TIMEOUT) else {
+        return owners;
+    };
+    let text = String::from_utf8_lossy(&bytes);
     let mut cur_pid: Option<u32> = None;
     let mut cur_comm = String::new();
     let mut cur_uid: Option<u32> = None;
@@ -190,5 +291,13 @@ mod tests {
         );
         assert!(err.contains(&addr.port().to_string()));
         assert!(err.contains("kill "));
+    }
+
+    #[test]
+    fn alt_port_wraps_safely_from_65535() {
+        assert_eq!(suggest_alt_port(8787), 8788);
+        assert_eq!(suggest_alt_port(80), 1024);
+        assert_eq!(suggest_alt_port(65535), 1024);
+        assert_ne!(suggest_alt_port(65535), 65535);
     }
 }

@@ -322,9 +322,13 @@ int backmux_cli_main(int argc, char **argv) {
     } else if (!strcmp(canon, "save")) {
         rc = backmux_cmd_save_action(&inv, &user_store, &system_store, cmd_argv[0]);
     } else if (!strcmp(canon, "rename")) {
-        if (cmd_argc == 2 && !strcmp(cmd_argv[0], "--self")) {
+        if (cmd_argc == 2 && !strcmp(cmd_argv[0], "--self") && cmd_argv[1][0] != '-') {
             char *self_argv[3] = {"rename", "--self", cmd_argv[1]};
             rc = bm_cli_operation("agents", 3, self_argv);
+        } else if (cmd_argv[0][0] == '-' || cmd_argv[1][0] == '-') {
+            const char *bad = cmd_argv[0][0] == '-' ? cmd_argv[0] : cmd_argv[1];
+            fprintf(stderr, "backmux: error: unknown flag '%s'\n%s\n", bad, backmux_cli_command_usage(command));
+            rc = BACKMUX_EXIT_USAGE;
         } else {
             rc = cli_refuse_verb_name(cmd_argv[1]);
             if (rc == 0) rc = backmux_cmd_rename_action(&inv, &user_store, &system_store, cmd_argv[0], cmd_argv[1]);

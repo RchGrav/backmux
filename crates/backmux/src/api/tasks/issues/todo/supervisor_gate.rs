@@ -33,7 +33,7 @@ fn has_column(j: &Journal, table: &str, col: &str) -> Result<bool> {
     Ok(found)
 }
 
-/// Idempotently add supervision and bounty-pool columns to `todo_tickets`.
+/// Idempotently add supervision, bounty-pool, and assignee-history schema to the Todo journal.
 pub(super) fn ensure_schema(j: &Journal) -> Result<()> {
     for (col, ty) in [
         ("supervisor_id", "TEXT"),
@@ -48,6 +48,139 @@ pub(super) fn ensure_schema(j: &Journal) -> Result<()> {
             )
             .map_err(failure)?;
         }
+    }
+    j.db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS todo_assignee_history(
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           issue INTEGER NOT NULL REFERENCES issues(id),
+           assignee TEXT NOT NULL,
+           assigned_by TEXT NOT NULL,
+           ts_ms INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_assignee_hist_issue ON todo_assignee_history(issue, id);",
+    )
+    .map_err(failure)?;
+    Ok(())
+}
+
+/// Persist an assignee token into `todo_assignee_history` (idempotent per issue/assignee pair).
+pub(super) fn record_assignee_history(
+    j: &Journal,
+    issue_id: i64,
+    assignee: &str,
+    assigned_by: &str,
+) -> Result<()> {
+    let clean = assignee.trim();
+    if clean.is_empty() {
+        return Ok(());
+    }
+    let _ = j.db.execute(
+        "INSERT INTO todo_assignee_history(issue,assignee,assigned_by,ts_ms)
+         SELECT ?1,?2,?3,?4
+         WHERE NOT EXISTS(
+           SELECT 1 FROM todo_assignee_history WHERE issue=?1 AND lower(assignee)=lower(?2)
+         )",
+        params![issue_id, clean, assigned_by, super::now()],
+    );
+    Ok(())
+}
+
+/// Enforce supervisor conflict-of-interest checks and preserve assignee history on `todo assign`.
+pub(super) fn enforce_assign(
+    j: &Journal,
+    id: i64,
+    new_assignee: &str,
+    actor: &Value,
+    human: bool,
+) -> Result<()> {
+    let actor_id = actor["id"].as_str().unwrap_or("unknown");
+    // Always preserve the outgoing assignee in history before any overwrite so a
+    // supervisor who was previously assigned cannot reassign away and self-approve.
+    if let Ok(cur) = j.summary(id) {
+        if let Some(prev) = cur["assignee"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            record_assignee_history(j, id, prev, actor_id)?;
+        }
+    }
+    let target = new_assignee.trim();
+    if !target.is_empty() {
+        record_assignee_history(j, id, target, actor_id)?;
+    }
+    if human {
+        return Ok(());
+    }
+    let Some(sup_id) = ticket_supervisor_id(j, id)? else {
+        return Ok(());
+    };
+    let is_supervisor = caller_matches_supervisor(&sup_id, actor);
+    if !is_supervisor {
+        if let Ok(cur) = j.summary(id) {
+            let st = cur["state"].as_str().unwrap_or("");
+            if matches!(
+                st,
+                "Supervisor Review" | "Human Review" | "Merging" | "Done" | "Closed"
+            ) {
+                return Err(Reply::fail(
+                    "supervised_ticket_requires_supervisor_review",
+                    &format!(
+                        "Ticket #{id} is supervised by {sup_id} and currently in '{st}'; workers cannot reassign it."
+                    ),
+                    "todo",
+                ));
+            }
+        }
+        return Ok(());
+    }
+    // Bound supervisor cannot assign a supervised ticket to themselves or reassign away to wash conflict.
+    if !target.is_empty()
+        && (target.eq_ignore_ascii_case(&sup_id)
+            || actor_canonical_tokens(actor)
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(target)))
+    {
+        return Err(Reply::fail(
+            "self_approval_forbidden",
+            &format!(
+                "Supervisor {sup_id} cannot assign supervised ticket #{id} to themselves."
+            ),
+            "todo",
+        ));
+    }
+    Ok(())
+}
+
+/// Verify that a non-human caller calling `persona.award --issue <id>` is the bound
+/// supervisor of `<id>` and has no conflict of interest as an assignee/implementer.
+pub(super) fn verify_supervisor_award_authority(
+    j: &Journal,
+    issue_id: i64,
+    actor: &Value,
+) -> Result<()> {
+    let Some(sup_id) = ticket_supervisor_id(j, issue_id)? else {
+        return Err(Reply::fail(
+            "forbidden",
+            &format!(
+                "Ticket #{issue_id} has no bound supervisor; only a human operator may mint coin awards for it."
+            ),
+            "persona.award",
+        ));
+    };
+    if !caller_matches_supervisor(&sup_id, actor) {
+        return Err(Reply::fail(
+            "forbidden",
+            &format!(
+                "Only a human operator or ticket #{issue_id}'s bound supervisor ({sup_id}) may mint coin awards."
+            ),
+            "persona.award",
+        ));
+    }
+    if caller_matches_assignee(j, issue_id, actor) {
+        return Err(Reply::fail(
+            "self_certified_minting_forbidden",
+            &format!(
+                "Supervisor {sup_id} cannot mint coins for ticket #{issue_id} where they were an assignee or implementer."
+            ),
+            "persona.award",
+        ));
     }
     Ok(())
 }
@@ -124,6 +257,17 @@ pub(super) fn maybe_award_on_done(
         return;
     };
     let meta = ticket_meta(j, issue_id).unwrap_or_default();
+    // Non-human coin minting on Done requires being the ticket's bound supervisor
+    // (never unsupervised self-minting or worker collusion).
+    if !human {
+        let Some(ref sup_id) = meta.supervisor_id else {
+            return;
+        };
+        if !caller_matches_supervisor(sup_id, actor) || caller_matches_assignee(j, issue_id, actor)
+        {
+            return;
+        }
+    }
     let priority = out["issue"]["priority"].as_str().unwrap_or("normal");
     let coins = meta
         .coin_bounty
@@ -167,6 +311,7 @@ pub(super) fn maybe_award_on_done(
 }
 
 /// Inherit `supervisor_id` from an explicit `parent` or `related` ticket when not specified.
+/// Non-human callers may NEVER clear OR override an inherited `supervisor_id`.
 pub(super) fn resolve_inherited_supervisor(
     j: &Journal,
     explicit: Option<&str>,
@@ -174,6 +319,16 @@ pub(super) fn resolve_inherited_supervisor(
     related_issue: Option<i64>,
     human: bool,
 ) -> Result<Option<String>> {
+    let inherited = if let Some(pid) = parent_issue {
+        ticket_supervisor_id(j, pid)?
+    } else {
+        None
+    }
+    .or(if let Some(rid) = related_issue {
+        ticket_supervisor_id(j, rid)?
+    } else {
+        None
+    });
     if let Some(raw) = explicit {
         let trimmed = raw.trim();
         if trimmed.eq_ignore_ascii_case("none") || trimmed.is_empty() {
@@ -186,19 +341,22 @@ pub(super) fn resolve_inherited_supervisor(
                 "todo",
             ));
         }
+        if !human {
+            if let Some(ref inh) = inherited {
+                if !inh.eq_ignore_ascii_case(trimmed) {
+                    return Err(Reply::fail(
+                        "supervisor_override_forbidden",
+                        &format!(
+                            "Subtask inherits supervisor_id '{inh}' from parent/related ticket; non-human callers cannot override it to '{trimmed}'."
+                        ),
+                        "todo",
+                    ));
+                }
+            }
+        }
         return Ok(Some(trimmed.to_string()));
     }
-    if let Some(pid) = parent_issue {
-        if let Some(sup) = ticket_supervisor_id(j, pid)? {
-            return Ok(Some(sup));
-        }
-    }
-    if let Some(rid) = related_issue {
-        if let Some(sup) = ticket_supervisor_id(j, rid)? {
-            return Ok(Some(sup));
-        }
-    }
-    Ok(None)
+    Ok(inherited)
 }
 
 /// Compute initial `(coin_bounty, bounty_pool_remaining)` enforcing anti-splitting rules:
@@ -283,29 +441,47 @@ fn caller_matches_supervisor(sup_id: &str, actor: &Value) -> bool {
 fn caller_matches_assignee(j: &Journal, id: i64, actor: &Value) -> bool {
     let tokens = actor_canonical_tokens(actor);
     let actor_name = actor["name"].as_str().map(str::trim).unwrap_or("");
+    let matches_str = |cand: &str| {
+        let c = cand.trim();
+        !c.is_empty()
+            && (tokens.iter().any(|t| t.eq_ignore_ascii_case(c))
+                || (!actor_name.is_empty() && actor_name.eq_ignore_ascii_case(c)))
+    };
     if let Ok(summary) = j.summary(id) {
-        if let Some(assignee) = summary["assignee"].as_str().map(str::trim) {
-            if !assignee.is_empty()
-                && (tokens.iter().any(|t| t.eq_ignore_ascii_case(assignee))
-                    || (!actor_name.is_empty() && actor_name.eq_ignore_ascii_case(assignee)))
-            {
+        if let Some(assignee) = summary["assignee"].as_str() {
+            if matches_str(assignee) {
                 return true;
             }
         }
     }
-    if let Ok(Some(last_impl)) = j
+    if let Ok(mut stmt) = j
         .db
-        .query_row(
-            "SELECT agent FROM todo_runs WHERE issue=?1 AND role='implementation' ORDER BY run DESC LIMIT 1",
-            [id],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()
+        .prepare("SELECT agent FROM todo_runs WHERE issue=?1 AND role='implementation'")
     {
-        if tokens.iter().any(|t| t.eq_ignore_ascii_case(&last_impl))
-            || (!actor_name.is_empty() && actor_name.eq_ignore_ascii_case(&last_impl))
-        {
-            return true;
+        if let Ok(rows) = stmt.query_map([id], |r| r.get::<_, String>(0)) {
+            if rows.flatten().any(|a| matches_str(&a)) {
+                return true;
+            }
+        }
+    }
+    if let Ok(mut stmt) = j
+        .db
+        .prepare("SELECT assignee FROM todo_assignee_history WHERE issue=?1")
+    {
+        if let Ok(rows) = stmt.query_map([id], |r| r.get::<_, String>(0)) {
+            if rows.flatten().any(|a| matches_str(&a)) {
+                return true;
+            }
+        }
+    }
+    if let Ok(mut stmt) = j
+        .db
+        .prepare("SELECT note FROM issue_events WHERE issue=?1 AND action IN ('assign','start') AND note IS NOT NULL")
+    {
+        if let Ok(rows) = stmt.query_map([id], |r| r.get::<_, String>(0)) {
+            if rows.flatten().any(|a| matches_str(&a)) {
+                return true;
+            }
         }
     }
     false
@@ -402,94 +578,5 @@ pub(super) fn enforce_transition(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::tasks::issues::todo::open;
-    use serde_json::json;
-    use std::path::Path;
-
-    #[test]
-    fn supervisor_gate_blocks_worker_bypass_and_self_approval_and_requires_structured_escalation() {
-        let j = open(Path::new("/missing-backmux-test/sup_gate"), false).unwrap();
-        let sup = json!({"id":"process:s1:aaaaaaaaaaaa","process":"aaaaaaaaaaaa","persona_id":"ag_111111111111","name":"sup_lead"});
-        let worker = json!({"id":"process:s1:bbbbbbbbbbbb","process":"bbbbbbbbbbbb","persona_id":"ag_222222222222","name":"worker_one"});
-        let human_actor = json!({"id":"account:501","kind":"account"});
-
-        // Create supervised parent epic
-        let epic = j
-            .write_ticket(
-                true,
-                &json!({"title":"Parent Epic","priority":"high","supervisor":"ag_111111111111"}),
-                &human_actor,
-                true,
-            )
-            .unwrap()["issue"]["id"]
-            .as_i64()
-            .unwrap();
-
-        // Worker-created subtask inherits supervisor_id and draws from parent bounty pool
-        let sub = j
-            .write_ticket(
-                true,
-                &json!({"title":"Subtask","priority":"normal","parent":epic}),
-                &worker,
-                false,
-            )
-            .unwrap()["issue"]["id"]
-            .as_i64()
-            .unwrap();
-        assert_eq!(ticket_supervisor_id(&j, sub).unwrap().as_deref(), Some("ag_111111111111"));
-        // Worker cannot override --coins on creation
-        assert!(j
-            .write_ticket(
-                true,
-                &json!({"title":"Inflated","coins":500,"parent":epic}),
-                &worker,
-                false
-            )
-            .is_err());
-
-        // Worker can move to in-progress (normalized!) and supervisor-review
-        j.write_ticket(false, &json!({"id":sub,"action":"state","state":"in-progress"}), &worker, false).unwrap();
-        assert_eq!(j.summary(sub).unwrap()["state"], "In Progress");
-
-        // Worker cannot bypass supervisor into Human Review, Merging, or Done
-        for forbidden in ["Human Review", "Merging", "Done", "done"] {
-            let err = j
-                .write_ticket(false, &json!({"id":sub,"action":"state","state":forbidden}), &worker, false)
-                .unwrap_err();
-            assert_eq!(err.body["error"]["code"], "supervised_ticket_requires_supervisor_review");
-        }
-
-        // Worker -> Supervisor Review succeeds
-        j.write_ticket(false, &json!({"id":sub,"action":"state","state":"supervisor_review"}), &worker, false).unwrap();
-        assert_eq!(j.summary(sub).unwrap()["state"], "Supervisor Review");
-
-        // Bound supervisor escalating without 4 structured fields is rejected
-        let esc_err = j
-            .write_ticket(false, &json!({"id":sub,"action":"state","state":"Human Review","note":"looks good"}), &sup, false)
-            .unwrap_err();
-        assert_eq!(esc_err.body["error"]["code"], "escalation_context_required");
-
-        // Bound supervisor escalating with all 4 structured fields succeeds
-        let good_note = "Decision Question: Ship v1?\nOptions & Risks: A vs B\nSupervisor Recommendation: Ship A\nIndependently Verified Evidence: 56/56 tests pass";
-        j.write_ticket(false, &json!({"id":sub,"action":"state","state":"Human Review","note":good_note}), &sup, false).unwrap();
-        assert_eq!(j.summary(sub).unwrap()["state"], "Human Review");
-
-        // Bound supervisor self-approval rejected if supervisor is also assignee
-        let self_t = j
-            .write_ticket(true, &json!({"title":"Self Ticket","supervisor":"ag_111111111111"}), &human_actor, true)
-            .unwrap()["issue"]["id"]
-            .as_i64()
-            .unwrap();
-        j.db.execute("UPDATE issues SET assignee='ag_111111111111' WHERE id=?1", [self_t]).unwrap();
-        let sa_err = j
-            .write_ticket(false, &json!({"id":self_t,"action":"state","state":"Done"}), &sup, false)
-            .unwrap_err();
-        assert_eq!(sa_err.body["error"]["code"], "self_approval_forbidden");
-
-        // Human operator override always succeeds
-        j.write_ticket(false, &json!({"id":self_t,"action":"state","state":"Done"}), &human_actor, true).unwrap();
-        assert_eq!(j.summary(self_t).unwrap()["state"], "Done");
-    }
-}
+#[path = "supervisor_gate_tests.rs"]
+mod tests;

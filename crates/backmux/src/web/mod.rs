@@ -26,6 +26,7 @@ pub mod peer_ws;
 pub mod port_diag;
 pub mod proxy_proto;
 pub mod server;
+pub mod server_config;
 pub mod server_loops;
 pub mod sessions;
 pub mod spake2p;

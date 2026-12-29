@@ -79,11 +79,56 @@ pub fn exact_integer_weights(candidates: &[&PersonaAccount]) -> (Vec<u128>, u128
     (weights, total)
 }
 
-/// Run one deterministic reincarnation draw using `random_u64` (CSPRNG in prod, seeded in tests).
+/// Unbiased uniform integer in `[0, bound)` using 128-bit rejection sampling.
+/// `next_u128` supplies uniform 128-bit words (`OsRng` in production, deterministic PRNG in tests).
+pub fn uniform_u128_below(bound: u128, mut next_u128: impl FnMut() -> u128) -> u128 {
+    debug_assert!(bound > 0);
+    if bound <= 1 {
+        return 0;
+    }
+    // threshold = 2^128 mod bound = (-bound mod 2^128) mod bound.
+    // Every `r >= threshold` lies in an exact multiple of `bound`, eliminating modulo bias
+    // and ensuring 100% reachability even when `bound > u64::MAX`.
+    let threshold = bound.wrapping_neg() % bound;
+    loop {
+        let r = next_u128();
+        if r >= threshold {
+            return r % bound;
+        }
+    }
+}
+
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Run one deterministic reincarnation draw using `seed` (expanded via SplitMix64 to 128-bit words).
 /// Returns `None` when no eligible persona exists (caller should mint a fresh `0`-coin persona).
 pub fn select_reincarnation(
     accounts: &[PersonaAccount],
-    random_u64: u64,
+    seed: u64,
+    next_seq: u64,
+) -> Option<DrawOutcome> {
+    let mut st = seed;
+    select_reincarnation_with_rng(
+        accounts,
+        || {
+            let hi = u128::from(splitmix64(&mut st));
+            let lo = u128::from(splitmix64(&mut st));
+            (hi << 64) | lo
+        },
+        next_seq,
+    )
+}
+
+/// Run one reincarnation draw using unbiased 128-bit rejection sampling from `next_u128`.
+pub fn select_reincarnation_with_rng(
+    accounts: &[PersonaAccount],
+    next_u128: impl FnMut() -> u128,
     next_seq: u64,
 ) -> Option<DrawOutcome> {
     let mut eligible_indices: Vec<usize> = accounts
@@ -125,14 +170,7 @@ pub fn select_reincarnation(
     } else {
         let refs: Vec<&PersonaAccount> = eligible_indices.iter().map(|&i| &accounts[i]).collect();
         let (weights, total) = exact_integer_weights(&refs);
-        // Map uniform u64 into [0, total) without float drift.
-        let target = if total <= u128::from(u64::MAX) {
-            u128::from(random_u64) % total
-        } else {
-            // Scale 64-bit uniform draw smoothly across larger total.
-            let step = (total / u128::from(u64::MAX)).max(1);
-            (u128::from(random_u64).saturating_mul(step)) % total
-        };
+        let target = uniform_u128_below(total, next_u128);
         let mut acc: u128 = 0;
         let mut chosen = eligible_indices[eligible_indices.len() - 1];
         for (&idx, &w) in eligible_indices.iter().zip(weights.iter()) {
@@ -292,5 +330,69 @@ mod tests {
         cons.consolidated_into = Some("ag_dddddddddddd".into());
         assert!(!is_eligible_for_draw(&cons));
         assert!(select_reincarnation(&[cons], 0, 1).is_none());
+    }
+
+    #[test]
+    fn unbiased_128bit_sampling_reaches_all_candidates_when_total_exceeds_u64_max() {
+        // Distinct prime-rich (5 + H_i) denominators force LCM and total >> u64::MAX.
+        let heats: [u32; 20] = [
+            2, 6, 8, 12, 14, 18, 24, 26, 32, 36, 38, 42, 48, 54, 56, 62, 66, 68, 74, 78,
+        ];
+        let accounts: Vec<PersonaAccount> = heats
+            .iter()
+            .enumerate()
+            .map(|(i, &h)| mk(&format!("ag_{i:012x}"), 10, h, 0))
+            .collect();
+        let refs: Vec<&PersonaAccount> = accounts.iter().collect();
+        let (weights, total) = exact_integer_weights(&refs);
+        assert!(
+            total > u128::from(u64::MAX),
+            "expected total > u64::MAX, got {total}"
+        );
+
+        // Verify rejection sampling drops values < threshold = (2^128) % bound.
+        let bound = u128::from(u64::MAX) + (u128::from(u64::MAX) / 2) + 7;
+        let threshold = bound.wrapping_neg() % bound;
+        assert!(threshold > 0);
+        let mut seq = [0u128, threshold - 1, threshold + 42].into_iter();
+        let picked = uniform_u128_below(bound, || seq.next().unwrap());
+        assert_eq!(picked, (threshold + 42) % bound);
+
+        // Empirical uniformity check across 20,000 draws: every candidate (including trailing ones)
+        // must be selected and match its theoretical share closely.
+        let mut counts = vec![0usize; accounts.len()];
+        let trials = 20_000usize;
+        let mut st = 0x1234_5678_9abc_def0u64;
+        for _ in 0..trials {
+            let draw = select_reincarnation_with_rng(
+                &accounts,
+                || {
+                    let hi = u128::from(splitmix64(&mut st));
+                    let lo = u128::from(splitmix64(&mut st));
+                    (hi << 64) | lo
+                },
+                1,
+            )
+            .unwrap();
+            let idx = accounts
+                .iter()
+                .position(|a| a.persona_id == draw.winner_persona_id)
+                .unwrap();
+            counts[idx] += 1;
+        }
+        // Trailing candidates (previously 0% reachable when total > u64::MAX) must all be hit
+        // and match theoretical expectation within 5 sigma.
+        for (i, &c) in counts.iter().enumerate() {
+            let expected = (weights[i] as f64 / total as f64) * (trials as f64);
+            let sigma = (expected * (1.0 - weights[i] as f64 / total as f64)).sqrt().max(1.0);
+            assert!(
+                c > 0,
+                "candidate {i} was never selected (expected {expected:.1})"
+            );
+            assert!(
+                ((c as f64) - expected).abs() <= 5.0 * sigma + 5.0,
+                "candidate {i} count {c} deviated from expected {expected:.1} (sigma={sigma:.1})"
+            );
+        }
     }
 }

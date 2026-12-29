@@ -68,24 +68,31 @@ async fn dispatch_request(
                 .await
                 .unwrap_or_else(|e| Err(format!("peer.info worker failed: {e}")))
             } else if method == "peer.alias_updated" {
-                let peer_node = handle.peer_node_id().to_string();
-                tokio::task::spawn_blocking(move || {
-                    let run_id = params["run_id"].as_str().unwrap_or("");
-                    let display_name = params["display_name"].as_str().unwrap_or("");
-                    let persona_id = params["persona_id"].as_str();
-                    if run_id.is_empty() || display_name.is_empty() {
-                        return Err("peer.alias_updated requires run_id and display_name".into());
-                    }
-                    let node = params["node_id"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(&peer_node);
-                    let entry =
-                        record_alias_update(&store_dir, node, run_id, persona_id, display_name)?;
-                    serde_json::to_value(entry).map_err(|e| e.to_string())
-                })
-                .await
-                .unwrap_or_else(|e| Err(format!("peer.alias_updated worker failed: {e}")))
+                if !caps.messaging {
+                    Err("capability_denied: messaging not granted".into())
+                } else {
+                    let peer_node = handle.peer_node_id().to_string();
+                    tokio::task::spawn_blocking(move || {
+                        let run_id = params["run_id"].as_str().unwrap_or("");
+                        let display_name = params["display_name"].as_str().unwrap_or("");
+                        let persona_id = params["persona_id"].as_str();
+                        if run_id.is_empty() || display_name.is_empty() {
+                            return Err("peer.alias_updated requires run_id and display_name".into());
+                        }
+                        // Always bind alias updates strictly to the authenticated peer_node_id;
+                        // never trust caller-supplied params["node_id"].
+                        let entry = record_alias_update(
+                            &store_dir,
+                            &peer_node,
+                            run_id,
+                            persona_id,
+                            display_name,
+                        )?;
+                        serde_json::to_value(entry).map_err(|e| e.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("peer.alias_updated worker failed: {e}")))
+                }
             } else if method == "todo.sync" || method.starts_with("todo.") {
                 if !caps.todo_sync {
                     Err("capability_denied: todo_sync not granted".into())
@@ -223,12 +230,15 @@ fn deliver_local_msg(
         meta.sender_run_id.as_deref().filter(|s| !s.is_empty()),
         meta.sender_display_name.as_deref().filter(|s| !s.is_empty()),
     ) {
-        let snode = meta
-            .sender_node_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(peer_node_id);
-        let _ = record_alias_update(store_dir, snode, run_id, meta.sender_persona_id.as_deref(), dname);
+        // Always record sender alias strictly under the authenticated peer_node_id,
+        // never trusting caller-supplied meta.sender_node_id.
+        let _ = record_alias_update(
+            store_dir,
+            peer_node_id,
+            run_id,
+            meta.sender_persona_id.as_deref(),
+            dname,
+        );
     }
     let sender_label = meta
         .sender_display_name
@@ -261,7 +271,7 @@ fn deliver_local_msg(
                 "delivered": true,
                 "target": inbox_name,
                 "from": from,
-                "sender_node_id": meta.sender_node_id.as_deref().unwrap_or(peer_node_id),
+                "sender_node_id": peer_node_id,
                 "sender_run_id": meta.sender_run_id,
                 "sender_persona_id": meta.sender_persona_id,
                 "sender_display_name": sender_label,
@@ -279,7 +289,7 @@ fn deliver_local_msg(
                         "target": run_id,
                         "target_display_name": display_name,
                         "from": from,
-                        "sender_node_id": meta.sender_node_id.as_deref().unwrap_or(peer_node_id),
+                        "sender_node_id": peer_node_id,
                         "sender_run_id": meta.sender_run_id,
                         "sender_persona_id": meta.sender_persona_id,
                         "sender_display_name": sender_label,

@@ -1,9 +1,9 @@
-//! Strictly read-only `backmux help` dossier query and project-scoped self-note helpers (#133).
-use super::store::{ledger_path, PersonaStore};
+//! Strictly read-only `backmux help` dossier query, active-lease lookup for
+//! `Runner::participant()`, and project-scoped self-note helpers (#133).
+use super::store::PersonaStore;
 use super::{AccomplishmentRecord, HelpPersonaCard, SelfNoteRecord, MAX_PROJECT_NOTES_RING};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
-use std::time::Duration;
 
 pub(crate) fn row_to_acc(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccomplishmentRecord> {
     Ok(AccomplishmentRecord {
@@ -80,7 +80,28 @@ pub(crate) fn read_project_notes_conn(
     Ok(rows)
 }
 
+/// Strictly read-only active-lease lookup (`run_id -> persona_id`) for `Runner::participant()`.
+/// NEVER creates directories, lock files, or database files when absent.
+pub(crate) fn lookup_active_persona_id(store_dir: &Path, run_id: &str) -> Option<String> {
+    let rid = run_id.trim();
+    if store_dir.as_os_str().is_empty() || rid.is_empty() {
+        return None;
+    }
+    let store = PersonaStore::open_readonly(store_dir).ok()??;
+    store
+        .db
+        .query_row(
+            "SELECT persona_id FROM persona_active_leases WHERE lower(run_id)=lower(?1)",
+            [rid],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+}
+
 /// Strictly read-only returning-agent dossier query for `backmux help` (Comment 551).
+/// Uses shared read-only access (zero `SQLITE_BUSY` vs concurrent writers) and
 /// NEVER creates directories, lock files, or database files when absent!
 pub fn read_only_help_card(
     store_dir: &Path,
@@ -88,33 +109,14 @@ pub fn read_only_help_card(
     env_persona_id: Option<&str>,
     current_project_id: Option<&str>,
 ) -> Option<HelpPersonaCard> {
-    let dir = store_dir.join("personas");
-    let dir_meta = dir.symlink_metadata().ok()?;
-    if !dir_meta.is_dir() {
-        return None;
-    }
-    let path = dir.canonicalize().ok()?.join("ledger.sqlite");
-    let meta = path.symlink_metadata().ok()?;
-    if !meta.is_file() || meta.len() == 0 {
-        return None;
-    }
-    let _ = ledger_path;
-    let db = Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .ok()?;
-    let _ = db.busy_timeout(Duration::from_millis(50));
+    let store = PersonaStore::open_readonly(store_dir).ok()??;
+    let db = &store.db;
 
-    let pid = env_persona_id
+    // Prefer bound run_id lease over environment hint so real process identity always wins.
+    let pid = run_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            let rid = run_id?.trim();
-            if rid.is_empty() {
-                return None;
-            }
+        .and_then(|rid| {
             db.query_row(
                 "SELECT persona_id FROM persona_active_leases WHERE lower(run_id)=lower(?1)",
                 [rid],
@@ -123,6 +125,12 @@ pub fn read_only_help_card(
             .optional()
             .ok()
             .flatten()
+        })
+        .or_else(|| {
+            env_persona_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
         })?;
 
     let account = db
@@ -147,9 +155,9 @@ pub fn read_only_help_card(
         )
         .unwrap_or(1);
 
-    let accomplishments = read_accomplishments(&db, &account.persona_id, 3).unwrap_or_default();
+    let accomplishments = read_accomplishments(db, &account.persona_id, 3).unwrap_or_default();
     let project_notes =
-        read_project_notes_conn(&db, &account.persona_id, current_project_id).unwrap_or_default();
+        read_project_notes_conn(db, &account.persona_id, current_project_id).unwrap_or_default();
 
     Some(HelpPersonaCard {
         account,
