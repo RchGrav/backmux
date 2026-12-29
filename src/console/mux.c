@@ -275,10 +275,19 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
     mux_weather_tick(m);
     if (bm_scene_due(m->presenter, m->now) == 0) m->dirty = true;
+    bool uncapped = false;
+    {
+        static int v = -1;
+        if (v < 0) {
+            const char *e = getenv("BACKMUX_UNCAPPED");
+            v = (e && e[0] == '1' && e[1] == '\0') ? 1 : 0;
+        }
+        uncapped = v != 0;
+    }
     int hold = 0;
     if (!m->dirty && was_dirty) {
         m->dirty = true;
-        if (pace_output && !mux_play_moving(m) && m->last_render_ms > 0 && m->now - m->last_render_ms < MUX_FRAME_MS) {
+        if (pace_output && !uncapped && !mux_play_moving(m) && m->last_render_ms > 0 && m->now - m->last_render_ms < MUX_FRAME_MS) {
             hold = (int)(MUX_FRAME_MS - (m->now - m->last_render_ms));
             m->output_only_dirty = true;
         }
@@ -360,7 +369,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->fd_count = nf + console->bus_count;
     bool play_moving = mux_play_moving(m);
     bool moving = (!hold && m->dirty) || mux_floats_step(m) || play_moving || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
-    wait->refresh = play_moving ? MUX_PLAY_FRAME_MS : moving ? MUX_FRAME_MS : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
+    wait->refresh = play_moving ? (uncapped ? 0 : MUX_PLAY_FRAME_MS) : moving ? (uncapped ? 0 : MUX_FRAME_MS) : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
     if (mux_export_needs_probe(m)) fold_due(&wait->refresh, MUX_LOOK_MS);
     if (m->todo) fold_due(&wait->refresh, bm_todo_due_ms(m->todo));
     fold_due(&wait->refresh, mux_play_due(m));

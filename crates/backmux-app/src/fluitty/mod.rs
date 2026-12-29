@@ -43,9 +43,24 @@ extern "C" fn bm_scene_prepare(
 }
 use crate::cell::BackmuxCell;
 use cells::project;
-use fluitty_host_adapter::HostOutputSession;
+use fluitty_host_adapter::{FluittyScheduler, HostOutputSession};
 use fluitty_scene_api::*;
 use std::ffi::c_void;
+use std::sync::Arc;
+
+pub(super) fn shared_host_scheduler() -> Arc<FluittyScheduler> {
+    if std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1") {
+        let hw = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 16) as u16)
+            .unwrap_or(4);
+        Arc::new(FluittyScheduler::with_workers(hw))
+    } else {
+        let w = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 4) as u16)
+            .unwrap_or(2);
+        Arc::new(FluittyScheduler::from_policy(w, PerformancePolicy::Auto))
+    }
+}
 
 struct Sink {
     #[cfg(feature = "fx")]
@@ -69,6 +84,7 @@ type WriteAll = unsafe extern "C" fn(i32, *const c_void, usize) -> i32;
 // Presentation planes are updated only for committed graph damage.
 #[derive(Default)]
 struct Grid {
+    scheduler: Option<Arc<FluittyScheduler>>,
     desktop: Option<retained::Desktop>,
     cells: Vec<CellRecord>,
     clusters: ClusterTable,
@@ -191,8 +207,9 @@ unsafe extern "C" fn bm_present_frame(
     let links = Osc8LinkTable::new();
     let slot = unsafe { &mut *handle };
     if slot.is_null() {
+        let scheduler = shared_host_scheduler();
         *slot = Box::into_raw(Box::new(Sink {
-            presenter: HostOutputSession::new(
+            presenter: HostOutputSession::with_scheduler(
                 ViewProfile {
                     endpoint_id: 1,
                     epoch: 1,
@@ -201,11 +218,15 @@ unsafe extern "C" fn bm_present_frame(
                     ..Default::default()
                 },
                 PerformancePolicy::Uncapped,
+                Arc::clone(&scheduler),
             ),
             #[cfg(feature = "fx")]
             scene: None,
+            grid: Grid {
+                scheduler: Some(scheduler),
+                ..Grid::default()
+            },
             revision: 0,
-            grid: Grid::default(),
         }))
         .cast();
     }

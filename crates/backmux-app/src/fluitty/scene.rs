@@ -54,18 +54,40 @@ pub(super) struct Scene {
 }
 
 impl Scene {
-    fn new(mut profile: ViewProfile, rows: u16, cols: u16, now: i64) -> Option<Self> {
+    #[cfg(test)]
+    fn new(profile: ViewProfile, rows: u16, cols: u16, now: i64) -> Option<Self> {
+        Self::with_scheduler(
+            profile,
+            rows,
+            cols,
+            now,
+            Arc::new(FluittyScheduler::with_workers(2)),
+        )
+    }
+
+    fn with_scheduler(
+        mut profile: ViewProfile,
+        rows: u16,
+        cols: u16,
+        now: i64,
+        scheduler: Arc<FluittyScheduler>,
+    ) -> Option<Self> {
         profile.rows = rows;
         profile.cols = cols;
-        let engine = HostEngineSession::new(
+        let engine = HostEngineSession::with_scheduler(
             1,
             profile,
             WorldConfig {
-                policy: PerformancePolicy::Uncapped,
+                policy: if std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1") {
+                    PerformancePolicy::Uncapped
+                } else {
+                    PerformancePolicy::Auto
+                },
                 max_particles: 131072,
-                worker_threads: 2,
+                worker_threads: scheduler.configured_workers(),
                 ..Default::default()
             },
+            Arc::clone(&scheduler),
         )
         .ok()?;
         let calm = EnvironmentReport {
@@ -75,7 +97,10 @@ impl Scene {
         };
         Some(Self {
             engine,
-            source: Grid::default(),
+            source: Grid {
+                scheduler: Some(scheduler),
+                ..Grid::default()
+            },
             views: Vec::new(),
             ink: Vec::new(),
             dirty: Vec::new(),
@@ -145,13 +170,21 @@ impl Scene {
         if self.due.is_none() {
             self.last = now;
         }
+        static UNCAPPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let uncapped =
+            *UNCAPPED.get_or_init(|| std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1"));
         let next = environment::between(self.start, self.target, now - self.onset);
         if self.environment && self.current != next {
             self.engine.apply_environment_report(&next);
         }
         self.current = next;
         // Limit suspended-client debt. Ordinary late frames retain elapsed time.
-        let elapsed = (now - self.last).clamp(0, 250);
+        let raw_elapsed = (now - self.last).clamp(0, 250);
+        let elapsed = if uncapped {
+            raw_elapsed.max(16)
+        } else {
+            raw_elapsed
+        };
         if elapsed > 0 {
             self.engine.step_ns(elapsed as u64 * 1_000_000);
         }
@@ -164,6 +197,9 @@ impl Scene {
         // Stay on the clock's phase across ordinary late frames. Never
         // request a train of catch-up repaints after a suspended terminal.
         self.due = wake.map(|ms| {
+            if uncapped {
+                return now;
+            }
             let period = ms.max(1);
             let prior = self.due.unwrap_or(now);
             now + period - (now - prior).rem_euclid(period)
@@ -202,11 +238,17 @@ unsafe extern "C" fn bm_scene_prepare(
             if !input.local && !input.snow && input.rain <= 0. && !input.living && !input.snowman {
                 return Some(());
             }
-            s.scene = Some(Scene::new(
+            let shared_sched = s
+                .grid
+                .scheduler
+                .get_or_insert_with(shared_host_scheduler)
+                .clone();
+            s.scene = Some(Scene::with_scheduler(
                 s.presenter.profile().clone(),
                 rows,
                 cols,
                 input.now,
+                shared_sched,
             )?);
         }
         let len = usize::from(rows) * usize::from(cols);

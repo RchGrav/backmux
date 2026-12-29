@@ -124,8 +124,20 @@ fn source_cell(
 }
 
 impl Desktop {
+    #[cfg(test)]
     fn new(rows: u16, cols: u16) -> Option<Self> {
-        let mut graph = RetainedCompositor::new(rows, cols);
+        Self::with_scheduler(rows, cols, None)
+    }
+
+    fn with_scheduler(
+        rows: u16,
+        cols: u16,
+        scheduler: Option<Arc<FluittyScheduler>>,
+    ) -> Option<Self> {
+        let mut graph = match scheduler {
+            Some(sched) => RetainedCompositor::with_scheduler(rows, cols, sched),
+            None => RetainedCompositor::new(rows, cols),
+        };
         let group = graph.alloc_join_group();
         let network = graph.alloc_surface();
         // Split gutters and name rows are outside the PTY rectangles.
@@ -316,14 +328,21 @@ impl Desktop {
         if self.edges == edges && self.style == style && self.titles == titles {
             return Some(());
         }
-        for stroke in self.strokes.drain(..) {
-            self.graph.remove(DrawOwner::Stroke(stroke)).ok()?;
+        let keep = if style.is_some() {
+            edges.len().min(titles.len())
+        } else {
+            0
+        };
+        while self.strokes.len() > keep {
+            if let Some(stroke) = self.strokes.pop() {
+                self.graph.remove(DrawOwner::Stroke(stroke)).ok()?;
+            }
         }
         self.edges = edges.to_vec();
         self.style = style;
         self.titles = titles;
         if let Some(style) = style {
-            for (edge, labels) in edges.iter().zip(&self.titles) {
+            for (idx, (edge, labels)) in edges.iter().zip(&self.titles).enumerate() {
                 let Edge {
                     top,
                     left,
@@ -331,7 +350,13 @@ impl Desktop {
                     right,
                     heavy,
                 } = *edge;
-                let id = self.graph.alloc_stroke();
+                let id = if let Some(&existing) = self.strokes.get(idx) {
+                    existing
+                } else {
+                    let fresh = self.graph.alloc_stroke();
+                    self.strokes.push(fresh);
+                    fresh
+                };
                 let bounds = CellRect::new(
                     top,
                     left,
@@ -353,7 +378,6 @@ impl Desktop {
                         labels.clone(),
                     )
                     .ok()?;
-                self.strokes.push(id);
             }
         }
         Some(())
@@ -392,7 +416,7 @@ impl Grid {
                 .as_ref()
                 .is_none_or(|d| d.graph.clusters().len() > raw.len());
         if cold {
-            self.desktop = Some(Desktop::new(rows, cols)?);
+            self.desktop = Some(Desktop::with_scheduler(rows, cols, self.scheduler.clone())?);
             self.cells.resize(raw.len(), CellRecord::default());
             self.chrome.resize(raw.len(), CellRecord::default());
             self.clusters.clear();

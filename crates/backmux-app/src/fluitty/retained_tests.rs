@@ -227,3 +227,43 @@ fn zoom_moves_a_second_view_without_recapturing_its_session() {
         .is_none());
     assert!(desk.layers.is_empty());
 }
+
+#[test]
+fn focus_toggle_reuses_split_stroke_ids_in_place_and_trims_removed_frames() {
+    let mut desk = Desktop::new(12, 24).unwrap();
+    let style = StrokeStyle {
+        fg: ColorSpec::truecolor(90, 120, 160),
+        bg: None,
+        attrs: CellAttrs::default(),
+        priority: 0,
+    };
+    let e_a = Edge {
+        top: 0,
+        left: 0,
+        bottom: 11,
+        right: 11,
+        heavy: true,
+    };
+    let e_b = Edge {
+        top: 0,
+        left: 11,
+        bottom: 11,
+        right: 23,
+        heavy: false,
+    };
+    desk.splits(&[e_a, e_b], Some(style), vec![vec![], vec![]])
+        .unwrap();
+    assert_eq!(desk.strokes.len(), 2);
+    let initial_ids = desk.strokes.clone();
+
+    // Flipping focus (`heavy` swapped) updates frames in place without reallocating StrokeIds.
+    let e_a2 = Edge { heavy: false, ..e_a };
+    let e_b2 = Edge { heavy: true, ..e_b };
+    desk.splits(&[e_a2, e_b2], Some(style), vec![vec![], vec![]])
+        .unwrap();
+    assert_eq!(desk.strokes, initial_ids);
+
+    // Closing one pane trims only the trailing StrokeId while retaining the surviving one.
+    desk.splits(&[e_a2], Some(style), vec![vec![]]).unwrap();
+    assert_eq!(desk.strokes, vec![initial_ids[0]]);
+}
