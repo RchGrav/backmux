@@ -6,6 +6,7 @@
 #include "mux_page.h"
 #include "link_lists.h"
 #include "backmux/app.h"
+#include "backmux/app_record_index.h"
 
 #define LINKED_LAYOUT_ROWS 64
 
@@ -173,7 +174,18 @@ void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *s
     int az = machine[0] ? 0 : mux_layout_autoload_zone(m, name);
     if (az) snprintf(auto_in, sizeof(auto_in), ", default for zone %d", az);
     else snprintf(auto_in, sizeof(auto_in), ", manual load");
-    if (!machine[0]) came_from(name, from, sizeof(from));
+    if (!machine[0]) {
+        const struct mux_manager_row_meta *meta = mux_manager_row_info(manager, manager->selected);
+        struct bm_record_index *idx = mux_record_index_get(m);
+        if (meta && meta->layout_from[0])
+            snprintf(from, sizeof(from), "%s", meta->layout_from);
+        else if (idx) {
+            const char *cached = bm_record_index_layout_from(idx, name);
+            if (cached && cached[0]) snprintf(from, sizeof(from), "%s", cached);
+        } else {
+            came_from(name, from, sizeof(from));
+        }
+    }
     if (machine[0]) snprintf(what, wn, "Layout of %s%s: Enter attaches its running terminals here", machine, in);
     else snprintf(what, wn, "Saved layout%s%s%s%s", in, auto_in, from[0] ? "; panes saved from " : "", from);
     int z = mux_view_zone(m);

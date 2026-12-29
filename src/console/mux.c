@@ -1,6 +1,7 @@
 /* Console operations for the Rust compositor loop in backmux-app. */
 #include "mux.h"
 #include "backmux/app.h"
+#include "backmux/app_record_index.h"
 #include "backmux/app_web.h"
 #include "backmux/app_launcher.h"
 #include "mux_export.h"
@@ -84,7 +85,7 @@ static bool last_is_linked(const struct mux *m) {
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, changes_fd, web_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, changes_fd, web_fd, record_index_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons, image;
 };
 
@@ -173,8 +174,9 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     m->watermarks = bm_watermarks_new();
-    *fd_cap = 17 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 18 + 8 + CHAT_MAX_OUTBOUND + 2 + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
+    mux_record_index_open(m);
     m->changes = bm_changes_open(store->base);
     char init_cwd[BACKMUX_PATH_MAX] = "";
     if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
@@ -345,6 +347,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     console->web_fd = -1;
     int wfd = m->web ? bm_web_watch_fd(m->web) : -1;
     if (wfd >= 0) { console->web_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = wfd, .events = POLLIN}; }
+    console->record_index_fd = -1;
+    int rfd = mux_record_index_fd(m);
+    if (rfd >= 0) { console->record_index_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = rfd, .events = POLLIN}; }
     console->link_start = (int)nf;
     console->link_count = mux_link_wait_poll_fds(m, pfds + nf, 8);
     nf += console->link_count;
@@ -358,7 +363,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         };
     }
     console->chat_start = (int)nf;
-    console->chat_count = m->chat ? chat_poll_fds(m->chat, pfds + nf, CHAT_MAX_OUTBOUND) : 0;
+    console->chat_count = m->chat ? chat_poll_fds(m->chat, pfds + nf, CHAT_MAX_OUTBOUND + 2) : 0;
     nf += console->chat_count;
     console->bus_start = (int)nf;
     console->bus_count = bus_poll_fds(m->bus, pfds + nf, BUS_POLL_FDS);
@@ -427,6 +432,9 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     }
     if (ready && console->web_fd >= 0 && (pfds[console->web_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
         if (m->web && bm_web_on_ready(m->web)) m->dirty = true;
+    }
+    if (ready && console->record_index_fd >= 0 && (pfds[console->record_index_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
+        if (mux_record_index_on_ready(m)) m->dirty = true;
     }
     if (ready && console->todo_count > 0 && m->todo) {
         bool hit = false;
@@ -505,6 +513,7 @@ void bm_console_close(struct bm_console *console, int result) {
     mux_play_leave(m);
     mux_image_done(m, true);
     mux_manager_close(m);
+    mux_record_index_close(m);
     if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
     if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }
     if (m->web) { bm_web_close(m->web); m->web = NULL; }

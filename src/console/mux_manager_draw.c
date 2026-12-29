@@ -5,6 +5,7 @@
  * keys for that cell. Also the export dialog. Keys are in
  * mux_manager_keys.c. */
 #include "mux_manager.h"
+#include "backmux/app.h"
 #include "backmux/app_features.h"
 #include "mux_links.h"
 #include "backmux/timecode.h"
@@ -132,8 +133,8 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
     mux_put(m, y, x, 2, layout ? " " : mux_manager_tagged(g, item->id) ? "\u25a0" : "\u25a1", style);
     const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
     if (remote) {
-        struct comp_style swatch = mux_links_style(item->name);
-        swatch.bg = style->bg;
+        int color = mux_manager_remote_color(m, item->name);
+        struct comp_style swatch = {BACKMUX_ATTR_BOLD, bm_link_color_fg((uint8_t)color), style->bg};
         mux_put(m, y, x, 1, "●", &swatch);
     }
     const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : style;
@@ -211,8 +212,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         KEY("s", "Save over"), KEY("d", "Delete"), KEY("n", "New layout");
     } else if (mux_manager_on_remote(m)) {
         bool linked = strcmp(mux_manager_remote_state(m, g->items[g->selected].name), "Remote") != 0;
-        char command[8];
-        mux_manager_remote_command(g->items[g->selected].name, command, sizeof(command));
+        const char *command = g->command ? g->command[g->selected] : "";
         if (!command[0]) { /* a machine that links this one */
             KEY("Enter", "Processes"), KEY("e", "Edit"), KEY("r", "Rename"), KEY("o", "Color"), KEY("n", "New machine");
         } else {
@@ -291,7 +291,19 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
         snprintf(text, size, "%.120s%s%.200s  in %.200s", d->program, d->args[0] ? " " : "", d->args, d->working);
         size_t at = strlen(text);
         /* who holds it from another machine (section 8, rule 9) */
-        if (mux_links_held(m, d->id, machine, sizeof(machine), addr, sizeof(addr), &waiting) && at + 1 < size)
+        const struct mux_manager_row_meta *meta = mux_manager_row_info(g, g->selected);
+        bool held = false;
+        if (meta && meta->held_known) {
+            held = meta->held;
+            if (held) {
+                snprintf(machine, sizeof(machine), "%s", meta->held_machine);
+                snprintf(addr, sizeof(addr), "%s", meta->held_addr);
+                waiting = meta->held_waiting;
+            }
+        } else {
+            held = mux_links_held(m, d->id, machine, sizeof(machine), addr, sizeof(addr), &waiting);
+        }
+        if (held && at + 1 < size)
             (void)!snprintf(text + at, size - at, "  attached on %s%s%s%s%s", machine, strcmp(addr, "-") ? " (" : "",
                             strcmp(addr, "-") ? addr : "", strcmp(addr, "-") ? ")" : "",
                             waiting ? ", waiting for it to reconnect" : "");

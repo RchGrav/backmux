@@ -52,6 +52,7 @@ mod pane_launch;
 #[cfg(all(not(test), feature = "api-core"))]
 mod process;
 mod pty_msg;
+mod record_index;
 #[cfg(all(not(test), feature = "api-core"))]
 mod recordings;
 #[cfg(all(not(test), feature = "monty"))]
