@@ -34,24 +34,67 @@ jobs:
         with:
           fetch-depth: 0
           submodules: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-test-linux
       - name: Install the TUIs the screen tests drive
-        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro strace
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro strace ccache
+      - name: Cache ccache objects
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-release-test-${{ hashFiles('Makefile', 'include/**/*.h') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-release-test-${{ hashFiles('Makefile', 'include/**/*.h') }}-
+            ccache-release-test-
       - name: Check user namespaces for sandbox tests
         run: bash .github/scripts/test_namespaces.sh
-      - name: Build static and dynamic
+      - name: Build static, dynamic, and test binaries once
+        env:
+          CCACHE_COMPRESS: '1'
+          CCACHE_MAXSIZE: 512M
         run: |
-          make clean
-          make -j"$(nproc)"
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          make -j"$(nproc)" \
+            CC="ccache gcc" \
+            CARGO_PROFILE=dev-fast \
+            CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2' \
+            backmux backmux-dynamic backmux-test backmux-shim viewer-demo th6_text stream_probe
+          cargo build --locked --profile dev-fast -p backmux --example terminal-history
+          mkdir -p target/release/examples
+          [ -x target/release/examples/th6_text ] || cp -p target/dev-fast/examples/th6_text target/release/examples/th6_text
+          [ -x target/release/examples/stream_probe ] || cp -p target/dev-fast/examples/stream_probe target/release/examples/stream_probe
           bash tests/test_static_resolver.sh
-          make clean
-          make -j"$(nproc)" backmux-dynamic
+      - name: Upload prebuilt test binary for privilege-delegation-test
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-linux-test-bins
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            backmux-test
+            backmux-shim
+            viewer-demo
+            target/dev-fast/libth.a
+            target/dev-fast/libbackmux_app.a
+            target/dev-fast/examples/th6_text
+            target/dev-fast/examples/stream_probe
+            target/dev-fast/examples/terminal-history
+            target/release/examples/th6_text
+            target/release/examples/stream_probe
       - name: Assert release tests run as non-root
         run: test "$(id -u)" -ne 0
       - name: Run test suite
-        run: make test CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2'
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          make -j"$(nproc)" test \
+            CC="ccache gcc" \
+            CARGO_PROFILE=dev-fast \
+            CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2'
 
   privilege-delegation-test:
     name: Test privilege delegation (non-root, sudo per-test)
+    needs: [test]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -63,8 +106,22 @@ jobs:
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
       - name: Check user namespaces for sandbox tests
         run: bash .github/scripts/test_namespaces.sh
+      - name: Download prebuilt test binaries (zero Rust recompile)
+        uses: actions/download-artifact@v7
+        with:
+          name: release-linux-test-bins
+          path: .
+      - name: Restore executable permissions
+        run: |
+          chmod +x backmux-test backmux-shim viewer-demo \
+            target/dev-fast/examples/th6_text target/dev-fast/examples/stream_probe \
+            target/dev-fast/examples/terminal-history \
+            target/release/examples/th6_text target/release/examples/stream_probe
       - name: Run root-sensitive suite from a non-root sudoer
-        run: bash scripts/test_root.sh
+        run: |
+          BACKMUX_PREBUILT_TEST_BIN="$PWD/backmux-test" \
+            BACKMUX_RUST_ARCHIVE_DIR="$PWD/target/dev-fast" \
+            bash scripts/test_root.sh
 
   # The shims that a --host launch copies to a remote machine
   # (docs/remote.md). Every release binary embeds all four.
@@ -87,6 +144,13 @@ jobs:
           fetch-depth: 0
           submodules: true
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target/shims
+          shared-key: release-shims-${{ matrix.system }}
+          cache-all-crates: true
+
       - name: Install the aarch64 cross compiler
         if: matrix.system == 'linux'
         run: |
@@ -94,8 +158,7 @@ jobs:
 
       - name: Build the shims
         run: |
-          rm -rf remote-builds
-          make clean
+          rm -rf remote-builds obj obj-test gen
           bash scripts/build_remote_builds.sh ${{ matrix.targets }}
 
       - name: Upload the shims
@@ -130,6 +193,13 @@ jobs:
           fetch-depth: 0
           submodules: true
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target/release-size
+          shared-key: release-linux-${{ matrix.target }}
+          cache-all-crates: true
+
       - name: Install compiler and emulator packages
         env:
           TARGET: ${{ matrix.target }}
@@ -141,15 +211,27 @@ jobs:
           esac
           bash .github/scripts/ubuntu_packages.sh "${packages[@]}"
 
-      - name: Install pinned Zig
+      - name: Cache pinned Zig 0.13.0
+        id: zig-cache
         if: endsWith(matrix.target, '-musl-static')
+        uses: actions/cache@v4
+        with:
+          path: ~/zig-cache/zig-linux-x86_64-0.13.0
+          key: zig-linux-x86_64-0.13.0
+
+      - name: Install pinned Zig (on cache miss)
+        if: endsWith(matrix.target, '-musl-static') && steps.zig-cache.outputs.cache-hit != 'true'
         env:
           ZIG_VERSION: 0.13.0
         run: |
+          mkdir -p "$HOME/zig-cache"
           curl -fsSL --retry 4 "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz" -o zig.tar.xz
-          tar -xf zig.tar.xz
-          echo "${PWD}/zig-linux-x86_64-${ZIG_VERSION}" >> "$GITHUB_PATH"
+          tar -xf zig.tar.xz -C "$HOME/zig-cache"
           rm zig.tar.xz
+
+      - name: Add pinned Zig to PATH
+        if: endsWith(matrix.target, '-musl-static')
+        run: echo "${HOME}/zig-cache/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
 
       - name: Download the shims
         uses: actions/download-artifact@v7
@@ -179,31 +261,46 @@ jobs:
 
   build-macos:
     name: Build macOS (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    # Both architectures build natively on mac-studio-arm64 (x86_64 cross-compiles
+    # natively via clang -arch x86_64 + TH_TARGET=x86_64-apple-darwin, eliminating
+    # the 160-min Rosetta 2 LLVM fat-LTO bottleneck) and are serialized with
+    # max-parallel: 1 so they never contend for CPU/RAM on the same Mac Studio.
+    runs-on: [self-hosted, macOS, ARM64, mac-studio-arm64]
     needs: [version, shims]
     strategy:
+      max-parallel: 1
       fail-fast: false
       matrix:
         include:
           - target: macos-arm64
-            runner: [self-hosted, macOS, ARM64, mac-studio-arm64]
             arch: arm64
             uname_m: arm64
+            cc: clang
+            rust_target: ''
           - target: macos-x86_64
-            runner: [self-hosted, macOS, X64, mac-studio-x64]
             arch: x86_64
             uname_m: x86_64
+            cc: 'clang -arch x86_64'
+            rust_target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           submodules: true
 
-      - name: Validate runner architecture
-        run: test "$(uname -m)" = "${{ matrix.uname_m }}"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target/release-size
+          shared-key: release-macos-${{ matrix.arch }}
+          cache-all-crates: true
 
-      - name: Clear stale build outputs
-        run: rm -rf dist remote-builds
+      - name: Ensure Rust cross-compilation target is installed
+        if: matrix.rust_target != ''
+        run: rustup target add "${{ matrix.rust_target }}"
+
+      - name: Clear stale C and dist outputs (preserving Cargo target/ cache)
+        run: rm -rf dist remote-builds obj obj-test gen
 
       - name: Download the shims
         uses: actions/download-artifact@v7
@@ -215,17 +312,45 @@ jobs:
       - name: Check that all four shims are present
         run: for s in linux-x86_64 linux-aarch64 darwin-aarch64 darwin-x86_64; do test -s "remote-builds/$s.gz"; done
 
-      - name: Build macOS binary
+      - name: Build macOS binary once (native arm64 or arm64->x86_64 cross-compile)
+        env:
+          TARGET_CC: ${{ matrix.cc }}
+          TARGET_RUST: ${{ matrix.rust_target }}
         run: |
-          make clean
-          make -j"$(sysctl -n hw.ncpu)" CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' BUILD_SHIM=0 TH_CARGOFLAGS=--lib CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
+          make_args=(
+            -j"$(sysctl -n hw.ncpu)"
+            "CC=${TARGET_CC}"
+            RELEASE_SIZE=1
+            STATIC_LDFLAGS=
+            BUILD_SHIM=0
+            TH_CARGOFLAGS=--lib
+            'CFLAGS=-std=c11 -Wall -Wextra -Wpedantic -Werror'
+          )
+          if [ -n "$TARGET_RUST" ]; then
+            make_args+=("TH_TARGET=${TARGET_RUST}")
+          fi
+          make "${make_args[@]}"
           file backmux
 
-      - name: Run macOS-specific tests
+      - name: Run macOS-specific tests (zero Rust rebuild; x86_64 verified under Rosetta)
         env:
-          BACKMUX_EXPECT_UNAME_M: ${{ matrix.uname_m }}
-          BACKMUX_SKIP_REBUILD: '1'
-        run: bash ./.github/scripts/test_macos_ci.sh
+          TARGET_UNAME_M: ${{ matrix.uname_m }}
+          TARGET_CC: ${{ matrix.cc }}
+        run: |
+          if [ "$(uname -m)" != "$TARGET_UNAME_M" ]; then
+            arch -x86_64 env \
+              BACKMUX_EXPECT_UNAME_M="$TARGET_UNAME_M" \
+              BACKMUX_SKIP_REBUILD=1 \
+              CC="$TARGET_CC" \
+              CARGO_PROFILE=release \
+              bash ./.github/scripts/test_macos_ci.sh
+          else
+            BACKMUX_EXPECT_UNAME_M="$TARGET_UNAME_M" \
+              BACKMUX_SKIP_REBUILD=1 \
+              CC="$TARGET_CC" \
+              CARGO_PROFILE=release \
+              bash ./.github/scripts/test_macos_ci.sh
+          fi
 
       - name: Check that the binary embeds all four shims
         run: grep -q 'remote_embedded_count = 4;' gen/profiles/size/remote_embed.c
