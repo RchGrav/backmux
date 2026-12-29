@@ -9,9 +9,14 @@ fn wait_worker_ready(panel: &mut AgentsPanel) {
         events: libc::POLLIN,
         revents: 0,
     };
-    let rc = unsafe { libc::poll(&mut pfd, 1, 5000) };
-    assert_eq!(rc, 1, "expected wake pipe readiness on AgentsPanel worker");
-    assert!(panel.on_watch_ready());
+    for _ in 0..8 {
+        let rc = unsafe { libc::poll(&mut pfd, 1, 5000) };
+        assert_eq!(rc, 1, "expected wake pipe readiness on AgentsPanel worker");
+        if panel.on_watch_ready() {
+            return;
+        }
+    }
+    panic!("AgentsPanel worker never delivered a ready update");
 }
 
 #[test]

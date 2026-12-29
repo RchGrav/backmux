@@ -9,6 +9,7 @@ mod ro_db;
 #[cfg(test)]
 mod tests;
 mod worker;
+mod worker_exec;
 
 use crate::api::{self, CallerScope};
 use crate::events::DirWatcher;
@@ -353,7 +354,7 @@ impl TodoPanel {
 
     pub fn on_ready(&mut self, _now_ms: i64) -> bool {
         let mut redraw = false;
-        if let Some(res) = self.worker.take_result() {
+        for res in self.worker.take_results() {
             if self.apply_worker_result(res) {
                 redraw = true;
             }
@@ -463,11 +464,8 @@ impl TodoPanel {
                     .map(|p| p.scope)
                     .unwrap_or_else(|| self.project_root.display().to_string());
                 self.host = None;
-                self.worker = TodoWorker::new(
-                    self.store_dir.clone(),
-                    self.project_root.clone(),
-                    self.project_scope.clone(),
-                );
+                self.worker
+                    .retarget(self.project_root.clone(), self.project_scope.clone());
             }
         }
         self.open = true;

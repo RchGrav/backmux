@@ -1,9 +1,10 @@
 //! Post-review harness performance telemetry persisted in the Todo SQLite journal.
 use super::*;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
-    mpsc::{self, SyncSender},
-    OnceLock,
+    mpsc::{self, SyncSender, TrySendError},
+    Mutex,
 };
 use std::thread::JoinHandle;
 
@@ -28,6 +29,8 @@ const DIFF_LOC_QUEUE_CAP: usize = 32;
 struct DiffLocJob {
     db_path: PathBuf,
     row_id: i64,
+    issue_id: i64,
+    recorded_ms: i64,
     workspace: String,
 }
 
@@ -37,8 +40,8 @@ struct DiffLocWorker {
 }
 
 impl DiffLocWorker {
-    fn spawn() -> Self {
-        let (tx, rx) = mpsc::sync_channel::<DiffLocJob>(DIFF_LOC_QUEUE_CAP);
+    fn spawn(cap: usize) -> Self {
+        let (tx, rx) = mpsc::sync_channel::<DiffLocJob>(cap);
         let handle = std::thread::Builder::new()
             .name("backmux-telemetry-diff".into())
             .spawn(move || {
@@ -49,22 +52,24 @@ impl DiffLocWorker {
                     }
                     if let Ok(journal) = open(&job.db_path, false) {
                         let _ = journal.db.execute(
-                            "UPDATE todo_telemetry SET loc_added=?1, loc_removed=?2 WHERE id=?3",
-                            params![added, removed, job.row_id],
+                            "UPDATE todo_telemetry SET loc_added=?1, loc_removed=?2
+                             WHERE id=?3 AND issue=?4 AND recorded_ms=?5",
+                            params![added, removed, job.row_id, job.issue_id, job.recorded_ms],
                         );
                     }
                 }
             })
             .ok();
-        Self {
-            tx: Some(tx),
-            handle,
-        }
+        let tx = handle.is_some().then_some(tx);
+        Self { tx, handle }
     }
 
-    fn enqueue(&self, job: DiffLocJob) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.try_send(job);
+    fn try_enqueue(&self, job: DiffLocJob) -> std::result::Result<(), DiffLocJob> {
+        match &self.tx {
+            Some(tx) => tx.try_send(job).map_err(|err| match err {
+                TrySendError::Full(j) | TrySendError::Disconnected(j) => j,
+            }),
+            None => Err(job),
         }
     }
 }
@@ -78,9 +83,34 @@ impl Drop for DiffLocWorker {
     }
 }
 
-fn diff_loc_worker() -> &'static DiffLocWorker {
-    static WORKER: OnceLock<DiffLocWorker> = OnceLock::new();
-    WORKER.get_or_init(DiffLocWorker::spawn)
+static DIFF_LOC_WORKER: Mutex<Option<DiffLocWorker>> = Mutex::new(None);
+static ATEXIT_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn flush_diff_loc_on_exit() {
+    flush_diff_loc_worker();
+}
+
+/// Drains and joins the background `diff_loc` worker (registered via `atexit`
+/// so short-lived CLI transitions flush before process exit).
+pub(super) fn flush_diff_loc_worker() {
+    let worker = DIFF_LOC_WORKER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    drop(worker);
+}
+
+fn enqueue_diff_loc(job: DiffLocJob) -> std::result::Result<(), DiffLocJob> {
+    let mut guard = DIFF_LOC_WORKER.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = Some(DiffLocWorker::spawn(DIFF_LOC_QUEUE_CAP));
+        if !ATEXIT_REGISTERED.swap(true, Ordering::AcqRel) {
+            unsafe {
+                let _ = libc::atexit(flush_diff_loc_on_exit);
+            }
+        }
+    }
+    guard.as_ref().unwrap().try_enqueue(job)
 }
 
 fn diff_loc(workspace: Option<&str>) -> (i64, i64) {
@@ -176,9 +206,27 @@ pub(super) fn record_transition(
         .as_str()
         .or_else(|| actor["id"].as_str())
         .map(String::from);
+    let recorded_ms = now();
+    let valid_ws = workspace.filter(|s| !s.is_empty() && Path::new(s).is_dir());
+    let db_path = j
+        .is_persistent()
+        .then(|| j.db.path().filter(|p| !p.is_empty()).map(PathBuf::from))
+        .flatten();
+    // Compute synchronously when transitioning directly to `Done` or from a
+    // background worker/supervisor process (never on the UI thread, and avoids
+    // racing worktree merge/cleanup). For interactive human transitions, offload
+    // to the bounded worker (falling back inline if the queue is full).
+    let must_compute_inline = to_state == "Done"
+        || actor["kind"].as_str() == Some("process")
+        || db_path.is_none();
+    let (init_added, init_removed) = if must_compute_inline {
+        diff_loc(valid_ws.as_deref())
+    } else {
+        (0, 0)
+    };
     let inserted = j.db.execute(
         "INSERT INTO todo_telemetry(issue,run,harness,reviewer,outcome,rework_count,findings_count,loc_added,loc_removed,recorded_ms)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,0,0,?8)",
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             issue_id,
             run_id,
@@ -187,18 +235,30 @@ pub(super) fn record_transition(
             outcome,
             rework_inc,
             findings,
-            now()
+            init_added,
+            init_removed,
+            recorded_ms
         ],
     );
-    if inserted.is_ok() && j.is_persistent() {
+    if inserted.is_ok() && !must_compute_inline {
         let row_id = j.db.last_insert_rowid();
-        if let Some(ws) = workspace.filter(|s| !s.is_empty() && Path::new(s).is_dir()) {
-            if let Some(db_path) = j.db.path().filter(|p| !p.is_empty()) {
-                diff_loc_worker().enqueue(DiffLocJob {
-                    db_path: PathBuf::from(db_path),
-                    row_id,
-                    workspace: ws,
-                });
+        if let (Some(ws), Some(path)) = (valid_ws, db_path) {
+            let job = DiffLocJob {
+                db_path: path,
+                row_id,
+                issue_id,
+                recorded_ms,
+                workspace: ws,
+            };
+            if let Err(overflow) = enqueue_diff_loc(job) {
+                let (added, removed) = diff_loc(Some(&overflow.workspace));
+                if added != 0 || removed != 0 {
+                    let _ = j.db.execute(
+                        "UPDATE todo_telemetry SET loc_added=?1, loc_removed=?2
+                         WHERE id=?3 AND issue=?4 AND recorded_ms=?5",
+                        params![added, removed, row_id, issue_id, recorded_ms],
+                    );
+                }
             }
         }
     }
@@ -329,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn diff_loc_worker_populates_counts_off_transition_path_and_joins_on_drop() {
+    fn record_transition_offloads_diff_loc_flushes_on_exit_and_computes_done_before_cleanup() {
         use std::os::unix::fs::DirBuilderExt;
         let dir = tempfile::tempdir().unwrap();
         let tasks_dir = dir.path().join("tasks");
@@ -359,14 +419,14 @@ mod tests {
         run_git(&["commit", "-m", "init"]);
         std::fs::write(repo.join("f.txt"), "one\nthree\nfour\n").unwrap();
 
-        let actor = json!({"id": "reviewer-b"});
-        let row_id = {
+        let human_actor = json!({"kind": "account", "id": "account:1000"});
+        let id = {
             let j = open(&db_path, true).unwrap();
             let id = j
                 .write_ticket(
                     true,
-                    &json!({"title": "Async diff", "state": "Agent Review"}),
-                    &actor,
+                    &json!({"title": "Async diff", "state": "Human Review"}),
+                    &human_actor,
                     true,
                 )
                 .unwrap()["issue"]["id"]
@@ -378,35 +438,58 @@ mod tests {
                 params![id, repo.to_string_lossy().as_ref()],
             )
             .unwrap();
-            j.db.execute(
-                "INSERT INTO todo_telemetry(issue,run,harness,reviewer,outcome,rework_count,findings_count,loc_added,loc_removed,recorded_ms)
-                 VALUES(?1,1,'codex-worker','reviewer-b','approved_first_pass',0,0,0,0,1)",
-                [id],
-            )
-            .unwrap();
-            j.db.last_insert_rowid()
+            // Exercise the real `record_transition` path (Rework -> queued on DiffLocWorker).
+            record_transition(&j, id, "Human Review", "Rework", &human_actor, "- add test");
+            id
         };
+        // Simulate CLI exit flush (`atexit` hook invokes `flush_diff_loc_worker`).
+        flush_diff_loc_worker();
 
         {
-            let worker = DiffLocWorker::spawn();
-            worker.enqueue(DiffLocJob {
-                db_path: db_path.clone(),
-                row_id,
-                workspace: repo.to_string_lossy().into_owned(),
-            });
-            // Drop cleanly joins the worker after processing the queued job.
-        }
+            let j = open(&db_path, false).unwrap();
+            let (added, removed): (i64, i64) = j
+                .db
+                .query_row(
+                    "SELECT loc_added, loc_removed FROM todo_telemetry WHERE issue=?1 ORDER BY id DESC LIMIT 1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((added, removed), (2, 1));
 
+            // Transitioning to `Done` must compute diff_loc synchronously before worktree cleanup.
+            record_transition(&j, id, "Supervisor Review", "Done", &human_actor, "landed");
+        }
+        std::fs::remove_dir_all(&repo).unwrap();
         let j = open(&db_path, false).unwrap();
-        let (added, removed): (i64, i64) = j
+        let (done_added, done_removed): (i64, i64) = j
             .db
             .query_row(
-                "SELECT loc_added, loc_removed FROM todo_telemetry WHERE id=?1",
-                [row_id],
+                "SELECT loc_added, loc_removed FROM todo_telemetry WHERE issue=?1 ORDER BY id DESC LIMIT 1",
+                [id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(added, 2);
-        assert_eq!(removed, 1);
+        assert_eq!((done_added, done_removed), (2, 1));
+    }
+
+    #[test]
+    fn diff_loc_worker_full_queue_returns_job_for_inline_fallback() {
+        let (tx, _rx) = mpsc::sync_channel::<DiffLocJob>(1);
+        let worker = DiffLocWorker {
+            tx: Some(tx),
+            handle: None,
+        };
+        let make = |row_id| DiffLocJob {
+            db_path: PathBuf::from("/nonexistent/db.sqlite"),
+            row_id,
+            issue_id: 1,
+            recorded_ms: 1,
+            workspace: "/nonexistent/ws".into(),
+        };
+        assert!(worker.try_enqueue(make(1)).is_ok());
+        // Capacity 1 is now full; second try_enqueue must return Err(job) so caller computes inline.
+        let overflow = worker.try_enqueue(make(2)).expect_err("expected Full fallback");
+        assert_eq!(overflow.row_id, 2);
     }
 }

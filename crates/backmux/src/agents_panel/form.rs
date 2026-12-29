@@ -51,6 +51,7 @@ pub(super) struct AgentForm {
     pub cwd: Option<String>,
     pub models: Vec<Model>,
     pub keys: Vec<(String, String)>,
+    pub locally_saved_keys: Vec<(String, String)>,
     pub keep: bool,
     pub field: usize,
     pub focus: FormFocus,
@@ -197,6 +198,7 @@ impl AgentForm {
             cwd: None,
             models: Vec::new(),
             keys: Vec::new(),
+            locally_saved_keys: Vec::new(),
             keep: false,
             field: 0,
             focus: FormFocus::Fields,
@@ -263,6 +265,7 @@ impl AgentForm {
             cwd: profile.cwd.clone(),
             models,
             keys: Vec::new(),
+            locally_saved_keys: Vec::new(),
             keep: profile.keep,
             field: 0,
             focus: FormFocus::Fields,
@@ -277,10 +280,24 @@ impl AgentForm {
         store: &Path,
         mut harnesses: Vec<HarnessChoice>,
         providers: Vec<Endpoint>,
-        keys: Vec<(String, String)>,
+        mut keys: Vec<(String, String)>,
     ) {
         let cur_harness = self.current_harness().cloned();
         let cur_provider_id = self.current_provider().map(|p| p.id.clone());
+        let had_proxy = self.provider_idx.is_some();
+
+        // Capture highlighted harness identity if PickHarness is currently open
+        // so re-sorting by installed status keeps selection locked to the same item.
+        let open_pick_id = match &self.focus {
+            FormFocus::PickHarness { query, selected } => {
+                let filtered = self.filtered_harnesses(query);
+                filtered
+                    .get((*selected).min(filtered.len().saturating_sub(1)))
+                    .map(|(_, h)| h.id.clone())
+            }
+            _ => None,
+        };
+
         if let Some(cur) = cur_harness {
             if let Some(pos) = harnesses.iter().position(|h| h.id == cur.id) {
                 self.harness_idx = pos;
@@ -292,17 +309,68 @@ impl AgentForm {
             self.harness_idx = 0;
         }
         self.harnesses = harnesses;
+
+        if let (FormFocus::PickHarness { query, selected }, Some(target_id)) =
+            (&self.focus, open_pick_id)
+        {
+            let q = query.clone();
+            let _ = selected;
+            let new_idx = self
+                .filtered_harnesses(&q)
+                .iter()
+                .position(|(_, h)| h.id == target_id)
+                .unwrap_or(0);
+            if let FormFocus::PickHarness { selected, .. } = &mut self.focus {
+                *selected = new_idx;
+            }
+        }
+
         self.providers = providers;
         if let Some(pid) = cur_provider_id {
-            self.provider_idx = self.providers.iter().position(|p| p.id == pid);
+            if let Some(idx) = self.providers.iter().position(|p| p.id == pid) {
+                self.provider_idx = Some(idx);
+            } else {
+                self.provider_idx = None;
+                self.missing_provider = Some(pid.clone());
+                if self.note.is_none() {
+                    self.note = Some(format!(
+                        "Saved provider '{pid}' is no longer configured. Switch Connection explicitly before saving."
+                    ));
+                }
+            }
         } else if let Some(missing) = self.missing_provider.clone() {
             if let Some(idx) = self.providers.iter().position(|p| p.id == missing) {
                 self.provider_idx = Some(idx);
                 self.missing_provider = None;
-                self.note = None;
+                let auto_msg = format!(
+                    "Saved provider '{missing}' is no longer configured. Switch Connection explicitly before saving."
+                );
+                if self.note.as_deref() == Some(auto_msg.as_str()) {
+                    self.note = None;
+                }
                 if self.models.is_empty() {
                     self.models = self.providers[idx].cached(store).unwrap_or_default();
                 }
+            }
+        }
+
+        // Remap and clamp `field` when Proxy<->Direct toggles `Model` at index 3.
+        let has_proxy = self.provider_idx.is_some();
+        if !had_proxy && has_proxy && self.field >= 3 {
+            self.field += 1;
+        } else if had_proxy && !has_proxy {
+            if self.field >= 4 {
+                self.field -= 1;
+            } else if self.field == 3 {
+                self.field = 2;
+            }
+        }
+        self.field = self.field.min(self.field_count().saturating_sub(1));
+
+        // Preserve any Vault keys saved interactively while LoadFormMeta was in flight.
+        for saved in &self.locally_saved_keys {
+            if !keys.iter().any(|(k, _)| k == &saved.0) {
+                keys.push(saved.clone());
             }
         }
         self.keys = keys;
@@ -336,7 +404,16 @@ impl AgentForm {
         vault
             .set(cred_name, trimmed)
             .map_err(|e| format!("Cannot save key '{cred_name}': {e}"))?;
-        self.keys = providers::credentials(store).unwrap_or_default();
+        let fresh = providers::credentials(store).unwrap_or_default();
+        if let Some(entry) = fresh.iter().find(|(k, _)| k == cred_name).cloned() {
+            if !self.locally_saved_keys.iter().any(|(k, _)| k == cred_name) {
+                self.locally_saved_keys.push(entry);
+            }
+        } else if !self.locally_saved_keys.iter().any(|(k, _)| k == cred_name) {
+            self.locally_saved_keys
+                .push((cred_name.to_string(), "saved".into()));
+        }
+        self.keys = fresh;
         self.note = Some(format!("Saved encrypted vault key '{cred_name}'."));
         Ok(())
     }

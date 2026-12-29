@@ -11,20 +11,54 @@ mod render;
 mod render_form;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_races;
 mod worker;
 
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::io::RawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::agent_registry::harness_label;
 use crate::bmux::gateway::harness;
 use crate::bmux::profiles::{self, AgentProfile};
 use crate::changes_inbox::{BarSummary, ChangesInbox, EditLaunch, InboxAction};
+use crate::settings::settings_path;
+use crate::util::sys::resolve_home_dir;
 
 use self::form::AgentForm;
 use self::live::LiveBrokerRow;
 use self::matrix::{AgentsView, MatrixRow};
-use self::worker::{AgentsJob, AgentsResult, AgentsWorker};
+use self::worker::{AgentsJob, AgentsResult, AgentsWorker, WatchMux};
+
+type PathStamp = Option<(u64, u64, i64, i64, u64)>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConfigStamp {
+    agents_json: PathStamp,
+    providers_dir: PathStamp,
+    vault: PathStamp,
+    settings: PathStamp,
+}
+
+impl ConfigStamp {
+    fn stat(path: &Path) -> PathStamp {
+        let m = std::fs::symlink_metadata(path).ok()?;
+        Some((m.dev(), m.ino(), m.mtime(), m.mtime_nsec(), m.len()))
+    }
+
+    fn capture(store: &Path) -> Self {
+        let settings = resolve_home_dir()
+            .ok()
+            .and_then(|h| Self::stat(&settings_path(&h)));
+        Self {
+            agents_json: Self::stat(&store.join("inference/agents.json")),
+            providers_dir: Self::stat(&store.join("inference/providers")),
+            vault: Self::stat(&store.join("vault")),
+            settings,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelTab {
@@ -39,6 +73,7 @@ enum AgentsMode {
 }
 
 pub struct AgentsPanel {
+    watch_mux: WatchMux,
     store: PathBuf,
     changes: ChangesInbox,
     open: bool,
@@ -54,15 +89,19 @@ pub struct AgentsPanel {
     notice: Option<String>,
     last_render_cols: Option<usize>,
     worker: AgentsWorker,
+    last_config_stamp: ConfigStamp,
     #[cfg(test)]
     refresh_agents_count: usize,
 }
 
 impl AgentsPanel {
     pub fn new(store: PathBuf) -> Self {
+        let changes = ChangesInbox::new(store.clone());
         let worker = AgentsWorker::new(store.clone());
+        let watch_mux = WatchMux::new(changes.watch_fd(), worker.wake_fd());
+        let last_config_stamp = ConfigStamp::capture(&store);
         let mut me = Self {
-            changes: ChangesInbox::new(store.clone()),
+            changes,
             store,
             open: false,
             tab: PanelTab::Agents,
@@ -77,6 +116,8 @@ impl AgentsPanel {
             notice: None,
             last_render_cols: None,
             worker,
+            watch_mux,
+            last_config_stamp,
             #[cfg(test)]
             refresh_agents_count: 0,
         };
@@ -85,20 +126,25 @@ impl AgentsPanel {
     }
 
     pub fn watch_fd(&self) -> RawFd {
-        if self.worker.is_active() {
-            return self.worker.wake_fd();
-        }
-        self.changes.watch_fd()
+        self.watch_mux.fd()
     }
 
     pub fn on_watch_ready(&mut self) -> bool {
         let worker_hit = self.poll_worker();
-        let changed = self.changes.on_watch_ready();
-        if changed && self.open && self.tab == PanelTab::Agents {
-            self.refresh_agents();
-            return true;
+        let (fs_fired, changes_dirty) = self.changes.poll_watch();
+        self.watch_mux.drain();
+        let mut agents_dirty = false;
+        if fs_fired {
+            let next_stamp = ConfigStamp::capture(&self.store);
+            if next_stamp != self.last_config_stamp {
+                self.last_config_stamp = next_stamp;
+                if self.open && self.tab == PanelTab::Agents {
+                    self.refresh_agents();
+                    agents_dirty = true;
+                }
+            }
         }
-        worker_hit || changed
+        worker_hit || changes_dirty || agents_dirty
     }
 
     pub(super) fn start_catalog_fetch(&mut self, force: bool) {
@@ -114,10 +160,12 @@ impl AgentsPanel {
             endpoint: ep,
             force,
         });
+        self.watch_mux.drain();
     }
 
     pub(super) fn start_form_meta_load(&mut self) {
         self.worker.submit(AgentsJob::LoadFormMeta);
+        self.watch_mux.drain();
     }
 
     pub(super) fn start_custom_recipe(&mut self) {
@@ -125,80 +173,82 @@ impl AgentsPanel {
         self.worker.submit(AgentsJob::CustomRecipe {
             cwd: std::env::current_dir().ok(),
         });
+        self.watch_mux.drain();
     }
 
     pub(super) fn poll_worker(&mut self) -> bool {
-        let Some(res) = self.worker.take_result() else {
+        let results = self.worker.take_results();
+        self.watch_mux.drain();
+        if results.is_empty() {
             return false;
-        };
-        match res {
-            AgentsResult::CatalogFetch {
-                provider_id,
-                outcome,
-            } => {
-                if let AgentsMode::Form(form) = &mut self.mode {
-                    if form
-                        .current_provider()
-                        .is_some_and(|ep| ep.id == provider_id)
-                    {
-                        form.catalog_loading = false;
-                        match outcome {
-                            Ok((rows, warn)) => {
-                                form.models = rows;
-                                form.catalog_error = warn;
-                                if form.model.is_empty() && !form.models.is_empty() {
-                                    form.model = form.models[0].id.clone();
-                                }
-                                if let form::FormFocus::PickModel {
-                                    query,
-                                    selected,
-                                    custom,
-                                } = &mut form.focus
-                                {
-                                    if !form.models.is_empty() && query.is_empty() {
-                                        *custom = false;
-                                        *selected = form
-                                            .models
-                                            .iter()
-                                            .position(|m| m.id == form.model)
-                                            .unwrap_or(0);
+        }
+        for res in results {
+            match res {
+                AgentsResult::CatalogFetch {
+                    provider_id,
+                    outcome,
+                } => {
+                    if let AgentsMode::Form(form) = &mut self.mode {
+                        if form
+                            .current_provider()
+                            .is_some_and(|ep| ep.id == provider_id)
+                        {
+                            form.catalog_loading = false;
+                            match outcome {
+                                Ok((rows, warn)) => {
+                                    form.models = rows;
+                                    form.catalog_error = warn;
+                                    if form.model.is_empty() && !form.models.is_empty() {
+                                        form.model = form.models[0].id.clone();
+                                    }
+                                    if let form::FormFocus::PickModel {
+                                        query,
+                                        selected,
+                                        custom,
+                                    } = &mut form.focus
+                                    {
+                                        if !form.models.is_empty() && query.is_empty() {
+                                            *custom = false;
+                                            *selected = form
+                                                .models
+                                                .iter()
+                                                .position(|m| m.id == form.model)
+                                                .unwrap_or(0);
+                                        }
                                     }
                                 }
+                                Err(err) => form.catalog_error = Some(err),
                             }
-                            Err(err) => form.catalog_error = Some(err),
                         }
                     }
                 }
-                true
-            }
-            AgentsResult::Matrix { view, rows } => {
-                self.matrix_loading = false;
-                if self.view == view {
-                    self.matrix_rows = rows;
-                    let len = self.list_len();
-                    if len == 0 {
-                        self.selected = 0;
-                    } else if self.selected >= len {
-                        self.selected = len - 1;
+                AgentsResult::Matrix { view, rows } => {
+                    self.matrix_loading = false;
+                    if self.view == view {
+                        self.matrix_rows = rows;
+                        let len = self.list_len();
+                        if len == 0 {
+                            self.selected = 0;
+                        } else if self.selected >= len {
+                            self.selected = len - 1;
+                        }
                     }
                 }
-                true
-            }
-            AgentsResult::CustomRecipe { notice } => {
-                self.notice = Some(notice);
-                true
-            }
-            AgentsResult::FormMeta {
-                harnesses,
-                providers,
-                keys,
-            } => {
-                if let AgentsMode::Form(form) = &mut self.mode {
-                    form.apply_loaded_meta(&self.store, harnesses, providers, keys);
+                AgentsResult::CustomRecipe { notice } => {
+                    self.notice = Some(notice);
                 }
-                true
+                AgentsResult::FormMeta {
+                    harnesses,
+                    providers,
+                    keys,
+                } => {
+                    if let AgentsMode::Form(form) = &mut self.mode {
+                        form.apply_loaded_meta(&self.store, harnesses, providers, keys);
+                    }
+                }
             }
         }
+        true
     }
 
     pub fn bar_summary(&self) -> BarSummary {
@@ -237,7 +287,8 @@ impl AgentsPanel {
         self.mode = AgentsMode::List;
         self.notice = None;
         self.matrix_loading = false;
-        self.worker.cancel();
+        self.worker.cancel_all();
+        self.watch_mux.drain();
         self.changes.close();
     }
 
@@ -269,6 +320,7 @@ impl AgentsPanel {
             view: self.view,
             cwd: std::env::current_dir().ok(),
         });
+        self.watch_mux.drain();
     }
 
     fn list_len(&self) -> usize {
@@ -307,7 +359,8 @@ impl AgentsPanel {
         self.mode = AgentsMode::List;
         self.notice = None;
         self.matrix_loading = false;
-        self.worker.cancel();
+        self.worker.cancel_all();
+        self.watch_mux.drain();
         if to == PanelTab::Changes {
             if !self.changes.is_open() {
                 self.changes.toggle(None);
@@ -400,6 +453,9 @@ impl AgentsPanel {
                 }
                 self.profiles = list;
                 self.changes.refresh();
+                let _ = self.changes.poll_watch();
+                self.watch_mux.drain();
+                self.last_config_stamp = ConfigStamp::capture(&self.store);
                 self.selected = self
                     .profiles
                     .iter()

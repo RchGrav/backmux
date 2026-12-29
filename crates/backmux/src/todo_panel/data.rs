@@ -1,5 +1,5 @@
 //! Data loading and queue filtering for the native floating Todo panel.
-use super::worker::{TodoJob, TodoResult};
+use super::worker::{TodoJob, TodoLane, TodoResult};
 use super::{DetailSubTab, TodoPanel, ViewTab};
 use serde_json::{json, Value};
 
@@ -341,7 +341,7 @@ impl TodoPanel {
         let q = self.new_title.trim().to_string();
         if q.len() < 3 {
             self.new_dups.clear();
-            self.worker.cancel();
+            self.worker.cancel_lane(TodoLane::Duplicates);
             return;
         }
         self.worker.submit(TodoJob::SearchDuplicates { query: q });

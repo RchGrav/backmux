@@ -181,8 +181,16 @@ impl ChangesInbox {
     }
 
     pub fn on_watch_ready(&mut self) -> bool {
+        self.poll_watch().1
+    }
+
+    /// Drains the underlying filesystem watcher and returns `(fs_event_fired, changes_dirty)`.
+    /// Keeping `fs_event_fired` distinct from `changes_dirty` lets `AgentsPanel`
+    /// live-refresh when config/profiles/vault files change on the `Agents` tab
+    /// even while `ChangesInbox` itself is closed.
+    pub fn poll_watch(&mut self) -> (bool, bool) {
         if !self.watcher.drain() {
-            return false;
+            return (false, false);
         }
         let prev: Vec<(String, u64)> = self
             .agents
@@ -198,7 +206,7 @@ impl ChangesInbox {
         if self.open {
             self.mark_current_agent_seen();
         }
-        self.open || prev != next
+        (true, self.open || prev != next)
     }
 
     pub fn refresh(&mut self) {
@@ -206,14 +214,22 @@ impl ChangesInbox {
         let mut dirs = BTreeSet::new();
         let mut files: Vec<PathBuf> = Vec::new();
 
-        // Watch only config/profiles/vault paths needed by AgentsPanel; never
-        // watch store/logs or store/runs so unrelated process output never wakes it.
+        // Watch store root (for fresh-store creation of inference/ & vault, and
+        // atomic vault replacement on Linux) plus inference, providers, vault, and
+        // settings; never watch store/logs or store/runs so process output never wakes it.
+        if self.store.is_dir() {
+            dirs.insert(self.store.clone());
+        }
         let inference = self.store.join("inference");
         if inference.is_dir() {
             dirs.insert(inference.clone());
             let agents_json = inference.join("agents.json");
             if agents_json.is_file() {
                 files.push(agents_json);
+            }
+            let providers_dir = inference.join("providers");
+            if providers_dir.is_dir() {
+                dirs.insert(providers_dir);
             }
         }
         let vault = self.store.join("vault");

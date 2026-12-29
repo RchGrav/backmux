@@ -240,6 +240,159 @@ fn todo_panel_drop_cleanly_joins_worker_thread() {
 }
 
 #[test]
+fn ro_db_coordinates_sqlite_lock_with_concurrent_writers_without_sqlite_busy() {
+    use super::ro_db::RoDb;
+    use crate::project::Project;
+
+    let (_dir, store, proj) = setup_store_and_project();
+    let mut host = open_operator_host(&store, &proj);
+    let id1 = create_ticket(&mut host, "Concurrent ticket");
+    let scope = Project::resolve(&proj).unwrap().scope;
+
+    let store_reader = store.clone();
+    let proj_reader = proj.clone();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_r = std::sync::Arc::clone(&stop);
+    let reader = std::thread::spawn(move || {
+        let mut ro = RoDb::new(store_reader, proj_reader, scope);
+        let mut reads = 0usize;
+        while !stop_r.load(Ordering::Acquire) || reads < 20 {
+            let (show, _) = ro.load_detail(id1).expect("RoDb read should succeed");
+            assert_eq!(show["issue"]["id"], id1);
+            reads += 1;
+            if reads >= 200 {
+                break;
+            }
+        }
+        reads
+    });
+
+    // Hammer concurrent non-WAL Journal::open writers (`busy_timeout(0)`).
+    for i in 0..40 {
+        let upd = host
+            .call(
+                "todo.update",
+                json!({ "id": id1, "action": "comment", "note": format!("concurrent note {i}") }),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            upd.body["status"], "ok",
+            "concurrent writer hit error on iter {i}: {}",
+            upd.body
+        );
+    }
+    stop.store(true, Ordering::Release);
+    let reads = reader.join().unwrap();
+    assert!(reads >= 20, "expected >=20 concurrent RoDb reads, got {reads}");
+}
+
+#[test]
+fn ro_db_masks_vault_secrets_searches_event_notes_and_drops_unlinked_handle() {
+    use super::ro_db::RoDb;
+    use crate::project::Project;
+    use crate::vault::Vault;
+
+    let (_dir, store, proj) = setup_store_and_project();
+    let mut host = open_operator_host(&store, &proj);
+    let secret = "sk-ant-topsecret-9876543210-abcdef";
+    let reply = host
+        .call(
+            "todo.create",
+            json!({
+                "title": "Investigate token issue",
+                "state": "Todo",
+                "note": format!("Captured raw secret {secret} and unique-note-needle")
+            }),
+            None,
+        )
+        .unwrap();
+    assert_eq!(reply.body["status"], "ok");
+    let id = reply.body["data"]["issue"]["id"].as_i64().unwrap();
+
+    // Add secret to Vault AFTER the ticket was already stored.
+    let mut vault = Vault::open(store.join("vault")).unwrap();
+    vault.set("anthropic-api-key", secret).unwrap();
+
+    let scope = Project::resolve(&proj).unwrap().scope;
+    let mut ro = RoDb::new(store.clone(), proj.clone(), scope.clone());
+    let (show, _runs) = ro.load_detail(id).expect("RoDb detail load");
+    let serialized = serde_json::to_string(&show).unwrap();
+    assert!(
+        !serialized.contains(secret),
+        "RoDb leaked Vault secret in detail: {serialized}"
+    );
+
+    // Duplicate search must match `issue_events.note` AND mask secrets.
+    let dups = ro
+        .search_duplicates("unique-note-needle")
+        .expect("RoDb duplicate search");
+    assert_eq!(dups.len(), 1);
+    assert_eq!(dups[0]["id"], id);
+    assert!(!serde_json::to_string(&dups).unwrap().contains(secret));
+
+    // Unlinking the DB must close the cached Connection cleanly.
+    assert!(ro.is_connected());
+    let db_file = store.join("tasks").join(format!("{scope}.sqlite"));
+    fs::remove_file(&db_file).unwrap();
+    assert!(ro.load_detail(id).is_none());
+    assert!(!ro.is_connected());
+}
+
+#[test]
+fn multi_lane_todo_worker_preserves_refresh_and_preview_without_clobbering() {
+    let (_dir, store, proj) = setup_store_and_project();
+    let mut host = open_operator_host(&store, &proj);
+    let id1 = create_ticket(&mut host, "Lane Alpha");
+    let id2 = create_ticket(&mut host, "Lane Beta");
+
+    let mut panel = TodoPanel::new(store.clone(), Some(proj.clone()));
+    panel.toggle(Some(&proj), None);
+    wait_for_worker(&mut panel);
+    panel.tab = ViewTab::Issues;
+    panel.sync_selection_for_view();
+    assert_eq!(panel.selected_id, Some(id1));
+
+    // Pause worker and submit jobs on 3 distinct lanes: Refresh, Preview, Detail.
+    panel.worker.set_paused(true);
+    panel.refresh();
+    let _ = panel.trigger_action("preview");
+    assert_eq!(
+        panel.preview_text.as_deref(),
+        Some("Loading prompt preview…")
+    );
+    panel.load_detail(id2);
+    panel.worker.set_paused(false);
+
+    // Drain until all 3 lanes complete: none should clobber another or strand Preview.
+    let wfd = panel.worker.wake_fd();
+    let mut pfd = libc::pollfd {
+        fd: wfd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    for _ in 0..8 {
+        if panel.show_cache.contains_key(&id2)
+            && panel.preview_text.as_deref() != Some("Loading prompt preview…")
+        {
+            break;
+        }
+        let rc = unsafe { libc::poll(&mut pfd, 1, 5000) };
+        assert_eq!(rc, 1, "expected wake pipe readiness across multi-lane jobs");
+        let _ = panel.on_ready(0);
+    }
+    assert!(
+        panel.show_cache.contains_key(&id2),
+        "Detail lane must not be clobbered by Refresh/Preview"
+    );
+    assert_ne!(
+        panel.preview_text.as_deref(),
+        Some("Loading prompt preview…"),
+        "Preview lane must not be stranded by Refresh/Detail"
+    );
+}
+
+#[test]
 fn schema_user_version_fast_path_preserves_event_origin_columns() {
     let (_dir, store, proj) = setup_store_and_project();
     let mut host = open_operator_host(&store, &proj);

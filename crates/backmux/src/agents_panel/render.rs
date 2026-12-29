@@ -441,9 +441,13 @@ mod tests {
             events: libc::POLLIN,
             revents: 0,
         };
-        let prc = unsafe { libc::poll(&mut pfd, 1, 5000) };
-        assert_eq!(prc, 1, "expected wake pipe readiness on catalog fetch");
-        assert!(panel.on_watch_ready());
+        let mut saw_ready = false;
+        while matches!(&panel.mode, AgentsMode::Form(f) if f.catalog_loading) {
+            let prc = unsafe { libc::poll(&mut pfd, 1, 5000) };
+            assert_eq!(prc, 1, "expected wake pipe readiness on catalog fetch");
+            saw_ready |= panel.on_watch_ready();
+        }
+        assert!(saw_ready, "expected on_watch_ready() to apply catalog fetch");
         let AgentsMode::Form(f) = &panel.mode else { panic!() };
         assert!(!f.catalog_loading);
         assert_eq!(f.models.len(), 1);

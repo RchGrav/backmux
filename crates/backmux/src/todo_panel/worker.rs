@@ -1,17 +1,29 @@
-//! Single-slot latest-selection background worker for `TodoPanel` with
-//! `AtomicU64` generation cancellation, a non-blocking wake pipe, a persistent
-//! read-only SQLite connection for fast detail/duplicate queries, and clean
-//! thread `join()` on `Drop`.
+//! Multi-lane single-slot background worker for `TodoPanel`:
+//! each job category (`Refresh`, `Detail`, `Duplicates`, `Replay`, `Preview`)
+//! owns an independent single-slot latest-wins queue with its own `AtomicU64`
+//! generation so rapid Up/Down scrolls cancel intermediate detail loads in 0 ms
+//! without clobbering unrelated refreshes, previews, or replay searches.
 
-use super::ro_db::RoDb;
-use super::{TodoPanel, ViewTab};
-use crate::api::{self, CallerScope};
-use serde_json::{json, Value};
+use super::worker_exec::WorkerRuntime;
+use super::ViewTab;
+use serde_json::Value;
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+
+const NUM_LANES: usize = 5;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum TodoLane {
+    Refresh = 0,
+    Detail = 1,
+    Duplicates = 2,
+    Replay = 3,
+    Preview = 4,
+}
 
 #[derive(Debug)]
 pub(super) enum TodoJob {
@@ -46,6 +58,20 @@ pub(super) enum TodoJob {
     },
 }
 
+impl TodoJob {
+    pub(super) fn lane(&self) -> TodoLane {
+        match self {
+            Self::Refresh { .. } => TodoLane::Refresh,
+            Self::LoadDetail { .. } => TodoLane::Detail,
+            Self::SearchDuplicates { .. } => TodoLane::Duplicates,
+            Self::OpenReplayAt { .. } | Self::ReplaySearch { .. } | Self::ReplayEdit { .. } => {
+                TodoLane::Replay
+            }
+            Self::Preview { .. } => TodoLane::Preview,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum TodoResult {
     Refresh {
@@ -78,18 +104,20 @@ pub(super) enum TodoResult {
     },
 }
 
-struct PendingSlot {
-    pending: Option<(u64, TodoJob)>,
+struct PendingSlots {
+    pending: [Option<(u64, TodoJob)>; NUM_LANES],
+    retarget: Option<(PathBuf, String)>,
     shutdown: bool,
     #[cfg(test)]
     paused: bool,
 }
 
 struct Shared {
-    latest_gen: AtomicU64,
-    slot: (Mutex<PendingSlot>, Condvar),
-    result: Mutex<Option<(u64, TodoResult)>>,
+    latest_gen: [AtomicU64; NUM_LANES],
+    slot: (Mutex<PendingSlots>, Condvar),
+    results: Mutex<[Option<(u64, TodoResult)>; NUM_LANES]>,
     detail_loads: AtomicUsize,
+    alive: AtomicBool,
     exited: Arc<AtomicBool>,
 }
 
@@ -99,252 +127,11 @@ pub(super) struct TodoWorker {
     thread: Option<JoinHandle<()>>,
 }
 
-struct WorkerRuntime {
-    store_dir: PathBuf,
-    project_root: PathBuf,
-    host: Option<api::Host>,
-    ro_db: RoDb,
-}
-
-impl WorkerRuntime {
-    fn ensure_host(&mut self) -> Result<&mut api::Host, String> {
-        if self.host.is_none() {
-            let backmux_bin = std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .display()
-                .to_string();
-            let cfg = api::Config {
-                session_id: "mux-todo-worker".into(),
-                store_dir: self.store_dir.clone(),
-                vault_path: Some(self.store_dir.join("vault")),
-                control: true,
-                verbs: vec![
-                    "acp".into(),
-                    "manager".into(),
-                    "run".into(),
-                    "stop".into(),
-                    "send".into(),
-                ],
-                backmux_bin,
-                caller: CallerScope {
-                    operator: true,
-                    local_account: true,
-                    cwd: Some(self.project_root.clone()),
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            self.host = Some(api::Host::open(cfg).map_err(|e| e.to_string())?);
-        }
-        Ok(self.host.as_mut().unwrap())
-    }
-
-    fn call_api(&mut self, action: &str, args: Value) -> Result<Value, String> {
-        let host = self.ensure_host()?;
-        let reply = host.call(action, args, None).map_err(|e| format!("{e:?}"))?;
-        if reply.body["status"] == "error" {
-            return Err(reply.body["error"]
-                .as_str()
-                .or_else(|| reply.body["message"].as_str())
-                .unwrap_or("Action failed.")
-                .to_string());
-        }
-        Ok(reply.body["data"].clone())
-    }
-
-    fn load_detail(&mut self, id: i64) -> (Option<Value>, Option<Vec<Value>>) {
-        if let Some((show, runs)) = self.ro_db.load_detail(id) {
-            return (Some(show), Some(runs));
-        }
-        let show = self.call_api("todo.show", json!({ "id": id })).ok();
-        let runs = self
-            .call_api("todo.runs", json!({ "id": id }))
-            .ok()
-            .map(|r| r["runs"].as_array().cloned().unwrap_or_default());
-        (show, runs)
-    }
-
-    fn run_job(&mut self, shared: &Shared, gen: u64, job: TodoJob) -> Option<TodoResult> {
-        let stale = || shared.latest_gen.load(Ordering::Acquire) != gen;
-        if stale() {
-            return None;
-        }
-        match job {
-            TodoJob::Refresh {
-                open,
-                filter_query,
-                selected_id,
-                tab,
-            } => {
-                let status = self
-                    .call_api("todo.status", json!({ "limit": 50 }))
-                    .ok();
-                if stale() {
-                    return None;
-                }
-                if !open {
-                    return Some(TodoResult::Refresh {
-                        open: false,
-                        status,
-                        issues: None,
-                        detail: None,
-                    });
-                }
-                let mut args = json!({ "state": "open", "limit": 50 });
-                if !filter_query.trim().is_empty() {
-                    args["query"] = json!(filter_query.trim());
-                }
-                let issues = self
-                    .call_api("todo.list", args)
-                    .ok()
-                    .map(|ls| ls["issues"].as_array().cloned().unwrap_or_default());
-                if stale() {
-                    return None;
-                }
-                let st_val = status.as_ref().unwrap_or(&Value::Null);
-                let iss_slice = issues.as_deref().unwrap_or(&[]);
-                let target_id =
-                    TodoPanel::pick_selected_id(tab, st_val, iss_slice, selected_id);
-                let detail = if let Some(id) = target_id {
-                    let (show, runs) = self.load_detail(id);
-                    if stale() {
-                        return None;
-                    }
-                    match (show, runs) {
-                        (Some(s), Some(r)) => Some((id, s, r)),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                Some(TodoResult::Refresh {
-                    open: true,
-                    status,
-                    issues,
-                    detail,
-                })
-            }
-            TodoJob::LoadDetail { id } => {
-                shared.detail_loads.fetch_add(1, Ordering::AcqRel);
-                let (show, runs) = self.load_detail(id);
-                if stale() {
-                    return None;
-                }
-                Some(TodoResult::Detail { id, show, runs })
-            }
-            TodoJob::SearchDuplicates { query } => {
-                let issues = self
-                    .ro_db
-                    .search_duplicates(&query)
-                    .or_else(|| {
-                        self.call_api(
-                            "todo.list",
-                            json!({ "state": "all", "query": query, "limit": 5 }),
-                        )
-                        .ok()
-                        .map(|r| r["issues"].as_array().cloned().unwrap_or_default())
-                    })
-                    .unwrap_or_default();
-                if stale() {
-                    return None;
-                }
-                Some(TodoResult::Duplicates { issues })
-            }
-            TodoJob::OpenReplayAt {
-                issue_id,
-                event_seq,
-                run,
-                time_ms,
-            } => {
-                let mut args =
-                    json!({ "id": issue_id, "format": "text", "cols": 80, "rows": 24 });
-                if let Some(seq) = event_seq {
-                    args["event_seq"] = json!(seq);
-                }
-                if let Some(r) = run {
-                    args["run"] = json!(r);
-                }
-                if let Some(ms) = time_ms {
-                    args["time_ms"] = json!(ms);
-                }
-                let outcome = self.call_api("todo.replay", args);
-                if stale() {
-                    return None;
-                }
-                Some(TodoResult::ReplayAt { issue_id, outcome })
-            }
-            TodoJob::ReplaySearch { target, query } => {
-                let opened = self.call_api(
-                    "recording.search.open",
-                    json!({ "target": target, "query": query, "height": 24 }),
-                );
-                if stale() {
-                    return None;
-                }
-                match opened {
-                    Ok(d) => {
-                        let h = d["id"].as_str().unwrap_or_default().to_string();
-                        let text = match self.call_api(
-                            "recording.search.read",
-                            json!({ "id": h, "cursor": "0", "wait_ms": 1500, "until": "complete" }),
-                        ) {
-                            Ok(rd) => serde_json::to_string_pretty(&rd).unwrap_or_default(),
-                            Err(e) => e,
-                        };
-                        if stale() {
-                            return None;
-                        }
-                        Some(TodoResult::ReplaySearch {
-                            handle: Some(h),
-                            text,
-                        })
-                    }
-                    Err(e) => Some(TodoResult::ReplaySearch {
-                        handle: None,
-                        text: e,
-                    }),
-                }
-            }
-            TodoJob::ReplayEdit { handle, command } => {
-                let _ = self.call_api(
-                    "recording.search.edit",
-                    json!({ "id": handle, "command": command }),
-                );
-                if stale() {
-                    return None;
-                }
-                let text = self
-                    .call_api(
-                        "recording.search.read",
-                        json!({ "id": handle, "cursor": "0", "wait_ms": 1000 }),
-                    )
-                    .ok()
-                    .map(|rd| serde_json::to_string_pretty(&rd).unwrap_or_default());
-                if stale() {
-                    return None;
-                }
-                Some(TodoResult::ReplayEdit { text })
-            }
-            TodoJob::Preview { issue_id } => {
-                let outcome = self
-                    .call_api("todo.preview", json!({ "id": issue_id }))
-                    .map(|d| d["prompt"].as_str().map(String::from));
-                if stale() {
-                    return None;
-                }
-                Some(TodoResult::Preview { outcome })
-            }
-        }
-    }
-}
-
-fn create_wake_pipe() -> (OwnedFd, OwnedFd) {
+fn create_wake_pipe() -> Option<(OwnedFd, OwnedFd)> {
     let mut fds = [-1; 2];
-    assert_eq!(
-        unsafe { libc::pipe(fds.as_mut_ptr()) },
-        0,
-        "cannot create todo worker wake pipe"
-    );
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return None;
+    }
     unsafe {
         for fd in fds {
             let flags = libc::fcntl(fd, libc::F_GETFL);
@@ -353,82 +140,136 @@ fn create_wake_pipe() -> (OwnedFd, OwnedFd) {
             }
             let _ = libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
         }
-        (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))
+        Some((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])))
     }
 }
 
 fn signal_wake(fd: RawFd) {
     let byte = [1u8; 1];
-    let _ = unsafe { libc::write(fd, byte.as_ptr().cast(), 1) };
+    loop {
+        let rc = unsafe { libc::write(fd, byte.as_ptr().cast(), 1) };
+        if rc >= 0 {
+            break;
+        }
+        if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        break;
+    }
 }
 
 fn drain_wake(fd: RawFd) {
     let mut buf = [0u8; 64];
-    unsafe {
-        while libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) > 0 {}
+    loop {
+        let rc = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if rc > 0 {
+            continue;
+        }
+        if rc < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        break;
+    }
+}
+
+fn panic_fallback(lane: usize) -> Option<TodoResult> {
+    match lane {
+        3 => Some(TodoResult::ReplaySearch {
+            handle: None,
+            text: "Recording worker error.".into(),
+        }),
+        4 => Some(TodoResult::Preview {
+            outcome: Err("Prompt preview worker error.".into()),
+        }),
+        _ => None,
     }
 }
 
 impl TodoWorker {
     pub(super) fn new(store_dir: PathBuf, project_root: PathBuf, project_scope: String) -> Self {
-        let (wake_rx, wake_tx) = create_wake_pipe();
+        let (wake_rx, wake_tx) = create_wake_pipe().expect("cannot create todo worker wake pipe");
         let shared = Arc::new(Shared {
-            latest_gen: AtomicU64::new(0),
+            latest_gen: std::array::from_fn(|_| AtomicU64::new(0)),
             slot: (
-                Mutex::new(PendingSlot {
-                    pending: None,
+                Mutex::new(PendingSlots {
+                    pending: std::array::from_fn(|_| None),
+                    retarget: None,
                     shutdown: false,
                     #[cfg(test)]
                     paused: false,
                 }),
                 Condvar::new(),
             ),
-            result: Mutex::new(None),
+            results: Mutex::new(std::array::from_fn(|_| None)),
             detail_loads: AtomicUsize::new(0),
+            alive: AtomicBool::new(true),
             exited: Arc::new(AtomicBool::new(false)),
         });
         let worker_shared = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("backmux-todo-worker".into())
             .spawn(move || {
-                let mut rt = WorkerRuntime {
-                    ro_db: RoDb::new(&store_dir, &project_scope),
-                    store_dir,
-                    project_root,
-                    host: None,
-                };
+                let mut rt = WorkerRuntime::new(store_dir, project_root, project_scope);
                 loop {
-                    let (gen, job) = {
+                    let next_item = {
                         let (lock, cvar) = &worker_shared.slot;
                         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                         loop {
+                            if let Some((root, scope)) = guard.retarget.take() {
+                                drop(guard);
+                                rt.retarget(root, scope);
+                                guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                continue;
+                            }
                             if guard.shutdown {
+                                worker_shared.alive.store(false, Ordering::Release);
                                 worker_shared.exited.store(true, Ordering::Release);
                                 return;
                             }
                             #[cfg(test)]
-                            let can_take = !guard.paused && guard.pending.is_some();
+                            let paused = guard.paused;
                             #[cfg(not(test))]
-                            let can_take = guard.pending.is_some();
-                            if can_take {
-                                break guard.pending.take().unwrap();
+                            let paused = false;
+                            if !paused {
+                                if let Some(lane) =
+                                    guard.pending.iter().position(Option::is_some)
+                                {
+                                    let (gen, job) = guard.pending[lane].take().unwrap();
+                                    break (lane, gen, job);
+                                }
                             }
                             guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
                         }
                     };
-                    if let Some(res) = rt.run_job(&worker_shared, gen, job) {
+                    let (lane, gen, job) = next_item;
+                    let res = match catch_unwind(AssertUnwindSafe(|| {
+                        rt.run_job(
+                            &worker_shared.latest_gen[lane],
+                            &worker_shared.detail_loads,
+                            gen,
+                            job,
+                        )
+                    })) {
+                        Ok(r) => r,
+                        Err(_) => panic_fallback(lane),
+                    };
+                    if let Some(res) = res {
                         let mut out = worker_shared
-                            .result
+                            .results
                             .lock()
                             .unwrap_or_else(|e| e.into_inner());
-                        if worker_shared.latest_gen.load(Ordering::Acquire) == gen {
-                            *out = Some((gen, res));
+                        if worker_shared.latest_gen[lane].load(Ordering::Acquire) == gen {
+                            out[lane] = Some((gen, res));
                             signal_wake(wake_tx.as_raw_fd());
                         }
                     }
                 }
             })
             .ok();
+        if thread.is_none() {
+            shared.alive.store(false, Ordering::Release);
+            shared.exited.store(true, Ordering::Release);
+        }
         Self {
             shared,
             wake_rx,
@@ -437,41 +278,84 @@ impl TodoWorker {
     }
 
     pub(super) fn wake_fd(&self) -> RawFd {
-        self.wake_rx.as_raw_fd()
+        if self.shared.alive.load(Ordering::Acquire) {
+            self.wake_rx.as_raw_fd()
+        } else {
+            -1
+        }
     }
 
     pub(super) fn submit(&self, job: TodoJob) {
+        if !self.shared.alive.load(Ordering::Acquire) {
+            return;
+        }
+        let lane = job.lane() as usize;
         let gen = {
-            let mut out = self.shared.result.lock().unwrap_or_else(|e| e.into_inner());
-            let next = self.shared.latest_gen.fetch_add(1, Ordering::AcqRel) + 1;
-            *out = None;
-            drain_wake(self.wake_rx.as_raw_fd());
+            let mut out = self.shared.results.lock().unwrap_or_else(|e| e.into_inner());
+            let next = self.shared.latest_gen[lane].fetch_add(1, Ordering::AcqRel) + 1;
+            out[lane] = None;
+            if out.iter().all(Option::is_none) {
+                drain_wake(self.wake_rx.as_raw_fd());
+            }
             next
         };
         let (lock, cvar) = &self.shared.slot;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        guard.pending = Some((gen, job));
+        guard.pending[lane] = Some((gen, job));
         drop(guard);
         cvar.notify_one();
     }
 
-    pub(super) fn cancel(&self) {
+    pub(super) fn cancel_lane(&self, lane: TodoLane) {
+        let idx = lane as usize;
         {
-            let mut out = self.shared.result.lock().unwrap_or_else(|e| e.into_inner());
-            self.shared.latest_gen.fetch_add(1, Ordering::AcqRel);
-            *out = None;
-            drain_wake(self.wake_rx.as_raw_fd());
+            let mut out = self.shared.results.lock().unwrap_or_else(|e| e.into_inner());
+            self.shared.latest_gen[idx].fetch_add(1, Ordering::AcqRel);
+            out[idx] = None;
+            if out.iter().all(Option::is_none) {
+                drain_wake(self.wake_rx.as_raw_fd());
+            }
         }
         let (lock, _) = &self.shared.slot;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        guard.pending = None;
+        guard.pending[idx] = None;
     }
 
-    pub(super) fn take_result(&self) -> Option<TodoResult> {
-        let mut out = self.shared.result.lock().unwrap_or_else(|e| e.into_inner());
+    /// Retargets the worker to a new project root/scope asynchronously without
+    /// blocking the compositor thread in `Drop::join()`.
+    pub(super) fn retarget(&self, project_root: PathBuf, project_scope: String) {
+        {
+            let mut out = self.shared.results.lock().unwrap_or_else(|e| e.into_inner());
+            for g in &self.shared.latest_gen {
+                g.fetch_add(1, Ordering::AcqRel);
+            }
+            for slot in out.iter_mut() {
+                *slot = None;
+            }
+            drain_wake(self.wake_rx.as_raw_fd());
+        }
+        let (lock, cvar) = &self.shared.slot;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        for slot in guard.pending.iter_mut() {
+            *slot = None;
+        }
+        guard.retarget = Some((project_root, project_scope));
+        drop(guard);
+        cvar.notify_one();
+    }
+
+    pub(super) fn take_results(&self) -> Vec<TodoResult> {
+        let mut out = self.shared.results.lock().unwrap_or_else(|e| e.into_inner());
         drain_wake(self.wake_rx.as_raw_fd());
-        let (gen, res) = out.take()?;
-        (gen == self.shared.latest_gen.load(Ordering::Acquire)).then_some(res)
+        let mut ready = Vec::new();
+        for (lane, slot) in out.iter_mut().enumerate() {
+            if let Some((gen, res)) = slot.take() {
+                if gen == self.shared.latest_gen[lane].load(Ordering::Acquire) {
+                    ready.push(res);
+                }
+            }
+        }
+        ready
     }
 
     #[cfg(test)]
@@ -498,12 +382,16 @@ impl TodoWorker {
 
 impl Drop for TodoWorker {
     fn drop(&mut self) {
-        self.shared.latest_gen.fetch_add(1, Ordering::AcqRel);
+        for g in &self.shared.latest_gen {
+            g.fetch_add(1, Ordering::AcqRel);
+        }
         let (lock, cvar) = &self.shared.slot;
         {
             let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             guard.shutdown = true;
-            guard.pending = None;
+            for slot in guard.pending.iter_mut() {
+                *slot = None;
+            }
             #[cfg(test)]
             {
                 guard.paused = false;
