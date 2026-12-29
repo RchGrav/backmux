@@ -26,6 +26,6 @@ unicode-width = "0.2"
 monty = { version = "=1.7.0", optional = true }
 monty-types = { version = "=1.7.0", optional = true }
 resvg = { version = "0.45.1", default-features = false, optional = true }
-fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "e70fb9ef17f28a554cda678696e1b25db3458f91", default-features = false }
-fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "e70fb9ef17f28a554cda678696e1b25db3458f91", optional = true }
-fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "e70fb9ef17f28a554cda678696e1b25db3458f91", default-features = false }
+fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "091987b9c4952a066ddec0eae3686bb852e467ca", default-features = false }
+fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "091987b9c4952a066ddec0eae3686bb852e467ca", optional = true }
+fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "091987b9c4952a066ddec0eae3686bb852e467ca", default-features = false }
