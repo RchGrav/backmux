@@ -221,6 +221,12 @@ mod web_stubs {
         BmWebOutcome { kind: 0, notice: ptr::null() }
     }
     #[no_mangle]
+    pub extern "C" fn bm_web_help_card(web: *mut std::ffi::c_void, rows: u16, cols: u16) -> BmWebFrame {
+        bm_web_render(web, rows, cols)
+    }
+    #[no_mangle]
+    pub extern "C" fn bm_web_close_help_card(_: *mut std::ffi::c_void) {}
+    #[no_mangle]
     pub extern "C" fn bm_web_render(_: *mut std::ffi::c_void, _: u16, _: u16) -> BmWebFrame {
         BmWebFrame { title: c"".as_ptr(), title_right: c"".as_ptr(), spans: ptr::null(), span_count: 0, cursor_row: 0, cursor_col: 0, cursor_visible: false }
     }
