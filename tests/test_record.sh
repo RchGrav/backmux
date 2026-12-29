@@ -8,7 +8,24 @@
 # (make builds it for the suite), which prints the screen an archive holds at
 # a moment, or the first moment the screen shows a text.
 
-TH6_TEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/release/examples/th6_text"
+if [ -z "${TH6_TEXT:-}" ]; then
+  _th6_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  _th6_pref="${BACKMUX_CARGO_PROFILE:-${CARGO_PROFILE:-}}"
+  for _th6_cand in \
+    ${_th6_pref:+"$_th6_root/target/$_th6_pref/examples/th6_text"} \
+    "$_th6_root/target/dev-fast/examples/th6_text" \
+    "$_th6_root/target/release/examples/th6_text" \
+    "$_th6_root/target/release-size/release/examples/th6_text"; do
+    if [ -x "$_th6_cand" ]; then
+      if [ -z "${TH6_TEXT:-}" ] || [ "$_th6_cand" -nt "$TH6_TEXT" ]; then
+        TH6_TEXT="$_th6_cand"
+      fi
+      [ -z "$_th6_pref" ] || break
+    fi
+  done
+  TH6_TEXT="${TH6_TEXT:-$_th6_root/target/release/examples/th6_text}"
+  unset _th6_root _th6_pref _th6_cand
+fi
 
 # recording_of NAME: the path of NAME's recording.
 recording_of() {
@@ -206,9 +223,10 @@ test_idle_recording_markers_and_cursor() {
   "$BACKMUX_TEST_BIN" wait idle-lines --match 'idle line' --timeout 5000 || return 1
   wait_ms idle-lines 2000 # let the test program hide the cursor
   python3 - "$TH6_TEXT" "$logical" "$spatial" <<'CHECK' || return 1
-import pathlib, subprocess, sys, time
+import os, pathlib, subprocess, sys, time
 
 reader, *paths = sys.argv[1:]
+idle_wait_s = float(os.environ.get("BACKMUX_IDLE_WAIT_S", "10.5"))
 def snapshot():
     result = {}
     for path, label in zip(paths, ('idle line', 'idle screen')):
@@ -226,7 +244,7 @@ def snapshot():
     return result
 
 before = snapshot()
-time.sleep(10.5) # span two former marker intervals and 168 beats
+time.sleep(idle_wait_s) # span two former marker intervals and 168 beats (default 10.5 s)
 after = snapshot()
 assert before == after, (before, after)
 CHECK

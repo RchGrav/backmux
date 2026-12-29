@@ -889,7 +889,7 @@ test_argument_edges() {
   rc=$?
   set -e
   [ "$rc" -eq 1 ] || return 1
-  "$BACKMUX_TEST_BIN" -- sleep 1 >/dev/null
+  "$BACKMUX_TEST_BIN" -- true >/dev/null
 }
 
 test_special_chars_args() {
@@ -905,11 +905,11 @@ test_special_chars_args() {
 
 test_log_capture() {
   local out id log
-  out=$("$BACKMUX_TEST_BIN" -d bash -c 'echo out; echo err >&2; sleep 0.1' 2>&1) || return 1
+  out=$("$BACKMUX_TEST_BIN" -d bash -c 'echo out; echo err >&2' 2>&1) || return 1
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
   log=$(log_path "$id") || return 1
-  sleep 0.4
+  python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$log" --lines 2 --timeout 5 || return 1
   [ -f "$log" ] || return 1
   [ ! -e "$log.idx" ] || { echo "a log index sidecar was written" >&2; return 1; }
   ! grep -q '"log"' "$log" || { cat "$log" >&2; return 1; }
@@ -929,7 +929,7 @@ test_logs_tail_and_follow() {
   [ "$("$BACKMUX_TEST_BIN" logs lines -n 3)" = "$(printf 'line 49\nline 50\nno-newline-tail')" ] || { "$BACKMUX_TEST_BIN" logs lines -n 3 | od -c | tail -3 >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" logs lines --tail=1)" = "no-newline-tail" ] || return 1
   [ "$("$BACKMUX_TEST_BIN" logs lines -n 1000 | wc -l | tr -d ' ')" -eq 50 ] || return 1
-  "$BACKMUX_TEST_BIN" -d --name follower -- /bin/sh -c 'echo first; sleep 1; echo last' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -d --name follower -- /bin/sh -c 'echo first; sleep 0.2; echo last' >/dev/null || return 1
   out=$("$BACKMUX_TEST_BIN" logs follower -f) || return 1
   [ "$out" = "$(printf 'first\nlast')" ] || { printf '%s\n' "$out" >&2; return 1; }
 }
@@ -1868,13 +1868,15 @@ test_rm_removed_on_kill_end_and_wait_reports_code() {
     "$BACKMUX_TEST_BIN" end rmk >/dev/null || return 1
     ! "$BACKMUX_TEST_BIN" list all | grep -q ' rmk$' || { echo "$f: --rm process still listed after end" >&2; return 1; }
     # wait while it runs: the code, then the name is free
-    "$BACKMUX_TEST_BIN" $f --rm --name rmw -- /bin/sh -c 'sleep 0.4; exit 3' >/dev/null || return 1
+    "$BACKMUX_TEST_BIN" $f --rm --name rmw -- /bin/sh -c 'sleep 0.15; exit 3' >/dev/null || return 1
     out=$("$BACKMUX_TEST_BIN" wait rmw) || return 1
     [ "$out" = 3 ] || { echo "$f: wait printed '$out', want 3" >&2; return 1; }
     "$BACKMUX_TEST_BIN" $f --rm --name rmw -- true >/dev/null || { echo "$f: name not free after wait" >&2; return 1; }
     # wait after it was already removed: the exit it left behind
-    "$BACKMUX_TEST_BIN" $f --rm --name rmg -- /bin/sh -c 'exit 7' >/dev/null || return 1
-    sleep 1
+    local rmg_id
+    rmg_id=$("$BACKMUX_TEST_BIN" $f --rm --name rmg -- /bin/sh -c 'exit 7' | extract_id) || return 1
+    [ -n "$rmg_id" ] || return 1
+    python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$HOME/.local/state/backmux/${rmg_id}*.json" --absent --timeout 5 || return 1
     out=$("$BACKMUX_TEST_BIN" wait rmg) || { echo "$f: wait on a removed --rm process failed" >&2; return 1; }
     [ "$out" = 7 ] || { echo "$f: wait after removal printed '$out', want 7" >&2; return 1; }
   done
@@ -1884,23 +1886,26 @@ test_rm_removed_on_kill_end_and_wait_reports_code() {
 # an agent harness that SIGKILLs the caller's process group the moment the
 # command returns must not lose the process's output, exit code, or --rm.
 test_call_survives_caller_group_kill() {
-  python3 - "$BACKMUX_TEST_BIN" <<'PY' || return 1
+  python3 - "$BACKMUX_TEST_BIN" "$TEST_ROOT/grpr.id" <<'PY' || return 1
 import os, signal, subprocess, sys
-backmux = sys.argv[1]
+backmux, id_file = sys.argv[1], sys.argv[2]
 pid = os.fork()
 if pid == 0:
     os.setsid()  # a fresh group, like a harness running one tool process
-    subprocess.run([backmux, "-dw", "--name", "grpk", "--", "/bin/sh", "-c", "sleep 0.4; echo late-line; exit 5"],
+    subprocess.run([backmux, "-dw", "--name", "grpk", "--", "/bin/sh", "-c", "sleep 0.2; echo late-line; exit 5"],
                    stdout=subprocess.DEVNULL)
-    subprocess.run([backmux, "-d", "--rm", "--name", "grpr", "--", "/bin/sh", "-c", "sleep 0.4; exit 2"],
-                   stdout=subprocess.DEVNULL)
+    r = subprocess.run([backmux, "-d", "--rm", "--name", "grpr", "--", "/bin/sh", "-c", "sleep 0.2; exit 2"],
+                       stdout=subprocess.PIPE, text=True)
+    open(id_file, "w").write(r.stdout.strip())
     os.killpg(0, signal.SIGKILL)
 os.waitpid(pid, 0)
 PY
+  local grpr_id
+  grpr_id=$(extract_id <"$TEST_ROOT/grpr.id")
   [ "$("$BACKMUX_TEST_BIN" wait grpk --timeout 10000)" = 5 ] || { echo "exit code lost when the caller's group was killed" >&2; return 1; }
   out_has '^late-line$' "$BACKMUX_TEST_BIN" logs grpk || { echo "output lost when the caller's group was killed" >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" wait grpr --timeout 10000)" = 2 ] || { echo "--rm exit lost when the caller's group was killed" >&2; return 1; }
-  sleep 0.5
+  [ -n "$grpr_id" ] && python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$HOME/.local/state/backmux/${grpr_id}*.json" --absent --timeout 5 || return 1
   ! "$BACKMUX_TEST_BIN" list all | grep -q ' grpr$' || { echo "--rm process left behind when the caller's group was killed" >&2; return 1; }
 }
 
@@ -3013,7 +3018,7 @@ test_long_command_list_truncates_instead_of_skips() {
   out=$("$BACKMUX_TEST_BIN" -d /bin/echo "$long_arg" 2>&1) || return 1
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
-  sleep 0.2
+  record_ended_soon "$id" || return 1
   list_out=$("$BACKMUX_TEST_BIN" list all -a) || return 1
   grep -Eq "^$id[[:space:]]" <<<"$list_out" || return 1
   grep -Eq "^$id[[:space:]].*\.\.\." <<<"$list_out"

@@ -2,7 +2,24 @@
 # full-compositor recording (with and without ANSI effects overlays),
 # and live Format 6 streaming + bidirectional mouse/keyboard backchannel.
 
-STREAM_PROBE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/release/examples/stream_probe"
+if [ -z "${STREAM_PROBE:-}" ]; then
+  _sp_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  _sp_pref="${BACKMUX_CARGO_PROFILE:-${CARGO_PROFILE:-}}"
+  for _sp_cand in \
+    ${_sp_pref:+"$_sp_root/target/$_sp_pref/examples/stream_probe"} \
+    "$_sp_root/target/dev-fast/examples/stream_probe" \
+    "$_sp_root/target/release/examples/stream_probe" \
+    "$_sp_root/target/release-size/release/examples/stream_probe"; do
+    if [ -x "$_sp_cand" ]; then
+      if [ -z "${STREAM_PROBE:-}" ] || [ "$_sp_cand" -nt "$STREAM_PROBE" ]; then
+        STREAM_PROBE="$_sp_cand"
+      fi
+      [ -z "$_sp_pref" ] || break
+    fi
+  done
+  STREAM_PROBE="${STREAM_PROBE:-$_sp_root/target/release/examples/stream_probe}"
+  unset _sp_root _sp_pref _sp_cand
+fi
 LIBTH_WEB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../crates/libth/web" && pwd)"
 
 test_unbracketed_redrawn_regions_and_reversal() {
@@ -190,7 +207,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
 
   # Verify clean.pinot and fx.pinot are valid PNCH008 directories and contain GUI text via th6_text:
   local th6_text
-  th6_text="$(dirname "$STREAM_PROBE")/th6_text"
+  th6_text="${TH6_TEXT:-$(dirname "$STREAM_PROBE")/th6_text}"
   python3 - "$TEST_ROOT/clean.pinot" "$TEST_ROOT/fx.pinot" <<'PY' || return 1
 import pathlib, sys
 for p in map(pathlib.Path, sys.argv[1:]):
