@@ -307,8 +307,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
     int mod;
     char arrow = mux_arrow_of(k, n, &mod, false);
     if (n == 1 && k[0] == '?') {
-        m->help = true;
-        m->help_ui.focused = true;
+        mux_help_open(m);
         m->dirty = true;
     } else if (n == 1 && k[0] == 'v') {
         if (!s->ready || s->loading) return true;

@@ -104,7 +104,9 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"stats", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux stats [OPTIONS] [<target>...]"},
     {"screenshot", NULL, 1, -1, SPEC_OWN_HELP, BACKMUX_SCREENSHOT_USAGE},
     {"send", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux send --mux --mouse ACTION,COL,ROW[,END_COL,END_ROW]\n"
+     "usage: backmux send --mux [TEXT]... [--text TEXT] [-k KEY]...\n"
+     "                 [--keys \"K1 K2\"] [--enter] [--paste TEXT|-] [--stdin]\n"
+     "                 [--mouse ACTION,COL,ROW[,END_COL,END_ROW]]\n"
      "       backmux send --mux --share BROKER_ID|off\n"
      "       backmux send <target> [TEXT]... [--text TEXT] [-k KEY]...\n"
      "                 [--keys \"K1 K2\"] [--enter] [--paste TEXT|-] [--stdin] [--seq]\n"

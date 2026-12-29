@@ -137,3 +137,36 @@ fn mid_beat_resize_commits_on_natural_beat_boundary() {
     assert!(dump_view_text(&view, &pl.glyphs).contains("before-resize"));
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn overlong_sun_path_binds_and_records_pinot_chunks_without_gap() {
+    use th::pinot::{chunks, player::PinotPlayer, search_pinot::dump_view_text};
+    let tmp = std::env::temp_dir().join(format!(
+        "bm-tap-long-{}-{}",
+        std::process::id(),
+        "a".repeat(96)
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let console = tmp.join("console");
+    std::fs::create_dir_all(&console).unwrap();
+    let sock = console.join("e4ae80222784.pinot.sock");
+    assert!(
+        sock.as_os_str().len() >= 120,
+        "expected path > sun_path limit, got {}",
+        sock.as_os_str().len()
+    );
+    let root = tmp.join("e4ae80222784.pinot");
+    let tap = BrokerTap::open(&sock, 10, 40, true).unwrap();
+    tap.start_recording(&root, 3_000_000_000u64).unwrap();
+    let _obs = crate::util::sys::connect_unix_socket_io(&sock).unwrap();
+    tap.push_output(b"mark-pmb\r\n");
+    assert!(tap.push_exit(0));
+    drop(_obs);
+    drop(tap);
+    let ar = chunks::open(&root).unwrap().0;
+    let mut pl = PinotPlayer::from_archive(ar);
+    pl.seek_beat(pl.archive.total_beats).unwrap();
+    let view = pl.compose(40, 10);
+    assert!(dump_view_text(&view, &pl.glyphs).contains("mark-pmb"));
+    let _ = std::fs::remove_dir_all(&tmp);
+}

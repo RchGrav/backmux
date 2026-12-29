@@ -107,3 +107,7 @@ register_pane_menu_tests() {
   run_test "Terminal zones: a double click opens the Window Panel without panning" test_zone_panel_double_click
   run_test "the Window Panel: a right click on a pane opens its menu: Zoom, Info, Edit, Save, Detach, Kill" test_windows_panel_menu
 }
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  BACKMUX_TEST_ONLY='^(test_zone_panel_double_click|test_windows_panel_menu) ' exec bash "$(dirname "$0")/test_backmux.sh" "$@"
+fi

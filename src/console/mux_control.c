@@ -72,6 +72,38 @@ static bool inside(const struct mux *m, int x, int y) {
     return x >= 0 && y >= 0 && x < m->tcols && y < m->trows;
 }
 
+static int hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool decode_hex_bytes(const char *hex, unsigned char *out, size_t cap, size_t *out_len) {
+    size_t n = strlen(hex);
+    if ((n & 1) != 0 || n / 2 > cap) return false;
+    for (size_t i = 0; i < n; i += 2) {
+        int hi = hex_val(hex[i]), lo = hex_val(hex[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out[i / 2] = (unsigned char)((hi << 4) | lo);
+    }
+    *out_len = n / 2;
+    return true;
+}
+
+static bool wants_bracketed_paste(const struct mux *m) {
+    if ((m->help && m->help_ui.focused) || m->lead || m->prompt == PROMPT_END ||
+        m->pn.choice.owner || m->pn.keys == PANEL_TODO ||
+        (m->chat && chat_has_keyboard(m->chat)))
+        return true;
+    if (m->fl != FL_NONE || m->prompt != PROMPT_NONE || m->pn.keys != PANEL_NONE ||
+        !m->active || !m->active->scr)
+        return false;
+    struct backmux_screen_modes modes = {0};
+    backmux_screen_modes(m->active->scr, &modes);
+    return modes.bracketed_paste;
+}
+
 void mux_motion_cancel(struct mux *m) {
     struct bm_pointer_step step = bm_feedback_cancel(m->feedback);
     if (step.redraw) m->dirty = true;
@@ -130,6 +162,58 @@ int mux_control(struct mux *m, const char *id, const char *action, char *why, si
         (!held && (m->adj_drag || m->copying.pane || mux_scroll_dragging(m)))) {
         snprintf(why, n, "Finish the current selection, input or approval in the terminal first.");
         return -1;
+    }
+    if (!strncmp(action, "keys,", 5)) {
+        if (held) {
+            snprintf(why, n, "Button held. Use drag or release within columns 0-%d and rows 0-%d.",
+                     m->tcols - 1, m->trows - 1);
+            return -1;
+        }
+        unsigned char buf[96];
+        size_t len = 0;
+        if (!decode_hex_bytes(action + 5, buf, sizeof(buf), &len) || !len) {
+            snprintf(why, n, "Invalid key sequence in --mux request.");
+            return -1;
+        }
+        (void)mux_handle_input(m, buf, len);
+        m->dirty = true;
+        mux_render(m);
+        return 0;
+    }
+    if (!strncmp(action, "paste,", 6)) {
+        if (held) {
+            snprintf(why, n, "Button held. Use drag or release within columns 0-%d and rows 0-%d.",
+                     m->tcols - 1, m->trows - 1);
+            return -1;
+        }
+        const char *payload = action + 6;
+        bool bp = wants_bracketed_paste(m);
+        if (!strcmp(payload, "start") || !strcmp(payload, "end")) {
+            if (bp) {
+                const char *seq = payload[0] == 's' ? "\033[200~" : "\033[201~";
+                (void)mux_handle_input(m, (const unsigned char *)seq, 6);
+                m->dirty = true;
+                mux_render(m);
+            }
+            return 0;
+        }
+        unsigned char buf[128];
+        size_t len = 0, off = bp ? 6 : 0;
+        if (!decode_hex_bytes(payload, buf + off, sizeof(buf) - (bp ? 12 : 0), &len)) {
+            snprintf(why, n, "Invalid paste payload in --mux request.");
+            return -1;
+        }
+        if (bp) {
+            memcpy(buf, "\033[200~", 6);
+            memcpy(buf + 6 + len, "\033[201~", 6);
+            len += 12;
+        }
+        if (len) {
+            (void)mux_handle_input(m, buf, len);
+            m->dirty = true;
+            mux_render(m);
+        }
+        return 0;
     }
     char kind[16], extra;
     int x, y, end_x, end_y;

@@ -245,17 +245,20 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
     }
     if (from_help) {
         if (key == '?' || key == 27) {
-            m->help = false;
-            m->help_ui.focused = false;
+            mux_help_close(m);
             return 0;
         }
         if (mux_help_key(m, s, n)) return 0;
     }
     if (key >= 0) {
         bool keep_help = m->help && (from_help || (lead && key != '?'));
+        bool was_latched = m->help_ui.latched;
+        int was_page = m->help_ui.latched_page;
         int rc = mux_command(m, (unsigned char)key);
         if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_FX && m->prompt == PROMPT_NONE) {
             m->help = true;
+            m->help_ui.latched = was_latched;
+            m->help_ui.latched_page = was_page;
             if (from_help) {
                 m->help_ui.focused = true;
                 m->pn.keys = PANEL_NONE;

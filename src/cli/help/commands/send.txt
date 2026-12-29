@@ -2,13 +2,17 @@ usage: backmux send <target> [<text>]... [--text <text>] [-k <key>]...
                  [--keys "K1 K2"] [--enter] [--paste <text>|-] [--stdin] [--seq]
                  [--mouse <action>,<col>,<row>[,<button>]]
                  [--wait <ms> [--timeout <ms>]]
-       backmux send --mux --mouse <action>,<col>,<row>[,<end-col>,<end-row>]
+       backmux send --mux [<text>]... [--text <text>] [-k <key>]...
+                 [--keys "K1 K2"] [--enter] [--paste <text>|-] [--stdin]
+                 [--mouse <action>,<col>,<row>[,<end-col>,<end-row>]]
        backmux send --mux --share <broker-id>|off
 
 Send text, keys, mouse input
 
 WHOLE TERMINAL
   Use backmux screenshot --mux --image screen.png to locate the target.
+  Send compositor shortcuts, keys, text, or pastes directly with --mux, for
+  example backmux send --mux -k C-Space ? or backmux send --mux --paste hi.
   Use zero-based columns and rows for move, click, scroll-up and scroll-down.
   Run backmux send --mux --mouse drag,59,20,46,20 for a complete drag.
   To hold the button, send press,59,20 then drag,46,20 in separate commands.

@@ -83,20 +83,22 @@ impl Host {
         let inbox = source
             .message_destination(&self.config.store_dir, target)
             .map_err(|_| failure("no_inbox", "Cannot resolve a live destination inbox."))?;
-        // Keep the reply target stable even if the linked process changes
-        // its display name before the inbox is read.
+        // Keep the local SSH link / TUI chat reply target stable even if the
+        // linked process changes its display name before the inbox is read,
+        // while returning the canonical peer-mesh `from` in `reply_inbox`.
         let links = crate::chat_addresses::ChatAddresses::load(&self.config.store_dir);
-        let from = links.resolve(from).map_or(from, |(key, _)| key);
+        let linked_from = links.resolve(from).map_or(from, |(key, _)| key);
         let route = MessageRoute {
             from_id: None,
-            label: Some(from.to_owned()),
-            console_from: Some(from.to_owned()),
+            label: Some(linked_from.to_owned()),
+            console_from: Some(linked_from.to_owned()),
             console_operator: true,
             inbox,
             operator: true,
             reply: true,
         };
-        let receipt = runner.deliver(source, target, text, route)?;
+        let mut receipt = runner.deliver(source, target, text, route)?;
+        receipt.reply_inbox = Some(self.masker.mask_str(from));
         self.output_guard().check()?;
         Ok(receipt)
     }

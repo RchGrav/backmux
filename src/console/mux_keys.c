@@ -181,7 +181,7 @@ char mux_arrow_of(const unsigned char *k, size_t n, int *mod, bool letters) {
 
 static void leave_mode(struct mux *m) {
     m->mode = MODE_NONE;
-    m->help = false;
+    mux_help_close(m);
     m->dirty = true;
 }
 
@@ -206,7 +206,7 @@ static void go_to_window(struct mux *m, int w) {
  * here, so no other key is held back from the program. */
 bool mux_mode_key(struct mux *m, const unsigned char *k, size_t n) {
     m->dirty = true;
-    m->help = false;
+    mux_help_close(m);
     if (n == 1 && (k[0] == 0x1b || k[0] == '\r' || k[0] == '\n')) {
         leave_mode(m);
         return true;
@@ -328,10 +328,9 @@ int mux_command(struct mux *m, unsigned char key) {
     /* the active pane, while it is on screen: with an empty zone or window
      * shown, it is elsewhere, and the keys act on nothing out of sight */
     struct pane *f = m->active && m->active->visible ? m->active : NULL;
-    bool was_help = m->help;
-    bool was_help_focused = m->help_ui.focused;
-    m->help = false;
-    m->help_ui.focused = false;
+    bool was_help = m->help, was_help_focused = m->help_ui.focused, was_latched = m->help_ui.latched;
+    int was_page = m->help_ui.latched_page;
+    mux_help_close(m);
     m->mode = MODE_NONE;
     m->prompt = PROMPT_NONE;
     m->prompt_pane = NULL;
@@ -414,6 +413,8 @@ int mux_command(struct mux *m, unsigned char key) {
     case '?':
         m->help = was_help;
         m->help_ui.focused = was_help_focused;
+        m->help_ui.latched = was_latched;
+        m->help_ui.latched_page = was_page;
         if (!m->actions_popup) mux_help_toggle(m);
         return 0;
     case 's': { /* save the zone in view over its layout; with none yet, or a linked machine's, ask for a name */

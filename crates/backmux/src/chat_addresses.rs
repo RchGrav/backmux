@@ -65,8 +65,16 @@ impl ChatAddresses {
                     &mut book.entries,
                     &mut ambiguous,
                     format!("{id}@{alias}"),
-                    pair,
+                    pair.clone(),
                 );
+                if row["messaging"] == true {
+                    insert_unique(
+                        &mut book.entries,
+                        &mut ambiguous,
+                        format!("{name}@{alias}"),
+                        pair,
+                    );
+                }
             }
         }
         book

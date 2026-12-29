@@ -136,6 +136,10 @@ exec /bin/sh -c "$2"
     run(desk, "wait", "nearby", "--match", "ready", "--timeout", "5000")
     r = send(mac, proc, "nearby@desktop", "local_agent_input")
     assert not r.get("error") and not r["result"].get("isError"), r
+    receipt = json.loads(r["result"]["content"][0]["text"])["receipt"]
+    assert receipt["from"] == "late_name@studio", receipt
+    assert receipt["sender_display_name"] == "late_name", receipt
+    assert receipt["receipt"]["delivery"]["reply_inbox"] == "late_name@studio", receipt
     run(desk, "wait", "nearby", "--match", "local_agent_input", "--timeout", "5000")
     assert proc + "@mac" in run(desk, "screenshot", "nearby", "--text").stdout
     # Dotted peer aliases (e.g. studio.local) must keep authenticated sender identity
@@ -146,7 +150,7 @@ exec /bin/sh -c "$2"
     r = send(mac, proc, "nearby@desktop", "dotted_alias_note")
     assert not r.get("error") and not r["result"].get("isError"), r
     run(desk, "wait", "nearby", "--match", "dotted_alias_note", "--timeout", "5000")
-    assert proc + "@studio.local" in run(desk, "screenshot", "nearby", "--text").stdout
+    assert "late_name@studio.local" in run(desk, "screenshot", "nearby", "--text").stdout
     run(mac, "peer", "alias", "studio")
     run(desk, "peer", "join", "--ssh", "studio", "--caps", "messaging")
     publish("late_name")

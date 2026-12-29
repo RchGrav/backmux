@@ -440,6 +440,7 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         want->cursor_visible = false;
     }
     mux_settings_draw(m, want);
+    if (!m->help) m->help_ui.latched = false;
     if (m->help) {
         mux_draw_help(m);
         if (m->help_ui.focused || m->lead) want->cursor_visible = false;
