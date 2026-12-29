@@ -75,6 +75,8 @@ jobs:
             backmux-test
             backmux-shim
             viewer-demo
+            target/dev-fast/libth.a
+            target/dev-fast/libbackmux_app.a
             target/dev-fast/examples/th6_text
             target/dev-fast/examples/stream_probe
             target/dev-fast/examples/terminal-history
@@ -116,7 +118,10 @@ jobs:
             target/dev-fast/examples/terminal-history \
             target/release/examples/th6_text target/release/examples/stream_probe
       - name: Run root-sensitive suite from a non-root sudoer
-        run: BACKMUX_PREBUILT_TEST_BIN="$PWD/backmux-test" bash scripts/test_root.sh
+        run: |
+          BACKMUX_PREBUILT_TEST_BIN="$PWD/backmux-test" \
+            BACKMUX_RUST_ARCHIVE_DIR="$PWD/target/dev-fast" \
+            bash scripts/test_root.sh
 
   # The shims that a --host launch copies to a remote machine
   # (docs/remote.md). Every release binary embeds all four.

@@ -103,8 +103,7 @@ jobs:
         with:
           name: nightly-linux-bins
           path: .
-      - name: Download nightly Rust archives (shard 1/3)
-        if: matrix.shard == '1/3'
+      - name: Download nightly Rust archives (for C unit tests & test_build_artifact_coexistence)
         uses: actions/download-artifact@v7
         with:
           name: nightly-c-unit-archives
@@ -157,8 +156,21 @@ jobs:
         run: |
           checkout=$(mktemp -d)
           chmod 755 "$checkout"
+          cleanup_root_runner() {
+            if [ -d "$checkout/target" ]; then
+              sudo chown -R "$(id -u):$(id -g)" "$checkout/target" || true
+              rm -rf "$PWD/target"
+              mv "$checkout/target" "$PWD/target" || true
+            fi
+            sudo chown -R "$(id -u):$(id -g)" "${CARGO_HOME:-$HOME/.cargo}" 2>/dev/null || true
+            sudo rm -rf "$checkout" 2>/dev/null || true
+          }
+          trap cleanup_root_runner EXIT
           git archive HEAD | tar -xf - -C "$checkout"
           git -C crates/libth archive --prefix=crates/libth/ HEAD | tar -xf - -C "$checkout"
+          if [ -d "$PWD/target" ]; then
+            mv "$PWD/target" "$checkout/target"
+          fi
           sudo env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
             PATH="$PATH" \
             CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
@@ -186,6 +198,11 @@ jobs:
         with:
           name: nightly-linux-bins
           path: .
+      - name: Download nightly Rust archives (for test_build_artifact_coexistence)
+        uses: actions/download-artifact@v7
+        with:
+          name: nightly-c-unit-archives
+          path: target/dev-fast
       - name: Restore executable permissions
         run: |
           chmod +x backmux backmux-dynamic backmux-test backmux-shim viewer-demo \
@@ -197,6 +214,7 @@ jobs:
           BACKMUX_IDLE_WAIT_S: '10'
         run: |
           BACKMUX_PREBUILT_TEST_BIN="$PWD/backmux-test" \
+            BACKMUX_RUST_ARCHIVE_DIR="$PWD/target/dev-fast" \
             BACKMUX_ROOT_ONLY=0 \
             bash scripts/test_root.sh
 
@@ -216,6 +234,11 @@ jobs:
         with:
           name: nightly-linux-bins
           path: .
+      - name: Download nightly Rust archives (for test_build_artifact_coexistence)
+        uses: actions/download-artifact@v7
+        with:
+          name: nightly-c-unit-archives
+          path: target/dev-fast
       - name: Restore executable permissions
         run: |
           chmod +x backmux backmux-dynamic backmux-test backmux-shim viewer-demo \

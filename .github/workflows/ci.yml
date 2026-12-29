@@ -83,6 +83,8 @@ jobs:
                   tests/test_version_makefile.sh|tests/test_release_installer.sh|tests/test_source_installer.sh)
                     installer=true ;;
                 esac ;;
+              web/embedded/*)
+                docs_only=false; web=true; rust=true ;;
               web/*)
                 docs_only=false; web=true ;;
               install.sh|install-source.sh|scripts/release_build.sh|scripts/bump_version.sh|scripts/check_version_sync.sh|.github/scripts/resolve_version.sh|.github/scripts/package_tarball.sh|.github/scripts/prepare_installer.sh)
@@ -338,6 +340,10 @@ jobs:
         with:
           name: linux-prebuilt-bins
           path: .
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-c-unit-archives
+          path: target/dev-fast
       - name: Run sharded regression suite (zero Rust recompile)
         env:
           BACKMUX_TEST_BIN: ./backmux-test
