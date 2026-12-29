@@ -201,7 +201,7 @@ static int print_one(time_t at, const char *from, const char *text, size_t len, 
         if (p->failed) return -1;
     }
     char *line = NULL;
-    char key[130], label[130];
+    char key[BM_CHAT_ADDRESS_CAP], label[BM_CHAT_ADDRESS_CAP];
     if (strchr(from, '@') && !p->book) p->book = bm_chat_addresses_open(p->store->base);
     if (bm_chat_address(p->book, from, key, label)) from = label;
     int n = asprintf(&line, "[%s from %s] %.*s\n", when, from, (int)len, text);

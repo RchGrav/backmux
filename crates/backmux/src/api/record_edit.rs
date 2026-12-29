@@ -113,6 +113,27 @@ impl Runner<'_> {
             let label = record.name.as_deref().unwrap_or(id);
             stderr = format!("Saved {label} ({id}).\n");
         }
+        #[cfg(feature = "http")]
+        if let RecordEdit::Rename(new_name) = edit {
+            if !self.config.store_dir.as_os_str().is_empty() {
+                if let Ok(nid) = crate::peer_mesh::identity::NodeIdentity::load_or_create(&self.config.store_dir) {
+                    let run_id = record.process.id();
+                    let _ = crate::peer_mesh::aliases::record_alias_update(
+                        &self.config.store_dir,
+                        &nid.node_id,
+                        run_id,
+                        None,
+                        new_name,
+                    );
+                    crate::peer_mesh::session_pool::broadcast_alias_updated(
+                        &nid.node_id,
+                        run_id,
+                        None,
+                        new_name,
+                    );
+                }
+            }
+        }
         if let Some(key) = setting.as_deref().filter(|key| *key != "name") {
             let label = record.name.as_deref().unwrap_or(record.process.id());
             stderr =

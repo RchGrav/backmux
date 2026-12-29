@@ -1,6 +1,7 @@
 //! Unified floating-window geometry, per-window Pin toggle, active-pane
 //! obstruction dodging, and `Shelf (N)` popup state.
 use crate::fixed_id::FixedId;
+use crate::float_place::{bm_float_place, Area};
 use std::ffi::CStr;
 
 pub const FLOAT_COUNT: usize = 9;
@@ -123,10 +124,6 @@ impl Default for FloatWin {
             obstructed_pane: FixedId::EMPTY,
         }
     }
-}
-
-fn rects_overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
-    !(a.0 >= b.0 + b.2 || a.0 + a.2 <= b.0 || a.1 >= b.1 + b.3 || a.1 + a.3 <= b.1)
 }
 
 fn clamp_rect(x: i32, y: i32, w: i32, h: i32, rows: i32, cols: i32) -> (i16, i16, u16, u16) {
@@ -416,7 +413,7 @@ impl BmFloatMgr {
             i32::from(pane.2),
             i32::from(pane.3),
         );
-        let (pane_col, pane_row, pane_cols, pane_rows) = pane_i;
+        let area = Area::new(pane_i.0, pane_i.1, pane_i.2, pane_i.3);
         let arows_i = i32::from(arows);
         let tcols_i = i32::from(tcols);
         self.last_rows = arows;
@@ -424,7 +421,8 @@ impl BmFloatMgr {
         self.bar_row = arows;
         let mut changed = false;
         for (idx, w) in self.wins.iter_mut().enumerate() {
-            if !w.has(F_OPEN) || w.has(F_PINNED) || idx == active_float as usize {
+            // Chat animates bm_float_place itself, including when hosted outside the mux.
+            if idx == 0 || !w.has(F_OPEN) || w.has(F_PINNED) || idx == active_float as usize {
                 continue;
             }
             if (w.has(F_DODGED) || w.has(F_AUTO_SHELVED))
@@ -449,52 +447,25 @@ impl BmFloatMgr {
             let (ux, uy, uw, uh) =
                 clamp_rect(i32::from(w.ux), i32::from(w.uy), i32::from(rw), i32::from(rh), arows_i, tcols_i);
             let (uxi, uyi, uwi, uhi) = (i32::from(ux), i32::from(uy), i32::from(uw), i32::from(uh));
-            if !rects_overlap((uxi, uyi, uwi, uhi), pane_i) {
-                continue;
-            }
-            let max_x = (tcols_i - uwi).max(0);
-            let max_y = (arows_i - uhi).max(0);
-            let single_pane = pane_cols >= tcols_i - 2 && pane_rows >= arows_i - 2;
-            let candidates = [
-                (max_x, 0),
-                (0, 0),
-                (max_x, max_y),
-                (0, max_y),
-                (pane_col + pane_cols, uyi),
-                (pane_col - uwi, uyi),
-                (uxi, pane_row + pane_rows),
-                (uxi, pane_row - uhi),
-            ];
-            let mut best: Option<(i64, i16, i16)> = None;
-            for (cx, cy) in candidates {
-                let (nx, ny, nw, nh) = clamp_rect(cx, cy, uwi, uhi, arows_i, tcols_i);
-                if rects_overlap((i32::from(nx), i32::from(ny), i32::from(nw), i32::from(nh)), pane_i) {
-                    continue;
-                }
-                let d = i64::from(i32::from(nx) - uxi).pow(2) + i64::from(i32::from(ny) - uyi).pow(2);
-                if best.is_none_or(|(bd, _, _)| d < bd) {
-                    best = Some((d, nx, ny));
-                }
-            }
-            if best.is_none() && single_pane {
-                let (nx, ny, _, _) = clamp_rect(max_x, 0, uwi, uhi, arows_i, tcols_i);
-                best = Some((0, nx, ny));
-            }
-            if let Some((_, nx, ny)) = best {
-                if !w.has(F_DODGED) || w.ax != nx || w.ay != ny {
+            let home = Area::new(uxi, uyi, uwi, uhi);
+            let target = bm_float_place(home, home, area, tcols_i, arows_i);
+            if target == home {
+                if w.has(F_DODGED) {
                     w.begin_move(now_ms);
-                    w.set(F_DODGED, true);
-                    w.ax = nx;
-                    w.ay = ny;
-                    w.aw = uw;
-                    w.ah = uh;
-                    w.obstructed_pane.set(pane_id);
+                    w.set(F_DODGED, false);
+                    w.obstructed_pane.clear();
                     changed = true;
                 }
-            } else {
-                self.shelve_fx = Some((w.x, w.y, w.w, w.h, now_ms));
-                w.set(F_SHELVED | F_AUTO_SHELVED, true);
-                w.set(F_DODGED | F_MOVING, false);
+                continue;
+            }
+            let (nx, ny) = (target.x as i16, target.y as i16);
+            if !w.has(F_DODGED) || (w.ax, w.ay, w.aw, w.ah) != (nx, ny, uw, uh) {
+                w.begin_move(now_ms);
+                w.set(F_DODGED, true);
+                w.ax = nx;
+                w.ay = ny;
+                w.aw = uw;
+                w.ah = uh;
                 w.obstructed_pane.set(pane_id);
                 changed = true;
             }

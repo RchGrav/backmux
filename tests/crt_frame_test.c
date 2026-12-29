@@ -12,31 +12,67 @@
 static double brute_rounded_rect_dist(double x, double y, double cx, double cy,
                                       double hw, double hh, double rx, double ry) {
     static const double HALF_PI = 1.5707963267948966;
+    enum { LUT_N = 16 };
+    static bool lut_ready = false;
+    static double lut_c[LUT_N + 1], lut_s[LUT_N + 1];
+
     double dx = fabs(x - cx) - (hw - rx);
     double dy = fabs(y - cy) - (hh - ry);
     if (dx <= 0.0 && dy <= 0.0) return dx > dy ? dx : dy;
     if (dx > 0.0 && dy <= 0.0) return dx - rx;
     if (dy > 0.0 && dx <= 0.0) return dy - ry;
 
-    const int N = 2048;
-    double best_t = 0.0, best_d = 1e30;
-    for (int i = 0; i <= N; i++) {
-        double t = HALF_PI * (double)i / (double)N;
-        double d = hypot(dx - rx * cos(t), dy - ry * sin(t));
-        if (d < best_d) {
-            best_d = d;
-            best_t = t;
+    if (!lut_ready) {
+        for (int i = 0; i <= LUT_N; i++) {
+            double t = HALF_PI * (double)i / (double)LUT_N;
+            lut_c[i] = cos(t);
+            lut_s[i] = sin(t);
+        }
+        lut_ready = true;
+    }
+
+    /* For dx > 0, dy > 0, squared distance f(t) = (dx - rx cos t)^2 + (dy - ry sin t)^2
+     * is strictly unimodal on [0, pi/2]. Bracket the minimum with a precomputed LUT
+     * using squared-distance comparison (zero trig calls), then converge to <= 1e-14
+     * with bracketed Newton-Raphson refinement (bisection fallback if out of bracket). */
+    int best_i = 0;
+    double best_d2 = 1e300;
+    for (int i = 0; i <= LUT_N; i++) {
+        double px = dx - rx * lut_c[i];
+        double py = dy - ry * lut_s[i];
+        double d2 = px * px + py * py;
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            best_i = i;
         }
     }
-    double lo = best_t - HALF_PI / (double)N;
-    double hi = best_t + HALF_PI / (double)N;
-    if (lo < 0.0) lo = 0.0;
-    if (hi > HALF_PI) hi = HALF_PI;
-    for (int i = 0; i <= 256; i++) {
-        double t = lo + (hi - lo) * (double)i / 256.0;
-        double d = hypot(dx - rx * cos(t), dy - ry * sin(t));
-        if (d < best_d) best_d = d;
+
+    double step = HALF_PI / (double)LUT_N;
+    double lo = best_i > 0 ? (double)(best_i - 1) * step : 0.0;
+    double hi = best_i < LUT_N ? (double)(best_i + 1) * step : HALF_PI;
+    double t = best_i == 0 ? 0.5 * step : (best_i == LUT_N ? HALF_PI - 0.5 * step : (double)best_i * step);
+    double diff = ry * ry - rx * rx;
+    double rxdx = rx * dx, rydy = ry * dy;
+    double ct = cos(t), st = sin(t);
+
+    for (int iter = 0; iter < 52; iter++) {
+        double g = diff * st * ct + rxdx * st - rydy * ct;
+        if (g < 0.0) lo = t;
+        else hi = t;
+        if (hi - lo <= 1e-14) break;
+        double gp = diff * (ct * ct - st * st) + rxdx * ct + rydy * st;
+        double next = (gp > 0.0) ? (t - g / gp) : 0.5 * (lo + hi);
+        if (next <= lo || next >= hi) next = 0.5 * (lo + hi);
+        double dt = fabs(next - t);
+        t = next;
+        ct = cos(t);
+        st = sin(t);
+        if (dt <= 1e-14) break;
     }
+
+    double px = dx - rx * ct, py = dy - ry * st;
+    double d2 = px * px + py * py;
+    double best_d = sqrt(d2 < best_d2 ? d2 : best_d2);
     double ex = dx / rx, ey = dy / ry;
     return (ex * ex + ey * ey < 1.0) ? -best_d : best_d;
 }

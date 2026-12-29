@@ -104,7 +104,8 @@ pub unsafe extern "C" fn bm_float_step(
         return false;
     };
     let (tx, ty, tw, th) = win.target_rect(rows, cols);
-    let mut animating = false;
+    // The last step must also publish the exact destination to the compositor.
+    let was_moving = win.has(F_MOVING);
     if win.has(F_MOVING) && motion_ms > 0.0 {
         let t = (now_ms - win.move_start_ms) as f64 / motion_ms;
         if t >= 1.0 {
@@ -121,7 +122,6 @@ pub unsafe extern "C" fn bm_float_step(
             win.y = lerp_i(win.fy, ty);
             win.w = lerp_u(win.fw, tw);
             win.h = lerp_u(win.fh, th);
-            animating = true;
         }
     } else if win.has(F_MOVING) {
         win.set(F_MOVING, false);
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn bm_float_step(
     if !h.is_null() {
         *h = win.h;
     }
-    animating
+    was_moving
 }
 
 #[no_mangle]
@@ -538,7 +538,7 @@ mod tests {
         assert!(mgr.on_pane_focus("p1", (0, 0, 40, 30), 30, 100, 1000, FLOAT_NONE));
         assert!(mgr.wins[1].has(F_DODGED));
         assert!(!mgr.wins[1].has(F_SHELVED));
-        assert!(mgr.wins[1].ax >= 40);
+        assert_eq!((mgr.wins[1].ax, mgr.wins[1].ay), (55, 9));
         assert!(mgr.on_pane_focus("p2", (50, 0, 50, 30), 30, 100, 2000, FLOAT_NONE));
         assert!(!mgr.wins[1].has(F_DODGED));
     }
@@ -552,11 +552,15 @@ mod tests {
 
         assert!(mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 1000, FLOAT_NONE));
         assert!(mgr.wins[4].has(F_DODGED) && !mgr.wins[4].has(F_SHELVED));
-        assert_eq!((mgr.wins[4].ax, mgr.wins[4].ay), (30, 0));
+        assert_eq!((mgr.wins[4].ax, mgr.wins[4].ay), (28, 1));
         assert!(!mgr.wins[1].has(F_SHELVED) && !mgr.wins[1].has(F_DODGED));
         assert_eq!((mgr.wins[1].ux, mgr.wins[1].uy), (1, 1));
         assert_eq!((mgr.wins[4].ux, mgr.wins[4].uy, mgr.wins[4].uw, mgr.wins[4].uh), (10, 4, 50, 16));
+        // The home corner still covers the divider at (59, 19).
         assert!(mgr.on_pane_focus("p2", (60, 20, 20, 4), 24, 80, 2000, FLOAT_NONE));
+        assert!(mgr.wins[4].has(F_DODGED));
+        assert!(mgr.wins[4].ax + 50 <= 59 || mgr.wins[4].ay + 16 <= 19);
+        assert!(mgr.on_pane_focus("p3", (61, 20, 19, 4), 24, 80, 3000, FLOAT_NONE));
         assert!(!mgr.wins[4].has(F_DODGED));
     }
 
@@ -568,12 +572,13 @@ mod tests {
         assert!(mgr.wins[1].has(F_OPEN) && !mgr.wins[1].has(F_SHELVED) && !mgr.wins[1].has(F_DODGED));
         assert!(mgr.on_pane_focus("p1", (0, 0, 80, 24), 24, 80, 2000, FLOAT_NONE));
         assert!(mgr.wins[1].has(F_DODGED) && !mgr.wins[1].has(F_SHELVED));
-        assert_eq!((mgr.wins[1].ax, mgr.wins[1].ay), (31, 0));
-        // Multi-pane focus with no clear space still auto-shelves.
+        assert_eq!((mgr.wins[1].ax, mgr.wins[1].ay), (29, 1));
+        // Keep the window visible in the largest free area even if it overlaps.
         let mut mp = BmFloatMgr::new();
         mp.wins[1].open_at(1, 1, 60, 20, 0, 0);
         assert!(mp.on_pane_focus("p1", (25, 0, 50, 24), 24, 80, 1000, FLOAT_NONE));
-        assert!(mp.wins[1].has(F_SHELVED) && mp.wins[1].has(F_AUTO_SHELVED));
+        assert!(mp.wins[1].has(F_DODGED) && !mp.wins[1].has(F_SHELVED));
+        assert_eq!((mp.wins[1].ax, mp.wins[1].ay), (0, 2));
     }
 
     #[test]

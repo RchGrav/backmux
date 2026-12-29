@@ -378,22 +378,37 @@ static void storm_idle_and_calm_cadence(void) {
     for (int i = 0; i < W * H; i++)
         cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
 
-    /* fx-location off (source == 0) with dry weather: idle -> fx_due_in == -1. */
+    /* A clock-only sky still has moving rays, even without wildlife. */
     struct fx *f = start(FX_STORM);
     fx_world(f, NULL, true);
     fx_set_sky(f, (struct bm_sky){.source = 0, .daylight = 1.0f, .rain = 0.0f}, NULL, 0);
     fx_set_rain(f, BM_RAIN_REPORT);
     assert(!fx_draw(f, &in, NULL, &out, 1000));
     free(out.cells);
+    assert(fx_due_in(f, 1000) == FX_STEP_MS);
+    assert(fx_due_in(f, 1000 + FX_STEP_MS) == 0);
+    assert(fx_frame_due_in(f, 1000 + FX_STEP_MS - 1, 100) == 1);
+    assert(fx_frame_due_in(f, 1000, 200) == FX_STEP_MS / 2);
+    f->interpolate_rain = true;
+    assert(fx_frame_due_in(f, 1000, 100) == FX_STEP_MS);
+    assert(fx_frame_due_in(f, 1000, 25) == FX_STEP_MS);
+    assert(fx_frame_due_in(f, 1000 + FX_STEP_MS / 4, 25) == 0);
+    f->interpolate_rain = false;
+    fx_world(f, NULL, false);
     assert(fx_due_in(f, 1000) == -1);
+    fx_world(f, NULL, true);
 
-    /* Reported dry cloudy sky (source == 3, cloud > 0): calm 250 ms cadence. */
+    /* Cloud motion also needs a frame without input. */
     fx_set_sky(f, (struct bm_sky){.source = 3, .cloud = 0.5f, .daylight = 1.0f, .rain = 0.0f}, NULL, 0);
     fx_set_rain(f, BM_RAIN_REPORT);
     int64_t calm_due = fx_due_in(f, 1000);
-    assert(calm_due > FX_STEP_MS && calm_due <= 250);
+    assert(calm_due == FX_STEP_MS);
 
-    /* Active reported rain switches back to active FX_STEP_MS cadence. */
+    /* Snow alone must wake the weather scene at the physics cadence. */
+    fx_set_sky(f, (struct bm_sky){.source = 3, .snow = 1, .daylight = 1.0f}, NULL, 0);
+    assert(fx_due_in(f, 1000) == FX_STEP_MS);
+
+    /* Rain uses the same deadline. */
     fx_set_sky(f, (struct bm_sky){.source = 3, .cloud = 0.8f, .daylight = 1.0f, .rain = 0.8f}, NULL, 0);
     fx_set_rain(f, BM_RAIN_REPORT);
     int64_t wet_due = fx_due_in(f, 1000);
@@ -401,7 +416,92 @@ static void storm_idle_and_calm_cadence(void) {
     fx_free(f);
 }
 
+static void cursor_background(void) {
+    struct backmux_cell live[] = {
+        {.width = 1, .ch = 'x', .flags = BACKMUX_CELL_BG_DEFAULT},
+        {.width = 2, .ch = 0x754c}, {.width = 0},
+    };
+    struct backmux_cell painted[] = {
+        {.width = 1, .ch = '*', .bg = {11, 22, 33}},
+        {.width = 1, .flags = BACKMUX_CELL_BG_INDEXED, .bg_idx = 43},
+        {.width = 1, .flags = BACKMUX_CELL_BG_INDEXED, .bg_idx = 43},
+    };
+    struct backmux_snapshot in = {.rows = 1, .cols = 3, .cells = live}, out = in;
+    out.cells = painted;
+    fx_restore_pane(&in, &out, NULL, 0, 0);
+    assert(painted[0].ch == 'x' && !painted[0].flags && painted[0].bg[2] == 33);
+    fx_restore_pane(&in, &out, NULL, 0, 2);
+    assert(painted[1].ch == 0x754c && painted[1].width == 2 && painted[2].width == 0);
+    for (int i = 1; i <= 2; i++)
+        assert(painted[i].flags == BACKMUX_CELL_BG_INDEXED && painted[i].bg_idx == 43);
+    live[0].attrs = BACKMUX_ATTR_REVERSE;
+    fx_restore_pane(&in, &out, NULL, 0, 0);
+    assert(!memcmp(live, painted, sizeof(live[0])));
+}
+
+static void snow_speed_under_slow_paints(void) {
+    struct backmux_cell cells[W * H];
+    for (int i = 0; i < W * H; i++) cells[i] = fx_blank();
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out[2];
+    for (int mode = 0; mode < 2; mode++) {
+        struct fx *f = start(FX_SNOW);
+        fx_set_sky(f, (struct bm_sky){.daylight = 1, .snow = 2, .snow_strength = 3}, NULL, 0);
+        int duration = mode ? 1000 : 5000;
+        int speed = mode ? 5 : 1;
+        for (int ms = 0; ms < duration; ms += mode ? 32 : 16) {
+            assert(!fx_draw(f, &in, NULL, &out[mode], ms * speed));
+            free(out[mode].cells);
+        }
+        assert(!fx_draw(f, &in, NULL, &out[mode], duration * speed));
+        assert(f->clock == 4992);
+        fx_free(f);
+    }
+    int dots = 0;
+    for (int i = 0; i < W * H; i++) {
+        assert(out[0].cells[i].ch == out[1].cells[i].ch);
+        if (out[0].cells[i].ch > 0x2800) dots++;
+    }
+    assert(dots > 50);
+    free(out[0].cells);
+    free(out[1].cells);
+}
+
+int fx_test_cloud_path(const struct fx *, float *, int);
+
+static void sheet_lightning_changes_altitude(void) {
+    enum { COLS = 252, ROWS = 70 };
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS}, out;
+    in.cells = calloc(ROWS * COLS, sizeof(*in.cells));
+    assert(in.cells);
+    for (int i = 0; i < ROWS * COLS; i++) in.cells[i] = fx_blank();
+    struct fx *f = start(FX_STORM);
+    int bolts = 0;
+    for (int frame = 0; frame < 160 && bolts < 12; frame++) {
+        if (frame) fx_strike(f);
+        assert(!fx_draw(f, &in, NULL, &out, frame * FX_STEP_MS));
+        free(out.cells);
+        float y[256];
+        int n = fx_test_cloud_path(f, y, 256);
+        if (!n) continue;
+        bool rises = false, dips = false;
+        for (int i = 1; i < n; i++) {
+            assert(y[i] > 0 && y[i] < 40);
+            rises |= y[i] < y[i-1];
+            dips |= y[i] > y[i-1];
+            if (i > 2) assert(y[i] != y[i-1] || y[i] != y[i-2]);
+        }
+        assert(rises && dips);
+        bolts++;
+    }
+    assert(bolts == 12);
+    fx_free(f);
+    free(in.cells);
+}
+
 void test_effect_layers(void) {
+    sheet_lightning_changes_altitude();
+    snow_speed_under_slow_paints();
+    cursor_background();
     storm_idle_and_calm_cadence();
     submerged_selection();
     rain_on_tree_branches();

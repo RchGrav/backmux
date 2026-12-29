@@ -5,7 +5,7 @@
 //! In unit tests, an optional thread-local mock router simulates full 3-node
 //! partitions, link drops, and competing promotions deterministically.
 use crate::peer_mesh::roster::PeerRoster;
-use crate::peer_mesh::transport_wss::{connect_peer, PeerDialMode};
+use crate::peer_mesh::session_pool;
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
@@ -73,17 +73,14 @@ pub(in crate::api::tasks::issues::todo) fn call_peer_todo(
     let store_buf = store_dir.to_path_buf();
     let peer_node = peer.node_id.clone();
     let method_s = method.to_string();
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .worker_threads(2)
-        .build()
-        .map_err(|e| format!("cannot start todo cluster runtime: {e}"))?;
-    rt.block_on(async move {
-        let (mux, _transport, task) =
-            connect_peer(&store_buf, &peer_node, PeerDialMode::Auto).await?;
-        let res = mux.rpc(&method_s, params, Duration::from_secs(30)).await;
-        mux.shutdown();
-        let _ = task.await;
-        res
+    session_pool::run_async(async move {
+        session_pool::call_rpc(
+            &store_buf,
+            &peer_node,
+            &method_s,
+            params,
+            Duration::from_secs(30),
+        )
+        .await
     })
 }

@@ -5,6 +5,7 @@
  * apart from the terminal while the details line shows their result. */
 #include "mux_page.h"
 #include "mux_links.h"
+#include "backmux/app_record_index.h"
 
 #include <dirent.h>
 
@@ -69,7 +70,21 @@ void mux_manager_remote_command(const char *name, char *out, size_t n) {
     snprintf(out, n, "%s", entry_of(name, &r) ? r.command : "");
 }
 
+static const char *cached_state_label(const char *s) {
+    if (!s || !s[0]) return "Unknown";
+    if (!strcmp(s, "Remote")) return "Remote";
+    if (!strcmp(s, "Sign-in")) return "Sign-in";
+    if (!strcmp(s, "Unreachable")) return "Unreachable";
+    if (!strcmp(s, "Connecting")) return "Connecting";
+    if (!strcmp(s, "Linked")) return "Linked";
+    return "Unknown";
+}
+
 const char *mux_manager_remote_state(const struct mux *m, const char *name) {
+    struct bm_record_index *idx = mux_record_index_get(m);
+    struct bm_remote_row row = {0};
+    if (idx && bm_record_index_remote_find(idx, name, &row)) return cached_state_label(row.state);
+    if (idx && bm_record_index_generation(idx) > 0) return "Unknown";
     struct backmux_remote r;
     if (entry_of(name, &r) && !r.linked) return "Remote";
     char status[64];
@@ -80,9 +95,30 @@ const char *mux_manager_remote_state(const struct mux *m, const char *name) {
     return !strcmp(status, "linked") ? "Linked" : "Unknown";
 }
 
+int mux_manager_remote_color(const struct mux *m, const char *name) {
+    struct bm_record_index *idx = mux_record_index_get(m);
+    struct bm_remote_row row = {0};
+    if (idx && bm_record_index_remote_find(idx, name, &row)) return row.color;
+    if (idx && bm_record_index_generation(idx) > 0) return 0;
+    const char *home = home_dir();
+    struct backmux_remote r;
+    int color = home ? backmux_remote_color_get(home, name) : -1;
+    if (color < 0) color = entry_of(name, &r) ? r.color : 0;
+    return color;
+}
+
 void mux_manager_remote_text(const struct mux *m, char *text, size_t size) {
     const struct mux_manager *g = m->manager;
     const char *name = g->items[g->selected].name, *home = home_dir();
+    struct bm_record_index *idx = mux_record_index_get(m);
+    struct bm_remote_row row = {0};
+    if (idx && bm_record_index_remote_find(idx, name, &row)) {
+        const char *said = row.said ? row.said : "";
+        const char *cmd = row.has_entry && row.command ? row.command : "Links this machine";
+        snprintf(text, size, "%s%s%s, %s", said, said[0] ? ". " : "", cmd,
+                 backmux_remote_color_name(row.color));
+        return;
+    }
     struct backmux_remote r;
     char said[160] = "";
     bool entry = entry_of(name, &r);
@@ -117,7 +153,10 @@ static void next_color(struct mux *m, const char *name) {
     color = (color + 1) % BACKMUX_REMOTE_COLORS;
     if (!home || backmux_remote_color_put(home, name, color) != 0)
         snprintf(g->status, sizeof(g->status), "Cannot save the color: %s", strerror(errno));
-    else snprintf(g->status, sizeof(g->status), "%s is %s now.", name, backmux_remote_color_name(color));
+    else {
+        snprintf(g->status, sizeof(g->status), "%s is %s now.", name, backmux_remote_color_name(color));
+        mux_manager_reread(m);
+    }
 }
 
 bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len) {
@@ -148,7 +187,7 @@ bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len)
         snprintf(g->filter, sizeof(g->filter), "@%.*s", (int)sizeof(g->filter) - 2, name);
         g->filter_cursor = strlen(g->filter);
         mux_manager_open_tab(m, TAB_RUNNING);
-        mux_manager_refresh(m, NULL);
+        mux_manager_apply_filter(m, NULL);
     } else if (key[0] == 'o') {
         next_color(m, name);
     } else if (key[0] == 'e') {

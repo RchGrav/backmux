@@ -12,9 +12,47 @@ MAKE
   diff -u "$expected" "$actual"
 }
 
+# Locate the active Rust archive directory across explicit BACKMUX_RUST_ARCHIVE_DIR,
+# dev-fast, release, and release-size profiles (preferring an explicit profile,
+# else the newest pair).
+find_rust_archive_dir() {
+  local pref="${BACKMUX_CARGO_PROFILE:-${CARGO_PROFILE:-}}" d best=""
+  if [ -n "${BACKMUX_RUST_ARCHIVE_DIR:-}" ]; then
+    if [ -f "$BACKMUX_RUST_ARCHIVE_DIR/libth.a" ] && [ -f "$BACKMUX_RUST_ARCHIVE_DIR/libbackmux_app.a" ]; then
+      printf '%s\n' "$BACKMUX_RUST_ARCHIVE_DIR"
+      return 0
+    fi
+    echo "test_build: BACKMUX_RUST_ARCHIVE_DIR missing libth.a/libbackmux_app.a: $BACKMUX_RUST_ARCHIVE_DIR" >&2
+    return 1
+  fi
+  if [ -n "$pref" ]; then
+    for d in \
+      "$PWD/target/$pref" \
+      "$PWD/target/release-size/$pref"; do
+      if [ -f "$d/libth.a" ] && [ -f "$d/libbackmux_app.a" ]; then
+        printf '%s\n' "$d"
+        return 0
+      fi
+    done
+  fi
+  for d in \
+    "$PWD/target/dev-fast" \
+    "$PWD/target/release" \
+    "$PWD/target/release-size/release"; do
+    if [ -f "$d/libth.a" ] && [ -f "$d/libbackmux_app.a" ]; then
+      if [ -z "$best" ] || [ "$d/libbackmux_app.a" -nt "$best/libbackmux_app.a" ]; then
+        best="$d"
+      fi
+    fi
+  done
+  [ -n "$best" ] || { echo "test_build: no built libth.a/libbackmux_app.a found under target/" >&2; return 1; }
+  printf '%s\n' "$best"
+}
+
 # A separate tree protects the binary running this suite from a clean build.
 test_build_artifact_coexistence() {
-  local src="$TEST_ROOT/tree" jobs
+  local src="$TEST_ROOT/tree" jobs archive_dir
+  archive_dir=$(find_rust_archive_dir) || return 1
   mkdir "$src" || return 1
   cp -R Makefile src include third_party scripts "$src/" || return 1
   mkdir -p "$src/.github/scripts" "$src/crates/libth" "$src/crates/backmux" && cp .github/scripts/resolve_version.sh "$src/.github/scripts/" || return 1
@@ -25,13 +63,13 @@ test_build_artifact_coexistence() {
   # What is tested is the artifacts' names, not their code; a sanitizer
   # build on a two-core runner outlasted the per-test timeout.
   jobs=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
-  MAKEFLAGS= make -j"$jobs" -C "$src" backmux CFLAGS='-std=c11 -O0' LDFLAGS= STATIC_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= \
-    APP_LIB="$PWD/target/release/libbackmux_app.a" APP_SRCS= >/dev/null || return 1
+  MAKEFLAGS= make -j"$jobs" -C "$src" backmux BUILD_SHIM=0 CFLAGS='-std=c11 -O0' LDFLAGS= STATIC_LDFLAGS= \
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$archive_dir/libth.a" TH_SRCS= \
+    APP_LIB="$archive_dir/libbackmux_app.a" APP_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] || return 1
-  MAKEFLAGS= make -j"$jobs" -C "$src" backmux-dynamic backmux-test CFLAGS='-std=c11 -O0' LDFLAGS= TEST_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= \
-    APP_LIB="$PWD/target/release/libbackmux_app.a" APP_SRCS= >/dev/null || return 1
+  MAKEFLAGS= make -j"$jobs" -C "$src" backmux-dynamic backmux-test BUILD_SHIM=0 CFLAGS='-std=c11 -O0' LDFLAGS= TEST_LDFLAGS= \
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$archive_dir/libth.a" TH_SRCS= \
+    APP_LIB="$archive_dir/libbackmux_app.a" APP_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] && [ -x "$src/backmux-dynamic" ] && [ -x "$src/backmux-test" ]
 }
 

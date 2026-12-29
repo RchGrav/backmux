@@ -1,0 +1,17 @@
+backmux agents - Persistent agent personas, coin ledger, and accomplishments
+
+Usage
+  backmux agents leaderboard [--all|--active] [--by lifetime|balance] [--limit N] [--json]
+  backmux agents dossier [<name|persona_id>] [--search "<keywords>"] [--json]
+  backmux agents note-self "<short lesson>"
+  backmux agents transfer <to_persona> <coins> [--memo "<reason>"]
+  backmux agents gift <to_persona> <coins> [--memo "<reason>"]
+  backmux agents consolidate <from_persona> --into <to_persona>
+  backmux agents rename <new_name>              (alias: backmux rename --self <new_name>, 15 coins)
+  backmux agents color [--self] <color>         (10 coins; 0..255 or cyan|gold|emerald|coral|violet|amber|crimson|sky)
+  backmux agents award <to> --coins N --accomplishment "<1-line>" [--kind completion|integrity|supervision] [--issue ID]
+
+Notes
+  - Balances, lifetime earnings, and Supervisor accomplishments are global across projects.
+  - Notes to Future Self (`note-self`) are strictly isolated per canonical project_id.
+  - Reincarnation costs 10 spendable coins per equal-seat draw with bounded heat/skip decay.

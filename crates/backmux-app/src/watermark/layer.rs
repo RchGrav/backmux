@@ -2,7 +2,8 @@
 //! after the worker sends a result, even if the pane has stopped producing output.
 use super::Artwork;
 use crate::cell::{
-    BackmuxCell, BACKMUX_CELL_BG_DEFAULT, BACKMUX_CELL_FG_DEFAULT, BACKMUX_CELL_FG_INDEXED,
+    BackmuxCell, BACKMUX_CELL_BG_DEFAULT, BACKMUX_CELL_BG_INDEXED, BACKMUX_CELL_FG_DEFAULT,
+    BACKMUX_CELL_FG_INDEXED,
 };
 use std::collections::{hash_map::Entry, HashMap};
 use std::ffi::{c_char, CStr};
@@ -12,6 +13,27 @@ use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 const MAX_ROWS: usize = 16;
+
+/// Palette fallback matching `src/console/indexed_rgb.h` for cells carrying
+/// only an indexed background color (`BACKMUX_CELL_BG_INDEXED`) without cached RGB.
+fn indexed_rgb(idx: u8) -> [u8; 3] {
+    const ANSI: [[u8; 3]; 16] = [
+        [0x00, 0x00, 0x00], [0xcd, 0x31, 0x31], [0x0d, 0xbc, 0x79], [0xe5, 0xe5, 0x10],
+        [0x24, 0x72, 0xc8], [0xbc, 0x3f, 0xbc], [0x11, 0xa8, 0xcd], [0xd8, 0xda, 0xdf],
+        [0x66, 0x66, 0x66], [0xf1, 0x4c, 0x4c], [0x23, 0xd1, 0x8b], [0xf5, 0xf5, 0x43],
+        [0x3b, 0x8e, 0xea], [0xd6, 0x70, 0xd6], [0x29, 0xb8, 0xdb], [0xff, 0xff, 0xff],
+    ];
+    const CUBE: [u8; 6] = [0x00, 0x5f, 0x87, 0xaf, 0xd7, 0xff];
+    if idx < 16 {
+        ANSI[idx as usize]
+    } else if idx < 232 {
+        let v = usize::from(idx - 16);
+        [CUBE[v / 36], CUBE[(v / 6) % 6], CUBE[v % 6]]
+    } else {
+        let g = 8 + (idx - 232) * 10;
+        [g, g, g]
+    }
+}
 
 struct Logo {
     masks: Vec<Vec<u8>>,
@@ -73,6 +95,8 @@ impl Logo {
             }
             let bg = if cell.flags & BACKMUX_CELL_BG_DEFAULT != 0 {
                 theme.bg
+            } else if cell.flags & BACKMUX_CELL_BG_INDEXED != 0 && cell.bg == [0, 0, 0] {
+                indexed_rgb(cell.bg_idx)
             } else {
                 cell.bg
             };
@@ -303,5 +327,66 @@ mod tests {
             .iter()
             .enumerate()
             .all(|(i, c)| i % 24 >= 12 || *c == blank()));
+    }
+
+    #[test]
+    fn preserves_shaded_prompt_banner_rgb_and_indexed_backgrounds() {
+        let (w, h) = (40, 12);
+        let mut frame = vec![blank(); w * h];
+        // Row 5: RGB-shaded Codex/Claude style prompt banner with text on the left
+        // and blank shaded cells spanning across the centered watermark region.
+        let rgb_row = 5;
+        let banner_rgb = [54, 54, 54];
+        for col in 0..w {
+            let cell = &mut frame[rgb_row * w + col];
+            cell.ch = ' ' as u32;
+            cell.flags = BACKMUX_CELL_FG_DEFAULT;
+            cell.bg = banner_rgb;
+        }
+        frame[rgb_row * w + 2].ch = '>' as u32;
+
+        // Row 6: Indexed 256-color shaded prompt banner (grey 238 => [68, 68, 68])
+        // with uncached cell.bg == [0, 0, 0], as produced by snapshots/overlays.
+        let idx_row = 6;
+        for col in 0..w {
+            let cell = &mut frame[idx_row * w + col];
+            cell.ch = ' ' as u32;
+            cell.flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_INDEXED;
+            cell.bg = [0, 0, 0];
+            cell.bg_idx = 238;
+        }
+
+        solid().draw(&mut frame, w, &pane(w as i32, h as i32), &THEME);
+
+        let mut rgb_painted = 0;
+        for col in 0..w {
+            let cell = &frame[rgb_row * w + col];
+            assert_eq!(cell.flags & BACKMUX_CELL_BG_DEFAULT, 0);
+            assert_eq!(cell.flags & BACKMUX_CELL_BG_INDEXED, 0);
+            assert_eq!(cell.bg, banner_rgb);
+            if col == 2 {
+                assert_eq!(cell.ch, '>' as u32);
+            } else if (0x2800..=0x28ff).contains(&cell.ch) {
+                rgb_painted += 1;
+                // Blended subtly against banner_rgb [54,54,54] toward THEME.fg [210,210,210] => 85.
+                assert_eq!(cell.fg, [85, 85, 85]);
+            }
+        }
+        assert!(rgb_painted > 0);
+
+        let mut idx_painted = 0;
+        for col in 0..w {
+            let cell = &frame[idx_row * w + col];
+            assert_eq!(cell.flags & BACKMUX_CELL_BG_DEFAULT, 0);
+            assert_ne!(cell.flags & BACKMUX_CELL_BG_INDEXED, 0);
+            assert_eq!(cell.bg_idx, 238);
+            assert_eq!(cell.bg, [0, 0, 0]);
+            if (0x2800..=0x28ff).contains(&cell.ch) {
+                idx_painted += 1;
+                // Blended against indexed_rgb(238) == [68,68,68], NOT [0,0,0] dark cutout ([42,42,42]).
+                assert_eq!(cell.fg, [96, 96, 96]);
+            }
+        }
+        assert!(idx_painted > 0);
     }
 }

@@ -7,7 +7,7 @@ enum bm_air { BM_NORMAL, BM_FOG, BM_HAZE, BM_SMOKE, BM_DUST_AIR, BM_HEAT, BM_COL
               BM_ICE, BM_SLEET, BM_TORNADO, BM_HURRICANE, BM_TROPICAL, BM_WIND };
 
 /* Names and labels are static. The parser borrows a non-null C string. */
-enum { BM_RAIN_BANDS, BM_RAIN_REPORT };
+enum { BM_RAIN_BANDS, BM_RAIN_REPORT, BM_RAIN_DRIZZLE, BM_RAIN_LIGHT, BM_RAIN_MODERATE, BM_RAIN_HEAVY, BM_RAIN_TORRENT };
 struct bm_rain { const char *name, *label; float level; };
 int bm_rain_index(const char *name);
 int bm_rain_count(void);

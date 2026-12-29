@@ -51,7 +51,7 @@ four_panes() {
   add_pane term mark-vc w2A || return 1
   add_pane term mark-vd w2B || return 1
   wait_slots "11A:va 11B:vb 12A:vc 12B:vd " || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 1 -k Enter -k Escape || return 1
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null
@@ -192,6 +192,9 @@ test_view_size_capped() {
 test_view_weights_in_proportion() {
   local f="$HOME/.config/backmux/layouts/wv"
   four_panes || return 1
+  # four_panes leaves the Window Panel open. Close it before using its toggle below.
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w || return 1
+  wait_gone term "Window Panel" || return 1
   zoom_keys Right Right Down Down || return 1
   wait_viewsize "4 4" || return 1
   [ "$(pane_cols vc)" = 29 ] || { echo "vc is not a quarter of the screen: $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
@@ -203,10 +206,10 @@ test_view_weights_in_proportion() {
   grep -qx 'view 0 0 4 4' "$f" && grep -qx 'split 0 0 4 4 cols 332 332 168 168 rows 250 250 250 250' "$f" || { echo "the layout did not keep the size and the view's ratios" >&2; cat "$f" >&2; return 1; }
   zoom_keys Left Left Up Up || return 1
   wait_viewsize "2 2" || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 2 -k Enter -k Escape || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
   [ "$(pane_cols vc)/$(pane_cols vd)" = 59/60 ] || { echo "the 2 by 2 view of window 2 is not even: vc $(pane_cols vc), vd $(pane_cols vd)" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 1 -k Enter -k Escape || return 1
   zoom_keys Right Right Down Down || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
   [ "$(pane_cols vc)" = 19 ] || { echo "the 4 by 4 view did not keep its ratios: vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
@@ -466,6 +469,19 @@ drag_window_handle() {
   [ "$got" = "$5" ] || { echo "drag from $1,$2 gave x y width height $got, expected $5" >&2; "$BACKMUX_TEST_BIN" screenshot term --ruler >&2; return 1; }
 }
 
+test_window_panel_zoom_off() {
+  local c r
+  four_panes || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
+  wait_zoom 1 && wait_screen term 'Zoom off' || return 1
+  read -r c r < <(screen_pos_last term 'Zoom off') || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$r" || return 1
+  wait_zoom 0 && wait_gone term 'Zoom off' && wait_screen term 'Window Panel' || return 1
+  drag_window_handle 1 0 8 3 '1 1 1 1' || return 1
+  out_has '██━███━██' "$BACKMUX_TEST_BIN" screenshot term || return 1
+  "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
+}
+
 test_windows_panel_handles() {
   four_panes || return 1
   # Shrink from the inner cell of the top left pair. Each gap must
@@ -545,6 +561,7 @@ test_view_worker_stack() {
 register_view_size_tests() {
   run_test "A visible home has priority over a clipped neighbor when panes expand" test_view_clipped_home
   run_test "A full-height lead shares the window with five or six evenly stacked workers" test_view_worker_stack
+  run_test "Zoom off restores the Window Panel handles without closing it" test_window_panel_zoom_off
   run_test "Window Panel moves from the center and resizes from every corner" test_windows_panel_handles
   run_test "Zoom sends one resize before the pane edges finish moving" test_motion_zoom
   run_test "Resizing the terminal keeps the zoomed pane visible and receiving input" test_zoomed_terminal_resize

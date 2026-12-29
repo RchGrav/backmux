@@ -95,6 +95,7 @@ fn cap_offline_state(args: &mut Value) -> Option<String> {
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_master_mutation_local(
     path: &Path,
     store_dir: &Path,
@@ -233,7 +234,7 @@ pub(in crate::api::tasks::issues::todo) fn route_todo_mutation(
     // Offline fallback: DRAFT-* for create, leased PendingCheckin-capped update for owned tickets.
     let j = open(path, true)?;
     if create {
-        let draft_key = format!("DRAFT-{}", &new_hex_id(4));
+        let draft_key = format!("DRAFT-{}", new_hex_id(4));
         let payload = json!({
             "create": true,
             "args": clean_args,

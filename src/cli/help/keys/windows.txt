@@ -2,6 +2,7 @@ Window Panel
   Arrows        Select a subquad
   Click         Select a subquad
   Double-click  Zoom or unzoom pane
+  Zoom off      Restore the window and its drag handles
   Right-click   Pane or window menu
   Drag top ███  Move the window
   Drag ██       Resize from any corner

@@ -64,11 +64,10 @@ pub(super) struct LogCacheEntry {
 }
 
 pub(super) fn scan_store_changes(
-    store: &Path,
+    _store: &Path,
     cache: &mut HashMap<String, LogCacheEntry>,
-    watch_dirs: &mut BTreeSet<PathBuf>,
+    _watch_dirs: &mut BTreeSet<PathBuf>,
 ) -> Vec<AgentChanges> {
-    watch_dirs.insert(store.to_path_buf());
     cache.clear();
     Vec::new()
 }

@@ -3,140 +3,22 @@
 //! All queues are bounded (`mpsc::channel(64)`), shutdown is driven by a
 //! `watch::channel(false)`, and zero polling loops or `unbounded_channel`s exist.
 use super::handshake::{SessionCipher, SessionInfo};
+use super::mux_proto::{
+    ControlMsg, EnvelopeResponse, MsgRequest, RpcRequest, ShellRequest, CONTROL_FLAG_MSG,
+    MSG_FLAG_REQUEST, MSG_FLAG_RESPONSE, TUNNEL_FLAG_CLOSE, TUNNEL_FLAG_DATA, TUNNEL_FLAG_OPEN,
+};
+pub use super::mux_proto::{
+    IncomingMuxRequest, MsgEnvelopeMeta, MuxChannel, MuxFrame, PacketTransport, ShellOutput,
+    SplitPacketTransport, TunnelEvent, MUX_QUEUE_CAP,
+};
 use super::now_ms;
 use super::roster::PeerCapabilities;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
-
-pub const MUX_QUEUE_CAP: usize = 64;
-const TUNNEL_FLAG_OPEN: u8 = 1;
-const TUNNEL_FLAG_DATA: u8 = 2;
-const TUNNEL_FLAG_CLOSE: u8 = 3;
-const CONTROL_FLAG_MSG: u8 = 0;
-const MSG_FLAG_REQUEST: u8 = 0;
-const MSG_FLAG_RESPONSE: u8 = 1;
-
-/// Logical channels carried inside one encrypted `BMPEER01` session.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MuxChannel {
-    Control = 0,
-    Rpc = 1,
-    Msg = 2,
-    Shell = 3,
-    Tunnel = 4,
-}
-
-impl MuxChannel {
-    pub fn from_u8(v: u8) -> Option<Self> {
-        match v {
-            0 => Some(Self::Control),
-            1 => Some(Self::Rpc),
-            2 => Some(Self::Msg),
-            3 => Some(Self::Shell),
-            4 => Some(Self::Tunnel),
-            _ => None,
-        }
-    }
-}
-
-/// One decoded frame moving across the multiplexed peer session.
-#[derive(Clone, Debug)]
-pub struct MuxFrame {
-    pub channel: MuxChannel,
-    pub flags: u8,
-    pub stream_id: u32,
-    pub payload: Vec<u8>,
-}
-
-/// Events delivered to an active remote-side or local-side loopback tunnel.
-#[derive(Clone, Debug)]
-pub enum TunnelEvent {
-    Data(Vec<u8>),
-    Close,
-}
-
-/// Incoming request routed to `relay::serve_incoming_mux`.
-#[derive(Debug)]
-pub enum IncomingMuxRequest {
-    Rpc {
-        stream_id: u32,
-        method: String,
-        params: Value,
-    },
-    Msg {
-        stream_id: u32,
-        target: String,
-        sender: String,
-        text: String,
-    },
-    Shell {
-        stream_id: u32,
-        command: Vec<String>,
-        cwd: Option<String>,
-        stdin_b64: Option<String>,
-    },
-    TunnelOpen {
-        stream_id: u32,
-        port: u16,
-        rx: mpsc::Receiver<TunnelEvent>,
-    },
-}
-
-/// Result of a scoped `Shell` execution request.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ShellOutput {
-    pub exit_code: i32,
-    pub stdout: String,
-    pub stderr: String,
-    #[serde(default)]
-    pub truncated: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum ControlMsg {
-    Ping { ts_ms: i64 },
-    Pong { ts_ms: i64 },
-    Close,
-}
-
-#[derive(Serialize, Deserialize)]
-struct RpcRequest {
-    method: String,
-    #[serde(default)]
-    params: Value,
-}
-
-#[derive(Serialize, Deserialize)]
-struct MsgRequest {
-    target: String,
-    sender: String,
-    text: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ShellRequest {
-    command: Vec<String>,
-    #[serde(default)]
-    cwd: Option<String>,
-    #[serde(default)]
-    stdin_b64: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct EnvelopeResponse {
-    ok: bool,
-    #[serde(default)]
-    data: Value,
-    #[serde(default)]
-    error: Option<String>,
-}
 
 type PendingMap = HashMap<u32, oneshot::Sender<Result<Value, String>>>;
 type TunnelMap = HashMap<u32, mpsc::Sender<TunnelEvent>>;
@@ -154,18 +36,6 @@ struct MuxShared {
 #[derive(Clone)]
 pub struct MuxHandle {
     shared: Arc<MuxShared>,
-}
-
-/// Split duplex channel pair and background pump handles for `spawn_mux`.
-pub type SplitPacketTransport = (
-    mpsc::Sender<Vec<u8>>,
-    mpsc::Receiver<Vec<u8>>,
-    Vec<tokio::task::JoinHandle<()>>,
-);
-
-/// Split packet-level duplex driver fed into `spawn_mux`.
-pub trait PacketTransport: Send + 'static {
-    fn split_channels(self) -> SplitPacketTransport;
 }
 
 /// Spawn the encrypted `BMPEER01` mux actor over bounded packet channels.
@@ -300,6 +170,7 @@ async fn handle_incoming_frame(
                         target: req.target,
                         sender: req.sender,
                         text: req.text,
+                        meta: req.meta,
                     })
                     .await
                     .map_err(|_| ())?;
@@ -389,6 +260,10 @@ impl MuxHandle {
 
     pub fn shutdown_rx(&self) -> watch::Receiver<bool> {
         self.shared.shutdown_tx.subscribe()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        *self.shared.shutdown_tx.borrow() || self.shared.tx.is_closed()
     }
 
     pub fn shutdown(&self) {
@@ -486,10 +361,23 @@ impl MuxHandle {
         text: &str,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.send_msg_with_meta(target, sender, text, MsgEnvelopeMeta::default(), timeout)
+            .await
+    }
+
+    pub async fn send_msg_with_meta(
+        &self,
+        target: &str,
+        sender: &str,
+        text: &str,
+        meta: MsgEnvelopeMeta,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let payload = serde_json::to_vec(&MsgRequest {
             target: target.to_string(),
             sender: sender.to_string(),
             text: text.to_string(),
+            meta,
         })
         .map_err(|e| e.to_string())?;
         self.request(MuxChannel::Msg, payload, timeout).await

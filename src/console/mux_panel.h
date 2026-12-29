@@ -73,6 +73,8 @@ bool mux_panels_first(struct mux *m, int b, int row, int col, bool release);
 bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_panels_draw(struct mux *m, struct comp_want *want);
 bool mux_panels_want_motion(const struct mux *m);
+void mux_rust_panels_open(struct mux *m, const struct pane *first);
+void mux_rust_panels_close(struct mux *m);
 /* mux_map_panel.c: the Window Panel */
 void mux_windows_panel_draw(struct mux *m);
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n);

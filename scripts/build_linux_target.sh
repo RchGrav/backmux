@@ -96,7 +96,9 @@ cargo_flags="${cargo_flags:+$cargo_flags }--lib"
 
 # BUILD_SHIM=0: the binary embeds the shims in remote-builds/ (the release
 # workflow's shims job builds them), not one built with this target's flags.
-make clean
+# Only clear size-profile C objects (which vary by target CC); keep unrelated
+# obj/ trees and Cargo's target/release-size cache intact across targets.
+rm -rf obj/profiles/size gen/profiles/size
 make -j"${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}" "$binary" CC="$cc" CARGO="$cargo" TH_TARGET="$rust_target" \
   TH_CARGOFLAGS="$cargo_flags" TH_EXTRA_LIBS="$extra_libraries" \
   STATIC_LDFLAGS="$static" RELEASE_SIZE=1 BUILD_SHIM=0

@@ -32,7 +32,10 @@ fn overflow_auto_drain_starts_above_button_and_follows_drag() {
     }
     let spin = p.vortex.circulation;
     assert_eq!(p.vortex.axis(), 2 * 52 + 7);
-    assert!(spin > 2., "expected developed whirlpool, got circulation {spin}");
+    assert!(
+        spin > 2.,
+        "expected developed whirlpool, got circulation {spin}"
+    );
 
     // Slide the open auto-drain toward dragged button col 24, one col per 2 steps.
     for tick in 0..60 {
@@ -65,4 +68,33 @@ fn open_auto_drain_starts_above_button() {
     let d = p.discharge_around(&solid, Outlet::default(), false, 48, &[]);
     assert_eq!(d.left, 48);
     assert_eq!(p.active_drains[0].left_col, 48);
+}
+
+#[test]
+fn wide_pool_drain_time_and_budget() {
+    let (w, h) = (504, 70);
+    let solid = vec![0; w * h / 2];
+    let mut p = Pool::default();
+    p.step(w, h, &solid);
+    p.depth[w * 35..].fill(4.);
+    p.first = 35;
+    let mut d = Outlet {
+        left: 122,
+        ..Default::default()
+    };
+    let initial = p.volume();
+    let mut removed = 0.;
+    for tick in 1..=1500 {
+        d = p.discharge(&solid, d);
+        removed += d.flow as f64;
+        p.step(w, h, &solid);
+        if tick == 600 || tick == 1500 || !p.has_water() {
+            eprintln!("tick {tick} volume {} deducted {removed}", p.volume());
+            assert!((initial - p.volume() - removed).abs() < 0.3);
+        }
+        if !p.has_water() {
+            return;
+        }
+    }
+    panic!("water still present after 24 simulation seconds");
 }

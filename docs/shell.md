@@ -244,11 +244,13 @@ typing while a pane has focus goes to that pane's program.
 Pointer input is routed according to the pane and floating window under it.
 Dragging the chat window changes only its geometry.
 
-A click in a pane moves the chat window out of that pane's way at the
-size chat starts at; the window stays open. It goes to the corner of the
-screen nearest it that is clear of the pane, as far from the edges as it
-starts: with one pane on screen, the top right corner where it starts;
-with two side by side, the other side. The focus moving to a pane the
+Unpinned windows that cover the selected pane move to the center of
+the available space beside, above or below it. With one full-screen pane
+they move to the upper right with a margin where possible. They may
+overlap when space is tight. Help can temporarily switch between tall
+and wide. Click ◇ to pin Help or ◈ to let it move again.
+
+Chat stays open when you click a pane. The focus moving to a pane the
 window covers, by keys too, moves it the same way. A click on the window,
 or Ctrl-Space c, moves it back to the place and size that the person gave
 it. Ctrl-Space p opens the speed slider for both moves. Dragging or

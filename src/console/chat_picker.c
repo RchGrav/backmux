@@ -7,21 +7,74 @@ struct pick_scan {
     struct chat *c;
 };
 
-static int pick_record(const char *id, const char *path, struct backmux_run_record *r, void *vctx) {
+static int cache_record_cb(const char *id, const char *path, struct backmux_run_record *r, void *vctx) {
     (void)path;
+    struct bm_chat_cache *cache = vctx;
+    if (!r) return 0;
+    char agent[AGENT_NAME_MAX] = "";
+    bool has_agent = backmux_agent_of_record(r, agent, sizeof(agent));
+    bool live = chat_record_live(r);
+    int32_t pid = (int32_t)(r->broker_pid > 0 ? r->broker_pid : r->pid);
+    bm_chat_cache_put(cache, id, r->has_name ? r->name : "", has_agent ? agent : "", pid, live);
+    return 0;
+}
+
+void chat_cache_sync(struct chat *c) {
+    if (!c || !c->cache || !c->host.store || !bm_chat_cache_is_dirty(c->cache)) return;
+    bm_chat_cache_begin_rebuild(c->cache);
+    (void)backmux_for_each_record(c->host.store->record_dir, cache_record_cb, c->cache);
+    bm_chat_cache_end_rebuild(c->cache);
+}
+
+bool chat_lookup_call_id(struct chat *c, const char *name, char *id_out, size_t cap) {
+    if (id_out && cap) id_out[0] = '\0';
+    if (!c || !c->cache || !name || !*name) return false;
+    chat_cache_sync(c);
+    return bm_chat_cache_lookup_id(c->cache, name, id_out, cap);
+}
+
+int chat_extra_poll_fds(const struct chat *c, struct pollfd *pfds, int max) {
+    int n = 0;
+    int wfd = c && c->cache ? bm_chat_cache_watch_fd(c->cache) : -1;
+    if (wfd >= 0 && n < max) pfds[n++] = (struct pollfd){.fd = wfd, .events = POLLIN};
+    int hfd = c && c->hist ? bm_chat_history_fd(c->hist) : -1;
+    if (hfd >= 0 && n < max) pfds[n++] = (struct pollfd){.fd = hfd, .events = POLLIN};
+    return n;
+}
+
+void chat_extra_poll_done(struct chat *c, const struct pollfd *pfds, int n) {
+    if (!c) return;
+    int wfd = c->cache ? bm_chat_cache_watch_fd(c->cache) : -1;
+    int hfd = c->hist ? bm_chat_history_fd(c->hist) : -1;
+    for (int k = 0; k < n; k++) {
+        if (!(pfds[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+        if (wfd >= 0 && pfds[k].fd == wfd && bm_chat_cache_on_watch_ready(c->cache)) {
+            chat_prune_threads(c);
+            if (c->attached && c->visible && c->picking) {
+                chat_refresh_picks(c);
+                int cnt = chat_pick_count(c);
+                if (c->pick_sel >= cnt) c->pick_sel = cnt > 0 ? cnt - 1 : 0;
+                c->dirty = true;
+            }
+        }
+        if (hfd >= 0 && pfds[k].fd == hfd && c->on_hist_ready) {
+            c->on_hist_ready(c->host.app);
+            c->dirty = true;
+        }
+    }
+}
+
+static void pick_cached_agent(const char *id, const char *name, const char *agent, void *vctx) {
     struct chat *c = ((struct pick_scan *)vctx)->c;
-    if (!r || c->npicks >= CHAT_MAX_PICK || (c->host.run_id && !strcmp(id, c->host.run_id))) return 0;
-    char agent[AGENT_NAME_MAX];
-    if (!chat_record_live(r) || !backmux_agent_of_record(r, agent, sizeof(agent))) return 0;
+    if (c->npicks >= CHAT_MAX_PICK || (c->host.run_id && !strcmp(id, c->host.run_id))) return;
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
     bm_agent_display_name(agent, BM_HARNESS_NAME, e->agent, sizeof(e->agent));
     e->kind = TH_CALL;
     snprintf(e->key, sizeof(e->key), "%s", id);
-    if (r->has_name && r->name[0]) snprintf(e->label, sizeof(e->label), "%s", r->name);
+    if (name && name[0]) snprintf(e->label, sizeof(e->label), "%s", name);
     else snprintf(e->label, sizeof(e->label), "%.12s", id);
     e->running = true;
-    return 0;
 }
 
 /* Keep the linked process ID across display-name changes, as for local panes. */
@@ -32,10 +85,8 @@ static bool pick_linked(const struct link_row *row, void *vctx) {
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
     e->kind = TH_OPERATOR;
-    char key[BACKMUX_AT_MACHINE_MAX];
-    snprintf(key, sizeof(key), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
     snprintf(e->key, sizeof(e->key), "%s@%s", row->id, row->machine);
-    snprintf(e->label, sizeof(e->label), "%.*s", (int)sizeof(e->label) - 1, key);
+    snprintf(e->label, sizeof(e->label), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
     bm_agent_display_name(row->agent, row->kind == LINK_ACP ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
                           e->agent, sizeof(e->agent));
     e->running = true;
@@ -59,16 +110,15 @@ static bool thread_is_agent(struct chat *c, struct chat_thread *t) {
     if (t->agent[0]) return true;
     if (!c->host.store) return false;
     if (t->kind == TH_CALL) {
-        struct backmux_run_record r;
-        char path[BACKMUX_PATH_MAX];
-        if (backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0) return false;
-        char id[AGENT_NAME_MAX];
-        bool agent = backmux_agent_of_record(&r, id, sizeof(id));
-        if (agent) {
+        if (c->cache) {
+            chat_cache_sync(c);
+            char id[AGENT_NAME_MAX] = "";
+            bool live = false;
+            if (!bm_chat_cache_lookup_by_id(c->cache, t->key, &live, id, sizeof(id)) || !id[0]) return false;
             bm_agent_display_name(id, BM_HARNESS_NAME, t->agent, sizeof(t->agent));
+            return true;
         }
-        backmux_free_run_record(&r);
-        return agent;
+        return false;
     }
     if (t->kind == TH_OPERATOR) {
         char program[64], id[AGENT_NAME_MAX];
@@ -89,7 +139,10 @@ void chat_refresh_picks(struct chat *c) {
     c->npicks = 0;
     c->picks_ms = c->now;
     struct pick_scan scan = {c};
-    if (c->host.store) (void)backmux_for_each_record(c->host.store->record_dir, pick_record, &scan);
+    if (c->cache) {
+        chat_cache_sync(c);
+        bm_chat_cache_visit_live_agents(c->cache, pick_cached_agent, &scan);
+    }
     if (c->host.store) link_lists_each(c->host.store, backmux_console_home(), pick_linked, &scan);
     /* Besides running agents: agents outside any process (an inbox still in
      * use), and a message with no reply address until it is read. Nothing
@@ -127,19 +180,19 @@ void chat_refresh_picks(struct chat *c) {
 
 /* Whether a conversation's other end is still there: its process running
  * with its console listening, or (outside any process) its inbox in use. */
-static bool thread_alive(const struct chat *c, const struct chat_thread *t) {
+static bool thread_alive(struct chat *c, const struct chat_thread *t) {
     if (!c->host.store) return true;
     bool listed = false; /* a machine whose link is down: messages to it are held */
     if (t->kind == TH_OPERATOR && strchr(t->key, '@'))
         return t->unread > 0 || link_lists_running(c->host.store, backmux_console_home(), t->key, &listed) || !listed;
     if (t->kind == TH_OPERATOR) return backmux_inbox_live(c->host.store, t->key);
     if (t->kind == TH_OUTSIDE) return t->unread > 0; /* no reply address: gone once read */
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0) return false;
-    bool alive = chat_record_live(&r);
-    backmux_free_run_record(&r);
-    return alive;
+    if (c->cache) {
+        chat_cache_sync(c);
+        bool live = false;
+        return bm_chat_cache_lookup_by_id(c->cache, t->key, &live, NULL, 0) && live;
+    }
+    return false;
 }
 
 /* Conversations whose process has ended or been purged leave the window, and

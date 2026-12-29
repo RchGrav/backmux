@@ -157,12 +157,20 @@ void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
     }
 }
 
+void comp_overlay_cursor(struct compositor *c, struct comp_want *want) {
+    c->overlay_cursor = want;
+}
+
 /* A pane: snap's top-left rows x cols drawn at (row, col), clipped to the
  * frame. A wide character cut by the pane's right edge becomes a blank, as
  * one cut by the terminal's edge does. Why a blit and not a base layer:
  * with panes, several programs' screens share one frame. */
 void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int row, int col, int rows, int cols) {
     if (!c->frame || !snap) return;
+    struct comp_want *cur = c->overlay_cursor;
+    if (cur && cur->cursor_row >= row && cur->cursor_row < row + rows && cur->cursor_row < row + snap->rows &&
+        cur->cursor_col >= col && cur->cursor_col < col + cols && cur->cursor_col < col + snap->cols)
+        cur->cursor_visible = false;
     for (int r = 0; r < rows && r < snap->rows; r++) {
         int fr = row + r;
         if (fr < 0 || fr >= c->rows) continue;
@@ -230,6 +238,9 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
         cp = ' ';
         w = 1;
     }
+    struct comp_want *cur = c->overlay_cursor;
+    if (cur && cur->cursor_row == row && cur->cursor_col >= col && cur->cursor_col < col + w)
+        cur->cursor_visible = false;
     unpair(c, cells, col);
     if (w == 2) unpair(c, cells, col + 1);
     c->chrome[(size_t)row * c->cols + col] = true;

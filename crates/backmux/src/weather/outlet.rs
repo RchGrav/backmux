@@ -1,5 +1,6 @@
 //! Floor outlets and obstacle-resilient vortex funnels anchored to the bar's
 //! seven-cell DRAIN button, with fallback drainage for isolated floor basins.
+mod current;
 mod funnel;
 #[cfg(test)]
 mod tests;
@@ -458,6 +459,10 @@ impl Pool {
         let mut combined_lanes = [0_f32; LANES];
 
         for (s_idx, site) in sites.iter().enumerate() {
+            let inflow = self.lateral_discharge(solid, *site, d.opening);
+            d.flow += inflow;
+            combined_lanes[0] += 0.5 * inflow;
+            combined_lanes[LANES - 1] += 0.5 * inflow;
             let site_lanes = 2 * site.width_cols;
             let lane_offset = (LANES - site_lanes) / 2;
             let is_vortex_site = s_idx == primary_idx && site.head > 0.;

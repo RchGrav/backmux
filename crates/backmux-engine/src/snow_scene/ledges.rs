@@ -60,7 +60,10 @@ impl LedgeCaps {
                 for l in &self.cols[src_x] {
                     let ny = (l.y_base * surf_h / old_h).min(surf_h.saturating_sub(1));
                     if l.accum > 0.05 {
-                        slot.push(Ledge { y_base: ny, accum: l.accum });
+                        slot.push(Ledge {
+                            y_base: ny,
+                            accum: l.accum,
+                        });
                     }
                 }
             }
@@ -82,7 +85,9 @@ impl LedgeCaps {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         for r in 0..max_row {
             for c in 0..vt.cols() {
-                let occ = vt.get(r, c).is_some_and(|cell| cell.ch != ' ' && cell.ch != '\0');
+                let occ = vt
+                    .get(r, c)
+                    .is_some_and(|cell| cell.ch != ' ' && cell.ch != '\0');
                 if occ {
                     hash ^= ((r as u64) << 16) ^ (c as u64);
                     hash = hash.wrapping_mul(0x1000_0000_01b3);
@@ -109,17 +114,100 @@ impl LedgeCaps {
                 if y_base >= surf_h || y_base == 0 {
                     continue;
                 }
-                let here = vt.get(r, c).is_some_and(|cell| cell.ch != ' ' && cell.ch != '\0');
-                let above = vt.get(r - 1, c).is_some_and(|cell| cell.ch != ' ' && cell.ch != '\0');
+                let here = vt
+                    .get(r, c)
+                    .is_some_and(|cell| cell.ch != ' ' && cell.ch != '\0');
+                let above = vt
+                    .get(r - 1, c)
+                    .is_some_and(|cell| cell.ch != ' ' && cell.ch != '\0');
                 if here && !above {
                     let prev_accum = old
                         .iter()
                         .find(|l| l.y_base == y_base)
                         .map_or(0.0, |l| l.accum);
-                    next.push(Ledge { y_base, accum: prev_accum });
+                    next.push(Ledge {
+                        y_base,
+                        accum: prev_accum,
+                    });
                 }
             }
             self.cols[x] = next;
+        }
+    }
+
+    pub(super) fn sync_mask(
+        &mut self,
+        mask: &[u8],
+        cols: usize,
+        rows: usize,
+        mut shed: impl FnMut(usize, usize, f64),
+    ) {
+        for (x, list) in self.cols.iter_mut().take(cols * 2).enumerate() {
+            let c = x / 2;
+            let mut at = 0;
+            for row in 1..rows {
+                let i = row * cols + c;
+                if mask[i] == 0 || mask[i - cols] != 0 {
+                    continue;
+                }
+                let y = row * 4;
+                while at < list.len() && list[at].y_base < y {
+                    let old = list.remove(at);
+                    if old.accum > 0. {
+                        shed(x, old.y_base, old.accum as f64);
+                    }
+                }
+                if list.get(at).is_none_or(|l| l.y_base != y) {
+                    list.insert(
+                        at,
+                        Ledge {
+                            y_base: y,
+                            accum: 0.,
+                        },
+                    );
+                }
+                at += 1;
+            }
+            for old in list.drain(at..) {
+                if old.accum > 0. {
+                    shed(x, old.y_base, old.accum as f64);
+                }
+            }
+        }
+    }
+
+    pub(super) fn strip(&mut self, mut lift: impl FnMut(usize, usize, f64) -> bool) {
+        for (x, list) in self.cols.iter_mut().enumerate() {
+            for l in list {
+                if l.accum > 0. && lift(x, l.y_base, l.accum as f64) {
+                    l.accum = 0.;
+                }
+            }
+        }
+    }
+
+    pub(super) fn thaw(&mut self, dots: f32) {
+        for l in self.cols.iter_mut().flatten() {
+            l.accum = (l.accum - dots).max(0.);
+        }
+    }
+
+    pub(super) fn caps(&self, mut plot: impl FnMut(usize, usize, Rgb)) {
+        for (x, list) in self.cols.iter().enumerate() {
+            for l in list {
+                let h = (l.accum.ceil() as usize).min(l.y_base);
+                for d in 0..h {
+                    plot(
+                        x,
+                        l.y_base - 1 - d,
+                        if d + 1 == h {
+                            Rgb::new(244, 249, 255)
+                        } else {
+                            Rgb::new(192, 210, 232)
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -140,7 +228,10 @@ impl LedgeCaps {
         }
         if let Some(yb) = hit_base {
             // Soft pillow spillover to adjacent pixel columns on the same ledge.
-            for nx in [px.saturating_sub(1), (px + 1).min(self.cols.len().saturating_sub(1))] {
+            for nx in [
+                px.saturating_sub(1),
+                (px + 1).min(self.cols.len().saturating_sub(1)),
+            ] {
                 if nx == px {
                     continue;
                 }
@@ -176,37 +267,20 @@ impl LedgeCaps {
             .sum()
     }
 
-    /// Draw snow caps directly onto the effect surface, cleaning vacated pixels.
+    /// Draw caps on a dedicated layer. The shared snowbank uses caps() instead.
     pub fn draw(&mut self, surface: &mut PixelSurface, sh: usize) {
         for (px, py) in self.prev_px.drain(..) {
             if px < surface.width() && py < surface.height() {
                 surface.set(px, py, Rgb::BLACK, 0);
             }
         }
-        let sw = surface.width().min(self.cols.len());
-        let cap_h = sh.min(surface.height());
-        for (x, list) in self.cols.iter().enumerate().take(sw) {
-            for l in list {
-                let h = (l.accum.round() as usize).min(MAX_CAP_PX as usize);
-                if h == 0 || l.y_base == 0 || l.y_base > cap_h {
-                    continue;
-                }
-                for d in 0..h {
-                    let py = match l.y_base.checked_sub(1 + d) {
-                        Some(y) => y,
-                        None => break,
-                    };
-                    let color = if d + 1 == h {
-                        Rgb::new(244, 249, 255)
-                    } else if d == 0 {
-                        Rgb::new(192, 210, 232)
-                    } else {
-                        Rgb::new(224, 235, 248)
-                    };
-                    surface.set(x, py, color, 230);
-                    self.prev_px.push((x, py));
-                }
+        let mut prev = std::mem::take(&mut self.prev_px);
+        self.caps(|x, y, color| {
+            if x < surface.width() && y < sh.min(surface.height()) {
+                surface.set(x, y, color, 230);
+                prev.push((x, y));
             }
-        }
+        });
+        self.prev_px = prev;
     }
 }

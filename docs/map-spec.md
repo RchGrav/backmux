@@ -134,15 +134,7 @@ on, the first visible name bar also shows it when space permits.
    layout saves the ratios of every adjusted window in the zone, one `split`
    line each, and loading it brings them back. Why per window: a drag in one
    window leaves every other window as it was, and a band's divider can sit
-   off a subquad boundary without crossing a process. Ctrl-Space Alt-1 to Alt-5
-   place the processes of the active process’s pane as tmux's preset layouts do
-   (even-horizontal, even-vertical, main-horizontal, main-vertical,
-   tiled), the active process as the main one, and give the pane's two
-   columns and two rows even ratios in the window (even-horizontal its
-   columns only, even-vertical its rows only). A process stays in its pane, so a preset
-   places at most 2 processes (the even layouts), 3 (the main layouts), or 4
-   (tiled); a pane with more is left as it is, with a notice
-   (`src/console/mux_preset.c`).
+   off a subquad boundary without crossing a process.
 4. [Residency and pane expansion](#residency-and-pane-expansion) determine
    which pane gets unused space. An empty window displays “No processes here”.
 5. Backmux fits each visible process to its assigned rectangle. A process
@@ -239,9 +231,18 @@ check the sizes received by processes.
    **(filled in)** While no process is on screen, typed keys reach no
    program, and a notice says "no process on screen". Why: the active process is
    out of sight, and keys sent to it would land unseen.
-3. **Ctrl-Space 1–9.** The window goes to that pane of the zone on screen,
-   and its first process becomes active. For an empty pane, a notice says
-   "pane N is empty".
+3. **Custom Layouts.** Ctrl-Space 1–9 selects a slot in the current zone.
+   Ctrl-Space 0 restores the base arrangement. The Window Panel and named
+   layout files always use layout 0. An empty or active slot opens the
+   Layout Panel, which uses the map controls and shows source addresses
+   with the number above the letter. Closing saves the arrangement and
+   window geometry. Each slot maps positions directly from layout 0.
+   New slots start at the Base Layout positions. Missing sources keep their
+   assignments. Extra processes stay outside the custom window.
+   Saved slots appear between the map buttons. Click to select, click
+   the active number to edit, or right-click to delete immediately.
+   Delete in the editor removes that slot. Deleting the active slot
+   returns to layout 0 and leaves all processes running.
 4. **Ctrl-Space t.** Terminal zones opens (section 10). Arrows select
    an adjacent zone. Digits select a numbered zone. Switching restores
    that zone’s window, or keeps the current window on a first visit.
@@ -393,7 +394,7 @@ pane border to leave room for the window handles.
   without resizing it. The smallest window has a top edge of `██━███━██`.
 - Drag either block at any corner to resize the window in subquad steps.
   The opposite corner stays fixed. The window stays within the zone.
-  Zoom hides all five handles.
+  Zoom hides all five handles. Click **Zoom off** on the Window Panel title bar to restore the window and its handles.
 - A process dragged onto a subquad moves there. A process already there trades
   places with it.
 - A pane dragged by its top border onto another pane trades places

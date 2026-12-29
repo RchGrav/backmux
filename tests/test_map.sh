@@ -370,7 +370,7 @@ test_windows_panel_marks_only_dividing_windows() {
   add_pane term mark-hm2 || return 1
   add_pane term mark-hm3 w2A || return 1
   wait_slots "11A:hm1 11D:hm2 12A:hm3 " || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 2 -k Enter -k Escape || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1

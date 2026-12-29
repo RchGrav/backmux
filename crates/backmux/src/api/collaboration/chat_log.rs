@@ -301,13 +301,15 @@ impl Runner<'_> {
                 let to_m = v["to"].as_array().is_some_and(|arr| {
                     arr.iter().any(|x| x.as_str().unwrap_or("").to_ascii_lowercase().contains(p))
                 });
-                if !from_m && !to_m {
+                let addr_m = v["address"].as_str().unwrap_or("").to_ascii_lowercase().contains(p);
+                if !from_m && !to_m && !addr_m {
                     return false;
                 }
             }
             if let Some(m) = &host_filter {
                 let suffix = format!("@{m}");
                 let hit = v["from"].as_str().unwrap_or("").to_ascii_lowercase().ends_with(&suffix)
+                    || v["address"].as_str().unwrap_or("").to_ascii_lowercase().ends_with(&suffix)
                     || v["to"].as_array().is_some_and(|arr| {
                         arr.iter().any(|x| x.as_str().unwrap_or("").to_ascii_lowercase().ends_with(&suffix))
                     });
@@ -353,5 +355,43 @@ mod tests {
         assert_eq!(logs[0]["text"], "hello native");
         assert_eq!(logs[0]["from"], ":user");
         assert_eq!(logs[0]["to"][0], "builder@linuxbox");
+    }
+
+    #[test]
+    fn chat_history_peer_filter_matches_stable_address_id_at_machine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let links = tmp.path().join("links");
+        std::fs::create_dir_all(&links).unwrap();
+        std::fs::write(
+            links.join("linuxbox.list"),
+            format!(
+                "pid {}\nmachine abcdef0123456789\np 112233445566 tty 0 builder codex codex\n",
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        append_chat_log(tmp.path(), "user", false, "112233445566@linuxbox", "from peer").unwrap();
+
+        let cfg = crate::api::Config {
+            store_dir: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let runner = crate::api::native::Runner::new(&cfg, None);
+
+        // Filtering by display label works.
+        let by_label = runner.chat_history(&json!({"peer": "builder@linuxbox"})).unwrap();
+        assert_eq!(by_label.body["data"]["count"], 1);
+        assert_eq!(by_label.body["data"]["messages"][0]["address"], "112233445566@linuxbox");
+
+        // Filtering by the stable returned address (<id>@<machine>) also matches.
+        let by_address = runner
+            .chat_history(&json!({"peer": "112233445566@linuxbox"}))
+            .unwrap();
+        assert_eq!(by_address.body["data"]["count"], 1);
+        assert_eq!(by_address.body["data"]["messages"][0]["from"], "builder@linuxbox");
+        assert_eq!(
+            by_address.body["data"]["messages"][0]["address"],
+            "112233445566@linuxbox"
+        );
     }
 }

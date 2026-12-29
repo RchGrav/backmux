@@ -16,6 +16,7 @@ struct compositor {
     struct backmux_cell *shown; /* what the terminal shows */
     bool *chrome; /* UI ownership, independent of the visible glyph */
     bool overlay;
+    struct comp_want *overlay_cursor;
     bool shown_valid;
     bool term_known; /* term below is what the terminal is set to */
     bool sync_output; /* host terminal confirmed DEC mode 2026 via DECRPM */

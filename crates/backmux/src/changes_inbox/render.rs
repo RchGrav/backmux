@@ -278,7 +278,12 @@ impl ChangesInbox {
             ]);
         }
 
-        let vis = self.visible_file_rows(file, mode);
+        let vis = self
+            .cached_visible_file_rows()
+            .map(std::borrow::Cow::Borrowed)
+            .unwrap_or_else(|| {
+                std::borrow::Cow::Owned(self.compute_visible_file_rows(file, mode))
+            });
         rows.extend(path_rows(&file.review_path(), cols_cap, self.path_page));
         rows.push(vec![sp(
             CellRole::Dim,

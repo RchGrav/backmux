@@ -42,12 +42,34 @@ struct export_chapter {
     char id[ID_STR_LEN + ALIAS_MAX_LEN + 2], run[32], from[32], to[32], name[128], path[BACKMUX_PATH_MAX];
 };
 
+struct mux_manager_row_meta {
+    struct pick detail;
+    uint64_t run_count;
+    bool detail_cached, runs_cached, runs_known;
+    bool held_known, held, held_waiting;
+    char held_machine[ALIAS_MAX_LEN + 1];
+    char held_addr[64];
+    int remote_color;
+    char remote_state[16];
+    char remote_said[160];
+    bool remote_has_entry;
+    char layout_from[160];
+};
+
 struct mux_manager {
     struct backmux_session_item *items; /* the rows the filter shows */
     int *kinds; /* per row: enum pick_cat, -1 for a log or recording with no process
                  * record, or MUX_MANAGER_LAYOUT for a saved layout (name only) */
     char (*command)[MANAGER_COMMAND_MAX]; /* per row: what its process runs now (mux_record_look); "" for none */
+    size_t *row_map; /* per display row: index into all_items/all_meta */
     size_t count, selected;
+    struct backmux_session_item *all_items; /* master cached snapshot rows across all tabs */
+    int *all_kinds;
+    char (*all_command)[MANAGER_COMMAND_MAX];
+    struct mux_manager_row_meta *all_meta;
+    size_t all_count;
+    uint64_t snapshot_gen;
+    bool owns_index; /* standalone panel opened a temporary RecordIndexActor */
     bool attach_here;
     int here_slot;
     int target_slot; /* >= 0: Window Panel right-click "Attach..." destination */
@@ -115,8 +137,12 @@ struct mux_manager {
 };
 
 /* The list (mux_manager.c). refresh reads it again and keeps `selected` (an
- * ID) selected, or else the row selected now. */
+ * ID) selected, or else the row selected now. apply_filter projects the
+ * in-memory cached snapshot without disk I/O. */
 void mux_manager_refresh(struct mux *m, const char *selected);
+void mux_manager_apply_filter(struct mux *m, const char *selected);
+void mux_manager_sync_snapshot(struct mux *m);
+const struct mux_manager_row_meta *mux_manager_row_info(const struct mux_manager *g, size_t row);
 bool mux_manager_matches_filter(const struct mux_manager *manager, const char *name);
 void mux_manager_reread(struct mux *m);
 void mux_manager_selected(struct mux *m); /* the selection moved: read its details */
@@ -180,6 +206,7 @@ bool mux_manager_on_remote(const struct mux *m);
 void mux_manager_remote_command(const char *name, char *out, size_t n);
 /* Remote, Linked, or Sign-in (linked, and the machine refused to sign in). */
 const char *mux_manager_remote_state(const struct mux *m, const char *name);
+int mux_manager_remote_color(const struct mux *m, const char *name);
 void mux_manager_remote_text(const struct mux *m, char *text, size_t size);
 bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_export_active(struct mux *m);

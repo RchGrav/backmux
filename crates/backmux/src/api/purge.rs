@@ -71,6 +71,8 @@ impl Runner<'_> {
                 self.operation.is_none_or(|op| op.admit_effect("purging"))
             })
             .map_err(|failure| failure.reply(PHASE))?;
+        #[cfg(feature = "ai")]
+        crate::personas::store::reclaim_stale_leases_if_present(dir);
         if let Some(masker) = self.masker {
             stderr = masker.mask_str(&stderr);
         }

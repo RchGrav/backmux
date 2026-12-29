@@ -1,7 +1,7 @@
 //! Project issues outlive task selections. Journal's exclusive lock covers
 //! the state check, revision check, transition and append in one transaction.
 mod read;
-pub(super) mod todo;
+pub(crate) mod todo;
 mod transition;
 
 use super::{store::now, Journal, Reply, Runner};
@@ -54,6 +54,12 @@ impl Runner<'_> {
     // User decisions come through the local interface or CLI. The broker
     // supplies the caller identity. A request cannot set its own origin.
     fn issue_reviewer(&self, participant: &Value) -> bool {
+        if participant["persona_id"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return false;
+        }
         if !self.config.caller.local_account
             || self
                 .local_processes("")

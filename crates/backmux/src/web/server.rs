@@ -10,178 +10,19 @@ use super::browser::launch_browser_with_code;
 use super::events::{spawn_watchers, EventHub};
 use super::lan_ca::issue_lan_server_pem;
 use super::listeners::write_status_file;
+use super::port_diag::bind_listener_with_diag;
+pub use super::server_args::{parse_args, ServerConfig};
 use super::server_loops::{serve_plain_loop, serve_tls_endpoints, LoopGate};
 use super::state::{CertSlotStatus, StatusTracker, WebMode, WebStatusFile};
 use super::tls_resolver::{
     build_server_config, ensure_ring_provider, load_certified_key_from_pem, DynamicCertResolver,
 };
 use instant_acme::LetsEncrypt;
-use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
 use tokio::sync::{watch, Notify};
 use tokio_rustls::TlsAcceptor;
-
-/// Runtime configuration parsed from `backmux web` / `backmux todo web`.
-#[derive(Clone, Debug)]
-pub struct ServerConfig {
-    pub execution: Option<crate::api::ExecutionRef>,
-    pub http_addr: SocketAddr,
-    pub https_addr: SocketAddr,
-    pub http_only: Option<SocketAddr>,
-    pub local_http: Option<SocketAddr>,
-    pub proxy_http: Option<SocketAddr>,
-    pub proxy_https: Option<SocketAddr>,
-    pub remote_enabled: bool,
-    pub external_https_port: Option<u16>,
-    pub no_http_redirect: bool,
-    pub acme_directory: String,
-    pub acme_ca_cert: Option<PathBuf>,
-    pub acme_email: Option<String>,
-    pub acme_cache_dir: Option<PathBuf>,
-    pub domains: Vec<String>,
-    pub public_ip: Option<IpAddr>,
-    pub no_ip_cert: bool,
-    pub tls_cert: Option<PathBuf>,
-    pub tls_key: Option<PathBuf>,
-    pub self_signed: bool,
-    pub proxy_protocol: bool,
-    pub trusted_proxies: Vec<IpAddr>,
-    pub project_root: Option<PathBuf>,
-    pub operator_token_secret: Option<String>,
-    pub viewer_token_secret: Option<String>,
-    pub print_token: bool,
-    pub open_browser: bool,
-    pub status_file: Option<PathBuf>,
-    pub acme_timeout_secs: u64,
-}
-
-impl Default for ServerConfig {
-    fn default() -> Self {
-        Self {
-            execution: None,
-            http_addr: "0.0.0.0:80".parse().unwrap(),
-            https_addr: "0.0.0.0:443".parse().unwrap(),
-            http_only: None,
-            local_http: None,
-            proxy_http: None,
-            proxy_https: None,
-            remote_enabled: false,
-            external_https_port: None,
-            no_http_redirect: false,
-            acme_directory: LetsEncrypt::Staging.url().to_string(),
-            acme_ca_cert: None,
-            acme_email: None,
-            acme_cache_dir: None,
-            domains: Vec::new(),
-            public_ip: None,
-            no_ip_cert: false,
-            tls_cert: None,
-            tls_key: None,
-            self_signed: false,
-            proxy_protocol: false,
-            trusted_proxies: Vec::new(),
-            project_root: None,
-            operator_token_secret: None,
-            viewer_token_secret: None,
-            print_token: false,
-            open_browser: false,
-            status_file: None,
-            acme_timeout_secs: 120,
-        }
-    }
-}
-
-pub fn parse_args(args: &[String]) -> Result<ServerConfig, String> {
-    let mut cfg = ServerConfig::default();
-    let mut i = 0;
-    while i < args.len() {
-        let flag = args[i].as_str();
-        let next = |idx: &mut usize| -> Result<String, String> {
-            *idx += 1;
-            args.get(*idx)
-                .cloned()
-                .ok_or_else(|| format!("Provide a value for {flag}."))
-        };
-        match flag {
-            "--http-addr" => {
-                cfg.http_addr = next(&mut i)?.parse().map_err(|e| format!("Invalid --http-addr: {e}"))?;
-            }
-            "--https-addr" => {
-                cfg.https_addr = next(&mut i)?.parse().map_err(|e| format!("Invalid --https-addr: {e}"))?;
-            }
-            "--http-only" | "--no-tls" => {
-                let raw = next(&mut i)?;
-                cfg.http_only = Some(raw.parse().map_err(|e| format!("Invalid --http-only: {e}"))?);
-            }
-            "--local-http" => {
-                let raw = next(&mut i)?;
-                cfg.local_http = Some(raw.parse().map_err(|e| format!("Invalid --local-http: {e}"))?);
-            }
-            "--proxy-http" => {
-                let raw = next(&mut i)?;
-                cfg.proxy_http = Some(raw.parse().map_err(|e| format!("Invalid --proxy-http: {e}"))?);
-            }
-            "--proxy-https" => {
-                let raw = next(&mut i)?;
-                cfg.proxy_https = Some(raw.parse().map_err(|e| format!("Invalid --proxy-https: {e}"))?);
-            }
-            "--remote-enabled" => cfg.remote_enabled = true,
-            "--external-https-port" => {
-                cfg.external_https_port = Some(
-                    next(&mut i)?
-                        .parse()
-                        .map_err(|e| format!("Invalid --external-https-port: {e}"))?,
-                );
-            }
-            "--no-http-redirect" => cfg.no_http_redirect = true,
-            "--acme-production" => cfg.acme_directory = LetsEncrypt::Production.url().to_string(),
-            "--acme-staging" => cfg.acme_directory = LetsEncrypt::Staging.url().to_string(),
-            "--acme-dir" => cfg.acme_directory = next(&mut i)?,
-            "--acme-ca-cert" => cfg.acme_ca_cert = Some(PathBuf::from(next(&mut i)?)),
-            "--acme-email" => cfg.acme_email = Some(next(&mut i)?),
-            "--acme-cache-dir" => cfg.acme_cache_dir = Some(PathBuf::from(next(&mut i)?)),
-            "--acme-timeout-secs" => {
-                cfg.acme_timeout_secs = next(&mut i)?
-                    .parse()
-                    .map_err(|e| format!("Invalid --acme-timeout-secs: {e}"))?;
-            }
-            "--domain" => cfg.domains.push(next(&mut i)?),
-            "--public-ip" => {
-                cfg.public_ip = Some(
-                    next(&mut i)?
-                        .parse()
-                        .map_err(|e| format!("Invalid --public-ip: {e}"))?,
-                );
-            }
-            "--no-ip-cert" => cfg.no_ip_cert = true,
-            "--tls-cert" => cfg.tls_cert = Some(PathBuf::from(next(&mut i)?)),
-            "--tls-key" => cfg.tls_key = Some(PathBuf::from(next(&mut i)?)),
-            "--self-signed" => cfg.self_signed = true,
-            "--proxy-protocol" => cfg.proxy_protocol = true,
-            "--trusted-proxy" => {
-                cfg.trusted_proxies.push(
-                    next(&mut i)?
-                        .parse()
-                        .map_err(|e| format!("Invalid --trusted-proxy: {e}"))?,
-                );
-            }
-            "--project" | "--cwd" => cfg.project_root = Some(PathBuf::from(next(&mut i)?)),
-            "--operator-token-secret" => cfg.operator_token_secret = Some(next(&mut i)?),
-            "--viewer-token-secret" => cfg.viewer_token_secret = Some(next(&mut i)?),
-            "--print-token" => cfg.print_token = true,
-            "--open" => cfg.open_browser = true,
-            "--status-file" => cfg.status_file = Some(PathBuf::from(next(&mut i)?)),
-            other => {
-                return Err(format!("Unknown web option '{other}'. Run 'backmux help web' for usage."));
-            }
-        }
-        i += 1;
-    }
-    Ok(cfg)
-}
 
 pub fn run_cli(args: &[String], store_dir: PathBuf) -> Result<i32, String> {
     let cfg = super::service::configuration(&store_dir, args)?;
@@ -293,6 +134,8 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             ..Default::default()
         },
     );
+    #[cfg(feature = "ai")]
+    let project_root_for_rep = project_root.clone();
     let state = WebState::new(
         store_dir.clone(),
         project_root,
@@ -315,11 +158,19 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         cfg.acme_ca_cert.clone(),
     );
     let app = build_app_router(state);
+    #[cfg(feature = "ai")]
+    if let Some(proj) = crate::project::Project::resolve(&project_root_for_rep) {
+        let jpath = store_dir.join("tasks").join(format!("{}.sqlite", proj.scope));
+        bg_tasks.push(crate::api::tasks::issues::todo::auto_replicate::spawn_replication_actor(
+            store_dir.clone(),
+            jpath,
+            proj.root,
+            shutdown_rx.clone(),
+        ));
+    }
 
     if let Some(plain_addr) = cfg.http_only {
-        let listener = TcpListener::bind(plain_addr)
-            .await
-            .map_err(|e| format!("Failed to bind --http-only {plain_addr}: {e}"))?;
+        let listener = bind_listener_with_diag("--http-only", plain_addr).await?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
         let host = if bound.ip().is_unspecified() {
             if bound.is_ipv6() { "[::1]".into() } else { "127.0.0.1".into() }
@@ -349,9 +200,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
 
     if let Some(local_addr) = cfg.local_http {
-        let local_listener = TcpListener::bind(local_addr)
-            .await
-            .map_err(|e| format!("Failed to bind --local-http {local_addr}: {e}"))?;
+        let local_listener = bind_listener_with_diag("--local-http", local_addr).await?;
         let bound = local_listener.local_addr().map_err(|e| e.to_string())?;
         let local_gate = LoopGate {
             listener_is_loopback: true,
@@ -384,9 +233,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
 
     if let Some(proxy_addr) = cfg.proxy_http {
-        let proxy_listener = TcpListener::bind(proxy_addr)
-            .await
-            .map_err(|e| format!("Failed to bind --proxy-http {proxy_addr}: {e}"))?;
+        let proxy_listener = bind_listener_with_diag("--proxy-http", proxy_addr).await?;
         let bound = proxy_listener.local_addr().map_err(|e| e.to_string())?;
         let proxy_gate = LoopGate {
             listener_is_loopback: false,
@@ -461,14 +308,11 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         (None, None) => false,
     };
 
-    let https_listener = TcpListener::bind(tls_bind)
-        .await
-        .map_err(|e| format!("Failed to bind HTTPS listener {tls_bind}: {e}"))?;
+    let https_listener = bind_listener_with_diag("HTTPS listener", tls_bind).await?;
     let https_bound = https_listener.local_addr().map_err(|e| e.to_string())?;
 
     let proxy_tls = if let Some(addr) = cfg.proxy_https.filter(|_| cfg.remote_enabled) {
-        let listener = TcpListener::bind(addr).await
-            .map_err(|e| format!("Failed to bind --proxy-https {addr}: {e}"))?;
+        let listener = bind_listener_with_diag("--proxy-https", addr).await?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
         tracker.update(|st| st.proxy_https_addr = Some(bound.to_string()));
         Some(listener)
@@ -476,9 +320,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
 
     let mut http_bound = None;
     if !manual_tls {
-        let http_listener = TcpListener::bind(cfg.http_addr)
-            .await
-            .map_err(|e| format!("Failed to bind HTTP-01 listener {}: {e}", cfg.http_addr))?;
+        let http_listener = bind_listener_with_diag("HTTP-01 listener", cfg.http_addr).await?;
         http_bound = Some(http_listener.local_addr().map_err(|e| e.to_string())?);
 
         let tokens = new_challenge_tokens();

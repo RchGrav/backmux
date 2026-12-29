@@ -3,6 +3,7 @@
 #include "fx.h"
 #include <assert.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -493,6 +494,8 @@ static void particles_between_words(enum fx_kind kind) {
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = text};
     struct fx *f = fx_new(kind, 77);
     fx_start(f, 0);
+    /* Use stars and dusk bats to exercise gaps without daytime birds. */
+    if (kind == FX_SUN || kind == FX_FOG) fx_set_sky(f, (struct bm_sky){.daylight = kind == FX_FOG ? 0.36f : 0}, NULL, 0);
     bool art = false, words = false;
     for (int t = 0; t < 180; t++) {
         struct backmux_snapshot sky = draw(f, empty, t);
@@ -513,6 +516,7 @@ static void particles_between_words(enum fx_kind kind) {
         free(frame.cells);
         free(sky.cells);
     }
+    if (!art || !words) fprintf(stderr, "missing particles for effect %d art=%d words=%d\n", kind, art, words);
     assert(art && words);
     fx_free(f);
 }
@@ -564,7 +568,7 @@ void test_storm_water(void) {
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
-    const enum fx_kind particles[] = {FX_STORM, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_FOG, FX_BREEZE};
+    const enum fx_kind particles[] = {FX_STORM, FX_SNOW, FX_SAND, FX_SUN, FX_FOG, FX_BREEZE};
     for (size_t i = 0; i < sizeof(particles) / sizeof(particles[0]); i++) particles_between_words(particles[i]);
     conserved_rain(in);
     background_behind_text(FX_FOG);

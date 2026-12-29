@@ -31,6 +31,19 @@ int backmux_term_input_enter(int fd, enum backmux_term_input_mode mode, struct b
     return 0;
 }
 
+void backmux_term_input_handoff(const struct backmux_term_saved *saved, bool leaving) {
+    /* Input mapping happens when a byte arrives, before the next read. Keep
+     * echo and canonical editing off until the console releases the display. */
+    struct termios t;
+    if (!saved->saved || tcgetattr(saved->fd, &t) != 0) return;
+    const tcflag_t mask = ICRNL | INLCR | IGNCR;
+    tcflag_t flags = (t.c_iflag & ~mask) | (leaving ? saved->t.c_iflag & mask : 0);
+    if (t.c_iflag != flags) {
+        t.c_iflag = flags;
+        (void)tcsetattr(saved->fd, TCSANOW, &t);
+    }
+}
+
 void backmux_term_input_restore(struct backmux_term_saved *saved) {
     if (!saved->saved) return;
     /* TCSADRAIN, not TCSAFLUSH: preserve unread input typed for the outer shell. */

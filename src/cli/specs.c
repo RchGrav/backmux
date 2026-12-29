@@ -79,6 +79,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control] | add <name> ... -- <cmd>... | ls | mode <name> <mode> | rm <name>"},
     {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
     {"todo", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux todo [<action> [<args>...]]"},
+    {"agents", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux agents <leaderboard|dossier|note-self|transfer|gift|consolidate|rename|color|award> [options]"},
     {"issue", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux issue [<action> [<args>...]]"},
     {"web", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux web [options]"},
     {"peer", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux peer [<subcommand> [options]]"},
@@ -131,7 +132,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "          export-font-size fit|8..128, export-autoplay on|off,\n"
      "          export-loop on|off, export-controls 0..127,\n"
      "          fx on|off, fx-speed 20..500, fx-attach on|off,\n"
-     "          fx-detach on|off, fx-kill on|off, fx-tui on|off,\n"
+     "          fx-detach on|off, fx-tui on|off,\n"
      "          fx-weather on|off, fx-flow zone|pane|porous,\n"
      "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
      "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
@@ -152,7 +153,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      * argument" message (runtime/remove.c), not the generic usage line. */
     {"rm", NULL, 0, -1, SPEC_FORCE | SPEC_STRICT | SPEC_PS_DOCKER, usage_rm},
     {"save", NULL, 1, 1, SPEC_STRICT, "usage: backmux save <target>"},
-    {"rename", NULL, 2, 2, SPEC_STRICT, "usage: backmux rename <target> <name>"},
+    {"rename", NULL, 2, 2, SPEC_STRICT, "usage: backmux rename <target> <name> | backmux rename --self <name>"},
     {"help", NULL, 0, -1, 0, "usage: backmux help [--full] [--page N] [topic | search words...]"},
 };
 
@@ -246,6 +247,10 @@ int backmux_cli_collect_owned_args(const char *command, int argc, char **argv,
                 if (!arg[13] && i + 1 < argc) cmd_argv[(*cmd_argc)++] = argv[++i];
                 continue;
             }
+            if (command && !strcmp(command, "rename") && !strcmp(arg, "--self")) {
+                cmd_argv[(*cmd_argc)++] = arg;
+                continue;
+            }
             if ((allowed & SPEC_STRICT) && arg[0] == '-') {
                 fprintf(stderr, "backmux: error: unknown flag '%s'\n", arg);
                 if (spec) {
@@ -331,7 +336,7 @@ static int show_page(const char *topic, bool full, size_t page) {
         return backmux_help_print_view("menus/keyboard", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcmp(topic, "zones")) topic = "terminal";
     if (!strcasecmp(topic, "keys") || (full && !strcmp(topic, "keyboard"))) { /* the keys pages, one source with the Ctrl-Space ? panel */
-        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more", "keys/mouse"};
+        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/custom-layouts", "keys/terminal", "keys/more", "keys/mouse"};
         return bm_print_help(keys, sizeof(keys) / sizeof(keys[0]), &view) ? 0 : BACKMUX_EXIT_USAGE;
     }
     static const char *const sections[] = {"guides/", "reference/", "extra/", "tasks/", "menus/", "keys/"};

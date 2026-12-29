@@ -889,7 +889,7 @@ test_argument_edges() {
   rc=$?
   set -e
   [ "$rc" -eq 1 ] || return 1
-  "$BACKMUX_TEST_BIN" -- sleep 1 >/dev/null
+  "$BACKMUX_TEST_BIN" -- true >/dev/null
 }
 
 test_special_chars_args() {
@@ -905,11 +905,11 @@ test_special_chars_args() {
 
 test_log_capture() {
   local out id log
-  out=$("$BACKMUX_TEST_BIN" -d bash -c 'echo out; echo err >&2; sleep 0.1' 2>&1) || return 1
+  out=$("$BACKMUX_TEST_BIN" -d bash -c 'echo out; echo err >&2' 2>&1) || return 1
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
   log=$(log_path "$id") || return 1
-  sleep 0.4
+  python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$log" --lines 2 --timeout 5 || return 1
   [ -f "$log" ] || return 1
   [ ! -e "$log.idx" ] || { echo "a log index sidecar was written" >&2; return 1; }
   ! grep -q '"log"' "$log" || { cat "$log" >&2; return 1; }
@@ -929,7 +929,7 @@ test_logs_tail_and_follow() {
   [ "$("$BACKMUX_TEST_BIN" logs lines -n 3)" = "$(printf 'line 49\nline 50\nno-newline-tail')" ] || { "$BACKMUX_TEST_BIN" logs lines -n 3 | od -c | tail -3 >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" logs lines --tail=1)" = "no-newline-tail" ] || return 1
   [ "$("$BACKMUX_TEST_BIN" logs lines -n 1000 | wc -l | tr -d ' ')" -eq 50 ] || return 1
-  "$BACKMUX_TEST_BIN" -d --name follower -- /bin/sh -c 'echo first; sleep 1; echo last' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -d --name follower -- /bin/sh -c 'echo first; sleep 0.2; echo last' >/dev/null || return 1
   out=$("$BACKMUX_TEST_BIN" logs follower -f) || return 1
   [ "$out" = "$(printf 'first\nlast')" ] || { printf '%s\n' "$out" >&2; return 1; }
 }
@@ -1868,13 +1868,15 @@ test_rm_removed_on_kill_end_and_wait_reports_code() {
     "$BACKMUX_TEST_BIN" end rmk >/dev/null || return 1
     ! "$BACKMUX_TEST_BIN" list all | grep -q ' rmk$' || { echo "$f: --rm process still listed after end" >&2; return 1; }
     # wait while it runs: the code, then the name is free
-    "$BACKMUX_TEST_BIN" $f --rm --name rmw -- /bin/sh -c 'sleep 0.4; exit 3' >/dev/null || return 1
+    "$BACKMUX_TEST_BIN" $f --rm --name rmw -- /bin/sh -c 'sleep 0.15; exit 3' >/dev/null || return 1
     out=$("$BACKMUX_TEST_BIN" wait rmw) || return 1
     [ "$out" = 3 ] || { echo "$f: wait printed '$out', want 3" >&2; return 1; }
     "$BACKMUX_TEST_BIN" $f --rm --name rmw -- true >/dev/null || { echo "$f: name not free after wait" >&2; return 1; }
     # wait after it was already removed: the exit it left behind
-    "$BACKMUX_TEST_BIN" $f --rm --name rmg -- /bin/sh -c 'exit 7' >/dev/null || return 1
-    sleep 1
+    local rmg_id
+    rmg_id=$("$BACKMUX_TEST_BIN" $f --rm --name rmg -- /bin/sh -c 'exit 7' | extract_id) || return 1
+    [ -n "$rmg_id" ] || return 1
+    python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$HOME/.local/state/backmux/${rmg_id}*.json" --absent --timeout 5 || return 1
     out=$("$BACKMUX_TEST_BIN" wait rmg) || { echo "$f: wait on a removed --rm process failed" >&2; return 1; }
     [ "$out" = 7 ] || { echo "$f: wait after removal printed '$out', want 7" >&2; return 1; }
   done
@@ -1884,23 +1886,26 @@ test_rm_removed_on_kill_end_and_wait_reports_code() {
 # an agent harness that SIGKILLs the caller's process group the moment the
 # command returns must not lose the process's output, exit code, or --rm.
 test_call_survives_caller_group_kill() {
-  python3 - "$BACKMUX_TEST_BIN" <<'PY' || return 1
+  python3 - "$BACKMUX_TEST_BIN" "$TEST_ROOT/grpr.id" <<'PY' || return 1
 import os, signal, subprocess, sys
-backmux = sys.argv[1]
+backmux, id_file = sys.argv[1], sys.argv[2]
 pid = os.fork()
 if pid == 0:
     os.setsid()  # a fresh group, like a harness running one tool process
-    subprocess.run([backmux, "-dw", "--name", "grpk", "--", "/bin/sh", "-c", "sleep 0.4; echo late-line; exit 5"],
+    subprocess.run([backmux, "-dw", "--name", "grpk", "--", "/bin/sh", "-c", "sleep 0.2; echo late-line; exit 5"],
                    stdout=subprocess.DEVNULL)
-    subprocess.run([backmux, "-d", "--rm", "--name", "grpr", "--", "/bin/sh", "-c", "sleep 0.4; exit 2"],
-                   stdout=subprocess.DEVNULL)
+    r = subprocess.run([backmux, "-d", "--rm", "--name", "grpr", "--", "/bin/sh", "-c", "sleep 0.2; exit 2"],
+                       stdout=subprocess.PIPE, text=True)
+    open(id_file, "w").write(r.stdout.strip())
     os.killpg(0, signal.SIGKILL)
 os.waitpid(pid, 0)
 PY
+  local grpr_id
+  grpr_id=$(extract_id <"$TEST_ROOT/grpr.id")
   [ "$("$BACKMUX_TEST_BIN" wait grpk --timeout 10000)" = 5 ] || { echo "exit code lost when the caller's group was killed" >&2; return 1; }
   out_has '^late-line$' "$BACKMUX_TEST_BIN" logs grpk || { echo "output lost when the caller's group was killed" >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" wait grpr --timeout 10000)" = 2 ] || { echo "--rm exit lost when the caller's group was killed" >&2; return 1; }
-  sleep 0.5
+  [ -n "$grpr_id" ] && python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$HOME/.local/state/backmux/${grpr_id}*.json" --absent --timeout 5 || return 1
   ! "$BACKMUX_TEST_BIN" list all | grep -q ' grpr$' || { echo "--rm process left behind when the caller's group was killed" >&2; return 1; }
 }
 
@@ -3013,7 +3018,7 @@ test_long_command_list_truncates_instead_of_skips() {
   out=$("$BACKMUX_TEST_BIN" -d /bin/echo "$long_arg" 2>&1) || return 1
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
-  sleep 0.2
+  record_ended_soon "$id" || return 1
   list_out=$("$BACKMUX_TEST_BIN" list all -a) || return 1
   grep -Eq "^$id[[:space:]]" <<<"$list_out" || return 1
   grep -Eq "^$id[[:space:]].*\.\.\." <<<"$list_out"
@@ -5811,19 +5816,19 @@ wait_launched() {
   "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 5000 >/dev/null 2>&1 || true
 }
 
-# The Record Manager (prefix r), then the entry whose details show MARK
-# (in its command), then Enter: the process joins as a pane and the manager closes.
 pick_pane() {
   local term="$1" mark="$2" i
   "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k "${3:-r}" || return 1
   "$BACKMUX_TEST_BIN" wait "$term" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot "$term" >&2; return 1; }
   # the list opens on the active pane's entry: start from the top
   "$BACKMUX_TEST_BIN" send "$term" -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up || return 1
-  # Each step waits for the screen to settle: a slow runner stepped past the row between two looks.
-  # The mark is looked for on the selected row's launch line ("...  in DIR"), not the rows' Command.
+  # Incomplete history replaces the launch line with the selected record ID.
+  local screen record
   for i in $(seq 1 24); do
     "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 2000 >/dev/null 2>&1 || true
-    if "$BACKMUX_TEST_BIN" screenshot "$term" | MARK="$mark" awk 'index($0, ENVIRON["MARK"]) && index($0, "  in ") { f = 1 } END { exit !f }'; then
+    screen=$("$BACKMUX_TEST_BIN" screenshot "$term") || return 1
+    record=$(sed -n 's/.*backmux manager show \([0-9a-f]\{12\}\).*/\1/p' <<<"$screen")
+    if { [ -n "$record" ] && "$BACKMUX_TEST_BIN" manager show "$record" | awk '/^(args|program):/' | grep -F -- "$mark" >/dev/null; } || MARK="$mark" awk 'index($0, ENVIRON["MARK"]) && index($0, "  in ") { f = 1 } END { exit !f }' <<<"$screen"; then
       "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
       wait_gone "$term" 'Record Manager' || return 1
       "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 3000 >/dev/null 2>&1 || true
@@ -6049,7 +6054,7 @@ arrange_panes() {
   local term="$1" last="" n k i
   shift
   while [ $# -ge 2 ]; do "$BACKMUX_TEST_BIN" swap "$1" "$2" 2>/dev/null || return 1; last="$1"; shift 2; done
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k w -k 1 -k Enter -k Escape || return 1
   for i in $(seq 1 30); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
   # the last pane named is made the active one (Ctrl-Space g lists panes by address)
   n=$(mux_slots | tr ' ' '\n' | grep -n ":$last\$" | cut -d: -f1)
@@ -6138,7 +6143,7 @@ test_panes_windows_and_swap() {
   arrange_panes term q2 w1B q3 w1C q4 w1D q5 w2A || return 1
   [ "$(mux_slots)" = "11A:q1 11B:q2 11C:q3 11D:q4 12A:q5 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
   # back to window 1, where the four sit A B / C D
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 1 -k Enter -k Escape || return 1
   for i in $(seq 1 30); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" wait term --match W4-UP --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   c1=$(screen_pos term W1-UP | cut -d' ' -f1); c2=$(screen_pos term W2-UP | cut -d' ' -f1)
@@ -6165,12 +6170,12 @@ test_panes_windows_and_swap() {
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:q5 11C:q3 11D:q4 12A:q1 12B:q2 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:q5 11C:q3 11D:q4 12A:q1 12B:q2 " ] || { echo "swap b 2b: $(mux_slots)" >&2; return 1; }
   [ "$(mux_view)" = 0 ] || { echo "the view followed the pane sent away" >&2; return 1; }
-  # Ctrl-Space 1-9: an empty window says so; a window with panes is shown
+  # An empty layout opens its editor. Navigate to pane 2 through the Window Panel.
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 7 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'pane 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Layout Panel 7' --timeout 5000 >/dev/null && "$BACKMUX_TEST_BIN" send term -k Delete || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 2 -k Enter -k Escape || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 1 ] && break; sleep 0.1; done
-  [ "$(mux_view)" = 1 ] || { echo "Ctrl-Space 2 did not show window 2" >&2; return 1; }
+  [ "$(mux_view)" = 1 ] || { echo "Window Panel did not show window 2" >&2; return 1; }
   # Ctrl-Space m, then 3: the active pane to window 3; the view stays on window 2
   "$BACKMUX_TEST_BIN" send term -k C-Space -k m -k 3 || return 1
   for i in $(seq 1 20); do mux_slots | grep -q '13A:' && break; sleep 0.1; done
@@ -6693,7 +6698,6 @@ test_nested_attach_detaches_innermost_first() {
     console_free inner INNER-UP || { echo "($t) the inner process stayed attached" >&2; return 1; }
     # nothing nested now: the same keys detach the outer process, which runs on
     "$BACKMUX_TEST_BIN" send "term-$t" -k C-Space -k ']' || return 1
-    if [ "$t" = sh ]; then "$BACKMUX_TEST_BIN" wait "term-$t" --match 'No terminals are attached here' --timeout 5000 >/dev/null && "$BACKMUX_TEST_BIN" send "term-$t" -k C-Space x || { echo "($t) resident shell did not stay open" >&2; return 1; }; fi
     "$BACKMUX_TEST_BIN" wait "term-$t" --timeout 8000 >/dev/null || { echo "($t) the outer process did not detach" >&2; return 1; }
     out_has " around-$t\$" "$BACKMUX_TEST_BIN" list -l || { echo "($t) detaching ended the outer process" >&2; return 1; }
     # picked up again, attached inside again - and then its terminal is gone
@@ -6809,7 +6813,7 @@ test_screen_verbs_need_a_tty() {
 # shellcheck source=tests/test_remote.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_remote.sh"
 # shellcheck source=tests/test_bus.sh
-. "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_mcp.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_manager.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_chat.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_remote_signin.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_menu.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_view_size.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_open.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_connect.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_shell_setting.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_editor_pages.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_presets.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_zone_swap.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_msg_sender.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_links.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_boot_reconcile.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_chat_aside.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_mcp.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_manager.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_chat.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_remote_signin.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_menu.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_view_size.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_open.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_connect.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_shell_setting.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_editor_pages.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_layout_slots.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_zone_swap.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_msg_sender.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_links.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_boot_reconcile.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_chat_aside.sh"
 run_test "--print spans --all and multiple explicit targets" test_print_over_all_and_multiple
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
 run_test "public-index write failure rolls back the start" test_public_index_write_rollback
@@ -7020,7 +7024,7 @@ run_test "kill -9 of the client: a guard gives the terminal back" test_kill_9_gi
 run_test "the attach list holds only living processes" test_attach_list_only_living
 run_test "detach says so, one pane at a time; a second pane is clean; left panes named at the left" test_detach_says_so_and_split_is_clean
 run_test "a launch on a terminal is inline: the screen stays, chat is no eraser" test_inline_launch_keeps_the_screen
-run_test "panes: A B / C D; swap by letter, past the window to the next; Ctrl-Space 1-9 and m; z; backmux swap by name" test_panes_windows_and_swap
+run_test "panes: A B / C D; swap by letter, past the window to the next; Window Panel and move keys; zoom; backmux swap by name" test_panes_windows_and_swap
 run_test "footers, b, lock and Alt-arrows, n rename and ; save" test_footers_lock_rearrange_and_names
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
 run_test "Local registry artwork follows the pane size and stays out of its text" test_registry_watermark
@@ -7078,7 +7082,7 @@ run_test "the manager protects wait-only services and inherits a selected home" 
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 register_manager_grid_tests
 register_remote_tests
-register_bus_tests; register_mcp_tests; register_link_tests; register_link_manager_tests; register_link_chat_tests; register_remote_signin_tests; register_pane_menu_tests; register_view_size_tests; register_pane_open_tests; register_connect_tests; register_shell_setting_tests; register_editor_pages_tests; register_preset_tests; register_zone_swap_tests; register_msg_sender_tests; register_link_click_tests; register_boot_reconcile_tests; register_chat_aside_tests
+register_bus_tests; register_mcp_tests; register_link_tests; register_link_manager_tests; register_link_chat_tests; register_remote_signin_tests; register_pane_menu_tests; register_view_size_tests; register_pane_open_tests; register_connect_tests; register_shell_setting_tests; register_editor_pages_tests; register_layout_slot_tests; register_zone_swap_tests; register_msg_sender_tests; register_link_click_tests; register_boot_reconcile_tests; register_chat_aside_tests
 run_test "pane playback opens paused and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "rewind follows the bottom chat prompt after scrolling a paused frame" test_rewind_prompt

@@ -129,7 +129,17 @@ impl BallSystem {
         let travel = (self.all[i].x - ox).abs();
         let base = drift.floor[col] + drift.packed_depth(col) + r - 1.0;
         let extra = pile.depth[col].min((oz - base).max(0.0) + travel * 1.2);
-        let support = base + if self.all[i].on.is_some() { 0.0 } else { extra };
+        let mut support = base + if self.all[i].on.is_some() { 0.0 } else { extra };
+        // Use the same contour as the renderer across the contact patch.
+        // This prevents a rolling ball sinking into a long-lived deep drift.
+        if self.all[i].on.is_none() && pile.depth[col] >= 30.0 {
+            let x = self.all[i].x;
+            drift.around(x, r, |d, c| {
+                let contour = super::visible_height(d, &[], pile, c);
+                let arc = (r * r - (c as f64 - x).powi(2)).max(0.).sqrt();
+                support = support.max(contour + arc - 1.);
+            });
+        }
 
         if self.pushed == Some(self.all[i].id) {
             let ahead = (drift.depth_at(self.all[i].x + self.push_way * (r + 2.0)) / 7.0).min(1.0);

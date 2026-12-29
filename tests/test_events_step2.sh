@@ -49,6 +49,10 @@ python3 - "$BIN" "$SHIM" "$TEST_ROOT" "$HOLDER_PID_FILE" <<'PY'
 import json, os, select, struct, subprocess, sys, time
 
 bin_path, shim_path, test_root, holder_pid_file = sys.argv[1:5]
+idle_wait_s = float(os.environ.get("BACKMUX_IDLE_WAIT_S", "10.0"))
+if idle_wait_s <= 0.0:
+    sys.stderr.write(f"FAIL: BACKMUX_IDLE_WAIT_S must be > 0, got {idle_wait_s}\n")
+    sys.exit(1)
 passed, failed = 0, 0
 
 def read_exact(fd, n, deadline):
@@ -141,11 +145,12 @@ def run_case(label, fn):
         sys.stderr.write(f"  FAIL: {label}: {exc}\n")
 
 def test_idle_holder_and_relay():
-    h_proc, holder_pid = spawn_shim(os.path.join(test_root, "holder_home"), "deadbeef0001", 1001, ["/bin/sleep", "30"])
+    sleep_secs = str(int(idle_wait_s) + 20)
+    h_proc, holder_pid = spawn_shim(os.path.join(test_root, "holder_home"), "deadbeef0001", 1001, ["/bin/sleep", sleep_secs])
     h_proc.stdin.close()
     h_proc.stdout.close()
     h_proc.wait(timeout=5)
-    c_proc, conn_holder_pid = spawn_shim(os.path.join(test_root, "conn_home"), "deadbeef0003", 1003, ["/bin/sleep", "30"])
+    c_proc, conn_holder_pid = spawn_shim(os.path.join(test_root, "conn_home"), "deadbeef0003", 1003, ["/bin/sleep", sleep_secs])
 
     relay_fifo = os.path.join(test_root, "work", "relay_ready.fifo")
     os.mkfifo(relay_fifo)
@@ -176,7 +181,7 @@ while sys.stdin.buffer.read(4096): pass
                           stdout=subprocess.DEVNULL)
     relay_rfd = os.open(relay_fifo, os.O_RDONLY | os.O_NONBLOCK)
     subprocess.check_call(
-        [bin_path, "-dt", "--name", "step2_relay", "--host", "mock", "--", "sleep", "30"],
+        [bin_path, "-dt", "--name", "step2_relay", "--host", "mock", "--", "sleep", sleep_secs],
         stdout=subprocess.DEVNULL)
     assert read_line_fd(relay_rfd, 10.0) == "ok"
     os.close(relay_rfd)
@@ -191,7 +196,7 @@ while sys.stdin.buffer.read(4096): pass
     conn_0, _ = read_vcs_all(conn_holder_pid)
     relay_0, _ = read_vcs_all(relay_pid)
 
-    time.sleep(10.0)
+    time.sleep(idle_wait_s)
 
     holder_d = read_vcs_all(holder_pid)[0] - holder_0
     conn_d = read_vcs_all(conn_holder_pid)[0] - conn_0
@@ -199,7 +204,7 @@ while sys.stdin.buffer.read(4096): pass
     c_proc.stdin.close()
     c_proc.stdout.close()
     c_proc.wait(timeout=5)
-    print(f"  INFO: 10s idle voluntary_ctxt_switches: holder={holder_d}, connected_holder={conn_d}, shim_relay={relay_d}")
+    print(f"  INFO: {idle_wait_s:g}s idle voluntary_ctxt_switches: holder={holder_d}, connected_holder={conn_d}, shim_relay={relay_d}")
     assert holder_d == 0 and conn_d == 0 and relay_d == 0, f"holder={holder_d} conn={conn_d} shim_relay={relay_d}"
 
 def test_holder_drain():
@@ -239,7 +244,7 @@ def test_holder_drain():
     print(f"  INFO: holder 500 ms PTY drain took {dt_ms:.1f} ms with voluntary_ctxt_switches delta={delta}")
     assert dt_ms >= 450.0 and delta <= 7, f"dt={dt_ms:.1f} ms delta={delta} (expected >=450 ms, <=7)"
 
-run_case("10s idle voluntary_ctxt_switches == 0 (holder, shim_relay)", test_idle_holder_and_relay)
+run_case(f"{idle_wait_s:g}s idle voluntary_ctxt_switches == 0 (holder, shim_relay)", test_idle_holder_and_relay)
 run_case("holder.c 500 ms PTY drain wakes on exact deadline (<= 7 switches, fails on old 50 ms cap)",
          test_holder_drain)
 print(f"test_events_step2: {passed} passed, {failed} failed")

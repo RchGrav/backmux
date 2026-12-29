@@ -64,7 +64,9 @@ they go to it.
 3. The bar's Zoom button is replaced by a gray box at the far left of the
    bar that shows the view's size with a space on each side, such as
    ` 2x2 `. It is five characters wide, where the button was six.
-4. In the Window Panel, drag ▛ to move the view or ▟ to resize it.
+4. In the Window Panel, drag the top center handle to move the view or a
+   corner handle to resize it. While zoomed, click **Zoom off** on the title
+   bar to restore the view and its handles.
 
 ## 5. The Window Panel
 

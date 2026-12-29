@@ -24,16 +24,14 @@ change input routing, selection, clipboard text, scrollback or the pane recordin
 ## Storm controls
 
 Click Effects (FX on a narrow bar) or press Ctrl-Space e.
-Screen effect covers the active zone. Active pane adds an independent effect in the focused pane.
-Press F to move the focused pane’s effect to all panes. When Active pane is Off, F moves the screen effect into the focused pane.
-Choosing a screen effect clears matching copies in this zone. The pane selector skips the running screen effect.
-Different effects can still run together. Zoom pauses effects on hidden panes.
-Returning to the split resumes them. Screen effects continue across the visible area.
-Both rows offer ripple, storm, fog, breeze, snow, sand, sun and flock.
+Screen effect covers all visible panes in the active zone. Choose ripple,
+storm, fog, breeze, snow, sand or sun. Animation starts immediately and
+continues when another application has keyboard focus. Hidden zones keep
+their state until you return. Detached programs run without a compositor.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
 
-With Storm running, press R in Effects to watch the rain with the menu
+With Storm or Snow running, press R in Effects to watch the scene with the menu
 out of the way. Left and Right change the intensity. Esc returns to the
 menu. Varying changes automatically. Drizzle through Torrential hold a
 steady rate. Changing intensity keeps the water already collected.
@@ -43,7 +41,13 @@ Varying alternates quiet and heavy rain. Choose a steady intensity from Drizzle 
 or select Weather report to follow the most recent observation or current hourly forecast.
 Weather always follows the report. Location off, missing data and expired reports produce no automatic rain.
 The controls use relative rates for display. They do not measure local rainfall or predict flooding.
-The zone shares one intensity preference across manual screen and pane storms.
+Each zone stores its own storm intensity. With Snow selected, the fixed
+settings are Dusting, Light, Moderate, Heavy and Blizzard. Higher settings
+increase both the number of flakes and accumulation. Snow lands on exposed
+letters and dividers. Scrolling text and sweeping the pointer lift loose snow
+and carry it along with nearby flakes. Weather supplies wind and, when a
+current temperature is available above 32 °F, gradually melts the snowpack.
+Without a temperature reading, the simulation skips thermal melting.
 
 ## Water and its inhabitants
 
@@ -57,8 +61,10 @@ It turns tentacles first to catch a fish. After a catch it releases two bubbles.
 
 A dolphin can swim in from the edge when the water is about eight rows deep. It breathes at
 the surface, dives and leaps. A leap goes as high as its speed carries it, and the water it
-throws up comes out of the pool. It passes behind text. When the pool drains it swims away
-from the funnel and out of the window. Without water it hops to the edge.
+throws up comes out of the pool. It passes behind text. Moving DRAIN near a swimmer can pull it into the whirlpool. The dolphin
+tries to turn away, but strong circulation can spin it around and leave
+it unsteady for a few seconds. It heads for the edge as the water gets
+shallow. Without water it hops to the edge.
 
 ## Water budget
 
@@ -89,8 +95,10 @@ The solver carries fractional depth through flow, seepage and resizing.
 It reconciles the samples against a double-precision volume each step and carries sub-sample roundoff forward.
 Water above the available capacity spills out, including after a resize.
 On a dry floor, Drizzle and Light leave damp dots that fade as the ground
-absorbs the drops. Moderate, Heavy and Torrential build a pool. Manual holds
-standing water until you open DRAIN, even if you turn the rain down.
+absorbs the drops. Moderate, Heavy and Torrential build a pool. Stopping Storm or turning Weather off leaves collected water in place.
+Manual holds standing water until you open DRAIN. Turning Special effects
+off clears the simulation. Wider pools feed the outlet from the sides
+so a seven-cell button can drain a large workspace.
 Soil also absorbs standing water at the floor.
 Each half-column takes up to 0.018 dots per step when dry and 0.006 when saturated.
 Light rain averages 0.0044 dots per half-column per step. Torrential rain averages 0.022.
@@ -117,7 +125,6 @@ consonants and solid bars. A pane wall stays closed.
 
 The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
-Active pane adds a separate effect in one pane.
 DRAIN controls the water in the focused pane. The button shows OPEN while draining, even between drops.
 The hole and the funnel open above the button. Drag DRAIN along the bar to put them
 under a clear path to the surface. The other buttons keep their places. An open whirlpool
@@ -134,7 +141,7 @@ already receives, including clicks and drags.
 
 Sand sinks through water and settles on the floor or on terminal text.
 Snow melts out of the snow layer on contact with the pool. It adds no rain units.
-Leaves drift on the surface. The flock banks above the water and drifts with the wind.
+Leaves drift on the surface.
 The weather layer supplies one sky and one population when a screen effect runs over it.
 A rainbow can appear in sunlight during light rain and for up to 20 simulation seconds
 after rain. Clear nights can show a meteor or a passing pair of navigation lights.

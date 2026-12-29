@@ -10,6 +10,13 @@ use std::{
     path::Path,
 };
 
+fn addrs_overlap(a: SocketAddr, b: SocketAddr) -> bool {
+    a.port() != 0
+        && a.port() == b.port()
+        && a.is_ipv4() == b.is_ipv4()
+        && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
+}
+
 pub(crate) fn check(
     dir: &Path,
     cfg: &WebConfigFile,
@@ -40,15 +47,7 @@ pub(crate) fn check(
     {
         // Existing listeners are skipped below, so check for collisions among
         // the requested addresses first, including wildcard binds.
-        if addr.port() != 0
-            && requested.iter().any(|other| {
-                addr.port() == other.port()
-                    && addr.is_ipv4() == other.is_ipv4()
-                    && (addr.ip() == other.ip()
-                        || addr.ip().is_unspecified()
-                        || other.ip().is_unspecified())
-            })
-        {
+        if requested.iter().any(|other| addrs_overlap(addr, *other)) {
             return Err(format!(
                 "Two listeners would use port {} on {}.",
                 addr.port(),
@@ -66,7 +65,8 @@ pub(crate) fn check(
             ]
             .into_iter()
             .flatten()
-            .any(|s| s.parse::<SocketAddr>() == Ok(addr))
+            .filter_map(|s| s.parse::<SocketAddr>().ok())
+            .any(|live| addrs_overlap(addr, live))
         {
             continue;
         }
@@ -112,7 +112,6 @@ pub(super) fn public_url(cfg: &ServerConfig, bound_port: u16) -> Option<String> 
         port => Some(format!("https://{host}:{port}")),
     }
 }
-
 pub(crate) fn lan_urls(status: &WebStatusFile, interfaces: &[IpAddr]) -> Vec<String> {
     let Some(addr) = status
         .https_addr
@@ -151,7 +150,6 @@ pub(crate) fn print_active(status: &WebStatusFile) {
         }
     }
 }
-
 pub(super) fn write_status_file(
     path: Option<&std::path::Path>,
     http_addr: Option<SocketAddr>,
@@ -166,4 +164,55 @@ pub(super) fn write_status_file(
         "pid": std::process::id(),
     });
     let _ = super::acme::write_atomic_private(path, val.to_string().as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn restart_allows_switching_between_wildcard_and_specific_ip_on_same_port() {
+        let dir = tempfile::tempdir().unwrap();
+        WebAuthConfig::set_password(dir.path(), "test-password-1234").unwrap();
+
+        // Live listener on 0.0.0.0:P -> switching to 127.0.0.1:P on restart must pass.
+        let wild_listener = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = wild_listener.local_addr().unwrap().port();
+        let live_wild = WebStatusFile {
+            running: true,
+            https_addr: Some(format!("0.0.0.0:{port}")),
+            ..Default::default()
+        };
+        let to_specific = WebConfigFile {
+            http_only_addr: format!("127.0.0.1:{port}"),
+            ..Default::default()
+        };
+        check(dir.path(), &to_specific, &live_wild).unwrap();
+        drop(wild_listener);
+
+        // Live listener on 127.0.0.1:P2 -> switching to 0.0.0.0:P2 on restart must pass.
+        let spec_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port2 = spec_listener.local_addr().unwrap().port();
+        let live_spec = WebStatusFile {
+            running: true,
+            http_addr: Some(format!("127.0.0.1:{port2}")),
+            ..Default::default()
+        };
+        let to_wild = WebConfigFile {
+            lan_addr: Some(format!("0.0.0.0:{port2}").parse().unwrap()),
+            ..Default::default()
+        };
+        check(dir.path(), &to_wild, &live_spec).unwrap();
+
+        // Unrelated port occupied by another listener still fails preflight.
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let other_port = other.local_addr().unwrap().port();
+        let conflict = WebConfigFile {
+            http_only_addr: format!("127.0.0.1:{other_port}"),
+            ..Default::default()
+        };
+        let err = check(dir.path(), &conflict, &live_spec).unwrap_err();
+        assert!(err.contains("already in use"), "unexpected error: {err}");
+    }
 }

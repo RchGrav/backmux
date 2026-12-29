@@ -57,6 +57,8 @@ void comp_forget(struct compositor *c, int row, int col, int n);
 /* Start a frame with the shell's screen as the base layer, clipped or padded
  * to the terminal. */
 void comp_begin(struct compositor *c, const struct backmux_snapshot *base);
+/* Borrow the current cursor while painting overlays. Pass NULL to end the borrow. */
+void comp_overlay_cursor(struct compositor *c, struct comp_want *want);
 /* A pane: snap's top-left rows x cols drawn at (row, col), clipped. */
 void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int row, int col, int rows, int cols);
 /* Draw over the base. Cells outside the terminal are dropped; a wide
@@ -171,11 +173,17 @@ void chat_show_call(struct chat *c, const char *call_id, const char *label);
  * the window; a drag that started on the window is under way. */
 bool chat_has_keyboard(const struct chat *c);
 bool chat_covers(const struct chat *c, int row, int col);
+/* O(1) cached lookup of a process ID by sender name (event-driven cache). */
+bool chat_lookup_call_id(struct chat *c, const char *name, char *id_out, size_t cap);
+/* Attach the async chat history loader's wake pipe to chat_poll_fds. */
+struct bm_chat_history;
+void chat_bind_history(struct chat *c, struct bm_chat_history *hist, void (*on_ready)(void *app));
 /* The window off the pane a click went to, and back (chat_window.c). */
 void chat_rect(const struct chat *c, int *x, int *y, int *w, int *h);
 void chat_start_place(const struct chat *c, int *x, int *y, int *w, int *h);
 void chat_step_aside(struct chat *c, int x, int y, int w, int h, int64_t now);
 void chat_come_back(struct chat *c, int64_t now);
+void chat_home_rect(const struct chat *c, int *x, int *y, int *w, int *h);
 bool chat_is_aside(const struct chat *c);
 bool chat_moving(const struct chat *c);
 bool chat_dragging(const struct chat *c);

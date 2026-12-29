@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wave 2A integration checks: BM-36 (empty resident workspace), BM-43 (PTY
+# Wave 2A integration checks: BM-36 (last shell exit), BM-43 (PTY
 # active-user-typing message hold & queued reply), BM-49 (:user@<machine> target
 # forwarding). BM-47 is also covered by test_link_chat.sh.
 set -euo pipefail
@@ -27,7 +27,7 @@ trap cleanup EXIT
 
 bm config set wizard skipped >/dev/null 2>&1 || true
 
-# --- BM-36: resident workspace stays open with zero attached panes ----------
+# --- BM-36: last shell returns to caller ----------
 bm detach --size 100 30 --name w2a-ws -- "$BM" shell --name w2a-sh1 /bin/sh >/dev/null
 bm wait w2a-ws --match 'w2a-sh1' --timeout 8000 >/dev/null || {
   echo "BM-36: workspace did not start" >&2
@@ -35,22 +35,18 @@ bm wait w2a-ws --match 'w2a-sh1' --timeout 8000 >/dev/null || {
   exit 1
 }
 bm send w2a-sh1 --text "exit" -k Enter >/dev/null
-bm wait w2a-ws --match 'No terminals are attached here' --timeout 8000 >/dev/null || {
-  echo "BM-36: resident workspace did not stay open with empty-state notice" >&2
-  bm screenshot w2a-ws >&2 || true
-  exit 1
-}
-bm send w2a-ws -k C-Space -k Enter >/dev/null
-bm wait w2a-ws --match '1A' --timeout 8000 >/dev/null || {
-  echo "BM-36: prefix Enter did not launch a new shell from empty workspace" >&2
-  bm screenshot w2a-ws >&2 || true
-  exit 1
-}
-bm send w2a-ws -k C-Space x >/dev/null
 bm wait w2a-ws --exit --timeout 8000 >/dev/null || {
-  echo "BM-36: prefix x did not leave resident workspace" >&2
+  echo "Last shell left the workspace open" >&2
+  bm screenshot w2a-ws >&2 || true
   exit 1
 }
+bm detach --size 100 30 --name w2a-second -- "$BM" shell --name w2a-fresh /bin/sh >/dev/null
+bm wait w2a-second --match 'w2a-fresh' --timeout 8000 >/dev/null
+bm send w2a-second -k C-Space -k Enter >/dev/null
+bm wait w2a-second --match '1D' --timeout 8000 >/dev/null
+bm send w2a-second -k C-Space x >/dev/null
+bm wait w2a-second --exit --timeout 8000 >/dev/null
+bm end w2a-fresh >/dev/null
 echo "BM-36: PASS"
 
 # --- BM-43: incoming PTY msg is queued while user has partial input ---------

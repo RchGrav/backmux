@@ -6,6 +6,7 @@ use crate::peer_mesh::handshake::respond_handshake;
 use crate::peer_mesh::identity::NodeIdentity;
 use crate::peer_mesh::mux::{spawn_mux, MUX_QUEUE_CAP};
 use crate::peer_mesh::relay::serve_incoming_mux;
+use crate::peer_mesh::session_pool;
 use crate::peer_mesh::roster::{
     ApprovedJoinCard, PeerRoster, PendingJoin, TlsTrustPolicy, TrustedPeer,
 };
@@ -275,7 +276,10 @@ async fn handle_peer_ws(
         }
     });
     let (handle, in_rx, mux_task) = spawn_mux(cipher, info, true, net_tx, net_rx);
+    let peer_node_id = handle.peer_node_id().to_string();
+    session_pool::register_session(handle.clone());
     serve_incoming_mux(handle, in_rx, state.store_dir, Some(state.project_root)).await;
+    session_pool::unregister_session(&peer_node_id);
     let _ = mux_task.await;
     reader.abort();
     writer.abort();

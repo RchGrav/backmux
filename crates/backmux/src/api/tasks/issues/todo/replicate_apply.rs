@@ -18,6 +18,14 @@ fn sanitize_actor(raw: &str) -> String {
 
 type IssueRow = (String, String, String, Option<String>, i64, Option<i64>, i64);
 
+type TicketExtrasRow = (
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
 fn issue_snapshot(j: &Journal, id: i64) -> Result<Option<Value>> {
     let row: Option<IssueRow> = j
         .db
@@ -31,9 +39,14 @@ fn issue_snapshot(j: &Journal, id: i64) -> Result<Option<Value>> {
     let Some((title, state, priority, assignee, revision, duplicate_of, updated_ms)) = row else {
         return Ok(None);
     };
-    let ticket_desc: Option<Option<String>> = j
+    let ticket_meta: Option<TicketExtrasRow> = j
         .db
-        .query_row("SELECT description FROM todo_tickets WHERE issue=?1", [id], |r| r.get(0))
+        .query_row(
+            "SELECT description, supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue
+             FROM todo_tickets WHERE issue=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
         .optional()
         .map_err(failure)?;
     let labels = j
@@ -79,8 +92,12 @@ fn issue_snapshot(j: &Journal, id: i64) -> Result<Option<Value>> {
         "revision": revision,
         "duplicate_of": duplicate_of,
         "updated_ms": updated_ms,
-        "is_ticket": ticket_desc.is_some(),
-        "description": ticket_desc.flatten(),
+        "is_ticket": ticket_meta.is_some(),
+        "description": ticket_meta.as_ref().and_then(|t| t.0.clone()),
+        "supervisor_id": ticket_meta.as_ref().and_then(|t| t.1.clone()),
+        "coin_bounty": ticket_meta.as_ref().and_then(|t| t.2),
+        "bounty_pool_remaining": ticket_meta.as_ref().and_then(|t| t.3),
+        "parent_issue": ticket_meta.as_ref().and_then(|t| t.4),
         "labels": labels,
         "dependencies": deps,
         "attachments": attachments,
@@ -229,7 +246,7 @@ fn resolve_or_create_issue(
 ) -> Result<i64> {
     if let Some(mapped) = map_issue_id(j, origin_store_id, origin_issue)? {
         if let Some(s) = snap {
-            upsert_issue_fields(j, mapped, s)?;
+            upsert_issue_fields(j, mapped, origin_store_id, s)?;
         }
         return Ok(mapped);
     }
@@ -250,14 +267,14 @@ fn resolve_or_create_issue(
     };
     let local_id = if existing.is_none() {
         let s = snap.ok_or_else(|| invalid("Missing issue snapshot for new replicated event."))?;
-        insert_issue(j, Some(origin_issue), s)?;
+        insert_issue(j, Some(origin_issue), origin_store_id, s)?;
         origin_issue
     } else if action == "create" && !same_origin {
         let s = snap.ok_or_else(|| invalid("Missing issue snapshot for colliding create event."))?;
-        insert_issue(j, None, s)?
+        insert_issue(j, None, origin_store_id, s)?
     } else {
         if let Some(s) = snap {
-            upsert_issue_fields(j, origin_issue, s)?;
+            upsert_issue_fields(j, origin_issue, origin_store_id, s)?;
         }
         origin_issue
     };
@@ -269,7 +286,7 @@ fn resolve_or_create_issue(
     Ok(local_id)
 }
 
-fn insert_issue(j: &Journal, explicit_id: Option<i64>, s: &Value) -> Result<i64> {
+fn insert_issue(j: &Journal, explicit_id: Option<i64>, origin_store_id: &str, s: &Value) -> Result<i64> {
     let title = s["title"].as_str().unwrap_or("Untitled");
     let state = s["state"].as_str().unwrap_or("Todo");
     let priority = s["priority"].as_str().unwrap_or("normal");
@@ -293,11 +310,11 @@ fn insert_issue(j: &Journal, explicit_id: Option<i64>, s: &Value) -> Result<i64>
         .map_err(failure)?;
         j.db.last_insert_rowid()
     };
-    sync_issue_extras(j, id, s)?;
+    sync_issue_extras(j, id, origin_store_id, s)?;
     Ok(id)
 }
 
-fn upsert_issue_fields(j: &Journal, local_id: i64, s: &Value) -> Result<()> {
+fn upsert_issue_fields(j: &Journal, local_id: i64, origin_store_id: &str, s: &Value) -> Result<()> {
     let cur: Option<(i64, i64)> = j
         .db
         .query_row(
@@ -326,17 +343,44 @@ fn upsert_issue_fields(j: &Journal, local_id: i64, s: &Value) -> Result<()> {
             ],
         )
         .map_err(failure)?;
-        sync_issue_extras(j, local_id, s)?;
+        sync_issue_extras(j, local_id, origin_store_id, s)?;
     }
     Ok(())
 }
 
-fn sync_issue_extras(j: &Journal, local_id: i64, s: &Value) -> Result<()> {
+fn sync_issue_extras(j: &Journal, local_id: i64, origin_store_id: &str, s: &Value) -> Result<()> {
     if s["is_ticket"] == true {
+        let has_sup = s.get("supervisor_id").is_some();
+        let sup_id = s["supervisor_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let coin_bounty = s["coin_bounty"].as_i64();
+        let pool_rem = s["bounty_pool_remaining"].as_i64();
+        let parent_issue = match s["parent_issue"].as_i64() {
+            Some(orig_parent) => Some(
+                map_issue_id(j, origin_store_id, orig_parent)?.unwrap_or(orig_parent),
+            ),
+            None => None,
+        };
         j.db.execute(
-            "INSERT INTO todo_tickets(issue,description) VALUES(?1,?2)
-             ON CONFLICT(issue) DO UPDATE SET description=COALESCE(excluded.description,todo_tickets.description)",
-            params![local_id, s["description"].as_str()],
+            "INSERT INTO todo_tickets(issue,description,supervisor_id,coin_bounty,bounty_pool_remaining,parent_issue)
+             VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(issue) DO UPDATE SET
+               description=COALESCE(excluded.description,todo_tickets.description),
+               supervisor_id=CASE WHEN ?7 THEN excluded.supervisor_id ELSE todo_tickets.supervisor_id END,
+               coin_bounty=COALESCE(excluded.coin_bounty,todo_tickets.coin_bounty),
+               bounty_pool_remaining=COALESCE(excluded.bounty_pool_remaining,todo_tickets.bounty_pool_remaining),
+               parent_issue=COALESCE(excluded.parent_issue,todo_tickets.parent_issue)",
+            params![
+                local_id,
+                s["description"].as_str(),
+                sup_id,
+                coin_bounty,
+                pool_rem,
+                parent_issue,
+                i64::from(has_sup),
+            ],
         )
         .map_err(failure)?;
     }

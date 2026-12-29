@@ -32,7 +32,7 @@ int mux_window_key(int w) {
 /* The pane holding the place (qx, qy), as the view shows the map. */
 struct pane *mux_view_place(const struct mux *m, int qx, int qy) {
     if (qx < 0 || qy < 0 || qx >= MUX_MAP || qy >= MUX_MAP) return NULL;
-    return mux_place_owner(m->wide, m->base, qx, qy);
+    return mux_place_owner(mux_panel_wide(m), mux_panel_map(m), qx, qy);
 }
 
 /* Inline, leaving the person's screen for the alternate one: first one
@@ -92,6 +92,7 @@ void mux_relayout(struct mux *m) {
     int rows = m->arows, cols = m->tcols, cells = mux_view_w(m) * mux_view_h(m);
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i]) m->base[i]->visible = false;
+    mux_slot_refresh(m);
     mux_base_cells(m, m->cell);
     /* Non-destructive zoom/peek: target pane is resolved from m->base[] (in or
      * off viewport) without altering (m->vx, m->vy, m->vw_want, m->vh_want). */
@@ -178,6 +179,8 @@ static void focus_told(struct mux *m, struct pane *to) {
 /* The view's top-left place to (nx, ny), or as close as the zone allows. */
 void mux_view_to(struct mux *m, int nx, int ny) {
     mux_view_clamp(m, &nx, &ny);
+    if (m->layouts.editing_zone && (nx / MUX_ZONE != m->vx / MUX_ZONE || ny / MUX_ZONE != m->vy / MUX_ZONE))
+        mux_panel_close(m, PANEL_WINDOWS);
     if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
     m->vx = nx, m->vy = ny;
     mux_motion_load(m);
@@ -195,10 +198,11 @@ void mux_set_focus(struct mux *m, struct pane *p) {
     if (moved) focus_told(m, p);
     m->active = p;
     mux_base_refresh(m);
+    mux_slot_refresh(m);
     struct pane *base[MUX_VIEW_CELLS];
     mux_base_cells(m, base);
     if (!mux_cells_have(m, base, p)) {
-        int s = mux_base_slot(m, p);
+        int s = mux_display_slot(m, p);
         if (s >= 0) {
             int x = s % MUX_MAP, y = s / MUX_MAP;
             mux_view_to(m, mux_view_w(m) == 1 ? x : x & ~1, mux_view_h(m) == 1 ? y : y & ~1);
@@ -206,7 +210,6 @@ void mux_set_focus(struct mux *m, struct pane *p) {
     } else {
         mux_relayout(m);
         if (moved) {
-            mux_chat_avoid(m, p, false); /* the pane in focus is the one being used: chat out of its way */
             mux_floats_on_pane_focus(m, p);
         }
     }

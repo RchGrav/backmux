@@ -181,13 +181,29 @@ impl Runner<'_> {
             Some(record) => record,
             None => match observe(source, directory, wanted)? {
                 Observed::Current(record) => record,
-                Observed::Removed(done) => return Ok(done),
+                Observed::Removed(done) => {
+                    #[cfg(feature = "ai")]
+                    crate::personas::store::release_lease_if_present(
+                        directory,
+                        done.execution.process.id(),
+                    );
+                    return Ok(done);
+                }
             },
         };
         let check = |record: &ProcessRecord| {
             let done = outcome(wanted, record)?;
-            if record.observed.auto_remove && done.as_ref().is_some_and(|exit| !exit.historical) {
-                source.settle(directory, wanted);
+            if let Some(exit) = &done {
+                if !exit.historical {
+                    #[cfg(feature = "ai")]
+                    crate::personas::store::release_lease_if_present(
+                        directory,
+                        exit.execution.process.id(),
+                    );
+                    if record.observed.auto_remove {
+                        source.settle(directory, wanted);
+                    }
+                }
             }
             Ok::<_, Reply>(done)
         };
@@ -214,7 +230,14 @@ impl Runner<'_> {
             }
             observed = match observe(source, directory, wanted)? {
                 Observed::Current(record) => record,
-                Observed::Removed(done) => return Ok(done),
+                Observed::Removed(done) => {
+                    #[cfg(feature = "ai")]
+                    crate::personas::store::release_lease_if_present(
+                        directory,
+                        done.execution.process.id(),
+                    );
+                    return Ok(done);
+                }
             };
             if let Some(done) = check(&observed)? {
                 return Ok(done);

@@ -37,6 +37,9 @@ link_chat_steps() {
   out_has '^groupme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "the setting keeps another name" >&2; return 1; }
   out_has '^groupme$' link_there config get chat-name || { echo "the other machine's name changed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pcws -k C-Space c || return 1
+  # Wait for the picker before delivering the first unread message.
+  # Otherwise opening chat can go straight to the unread conversation.
+  wait_screen pcws 'Select recipient' || return 1
   # a message to the person there, where no terminal runs, is new here
   BACKMUX_ID= BACKMUX_NAME= link_there msg groupme TO-THE-PERSON >/dev/null 2>"$TEST_ROOT/tp.err" || { cat "$TEST_ROOT/tp.err" >&2; return 1; }
   wait_screen pcws '1 new' || { link_chat_said; return 1; }

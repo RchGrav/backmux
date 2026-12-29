@@ -42,6 +42,12 @@ impl Application {
         app
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_cwd(mut self, cwd: PathBuf) -> Self {
+        self.config.caller.cwd = Some(cwd);
+        self
+    }
+
     /// The embedding application supplies additional local command verbs.
     /// Never derive this trusted set from a request or restored script.
     pub fn with_local_commands(store: PathBuf, commands: &[&str]) -> Self {

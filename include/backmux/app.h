@@ -431,6 +431,8 @@ struct bm_fill_input { uint32_t occupied, homes, solo, horizontal; };
 struct bm_fill { uint8_t source[36]; };
 struct bm_fill bm_fill_panes(uint32_t x, uint32_t y, uint32_t width, uint32_t height, struct bm_fill_input panes);
 
+/* Call once before launching workers. Returns zero on success. */
+int backmux_platform_init_resolver(void);
 int backmux_cli_main(int argc, char **argv);
 
 /* The last pane can return to plain attach. In that case Rust sets
@@ -581,5 +583,6 @@ int bm_cli_operation(const char *verb, int argc, char *const *argv);
 #include "backmux/app_pty_msg.h"
 #include "backmux/app_zoom.h"
 #include "backmux/app_float.h"
+#include "backmux/app_layout_slots.h"
 #include "backmux/app_bar.h"
 #include "backmux/app_broker_tap.h"

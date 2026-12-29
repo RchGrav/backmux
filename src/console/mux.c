@@ -1,6 +1,7 @@
 /* Console operations for the Rust compositor loop in backmux-app. */
 #include "mux.h"
 #include "backmux/app.h"
+#include "backmux/app_record_index.h"
 #include "backmux/app_web.h"
 #include "backmux/app_launcher.h"
 #include "mux_export.h"
@@ -39,7 +40,7 @@ static void drop_ended(struct mux *m) {
             if (to) snprintf(back, sizeof(back), "%s", to->id);
             bool detached = detaching(m, p);
             if (!detached && mux_play_on(m, p)) continue;
-            if (!m->resident && detached && mux_pane_here(m) == 1) {
+            if (detached && mux_pane_here(m) == 1) {
                 /* the last pane let go: leave the terminal cleanly */
                 backmux_console_note_detached(NULL);
             } else if (!detached) {
@@ -61,7 +62,10 @@ static void drop_ended(struct mux *m) {
             i = -1; /* the window may have closed up: look again from the start */
         }
     }
-    if (any) mux_settle(m);
+    if (any) {
+        mux_settle(m);
+        m->last_pane_closed = mux_pane_here(m) == 0;
+    }
     for (int i = 0; back[0] && i < MUX_SLOTS; i++) /* the pane it was opened from, by backmux NAME */
         if (m->base[i] && !m->base[i]->ended && !strcmp(m->base[i]->id, back)) mux_set_focus(m, m->base[i]), back[0] = '\0';
 }
@@ -77,8 +81,9 @@ static bool last_is_linked(const struct mux *m) {
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, changes_fd, web_fd, scroll_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, changes_fd, web_fd, scroll_fd, record_index_fd, todo_start, todo_count, link_start, link_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons, image;
+    bool input_handed_off;
 };
 
 static void fold_due(int64_t *slot, int64_t due) {
@@ -102,7 +107,6 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->prefix = two ? keys[0] : KEY_PREFIX;
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
-    m->term_focused = true;
     m->feedback = bm_feedback_new();
     m->chat_hist = bm_chat_history_open();
     m->zoom_peek = bm_zoom_peek_open();
@@ -167,16 +171,8 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     *out = console;
     *fd_cap = 19 + 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
-    m->changes = bm_changes_open(store->base);
-    char init_cwd[BACKMUX_PATH_MAX] = "";
-    if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
-    m->todo = bm_todo_open(store->base, init_cwd[0] ? init_cwd : NULL);
-    m->web = bm_web_open(store->base, init_cwd[0] ? init_cwd : NULL);
-    m->launcher = bm_launcher_open(store->base, init_cwd[0] ? init_cwd : NULL);
-    if (m->todo) {
-        char note[192];
-        if (bm_todo_take_notice(m->todo, note, sizeof(note)) > 0) mux_notice(m, "%s", note);
-    }
+    mux_record_index_open(m);
+    mux_rust_panels_open(m, first);
     m->comp_cap = bm_comp_capture_open(store->base, backmux_console_home(), m->trows, m->tcols);
     (void)mux_add_pane(m, first);
     mux_pane_identify(m, first);
@@ -262,17 +258,17 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
             return BM_HANDBACK;
         }
     }
-    /* Fall back to the existing chat refresh on filesystems without
-     * directory events. Subscribe before the first request check. */
+    /* Arm before checking: re-arming after mux_serve_requests drops events
+     * that arrive between the check and closing the old kqueue fd. */
     mux_motion_tick(m);
+#ifdef __APPLE__
+    if (m->requests.paths_changed) mux_arm_requests(m);
+#endif
     if (!bm_feedback_busy(m->feedback) && !wait->requested_zone && (wait->request_pending || !m->requests.watching_path)) {
         mux_serve_requests(m, &wait->requested_zone);
         if (wait->requested_zone) wait->zone_deadline = m->now + 10000;
         wait->request_pending = false;
     }
-#ifdef __APPLE__
-    if (m->requests.paths_changed) mux_arm_requests(m);
-#endif
     mux_chat_look(m);
     mux_links_follow(m);
     m->chat_dirty = false;
@@ -337,6 +333,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     console->scroll_fd = -1;
     int sfd = mux_scroll_watch_fd(m);
     if (sfd >= 0) { console->scroll_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = sfd, .events = POLLIN}; }
+    console->record_index_fd = -1;
+    int rfd = mux_record_index_fd(m);
+    if (rfd >= 0) { console->record_index_fd = (int)nf; pfds[nf++] = (struct pollfd){.fd = rfd, .events = POLLIN}; }
     console->link_start = (int)nf;
     console->link_count = mux_link_wait_poll_fds(m, pfds + nf, 8);
     nf += console->link_count;
@@ -350,7 +349,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         };
     }
     console->chat_start = (int)nf;
-    console->chat_count = m->chat ? chat_poll_fds(m->chat, pfds + nf, CHAT_MAX_OUTBOUND + 1) : 0;
+    console->chat_count = m->chat ? chat_poll_fds(m->chat, pfds + nf, CHAT_MAX_OUTBOUND + 2) : 0;
     nf += console->chat_count;
     console->bus_start = (int)nf;
     console->bus_count = bus_poll_fds(m->bus, pfds + nf, BUS_POLL_FDS);
@@ -421,6 +420,9 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     }
     if (ready && console->scroll_fd >= 0 && (pfds[console->scroll_fd].revents & (POLLIN | POLLERR | POLLHUP)))
         mux_scroll_growth(m);
+    if (ready && console->record_index_fd >= 0 && (pfds[console->record_index_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
+        if (mux_record_index_on_ready(m)) m->dirty = true;
+    }
     if (ready && console->todo_count > 0 && m->todo) {
         bool hit = false;
         for (int ti = 0; ti < console->todo_count; ti++)
@@ -498,11 +500,8 @@ void bm_console_close(struct bm_console *console, int result) {
     mux_play_leave(m);
     mux_image_done(m, true);
     mux_manager_close(m);
-    if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
-    if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }
-    if (m->web) { bm_web_close(m->web); m->web = NULL; }
-    if (m->launcher) { bm_launcher_close(m->launcher); m->launcher = NULL; }
-    if (m->comp_cap) { bm_comp_capture_close(m->comp_cap); m->comp_cap = NULL; }
+    mux_record_index_close(m);
+    mux_rust_panels_close(m);
     mux_export_forget(m);
     mux_slide_stop(m);
     mux_copy_cancel(m);

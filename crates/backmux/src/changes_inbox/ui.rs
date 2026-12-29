@@ -6,12 +6,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::diff::LineKind;
+use crate::events::DirWatcher;
+use crate::settings::settings_path;
+use crate::util::sys::resolve_home_dir;
 
 use super::model::{
     is_similar_excluded, resolve_editor_command, scan_store_changes, similar_profile, AgentChanges,
     LogCacheEntry, TrackedFile,
 };
-use crate::events::DirWatcher;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -98,6 +100,23 @@ pub(super) struct VisibleRow {
     pub is_hunk: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VisibleRowsKey {
+    broker_id: String,
+    agent_revision: u64,
+    path: String,
+    mode: FileMode,
+    filter_query: String,
+    exclusions_len: usize,
+    exclusions_epoch: u64,
+}
+
+#[derive(Debug, Clone)]
+struct VisibleRowsCache {
+    key: VisibleRowsKey,
+    rows: Vec<VisibleRow>,
+}
+
 pub struct ChangesInbox {
     store: PathBuf,
     watcher: DirWatcher,
@@ -112,6 +131,10 @@ pub struct ChangesInbox {
     pub(super) filter_editing: bool,
     pub(super) filter_query: String,
     pub(super) exclusions: Vec<Vec<u64>>,
+    pub(super) exclusions_epoch: u64,
+    visible_rows_cache: Option<VisibleRowsCache>,
+    #[cfg(test)]
+    pub(super) visible_rows_recomputes: usize,
 }
 
 impl ChangesInbox {
@@ -130,6 +153,10 @@ impl ChangesInbox {
             filter_editing: false,
             filter_query: String::new(),
             exclusions: Vec::new(),
+            exclusions_epoch: 0,
+            visible_rows_cache: None,
+            #[cfg(test)]
+            visible_rows_recomputes: 0,
         };
         me.refresh();
         // Baseline existing changes on attach as seen so old history doesn't flash unread;
@@ -154,8 +181,16 @@ impl ChangesInbox {
     }
 
     pub fn on_watch_ready(&mut self) -> bool {
+        self.poll_watch().1
+    }
+
+    /// Drains the underlying filesystem watcher and returns `(fs_event_fired, changes_dirty)`.
+    /// Keeping `fs_event_fired` distinct from `changes_dirty` lets `AgentsPanel`
+    /// live-refresh when config/profiles/vault files change on the `Agents` tab
+    /// even while `ChangesInbox` itself is closed.
+    pub fn poll_watch(&mut self) -> (bool, bool) {
         if !self.watcher.drain() {
-            return false;
+            return (false, false);
         }
         let prev: Vec<(String, u64)> = self
             .agents
@@ -171,25 +206,54 @@ impl ChangesInbox {
         if self.open {
             self.mark_current_agent_seen();
         }
-        self.open || prev != next
+        (true, self.open || prev != next)
     }
 
     pub fn refresh(&mut self) {
+        self.invalidate_visible_rows();
         let mut dirs = BTreeSet::new();
-        dirs.insert(self.store.clone());
-        let runs = self.store.join("runs");
-        if runs.is_dir() {
-            dirs.insert(runs);
+        let mut files: Vec<PathBuf> = Vec::new();
+
+        // Watch store root (for fresh-store creation of inference/ & vault, and
+        // atomic vault replacement on Linux) plus inference, providers, vault, and
+        // settings; never watch store/logs or store/runs so process output never wakes it.
+        if self.store.is_dir() {
+            dirs.insert(self.store.clone());
         }
-        let logs = self.store.join("logs");
-        if logs.is_dir() {
-            dirs.insert(logs);
+        let inference = self.store.join("inference");
+        if inference.is_dir() {
+            dirs.insert(inference.clone());
+            let agents_json = inference.join("agents.json");
+            if agents_json.is_file() {
+                files.push(agents_json);
+            }
+            let providers_dir = inference.join("providers");
+            if providers_dir.is_dir() {
+                dirs.insert(providers_dir);
+            }
         }
-        // Arm store watches before scanning so no write between scan and poll is missed.
+        let vault = self.store.join("vault");
+        if vault.is_dir() {
+            dirs.insert(vault);
+        } else if vault.is_file() {
+            files.push(vault);
+        }
+        if let Ok(home) = resolve_home_dir() {
+            let sp = settings_path(&home);
+            if let Some(parent) = sp.parent().filter(|p| p.is_dir()) {
+                dirs.insert(parent.to_path_buf());
+            }
+            if sp.is_file() {
+                files.push(sp);
+            }
+        }
+
+        // Arm watches before scanning so no config/profile write is missed.
         let _ = self.watcher.sync_dirs(&dirs);
+        let file_refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+        self.watcher.sync_files(&file_refs);
         self.agents = scan_store_changes(&self.store, &mut self.cache, &mut dirs);
         if !self.watcher.sync_dirs(&dirs).is_empty() {
-            // Re-scan once after arming newly discovered workspace directories.
             self.agents = scan_store_changes(&self.store, &mut self.cache, &mut dirs);
         }
     }
@@ -265,7 +329,68 @@ impl ChangesInbox {
         }
     }
 
-    pub(super) fn visible_file_rows(&self, file: &TrackedFile, mode: FileMode) -> Vec<VisibleRow> {
+    pub(super) fn invalidate_visible_rows(&mut self) {
+        self.visible_rows_cache = None;
+    }
+
+    pub(super) fn clear_exclusions(&mut self) {
+        if !self.exclusions.is_empty() {
+            self.exclusions.clear();
+            self.exclusions_epoch = self.exclusions_epoch.wrapping_add(1);
+        }
+        self.invalidate_visible_rows();
+    }
+
+    fn current_visible_rows_key(&self) -> Option<VisibleRowsKey> {
+        let InboxView::File {
+            broker_id,
+            path,
+            mode,
+        } = &self.view
+        else {
+            return None;
+        };
+        let ag = self.agents.iter().find(|a| &a.broker_id == broker_id)?;
+        Some(VisibleRowsKey {
+            broker_id: broker_id.clone(),
+            agent_revision: ag.revision,
+            path: path.clone(),
+            mode: *mode,
+            filter_query: self.filter_query.clone(),
+            exclusions_len: self.exclusions.len(),
+            exclusions_epoch: self.exclusions_epoch,
+        })
+    }
+
+    pub(super) fn cached_visible_file_rows(&self) -> Option<&[VisibleRow]> {
+        let key = self.current_visible_rows_key()?;
+        let cache = self.visible_rows_cache.as_ref()?;
+        (cache.key == key).then_some(cache.rows.as_slice())
+    }
+
+    pub(super) fn ensure_visible_file_rows(&mut self) {
+        let Some(key) = self.current_visible_rows_key() else {
+            return;
+        };
+        if self
+            .visible_rows_cache
+            .as_ref()
+            .is_some_and(|c| c.key == key)
+        {
+            return;
+        }
+        let rows = match self.current_file() {
+            Some((_, file)) => self.compute_visible_file_rows(file, key.mode),
+            None => Vec::new(),
+        };
+        #[cfg(test)]
+        {
+            self.visible_rows_recomputes += 1;
+        }
+        self.visible_rows_cache = Some(VisibleRowsCache { key, rows });
+    }
+
+    pub(super) fn compute_visible_file_rows(&self, file: &TrackedFile, mode: FileMode) -> Vec<VisibleRow> {
         let q = self.filter_query.trim().to_ascii_lowercase();
         let mut rows = Vec::new();
         match mode {
@@ -333,15 +458,22 @@ impl ChangesInbox {
     }
 
     pub(super) fn launch_editor_for_current(&mut self, home: Option<&Path>) -> InboxAction {
+        self.ensure_visible_file_rows();
         let Some((ag, file)) = self.current_file() else {
             return InboxAction::None;
         };
         let line = match &self.view {
-            InboxView::File { mode, .. } => {
-                let rows = self.visible_file_rows(file, *mode);
-                rows.get(self.selected)
-                    .map_or_else(|| file.first_changed_line(), |r| r.line_no)
-            }
+            InboxView::File { mode, .. } => self
+                .cached_visible_file_rows()
+                .and_then(|rows| rows.get(self.selected))
+                .map_or_else(
+                    || {
+                        let rows = self.compute_visible_file_rows(file, *mode);
+                        rows.get(self.selected)
+                            .map_or_else(|| file.first_changed_line(), |r| r.line_no)
+                    },
+                    |r| r.line_no,
+                ),
             _ => file.first_changed_line(),
         };
         let abs = file.abs_path.clone();
@@ -374,22 +506,25 @@ impl ChangesInbox {
     }
 
     pub(super) fn toggle_similar_on_selected(&mut self) {
-        let InboxView::File { mode, .. } = self.view else {
-            return;
-        };
-        let Some((_, file)) = self.current_file() else {
-            return;
-        };
-        let rows = self.visible_file_rows(file, mode);
-        let Some(row) = rows.get(self.selected) else {
-            return;
-        };
-        if row.raw_text.trim().is_empty() {
+        if !matches!(self.view, InboxView::File { .. }) {
             return;
         }
-        let prof = similar_profile(&row.raw_text);
+        self.ensure_visible_file_rows();
+        let raw_text = self
+            .cached_visible_file_rows()
+            .and_then(|rows| rows.get(self.selected))
+            .map(|r| r.raw_text.clone());
+        let Some(raw_text) = raw_text else {
+            return;
+        };
+        if raw_text.trim().is_empty() {
+            return;
+        }
+        let prof = similar_profile(&raw_text);
         if !prof.is_empty() && !self.exclusions.contains(&prof) {
             self.exclusions.push(prof);
+            self.exclusions_epoch = self.exclusions_epoch.wrapping_add(1);
+            self.invalidate_visible_rows();
         }
     }
 }

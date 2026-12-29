@@ -129,7 +129,7 @@ removal can stop a target found running on that later check.
 | **pane expansion** | A pane takes adjacent empty space as a rectangle. Its residents share that space according to the pane’s internal splits. | [Residency and pane expansion](map-spec.md#residency-and-pane-expansion), `crates/backmux-app/src/fill.rs` |
 | **grow** | Expand into free subquads of adjacent empty panes while keeping a rectangular area. | `src/console/mux_view_fill.c` |
 | **auto layout** | Place a new process or shell in the selected pane’s first free subquad in A, D, B, C order, then try subsequent panes and available zones. | `mux_new_place` in `src/console/mux_shape.c`, `mux_take_place` in `src/console/mux_take.c` |
-| **tmux layout** | A preset arrangement of processes in the active process’s pane. Ctrl-Space Alt-1 through Alt-5 select even-horizontal, even-vertical, main-horizontal, main-vertical or tiled. | `src/console/mux_preset.c` |
+| **custom layout** | A numbered arrangement of positions from layout 0. Each zone has nine slots. The Layout Panel edits a slot. The Window Panel shows layout 0. | `src/console/mux_slots.c`, `crates/backmux-app/src/layout_slots.rs` |
 | **Window Panel**, **Terminal zones** | Ctrl-Space w opens the Window Panel. Green marks the entire selected subquad. Enter moves the window. Drag the three blocks at the top center to move it or the two blocks at any corner to resize it. Ctrl-Space t opens Terminal zones, where a green half block marks the selection. | `src/console/mux_panels.c`, `src/console/mux_map_panel.c`, `src/console/mux_map_keys.c`, `src/console/mux_pane_menu.c`, `src/console/mux_zone_panel.c` |
 | **zone swap** | Two terminals exchange zones. Each zone keeps its pane arrangement, divider positions and window. Selecting an occupied zone in Terminal zones asks for confirmation. | `src/console/mux_share_zone.c`, `crates/backmux-app/src/zones.rs` |
 | **floating window** | A movable box with a title bar over the workspace. The chat window and map panels are floating windows. | `src/console/floatwin.c`, `src/console/chat.c`, `src/console/mux_panels.c` |
@@ -201,7 +201,7 @@ removal can stop a target found running on that later check.
 | **idle output** | No new program output for the requested interval, subject to the wait command's sequence conditions. It does not mean the program is ready for input or has completed a task. | `check_wait` in `src/console/broker.c` |
 
 Use **select** for making a pane the active one, never "go to it": that is not a technical term and does not say what happens ("focus" is a programmer's word). In the Record Manager, Enter on a running terminal is **attach**; on a terminal that is already a pane here it is **select its pane**. Use
-**move** for relocating a pane, and **swap** for exchanging two panes. Use **show** for bringing a window into view (Ctrl-Space 1–9).
+**move** for relocating a pane, and **swap** for exchanging two panes. Use **show** for bringing a window into view from the Window Panel.
 
 ## Messaging and storage
 

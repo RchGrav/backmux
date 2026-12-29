@@ -81,7 +81,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
     }?;
     #[cfg(feature = "ai")]
     if command == "todo" && args.get(1).is_some_and(|x| x == "share") {
-        return super::todo_share::run(Host::local_client(store), &args[2..]);
+        return super::todo_share::run(Host::local_client(store.clone()), Host::new(store), &args[2..]);
     }
     if command == "web" {
         #[cfg(feature = "web")]
@@ -184,6 +184,18 @@ pub fn cli(args: &[String]) -> Result<i32> {
             let msg = output["error"]["message"].as_str().unwrap_or("search failed");
             eprintln!("backmux: {msg}");
         }
+    } else if matches!(command.as_str(), "agents" | "todo")
+        && request.method.starts_with("persona.")
+        && !wants_json
+    {
+        #[cfg(feature = "ai")]
+        for line in crate::personas::cli::format_lines(&output) {
+            if output["status"] == "ok" {
+                println!("{line}");
+            } else {
+                eprintln!("backmux: {line}");
+            }
+        }
     } else if matches!(command.as_str(), "issue" | "todo") {
         #[cfg(feature = "ai")]
         for line in super::todo::lines(&output) {
@@ -222,6 +234,10 @@ pub(crate) struct Request {
 pub(crate) fn parse(args: &[String]) -> Result<Request> {
     let command = args.first().ok_or("Provide a command.")?;
     let (method, params) = match command.as_str() {
+        #[cfg(feature = "ai")]
+        "agents" => return crate::personas::cli::parse_agents_cli(&args[1..]),
+        #[cfg(not(feature = "ai"))]
+        "agents" => return Err("Agent personas are not enabled in this build (FEAT_AI=0).".into()),
         #[cfg(feature = "ai")]
         "todo" => return super::todo::parse(&args[1..]),
         #[cfg(not(feature = "ai"))]

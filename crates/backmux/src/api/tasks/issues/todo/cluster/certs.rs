@@ -103,6 +103,7 @@ fn vote_payload(v: &VotePromise) -> Vec<u8> {
     .expect("vote payload serialization")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sign_transfer_old(
     old_id: &NodeIdentity,
     cluster_scope: &str,

@@ -12,6 +12,8 @@
  * they stay open: the person can click through windows and zones and watch
  * the screen follow, or drag a pane from one panel into the other. */
 #include "mux.h"
+#include "backmux/app_web.h"
+#include "backmux/app_launcher.h"
 
 static int body_w(int which) {
     return which == PANEL_WINDOWS ? WINDOWS_PANEL_W : which == PANEL_ZONES ? ZONE_PANEL_W : ZOOM_PANEL_W;
@@ -105,6 +107,7 @@ bool mux_panel_lit(const struct mux *m, int which) {
 
 void mux_panel_close(struct mux *m, int which) {
     struct float_win *f = &m->pn.f[which];
+    if (which == PANEL_WINDOWS) mux_slot_finish(m);
     float_close(f);
     m->pn.temp[which] = false;
     if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
@@ -142,6 +145,10 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     if (!mux_panel_is_open(m, which)) {
         m->pn.keys = PANEL_NONE;
         return false;
+    }
+    if (which == PANEL_WINDOWS && mux_slot_editing(m) && n == 4 && !memcmp(k, "\033[3~", 4)) {
+        mux_slot_delete(m, mux_slot_number(m));
+        return true;
     }
     if (n == 1 && k[0] == 0x1b) {
         if (which != PANEL_WINDOWS || !mux_windows_panel_uncut(m)) mux_panel_close(m, which);
@@ -205,6 +212,16 @@ static int help_col(const struct mux *m, int which) {
     return f->x + f->w - right - (int)strlen(help_label(which));
 }
 
+static const char zoom_off[] = "Zoom off";
+
+/* Use the same title cells for drawing and hit testing. */
+static int zoom_off_col(const struct mux *m, int which) {
+    if (which != PANEL_WINDOWS || !mux_is_zoomed(m)) return -1;
+    const struct float_win *f = &m->pn.f[which];
+    int x = help_col(m, which) - (int)sizeof(zoom_off);
+    return x >= f->x + 14 ? x : -1;
+}
+
 static bool on_help(const struct mux *m, int which, int row, int col) {
     if (!help_label(which) || row != m->pn.f[which].y) return false;
     int c = help_col(m, which);
@@ -239,6 +256,14 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
         m->pn.held = which;
         m->pn.temp[which] = false; /* a click pins it */
         give_keys(m, which);
+        int x = zoom_off_col(m, which);
+        if ((b & 3) == 0 && x >= 0 && row == m->pn.f[which].y &&
+            col >= x && col < x + (int)strlen(zoom_off)) {
+            m->pn.held = PANEL_NONE;
+            mux_zoom_exit(m);
+            m->dirty = m->advertise = true;
+            return true;
+        }
         if (on_help(m, which, row, col)) {
             m->help = true; /* the panel's keys, now that it has the keyboard */
             m->help_ui.focused = true;
@@ -251,6 +276,7 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     enum float_event ev = float_pointer(&m->pn.f[which], b, row, col, release, m->arows, m->tcols);
     if (ev == FE_CLOSED) mux_panel_close(m, which);
     else if (ev == FE_SHELVED) {
+        if (which == PANEL_WINDOWS) mux_slot_finish(m);
         if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
         if (m->pn.held == which) m->pn.held = PANEL_NONE;
     } else if (ev == FE_PINNED) {
@@ -272,9 +298,17 @@ static void draw_one(struct mux *m, int which) {
     if (!f->open) return;
     float_fit(f, body_w(which), body_h(which) + 1, m->arows, m->tcols);
     char title[48];
-    if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Window Panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
+    if (which == PANEL_WINDOWS && mux_slot_editing(m))
+        snprintf(title, sizeof(title), "Layout Panel %d · zone %d", mux_slot_number(m), mux_view_zone(m) + 1);
+    else if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Window Panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
     else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Terminal zones" : "Zoom bar");
+    int x = zoom_off_col(m, which);
+    if (x >= 0 && x - f->x < 24) {
+        if (mux_slot_editing(m)) snprintf(title, sizeof(title), "Layout Panel %d", mux_slot_number(m));
+        else snprintf(title, sizeof(title), "Window Panel");
+    }
     float_draw_title(f, m->comp, title, m->pn.keys == which);
+    if (x >= 0) mux_put(m, f->y, x, (int)strlen(zoom_off), zoom_off, &ST_BTN_ON);
     const char *help = help_label(which);
     if (help)
         comp_text(m->comp, f->y, help_col(m, which), (int)strlen(help), help, strlen(help), float_title_style(m->pn.keys == which));
@@ -290,4 +324,26 @@ void mux_panels_draw(struct mux *m, struct comp_want *want) {
         if (i != last) draw_one(m, i);
     draw_one(m, last);
     if (m->pn.keys != PANEL_NONE) want->cursor_visible = false;
+}
+
+void mux_rust_panels_open(struct mux *m, const struct pane *first) {
+    m->changes = bm_changes_open(m->store->base);
+    char init_cwd[BACKMUX_PATH_MAX] = "";
+    if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
+    const char *cwd = init_cwd[0] ? init_cwd : NULL;
+    m->todo = bm_todo_open(m->store->base, cwd);
+    m->web = bm_web_open(m->store->base, cwd);
+    m->launcher = bm_launcher_open(m->store->base, cwd);
+    if (m->todo) {
+        char note[192];
+        if (bm_todo_take_notice(m->todo, note, sizeof(note)) > 0) mux_notice(m, "%s", note);
+    }
+}
+
+void mux_rust_panels_close(struct mux *m) {
+    if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
+    if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }
+    if (m->web) { bm_web_close(m->web); m->web = NULL; }
+    if (m->launcher) { bm_launcher_close(m->launcher); m->launcher = NULL; }
+    if (m->comp_cap) { bm_comp_capture_close(m->comp_cap); m->comp_cap = NULL; }
 }

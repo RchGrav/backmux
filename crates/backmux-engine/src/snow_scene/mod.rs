@@ -13,6 +13,8 @@ mod render;
 mod resize;
 pub mod terrain;
 mod wakes;
+mod workspace;
+mod precipitation;
 
 pub use balls::{BallId, BallSystem, SnowBall};
 pub use bank_and_slump::{ball_radius_from_mass, BaseTug, PlowBank, SnowmanSlump};
@@ -102,6 +104,7 @@ pub struct SnowSceneEffect {
     pub(crate) scene_px_h: usize,
     pub(crate) ref_w: f64,
     pub(crate) ref_h: f64,
+    workspace: workspace::Workspace,
     pub severity: SnowSeverity,
     pub signed_wind: f64,
     pub(crate) sim_time_s: f64,
@@ -127,8 +130,16 @@ pub struct SnowSceneEffect {
     pub(crate) next_pixels: Vec<(usize, usize)>,
 }
 
+fn air_for(wind: f64, seconds: f64) -> f64 {
+    wind * wind.abs() * (62.0 + 24.0 * (seconds / 2.3).sin())
+}
+
 impl SnowSceneEffect {
     pub fn new(surf_w: usize, surf_h: usize, seed: u64) -> Self {
+        Self::with_severity(surf_w, surf_h, seed, SnowSeverity::Ordinary)
+    }
+
+    pub fn with_severity(surf_w: usize, surf_h: usize, seed: u64, severity: SnowSeverity) -> Self {
         let scene_px_h = surf_h.max(8);
         let ref_w = (surf_w.max(8) as f64) * 4.0;
         let ref_h = (scene_px_h as f64) * 4.0;
@@ -144,14 +155,15 @@ impl SnowSceneEffect {
             scene_px_h,
             ref_w,
             ref_h,
-            severity: SnowSeverity::Ordinary,
+            workspace: workspace::Workspace::default(),
+            severity,
             signed_wind: 0.25,
             sim_time_s: 0.0,
             drift,
             piles,
             hand,
             ledges,
-            snowing: true,
+            snowing: severity != SnowSeverity::Off,
             exposure: 0.0,
             target: 0,
             old_pile: Vec::new(),
@@ -326,30 +338,35 @@ impl SnowSceneEffect {
             h.vx += k * (((x - h.x) * 1000.0 / elapsed).clamp(-1500.0, 1500.0) - h.vx);
             h.vy += k * (((y - h.y) * 1000.0 / elapsed).clamp(-1500.0, 1500.0) - h.vy);
         }
-        if !entry && (x != h.x || y != h.y) {
-            let mut a = x.min(h.x);
-            let mut b = x.max(h.x);
-            let mut cut_z = z;
-            if let Some(ball) = self.hand.balls.pushed.and_then(|id| self.hand.balls.get(id)) {
-                a = a.min(ball.x);
-                b = b.max(ball.x);
-                cut_z += 14.0;
-            }
-            self.piles.on_box.dig(a, b, cut_z);
-            if self.exposure > 600.0 {
-                self.piles.ground.dig(a, b, cut_z);
+        if !entry && elapsed <= 200.0 && (x != h.x || y != h.y) {
+            let a = x.min(h.x);
+            let b = x.max(h.x);
+            // Sweeping a slope must not excavate the entire path at its
+            // lowest endpoint. The ball collects its own footprint.
+            if self.hand.balls.pushed.is_none() && self.hand.balls.held.is_none() {
+                let n = ((b - a) / 8.).ceil().max(1.) as usize;
+                for k in 0..n {
+                    let t = (k as f64 + 0.5) / n as f64;
+                    let cx = h.x + (x - h.x) * t;
+                    let cut = self.ref_h - (h.y + (y - h.y) * t);
+                    self.piles.on_box.dig(cx, cx, cut);
+                    if self.exposure > 600.0 {
+                        self.piles.ground.dig(cx, cx, cut);
+                    }
+                }
             }
         }
         h.x = x;
         h.y = y;
         h.at_ms = ms as f64;
-        self.hand.point(Vec2::new(x, z), entry, &mut self.drift);
+        self.hand.point(Vec2::new(x, z), entry || elapsed > 200.0, &mut self.drift);
         self.wakes.record(x, y, ms);
     }
 
     pub(crate) fn sync_flake_population(&mut self) {
         let (a_mult, _, _, _, _) = self.severity.coeffs();
-        let target = round_js((self.ref_w * self.ref_h / 11_000.0 * a_mult).min(4000.0)) as usize;
+        let density = self.workspace.snowfall.unwrap_or(a_mult);
+        let target = round_js((self.ref_w * self.ref_h / 11_000.0 * density).min(8000.0)) as usize;
         self.target = target;
         while self.flakes.len() < target {
             self.flakes.push(Flake {
@@ -364,7 +381,7 @@ impl SnowSceneEffect {
     }
 
     fn grow_snow(&mut self, dt: f64) {
-        let growth = self.severity.coeffs().3;
+        let growth = self.workspace.snowfall.unwrap_or(self.severity.coeffs().3);
         let delayed = (self.exposure + dt - 600.0).clamp(0.0, dt);
         self.exposure += dt;
         self.drift.build_up(dt * growth);
@@ -432,34 +449,53 @@ impl SnowSceneEffect {
             self.merge_profiles();
         }
         let rh = self.ref_h;
-        self.piles.step_grains(dt, self.sim_time_s, 0.0, rh, rh, &mut self.rng, |_, gy| gy >= rh);
+        for b in &self.hand.balls.all {
+            if self.hand.balls.is_planted(b.id) {
+                self.piles.on_box.spare(b.x, b.radius() + 8., b.z - b.radius() - 1.);
+            }
+        }
+
         if has_balls {
             self.hand.balls.sink_with_pile(&self.old_pile, &self.drift, &self.piles.on_box);
         }
 
         self.wakes.index(self.ref_w, self.ref_h);
-        let air_x = self.signed_wind * self.signed_wind.abs() * (62.0 + 24.0 * (self.sim_time_s / 2.3).sin());
+        let air_x = air_for(self.signed_wind, self.sim_time_s);
+        self.piles.step_grains(dt, self.sim_time_s, rh, air_x, &mut self.drift, &mut self.rng,
+                               &self.wakes, &self.workspace, &mut self.ledges);
+        self.settle_powder(dt, air_x);
         let rw = self.ref_w;
         let mut idx = 0;
         while idx < self.flakes.len() {
             let fl = self.flakes[idx];
             let draw_x = fl.x + (self.sim_time_s * (0.3 + fl.f * 0.04) + fl.f).sin() * (7.0 + fl.u * 12.0);
             let (wx, wy) = self.wakes.sample(draw_x, fl.y, rw);
+            let (eddy, lift) = self.workspace.air(draw_x, fl.y, self.sim_time_s);
             let resp = ((3.5 + fl.u * 2.5) * dt).min(1.0);
-            let mut vx = fl.vx + (wx + air_x * (0.6 + fl.u) - fl.vx) * resp;
-            let mut vy = fl.vy + (wy + 30.0 * storm_bias - fl.vy) * resp;
+            let mut vx = fl.vx + (wx + eddy + air_x * (0.6 + fl.u) - fl.vx) * resp;
+            let mut vy = fl.vy + (wy + lift + 30.0 * storm_bias - fl.vy) * resp;
             let mut x = (fl.x + vx * dt).rem_euclid(rw);
+            if self.workspace.divider(draw_x + vx * dt, fl.y) && !self.workspace.divider(draw_x, fl.y) {
+                vx *= -0.55;
+                x = fl.x;
+            }
             let old_y = fl.y;
             let mut y = (fl.y + ((15.0 + fl.u * 20.0) * v_mult + vy) * dt).max(-20.0);
             let col = (round_js(draw_x) as usize).min(w_len.saturating_sub(1));
-            let px_col = (draw_x / 4.0).floor().max(0.0) as usize;
-            let landed_ledge = old_y >= 0.0 && self.ledges.try_land(px_col, old_y / 4.0, y / 4.0);
+            let px_col = ((draw_x + vx * dt) / 4.0).round();
+            let landed_ledge = px_col >= 0. && self.ledges.try_land(px_col as usize, old_y / 4. + 0.5, y / 4. + 0.5);
             let ground_y = if w_len > 0 {
                 rh - visible_height(&self.drift, &self.hand.bank.depth, &self.piles.on_box, col)
             } else {
                 rh
             };
             if landed_ledge || y > rh || y > ground_y {
+                if !landed_ledge && self.workspace.snowfall.is_some() && y > ground_y {
+                    // Deposit a local mound alongside the slow drift profile.
+                    if self.drift.depth[col] < 0.15 * rh {
+                        self.drift.heap(10. + 10. * fl.u, draw_x, 9., 1.);
+                    }
+                }
                 if self.flakes.len() > self.target {
                     self.flakes.swap_remove(idx);
                     continue;
@@ -474,8 +510,8 @@ impl SnowSceneEffect {
         }
 
         let wdt = dt.min(0.05);
-        if self.piles.on_box.max_depth > 28.0 {
-            let rate = wdt * 18.0 * math::smooth(-0.3, 1.0, (self.sim_time_s * 0.9).sin());
+        if self.signed_wind.abs() > 0.05 && self.piles.on_box.max_depth > 28.0 {
+            let rate = wdt * self.signed_wind.abs() * 18.0 * math::smooth(-0.3, 1.0, (self.sim_time_s * 0.9).sin());
             if self.rng.next_f64() < rate {
                 let pidx = self.piles.on_box.max_depth_col;
                 let sign = if self.signed_wind < 0.0 { -1.0 } else { 1.0 };

@@ -49,6 +49,9 @@ struct backmux_recording {
 int backmux_recording_open(struct backmux_recording *recording, const char *path);
 int backmux_recording_open_io(struct backmux_recording *recording, const struct backmux_recording_io *io);
 void backmux_recording_close(struct backmux_recording *recording);
+/* Reads only NAME.runs to return the committed run count, never opening or
+ * decompressing NAME.pinot. Returns 0 on success, or -1 with errno. */
+int backmux_recording_run_count(const char *runs_path, uint64_t *count_out);
 /* The frame a player shows at the playhead `time_ns`, on libth's beat
  * schedule (th_reader_beat_time). spread: playing, each beat's changes are
  * shown across the beat in the order they were made; false: paused, all

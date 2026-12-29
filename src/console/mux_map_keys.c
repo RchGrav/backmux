@@ -42,7 +42,7 @@ static int cursor_window(const struct mux *m) {
 /* Opened: the cursor on the active pane's home in the zone in view, else
  * on the view's top-left quad. */
 void mux_windows_panel_opened(struct mux *m) {
-    int s = mux_base_slot(m, m->active), x = m->vx, y = m->vy;
+    int s = mux_panel_slot(m, m->active), x = m->vx, y = m->vy;
     if (s >= 0 && mux_slot_rank(s) / 36 == mux_view_zone(m)) x = s % MUX_MAP, y = s / MUX_MAP;
     m->pn.cx = x % MUX_ZONE, m->pn.cy = y % MUX_ZONE;
 }
@@ -61,7 +61,11 @@ bool mux_windows_panel_uncut(struct mux *m) {
 }
 
 static void set_wide(struct mux *m, int w, bool wide) {
-    if (m->wide[w] != wide) mux_change_edges(m, w);
+    if (mux_panel_wide(m)[w] == wide) return;
+    if (!mux_slot_editing(m) && mux_slot_number(m)) {
+        m->wide[w] = wide;
+        mux_move_layout(m);
+    } else mux_change_edges(m, w);
 }
 
 static void paste(struct mux *m) {
@@ -71,7 +75,9 @@ static void paste(struct mux *m) {
         mux_notice(m, "no pane is cut: ] cuts the pane under the cursor");
         return;
     }
-    const char *why = mux_base_send(m, p, cursor_slot(m));
+    const char *why = NULL;
+    if (mux_slot_editing(m)) mux_slot_swap(m, mux_display_slot(m, p), cursor_slot(m), false);
+    else why = mux_base_send(m, p, cursor_slot(m));
     if (why) {
         mux_notice(m, "%s", why);
         return;
@@ -82,7 +88,7 @@ static void paste(struct mux *m) {
 }
 
 static void cut(struct mux *m) {
-    struct pane *p = m->base[cursor_slot(m)];
+    struct pane *p = mux_panel_map(m)[cursor_slot(m)];
     if (!p) {
         mux_notice(m, "no pane under the cursor");
         return;
@@ -105,6 +111,7 @@ bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     int mod;
     char arrow = mux_arrow_of(k, n, &mod, false);
     if (arrow && mod == 2) {
+        mux_panel_use_base(m);
         resize(m, arrow);
         return true;
     }
@@ -127,10 +134,11 @@ bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     }
     switch (c) {
     case '\r': case '\n':
+        mux_panel_use_base(m);
         mux_view_to(m, zone_x(m) + m->pn.cx, zone_y(m) + m->pn.cy);
         mux_focus_in_view(m);
         return true;
-    case '/': set_wide(m, cursor_window(m), !m->wide[cursor_window(m)]); return true;
+    case '/': set_wide(m, cursor_window(m), !mux_panel_wide(m)[cursor_window(m)]); return true;
     case '|': case '\\': set_wide(m, cursor_window(m), false); return true;
     case '-': set_wide(m, cursor_window(m), true); return true;
     case ']': cut(m); return true;

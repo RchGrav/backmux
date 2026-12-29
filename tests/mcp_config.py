@@ -9,7 +9,7 @@ from mcp_record_edit import cancel_after_selection
 
 
 def concurrent_writes():
-    names = "fx fx-weather fx-tui fx-kill fx-detach fx-attach export-autoplay export-loop autokey slide".split()
+    names = "fx fx-weather fx-tui zone1-fx-attach fx-detach fx-attach export-autoplay export-loop autokey slide".split()
     barrier = threading.Barrier(len(names))
 
     def save(name):

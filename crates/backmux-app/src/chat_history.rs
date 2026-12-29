@@ -1,5 +1,9 @@
-//! Linked-machine chat history cursor tracking, deduplication, and remote
-//! target parsing (`:user@<machine>`).
+//! Linked-machine chat history cursor tracking, deduplication, async tail
+//! loading, event-driven record cache, and remote target parsing (`:user@<machine>`).
+mod cache;
+mod loader;
+mod proc_mux;
+
 use libc::c_char;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CStr;
@@ -43,15 +47,17 @@ pub struct BmChatHistory {
     peers: HashMap<PeerKey, PeerCursor>,
     seen: HashSet<(PeerKey, u64)>,
     seen_order: VecDeque<(PeerKey, u64)>,
+    loader: loader::AsyncLoader,
 }
 
 impl BmChatHistory {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             flags: 0,
             peers: HashMap::new(),
             seen: HashSet::new(),
             seen_order: VecDeque::new(),
+            loader: loader::AsyncLoader::default(),
         }
     }
 
@@ -149,6 +155,8 @@ unsafe fn write_cstr(dst: *mut c_char, cap: usize, value: &str) -> bool {
 
 use backmux::chat_addresses::ChatAddresses;
 
+const CHAT_ADDRESS_CAP: usize = 160;
+
 #[no_mangle]
 pub unsafe extern "C" fn bm_chat_addresses_open(store: *const c_char) -> *mut ChatAddresses {
     let Some(store) = cstr_to_str(store) else { return std::ptr::null_mut() };
@@ -164,7 +172,7 @@ pub unsafe extern "C" fn bm_chat_address(
 ) -> bool {
     let (Some(snapshot), Some(address)) = (snapshot.as_ref(), cstr_to_str(address)) else { return false };
     let Some((id, name)) = snapshot.resolve(address) else { return false };
-    write_cstr(key, 130, id) && write_cstr(label, 130, name)
+    write_cstr(key, CHAT_ADDRESS_CAP, id) && write_cstr(label, CHAT_ADDRESS_CAP, name)
 }
 
 #[no_mangle]
@@ -337,5 +345,15 @@ mod tests {
         assert_eq!(split_target(":user@-mac"), None);
         assert_eq!(split_target("plain"), None);
         assert_eq!(split_target(":user@"), None);
+    }
+
+    #[test]
+    fn chat_address_buffer_fits_max_129_byte_name_at_machine() {
+        let mut buf = [0 as c_char; CHAT_ADDRESS_CAP];
+        let long_label = format!("{}@{}", "n".repeat(64), "m".repeat(64));
+        assert_eq!(long_label.len(), 129);
+        assert!(unsafe { write_cstr(buf.as_mut_ptr(), CHAT_ADDRESS_CAP, &long_label) });
+        let out = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+        assert_eq!(out, long_label);
     }
 }

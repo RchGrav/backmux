@@ -25,7 +25,7 @@ mux_viewport() {
 # steps: Alt-Right past the right edge slides half a window, so the right
 # column of window 1 and the left column of window 2 share the screen. A
 # click selects a pane; with help shown, a click or ? on the bar only
-# closes help. Ctrl-Space 1-9 shows a window. Ctrl-Space Enter opens your
+# closes help. The Window Panel selects the view. Ctrl-Space Enter opens your
 # shell in the active pane's window, or the next one when it is full.
 test_grid_new_terminals() {
   local i names c r
@@ -35,7 +35,7 @@ test_grid_new_terminals() {
   for i in 2 3 4 5; do add_pane term "mark-g$i" || return 1; done
   arrange_panes term g2 w1B g3 w1C g4 w1D g5 w2A || return 1
   [ "$(mux_slots)" = "11A:g1 11B:g2 11C:g3 11D:g4 12A:g5 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 1 -k Enter -k Escape || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   # g1, Alt-Right to g2, then past the edge: half a window along, g5 fitted
   # to the column in view
@@ -114,11 +114,9 @@ test_shell_is_the_persons_screen() {
   out_has 'Help' "$BACKMUX_TEST_BIN" screenshot sterm || { echo "the Help window title is missing" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm -k Escape || return 1
   wait_gone sterm 'Esc to dismiss' || return 1
-  # BM-36: exit keeps resident backmux shell open with the empty-state notice;
-  # prefix x leaves and restores the person's screen as it was
+  # One exit must restore the caller's original screen.
   "$BACKMUX_TEST_BIN" send sterm 'exit' -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait sterm --match 'No terminals are attached here' --timeout 5000 >/dev/null || { echo "resident shell did not stay open" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send sterm -k C-Space x && "$BACKMUX_TEST_BIN" wait sterm --regex '^SHELL-LEFT$' --timeout 8000 >/dev/null || { echo "the shell did not end" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait sterm --regex '^SHELL-LEFT$' --timeout 8000 >/dev/null || { echo "the shell did not end" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   out_has '^BEFORE-LINE$' "$BACKMUX_TEST_BIN" screenshot sterm && ! "$BACKMUX_TEST_BIN" screenshot sterm | grep -q 'TYPED-IN-SHELL' || { echo "the person's screen did not come back as it was" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" end sh1 sterm >/dev/null 2>&1 || true
 }
@@ -260,10 +258,11 @@ test_slide_shows_frames_between() {
   start_term term l1 100 20 || { "$BACKMUX_TEST_BIN" logs term 2>&1 | tail -c 600 | cat -v >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --name x1 -- sh -c 'echo X1-UP; exec cat' mark-x1 >/dev/null || return 1
   add_pane term mark-x1 w2A || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 1 -k Enter -k Escape || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^L1-UP' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w -k 2 -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^.+(│|┃)X1-UP' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^X1-UP' --timeout 5000 || return 1
   [ "$(mux_viewport)" = "2 0" ] || { echo "the slide did not settle on window 2: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end l1 x1 term >/dev/null 2>&1 || true

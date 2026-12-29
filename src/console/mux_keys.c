@@ -188,17 +188,6 @@ static int window_of_digit(unsigned char c) {
     return c >= '1' && c <= '9' ? c - '1' : -1;
 }
 
-/* The view goes to window w (0-8) of the zone in view; the first pane there
- * becomes the active one. */
-static void go_to_window(struct mux *m, int w) {
-    if (mux_window_count(m, w) == 0) {
-        mux_notice(m, "pane %d is empty", mux_window_key(w));
-        return;
-    }
-    mux_align(m, w);
-    mux_focus_in_view(m);
-}
-
 /* A key while the arrows select (MODE_NAV) or move (MODE_MOVE). True when
  * the key was used. False when it ended the mode and is still to be
  * handled as usual: only arrows, 1-9 while moving, Enter and Esc are used
@@ -342,6 +331,10 @@ int mux_command(struct mux *m, unsigned char key) {
     m->dirty = true;
     if (key == m->prefix) { /* the prefix twice: one is the program's, locked or not */
         mux_to_pane(m, &key, 1);
+        return 0;
+    }
+    if (key >= '0' && key <= '9') {
+        mux_slot_select(m, key - '0');
         return 0;
     }
     if (key == m->detach_key) {
@@ -538,8 +531,7 @@ int mux_command(struct mux *m, unsigned char key) {
             }
             return 0;
         }
-        if (window_of_digit(key) >= 0) go_to_window(m, window_of_digit(key));
-        else if (key != 27) mux_notice(m, "Unknown key. Press the prefix and ? for help.");
+        if (key != 27) mux_notice(m, "Unknown key. Press the prefix and ? for help.");
         return 0;
     }
     }

@@ -27,9 +27,10 @@
 #define CHAT_PICK_REFRESH_MS 1000
 #define CHAT_MOUSE_TAIL_MS 300 /* reports still in flight after reporting is turned off */
 #define CHAT_MAX_PICK 64
-/* A conversation's key (the process's id) and its title. */
+/* A conversation's key (the process's id) and its title. Keep CHAT_LABEL_LEN >= 160
+ * so full 129-byte linked name@machine labels (64 + '@' + 64) never truncate. */
 #define CHAT_KEY_LEN BACKMUX_AT_MACHINE_MAX
-#define CHAT_LABEL_LEN (ALIAS_MAX_LEN + ID_STR_LEN + 16)
+#define CHAT_LABEL_LEN (BACKMUX_AT_MACHINE_MAX + 32)
 
 /* TH_OPERATOR: an agent outside any process; its replies go to its inbox under
  * that name (store/inbox.c), not to a broker. */
@@ -153,7 +154,6 @@ struct chat {
     int64_t notice_until_ms;
 
     struct outbound out[CHAT_MAX_OUTBOUND];
-    struct backmux_event_watch record_watch;
     uint32_t serial;
 
     bool dirty, screen_dirty;
@@ -164,6 +164,9 @@ struct chat {
     int body_rows;        /* of the last frame, for paging */
     int64_t now;
     struct bm_float_mgr *float_mgr;
+    struct bm_chat_cache *cache;
+    struct bm_chat_history *hist;
+    void (*on_hist_ready)(void *app);
 };
 
 /* chat_window.c */
@@ -201,6 +204,9 @@ void chat_open_chat(struct chat *c);
 void chat_key(struct chat *c);
 
 /* chat_picker.c */
+void chat_cache_sync(struct chat *c);
+int chat_extra_poll_fds(const struct chat *c, struct pollfd *pfds, int max);
+void chat_extra_poll_done(struct chat *c, const struct pollfd *pfds, int n);
 void chat_refresh_picks(struct chat *c);
 void chat_prune_threads(struct chat *c);
 const struct pick_entry *chat_pick_at(const struct chat *c, int n);
