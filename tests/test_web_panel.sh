@@ -86,6 +86,34 @@ grep -q 'Stopped' "$tmp/panel80.txt"
     exit 1
 }
 
+# Edit each IP in place and verify the port stays independent. Use a
+# different loopback IP only while the service is stopped.
+edit_address() {
+    local tab="$1" label="$2" before="$3" after="$4" port="$5"
+    "$BM" send webhost --text "$tab" -k Down -k Down -k Enter -k Left -k Delete --text 2 -k Enter
+    "$BM" wait webhost --match "$after" --timeout 5000 >/dev/null || {
+        "$BM" screenshot webhost --ruler >&2
+        exit 1
+    }
+    "$BM" screenshot webhost > "$tmp/fields.txt"
+    grep -F "$label IP" "$tmp/fields.txt" | grep -Fq "$after"
+    grep -F "$label port" "$tmp/fields.txt" | grep -Fq "$port"
+    "$BM" send webhost -k Down -k Enter --text 9123 -k Enter
+    "$BM" wait webhost --match 9123 --timeout 5000 >/dev/null
+    "$BM" screenshot webhost > "$tmp/fields.txt"
+    grep -F "$label IP" "$tmp/fields.txt" | grep -Fq "$after"
+    grep -F "$label port" "$tmp/fields.txt" | grep -Fq 9123
+    "$BM" send webhost -k Enter --text "$port" -k Enter -k Up -k Enter --text "$before" -k Enter
+    "$BM" wait webhost --match "$before" --timeout 5000 >/dev/null
+}
+edit_address 2 Proxy 127.0.0.1 127.0.0.2 8788
+edit_address 3 HTTPS 0.0.0.0 0.0.0.2 443
+edit_address 1 Local 127.0.0.1 127.0.0.2 "$PORT"
+"$BM" send webhost -k Enter -k Home -k Right -k Delete --text 3 -k End
+"$BM" wait webhost --match '137.0.0.1' --timeout 5000 >/dev/null
+"$BM" send webhost -k Escape
+"$BM" wait webhost --match '127.0.0.1' --timeout 5000 >/dev/null
+
 # 3. Start managed backmux web from inside the panel with 's' and verify 120x40.
 "$BM" send webhost "s" >/dev/null
 "$BM" wait webhost --match 'Running (PID' --timeout 10000 >/dev/null || {
@@ -151,4 +179,5 @@ if [ -n "$log_file" ] && grep -Fq "$secret" "$log_file"; then
     echo "FAIL: secret token leaked in server.log" >&2
     exit 1
 fi
+python3 "$root/tests/web_service.py" "$BM"
 echo "test_web_panel: PASS"

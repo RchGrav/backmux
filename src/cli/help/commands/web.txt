@@ -34,8 +34,13 @@ SUBCOMMANDS
   ca-export [-o <path>]       Export local LAN Root CA PEM certificate
   oauth set|status|clear      Configure OIDC sign-in with PKCE and allowlist
   passkey list|remove|mode    Manage registered FIDO2/WebAuthn passkeys
-  status                      Show running state, PID, URL, and token file path
-  start | stop | restart      Manage the detached backmux web service
+  status                      Show service ID, PID, URLs and token file path
+  start | stop | restart      Manage the backmux-web service
+
+  The service keeps running after you close the terminal. Use backmux ps
+  to see it and backmux logs backmux-web to read its output. Restart
+  applies the saved settings. To stop a foreground web server, press
+  Ctrl-C in the terminal where you started it.
 
 LISTENER OPTIONS
   --http-addr <addr>          HTTP-01 and redirect bind (default 0.0.0.0:80)

@@ -75,12 +75,15 @@ impl Runner<'_> {
             let (mux, transport, task) = connect_peer(&store_buf, &peer_id, PeerDialMode::Auto).await?;
             let receipt = mux
                 .send_msg(&recipient_s, &sender, &text_s, Duration::from_secs(15))
-                .await?;
+                .await;
             mux.shutdown();
             let _ = task.await;
-            Ok(json!({ "transport": transport, "peer": peer_id, "receipt": receipt }))
+            Ok(receipt.map(|receipt| json!({ "transport": transport, "peer": peer_id, "receipt": receipt })))
         });
-        Some(res.map_err(|e| Reply::fail("peer_unavailable", &e, "message.send")))
+        Some(match res {
+            Err(e) => Err(Reply::fail("peer_unavailable", &e, "message.send")),
+            Ok(receipt) => receipt.map_err(|e| Reply::fail("peer_delivery", &e, "message.send")),
+        })
     }
 
     pub(super) fn peer_mesh(&self, name: &str, x: &Value) -> Result<Reply, Reply> {

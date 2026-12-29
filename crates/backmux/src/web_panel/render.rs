@@ -169,10 +169,15 @@ impl WebPanel {
         for (r, (idx, &field)) in (3..).zip(fields.iter().enumerate().skip(self.scroll).take(list_cap)) {
             let selected = idx == self.sel;
             let dimmed = self.field_dimmed(field);
+            let mut cursor = 0;
             let val = if field == Field::Password {
-                self.password_label()
+                let label = self.password_label();
+                cursor = label.chars().count().saturating_sub(1);
+                label
             } else if self.editing == Some(field) {
-                format!("{}_", self.edit_buf)
+                let (visible, col) = self.edit_view(w.saturating_sub(18));
+                cursor = col;
+                visible
             } else {
                 let v = self.field_value(field);
                 if v.is_empty() { "(unset)".into() } else { v }
@@ -192,7 +197,7 @@ impl WebPanel {
             if self.editing == Some(field) {
                 out.cursor_visible = true;
                 out.cursor_row = r as i16;
-                out.cursor_col = (18 + val.chars().count().saturating_sub(1)).min(w.saturating_sub(1)) as i16;
+                out.cursor_col = (18 + cursor).min(w.saturating_sub(1)) as i16;
             }
             push(&mut out, r, clip(&line, w), role);
         }
@@ -252,7 +257,7 @@ impl WebPanel {
         } else if reserved_bottom < 4 && self.setup.failure.is_some() {
             self.setup.failure.as_deref().unwrap_or_default()
         } else if self.editing.is_some() {
-            " Enter Save  Esc Cancel"
+            " ← → Move   Home/End   Enter Save   Esc Cancel"
         } else if self.help_mode {
             " Click or Enter any option for details  ? Exit help  Esc Close"
         } else {

@@ -147,6 +147,35 @@ unsafe fn write_cstr(dst: *mut c_char, cap: usize, value: &str) -> bool {
     true
 }
 
+use backmux::chat_addresses::ChatAddresses;
+
+const CHAT_ADDRESS_CAP: usize = 160;
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_chat_addresses_open(store: *const c_char) -> *mut ChatAddresses {
+    let Some(store) = cstr_to_str(store) else { return std::ptr::null_mut() };
+    Box::into_raw(Box::new(ChatAddresses::load(std::path::Path::new(store))))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_chat_address(
+    snapshot: *const ChatAddresses,
+    address: *const c_char,
+    key: *mut c_char,
+    label: *mut c_char,
+) -> bool {
+    let (Some(snapshot), Some(address)) = (snapshot.as_ref(), cstr_to_str(address)) else { return false };
+    let Some((id, name)) = snapshot.resolve(address) else { return false };
+    write_cstr(key, CHAT_ADDRESS_CAP, id) && write_cstr(label, CHAT_ADDRESS_CAP, name)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_chat_addresses_close(snapshot: *mut ChatAddresses) {
+    if !snapshot.is_null() {
+        drop(Box::from_raw(snapshot));
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn bm_chat_history_open() -> *mut BmChatHistory {
     Box::into_raw(Box::new(BmChatHistory::new()))
@@ -310,5 +339,15 @@ mod tests {
         assert_eq!(split_target(":user@-mac"), None);
         assert_eq!(split_target("plain"), None);
         assert_eq!(split_target(":user@"), None);
+    }
+
+    #[test]
+    fn chat_address_buffer_fits_max_129_byte_name_at_machine() {
+        let mut buf = [0 as c_char; CHAT_ADDRESS_CAP];
+        let long_label = format!("{}@{}", "n".repeat(64), "m".repeat(64));
+        assert_eq!(long_label.len(), 129);
+        assert!(unsafe { write_cstr(buf.as_mut_ptr(), CHAT_ADDRESS_CAP, &long_label) });
+        let out = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+        assert_eq!(out, long_label);
     }
 }

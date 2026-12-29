@@ -145,7 +145,10 @@ impl WebPanel {
             )
         } else if self.setup.password_set {
             "Set   [Change]".into()
-        } else if self.config.lan_addr.is_some() || self.config.is_remote_enabled() {
+        } else if self.config.lan_addr.is_some()
+            || self.config.is_remote_enabled()
+            || (self.config.is_proxy_enabled() && !self.auth_configured)
+        {
             "[Set password]   Required for network access".into()
         } else {
             "[Set password]   Optional on this computer".into()
@@ -288,10 +291,11 @@ impl WebPanel {
             {
                 return self.report("Choose LAN access or set Local IP to 127.0.0.1.");
             }
-            if !self.setup.password_set
+            let needs_password = (!self.setup.password_set
                 && ((self.config.is_local_enabled() && self.config.lan_addr.is_some())
-                    || self.config.is_remote_enabled())
-            {
+                    || self.config.is_remote_enabled()))
+                || (self.config.is_proxy_enabled() && !self.auth_configured);
+            if needs_password {
                 return self.begin_password(Some(action));
             }
         }
@@ -307,21 +311,11 @@ impl WebPanel {
 }
 
 fn service(action: Service, dir: &std::path::Path, project: Option<&std::path::Path>) -> Outcome {
-    if action == Service::Restart {
-        use crate::web::{
-            listeners,
-            state::{read_live_status, WebConfigFile},
-        };
-        listeners::check(dir, &WebConfigFile::load(dir), &read_live_status(dir))?;
+    match action {
+        Service::Restart => manage::restart_service(dir, project).map(|_| "Server restarted".into()),
+        Service::Start => manage::start_service(dir, project, None).map(|_| "Server started".into()),
+        Service::Stop => manage::stop_service(dir).map(|_| "Server stopped".into()),
     }
-    if action != Service::Start {
-        manage::stop_service(dir)?;
-    }
-    if action == Service::Stop {
-        return Ok("Server stopped".into());
-    }
-    manage::start_service(dir, project, None)?;
-    Ok("Server started".into())
 }
 
 #[cfg(test)]
@@ -388,5 +382,18 @@ mod tests {
         panel.setup.failure = Some("ACME needs HTTP port 80. Permission denied.".into());
         panel.handle_key(b"r");
         assert!(panel.render(18, 74).spans.iter().any(|s| s.text.contains("Permission denied")));
+    }
+
+    #[test]
+    fn proxy_only_without_auth_prompts_for_password_on_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut panel = WebPanel::new(dir.path().to_owned(), None);
+        panel.show(None);
+        panel.config.local_enabled = Some(false);
+        panel.config.proxy_enabled = Some(true);
+        panel.config.trusted_proxies = vec!["127.0.0.1".into()];
+        panel.handle_key(b"s");
+        assert_eq!(panel.editing, Some(Field::Password));
+        assert!(panel.setup.resume == Some(Service::Start));
     }
 }

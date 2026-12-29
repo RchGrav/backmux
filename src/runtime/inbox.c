@@ -183,6 +183,7 @@ struct inbox_reader {
 
 struct print_ctx {
     struct inbox_reader *reader;
+    struct bm_chat_addresses *book;
     const char *name;
     const struct backmux_store *store;
     struct backmux_secret_masker *masker;
@@ -200,6 +201,9 @@ static int print_one(time_t at, const char *from, const char *text, size_t len, 
         if (p->failed) return -1;
     }
     char *line = NULL;
+    char key[BM_CHAT_ADDRESS_CAP], label[BM_CHAT_ADDRESS_CAP];
+    if (strchr(from, '@') && !p->book) p->book = bm_chat_addresses_open(p->store->base);
+    if (bm_chat_address(p->book, from, key, label)) from = label;
     int n = asprintf(&line, "[%s from %s] %.*s\n", when, from, (int)len, text);
     if (n < 0) p->failed = true;
     else if (p->reader) {
@@ -223,6 +227,7 @@ static int print_messages(const struct backmux_store *store, const char *name, o
                           off_t *next, bool stop_after_one, struct inbox_reader *reader) {
     struct print_ctx p = {.store = store, .stop_after_one = stop_after_one, .reader = reader, .name = name};
     int got = backmux_inbox_read(store, name, off, next, print_one, &p);
+    bm_chat_addresses_close(p.book);
     backmux_secret_masker_close(p.masker);
     if (p.failed) {
         errno = EIO;

@@ -242,12 +242,33 @@ pub fn default_alias() -> String {
 }
 
 pub fn sanitize_alias(raw: &str) -> String {
-    raw.trim()
+    let mut out = String::new();
+    let mut prev_dot = false;
+    for c in raw
+        .trim()
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .take(64)
-        .collect::<String>()
-        .to_ascii_lowercase()
+    {
+        if out.is_empty() && matches!(c, '-' | '.') {
+            continue;
+        }
+        if c == '.' {
+            if prev_dot {
+                continue;
+            }
+            prev_dot = true;
+        } else {
+            prev_dot = false;
+        }
+        if out.len() >= 64 {
+            break;
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    while out.ends_with('.') {
+        out.pop();
+    }
+    out
 }
 
 impl NodeIdentity {

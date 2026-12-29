@@ -184,6 +184,7 @@ impl WebPanel {
                 self.notice = None;
                 self.setup.replace = field.is_endpoint();
                 self.edit_buf = self.field_value(field);
+                self.edit_cursor = self.edit_buf.len();
                 self.editing = Some(field);
                 WebAction::Redraw
             }
@@ -223,28 +224,7 @@ impl WebPanel {
                 }
                 self.save_config(false)
             }
-            b"\x7f" | b"\x08" => {
-                self.setup.replace = false;
-                self.edit_buf.pop();
-                WebAction::Redraw
-            }
-            b"\x15" => {
-                self.edit_buf.clear();
-                WebAction::Redraw
-            }
-            bytes => {
-                if let Ok(text) = std::str::from_utf8(bytes) {
-                    if text.chars().all(|c| !c.is_control()) {
-                        if self.setup.replace {
-                            self.edit_buf.clear();
-                            self.setup.replace = false;
-                        }
-                        self.edit_buf.push_str(text);
-                        return WebAction::Redraw;
-                    }
-                }
-                WebAction::None
-            }
+            _ => self.edit_text(key),
         }
     }
 

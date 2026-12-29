@@ -41,10 +41,10 @@ jobs:
       - name: Build static and dynamic
         run: |
           make clean
-          make
+          make -j"$(nproc)"
           bash tests/test_static_resolver.sh
           make clean
-          make backmux-dynamic
+          make -j"$(nproc)" backmux-dynamic
       - name: Assert release tests run as non-root
         run: test "$(id -u)" -ne 0
       - name: Run test suite
@@ -165,7 +165,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           ARCHIVE_VERSION: ${{ needs.version.outputs.value }}
-          MAKEFLAGS: -j2
         run: bash scripts/build_linux_target.sh "$TARGET" "$ARCHIVE_VERSION" dist
 
       - name: Check that the binary embeds all four shims
@@ -203,11 +202,6 @@ jobs:
       - name: Validate runner architecture
         run: test "$(uname -m)" = "${{ matrix.uname_m }}"
 
-      - name: Run macOS-specific tests
-        env:
-          BACKMUX_EXPECT_UNAME_M: ${{ matrix.uname_m }}
-        run: bash ./.github/scripts/test_macos_ci.sh
-
       - name: Clear stale build outputs
         run: rm -rf dist remote-builds
 
@@ -224,8 +218,14 @@ jobs:
       - name: Build macOS binary
         run: |
           make clean
-          make -j8 CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' BUILD_SHIM=0 CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
+          make -j"$(sysctl -n hw.ncpu)" CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' BUILD_SHIM=0 TH_CARGOFLAGS=--lib CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
           file backmux
+
+      - name: Run macOS-specific tests
+        env:
+          BACKMUX_EXPECT_UNAME_M: ${{ matrix.uname_m }}
+          BACKMUX_SKIP_REBUILD: '1'
+        run: bash ./.github/scripts/test_macos_ci.sh
 
       - name: Check that the binary embeds all four shims
         run: grep -q 'remote_embedded_count = 4;' gen/profiles/size/remote_embed.c

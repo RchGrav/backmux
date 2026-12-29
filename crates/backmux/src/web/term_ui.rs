@@ -126,7 +126,7 @@ pub(super) async fn serve_terminal_index(
 <style>
 @font-face{{font-family:BackmuxMono;src:url(/assets/mono.ttf?v=2) format("truetype");font-display:swap}}
 html,body{{margin:0;padding:0;width:100vw;height:100dvh;overflow:hidden;background:#080a0c;color:#e6edf3;font-family:BackmuxMono,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}
-body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none}}
+body>[data-th-recording]{{width:100vw;height:100dvh;max-height:none;--th-search-top:44px}}
 #auth-gate{{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#080a0c;z-index:40}}
 #auth-gate.hidden,#bm-host-bar.hidden,#legacy-banner.hidden{{display:none}}
 .auth-card{{width:min(380px,92vw);background:#121721;border:1px solid #2b3545;border-radius:12px;padding:24px;box-shadow:0 16px 40px rgba(0,0,0,.5)}}

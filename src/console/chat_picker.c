@@ -24,8 +24,7 @@ static int pick_record(const char *id, const char *path, struct backmux_run_reco
     return 0;
 }
 
-/* An agent on a linked machine (link_lists.c): a conversation with
- * name@machine, the address backmux msg sends to there. */
+/* Keep the linked process ID across display-name changes, as for local panes. */
 static bool pick_linked(const struct link_row *row, void *vctx) {
     struct chat *c = ((struct pick_scan *)vctx)->c;
     if (c->npicks >= CHAT_MAX_PICK) return true;
@@ -33,10 +32,8 @@ static bool pick_linked(const struct link_row *row, void *vctx) {
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
     e->kind = TH_OPERATOR;
-    char key[BACKMUX_AT_MACHINE_MAX];
-    snprintf(key, sizeof(key), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
-    snprintf(e->key, sizeof(e->key), "%s", key);
-    snprintf(e->label, sizeof(e->label), "%.*s", (int)sizeof(e->label) - 1, key);
+    snprintf(e->key, sizeof(e->key), "%s@%s", row->id, row->machine);
+    snprintf(e->label, sizeof(e->label), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
     bm_agent_display_name(row->agent, row->kind == LINK_ACP ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
                           e->agent, sizeof(e->agent));
     e->running = true;
@@ -109,7 +106,10 @@ void chat_refresh_picks(struct chat *c) {
             memcpy(e->label, t->label, sizeof(e->label));
             memcpy(e->agent, t->agent, sizeof(e->agent));
         }
-        if (e) e->unread = t->unread;
+        if (e) {
+            e->unread = t->unread;
+            if (e->running) memcpy(t->label, e->label, sizeof(t->label));
+        }
     }
     qsort(c->picks, (size_t)c->npicks, sizeof(c->picks[0]), pick_order);
     if (selected) {

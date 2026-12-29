@@ -61,9 +61,9 @@ static size_t send_draft(const struct backmux_store *store, const char *keep_as,
     size_t used = 0;
     if (tab) {
         *tab = *nl = '\0';
-        const char *key = text, *label = tab + 1, *at = strchr(key, '@'), *where = "none", *name = "-";
+        const char *key = text, *at = strchr(key, '@'), *where = "none", *name = "-";
         char who[ALIAS_MAX_LEN + 1];
-        if (backmux_valid_id(key) && backmux_valid_alias(label)) where = "away", name = label;
+        if (backmux_valid_id(key)) where = "away", name = key;
         else if (at && !strcmp(at + 1, keep_as) && (size_t)(at - key) <= ALIAS_MAX_LEN) {
             snprintf(who, sizeof(who), "%.*s", (int)(at - key), key);
             where = "here", name = who;
@@ -134,13 +134,15 @@ static void taken(const struct backmux_store *store, const char *keep_as) {
 
 struct by_name {
     const char *name;
-    char id[ID_STR_LEN];
+    char id[ID_STR_LEN], label[ALIAS_MAX_LEN + 1];
 };
 
 static int by_name_cb(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
     (void)path;
     struct by_name *b = ctx;
-    if (!r || !r->has_name || strcmp(r->name, b->name)) return 0;
+    if (!r) return 0;
+    if (backmux_valid_id(b->name) ? strcmp(id, b->name) : (!r->has_name || strcmp(r->name, b->name))) return 0;
+    snprintf(b->label, sizeof(b->label), "%s", r->has_name ? r->name : id);
     snprintf(b->id, sizeof(b->id), "%s", id);
     return 1;
 }
@@ -159,7 +161,7 @@ static void draft(const struct backmux_store *store, const char *keep_as, const 
         free(text);
         return;
     }
-    size_t cap = 2 * ALIAS_MAX_LEN + 8 + (size_t)len;
+    size_t cap = 2 * BACKMUX_AT_MACHINE_MAX + 8 + (size_t)len;
     char *out = NULL;
     if (backmux_read_owned_file_no_symlink(path, &had) == 0) cap += strlen(had);
     out = malloc(cap + 1);
@@ -168,11 +170,11 @@ static void draft(const struct backmux_store *store, const char *keep_as, const 
         n = (size_t)snprintf(out, cap + 1, "%s", had);
     } else if (out) {
         struct by_name b = {.name = name};
-        if (!strcmp(where, "away") && backmux_valid_alias(name))
+        if (!strcmp(where, "away") && (backmux_valid_alias(name) || backmux_valid_id(name)))
             n = (size_t)snprintf(out, cap + 1, "%s@%s\t%s@%s\n", name, keep_as, name, keep_as);
-        else if (!strcmp(where, "here") && backmux_valid_alias(name) &&
+        else if (!strcmp(where, "here") && (backmux_valid_alias(name) || backmux_valid_id(name)) &&
                  backmux_for_each_record(store->record_dir, by_name_cb, &b) > 0 && b.id[0])
-            n = (size_t)snprintf(out, cap + 1, "%s\t%s\n", b.id, name);
+            n = (size_t)snprintf(out, cap + 1, "%s\t%s\n", b.id, b.label);
         else
             n = (size_t)snprintf(out, cap + 1, "\t\n");
     }
