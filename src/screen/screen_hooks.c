@@ -1,5 +1,6 @@
 /* Adapt libvterm's vertical movement, eviction, and clipboard callbacks. */
 #include "screen_impl.h"
+#include <stdatomic.h>
 #include "../../third_party/libvterm/src/vterm_internal.h"
 
 #define SCREEN_CLIP_LIMIT (1024u * 1024u)
@@ -363,7 +364,9 @@ void backmux_screen_feed_synced(struct backmux_screen *s, const char *bytes, siz
                 s->sync_csi_has_2026 = false;
                 if (is_2026) {
                     vterm_input_write(s->vt, bytes + seg, i + 1 - seg);
-                    if (c == 'h' && !s->sync_active && esc_at > seg) s->pub_gen++;
+                    /* Both set and reset consume the prefix here. A redundant
+                     * reset has no active latch for clear_sync to publish. */
+                    if (!s->sync_active && esc_at > seg) s->pub_gen++;
                     seg = i + 1;
                     if (c == 'h') sync_begin(s);
                     else backmux_screen_clear_sync(s);
@@ -390,4 +393,52 @@ void backmux_screen_feed_synced(struct backmux_screen *s, const char *bytes, siz
         vterm_input_write(s->vt, bytes + seg, n - seg);
         if (!s->sync_active && (s->sync_csi_state == SYNC_NORM || esc_at > seg)) s->pub_gen++;
     }
+}
+
+
+static void read_cells(const struct backmux_screen *s, struct backmux_snapshot *out) {
+    int rows = out->rows, cols = out->cols;
+    memcpy(out->title, s->title, sizeof(out->title));
+    for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+            VTermScreenCell vc;
+            if (vterm_screen_get_cell(s->vs, (VTermPos){.row = r, .col = c}, &vc))
+                backmux_screen_cell_of(s, &vc, &out->cells[(size_t)r * cols + c]);
+        }
+        if (r > 0 && backmux_screen_row_continues(s, r))
+            out->cells[(size_t)r * cols].flags |= BACKMUX_CELL_WRAPPED;
+    }
+}
+
+const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uint64_t *id) {
+    static atomic_uint_fast64_t next_id = 1;
+    if (!s || !id) return NULL;
+    if (!s->surface_id) s->surface_id = atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed);
+    *id = s->surface_id;
+    if (s->sync_active && s->sync_snap_valid) return &s->sync_snap;
+    struct backmux_snapshot *v = &s->display;
+    if (v->cells && s->display_gen == s->pub_gen) return v;
+    struct backmux_snapshot next = {0};
+    if (backmux_live_header(s, &next)) return NULL;
+    size_t bytes = (size_t)next.rows * next.cols * sizeof(*next.cells);
+    next.cells = v->cells;
+    if (v->rows != next.rows || v->cols != next.cols) {
+        next.cells = realloc(v->cells, bytes);
+        if (!next.cells) return NULL;
+    }
+    memset(next.cells, 0, bytes);
+    read_cells(s, &next);
+    *v = next;
+    s->display_gen = s->pub_gen;
+    return v;
+}
+
+int backmux_screen_capture_live(const struct backmux_screen *s, struct backmux_snapshot *out) {
+    memset(out, 0, sizeof(*out));
+    if (backmux_live_header(s, out) != 0) return -1;
+    int rows = out->rows, cols = out->cols;
+    out->cells = calloc((size_t)rows * (size_t)cols, sizeof(*out->cells));
+    if (!out->cells) return -1;
+    read_cells(s, out);
+    return 0;
 }

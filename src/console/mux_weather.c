@@ -1,6 +1,5 @@
 /* Shared location editor and the weather report above the bottom bar. */
 #include "mux.h"
-#include "mux_fx.h"
 #include "mux_field.h"
 #include <math.h>
 
@@ -13,22 +12,22 @@ static struct weather_box layout(const struct mux *m) {
 }
 
 void mux_weather_open(struct mux *m) {
-    if (!m->fx || m->tcols < 24 || m->arows < 9) {
+    if (m->tcols < 24 || m->arows < 9) {
         mux_notice(m, "Weather needs 24 columns and 9 rows above the bar.");
         return;
     }
-    m->fx->editing = m->fx->location_error = false;
-    m->fx->sky_at = 0;
+    m->weather.editing = m->weather.location_error = false;
+    m->weather.sky_at = 0;
     mux_open_floater(m, FL_WEATHER);
     m->dirty = true;
 }
 
-static const char *location(const struct mux_fx *f) {
+static const char *location(const struct mux_weather *f) {
     return f->location[0] ? f->location : "auto";
 }
 
 void mux_weather_draw(struct mux *m, struct comp_want *want) {
-    struct mux_fx *f = m->fx;
+    struct mux_weather *f = &m->weather;
     struct bm_weather_details *d = &f->details;
     struct weather_box b = layout(m);
     int x = b.x + 2, y = b.y, w = b.w - 4;
@@ -38,7 +37,7 @@ void mux_weather_draw(struct mux *m, struct comp_want *want) {
         return;
     }
     const char *keys = f->editing ? "Enter Save  Esc Cancel" :
-                       w < 38 ? "L Edit  Esc Close" : "L Location   E Effects   Esc Close";
+                       w < 38 ? "L Edit  Esc Close" : "L Location   Esc Close";
     mux_draw_frame(m, y, b.x, b.h, b.w, "Local weather", keys);
     char line[200];
     if (f->editing) {
@@ -49,7 +48,7 @@ void mux_weather_draw(struct mux *m, struct comp_want *want) {
         mux_put(m, y + 5, x, w, "Auto estimates location from your public IP address.", &ST_BOX);
         mux_put(m, y + 6, x, w, "Off stops weather and alert requests.", &ST_BOX);
         if (b.h >= 10) mux_put(m, y + 7, x, w, "A saved location applies to all zones.", &ST_BOX);
-        if (b.h >= 11) mux_put(m, y + 8, x, w, "Alerts continue when visual effects are off.", &ST_BOX);
+        if (b.h >= 11) mux_put(m, y + 8, x, w, "Choose off to stop alerts.", &ST_BOX);
         return;
     }
     snprintf(line, sizeof(line), "L  Location    %s", location(f));
@@ -80,16 +79,15 @@ void mux_weather_draw(struct mux *m, struct comp_want *want) {
     if (b.h >= 13) {
         const char *phase = f->sky.daylight < 0.5f ? "Night" : f->sky.arc < 0.08f ? "Dawn" :
                             f->sky.arc > 0.92f ? "Dusk" : "Day";
-        snprintf(line, sizeof(line), "%s    Moon %.0f%% lit    Weather effects %s", phase,
-                 50 * (1 - cos(6.283185307 * f->sky.moon)), f->fx_enabled && f->fx_weather ? "on" : "off");
+        snprintf(line, sizeof(line), "%s    Moon %.0f%% lit", phase,
+                 50 * (1 - cos(6.283185307 * f->sky.moon)));
         mux_put(m, y + 10, x, w, line, &ST_HEAD);
     }
-    if (b.h >= 14) mux_put(m, y + 11, x, w, "E  Effects and water settings", &ST_KEY);
     if (b.h >= 15) mux_put(m, y + 13, x, w, "Location search by Open-Meteo and GeoNames", &ST_BOX_DIM);
 }
 
 void mux_weather_key(struct mux *m, const unsigned char *seq, size_t n) {
-    struct mux_fx *f = m->fx;
+    struct mux_weather *f = &m->weather;
     int key = n == 1 ? seq[0] : 0;
     m->dirty = true;
     if (f->editing) {
@@ -119,7 +117,7 @@ void mux_weather_key(struct mux *m, const unsigned char *seq, size_t n) {
     } else if ((key == 'a' || key == 'A') && f->details.unread) {
         bm_weather_ack(f->details.id);
         f->sky_at = 0;
-    } else if (key == 'e' || key == 'E') mux_fx_menu_open(m, false);
+    }
     else if (key == 27 || key == 'q') m->fl = FL_NONE;
 }
 
@@ -129,8 +127,8 @@ void mux_weather_mouse(struct mux *m, int col, int row) {
     if (col < b.x || col >= b.x + b.w || r < 0 || r >= b.h) {
         m->fl = FL_NONE;
         m->dirty = true;
-    } else if (!m->fx->editing) {
-        unsigned char key = r == 1 ? 'l' : r == 6 ? 'a' : r == 11 && b.h >= 14 ? 'e' : 0;
+    } else if (!m->weather.editing) {
+        unsigned char key = r == 1 ? 'l' : r == 6 ? 'a' : 0;
         if (key) mux_weather_key(m, &key, 1);
     }
 }

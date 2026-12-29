@@ -22,6 +22,7 @@ mod compositor;
 mod execution;
 mod features;
 mod feedback;
+mod fluitty;
 mod fill;
 mod fixed_id;
 mod float_mgr;

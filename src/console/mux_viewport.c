@@ -3,7 +3,7 @@
  * animation + KeepResolution/FitApplication policies, and §6 authoritative
  * pane_v2 broker SizeCommitted/SizeState framing. */
 #include "mux.h"
-#include "mux_fx.h"
+#include "compose_internal.h"
 #include "motion.h"
 #include "backmux/app.h"
 
@@ -16,10 +16,7 @@ static const struct comp_style ST_SCROLL_THUMB = {BACKMUX_ATTR_BOLD, 250, -1};
 static void feed_vt_chunk(struct mux *m, struct pane *p, const char *buf, size_t len) {
     if (!len) return;
     if (m) {
-        struct mux_fx_pre_feed pre;
-        mux_fx_before_feed(m, p, buf, len, &pre);
         mux_scroll_feed(m, p, buf, len);
-        mux_fx_after_feed(m, p, &pre);
         backmux_screen_discard_output(p->scr);
         (void)backmux_screen_take_bells(p->scr);
         mux_pane_take_clipboard(m, p);
@@ -188,11 +185,22 @@ void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snaps
     struct bm_viewport_map vp = bm_viewport_compute(snap->cols, snap->rows, (uint16_t)p->cols, (uint16_t)p->rows,
                                                     p->pan_right, p->pan_up);
     /* Fill slack above (0..dst_y) and right (dst_x + visible_cols .. p->cols) with workspace backing. */
-    for (int r = 0; r < (int)vp.dst_y; r++) comp_fill(m->comp, p->row + r, p->col, p->cols, &ST_BACKING);
+    struct compositor *comp = m->comp;
+    for (int r = 0; r < (int)vp.dst_y; r++) comp_fill(comp, p->row + r, p->col, p->cols, &ST_BACKING);
     if ((int)vp.visible_cols < p->cols) {
         int pad_w = p->cols - (int)vp.visible_cols;
         for (int r = (int)vp.dst_y; r < p->rows; r++)
-            comp_fill(m->comp, p->row + r, p->col + (int)vp.visible_cols, pad_w, &ST_BACKING);
+            comp_fill(comp, p->row + r, p->col + (int)vp.visible_cols, pad_w, &ST_BACKING);
+    }
+    for (int r = 0; r < p->rows; r++) {
+        int fr = p->row + r;
+        if (fr < 0 || fr >= c_rows) continue;
+        for (int k = 0; k < p->cols; k++) {
+            int fc = p->col + k;
+            if (fc < 0 || fc >= c_cols) continue;
+            comp->roles[(size_t)fr * c_cols + fc] = 0;
+            comp->chrome[(size_t)fr * c_cols + fc] = comp->overlay;
+        }
     }
 
     for (int r = 0; r < (int)vp.visible_rows; r++) {
@@ -482,12 +490,12 @@ int mux_viewport_control(struct mux *m, const char *cmd, char *why, size_t cap) 
         return 0;
     }
     if (!strcmp(cmd, "reveal")) {
-        struct backmux_snapshot snap;
-        if (backmux_screen_snapshot(p->scr, &snap) == 0) {
-            bm_viewport_reveal_cursor(snap.cols, snap.rows, (uint16_t)p->cols, (uint16_t)p->rows,
-                                      (uint16_t)snap.cursor_col, (uint16_t)snap.cursor_row,
+        uint64_t rid;
+        const struct backmux_snapshot *snap = backmux_screen_view(p->scr, &rid);
+        if (snap) {
+            bm_viewport_reveal_cursor(snap->cols, snap->rows, (uint16_t)p->cols, (uint16_t)p->rows,
+                                      (uint16_t)snap->cursor_col, (uint16_t)snap->cursor_row,
                                       &p->pan_right, &p->pan_up);
-            backmux_snapshot_free(&snap);
         }
         m->dirty = true;
         mux_render(m);

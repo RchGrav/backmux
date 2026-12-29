@@ -78,6 +78,42 @@ static void snap_row_text(const struct backmux_snapshot *snap, int row, char *ou
     out[k] = '\0';
 }
 
+static void check_display_cursor(struct backmux_screen *s) {
+    struct backmux_snapshot snap;
+    int row = -1, col = -1;
+    bool visible = false;
+    if (backmux_screen_snapshot(s, &snap) != 0) {
+        CHECK(0, "cursor reference snapshot failed");
+        return;
+    }
+    CHECK(backmux_screen_display_cursor(s, &row, &col, &visible) &&
+          row == snap.cursor_row && col == snap.cursor_col && visible == snap.modes.cursor_visible,
+          "display cursor differs from published screen at %d,%d", row, col);
+    backmux_snapshot_free(&snap);
+}
+
+static void test_redundant_sync_reset(void) {
+    const char input[] = "b\033[?2026l";
+    for (size_t split = 1; split < sizeof(input); split++) {
+        struct backmux_screen *s = backmux_screen_new(2, 8);
+        uint64_t id, same;
+        feed(s, "a");
+        CHECK(backmux_screen_view(s, &id), "prime cached view");
+        uint64_t before = backmux_screen_pub_gen(s);
+        backmux_screen_feed(s, input, split);
+        backmux_screen_feed(s, input + split, sizeof(input) - 1 - split);
+        CHECK(backmux_screen_pub_gen(s) == before + 1, "visible prefix published once at split %zu", split);
+        const struct backmux_snapshot *view = backmux_screen_view(s, &same);
+        struct backmux_snapshot owned;
+        if (backmux_screen_snapshot(s, &owned) == 0) {
+            CHECK(view && same == id && owned.cells[1].ch == 'b' && view->cells[1].ch == owned.cells[1].ch &&
+                  view->cursor_col == owned.cursor_col, "cached view differs after redundant reset at split %zu", split);
+            backmux_snapshot_free(&owned);
+        } else CHECK(0, "reference snapshot failed");
+        backmux_screen_free(s);
+    }
+}
+
 static void test_synchronized_update_2026(void) {
     struct backmux_screen *s = backmux_screen_new(4, 24);
     struct backmux_snapshot snap;
@@ -90,12 +126,18 @@ static void test_synchronized_update_2026(void) {
     reply[rlen] = '\0';
     CHECK(!strcmp(reply, "\033[?2026;2$y"), "DECRPM inactive reply: %s", reply);
 
+    uint64_t id, same;
+    const struct backmux_snapshot *view = backmux_screen_view(s, &id);
+    CHECK(view && id && view == backmux_screen_view(s, &same) && id == same, "stable published view");
+    const struct backmux_cell *storage = view->cells;
     /* Split ?2026h latches snapshot and freezes pub_gen across partial writes. */
     uint64_t g0 = backmux_screen_pub_gen(s);
     feed(s, "\033[?20");
     feed(s, "26h\033[2J\033[HPART1");
     CHECK(backmux_screen_sync_active(s), "sync active after split ?2026h");
     CHECK(backmux_screen_pub_gen(s) == g0, "pub_gen unchanged while sync open");
+    view = backmux_screen_view(s, &same);
+    CHECK(view && same == id && view->cells[0].ch == 'O', "view honors the open latch");
     CHECK(backmux_screen_snapshot(s, &snap) == 0, "snapshot valid during sync");
     snap_row_text(&snap, 0, line, sizeof(line));
     backmux_snapshot_free(&snap);
@@ -112,6 +154,8 @@ static void test_synchronized_update_2026(void) {
     CHECK(!backmux_screen_sync_active(s), "sync cleared on ?2026l");
     CHECK(backmux_screen_pub_gen(s) > g0, "pub_gen advances on ?2026l");
     row_text(s, 0, line, sizeof(line));
+    view = backmux_screen_view(s, &same);
+    CHECK(view && same == id && view->cells == storage && storage[0].ch == 'P', "release updates in place");
     CHECK(!strcmp(line, "PART1 PART2"), "released frame visible: %s", line);
 
     /* Combined ?25;2026h opens sync; ESC c (RIS) releases it. */
@@ -148,5 +192,21 @@ static void test_synchronized_update_2026(void) {
     row_text(s, 0, line, sizeof(line));
     CHECK(!strcmp(line, "FINAL"), "end_sync exposes final frame: %s", line);
 
+    feed(s, "\033[?25h\033[1;1H中e\xcc\x81");
+    check_display_cursor(s);
+    feed(s, "\033[?2026h\033[?25l\033[3;6H");
+    check_display_cursor(s);
+    backmux_screen_resize(s, 2, 3);
+    check_display_cursor(s);
+    feed(s, "\033[?2026l");
+    check_display_cursor(s);
+    feed(s, "\033[?1049h\033[?25h\033[Habc");
+    check_display_cursor(s);
+    feed(s, "\033[?1049l");
+    check_display_cursor(s);
+    int row = -1, col = -1;
+    bool visible = true;
+    CHECK(!backmux_screen_display_cursor(NULL, &row, &col, &visible) &&
+          row == -1 && col == -1 && visible, "invalid screen changed cursor");
     backmux_screen_free(s);
 }

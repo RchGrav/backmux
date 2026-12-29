@@ -63,7 +63,7 @@ void play_agent_mouse_overlay(struct compositor *comp, th_play *play, uint64_t a
                               int row, int col, int rows, int cols) {
     th_play_mouse_sample ms;
     if (rows <= 0 || cols <= 0 || !sample_mouse(play, at_ns, rows, cols, &ms)) return;
-    comp_restyle(comp, row + (int)ms.row, col + (int)ms.col, 1, &ST_AGENT_MOUSE);
+    comp_restyle(comp, row + (int)ms.row, col + (int)ms.col, 1, &ST_AGENT_MOUSE, false);
 }
 
 bool play_agent_blit(struct compositor *comp, const struct backmux_snapshot *frame, const th_cursor *cursor,
@@ -119,7 +119,7 @@ bool play_agent_blit(struct compositor *comp, const struct backmux_snapshot *fra
 
     /* Inset viewport + cyan mouse cell accent. */
     comp_blit(comp, frame, vy, vx, inner_rows, inner_cols);
-    if (has_mouse) comp_restyle(comp, vy + m_r, vx + m_c, 1, &ST_AGENT_MOUSE);
+    if (has_mouse) comp_restyle(comp, vy + m_r, vx + m_c, 1, &ST_AGENT_MOUSE, false);
 
     /* Status footer matching Backmux screenshot wording. */
     int foot_row = row + body_rows - 1;

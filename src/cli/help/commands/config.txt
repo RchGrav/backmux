@@ -39,7 +39,7 @@ with status 1 and describes the default.
     Example: backmux config set bar-layout 'L:windows,zones;R:server,records'
     Add chat on either side to always show your chat name. Omit it to
     show Chat automatically with agents. Append ;chat:off to hide it.
-    Weather and Drain are optional. Emergency alerts still appear.
+    Weather is optional. Emergency alerts still appear.
 
   chat-name <name>
     Your chat name, shared by your terminals. Setting it renames your chat
@@ -125,17 +125,8 @@ with status 1 and describes the default.
     crt=64.
 
   Zone settings
-    Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-tui,
-    fx-weather, fx-rain, fx-flow, fx-drain, fx-drain-at or fx-life with
-    zone1- through zone9- to override the shared setting. For example,
-    backmux config set zone3-fx-weather off turns off automatic weather in
-    zone 3. The menu saves changes for this zone. Use backmux config unset
-    zone3-fx-weather to restore the shared value.
-
-  fx on|off
-    Whether special console visual effects are enabled (off when unset).
-    Ctrl-Space e opens the Effects menu to toggle fx, its triggers,
-    screen effects and previews.
+    Prefix slide or fx-speed with zone1- through zone9- to override
+    the shared setting. Older visual effect settings are inactive.
 
   fx-speed 20..500
     Set animation speed as a percentage from 20 to 500 (default 100).
@@ -144,75 +135,22 @@ with status 1 and describes the default.
     Press Ctrl-Space p to open the slider. Drag it or use Left and Right.
     The logarithmic slider has its midpoint at 100%.
     Changes apply immediately and persist for future terminals.
-    The setting affects pane and view movement, zoom, chat movement,
-    the agent pointer and visual effects. Higher speeds make water
-    collect and drain faster in Weather.
-
-  fx-attach on|off
-    Whether every pane attach plays crt-on for a local process and decrypt
-    for a remote process while fx is on (on when unset).
-
-  fx-detach on|off
-    Whether every pane detach plays crt-off while fx is on (on when unset).
-
-  fx-tui on|off
-    Whether burn runs when a full-screen program starts and melt when one
-    ends while fx is on (on when unset).
-
-  fx-weather on|off
-    Show one sky across the console while fx is on. Weather defaults
-    to on. The Effects menu shows the light and weather conditions.
-
-  fx-rain bands|report|drizzle|light|moderate|heavy|torrent
-    Set Storm intensity for screen and pane storms. The default, bands,
-    varies the rain. Choose report to follow current local conditions.
-    Without a current report, report mode stops adding rain. The Weather
-    effect always follows the report regardless of this setting.
-
-  fx-flow zone|pane|porous
-    Set how storm water moves across panes and text. Set zone to let
-    water spill across panes and cascade down ledges. Backmux uses zone
-    when fx-flow is unset. Set pane to contain water inside each pane.
-    Water collects on letters and spills off their edges. Letters, punctuation
-    and bars can drip. Set porous to start seepage immediately.
-
-  fx-drain manual|overflow|open|soil
-    Drizzle and Light leave damp spots on dry ground. Set how floor
-    outlets drain standing water. Set manual to drain only
-    while DRAIN is open on the bottom bar. Backmux uses manual when
-    fx-drain is unset. Set overflow to drain automatically when water
-    rises above 28% of the basin height. Set open to drain water
-    continuously. Set soil to absorb light rain and let puddles form
-    during heavier rain. Inhabitants adds grass and crickets on soil.
-
-  fx-drain-at auto|COLUMN
-    Where DRAIN sits on the bottom bar, as a column from 0 to 999. The
-    hole in the floor opens above it. Drag DRAIN along the bar to set
-    this for the zone. Set auto to return it to its place among the
-    other buttons, which is also the default.
-
-  fx-life on|off
-    Show wildlife inhabitants in weather and screen effects while fx
-    is on. Backmux enables fx-life when the setting is unset. Fish and
-    ducks appear in calm water. Bats or fireflies appear
-    when daylight and weather fit.
+    This controls pane movement, zoom, chat and the agent pointer.
 
   fx-location auto|off|CITY|ZIP|LAT,LON
-    With effects and Weather on, auto estimates the console host's
+    The auto setting estimates the console host's
     location from its public IP address. This is the default.
     Backmux requests coordinates from ipwho.is and tries IPinfo if
     that fails. A VPN or remote host can change the estimate.
     Backmux keeps the result in memory and refreshes it about hourly.
 
-    Press Ctrl-Space e, then w and L to edit the shared location.
+    Choose Weather in the ≡ menu and press L to edit the shared location.
     Enter a US city, a ZIP code or coordinates. For example, run
     backmux config set fx-location "Cambridge, MA" or
     backmux config set fx-location 02139.
     Backmux sends city and ZIP searches to Open-Meteo (GeoNames).
     Check the first matching place in Local weather.
-    A saved city, ZIP or coordinates enables alert checks even with
-    Weather off. Automatic checks continue in this console after you
-    turn Weather off. Set fx-location off to stop them.
+    Set fx-location off to stop weather and alert requests.
 
     For coordinates, set latitude and longitude in degrees.
     Use a negative longitude for west. This skips IP lookup.
@@ -223,12 +161,6 @@ with status 1 and describes the default.
     Set fx-location off to disable network requests. Without coordinates,
     the system clock sets sunrise at 6 a.m. and sunset at 6 p.m.
     Start a new console after changing fx-location from the command line.
-
-  fx-bg #RRGGBB
-    The terminal's background color, for effects that fade into it. When
-    unset, Backmux asks the terminal. If it does not reply, effects
-    use the default Backmux palette and the storm uses dots for clouds.
-    Set fx-bg if an effect fades to a different background color.
 
   prefix-key <key>
     Persistent terminal prefix key (default: ctrl-space). Accepts

@@ -1,4 +1,4 @@
-//! Relative rainfall drives particle emission. These values are visual
+//! Relative rainfall intensity from observations and hourly forecasts.
 //! intensities, not measurements of precipitation in millimetres per hour.
 use std::ffi::{c_char, CStr};
 

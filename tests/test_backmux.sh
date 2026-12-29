@@ -7106,7 +7106,7 @@ run_test "terminal history stays available during interior redraws" test_termina
 run_test "playback keeps both sides of a fixed screen together" test_playback_adjacent_regions
 run_test "un-bracketed redraws replay both panels and their reversed steps in one fixed screen" test_unbracketed_redrawn_regions_and_reversal
 run_test "compositor capture config refuses persisting fx mode and keeps fx transient" test_compositor_config_and_transient_fx_rule
-run_test "compositor capture records multi-pane scrolling cleanly without fx overlay vs with fx" test_compositor_multipane_without_fx_vs_with_fx
+run_test "compositor capture records multi-pane scrolling and supports both explicit modes" test_compositor_multipane_without_fx_vs_with_fx
 run_test "compositor input with and without a live Format 6 stream" test_compositor_live_stream_and_backchannel
 run_test "HTML export supports era CRT profiles, aspect ratios, and optional embedded log filter" test_html_export_crt_eras_aspect_and_optional_filter
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons

@@ -194,7 +194,7 @@ pub(super) fn detect_legacy_detached_web_daemon(
         if !fd_matches_file(pid, 1, dev, ino) && !fd_matches_file(pid, 2, dev, ino) {
             return None;
         }
-        return Some(pid);
+        Some(pid)
     }
     #[cfg(not(unix))]
     {

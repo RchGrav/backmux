@@ -14,7 +14,6 @@
  * is fitted to the part in view. */
 #include "mux.h"
 #include "mux_share.h"
-#include "mux_fx.h"
 
 /* The window (0-8, in its zone) and the zone (0-8) the view is in: the
  * window of its top-left quad. */
@@ -199,7 +198,7 @@ void mux_view_to(struct mux *m, int nx, int ny) {
     mux_view_clamp(m, &nx, &ny);
     if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
     m->vx = nx, m->vy = ny;
-    mux_fx_sync_zone(m);
+    mux_motion_load(m);
     mux_relayout(m);
 }
 
@@ -330,7 +329,6 @@ int mux_add_pane_at(struct mux *m, struct pane *p, int slot) {
     m->active = NULL;
     mux_set_focus(m, p);
     mux_relayout(m);
-    mux_fx_on_pane_attach(m, p);
     return 0;
 }
 

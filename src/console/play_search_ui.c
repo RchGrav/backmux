@@ -99,7 +99,7 @@ static void highlight_visible_cells(struct compositor *c, int y, int x, int vis_
             size_t idx = (size_t)(hit - folded);
             int c0 = col_start[idx];
             int c1 = col_end[idx + nlen - 1];
-            if (c1 > c0) comp_restyle(c, sr, x + c0, c1 - c0, &ST_MATCH_CELL);
+            if (c1 > c0) comp_restyle(c, sr, x + c0, c1 - c0, &ST_MATCH_CELL, false);
             pos = idx + nlen;
         }
     }

@@ -1,4 +1,4 @@
-//! C-ABI stubs when optional `backmux` features (`ai`, `fx`) are disabled.
+//! C ABI stubs for builds without AI.
 #![allow(dead_code)]
 
 #[cfg(not(feature = "ai"))]
@@ -47,66 +47,4 @@ mod mcp_stubs {
     }
     #[no_mangle]
     pub unsafe extern "C" fn bm_mcp_dummy_unused() -> *const c_void { ptr::null() }
-}
-
-#[cfg(not(feature = "fx"))]
-mod fx_stubs {
-    use std::ffi::{c_char, c_void};
-    use std::ptr;
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct Rain { pub name: *const c_char, pub label: *const c_char, pub level: f32 }
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    pub struct Sky {
-        pub arc: f32, pub daylight: f32, pub cloud: f32, pub wind: f32, pub rain: f32,
-        pub latitude: f32, pub sidereal: f32, pub moon: f32,
-        pub thaw_f: u8, pub snow: u8, pub snow_strength: u8, pub thunder: u8, pub source: u8, pub air: u8,
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    pub struct Outlet { pub left: i32, pub head: f32, pub flow: f32, pub opening: f32, pub stream: [[u8; 14]; 4], pub travel: [f32; 14] }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct Water {
-        pub depth: *const f32, pub cover: *const u8, pub foam: *const u8,
-        pub sub_depth: *const u8, pub fx_dots: *const u8, pub fx_kind: *const u8, pub fx_tone: *const u8,
-    }
-
-    #[no_mangle] pub extern "C" fn bm_rain_index(_: *const c_char) -> i32 { -1 }
-    #[no_mangle] pub extern "C" fn bm_rain_count() -> i32 { 0 }
-    #[no_mangle] pub extern "C" fn bm_rain_option(_: i32) -> Rain { Rain { name: c"".as_ptr(), label: c"".as_ptr(), level: 0.0 } }
-    #[no_mangle] pub extern "C" fn bm_weather_location(_: *const c_char, _: *mut c_char, _: usize) -> bool { false }
-    #[no_mangle] pub extern "C" fn bm_local_sky(_: *const c_char, _: *mut c_void) -> Sky { Sky::default() }
-    #[no_mangle] pub extern "C" fn bm_weather_button(_: *const c_void, _: bool, _: i64) -> i32 { 0 }
-    #[no_mangle] pub extern "C" fn bm_weather_fd() -> i32 { -1 }
-    #[no_mangle] pub extern "C" fn bm_weather_received() {}
-    #[no_mangle] pub extern "C" fn bm_weather_ack(_: *const c_char) {}
-    #[no_mangle] pub extern "C" fn bm_pool_create() -> *mut c_void { ptr::null_mut() }
-    #[no_mangle] pub extern "C" fn bm_pool_free(_: *mut c_void) {}
-    #[no_mangle] pub extern "C" fn bm_pool_volume(_: *const c_void) -> f64 { 0.0 }
-    #[no_mangle] pub extern "C" fn bm_pool_has_water(_: *const c_void) -> bool { false }
-    #[no_mangle] pub extern "C" fn bm_pool_absorbed(_: *const c_void) -> f64 { 0.0 }
-    #[no_mangle] pub extern "C" fn bm_pool_discharge(_: *mut c_void, _: *const u8, o: Outlet, _: bool, _: i32, _: *const c_void, _: usize) -> Outlet { o }
-    #[no_mangle] pub extern "C" fn bm_pool_configure(_: *mut c_void, _: i32, _: i32, _: bool, _: f32, _: i32, _: f32, _: f32) {}
-    #[no_mangle] pub extern "C" fn bm_pool_dividers(_: *mut c_void, _: *mut u8, _: i32, _: i32, _: *const c_void, _: usize) {}
-    #[no_mangle] pub extern "C" fn bm_pool_step(_: *mut c_void, _: i32, _: i32, _: *const u8, _: *const u8) -> Water {
-        Water { depth: ptr::null(), cover: ptr::null(), foam: ptr::null(), sub_depth: ptr::null(), fx_dots: ptr::null(), fx_kind: ptr::null(), fx_tone: ptr::null() }
-    }
-    #[no_mangle] pub extern "C" fn bm_pool_add(_: *mut c_void, _: i32, _: i32, _: f32) {}
-    #[no_mangle] pub extern "C" fn bm_pool_impact(_: *mut c_void, _: i32, _: i32, _: f32, _: f32) {}
-    #[no_mangle] pub extern "C" fn bm_pool_disturb(_: *mut c_void, _: i32, _: i32, _: f32, _: bool) {}
-    #[no_mangle] pub extern "C" fn bm_scene_create(_: i32, _: u32) -> *mut c_void { ptr::null_mut() }
-    #[no_mangle] pub extern "C" fn bm_scene_free(_: *mut c_void) {}
-    #[no_mangle] pub extern "C" fn bm_scene_set_sky(_: *mut c_void, _: Sky) {}
-    #[no_mangle] pub extern "C" fn bm_scene_set_life(_: *mut c_void, _: bool) {}
-    #[no_mangle] pub extern "C" fn bm_scene_pointer(_: *mut c_void, _: i32, _: i32, _: i32, _: bool, _: u64) {}
-    #[no_mangle] pub extern "C" fn bm_scene_scroll(_: *mut c_void, _: i32, _: i32, _: i32, _: i32, _: u32) {}
-    #[no_mangle] pub extern "C" fn bm_scene_disturb(_: *mut c_void, _: i32, _: i32) {}
-    #[no_mangle] pub extern "C" fn bm_scene_stars(_: *mut c_void, _: Sky, _: u16, _: u16, _: f32) -> *const c_void { ptr::null() }
-    #[no_mangle] pub extern "C" fn bm_scene_advance(_: *mut c_void, _: i32, _: i32, _: *const u8, _: *const f32, _: u32) -> *const c_void { ptr::null() }
-    #[no_mangle] pub extern "C" fn bm_dust_create(_: i32, _: i32, _: *const c_void, _: u32) -> *mut c_void { ptr::null_mut() }
-    #[no_mangle] pub extern "C" fn bm_dust_draw(_: *mut c_void, _: f32) -> *const c_void { ptr::null() }
-    #[no_mangle] pub extern "C" fn bm_dust_free(_: *mut c_void) {}
 }

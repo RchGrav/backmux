@@ -8,7 +8,6 @@
 #include "mux_share.h"
 #include "mux_approval.h"
 #include "mux_field.h"
-#include "mux_fx.h"
 
 static const char *process_name(const struct pane *p) {
     return p->view_name[0] ? p->view_name : p->name;
@@ -255,8 +254,12 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_weather_key(m, seq, n);
         return;
     }
-    if (m->fl == FL_FX) {
-        mux_fx_menu_key(m, seq, n);
+    if (m->fl == FL_SCENE) {
+        mux_scene_key(m, seq, n);
+        return;
+    }
+    if (m->fl == FL_SPEED) {
+        mux_speed_key(m, seq, n);
         return;
     }
     if (m->fl == FL_MENU) {
@@ -367,21 +370,20 @@ int mux_command(struct mux *m, unsigned char key) {
         mux_notice(m, "Terminal access off.");
         return 0;
     case 'x': /* leave the terminal: every pane lets go, every process keeps running */
-        if (mux_fx_begin_detach(m)) return 0;
         return 1;
-    case 'e': /* Effects menu */
-        if (bm_has_feature(BM_FEAT_FX)) {
-            mux_fx_menu_open(m, false);
-        } else {
-            mux_notice(m, "Effects are not enabled in this build.");
+    case 'e':
+        if (m->assumed || !bm_has_feature(BM_FEAT_FX)) {
+            mux_notice(m, "Effects require a full-screen console with FluiTTY effects enabled.");
+            return 0;
         }
+        if (!m->scene.percent) m->scene.percent = 100;
+        mux_open_floater(m, FL_SCENE);
+        m->dirty = true;
         return 0;
     case 'p':
-        if (bm_has_feature(BM_FEAT_FX)) {
-            mux_fx_menu_open(m, true);
-        } else {
-            mux_notice(m, "Effects are not enabled in this build.");
-        }
+        m->speed_drag = false;
+        mux_open_floater(m, FL_SPEED);
+        m->dirty = true;
         return 0;
     case 'c':
         mux_chat_key_pressed(m);

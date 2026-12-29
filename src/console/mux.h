@@ -16,6 +16,7 @@
  * more as chosen (mux_view.c), and moves inside one zone half a window at a
  * time. */
 #include "backmux/config.h"
+#include "mux_service.h"
 #include "backmux/types.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
@@ -94,7 +95,7 @@ static inline const char *mux_pane_harness(const struct pane *p) {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_SCENE, FL_SPEED, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -131,7 +132,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_TODO, BA_INFO, BA_MENU, BA_LOCK,
-               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_EFFECTS, BA_WEATHER,
+               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_WEATHER,
                BA_SHELF, BA_SHELF_ITEM, BA_PINNED_PANE, BA_SERVER, BA_VAULT };
 struct bar_hit {
     int x0, x1;
@@ -253,9 +254,14 @@ struct mux {
     size_t in_cur; /* where typing goes in in (mux_field.h) */
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
+    void *presenter;
+    struct { int mode, percent; bool living, clear, snowman, grabbed; } scene;
+    bool output_failed;
     int trows, tcols;
     struct bm_feedback *feedback;
     struct bm_watermarks *watermarks;
+    bool speed_drag;
+    int motion_zone;
     char view_session[13];
     bool local_grab; /* Distinguish the local controller from the shared broker. */
     struct backmux_event_watch requests;
@@ -298,7 +304,7 @@ struct mux {
     struct bus *bus; /* the machine's bus (bus.h); NULL without one */
     struct mux_share *share; /* the machine's one map, kept over the bus (mux_share.c) */
     struct mux_approvals *approvals; /* bar-anchored sign-in approval popups (mux_approval.c) */
-    struct mux_fx *fx;               /* console visual effects and prefix + e menu (mux_fx.c) */
+    struct mux_weather weather;
     struct bm_comp_capture *comp_cap; /* Format 6 compositor recorder/streamer (crates/backmux-app) */
     struct bm_chat_history *chat_hist; /* linked-machine chat cursor & dedup (crates/backmux-app) */
     struct mux_link_waits *link_waits; /* attaches waiting for a linked machine's stream (mux_link_wait.c) */
@@ -559,8 +565,6 @@ void mux_draw_frame(struct mux *m, int y, int x, int h, int w, const char *title
 void mux_key_label(unsigned char k, char out[16]);
 void mux_human_bytes(uint64_t b, char *out, size_t n);
 void mux_pane_activity(struct mux *m, const char *notice);
-void mux_motion_tick(struct mux *m);
-void mux_motion_cancel(struct mux *m);
 void mux_answer(struct mux *m, int ok, const char *why);
 int mux_control(struct mux *m, const char *id, const char *action, char *why, size_t n);
 void mux_render(struct mux *m);
@@ -568,15 +572,12 @@ void mux_compose_panes(struct mux *m, struct comp_want *want);
 void mux_end_describe(struct mux *m, struct pane *p);
 void mux_end_draw(struct mux *m, struct comp_want *want);
 void mux_end_click(struct mux *m, int row, int col);
-void mux_finish_frame(struct mux *m, struct comp_want *want);
 /* mux_help.c */
 void mux_draw_help(struct mux *m);
 bool mux_help_key(struct mux *m, const unsigned char *k, size_t n);
 /* mux_bar.c */
-void mux_draw_bar(struct mux *m, bool effects);
+void mux_draw_bar(struct mux *m);
 void mux_bar_click(struct mux *m, enum bar_act act, int payload);
-void mux_drain_hold(struct mux *m, int col);
-bool mux_drain_mouse(struct mux *m, int b, int col, bool release);
 #include "mux_bar_menus.h"
 /* mux_keys.c */
 int mux_edit_pane(const struct mux *m, const struct pane *p, char *name, char *message, size_t size);

@@ -227,13 +227,14 @@ impl RoDb {
                 )
                 .optional()
                 .ok()??;
-            let (description, supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue): (
+            type TicketMetaRow = (
                 Option<String>,
                 Option<String>,
                 Option<i64>,
                 Option<i64>,
                 Option<i64>,
-            ) = conn
+            );
+            let (description, supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue): TicketMetaRow = conn
                 .query_row(
                     "SELECT description, supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue
                      FROM todo_tickets WHERE issue=?1",

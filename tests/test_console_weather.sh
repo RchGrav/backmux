@@ -21,20 +21,17 @@ done
 "$bm" detach --size 150 26 --name host -- "$bm" shell /bin/sh
 see '≡'
 if "$bm" screenshot host | grep -Eq 'Weather| WX |ALERT'; then exit 1; fi
-send -k C-Space e
-see 'Weather +On .*needs Special effects'
-send --keys 'Down Down Down Down'
-see 'Weather appears when Special effects is on'
-send --keys 'Up Up Up Up Enter'
-see 'Special effects +On'
-if "$bm" screenshot host | grep -q 'needs Special effects'; then exit 1; fi
+send --mouse "click,2,25"
+see "Buttons..."
+if "$bm" screenshot host | grep -q Effects; then exit 1; fi
+send w
+see "Clock only"
 send -k Escape
-see '≡'
 send --mouse 'click,2,25'
 see 'Buttons...'
 send b
 see 'Button Manager'
-send --keys 'Up Up Space Escape'
+send --keys 'Up Space Escape'
 see ' Weather'
 left=$("$bm" screenshot host --ruler | tail -1)
 left=${left#*|}
@@ -49,20 +46,19 @@ see 'Clock only'
 send l -k C-u --text off -k Enter
 see 'Alert checks off'
 test "$("$bm" config get fx-location)" = off
-send e
-see 'Special effects'
-send w
-see 'Local weather'
 send -k Escape
-see '≡'
-send -k C-Space e --keys 'Down Down Down Down Enter Escape'
-see '≡'
-test "$("$bm" config get zone1-fx-weather)" = off
+see "≡"
+send -k C-Space p
+see "Animation speed"
+send -k Right
+see "11[0-9]%"
+test "$("$bm" config get zone1-fx-speed)" -gt 100
+send -k Escape
 send --mouse 'click,2,25'
 see 'Buttons...'
 send b
 see 'Button Manager'
-send --keys 'Up Up Space Escape'
+send --keys 'Up Space Escape'
 see '≡'
 if "$bm" screenshot host | grep -Eq 'Weather| WX '; then exit 1; fi
 echo 'Weather controls passed'

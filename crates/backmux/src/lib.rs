@@ -32,7 +32,7 @@ pub mod ffi_mask;
 #[cfg(feature = "ai")]
 pub mod ffi_mcp;
 pub mod ffi_oauth;
-#[cfg(any(not(feature = "ai"), not(feature = "fx")))]
+#[cfg(not(feature = "ai"))]
 pub mod ffi_stubs;
 pub mod ffi_util;
 pub mod ffi_vault;
@@ -62,7 +62,7 @@ pub mod vault;
 pub mod web;
 #[cfg(feature = "web")]
 pub mod web_panel;
-#[cfg(feature = "fx")]
+#[cfg(feature = "weather")]
 mod weather;
 
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).

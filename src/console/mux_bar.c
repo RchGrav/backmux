@@ -2,7 +2,6 @@
  * (crates/backmux-app/src/bar.rs). All ordering, Left/Right Button Manager
  * visibility, inward stacking, shortening, and dropping live in Rust. */
 #include "mux.h"
-#include "mux_fx.h"
 #include "backmux/app_features.h"
 
 _Static_assert(sizeof(struct bm_bar_item_in) == 12, "bm_bar_item_in ABI size");
@@ -30,7 +29,7 @@ static bool has_agent(const struct mux *m) {
     return false;
 }
 
-static void draw_bar(struct mux *m, bool try_drain) {
+void mux_draw_bar(struct mux *m) {
     int row = m->trows - 1;
     comp_fill(m->comp, row, 0, m->tcols, &ST_BAR);
     struct bar_item it[MUX_BAR_ITEMS];
@@ -122,9 +121,6 @@ static void draw_bar(struct mux *m, bool try_drain) {
     strcpy(b->full, " Info ");
     strcpy(b->brief, " i ");
 
-    ITEM(BM_BTN_EFFECTS, 0, 6, m->fl == FL_FX ? &ST_BTN_ON : &ST_BTN_OFF, BA_EFFECTS, 0);
-    strcpy(b->full, " Effects ");
-    strcpy(b->brief, "FX");
     ITEM(BM_BTN_VAULT, 2, 3, &ST_BTN_OFF, BA_VAULT, 0);
     strcpy(b->full, " Vault ");
     strcpy(b->brief, "V");
@@ -153,16 +149,9 @@ static void draw_bar(struct mux *m, bool try_drain) {
         *o = '\0';
     }
 
-    int drain_idx = -1;
-    if (try_drain) {
-        drain_idx = n;
-        ITEM(BM_BTN_DRAIN, 0, 7, &ST_BAR, BA_DRAIN, 1);
-        strcpy(b->full, FX_DRAIN_LABEL);
-    }
-    enum bm_weather_button_state weather = m->fx
-        ? bm_weather_button(&m->fx->details, m->fx->fx_enabled && m->fx->fx_weather, m->now) : BM_WX_HIDDEN;
-    if (weather != BM_WX_HIDDEN || (m->fx && bm_bar_btn_visible(m->bar, BM_BTN_WEATHER))) {
-        const struct bm_weather_details *d = &m->fx->details;
+    enum bm_weather_button_state weather = bm_weather_button(&m->weather.details, false, m->now);
+    if (weather != BM_WX_HIDDEN || bm_bar_btn_visible(m->bar, BM_BTN_WEATHER)) {
+        const struct bm_weather_details *d = &m->weather.details;
         static const struct comp_style red = {BACKMUX_ATTR_BOLD, 231, 124};
         uint8_t id = d->emergency && !bm_bar_btn_visible(m->bar, BM_BTN_WEATHER) ? BM_BTN_NONE : BM_BTN_WEATHER;
         ITEM(id, 0, 12, weather == BM_WX_PULSE ? &red : m->fl == FL_WEATHER ? &ST_BTN_ON : &ST_BTN_OFF, BA_WEATHER, 1);
@@ -268,10 +257,8 @@ static void draw_bar(struct mux *m, bool try_drain) {
 #undef ITEM
 
     struct bm_bar_item_in in[MUX_BAR_ITEMS];
-    bool dragged = drain_idx >= 0 && m->fx->drain_at >= 0;
     size_t count = 0;
     for (int i = 0; i < n; i++) {
-        if (dragged && i == drain_idx) continue;
         in[count++] = (struct bm_bar_item_in){
             .btn_id = it[i].btn_id,
             .group = it[i].group,
@@ -297,7 +284,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
             struct bar_item alt_it = {0};
             size_t alt_count = 0;
             for (int i = 0; i < n; i++) {
-                if ((dragged && i == drain_idx) || it[i].act == BA_SHELF_ITEM) continue;
+                if (it[i].act == BA_SHELF_ITEM) continue;
                 alt[alt_count++] = (struct bm_bar_item_in){
                     .btn_id = it[i].btn_id, .group = it[i].group, .rank = it[i].rank,
                     .brief_rank = it[i].brief_rank, .full_w = (uint16_t)mux_text_cols(it[i].full),
@@ -334,7 +321,6 @@ static void draw_bar(struct mux *m, bool try_drain) {
             snprintf(sb->brief, sizeof(sb->brief), " S(+%u) ", (unsigned)shelf_n);
             count = 0;
             for (int i = 0; i < n; i++) {
-                if (dragged && i == drain_idx) continue;
                 in[count++] = (struct bm_bar_item_in){
                     .btn_id = it[i].btn_id, .group = it[i].group, .rank = it[i].rank,
                     .brief_rank = it[i].brief_rank, .full_w = (uint16_t)mux_text_cols(it[i].full),
@@ -354,101 +340,23 @@ static void draw_bar(struct mux *m, bool try_drain) {
     if (m->floats)
         bm_float_set_shelf_anchor(m->floats, (int16_t)(shelf_anchor >= 0 ? shelf_anchor : 1),
                                   (uint16_t)(row > 0 ? row : 0));
-    if (dragged && placed < MUX_BAR_ITEMS) {
-        int x = bm_bar_free_spot(out, placed, m->tcols, BM_DRAIN_WIDTH, m->fx->drain_at);
-        if (x >= 0)
-            out[placed++] = (struct bm_bar_item_out){.x0 = (uint16_t)x, .x1 = (uint16_t)(x + BM_DRAIN_WIDTH),
-                                                     .slot_index = (uint8_t)drain_idx};
-    }
-
-    if (drain_idx >= 0) {
-        bool shown = false;
-        for (size_t i = 0; i < placed; i++) {
-            if ((int)out[i].slot_index == drain_idx) {
-                if (!mux_fx_drain(m, (int)out[i].x0, false)) {
-                    draw_bar(m, false);
-                    return;
-                }
-                shown = true;
-                break;
-            }
-        }
-        if (!shown) mux_fx_drain(m, 0, false);
-    }
-
     m->nhits = 0;
     for (size_t i = 0; i < placed; i++) {
         const struct bar_item *src = &it[out[i].slot_index];
         bool use_brief = (out[i].flags & BM_BAR_F_BRIEF) != 0;
         const char *t = use_brief && src->brief[0] ? src->brief : src->full;
         int w = (int)out[i].x1 - (int)out[i].x0;
-        if (src->act == BA_DRAIN) {
-            struct backmux_cell cells[BM_DRAIN_WIDTH];
-            mux_fx_drain_cells(m, cells);
-            if (m->fx->drain_held) cells[0].ch = '<', cells[BM_DRAIN_WIDTH - 1].ch = '>';
-            struct backmux_snapshot bar = {.rows = 1, .cols = BM_DRAIN_WIDTH, .cells = cells};
-            comp_blit(m->comp, &bar, row, (int)out[i].x0, 1, w);
-        } else {
-            mux_put(m, row, (int)out[i].x0, w, t, src->st);
-        }
+        mux_put(m, row, (int)out[i].x0, w, t, src->st);
         if (src->act != BA_NONE && m->nhits < MUX_BAR_ITEMS) {
             m->hits[m->nhits++] = (struct bar_hit){(int)out[i].x0, (int)out[i].x1, src->act, (int)src->payload};
         }
     }
 }
 
-void mux_draw_bar(struct mux *m, bool effects) {
-    bool water = effects && mux_fx_has_water_scene(m);
-    bool show = water && bm_bar_btn_visible(m->bar, BM_BTN_DRAIN);
-    if (water && !show) mux_fx_drain(m, 0, false);
-    draw_bar(m, show);
-}
-
 static int hit_x0(const struct mux *m, enum bar_act act) {
     for (int i = 0; i < m->nhits; i++)
         if (m->hits[i].act == act) return m->hits[i].x0;
     return 1;
-}
-
-/* DRAIN can be dragged along the bar. A press waits for its release: only
- * a click without a drag opens or closes the outlet. */
-void mux_drain_hold(struct mux *m, int col) {
-    m->help = false;
-    m->fx->drain_held = true;
-    m->fx->drain_moved = false;
-    m->fx->drain_grab = col - hit_x0(m, BA_DRAIN);
-    m->dirty = true;
-}
-
-/* True when the held button used this report. */
-bool mux_drain_mouse(struct mux *m, int b, int col, bool release) {
-    struct mux_fx *f = m->fx;
-    if (!f || !f->drain_held) return false;
-    bool wheel = (b & 64) != 0, drag = (b & 32) != 0 && (b & 3) != 3;
-    if (wheel) return true;
-    if (drag && !release) {
-        int left = col - f->drain_grab, last = m->tcols - BM_DRAIN_WIDTH;
-        left = left > last ? last : left;
-        left = left < 0 ? 0 : left;
-        if (left != hit_x0(m, BA_DRAIN)) {
-            f->drain_moved = true;
-            f->drain_at = left;
-        }
-        m->dirty = true;
-        return true;
-    }
-    /* Any other report ends the drag. A new press or a pointer moving
-     * without a button means that the terminal lost the release. */
-    f->drain_held = false;
-    m->dirty = true;
-    if (f->drain_moved) {
-        char at[16];
-        snprintf(at, sizeof(at), "%d", f->drain_at);
-        mux_fx_save_key(m, "fx-drain-at", at);
-    } else if (release) {
-        mux_bar_click(m, BA_DRAIN, 1);
-    }
-    return release;
 }
 
 void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
@@ -472,11 +380,6 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         }
         return;
     }
-    case BA_EFFECTS:
-        if (!bm_has_feature(BM_FEAT_FX)) return;
-        if (m->fl == FL_FX) m->fl = FL_NONE;
-        else mux_fx_menu_open(m, false);
-        return;
     case BA_SERVER:
         if (bm_has_feature(BM_FEAT_WEB)) mux_web_toggle(m);
         return;
@@ -486,10 +389,6 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
     case BA_WEATHER:
         if (m->fl == FL_WEATHER) m->fl = FL_NONE;
         else mux_weather_open(m);
-        return;
-    case BA_DRAIN:
-        for (int i = 0; i < m->nhits; i++)
-            if (m->hits[i].act == BA_DRAIN) mux_fx_drain(m, m->hits[i].x0, true);
         return;
     case BA_TTY: case BA_SCROLL: case BA_ENDED:
         m->fl = FL_NONE;
@@ -532,7 +431,7 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
     case BA_SLIDE:
         g_slide = !g_slide;
         if (!g_slide) mux_slide_stop(m);
-        mux_fx_save_key(m, "slide", g_slide ? "on" : "off");
+        mux_motion_save(m, "slide", g_slide ? "on" : "off");
         return;
     case BA_HELP:
         m->fl = FL_NONE;

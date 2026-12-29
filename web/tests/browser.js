@@ -549,8 +549,10 @@ await fixture(async ({ page, origin, bm }) => {
   await pageB.locator('dialog').getByText('Fit this pane', { exact: true }).click()
   await pageB.locator('.pane').first().and(pageB.locator('[data-size-role=fit]')).waitFor()
   await page.locator('.pane').first().and(page.locator('[data-size-role=observer]')).waitFor()
-  const deadline = Date.now() + 5000
-  while (readCols() >= colsA && Date.now() < deadline) await new Promise((r) => setTimeout(r, 40))
+  await pageB.waitForFunction(
+    (maxCols) => Number(document.querySelector('.pane')?.dataset.sizeCols || maxCols) < maxCols,
+    colsA,
+  )
   assert.ok(readCols() < colsA, `expected Tab B Fit election to shrink PTY below ${colsA}, got ${readCols()}`)
   await pageB.close()
 

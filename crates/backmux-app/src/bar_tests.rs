@@ -159,6 +159,6 @@ fn chat_auto_pin_hide_and_restore_preserve_saved_buttons() {
         assert!(!bar.is_visible(id));
         bar.toggle(id);
         bar.load(&bar.save());
-        assert_eq!(bar.is_visible(id), cfg!(feature = "fx"));
+        assert_eq!(bar.is_visible(id), id == 18); // Weather remains independent of Drain.
     }
 }

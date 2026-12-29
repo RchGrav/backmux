@@ -1,0 +1,369 @@
+//! Plan controls for one displayed terminal. Only FluiTTY owns material,
+//! particles, glyph leases, simulation time and presentation damage.
+use super::*;
+#[path = "environment.rs"]
+mod environment;
+#[path = "surfaces.rs"]
+mod surfaces;
+use fluitty_effects::{EnvImpulse, EnvironmentReport, SnowSeverity};
+use fluitty_host_adapter::HostEngineSession;
+use surfaces::View;
+
+#[repr(C)]
+pub(super) struct Input {
+    now: i64,
+    wind: f32,
+    celsius: f32,
+    rain: f32,
+    percent: u16,
+    severity: u8,
+    snow: bool,
+    living: bool,
+    clear: bool,
+    snowman: bool,
+    bar: bool,
+    names: bool,
+    local: bool,
+    thunder: bool,
+    air: u8,
+    sky: [f32; 6],
+    views: *const View,
+    view_count: usize,
+    borders: *const u8,
+}
+
+pub(super) struct Scene {
+    pub engine: HostEngineSession,
+    source: Grid,
+    views: Vec<View>,
+    owners: Vec<u8>,
+    layout_seq: u64,
+    changes: Vec<SemanticOp>,
+    shape: (u16, u16),
+    revision: SourceRevision,
+    environment: bool,
+    living: Option<InstanceId>,
+    start: EnvironmentReport,
+    current: EnvironmentReport,
+    target: EnvironmentReport,
+    onset: i64,
+    last: i64,
+    due: Option<i64>,
+}
+
+impl Scene {
+    fn new(mut profile: ViewProfile, rows: u16, cols: u16, now: i64) -> Option<Self> {
+        profile.rows = rows;
+        profile.cols = cols;
+        let engine = HostEngineSession::new(
+            1,
+            profile,
+            WorldConfig {
+                policy: PerformancePolicy::Uncapped,
+                max_particles: 131072,
+                worker_threads: 2,
+                ..Default::default()
+            },
+        )
+        .ok()?;
+        let calm = EnvironmentReport {
+            ambient_c: -1.5,
+            precip_rate_scale: 0.,
+            ..Default::default()
+        };
+        Some(Self {
+            engine,
+            source: Grid::default(),
+            views: Vec::new(),
+            owners: Vec::new(),
+            layout_seq: 0,
+            changes: Vec::new(),
+            shape: (0, 0),
+            revision: SourceRevision {
+                pane_id: 0,
+                ..Default::default()
+            },
+            environment: false,
+            living: None,
+            start: calm,
+            current: calm,
+            target: calm,
+            onset: now,
+            last: now,
+            due: None,
+        })
+    }
+
+    fn advance(&mut self, input: &Input) -> Option<()> {
+        let now = input.now;
+        let target = input.report();
+        if target != self.target {
+            self.start = self.current;
+            self.target = target;
+            self.onset = now;
+        }
+        if !self.environment && (input.local || input.snow || input.rain > 0. || input.snowman) {
+            self.engine.apply_environment_report(&self.current);
+            self.environment = true;
+        }
+        if input.snowman && self.engine.snowman_count() == 0 {
+            self.engine.spawn_snowman(0.7);
+        }
+        if input.living {
+            if let Some(id) = self.living.take() {
+                self.engine.cancel_plan(id).ok()?;
+            }
+            self.living = Some(
+                self.engine
+                    .install_plan(fluitty_effects::living_type_plan())
+                    .ok()?,
+            );
+        }
+        // An engine lease is a bounding rectangle of seeded base glyphs.
+        // Hand back immediately if either edge cuts a wide pair, including
+        // after a concurrent PTY edit.
+        if let Some(id) = self.living {
+            let unsafe_edge = self.engine.all_active_leases().iter().any(|lease| {
+                let stride = usize::from(self.shape.1);
+                (lease.row_start..lease.row_end).any(|y| {
+                    let row = usize::from(y) * stride;
+                    self.source.cells[row + usize::from(lease.col_start)].width == 0
+                        || self.source.cells[row + usize::from(lease.col_end) - 1].width == 2
+                })
+            });
+            if unsafe_edge {
+                self.engine.cancel_plan(id).ok()?;
+                self.living = None;
+            }
+        }
+        if self.due.is_some_and(|d| now < d) {
+            return Some(());
+        }
+        if self.due.is_none() {
+            self.last = now;
+        }
+        let next = environment::between(self.start, self.target, now - self.onset);
+        if self.environment && self.current != next {
+            self.engine.apply_environment_report(&next);
+        }
+        self.current = next;
+        // Limit suspended-client debt. Ordinary late frames retain elapsed time.
+        let elapsed = (now - self.last).clamp(0, 250);
+        if elapsed > 0 {
+            self.engine.step_ns(elapsed as u64 * 1_000_000);
+        }
+        self.last = now;
+        let wake = self
+            .engine
+            .next_deadline_ns()
+            .map(|n| n.div_ceil(1_000_000) as i64)
+            .or_else(|| (self.current != self.target).then_some(16));
+        // Stay on the clock's phase across ordinary late frames. Never
+        // request a train of catch-up repaints after a suspended terminal.
+        self.due = wake.map(|ms| {
+            let period = ms.max(1);
+            let prior = self.due.unwrap_or(now);
+            now + period - (now - prior).rem_euclid(period)
+        });
+        Some(())
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_scene_due(handle: *const c_void, now: i64) -> i64 {
+    let sink = unsafe { handle.cast::<Sink>().as_ref() };
+    sink.and_then(|s| s.scene.as_ref()?.due)
+        .map_or(-1, |d| (d - now).max(0))
+}
+
+// Called on the console thread before overlays, watermarks and feedback.
+// All slices are borrowed for this call only, including on recovery.
+#[no_mangle]
+unsafe extern "C" fn bm_scene_prepare(
+    handle: *mut c_void,
+    input: &Input,
+    rows: u16,
+    cols: u16,
+    raw: *const BackmuxCell,
+    mask: *const bool,
+    marks: GetMarks,
+) -> bool {
+    let Some(s) = (unsafe { handle.cast::<Sink>().as_mut() }) else {
+        return false;
+    };
+    let mut prepare = || -> Option<()> {
+        if input.clear {
+            return None;
+        }
+        if s.scene.is_none() {
+            if !input.local && !input.snow && input.rain <= 0. && !input.living && !input.snowman {
+                return Some(());
+            }
+            s.scene = Some(Scene::new(
+                s.presenter.profile().clone(),
+                rows,
+                cols,
+                input.now,
+            )?);
+        }
+        let len = usize::from(rows) * usize::from(cols);
+        let scene = s.scene.as_mut()?;
+        let bottom = rows.saturating_sub(u16::from(input.bar)).max(1);
+        scene.engine.set_ground_bounds(Some(PlayableBounds {
+            row_start: u16::from(input.names && bottom > 1),
+            row_end: bottom,
+            col_start: 0,
+            col_end: cols,
+        }));
+        let borders = if input.borders.is_null() {
+            &[][..]
+        } else {
+            // SAFETY: C supplies a borrowed cols × playable rows line grid.
+            unsafe {
+                std::slice::from_raw_parts(input.borders, usize::from(cols) * usize::from(bottom))
+            }
+        };
+        let views = if input.view_count == 0 {
+            &[][..]
+        } else {
+            if input.views.is_null() || input.view_count > 72 {
+                return None;
+            }
+            // SAFETY: owned by the compositor for this synchronous call.
+            unsafe { std::slice::from_raw_parts(input.views, input.view_count) }
+        };
+        scene.sync_views(
+            views,
+            rows,
+            cols,
+            unsafe { std::slice::from_raw_parts(raw, len) },
+            unsafe { std::slice::from_raw_parts(mask, len) },
+            marks,
+            borders,
+        )?;
+        scene.advance(input)
+    };
+    if prepare().is_some() {
+        return true;
+    }
+    s.scene = None;
+    s.presenter
+        .invalidate_endpoint(s.presenter.profile().epoch.saturating_add(1));
+    s.revision = 0;
+    input.clear
+}
+
+// Synchronous, ordered SGR events from the console thread. A down
+// over empty terrain must leave the program's secondary button alone.
+#[no_mangle]
+unsafe extern "C" fn bm_scene_pointer(
+    handle: *mut c_void,
+    phase: u8,
+    col: i32,
+    row: i32,
+    now: i64,
+) -> bool {
+    let Some(scene) = (unsafe { handle.cast::<Sink>().as_mut() }).and_then(|s| s.scene.as_mut())
+    else {
+        return false;
+    };
+    let engine = &mut scene.engine;
+    let phase = match phase {
+        3 => PointerPhase::Move,
+        0 if scene.environment
+            || engine.snowball_count() > 0
+            || engine.world().pool().dormant_count() > 0 =>
+        {
+            PointerPhase::Down
+        }
+        1 if engine.is_secondary_grabbed() => PointerPhase::Drag,
+        2 if engine.is_secondary_grabbed() => PointerPhase::Up,
+        _ => return false,
+    };
+    // RC2 captures the button immediately, then integrates the queued
+    // gesture on a tick. A miss must never enqueue a Down or synthetic Up.
+    if phase == PointerPhase::Down
+        && scene.environment
+        && !engine.can_grab_at(col as f32, row as f32)
+    {
+        return false;
+    }
+    // The engine clock parks between gestures. Anchor a new burst at
+    // the committed tick and retain its sub-frame spacing. Applying raw
+    // uptime here can leave an Up queued for the entire idle interval.
+    if scene.due.is_none() {
+        scene.last = now;
+        scene.due = Some(now);
+    }
+    let stamp = engine.world().primary_clock().sim_time_ns() / 1_000_000
+        + now.saturating_sub(scene.last).clamp(0, 250) as u64;
+    engine.handle_pointer_event_timed(
+        phase != PointerPhase::Move,
+        phase,
+        col as f32,
+        row as f32,
+        stamp,
+    );
+    if phase == PointerPhase::Move {
+        return false;
+    }
+    if phase == PointerPhase::Down
+        && !scene.environment
+        && !engine.world().snowballs().balls().iter().any(|b| b.held)
+    {
+        engine.handle_pointer_event_timed(true, PointerPhase::Up, col as f32, row as f32, stamp);
+        return false;
+    }
+    true
+}
+
+// Only the opt-in visual recording gets this copy. Keep the host shadow
+// and the program's own transport untouched.
+pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
+    let Some(scene) = s.scene.as_ref() else {
+        return;
+    };
+    let (rows, cols) = scene.shape;
+    let cells = scene
+        .engine
+        .compose_cells(Some(0), rows, cols, &s.grid.cells, &[], None);
+    for (((dst, c), base), ui) in out
+        .iter_mut()
+        .zip(cells)
+        .zip(&s.grid.cells)
+        .zip(&s.grid.chrome)
+    {
+        if ui.semantic.contains(SemanticFlags::PROTECTED_CHROME) || c == *base {
+            continue;
+        }
+        if c.glyph != base.glyph {
+            dst.ch = match c.glyph {
+                GlyphRef::Scalar(ch) => ch as u32,
+                GlyphRef::Blank => 0,
+                GlyphRef::Cluster(_) => continue,
+            };
+            dst.marks = 0;
+        }
+        dst.width = c.width;
+        dst.attrs = c.attrs.0;
+        dst.fg = c.fg.rgb;
+        dst.bg = c.bg.rgb;
+        dst.flags &= !15;
+        for (color, idx, def, indexed) in
+            [(c.fg, &mut dst.fg_idx, 1, 4), (c.bg, &mut dst.bg_idx, 2, 8)]
+        {
+            match color.provenance {
+                ColorProvenance::Default => dst.flags |= def,
+                ColorProvenance::Indexed(i) => {
+                    *idx = i;
+                    dst.flags |= indexed;
+                }
+                ColorProvenance::TrueColor => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "scene_tests.rs"]
+mod tests;

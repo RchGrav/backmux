@@ -1,0 +1,166 @@
+# Backmux full-screen FluiTTY integration · BM-94
+
+This branch has a real console path and a limited set of effect controls. It does **not** meet the full weather or RC acceptance criteria. The [contract](contract.md) and [UI matrix](surfaces.md) retain the broader requirements. The [RC references](README.md) govern engine behavior. The dated experiments remain evidence for earlier revisions only.
+
+## Build and try
+
+Use a checkout with libth initialized and Git read access to the private RchGrav/FluiTTY repository. Cargo.lock pins main commit `7f0be1865594fbd61c515a5f8c2b217f58c158c5` (PR 8). No sibling checkout or experimental linker flags are needed. Private dependency access is an outstanding distribution issue for public source builds. Run in this worktree with a fresh test home or nested console.
+
+```sh
+CARGO_NET_GIT_FETCH_WITH_CLI=true make -j16 backmux backmux-test
+make fluitty-test screen-test
+cargo test --locked -p backmux-app -p backmux
+./backmux shell
+```
+
+Press **Ctrl-Space e**. Choose **f** flurries, **s** snow, **h** heavy snow, **b** blizzard, **r** rain, **d** thunderstorm, or **w** local weather after setting a location in Weather. Reopen the menu to change snowfall with Left and Right. Use **o** to end precipitation, **m** to add a snowman, **t** to thaw, **l** to run Living Type, or **x** to clear the scene. Esc or clicking outside closes the menu. Controls address the display across panes and zones. They start off for each new console. In an ordinary shell use a right-button drag on settled snow to gather and release a ball. Mouse-aware programs retain their buttons. Pane animation speed stays on Ctrl-Space p.
+
+## Implemented path and boundaries
+
+* `b9ee6214` removes the old graphics path. Weather monitoring, requests, report expiry, alerts and location remain in the weather service. The app depends on weather even without fx. Static registry artwork still uses the optional resvg feature through fx. Historical C tests and old menu assertions are preserved as inactive fixtures in `tests/fixtures/legacy-effects`. Current tests exercise the surviving behaviors and new controls. Retired preferences never restart the old engine.
+* `4f232d24` introduced full-screen clean presentation. The process manager and terminal stack still supervise, parse, store and record programs. `src/console/mux_draw.c` composes cropped visible programs, dividers and labels. Before copy highlights, popups, bar, artwork or feedback, `mux_scene.c` borrows the clean plane and ownership mask. It passes observations and commands via `include/backmux/app_fluitty.h` included from app.h. C additions adapt existing console controls and buffers. The application and simulation remain Rust-owned.
+* One UI thread owns a Sink through `bm_present_frame` to `bm_present_drop`. No cross-call host borrows. A world is allocated on demand. `crates/backmux-app/src/fluitty/scene.rs` compares the clean projection to its owned shadow, synchronizes TerminalSnapshotView, and submits each contiguous run of changed glyphs or combining marks as a half-open WriteRun in one ordered batch per projection. Overlay and attribute changes do not release supports. The source is a **single synthetic display revision**. Ordered per-program commits, scroll lineage and historical payloads in the proposed contract remain outstanding. Output coalesced between samples can be missed. The host also tags interior divider cells in the simulation input while keeping the visible lines in protected chrome.
+* The Rust wait loop uses the earlier of its existing events and the scene deadline. The host only schedules interpolation while parameters are changing and otherwise follows next_deadline_ns. The engine runs 16 ms steps, with two workers available and no focus check. Each render consumes measured elapsed time with suspended-client debt bounded to 250 ms. This is a maximum catch-up interval, never a sleep. Dropping the client drops the world. A clean session has no scene timer. No changes to broker lifetime or PTY bytes.
+* `fluitty/mod.rs` maps changed spans, marks, widths, colors, modes and protected chrome including opaque spaces. The active engine borrows the same output session by swapping it in for present_composed and restoring it before WriteAccepted. No parallel ANSI writer. Successful synchronous writes commit the shadow. No physical PresentationAck is fabricated. Resize resets the endpoint, resynchronizes geometry and cancels stale text leases. A plan error invalidates the baseline and drops the scene. Output failures propagate. Inline attach retaining external scrollback still uses clean comp_flush. Standalone manager and chat remain outside this full-screen migration.
+* Process capture remains upstream. GUI capture runs before decoration. Only explicit whole-display capture copies the completed scratch frame after successful presentation and applies compose_cells to that copy, retaining protected UI. The clean shadow and future slide sources stay separate. Capture costs a second composition. The enclosing terminal in a nested test sees all emitted bytes as ordinary child output.
+
+## Weather requirements and scope
+
+The additional host references are `~/brain/weathersim.md` §7, `Environmental-State-and-Backmux-Snow.md` parts I–III and `Backmux-Snow-Physics-and-Interactions.md` §§2–13. Their 48 system descriptors and 24 transition examples define interacting phenomena. The RC supersedes historical per-pane timing and rendering examples. No historical particle solver is linked.
+
+| Requirement | Implementation or dependency | Evidence and gaps |
+|---|---|---|
+| Independent weather inputs | `crates/backmux/src/weather/{nws,local}.rs` and matching C sky carry snow presence, severity, signed wind, temperature in °C and report validity | Structured snow intensity takes precedence over mixed phrases. Blizzard overrides intensity. Unknown temperature is NaN. Probability never sets snowfall rate. Local unavailable or expired reports stop new emission. Live network test remains opt-in. |
+| Weather ownership | `environment.rs` translates controls and observations to EnvironmentReport. Scene applies changed reports to one HostEngineSession. No parallel weather_memory_plan. Living Type remains an independent lease in that world. | BM-126 in PR 5 supplies the common snow terrain, hydrology and rate scaling, following the duplicate emission concern raised with square_earth in message 567202. The host retains no independent particle positions. |
+| Reversals | Retarget a 1.6 second smoothstep from the last applied values. Normalize snow by the stronger class bias and interpolate the rain share, flux, temperature, wind, cloud, thunder, fog and haze. End fades precipitation. Clear drops the scene. | The scale 0.2–5 applies when snow is selected, including local snow. FluiTTY limits target flakes to 8,000. Pixel overlap and settling affect visible density. A mixed report with no measured ratio gets an assumed 50% blend. |
+| Observations | Pass solar arc, daylight, cloud, latitude and sidereal radians, lunar phase, temperature, signed wind and precipitation. The host maps air codes for fog, haze, smoke and ice to binary strengths. | Other drivers retain engine defaults. Manual blizzard uses +0.85 wind. Manual rain uses flux 0.55 at 3 °C, thunderstorm 0.8 at 16 °C with full cloud and thunder, thaw 8 °C. Missing temperature falls back to −1.5 °C. These are visual choices. |
+| Ground and air | PlayableBounds excludes the name row and bottom bar when present. Forward timed secondary down, drag and up plus non-consuming hover. In weather modes `mux_scroll_live.c` aggregates nonblank primary pushlines into one ScrollUpdraft per visible live pane feed after parsing. | The rectangle covers the union of displaced text columns, including intervening spaces. Partial scroll regions, alternate screens, history, playback and feeds without pushline callbacks lack that signal. The engine currently uses columns and line count, ignoring vertical bounds. This cannot replace per-source scroll lineage. |
+| Animated text | living_type_plan acquires a temporary bounding lease. Source edits continue and native cells return. An edge splitting a wide pair cancels the plan. | sync_snapshot_with_font supplies Backmux Unifont coverage. Combining mark outlines, smooth zoom and continuous retargeting remain unverified. |
+| Remaining catalog | BM-122 through BM-124 are engine deliveries. The Backmux path exposes only the controls listed above. | No claim of full 48-system, 24-transition coverage, material conservation, checkpoint persistence across client exits, animal behavior or parity across backends. |
+
+## BM-128 verification on Linux with FluiTTY 7f0be18
+
+[PR 7](blizzard.png) and [PR 8](snowman.png) use the same 100×30 procedure below. The new test in `tests/check_snowman.py` uses the existing PNG reader to sample the centers of all eight possible dots in each cell across columns 69–71. On PR 7, the scarf appeared on both rows 24 and 25, sharing row 24 with the carrot. That capture fails the new check. On PR 8 the nose occupied row 23, the scarf row 24, and all 12 central cells in rows 25–28 were snow white. The hanging tail is outside those columns. The source text grid contained zero Braille dots. These fixed coordinates cover this geometry only.
+
+[Raw paired runs](snowman-runs.jsonl) use the same 252×70 procedure below with PR 7 executable fe73489 and PR 8 executable 30c0f88. The client, program broker and enclosing terminal each use one core as 100%. Two trials per build cannot establish small speed differences.
+
+| Build | Client % | Broker % | Outer % | Client writes |
+|---|---:|---:|---:|---:|
+| PR 7 blizzard | 21.260 | 1.098 | 23.855 | 629 |
+| PR 8 blizzard | 21.657 | 1.098 | 24.153 | 634 |
+| PR 8 blizzard | 21.557 | 1.098 | 24.650 | 635 |
+| PR 7 blizzard | 21.357 | 1.098 | 23.752 | 628 |
+
+FluiTTY workspace tests passed 84/84 and the minimal host adapter passed 3/3. The effects-enabled Backmux Rust test migration described below remains open.
+
+## BM-127 verification on Linux with FluiTTY 78dbc7f
+
+[Previous blizzard](blizzard-before.png) and [updated blizzard](blizzard.png) show separate nested Backmux 100×30 shells at 100% strength. Add the snowman, start a blizzard, wait for the program to emit WEATHER-READY after five seconds. Compare the host screenshot to a separate text capture from the source. The host text grid on rows 2 through 20 went from 71 to 424 occupied Braille cells (78 to 647 lit dots). These include text ledges and wind streaks. Each text capture is a separate frame from the PNG. Neither source contained Braille. The updated figure spans rows 23–28 with eye gaps, arms and a red scarf. Red still covers much of the torso. The bottom bar is clear at column 70.
+
+The added check in tests/test_console_fluitty.sh requires at least 250 occupied cells, checks the upper figure by dot density, and verifies the program and bar remain clear. The previous capture fails the density check. FluiTTY's own 100×30 test also checks colors. These snapshots do not establish temporal smoothness.
+
+[Paired raw measurements](blizzard-runs.jsonl) repeat the PR 5 method below with the same Backmux sources and two engine pins. The revised test executable starts with SHA-256 fe73489. Percentages use one core.
+
+| Build and workload | Client % | Broker % | Outer % | Client writes |
+|---|---:|---:|---:|---:|
+| PR 5 blizzard | 17.964 | 1.098 | 14.770 | 631 |
+| PR 7 blizzard | 21.357 | 0.998 | 24.252 | 638 |
+| PR 7 blizzard | 21.359 | 1.098 | 23.755 | 634 |
+| PR 5 blizzard | 17.466 | 1.098 | 15.071 | 637 |
+| PR 7 snow without input, focus out | 10.400 | 0 | 7.000 | 625 |
+| PR 7 output with effects off | 5.391 | 1.098 | 7.488 | 602 |
+
+The stronger storm cost 3.64 additional client percentage points on average. Client /proc write counts in bytes rose from 6.46 million to 16.76 million per ten seconds. These counters cover all client file descriptors. The outer holder pays to parse and record the display stream separately from the source broker. The benchmark cannot attribute the increase to a particular engine function or measure monitor refresh.
+
+
+The Linux FluiTTY checkout passed 84 workspace and three minimal host-adapter tests. The effects-enabled Backmux Rust unit migration described below remains open. The console checks use the production adapter through the test executable.
+
+## Linux verification of the shared terrain build at PR 5
+
+[Raw results](terrain-runs.jsonl) use the [same generator and toolchain](performance.md) with 252×70 display, one 252×68 program, 60 numbered 180-character lines/s for 10 seconds, optional GUI capture off and normal program recording on. The test builds use GNU C -O2 and Rust release z. Client, program broker and enclosing Backmux holder percentages each use one core as 100%. Test executable b907d1a is the saved PR 3 build of 08bf6b9e. Executable 41f4cf0 is the working tree on 08bf6b9e with the PR 5 dependency and adapter. The first four trials reverse order. Commands use scripts/bench_tui_output.py with --effect blizzard --pairs 2, then --idle --effect snow --focus-out, then defaults.
+
+| Build and workload | Client % | Broker % | Outer % | Client writes |
+|---|---:|---:|---:|---:|
+| PR 3 blizzard | 35.011 | 0.997 | 14.862 | 632 |
+| PR 5 blizzard | 17.368 | 1.098 | 14.374 | 632 |
+| PR 5 blizzard | 17.267 | 1.098 | 15.071 | 632 |
+| PR 3 blizzard | 35.508 | 0.997 | 15.061 | 637 |
+| PR 5 snow without input, focus out | 8.900 | 0 | 5.600 | 625 |
+| PR 5 output with effects off | 5.192 | 0.998 | 7.688 | 602 |
+
+The displayed blizzard differs in density, terrain, air motion and simulation. The lower client CPU measures the complete change. It cannot isolate batching, establish equal visual work, or measure physical display FPS. All output runs completed 600 lines. The focus trial leaves the producer blocked with no mouse traffic.
+
+The isolated 100×30 console ran a real shell. After adding a snowman, selecting [blizzard](terrain-snow.png) and waiting five seconds, the precipitation stayed above the bottom bar and landed on letters. The figure at column 70 lost its distinct face and scarf and the airborne snow looks sparse. Four seconds into [thunderstorm](terrain-storm.png), the rain and curved lightning are visible. The figure shows red again. Reported the defect with reproduction steps to square_earth via Backmux message 567207. A still cannot verify flick speed or transition smoothness.
+
+
+### Verification status for PR 5
+
+* `make -j16 backmux backmux-test` produced 0.7.0-08bf6b9e-dirty. Static GNU links still warn about version-matched glibc shared libraries for dynamic loading, name resolution and user lookup. This is a Linux prototype. No release packaging or macOS host verification.
+* `make lint`, rustfmt on the adapter, app clippy with --no-deps, locked offline api-core and web,monty,fx,player checks, screen-test and fluitty-test passed. The latter includes a real nested console at 100×30 and resize to 80×24, menu controls, typed output during effects, source cleanliness, motion and recording checks.
+* Backmux library tests passed 318 with three live checks ignored. Five presenter tests passed on the api-core configuration. In a separate FluiTTY checkout at 5e9abc3, cargo test --workspace --offline --locked passed 83 including the three shared-terrain regressions. Engine tests do not exercise the Backmux adapter.
+* The parallel shell suite passed 510/511. The exit notification arrived at 1.72 s with a 1.70 s cutoff. A focused repeat using BACKMUX_TEST_ONLY=test_pipe_console_learns_of_the_exit passed at 1.30 s. A full rerun with four jobs passed 511 of 511, including the same check at 1.30 s. Cause unresolved.
+* The effects-enabled app unit suite currently fails to compile. The previous tests inspect Weather::target, rate and rain on its private struct, the plan ID, ParticlePool and its ledger. PR 5 reports severity, phase fraction, flux and scale and owns terrain in EnvironmentSim. The old pool should remain empty. Approval to migrate those assertions is pending. Do not use the PR 4 unit results as evidence for PR 5.
+
+
+## Linux verification of PR 3 at Backmux 08bf6b9e
+
+The rest of this page records historical tests. The single-stock path above supersedes the plan and per-row implementation below.
+
+[Raw benchmark runs](weather-runs.jsonl) include binary hashes, sizes, generated line counts, wall time, PIDs, write calls, user and system ticks. This is the full-feature test executable built with the same application archive as `make backmux`. The dirty version identifies the working tree at 4f232d24 plus this change, before its commit. Use the binary hash to distinguish the run before batching from the final version. See [method and profiling](performance.md) for machine, flags, the cursor fix and the historical -O2/-Oz experiment. Release flags were left alone.
+
+The process manager still records the program. The benchmark disables optional whole-console recording. Its outer holder parses and records the display stream, so it has a separate cost. This is a real nested TUI. Results do not measure screen scanout, GPU rendering or interactive latency.
+
+```sh
+python3 scripts/bench_tui_output.py --pairs 2 /tmp/bm94/{before,after} ./backmux-test
+python3 scripts/bench_tui_output.py --payload unicode /tmp/bm94/after ./backmux-test
+python3 scripts/bench_tui_output.py --effect blizzard ./backmux-test
+python3 scripts/bench_tui_output.py --idle ./backmux-test
+python3 scripts/bench_tui_output.py --idle --effect snow ./backmux-test
+python3 scripts/bench_tui_output.py --idle --effect snow --focus-out ./backmux-test
+```
+
+The first six runs reverse build order for the second pass. All percentages denote one core. Continuous runs emit 600 numbered lines in 10 seconds at 60 Hz with 180 ASCII characters each, or 60 repeats of a colored wide glyph and a combining cluster. Display size is 252×70, program size 252×68. Idle runs leave the producer blocked on input, exclude two seconds of startup, and supply no mouse movement. Focus-out injects ESC [ O before the measurement window.
+
+| Case | Client % | Program broker % | Outer holder % | Client write calls |
+|---|---:|---:|---:|---:|
+| Original 11e5352d | 6.789, 6.789 | 1.198, 1.198 | 7.288, 7.288 | 602, 602 |
+| Cursor change 62561241 alone | 4.793, 4.792 | 1.198, 1.198 | 7.289, 7.287 | 602, 603 |
+| Integrated, effects off | 5.392, 5.392 | 1.198, 1.098 | 7.588, 7.588 | 602, 602 |
+| Cursor only, Unicode | 5.391 | 1.398 | 8.187 | 602 |
+| Integrated, Unicode | 6.089 | 1.398 | 8.885 | 602 |
+| Integrated, blizzard and output, before batching | 94.161 | 0.978 | 5.280 | 216 |
+| Integrated, idle off | 0.200 | 0 | 0 | 0 |
+| Integrated, idle snow | 19.0 | 0 | 12.1 | 625 |
+| Integrated, idle snow after focus-out | 18.7 | 0 | 12.2 | 625 |
+
+### Investigation of the blizzard slowdown
+
+The first integrated binary (SHA prefix b54d8b2) reduced client CPU relative to the original by 1.397 percentage points on the ASCII workload, while costing about 0.60 points above the cursor-only intermediate. The blizzard run was unacceptable. An independent perf recording at 997 Hz, cpu-clock:u, showed 94.133% client CPU and 215 writes. Of 9,015 samples with zero reported losses, 1,319 were in DamageSet::insert_interval, 967 in refresh_canvas_and_leases, and 4,153 in tuple ordering routines (swap_if_less, quicksort, partition, insertion sort and ipnsort combined). Self samples cannot prove every sort caller.
+
+At de9d8db, feed_semantic_ops ends with refresh_canvas_and_leases. The original adapter called it once for **each changed row**, followed by the snapshot refresh and simulation step. The render backend records each damaged cell with a push, sort and fresh merged vector. The host now reuses a bounded list of at most one WriteRun per row, submitting it once per changed projection before snapshot sync. The scene still sees all affected rows in order. This does not throttle time, output or input. Engine-side damage handling and redundant canvas refreshes were reported in message 5671fe.
+
+### After batching
+
+The same machine ran the integrated build b907d1a (33,274,840 bytes) and the preserved pre-batch binary b54d8b2 (33,274,216 bytes). The isolated change is in scene.rs at changes.push and feed_semantic_ops. To reproduce the older path on this pin, use the same checkout with the earlier single-row call in the changed-row branch and omit the final batch submission. Do not ship the diagnostic variant.
+
+| Case | Client % | Program broker % | Outer holder % | Client write calls |
+|---|---:|---:|---:|---:|
+| Batched blizzard | 36.101 | 1.097 | 14.859 | 631 |
+| Before batching, repeated blizzard | 94.251 | 0.986 | 5.324 | 214 |
+| Batched blizzard | 36.005 | 1.097 | 14.861 | 634 |
+| Batched effects off | 5.391 | 1.198 | 7.488 | 602 |
+| Batched idle snow after focus-out | 18.4 | 0 | 12.0 | 625 |
+| Batched blizzard | 36.107 | 1.097 | 14.662 | 629 |
+
+All continuous runs completed 600 lines. Batching reduced client CPU by about 62% relative during this specific blizzard workload. The outer terminal has more work because it receives considerably more output. Effects are still expensive. No claim of long-term stability at particle capacity, network throughput, or 60 visible frames per second follows from write calls. The 40×12 fixed-time test produced 96 and 481 particles in 3.2 seconds at 100% and 500%. This measures actual emissions, not distinguishable dots.
+
+After the 36.005% result was printed, deletion of the benchmark's temporary state directory raced the outer holder creating a .pinot.gap file. The numbers include this run for transparency. The driver now opens Linux pidfds before stopping the children and waits on both holder exits before temporary directory cleanup. The final three runs completed cleanly. Driver-only waits delimit measurement intervals, never animation cadence.
+
+### Checks and limitations
+
+- The release build used make -j16 backmux backmux-test. An earlier overlapping build invocation failed while updating the same archive stamp. A single build in the normal target directory completed. GNU static linking still warns about glibc dlopen, getaddrinfo and account lookups.
+- Locked offline Rust tests passed 318 backmux and 92 backmux-app tests. The live NWS check and two network catalog checks were ignored. The combined weather test drives mixed precipitation and reversal, rolls a ball from parked stock, spawns a snowman, triggers thaw, verifies ledger closure, and ends with no particles or deadline. A separate fixture verifies ordered one-wake-per-row batching and no wake on color changes.
+- Rustfmt checked the changed Rust modules. App Clippy without dependencies and checks for api-core alone and web,monty,fx,player with defaults disabled passed. These are compile checks, not installed variants. No macOS, musl, cross-host or release qualification was performed.
+- Test controls use an isolated shell, a 100×30 display, real send/wait and screenshot commands, a resize to 80×24, local weather lookup disabled, and a separately inspected source program. A nested test checks effects, typed text and menu interactions. It cannot judge the quality of motion, and it does not prove every RC capture or visual parity criterion.
+- [Native nested console screenshot](weather-console.png) after five seconds of manual blizzard on a 100×30 console with the snowman added. The shell completed its command while the display was active. A visible corridor below text reflects first-support behavior. The bottom bar clips the base of the snowman and Braille color averaging obscures face and scarf details. These are quality defects. This capture is evidence of integration, not approval of the effect.
+- Final Linux run passed all 511 cases in tests/test_backmux.sh with eight jobs, plus make fluitty-test and screen-test. An earlier run against a custom target directory linked a stale archive in the build-coexistence fixture (510/511). Building in the normal target directory fixed that failure without changing the assertion. No full scripts/ci.sh run.

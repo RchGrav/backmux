@@ -1,8 +1,8 @@
 /* console/mux_input.c - the terminal's input: keys split from escape
  * sequences, the prefix, the mouse, and keys passed to the focused pane. */
 #include "mux.h"
+#include "backmux/app_fluitty.h"
 #include "mux_utf8.h"
-#include "mux_fx.h"
 #include "mux_approval.h"
 
 /* The bar item drawn at a cell, or NULL. */
@@ -20,15 +20,19 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
-    if ((motion || press) && m->fl == FL_NONE && row >= 0 && row < m->arows && col >= 0 && col < m->tcols &&
-        m->fx && m->fx->fx_enabled) {
-        if (mux_fx_scene_kind(m) == FX_SAND) fx_key(m->fx->scene->fx, row, col);
+    if (m->scene.grabbed && button == 2 && !wheel && (motion || release)) {
+        bm_scene_pointer(m->presenter, release ? 2 : 1, col, row, m->now);
+        if (release) m->scene.grabbed = false;
+        m->dirty = true;
+        return;
     }
+    if (m->scene.mode && motion && !wheel && button == 3 && m->fl == FL_NONE &&
+        m->prompt == PROMPT_NONE && row >= 0 && row < m->arows && col >= 0 && col < m->tcols)
+        bm_scene_pointer(m->presenter, 3, col, row, m->now);
     /* A divider owns its drag even when the pointer crosses a history
      * view, playback controls or a floating panel. */
     if (m->adj_drag && (motion || release) && mux_adjust_mouse(m, b, row, col, release)) return;
     if (m->copying.pane && (motion || release) && mux_copy_mouse(m, NULL, b, row, col, release)) return;
-    if (mux_drain_mouse(m, b, col, release)) return;
     if (press) mux_copy_cancel(m);
     /* a press ends the arrows selecting panes, as any key but an arrow does:
      * after a click, the arrows are the program's again */
@@ -50,8 +54,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         }
         if (hit) {
             m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
-            if (hit->act == BA_DRAIN && button == 0) mux_drain_hold(m, col);
-            else mux_bar_click(m, hit->act, hit->payload);
+            mux_bar_click(m, hit->act, hit->payload);
         }
         return;
     }
@@ -73,8 +76,12 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         if (press && button == 0) mux_weather_mouse(m, col, row);
         return;
     }
-    if (m->fl == FL_FX) {
-        mux_fx_menu_mouse(m, b, col, row, release);
+    if (m->fl == FL_SCENE) {
+        if (press && button == 0) mux_scene_mouse(m, col, row);
+        return;
+    }
+    if (m->fl == FL_SPEED) {
+        mux_speed_mouse(m, b, col, row, release);
         return;
     }
     if (m->fl == FL_MENU) {
@@ -116,6 +123,15 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         if (p != m->active) mux_set_focus(m, p);
         if (col >= p->box_col && col < p->box_col + p->box_w && p->id[0]) mux_prompt_open(m, PROMPT_RENAME);
         return; /* the name bar is not the program's */
+    }
+    /* Native controls and mouse-aware programs keep first refusal. */
+    if (press && b == 2 && m->scene.percent && p && !mux_scroll_on(m, p)) {
+        struct backmux_screen_modes mouse;
+        backmux_screen_modes(p->scr, &mouse);
+        if (mouse.mouse == BACKMUX_MOUSE_NONE && bm_scene_pointer(m->presenter, 0, col, row, m->now)) {
+            m->scene.grabbed = m->dirty = true;
+            return;
+        }
     }
     bool changed_focus = press && p && p != m->active;
     if (changed_focus) mux_set_focus(m, p);
@@ -223,7 +239,7 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
         bool was_latched = m->help_ui.latched;
         int was_page = m->help_ui.latched_page;
         int rc = mux_command(m, (unsigned char)key);
-        if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_FX && m->prompt == PROMPT_NONE) {
+        if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_SCENE && m->fl != FL_SPEED && m->prompt == PROMPT_NONE) {
             m->help = true;
             m->help_ui.latched = was_latched;
             m->help_ui.latched_page = was_page;
@@ -324,7 +340,6 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
             chat_put_away(m->chat);
             m->dirty = true;
         } else {
-            mux_fx_on_key(m, k, n);
             mux_to_pane(m, k, n);
         }
     }
@@ -341,9 +356,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     total += take;
     m->esc_len = 0;
     int rc = 0;
-    for (size_t i = 0; i < total && !rc && !mux_fx_exiting(m);) {
+    for (size_t i = 0; i < total && !rc;) {
         unsigned char b = all[i];
-        if (b != 0x1b) mux_fx_skip_on_input(m);
         if (b == 0x1b) {
             /* Esc and the next prefix, text, or sequence can share one PTY read. */
             bool followed_by_prefix = !m->panel && i + 1 < total && all[i + 1] == m->prefix &&
@@ -360,7 +374,6 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             const unsigned char *s = all + i;
             i += k;
             if (k > 2 && s[1] == ']') { /* the terminal's answer: never a key */
-                (void)mux_fx_on_osc(m, s, k);
                 continue;
             }
             if (k >= 10 && s[1] == '[' && !memcmp(s + 2, "?2026;", 6) && s[k - 2] == '$' && s[k - 1] == 'y') {
@@ -374,6 +387,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 continue;
             }
             if (k == 3 && s[1] == '[' && (s[2] == 'I' || s[2] == 'O')) {
+                if (s[2] == 'I') m->dirty = true;
                 if (m->active && !m->panel && m->fl == FL_NONE) {
                     struct backmux_screen_modes pmodes = {0};
                     backmux_screen_modes(m->active->scr, &pmodes);
@@ -400,11 +414,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 if (sscanf(tmp, "%d;%d;%d", &mb, &mx, &my) == 3) {
                     flush_keys(m);
                     bool release = s[k - 1] == 'm';
-                    struct fx *snow = mux_fx_snow(m);
-                    if (snow && mx > 0 && my > 0 && (release || my <= m->arows))
-                        fx_snow_pointer(snow, mb, mx - 1, my - 1, release, m->now);
                     if (m->comp_cap) bm_comp_capture_mouse(m->comp_cap, mb, mx, my, release);
-                    if (!release && !(mb & 32)) mux_fx_skip_on_input(m);
                     if (!release && !(mb & 32) && mux_sliding(m)) mux_slide_stop(m);
                     if (m->prompt == PROMPT_END) {
                         if (!release && (mb & 99) == 0) mux_end_click(m, my - 1, mx - 1);
@@ -442,7 +452,6 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 }
                 continue;
             }
-            mux_fx_skip_on_input(m);
             if (m->pn.choice.owner) {
                 mux_zone_panel_key(m, s, k);
                 continue;

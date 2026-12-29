@@ -9,6 +9,8 @@
 #include "backmux/app_todo.h"
 #include "backmux/app_live_rows.h"
 
+#include "backmux/app_fluitty.h"
+
 /* Start reads this machine's clipboard image and puts it where the program
  * reads files. It copies target and argv, a NULL-ended list. NULL: the job
  * did not start, or argv names no host. Poll the borrowed fd for HUP. Finish

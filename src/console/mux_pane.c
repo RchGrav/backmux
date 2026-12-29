@@ -2,7 +2,6 @@
  * close), what its process is and how busy, and running backmux itself for
  * verbs the compositor borrows (rename, save, starting a process). */
 #include "mux.h"
-#include "mux_fx.h"
 #include "mux_self.h"
 #include "backmux/app.h"
 

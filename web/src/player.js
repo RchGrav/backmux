@@ -142,6 +142,9 @@ export class Pane {
     const label = this.sizer.badgeText()
     const fontLabel = this.fontMode === 'fit' ? 'Fit font' : `${this.fontPx}px`
     this.sizeBtn.textContent = label ? `${label} · ${fontLabel}` : fontLabel
+    if (this.sizer.state?.committed_cols) {
+      this.node.dataset.sizeCols = String(this.sizer.state.committed_cols)
+    }
     this.node.dataset.sizeRole = this.sizer.isFixed()
       ? 'fixed'
       : this.sizer.isFitController()

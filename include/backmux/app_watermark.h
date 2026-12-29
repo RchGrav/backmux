@@ -15,4 +15,4 @@ void bm_watermarks_free(struct bm_watermarks *);
 int bm_watermarks_fd(const struct bm_watermarks *);
 bool bm_watermarks_ready(struct bm_watermarks *);
 void bm_watermarks_draw(struct bm_watermarks *, struct backmux_cell *, int rows, int cols,
-                        const struct bm_logo_pane *, size_t count, const struct bm_logo_theme *);
+                        const struct bm_logo_pane *, size_t count, const struct bm_logo_theme *, const bool *chrome);

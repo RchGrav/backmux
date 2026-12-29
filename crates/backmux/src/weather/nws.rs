@@ -59,7 +59,7 @@ pub(super) struct Report {
     pub wind: f32,
     pub rain: f32,
     pub snow: bool,
-    pub snow_strength: u8,
+    pub snow_severity: u8,
     pub thunder: bool,
     pub forecast: bool,
     pub expires: i64,
@@ -78,6 +78,58 @@ pub(super) struct Grid {
 pub(super) fn timestamp(v: &Value) -> Option<i64> {
     let s = v.as_str()?;
     Some(crate::util::sys::parse_rfc3339_ms(s)? as i64 / 1000)
+}
+
+// Preserve the selected report's intensity independently of the rain
+// phrase and forecast probability. 0 ordinary, 1 light, 2 heavy, 3 blizzard.
+fn snow_severity(p: &Value, forecast: bool, blizzard: bool) -> u8 {
+    let label = p[if forecast {
+        "shortForecast"
+    } else {
+        "textDescription"
+    }]
+    .as_str()
+    .unwrap_or_default()
+    .to_ascii_lowercase();
+    if blizzard || label.contains("blizzard") {
+        return 3;
+    }
+    if let Some(item) = p["presentWeather"]
+        .as_array()
+        .and_then(|a| a.iter().find(|v| v["weather"] == "snow"))
+    {
+        match item["intensity"].as_str() {
+            Some("light") => return 1,
+            Some("heavy") => return 2,
+            Some("moderate") => return 0,
+            _ => {}
+        }
+    }
+    if label.contains("heavy snow") {
+        2
+    } else if label.contains("light snow") || label.contains("flurr") {
+        1
+    } else {
+        0
+    }
+}
+
+#[test]
+fn mixed_snow_severity() {
+    let mut p = serde_json::json!({"textDescription":"Heavy rain and light snow","shortForecast":"Heavy snow with light rain"});
+    assert_eq!(snow_severity(&p, false, false), 1);
+    assert_eq!(snow_severity(&p, true, false), 2);
+    p["presentWeather"] = serde_json::json!([{"weather":"snow","intensity":"heavy"}]);
+    assert_eq!(snow_severity(&p, false, false), 2);
+    assert_eq!(snow_severity(&p, false, true), 3);
+    assert_eq!(
+        snow_severity(
+            &serde_json::json!({"shortForecast":"Snow, 60% chance"}),
+            true,
+            false
+        ),
+        0
+    );
 }
 
 fn rain_intensity(p: &Value, forecast: bool, wet: bool) -> f32 {
@@ -159,44 +211,12 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
             || p["shortForecast"]
                 .as_str()
                 .is_none_or(|text| text.to_ascii_lowercase().contains("thunder")));
-    // Icon probabilities describe likelihood. Only reported intensity or
-    // an explicit qualifier changes the snowfall and accumulation rates.
-    let observation = p["presentWeather"].as_array().and_then(|items| {
-        items.iter().find(|w| {
-            matches!(
-                w["weather"].as_str(),
-                Some("snow" | "snow_grains" | "snow_showers")
-            )
-        })
-    });
-    let description = p[if forecast {
-        "shortForecast"
-    } else {
-        "textDescription"
-    }]
-    .as_str()
-    .unwrap_or_default()
-    .to_ascii_lowercase();
-    let intensity = observation
-        .and_then(|w| w["intensity"].as_str())
-        .unwrap_or_default();
-    let snow_strength = if air == Air::Blizzard || description.contains("blizzard") {
-        3
-    } else if intensity == "heavy" || description.contains("heavy snow") {
-        2
-    } else if intensity == "light"
-        || description.contains("light snow")
-        || description.contains("flurr")
-    {
-        1
-    } else {
-        0
-    };
-    let snow = observation.is_some()
-        || matches!(
-            code,
-            "snow" | "rain_snow" | "snow_sleet" | "snow_fzra" | "blizzard" | "sleet"
-        );
+    let snow = matches!(
+        code,
+        "snow" | "rain_snow" | "snow_sleet" | "snow_fzra" | "blizzard" | "sleet"
+    ) || p["presentWeather"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item["weather"] == "snow"));
     let wet = storm_icon
         || code.starts_with("rain")
         || matches!(
@@ -254,7 +274,7 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         wind,
         rain,
         snow,
-        snow_strength,
+        snow_severity: snow_severity(p, forecast, matches!(air, Air::Blizzard)),
         thunder,
         forecast,
         expires,
@@ -366,28 +386,6 @@ fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn snow_intensity_is_independent_of_probability() {
-        for (text, expected) in [
-            ("Light Snow", 1),
-            ("Flurries", 1),
-            ("Snow", 0),
-            ("Heavy Snow", 2),
-            ("Blizzard", 3),
-        ] {
-            let p = serde_json::json!({"shortForecast":text, "icon":"/day/snow,90",
-                 "startTime":"2026-01-01T12:00:00Z","endTime":"2026-01-01T13:00:00Z"});
-            let r = parse(&p, timestamp(&p["startTime"]).unwrap(), true).unwrap();
-            assert!(r.snow);
-            assert_eq!(r.snow_strength, expected);
-        }
-        let p = serde_json::json!({"timestamp":"2026-01-01T12:00:00Z",
-             "presentWeather":[{"weather":"snow","intensity":"heavy"}]});
-        let r = parse(&p, timestamp(&p["timestamp"]).unwrap(), false).unwrap();
-        assert!(r.snow);
-        assert_eq!(r.snow_strength, 2);
-    }
-
     #[test]
     fn rain_strength_and_direction() {
         for (angle, side) in [(90, -1.), (270, 1.), (0, 0.), (180, 0.)] {

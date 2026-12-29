@@ -148,7 +148,7 @@ impl TodoPanel {
             format!("[{} ▾]", clip(&self.project_name, 10))
         };
         let mut used = 0usize;
-        if proj_badge.width() + 1 <= body_cols {
+        if proj_badge.width() < body_cols {
             let pw = proj_badge.width();
             push_span(
                 spans,

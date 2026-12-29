@@ -13,12 +13,12 @@ default = ["ai", "web", "monty", "fx", "player"]
 ai = ["backmux/ai", "api-core"]
 web = ["backmux/web", "api-core"]
 monty = ["backmux/monty", "dep:monty", "dep:monty-types", "api-core"]
-fx = ["backmux/fx", "dep:resvg"]
+fx = ["dep:resvg", "fluitty-host-adapter/effects-engine", "dep:fluitty-effects"]
 player = ["backmux/player"]
 api-core = ["backmux/api-core"]
 
 [dependencies]
-backmux = { path = "../backmux", default-features = false }
+backmux = { path = "../backmux", default-features = false, features = ["weather"] }
 libc = "0.2"
 png = "0.17.16"
 serde_json = "1"
@@ -26,3 +26,6 @@ unicode-width = "0.2"
 monty = { version = "=1.7.0", optional = true }
 monty-types = { version = "=1.7.0", optional = true }
 resvg = { version = "0.45.1", default-features = false, optional = true }
+fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "1fd976eb9c57846dcbac817a58a7eeb7252234c1", default-features = false }
+fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "1fd976eb9c57846dcbac817a58a7eeb7252234c1", optional = true }
+fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "1fd976eb9c57846dcbac817a58a7eeb7252234c1", default-features = false }

@@ -215,7 +215,7 @@ static void draw_range(struct mux *m, const struct pane *p, const struct backmux
         int dst_col = p->col + (int)vp.dst_x + (left - vis_c0);
         struct backmux_snapshot line = {.rows = 1, .cols = (uint16_t)(end - left), .cells = snap->cells + base + left};
         comp_blit(m->comp, &line, dst_row, dst_col, 1, end - left);
-        comp_restyle(m->comp, dst_row, dst_col, end - left, &ST_SEL);
+        comp_restyle(m->comp, dst_row, dst_col, end - left, &ST_SEL, true);
     }
 }
 

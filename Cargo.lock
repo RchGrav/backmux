@@ -247,7 +247,6 @@ dependencies = [
  "aho-corasick",
  "async-stream",
  "axum",
- "backmux-engine",
  "base64 0.23.1",
  "chacha20poly1305",
  "futures-util",
@@ -288,6 +287,9 @@ name = "backmux-app"
 version = "0.1.0"
 dependencies = [
  "backmux",
+ "fluitty-effects",
+ "fluitty-host-adapter",
+ "fluitty-scene-api",
  "libc",
  "monty",
  "monty-types",
@@ -295,14 +297,6 @@ dependencies = [
  "resvg",
  "serde_json",
  "unicode-width",
-]
-
-[[package]]
-name = "backmux-engine"
-version = "0.1.0"
-dependencies = [
- "libc",
- "portable-atomic",
 ]
 
 [[package]]
@@ -764,6 +758,80 @@ name = "float-cmp"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
+
+[[package]]
+name = "fluitty-core"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=1fd976eb9c57846dcbac817a58a7eeb7252234c1#1fd976eb9c57846dcbac817a58a7eeb7252234c1"
+dependencies = [
+ "fluitty-scene-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fluitty-effects"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=1fd976eb9c57846dcbac817a58a7eeb7252234c1#1fd976eb9c57846dcbac817a58a7eeb7252234c1"
+dependencies = [
+ "fluitty-scene-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fluitty-effects-runtime"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=1fd976eb9c57846dcbac817a58a7eeb7252234c1#1fd976eb9c57846dcbac817a58a7eeb7252234c1"
+dependencies = [
+ "fluitty-core",
+ "fluitty-effects",
+ "fluitty-scene-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fluitty-host-adapter"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=1fd976eb9c57846dcbac817a58a7eeb7252234c1#1fd976eb9c57846dcbac817a58a7eeb7252234c1"
+dependencies = [
+ "fluitty-core",
+ "fluitty-effects",
+ "fluitty-effects-runtime",
+ "fluitty-present",
+ "fluitty-render",
+ "fluitty-scene-api",
+ "serde",
+]
+
+[[package]]
+name = "fluitty-present"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=1fd976eb9c57846dcbac817a58a7eeb7252234c1#1fd976eb9c57846dcbac817a58a7eeb7252234c1"
+dependencies = [
+ "fluitty-scene-api",
+ "serde",
+]
+
+[[package]]
+name = "fluitty-render"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=1fd976eb9c57846dcbac817a58a7eeb7252234c1#1fd976eb9c57846dcbac817a58a7eeb7252234c1"
+dependencies = [
+ "fluitty-core",
+ "fluitty-scene-api",
+ "serde",
+]
+
+[[package]]
+name = "fluitty-scene-api"
+version = "0.1.0"
+source = "git+https://github.com/RchGrav/FluiTTY.git?rev=1fd976eb9c57846dcbac817a58a7eeb7252234c1#1fd976eb9c57846dcbac817a58a7eeb7252234c1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "fnv"

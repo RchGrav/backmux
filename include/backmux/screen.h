@@ -154,7 +154,10 @@ struct backmux_screen_hooks {
     void (*cells)(void *ctx, const struct backmux_screen_change *change);
 };
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx);
-/* Where the cursor is. */
+/* Cursor of the published snapshot, including the DEC 2026 latch. No cell copy.
+ * On failure return false and leave the caller's outputs unchanged. */
+bool backmux_screen_display_cursor(const struct backmux_screen *s, int *row, int *col, bool *visible);
+/* Live parser position, even during a synchronized update. */
 void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col);
 void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3]);
 void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *out);
@@ -200,6 +203,9 @@ bool backmux_screen_take_clipboard(struct backmux_screen *s, char **out, size_t 
 /* Columns a character takes on a terminal: 0 (combining), 1, or 2. */
 int backmux_char_width(uint32_t cp);
 
+/* Borrow on the owning thread until the next mutation, view refresh or free.
+ * The identity follows the screen across layout changes and never names a slot. */
+const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uint64_t *id);
 /* Snapshot the current screen (allocates cells; free with backmux_snapshot_free). */
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out);
 void backmux_snapshot_free(struct backmux_snapshot *snap);
