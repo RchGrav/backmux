@@ -9,6 +9,10 @@ struct mux_scroll {
     struct mux_th_src src;
     th_reader *r;
     struct backmux_moves moves;
+    char pinot_path[BACKMUX_PATH_MAX];
+    th_play_loader *loader;
+    uint64_t load_gen;
+    bool loading, reloading;
     uint64_t spatial_max;         /* evicted rows available within active app launch boundary */
     uint64_t spatial_up;          /* current upward scroll offset in spatial mode (0 = live) */
     uint64_t drawn_spatial_up;

@@ -1394,7 +1394,7 @@ static void broker_serve(struct broker *b) {
     while (1) {
         if (!b->target_done) reap_target(b, false);
 
-        struct pollfd pfds[9 + BROKER_MAX_CONTROL + CHAT_MAX_OUTBOUND];
+        struct pollfd pfds[9 + BROKER_MAX_CONTROL + CHAT_MAX_OUTBOUND + 2];
         int ctl_idx[BROKER_MAX_CONTROL];
         nfds_t nfds = 0;
         pfds[nfds++] = (struct pollfd){.fd = b->eof_ms ? -1 : b->ep.out_fd, .events = POLLIN};
@@ -1467,7 +1467,7 @@ static void broker_serve(struct broker *b) {
         nfds_t chat_idx = nfds;
         int chat_nfds = 0;
         if (b->chat) {
-            chat_nfds = chat_poll_fds(b->chat, pfds + nfds, CHAT_MAX_OUTBOUND);
+            chat_nfds = chat_poll_fds(b->chat, pfds + nfds, CHAT_MAX_OUTBOUND + 2);
             nfds += (nfds_t)chat_nfds;
             int64_t due = chat_due_in(b->chat, now);
             if (due < timeout) timeout = due;

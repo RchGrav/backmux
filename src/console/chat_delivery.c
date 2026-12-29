@@ -271,7 +271,7 @@ void chat_reap_sends(struct chat *c) {
 }
 
 int chat_poll_fds(const struct chat *c, struct pollfd *pfds, int max) {
-    int n = 0;
+    int n = chat_extra_poll_fds(c, pfds, max);
     for (int i = 0; i < CHAT_MAX_OUTBOUND && n < max; i++)
         if (c->out[i].pid && c->out[i].fd >= 0) pfds[n++] = (struct pollfd){.fd = c->out[i].fd, .events = POLLIN};
     return n;
@@ -279,6 +279,7 @@ int chat_poll_fds(const struct chat *c, struct pollfd *pfds, int max) {
 
 void chat_poll_done(struct chat *c, const struct pollfd *pfds, int n, int64_t now) {
     c->now = now;
+    chat_extra_poll_done(c, pfds, n);
     for (int k = 0; k < n; k++) {
         if (!(pfds[k].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) continue;
         for (int i = 0; i < CHAT_MAX_OUTBOUND; i++) {
