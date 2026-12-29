@@ -49,6 +49,28 @@ dots = [sum((ord(c)-0x2800).bit_count() for c in line[66:75] if "â " <= c <= "â
 assert sum(dots[:2]) >= 8 and max(dots[2:]) >= 20, f"missing head or scarf {dots}"
 assert cells(rows[29][62:79]) == 0, "snowman crossed into the bottom bar"
 PY
+# A mouse-aware program owns secondary presses even over a live snowman.
+cat >"$root/mouse.py" <<'PYMOUSE'
+import os, re, select, termios, tty
+saved = termios.tcgetattr(0)
+try:
+    tty.setraw(0)
+    os.write(1, b"\033[?1000h\033[?1006h\r\nMOUSE_READY\r\n")
+    data = b""
+    while not re.search(rb"\033\[<2;\d+;\d+m", data):
+        assert select.select([0], [], [], 5)[0], data
+        data += os.read(0, 256)
+        assert len(data) < 2048
+    assert re.search(rb"\033\[<2;\d+;\d+M", data), data
+finally:
+    os.write(1, b"\033[?1006l\033[?1000l")
+    termios.tcsetattr(0, termios.TCSANOW, saved)
+print("MOUSE_FORWARDED", flush=True)
+PYMOUSE
+send --text 'python3 "$HOME/mouse.py"' -k Enter
+see '^MOUSE_READY'
+send --mouse press,70,27,3 --mouse release,70,27,3
+see '^MOUSE_FORWARDED'
 send -k C-Space e
 see 'Clear scene'
 send -k x

@@ -5,6 +5,7 @@ use super::*;
 mod environment;
 #[path = "surfaces.rs"]
 mod surfaces;
+use fluitty_effects::{EnvImpulse, EnvironmentReport, SnowSeverity};
 use fluitty_host_adapter::HostEngineSession;
 use surfaces::View;
 
@@ -279,7 +280,27 @@ unsafe extern "C" fn bm_scene_pointer(
         2 if engine.is_secondary_grabbed() => PointerPhase::Up,
         _ => return false,
     };
-    let stamp = now.max(0) as u64;
+    // RC2 captures the button immediately, then integrates the queued
+    // gesture on a tick. A miss must never enqueue a Down or synthetic Up.
+    if phase == PointerPhase::Down && scene.environment {
+        let snow = engine.world().snow_ref();
+        let mut probe = snow.hand.clone();
+        // Same cell center as snow_ref::sweep::apply_pointer_target.
+        probe.pointer.x = (f64::from(col) + 0.5) * 8.;
+        probe.pointer.z = snow.ref_h - (f64::from(row) + 0.5) * 16.;
+        if !probe.can_grab_surface(&snow.drift, &snow.piles.on_box, &snow.piles.ground) {
+            return false;
+        }
+    }
+    // The engine clock parks between gestures. Anchor a new burst at
+    // the committed tick and retain its sub-frame spacing. Applying raw
+    // uptime here can leave an Up queued for the entire idle interval.
+    if scene.due.is_none() {
+        scene.last = now;
+        scene.due = Some(now);
+    }
+    let stamp = engine.world().primary_clock().sim_time_ns() / 1_000_000
+        + now.saturating_sub(scene.last).clamp(0, 250) as u64;
     engine.handle_pointer_event_timed(
         phase != PointerPhase::Move,
         phase,
@@ -291,7 +312,7 @@ unsafe extern "C" fn bm_scene_pointer(
         return false;
     }
     if phase == PointerPhase::Down
-        && engine.world().snow_ref().hand.balls.held.is_none()
+        && !scene.environment
         && !engine.world().snowballs().balls().iter().any(|b| b.held)
     {
         engine.handle_pointer_event_timed(true, PointerPhase::Up, col as f32, row as f32, stamp);

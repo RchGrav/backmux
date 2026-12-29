@@ -199,8 +199,7 @@ fn explicit_visual_capture_keeps_the_clean_source_and_ui_intact() {
     assert!(raw.iter().all(|c| matches!(c.ch, 32 | 65)));
 }
 
-#[test]
-fn snow_rain_reversal_roll_and_thaw_use_one_world() {
+fn settled_front() -> (Sink, Input, f64) {
     let (mut s, _) = fixture();
     let mut q = request();
     q.severity = 3;
@@ -238,23 +237,75 @@ fn snow_rain_reversal_roll_and_thaw_use_one_world() {
     assert!(s.engine.checkpoint_environment().sim_time_s > age);
     let stock = s.engine.environment_stock().drift_mass;
     assert!(stock > 40.);
-    let mut sink = Sink {
+    let sink = Sink {
         scene: Some(s),
         grid: Grid::default(),
         revision: 1,
         presenter: HostOutputSession::new(ViewProfile::default(), PerformancePolicy::Uncapped),
     };
+    (sink, q, stock)
+}
+
+#[test]
+fn queued_press_uses_down_location_and_releases_outside() {
+    let (mut sink, mut q, stock) = settled_front();
+    let handle = std::ptr::from_mut(&mut sink).cast();
+    // SAFETY: the test owns the sink across these synchronous calls.
+    unsafe {
+        assert!(!bm_scene_pointer(handle, 0, 5, 0, q.now));
+        let e = &sink.scene.as_ref().unwrap().engine;
+        assert!(!e.is_secondary_grabbed());
+        assert_eq!(e.next_deadline_ns(), None);
+        assert!(!bm_scene_pointer(handle, 3, 35, 0, q.now));
+    }
+    for _ in 0..3 {
+        q.now += 16;
+        sink.scene.as_mut().unwrap().advance(&q).unwrap();
+    }
+    // The last hover was in the sky. Deliver all three reports before
+    // the next tick, as happens when a terminal coalesces SGR input.
+    unsafe {
+        assert!(bm_scene_pointer(handle, 0, 5, 11, q.now));
+        assert!(bm_scene_pointer(handle, 1, 25, 11, q.now + 6));
+        assert!(bm_scene_pointer(handle, 2, 41, 13, q.now + 12));
+        assert!(!bm_scene_pointer(handle, 1, 25, 11, q.now + 13));
+    }
+    let s = sink.scene.as_mut().unwrap();
+    assert!(!s.engine.is_secondary_grabbed());
+    assert_eq!(s.engine.environment_stock().drift_mass, stock);
+    for _ in 0..3 {
+        q.now += 16;
+        s.advance(&q).unwrap();
+    }
+    assert!(s.engine.world().snow_ref().hand.balls.held.is_none());
+    assert!(s.engine.environment_stock().drift_mass < stock);
+    assert!(s.engine.environment_stock().snowball_mass > 0.);
+}
+
+#[test]
+fn snow_rain_reversal_roll_and_thaw_use_one_world() {
+    let (mut sink, mut q, stock) = settled_front();
+    // First press without hover. Roll left so the ball clears the
+    // snowman spawn column before checking the three-tier stack.
     let handle = std::ptr::from_mut(&mut sink).cast();
     unsafe {
-        assert!(!bm_scene_pointer(handle, 1, 5, 11, q.now));
-        assert!(bm_scene_pointer(handle, 0, 5, 11, q.now));
-        for x in 6..25 {
+        assert!(!bm_scene_pointer(handle, 1, 25, 11, q.now));
+        assert!(bm_scene_pointer(handle, 0, 25, 11, q.now));
+        for x in (6..25).rev() {
+            q.now += 16;
+            sink.scene.as_mut().unwrap().advance(&q).unwrap();
             assert!(bm_scene_pointer(handle, 1, x, 11, q.now));
         }
-        assert!(bm_scene_pointer(handle, 2, 25, 11, q.now));
+        q.now += 16;
+        assert!(bm_scene_pointer(handle, 2, 5, 11, q.now));
     }
     let mut s = sink.scene.take().unwrap();
     assert!(!s.engine.is_secondary_grabbed());
+    // Consume the queued release through the normal frame clock.
+    for _ in 0..3 {
+        q.now += 16;
+        s.advance(&q).unwrap();
+    }
     assert!(s.engine.environment_stock().drift_mass < stock);
     assert!(s.engine.environment_stock().snowball_mass > 0.);
     q.snowman = true;
