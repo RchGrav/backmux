@@ -1,0 +1,261 @@
+/// Exported C11 ABI entry points (`@export("bt_*")`) over pure `bt` (`TIMING.md` §T1–§T3).
+namespace bt.cabi
+
+pub const STATUS_OK: i32 = 0
+pub const STATUS_ERR_INVALID_RATE: i32 = -1
+pub const STATUS_ERR_OVERFLOW: i32 = -2
+pub const STATUS_ERR_DEGENERATE_GESTURE: i32 = -3
+pub const STATUS_ERR_VECTOR_MISMATCH: i32 = -4
+pub const STATUS_ERR_MALFORMED_UTF8: i32 = -5
+pub const STATUS_ERR_LENGTH_MISMATCH: i32 = -6
+
+/// C11 flat struct layout for a 16 Hz beat coordinate, introspectable via `abi.C`.
+@repr(C) @derive(abi.C, Copy, Eq, Show)
+pub struct CBeatPosition {
+    pub beat: u64
+    pub offset_ns: u64
+}
+
+/// Returns the behavioral transport engine semantics version (`1`).
+@export("bt_semantics_version")
+pub fn semantics_version() -> u32 {
+    bt.ENGINE_SEMANTICS_VERSION
+}
+
+/// Computes `(beat, offset_ns) = divmod(elapsed_ns, 62_500_000)` over the C ABI.
+@export("bt_beat_divmod")
+pub fn c_beat_divmod(elapsed_ns: u64, mut out_beat: u64, mut out_offset_ns: u64) -> i32 {
+    let pos = bt.beat_divmod(elapsed_ns)
+    out_beat = pos.beat
+    out_offset_ns = pos.offset_ns
+    STATUS_OK
+}
+
+/// Advances a 240 Hz (`p = 240, q = 1`) rational phase accumulator by `delta_ns`, updating
+/// `inout_remainder_ns` (`0 <= rem < 1_000_000_000`) and writing `out_steps`.
+@export("bt_phase_advance_240hz")
+pub fn c_phase_advance_240hz(
+    delta_ns: u64,
+    mut inout_remainder_ns: u64,
+    mut out_steps: u64,
+) -> i32 {
+    if inout_remainder_ns >= bt.NS_PER_SECOND {
+        return STATUS_ERR_INVALID_RATE
+    }
+    let cp = bt.PhaseCheckpoint {
+        rate_p: 240
+        rate_q: 1
+        phase_q: 1
+        remainder_lo: inout_remainder_ns
+        remainder_hi: 0
+        total_steps: 0
+        elapsed_ns: 0
+        paused: false
+    }
+    let .Ok(clock) = (try bt.RationalPhaseClock.restore(cp)) else {
+        return STATUS_ERR_INVALID_RATE
+    }
+    let .Ok(step) = (try clock.advance(delta_ns)) else {
+        return STATUS_ERR_OVERFLOW
+    }
+    inout_remainder_ns = step.remainder.limbs[0]
+    out_steps = step.steps_delta
+    STATUS_OK
+}
+
+/// Computes `first_eligible_boundary = ceil(accepted_ns * rate_p / (1_000_000_000 * rate_q))`.
+@export("bt_first_eligible_boundary")
+pub fn c_first_eligible_boundary(
+    accepted_ns: u64,
+    rate_p: u64,
+    rate_q: u64,
+    mut out_boundary: u64,
+) -> i32 {
+    let .Ok(rate) = (try bt.RationalRate.new(rate_p, rate_q)) else {
+        return STATUS_ERR_INVALID_RATE
+    }
+    let .Ok(bnd) = (try bt.first_eligible_boundary(accepted_ns, rate)) else {
+        return STATUS_ERR_OVERFLOW
+    }
+    out_boundary = bnd
+    STATUS_OK
+}
+
+/// Computes canonical reduced horizontal stroke velocity `out_num / out_den` cells/s from
+/// parallel slices `cols` and `accepted_ns`.
+@export("bt_gesture_velocity_x")
+pub fn c_gesture_velocity_x(
+    cols: [i64],
+    accepted_ns: [u64],
+    mut out_num: i64,
+    mut out_den: u64,
+) -> i32 {
+    if cols.len() != accepted_ns.len() {
+        return STATUS_ERR_LENGTH_MISMATCH
+    }
+    if cols.len() < 2 {
+        return STATUS_ERR_DEGENERATE_GESTURE
+    }
+    let samples: Vec<bt.GestureSample> = Vec.with_capacity(cols.len())
+    for i in 0..cols.len() {
+        samples.push(bt.GestureSample {
+            kind: .Motion
+            col: cols[i]
+            row: 0
+            accepted_ns: accepted_ns[i]
+        })
+    }
+    let .Ok(vel) = (try bt.stroke_velocity_x(samples)) else {
+        return STATUS_ERR_DEGENERATE_GESTURE
+    }
+    out_num = vel.num
+    out_den = vel.den
+    STATUS_OK
+}
+
+/// Verifies `timing-vectors.json` UTF-8 bytes over the C ABI, writing verified boundary count
+/// and the 600 ms timeline simulation digest.
+@export("bt_verify_timing_vectors_json")
+pub fn c_verify_timing_vectors_json(
+    json_utf8: [u8],
+    mut out_boundaries_verified: u64,
+    mut out_timeline_digest: u64,
+) -> i32 {
+    let .Ok(text) = (try std.text.from_utf8_slice(json_utf8)) else {
+        return STATUS_ERR_MALFORMED_UTF8
+    }
+    let .Ok(summary) = (try bt.verify_timing_vectors(text)) else {
+        return STATUS_ERR_VECTOR_MISMATCH
+    }
+    out_boundaries_verified = summary.boundary_cases_verified
+    out_timeline_digest = summary.timeline_600ms_digest
+    STATUS_OK
+}
+
+/// Exercises BT2 sidecar + wire roundtrip with inverted `(sequence, offset_ns)` and checkpoint
+/// multi-tick post-restore trajectory equality over the C11 ABI.
+@export("bt_sidecar_checkpoint_selftest")
+pub fn c_sidecar_checkpoint_selftest(
+    seed: u64,
+    mut out_sidecar_bytes: u64,
+    mut out_final_digest: u64,
+) -> i32 {
+    let sim = bt.BehavioralSim.new(1, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, seed)
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let .Ok(e1) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else {
+        return STATUS_ERR_OVERFLOW
+    }
+    let .Ok(e2) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 1200, vy_milli: -200 })) else {
+        return STATUS_ERR_OVERFLOW
+    }
+    let .Ok(e3) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })) else {
+        return STATUS_ERR_OVERFLOW
+    }
+    let .Ok(_) = (try sim.admit_input(move e1)) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(_) = (try sim.admit_input(move e2)) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(_) = (try sim.admit_input(move e3)) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(_) = (try sim.advance_ns(20_000_000, true)) else { return STATUS_ERR_OVERFLOW }
+
+    let cp = sim.capture_checkpoint()
+    let recs: Vec<bt.BehaviorRecord> = [
+        .Checkpoint(bt.CheckpointRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 10 }
+            cut_beat_pos: bt.beat_divmod(cp.cut_ns)
+            snapshot: cp
+        }),
+    ]
+    let (bytes, _) = bt.encode_sidecar(recs, true)
+    out_sidecar_bytes = bytes.len()
+    let .Ok(dec) = (try bt.decode_sidecar(bytes)) else { return STATUS_ERR_VECTOR_MISMATCH }
+    let restored = match dec[0] {
+        .Checkpoint(cr) => {
+            let .Ok(rs) = (try bt.BehavioralSim.restore_checkpoint(cr.snapshot)) else {
+                return STATUS_ERR_VECTOR_MISMATCH
+            }
+            rs
+        }
+        _ => return STATUS_ERR_VECTOR_MISMATCH
+    }
+    let .Ok(_) = (try sim.advance_ns(100_000_000, false)) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(_) = (try restored.advance_ns(100_000_000, false)) else { return STATUS_ERR_OVERFLOW }
+    if sim.simulation_digest() != restored.simulation_digest() {
+        return STATUS_ERR_VECTOR_MISMATCH
+    }
+    out_final_digest = sim.simulation_digest_u64()
+    STATUS_OK
+}
+
+/// Exercises BT3 reconnect/seek/reverse across an irreversible step and 4-minute (`3,840`-beat)
+/// boundary over the C11 ABI, outputting the 4-minute cut digest and verified cache hit count.
+@export("bt_seek_reverse_selftest")
+pub fn c_seek_reverse_selftest(
+    seed: u64,
+    mut out_4min_digest: u64,
+    mut out_cache_hits: u64,
+) -> i32 {
+    let rate = bt.RATE_240_HZ
+    let world = bt.DEFAULT_WORLD_SPEC
+    let term = bt.TerminalArchive.new(80, 24)
+    let _ = term.push_output(0, std.bytes.of_str("init\n"), "init", 4, 0)
+    let sim = bt.BehavioralSim.new(1, 1, rate, world, seed)
+    sim.acknowledge_control_sequence(1)
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(2), rate)
+    let records: Vec<bt.BehaviorRecord> = [
+        .StreamStart(bt.StreamStartRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 1 }
+            timeline_id: 1
+            origin_ns: 0
+            semantics_version: bt.ENGINE_SEMANTICS_VERSION
+            package_digests: []
+            world
+            arithmetic: bt.DEFAULT_ARITHMETIC_POLICY
+            sim_rate: rate
+            beat_ns: bt.BEAT_NS
+            rng_algorithm: .Blake3SplitMix64V1
+            rng_root_seed: seed
+        }),
+    ]
+    let .Ok(e2) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(e3) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 1400, vy_milli: -200 })) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(e4) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })) else { return STATUS_ERR_OVERFLOW }
+    let inputs: Vec<bt.StampedInput> = [e2, e3, e4]
+    for i in 0..inputs.len() {
+        let inp = inputs[i]
+        let .Ok(_) = (try sim.admit_input(inp.clone())) else { return STATUS_ERR_OVERFLOW }
+        records.push(.ActiveInput(bt.ActiveInputRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: inp.sequence }
+            beat_pos: inp.beat_pos
+            arrival_ns: inp.arrival_ns
+            declared_unit: inp.declared_unit
+            target_id: inp.target_id
+            first_eligible_tick: inp.first_eligible_tick
+            effective_tick: inp.first_eligible_tick
+            boundary_phase: .PreBoundaryInputs
+            source_revision: inp.source_revision
+            atomic_group: inp.atomic_group
+            payload_ref_id: 0
+            payload: inp.payload
+        }))
+    }
+    let .Ok(_) = (try sim.advance_ns(100_000_000, true)) else { return STATUS_ERR_OVERFLOW }
+    sim.acknowledge_control_sequence(5)
+    let cut_100 = sim.capture_checkpoint()
+    records.push(.Checkpoint(bt.CheckpointRecord {
+        key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 5 }
+        cut_beat_pos: bt.beat_divmod(100_000_000)
+        snapshot: cut_100.clone()
+    }))
+    let .Ok(_) = (try sim.advance_ns(bt.WINDOW_4MIN_NS - 100_000_000, true)) else { return STATUS_ERR_OVERFLOW }
+    let cut_4min = sim.capture_checkpoint()
+
+    let .Ok(eng) = (try bt.SeekEngine.from_records(records, term, bt.PosU64(4))) else { return STATUS_ERR_VECTOR_MISMATCH }
+    let .Ok((s_4min, _, _)) = (try eng.seek_to_ns(bt.WINDOW_4MIN_NS, true)) else { return STATUS_ERR_VECTOR_MISMATCH }
+    let .Ok((s_100, _, _)) = (try eng.seek_to_ns(100_000_000, true)) else { return STATUS_ERR_VECTOR_MISMATCH }
+    let .Ok((s_100_hit, _, tel)) = (try eng.seek_to_ns(100_000_000, true)) else { return STATUS_ERR_VECTOR_MISMATCH }
+    if s_4min.state_digest != cut_4min.state_digest || s_100.state_digest != cut_100.state_digest || s_100_hit.state_digest != cut_100.state_digest {
+        return STATUS_ERR_VECTOR_MISMATCH
+    }
+    out_4min_digest = s_4min.state_digest_u64
+    out_cache_hits = tel.cache_hits
+    STATUS_OK
+}

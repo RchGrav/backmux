@@ -1,0 +1,448 @@
+/// Checked wide-integer (`uint.U128` / `uint.U256` & `std.u64.Wide`) rational phase accumulator
+/// and pause/speed-aware playback clock (`TIMING.md` §T1).
+namespace bt
+
+/// Positive rational simulation step rate `p / q` steps per second at 1x playback.
+@derive(Copy, Eq, Hash, Show)
+pub struct RationalRate {
+    pub p: PosU64
+    pub q: PosU64
+}
+
+/// Canonical 240 Hz integration rate (`240 / 1` steps/s = 15 steps per 16 Hz beat).
+pub const RATE_240_HZ: RationalRate = RationalRate { p: PosU64(240), q: PosU64(1) }
+
+/// Canonical 16 Hz beat rate (`16 / 1` beats/s).
+pub const RATE_16_HZ: RationalRate = RationalRate { p: PosU64(16), q: PosU64(1) }
+
+/// Constructs a validated `RationalRate` (`p >= 1`, `q >= 1`), failing `Error.ZeroRate` on zero.
+@inline
+pub fn RationalRate.new(p: u64, q: u64) -> RationalRate fails { Error } {
+    let .Some(pos_p) = PosU64.check(p) else { fail Error.ZeroRate }
+    let .Some(pos_q) = PosU64.check(q) else { fail Error.ZeroRate }
+    RationalRate { p: pos_p, q: pos_q }
+}
+
+/// Constructs an integer-Hz rate (`hz / 1` steps per second).
+@inline
+pub fn RationalRate.from_hz(hz: PosU64) -> RationalRate {
+    RationalRate { p: hz, q: PosU64(1) }
+}
+
+/// Exact numerator `p` as `u64`.
+@inline
+pub fn RationalRate.numerator(rate: RationalRate) -> u64 {
+    let v: u64 = rate.p
+    v
+}
+
+/// Exact denominator `q` as `u64`.
+@inline
+pub fn RationalRate.denominator_q(rate: RationalRate) -> u64 {
+    let v: u64 = rate.q
+    v
+}
+
+/// Exact phase denominator `D = 1_000_000_000 * q` in `uint.U128` (never overflows for any `q: u64`).
+@inline
+pub fn phase_denominator_u128(q: u64) -> uint.U128 requires q >= 1 {
+    let ns_u128 = uint.U128.from_u64(NS_PER_SECOND)
+    let q_u128 = uint.U128.from_u64(q)
+    ns_u128.wrapping_mul(q_u128)
+}
+
+/// Direct wide computation `(steps, remainder) = divmod(elapsed_ns * p, 1_000_000_000 * q)`
+/// from session origin using checked `uint.U128` / `uint.U256` intermediates.
+pub fn steps_from_origin_wide(elapsed_ns: u64, rate: RationalRate) -> (u64, uint.U128) fails { Error } {
+    let p = rate.numerator()
+    let q = rate.denominator_q()
+    let d = phase_denominator_u128(q)
+    let prod: uint.U256 = uint.U128.from_u64(elapsed_ns).mul_wide(uint.U128.from_u64(p))
+    let (quo, rem) = prod.div_rem_u128(d) catch {
+        std.DivByZero => fail Error.ZeroRate
+        std.Overflow => fail Error.Overflow
+    }
+    if quo.limbs[1] != 0 {
+        fail Error.Overflow
+    }
+    (quo.limbs[0], rem)
+}
+
+/// Fast single-word computation `(steps, remainder_u64)` when `q == 1` (`D = 1_000_000_000`)
+/// using `std.u64.mul_wide` and `std.u64.div_rem_wide`, falling back to `steps_from_origin_wide`
+/// when `hi >= D`.
+pub fn steps_from_origin_fast_q1(elapsed_ns: u64, p: PosU64) -> (u64, u64) fails { Error } {
+    let pv: u64 = p
+    let w = std.u64.mul_wide(elapsed_ns, pv)
+    if w.hi < NS_PER_SECOND {
+        let (steps, rem) = std.u64.div_rem_wide(w, NS_PER_SECOND) catch {
+            std.DivByZero => fail Error.ZeroRate
+            std.Overflow => fail Error.Overflow
+        }
+        return (steps, rem)
+    }
+    let (steps, rem_u128) = steps_from_origin_wide(elapsed_ns, RationalRate { p, q: PosU64(1) })?
+    (steps, rem_u128.limbs[0])
+}
+
+/// First eligible integration boundary `ceil(accepted_ns * p / D)` for an input accepted at
+/// `accepted_ns` (`TIMING.md` §T1: tick `k` starts at `k * D / p` ns).
+pub fn first_eligible_boundary(accepted_ns: u64, rate: RationalRate) -> u64 fails { Error } {
+    let (steps, rem) = steps_from_origin_wide(accepted_ns, rate)?
+    if rem == uint.U128.ZERO {
+        steps
+    } else {
+        steps.checked_add(1) catch { std.Overflow => fail Error.Overflow }
+    }
+}
+
+/// Exact floor nanosecond start `floor(tick * D / p)` and remainder `(tick * D) % p` for tick `k`.
+pub fn tick_start_ns(tick: u64, rate: RationalRate) -> (u64, u64) fails { Error } {
+    let p = rate.numerator()
+    let q = rate.denominator_q()
+    let d = phase_denominator_u128(q)
+    let prod: uint.U256 = uint.U128.from_u64(tick).mul_wide(d)
+    let (quo, rem) = prod.div_rem_u128(uint.U128.from_u64(p)) catch {
+        std.DivByZero => fail Error.ZeroRate
+        std.Overflow => fail Error.Overflow
+    }
+    if quo.limbs[1] != 0 {
+        fail Error.Overflow
+    }
+    (quo.limbs[0], rem.limbs[0])
+}
+
+/// Outcome of advancing a `RationalPhaseClock` by one delta.
+@derive(Copy, Eq, Show)
+pub struct PhaseStep {
+    pub steps_delta: u64
+    pub total_steps: u64
+    pub elapsed_ns: u64
+    pub remainder: uint.U128
+    pub denominator: uint.U128
+}
+
+/// Serializable checkpoint snapshot of a `RationalPhaseClock`'s exact phase state.
+@derive(Copy, Eq, Hash, Show)
+pub struct PhaseCheckpoint {
+    pub rate_p: u64
+    pub rate_q: u64
+    pub phase_q: u64
+    pub remainder_lo: u64
+    pub remainder_hi: u64
+    pub total_steps: u64
+    pub elapsed_ns: u64
+    pub paused: bool
+}
+
+/// Exact wide-integer rational phase accumulator retaining fractional phase remainder across
+/// irregular delta partitions, zero deltas, pauses, rate changes, and checkpoints.
+@derive(Copy, Eq, Show)
+pub struct RationalPhaseClock {
+    priv rate: RationalRate
+    priv phase_q: u64
+    priv remainder: uint.U128
+    priv total_steps: u64
+    priv elapsed_ns: u64
+    priv paused: bool
+}
+
+/// Creates a phase clock at session origin (`t = 0`, `steps = 0`, `remainder = 0`).
+@inline
+pub fn RationalPhaseClock.new(rate: RationalRate) -> RationalPhaseClock {
+    let q = rate.denominator_q()
+    RationalPhaseClock {
+        rate
+        phase_q: q
+        remainder: uint.U128.ZERO
+        total_steps: 0
+        elapsed_ns: 0
+        paused: false
+    }
+}
+
+@inline
+pub fn RationalPhaseClock.rate(clock: RationalPhaseClock) -> RationalRate { clock.rate }
+
+@inline
+pub fn RationalPhaseClock.total_steps(clock: RationalPhaseClock) -> u64 { clock.total_steps }
+
+@inline
+pub fn RationalPhaseClock.elapsed_ns(clock: RationalPhaseClock) -> u64 { clock.elapsed_ns }
+
+@inline
+pub fn RationalPhaseClock.remainder(clock: RationalPhaseClock) -> uint.U128 { clock.remainder }
+
+@inline
+pub fn RationalPhaseClock.phase_q(clock: RationalPhaseClock) -> u64 { clock.phase_q }
+
+@inline
+pub fn RationalPhaseClock.is_paused(clock: RationalPhaseClock) -> bool { clock.paused }
+
+@inline
+pub fn RationalPhaseClock.denominator(clock: RationalPhaseClock) -> uint.U128 {
+    phase_denominator_u128(clock.phase_q)
+}
+
+/// Pauses phase accumulation after settling `pending_delta_ns` at the active rate.
+/// Exact phase `remainder` is retained untouched while paused.
+pub fn RationalPhaseClock.pause(mut clock: RationalPhaseClock, pending_delta_ns: u64) -> PhaseStep fails { Error } {
+    let settled = if !clock.paused && pending_delta_ns > 0 {
+        clock.advance(pending_delta_ns)?
+    } else {
+        PhaseStep {
+            steps_delta: 0
+            total_steps: clock.total_steps
+            elapsed_ns: clock.elapsed_ns
+            remainder: clock.remainder
+            denominator: clock.denominator()
+        }
+    }
+    clock.paused = true
+    settled
+}
+
+/// Resumes phase accumulation from the exact saved remainder without phase jump.
+@inline
+pub fn RationalPhaseClock.resume(mut clock: RationalPhaseClock) {
+    clock.paused = false
+}
+
+/// Normalizes `phase_q` back toward `rate.q` whenever `phase_q > rate.q` and `remainder` shares
+/// a common factor with `phase_q / rate.q`.
+priv fn normalize_phase_denominator(mut clock: RationalPhaseClock) {
+    let target_q = clock.rate.denominator_q()
+    if clock.phase_q <= target_q { return }
+    let ratio = clock.phase_q / target_q
+    if ratio <= 1 { return }
+    let (_, rem_mod_ratio) = clock.remainder.div_rem_u64(ratio) catch {
+        std.DivByZero => return
+    }
+    let g = gcd_u64(rem_mod_ratio, ratio)
+    if g > 1 {
+        let (q_rem, _) = clock.remainder.div_rem_u64(g) catch {
+            std.DivByZero => return
+        }
+        clock.remainder = q_rem
+        clock.phase_q = clock.phase_q / g
+    }
+}
+
+/// Advances simulation time by `delta_ns` using checked wide-integer arithmetic:
+/// `(steps, remainder) = divmod(delta_ns * p + remainder, D)`.
+/// While paused, ignores `delta_ns` and preserves `remainder` and `elapsed_ns`.
+pub fn RationalPhaseClock.advance(mut clock: RationalPhaseClock, delta_ns: u64) -> PhaseStep fails { Error } {
+    if clock.paused {
+        return PhaseStep {
+            steps_delta: 0
+            total_steps: clock.total_steps
+            elapsed_ns: clock.elapsed_ns
+            remainder: clock.remainder
+            denominator: clock.denominator()
+        }
+    }
+    let new_elapsed = clock.elapsed_ns.checked_add(delta_ns) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    let p = clock.rate.numerator()
+    let q = clock.rate.denominator_q()
+
+    // Fast allocation-free 64-bit wide path when `phase_q == 1` (`D = 1_000_000_000`).
+    if clock.phase_q == 1 && clock.remainder.limbs[1] == 0 {
+        let prod = std.u64.mul_wide(delta_ns, p)
+        let (lo_sum, carry) = std.u64.carrying_add(prod.lo, clock.remainder.limbs[0], false)
+        let hi_sum = prod.hi + (if carry { 1 } else { 0 })
+        if hi_sum < NS_PER_SECOND {
+            let (step_delta, rem_u64) = std.u64.div_rem_wide(std.u64.Wide { hi: hi_sum, lo: lo_sum }, NS_PER_SECOND) catch {
+                std.DivByZero => fail Error.ZeroRate
+                std.Overflow => fail Error.Overflow
+            }
+            let new_total = clock.total_steps.checked_add(step_delta) catch {
+                std.Overflow => fail Error.Overflow
+            }
+            clock.elapsed_ns = new_elapsed
+            clock.total_steps = new_total
+            clock.remainder = uint.U128.from_u64(rem_u64)
+            return PhaseStep {
+                steps_delta: step_delta
+                total_steps: new_total
+                elapsed_ns: new_elapsed
+                remainder: clock.remainder
+                denominator: uint.U128.from_u64(NS_PER_SECOND)
+            }
+        }
+    }
+
+    let scale = clock.phase_q / q
+    let scaled_p = uint.U128.from_u64(p).checked_mul(uint.U128.from_u64(scale)) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    let d = phase_denominator_u128(clock.phase_q)
+    let numer: uint.U256 = uint.U128.from_u64(delta_ns).mul_add_wide(scaled_p, clock.remainder)
+    let (step_u128, new_rem) = numer.div_rem_u128(d) catch {
+        std.DivByZero => fail Error.ZeroRate
+        std.Overflow => fail Error.Overflow
+    }
+    if step_u128.limbs[1] != 0 {
+        fail Error.Overflow
+    }
+    let step_delta = step_u128.limbs[0]
+    let new_total = clock.total_steps.checked_add(step_delta) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    clock.elapsed_ns = new_elapsed
+    clock.total_steps = new_total
+    clock.remainder = new_rem
+    normalize_phase_denominator(mut clock)
+    PhaseStep {
+        steps_delta: step_delta
+        total_steps: new_total
+        elapsed_ns: new_elapsed
+        remainder: clock.remainder
+        denominator: clock.denominator()
+    }
+}
+
+/// Settles `pending_delta_ns` under the current rate FIRST, then switches to `new_rate` while
+/// preserving exact dimensionless fractional step phase `remainder / D`.
+pub fn RationalPhaseClock.change_rate(
+    mut clock: RationalPhaseClock,
+    pending_delta_ns: u64,
+    new_rate: RationalRate,
+) -> PhaseStep fails { Error } {
+    let settled = clock.advance(pending_delta_ns)?
+    let new_q = new_rate.denominator_q()
+    if clock.phase_q != new_q {
+        let common_q = lcm_u64(clock.phase_q, new_q)?
+        let mul_factor = common_q / clock.phase_q
+        let scaled_rem = clock.remainder.checked_mul(uint.U128.from_u64(mul_factor)) catch {
+            std.Overflow => fail Error.Overflow
+        }
+        clock.phase_q = common_q
+        clock.remainder = scaled_rem
+    }
+    clock.rate = new_rate
+    normalize_phase_denominator(mut clock)
+    settled
+}
+
+/// Captures an exact checkpoint snapshot of the phase accumulator.
+@inline
+pub fn RationalPhaseClock.checkpoint(clock: RationalPhaseClock) -> PhaseCheckpoint {
+    PhaseCheckpoint {
+        rate_p: clock.rate.numerator()
+        rate_q: clock.rate.denominator_q()
+        phase_q: clock.phase_q
+        remainder_lo: clock.remainder.limbs[0]
+        remainder_hi: clock.remainder.limbs[1]
+        total_steps: clock.total_steps
+        elapsed_ns: clock.elapsed_ns
+        paused: clock.paused
+    }
+}
+
+/// Restores a `RationalPhaseClock` from a `PhaseCheckpoint`, validating rate & remainder bounds.
+pub fn RationalPhaseClock.restore(cp: PhaseCheckpoint) -> RationalPhaseClock fails { Error } {
+    let rate = RationalRate.new(cp.rate_p, cp.rate_q)?
+    if cp.phase_q == 0 || (cp.phase_q % cp.rate_q) != 0 {
+        fail Error.CodecFault { at: 0, message: "invalid phase_q in checkpoint" }
+    }
+    let rem = uint.U128 { limbs: [cp.remainder_lo, cp.remainder_hi] }
+    let d = phase_denominator_u128(cp.phase_q)
+    if rem >= d {
+        fail Error.CodecFault { at: 0, message: "checkpoint phase remainder >= denominator" }
+    }
+    RationalPhaseClock {
+        rate
+        phase_q: cp.phase_q
+        remainder: rem
+        total_steps: cp.total_steps
+        elapsed_ns: cp.elapsed_ns
+        paused: cp.paused
+    }
+}
+
+/// Playback speed controller mapping wall-clock intervals at rational speed `speed_num / speed_den`
+/// (`0 / 1` when paused) onto exact simulation nanoseconds and `RationalPhaseClock` steps,
+/// settling each previous playback speed before changing it.
+@derive(Eq, Show)
+pub struct PlaybackClock {
+    pub sim_clock: RationalPhaseClock
+    priv speed_num: u64
+    priv speed_den: u64
+    priv sub_ns_rem: u64
+    priv wall_elapsed_ns: u64
+}
+
+/// Creates a 1x (`1 / 1`) playback controller driving a `RationalPhaseClock` at `sim_rate`.
+@inline
+pub fn PlaybackClock.new(sim_rate: RationalRate) -> PlaybackClock {
+    PlaybackClock {
+        sim_clock: RationalPhaseClock.new(sim_rate)
+        speed_num: 1
+        speed_den: 1
+        sub_ns_rem: 0
+        wall_elapsed_ns: 0
+    }
+}
+
+@inline
+pub fn PlaybackClock.wall_elapsed_ns(pb: view PlaybackClock) -> u64 { pb.wall_elapsed_ns }
+
+@inline
+pub fn PlaybackClock.sub_ns_remainder(pb: view PlaybackClock) -> (u64, u64) { (pb.sub_ns_rem, pb.speed_den) }
+
+/// Advances playback by `wall_delta_ns` at the active playback speed.
+pub fn PlaybackClock.advance_wall(mut pb: PlaybackClock, wall_delta_ns: u64) -> PhaseStep fails { Error } {
+    let next_wall = pb.wall_elapsed_ns.checked_add(wall_delta_ns) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    pb.wall_elapsed_ns = next_wall
+    if pb.speed_num == 0 || pb.sim_clock.is_paused() {
+        return pb.sim_clock.advance(0)?
+    }
+    let numer: uint.U256 = uint.U128.from_u64(wall_delta_ns).mul_add_wide(
+        uint.U128.from_u64(pb.speed_num),
+        uint.U128.from_u64(pb.sub_ns_rem),
+    )
+    let (sim_delta_u128, rem_u128) = numer.div_rem_u128(uint.U128.from_u64(pb.speed_den)) catch {
+        std.DivByZero => fail Error.ZeroRate
+        std.Overflow => fail Error.Overflow
+    }
+    if sim_delta_u128.limbs[1] != 0 {
+        fail Error.Overflow
+    }
+    pb.sub_ns_rem = rem_u128.limbs[0]
+    pb.sim_clock.advance(sim_delta_u128.limbs[0])?
+}
+
+/// Settles `pending_wall_delta_ns` under the current playback speed, then switches to
+/// `new_speed_num / new_speed_den` (`new_speed_den >= 1`; `new_speed_num == 0` pauses playback)
+/// while preserving any sub-nanosecond fractional remainder exactly.
+pub fn PlaybackClock.set_speed(
+    mut pb: PlaybackClock,
+    pending_wall_delta_ns: u64,
+    new_speed_num: u64,
+    new_speed_den: u64,
+) -> PhaseStep fails { Error } {
+    if new_speed_den == 0 {
+        fail Error.ZeroRate
+    }
+    let settled = pb.advance_wall(pending_wall_delta_ns)?
+    if pb.speed_den != new_speed_den {
+        let common = lcm_u64(pb.speed_den, new_speed_den)?
+        let factor = common / pb.speed_den
+        let scaled_rem = pb.sub_ns_rem.checked_mul(factor) catch {
+            std.Overflow => fail Error.Overflow
+        }
+        let g = gcd_u64(scaled_rem, common / new_speed_den)
+        pb.sub_ns_rem = scaled_rem / g
+        pb.speed_den = common / g
+        pb.speed_num = new_speed_num.checked_mul((common / g) / new_speed_den) catch {
+            std.Overflow => fail Error.Overflow
+        }
+    } else {
+        pb.speed_num = new_speed_num
+    }
+    settled
+}

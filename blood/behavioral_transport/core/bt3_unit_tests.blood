@@ -1,0 +1,446 @@
+/// Comprehensive unit tests for Stage BT3 (`TIMING.md` §T3):
+/// - Independent terminal & behavior advancement, silent-interval Progress coverage, lag/withheld
+///   visuals with live terminal responsiveness, and compatible-cut recovery preserving timing.
+/// - Reconnect resume by `(stream_epoch, sequence)`, duplicate discard, missing-range repair,
+///   bounded queue pressure (`Error.StreamGap`), presentation coalescing, display-only jitter/offset.
+/// - Keyframe seek, terminal reconstruction, reverse across irreversible operations with bounded
+///   window cache, zero recurring work at rest (`@budget(max_heap_allocs: 0)`).
+/// - Canonical state equality across ALL 12 matched-cut scenarios including 4-minute (3,840-beat)
+///   boundary, old/new geometry, equal-time events, worker jitter, and first-divergence reporting.
+namespace bt.bt3_unit_tests
+
+priv fn build_reference_scenario() -> (
+    bt.StreamStartRecord,
+    Vec<bt.BehaviorRecord>,
+    bt.TerminalArchive,
+    bt.CheckpointSnapshot,
+    bt.CheckpointSnapshot,
+    bt.CheckpointSnapshot,
+) fails { bt.Error } {
+    let rate = bt.RATE_240_HZ
+    let world = bt.DEFAULT_WORLD_SPEC
+    let seed: u64 = 0xB730_2026_CAFE_1234u64
+    let term = bt.TerminalArchive.new(80, 24)
+    let r1 = term.push_output(0, std.bytes.of_str("init\r\n"), "init", 4, 0)
+    let r2 = term.push_output(50_000_000, std.bytes.of_str("burst\r\n"), "burst", 5, 1)
+    let r3 = term.push_resize(150_000_000, 120, 40)
+    let r4 = term.push_output(bt.WINDOW_4MIN_NS, std.bytes.of_str("4min\r\n"), "4min", 4, 2)
+
+    let ss = bt.StreamStartRecord {
+        key: bt.RecordKey { session_id: 30, stream_epoch: 1, sequence: 1 }
+        timeline_id: 1
+        origin_ns: 0
+        semantics_version: bt.ENGINE_SEMANTICS_VERSION
+        package_digests: []
+        world
+        arithmetic: bt.DEFAULT_ARITHMETIC_POLICY
+        sim_rate: rate
+        beat_ns: bt.BEAT_NS
+        rng_algorithm: .Blake3SplitMix64V1
+        rng_root_seed: seed
+    }
+
+    let sim = bt.BehavioralSim.new(30, 1, rate, world, seed)
+    sim.acknowledge_control_sequence(1)
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(2), rate)
+    let records: Vec<bt.BehaviorRecord> = [.StreamStart(ss.clone())]
+
+    // Equal-time inputs at t = 0 ns (seq 2, 3, 4): support_removed -> impulse (wakes sleeping stock
+    // with TTL=120 irreversible death!) -> release.
+    let e2 = stamper.stamp(0, 0, .Nanoseconds, 1, r1, 1, .SupportRemoved { target_id: 1 })?
+    let e3 = stamper.stamp(0, 0, .Nanoseconds, 1, r1, 1, .Impulse { target_id: 1, vx_milli: 1400, vy_milli: -250 })?
+    let e4 = stamper.stamp(0, 0, .Nanoseconds, 1, r1, 1, .Release { target_id: 1 })?
+    // Mid-run weather + plan transaction at t = 50 ms (seq 5, 6).
+    let e5 = stamper.stamp(50_000_000, 50_000_000, .Nanoseconds, 1, r2, 2, .Weather { wind_milli: 240, precip_rate_milli: 400 })?
+    let e6 = stamper.stamp(50_000_000, 50_000_000, .Nanoseconds, 1, r2, 2, .PlanTransaction { plan_id: 5, op_code: 1, arg: 300 })?
+    // Layout change after terminal resize at t = 150 ms (seq 7).
+    let e7 = stamper.stamp(150_000_000, 150_000_000, .Nanoseconds, 1, r3, 3, .LayoutSupport { cols: 120, rows: 40, region_id: 2 })?
+    // Event right on the 4-minute (`3,840`-beat = `240,000,000,000` ns) boundary (seq 8)!
+    let e8 = stamper.stamp(bt.WINDOW_4MIN_NS, bt.WINDOW_4MIN_NS, .Nanoseconds, 1, r4, 4, .Impulse { target_id: 1, vx_milli: 500, vy_milli: 100 })?
+
+    let inputs: Vec<bt.StampedInput> = [e2, e3, e4, e5, e6, e7, e8]
+    for i in 0..inputs.len() {
+        let inp = inputs[i]
+        let _ = sim.admit_input(inp.clone())?
+        records.push(.ActiveInput(bt.ActiveInputRecord {
+            key: bt.RecordKey { session_id: 30, stream_epoch: 1, sequence: inp.sequence }
+            beat_pos: inp.beat_pos
+            arrival_ns: inp.arrival_ns
+            declared_unit: inp.declared_unit
+            target_id: inp.target_id
+            first_eligible_tick: inp.first_eligible_tick
+            effective_tick: inp.first_eligible_tick
+            boundary_phase: .PreBoundaryInputs
+            source_revision: inp.source_revision
+            atomic_group: inp.atomic_group
+            payload_ref_id: 0
+            payload: inp.payload
+        }))
+    }
+
+    // Cut 1 at 100 ms (before TTL=120 particle expires!).
+    let _ = sim.advance_ns(100_000_000, true)?
+    sim.acknowledge_control_sequence(9)
+    let cut_100ms = sim.capture_checkpoint()
+    records.push(.Checkpoint(bt.CheckpointRecord {
+        key: bt.RecordKey { session_id: 30, stream_epoch: 1, sequence: 9 }
+        cut_beat_pos: bt.beat_divmod(100_000_000)
+        snapshot: cut_100ms.clone()
+    }))
+
+    // Cut 2 at 600 ms (AFTER TTL=120 woken particle has irreversibly died and fluid damped!).
+    let _ = sim.advance_ns(500_000_000, true)?
+    sim.acknowledge_control_sequence(10)
+    let cut_600ms = sim.capture_checkpoint()
+    records.push(.Checkpoint(bt.CheckpointRecord {
+        key: bt.RecordKey { session_id: 30, stream_epoch: 1, sequence: 10 }
+        cut_beat_pos: bt.beat_divmod(600_000_000)
+        snapshot: cut_600ms.clone()
+    }))
+
+    // Silent-interval Progress coverage leading up to the 4-minute (`3,840`-beat) boundary!
+    sim.acknowledge_control_sequence(11)
+    records.push(.Progress(bt.ProgressRecord {
+        key: bt.RecordKey { session_id: 30, stream_epoch: 1, sequence: 11 }
+        committed_beat_pos: bt.beat_divmod(bt.WINDOW_4MIN_NS - bt.BEAT_NS)
+        last_contiguous_seq: 7
+        committed_tick: (bt.WINDOW_4MIN_BEATS - 1) * 15
+        required_source_revisions: [bt.SourceRevisionRef { stream_id: 0, revision: r3 }]
+    }))
+
+    // Cut 3 right at the 4-minute boundary (`240,000,000,000` ns = beat 3,840 = tick 57,600)!
+    let _ = sim.advance_ns(bt.WINDOW_4MIN_NS - 600_000_000, true)?
+    let cut_4min = sim.capture_checkpoint()
+    assert bt.is_4min_boundary(bt.beat_divmod(cut_4min.cut_ns))
+    assert cut_4min.committed_tick == 57_600
+    (ss, records, term, cut_100ms, cut_600ms, cut_4min)
+}
+
+test "BT3 independent stream sync, silent interval coverage, lag withholding, and compatible-cut recovery" {
+    let sc = bt.SyncCoordinator.new(50_000_000)
+    // Terminal advances to rev 1 at 100 ms; behavior covers 100 ms via silent interval Progress.
+    sc.advance_terminal(1, 100_000_000)
+    sc.update_behavior_coverage(1, 100_000_000, 1, [])
+    let d1 = sc.diagnostics()
+    assert d1.exact_cut_ns == 100_000_000 && !d1.dependent_visuals_withheld && d1.terminal_responsive
+
+    // Terminal races ahead to rev 2 at 300 ms while behavior has a missing range [2..3] and lags!
+    sc.advance_terminal(2, 300_000_000)
+    sc.update_behavior_coverage(1, 100_000_000, 1, [bt.SeqRange { start_seq: 2, end_seq: 3 }])
+    sc.advance_terminal(3, 350_000_000)
+    let d2 = sc.diagnostics()
+    assert d2.terminal_responsive
+    assert sc.terminal_events_applied_while_lagging >= 1
+    assert d2.lag_ns == 250_000_000
+    assert d2.dependent_visuals_withheld
+    assert d2.missing_ranges.len() == 1 && d2.missing_ranges[0].start_seq == 2
+    assert d2.recovery_cut_ns == .Some(100_000_000)
+
+    // Missing range arrives with silent coverage up to 350 ms referencing rev 3 -> recovers cleanly!
+    let recoveries_before = sc.recoveries_completed
+    sc.update_behavior_coverage(4, 350_000_000, 3, [])
+    let d3 = sc.diagnostics()
+    assert !d3.dependent_visuals_withheld
+    assert d3.exact_cut_ns == 350_000_000
+    assert sc.recoveries_completed == recoveries_before + 1
+
+    // Regression: stale coverage (`seq < contiguous_seq`) AND unresolved gaps must NEVER advance exact_cut!
+    let sc2 = bt.SyncCoordinator.new(50_000_000)
+    sc2.advance_terminal(1, 100)
+    sc2.advance_terminal(2, 400)
+    sc2.update_behavior_coverage(2, 100, 1, [])
+    assert sc2.exact_presentation_cut_ns() == 100
+
+    // Stale seq 1 claiming 300 ns with missing seq 3 must NOT advance exact_cut from 100 -> 300!
+    sc2.update_behavior_coverage(1, 300, 1, [bt.SeqRange { start_seq: 3, end_seq: 3 }])
+    assert sc2.exact_presentation_cut_ns() == 100
+    assert sc2.diagnostics().dependent_visuals_withheld
+
+    // Even non-stale seq 2 claiming 300 ns while missing seq 3 must NOT advance exact_cut!
+    sc2.update_behavior_coverage(2, 300, 1, [bt.SeqRange { start_seq: 3, end_seq: 3 }])
+    assert sc2.exact_presentation_cut_ns() == 100
+    assert sc2.diagnostics().dependent_visuals_withheld
+
+    // Once seq 3 resolves the gap cleanly, exact_cut advances to 300!
+    sc2.update_behavior_coverage(3, 300, 2, [])
+    assert sc2.exact_presentation_cut_ns() == 300
+    assert !sc2.diagnostics().dependent_visuals_withheld
+}
+
+priv fn mk_test_input(seq: u64, t_ns: u64) -> bt.BehaviorRecord {
+    bt.BehaviorRecord.ActiveInput(bt.ActiveInputRecord {
+        key: bt.RecordKey { session_id: 30, stream_epoch: 1, sequence: seq }
+        beat_pos: bt.beat_divmod(t_ns)
+        arrival_ns: t_ns
+        declared_unit: .Nanoseconds
+        target_id: 1
+        first_eligible_tick: bt.first_eligible_boundary(t_ns, bt.RATE_240_HZ) ?? 0
+        effective_tick: bt.first_eligible_boundary(t_ns, bt.RATE_240_HZ) ?? 0
+        boundary_phase: .PreBoundaryInputs
+        source_revision: 1
+        atomic_group: 1
+        payload_ref_id: 0
+        payload: .Impulse { target_id: 1, vx_milli: 100, vy_milli: 0 }
+    })
+}
+
+test "BT3 reconnect resume, dedup, missing-range repair, bounded queue gap, presentation coalescing, and display-only pacing" {
+    // 1. Strict bounded queue cap enforcement (capacity = 1): NO gap-head or in-order bypass!
+    let rx_cap1 = bt.ReconnectReceiver.new(30, 1, bt.PosU64(1))
+    assert rx_cap1.admit_record(mk_test_input(2, 10_000_000))?
+    assert rx_cap1.buffered_len() == 1
+    // Receiving seq 1 while cap=1 is full MUST NOT push buffered_len to 2; must report StreamGap!
+    let cap1_gap = try rx_cap1.admit_record(mk_test_input(1, 0))
+    assert cap1_gap.is_err() && rx_cap1.buffered_len() == 1
+    // Explicit backpressure recovery drops stalled out-of-order tail and replays cleanly within cap=1!
+    assert rx_cap1.drop_uncommitted_after_gap() == 1 && rx_cap1.buffered_len() == 0
+    assert rx_cap1.admit_record(mk_test_input(1, 0))?
+    assert rx_cap1.buffered_len() == 1
+    // Successive in-order seq 2 without draining MUST ALSO respect cap=1!
+    let cap1_in_order = try rx_cap1.admit_record(mk_test_input(2, 10_000_000))
+    assert cap1_in_order.is_err() && rx_cap1.buffered_len() == 1
+    let drained1 = rx_cap1.drain_contiguous()
+    assert drained1.len() == 1 && rx_cap1.buffered_len() == 0
+    assert rx_cap1.admit_record(mk_test_input(2, 10_000_000))?
+    assert rx_cap1.drain_contiguous().len() == 1
+
+    // 2. Reorder + dedup + missing-range repair + overflow under cap = 5.
+    let rx = bt.ReconnectReceiver.new(30, 1, bt.PosU64(5))
+
+    // Deliver seq 1, then seq 4 (gap [2..3]), then duplicate seq 4, then seq 3!
+    assert rx.admit_record(mk_test_input(1, 0))?
+    assert rx.admit_record(mk_test_input(4, 30_000_000))?
+    assert !rx.admit_record(mk_test_input(4, 30_000_000))?
+    assert rx.admit_record(mk_test_input(3, 20_000_000))?
+    assert rx.duplicate_drops == 1
+    let cur = rx.resume_cursor()
+    assert cur.last_contiguous_seq == 1 && cur.missing_ranges.len() == 1
+    assert cur.missing_ranges[0] == bt.SeqRange { start_seq: 2, end_seq: 2 }
+
+    // Drain only yields contiguous seq 1; seq 3 and seq 4 stay blocked behind missing seq 2!
+    let d1 = rx.drain_contiguous()
+    assert d1.len() == 1 && d1[0].key().sequence == 1
+    assert rx.buffered_len() == 2
+
+    // Fill to 4 buffered ([3, 4, 5, 6]); leave 1 slot for gap-fill seq 2, test cap=5 overflow on seq 8!
+    assert rx.admit_record(mk_test_input(5, 40_000_000))?
+    assert rx.admit_record(mk_test_input(6, 50_000_000))?
+    assert rx.buffered_len() == 4
+    // Reconnect delivers missing seq 2 (fits within cap = 5!) -> contiguous jumps to 6!
+    let (wf2, _) = bt.encode_wire_frame(mk_test_input(2, 10_000_000))
+    assert rx.admit_wire_frame(wf2.bytes)?
+    assert rx.buffered_len() == 5 && rx.contiguous_seq() == 6
+    // Trying to admit seq 7 before draining overflows strict cap = 5 with explicit Error.StreamGap!
+    let ovf = try rx.admit_record(mk_test_input(7, 60_000_000))
+    assert ovf.is_err() && rx.explicit_gap_errors == 1 && rx.buffered_len() == 5
+
+    let d2 = rx.drain_contiguous()
+    assert d2.len() == 5
+    for i in 0..5 {
+        assert d2[i].key().sequence == i + 2
+    }
+
+    // Presentation queue coalesces superseded frames cleanly without dropping simulation inputs.
+    let pq = bt.PresentationQueue.new(bt.PosU64(2))
+    pq.submit(bt.PresentationJob { cut_ns: 10_000_000, committed_tick: 2, state_digest_u64: 11, viewport_cols: 80, viewport_rows: 24 })
+    pq.submit(bt.PresentationJob { cut_ns: 20_000_000, committed_tick: 4, state_digest_u64: 22, viewport_cols: 80, viewport_rows: 24 })
+    pq.submit(bt.PresentationJob { cut_ns: 30_000_000, committed_tick: 7, state_digest_u64: 33, viewport_cols: 80, viewport_rows: 24 })
+    let popped = pq.pop_latest_coalesced()
+    assert popped is .Some(j) && j.cut_ns == 30_000_000
+    assert pq.coalesced_count >= 2
+
+    // Display-only jitter buffer & clock offset estimator tracks lag/uncertainty separately from sim.
+    let pacing = bt.DisplayPacingEstimator.new(4_000_000, 40_000_000)
+    pacing.observe_packet(100_000_000, 105_000_000, 6_000_000)
+    pacing.observe_packet(150_000_000, 162_000_000, 10_000_000)
+    assert pacing.clock_uncertainty_ns > 0 && pacing.jitter_buffer_ns >= 4_000_000
+    assert pacing.display_target_local_ns(200_000_000) > 200_000_000
+}
+
+test "BT3 canonical cut equality across uninterrupted, late-join, seek, reverse, reconnect, reorder, dups, worker jitter, geometry, and 4-min boundary" {
+    let (_, records, term, cut_100ms, cut_600ms, cut_4min) = build_reference_scenario()?
+
+    // 1. SeekEngine forward, repeated seek, and REVERSE across irreversible TTL expiration!
+    let seek_eng = bt.SeekEngine.from_records(records, term, bt.PosU64(4))?
+    let (s_4min, t_4min, tel_4min) = seek_eng.seek_to_ns(bt.WINDOW_4MIN_NS, true)?
+    assert bt.diff_snapshots(cut_4min, s_4min) is .None
+    assert t_4min.cols == 120 && t_4min.rows == 40
+    assert tel_4min.checkpoint_size_bytes > 0
+
+    // Reverse from 4-min back to 600 ms, then reverse across irreversible TTL death back to 100 ms!
+    let (s_600, _, _) = seek_eng.seek_to_ns(600_000_000, true)?
+    assert bt.diff_snapshots(cut_600ms, s_600) is .None
+    let (s_100, t_100, _) = seek_eng.seek_to_ns(100_000_000, true)?
+    assert bt.diff_snapshots(cut_100ms, s_100) is .None
+    // Notice at 100 ms old terminal geometry (80x24) is reconstructed AND woken kind=2 particle
+    // (which irreversibly expired by 600 ms!) is restored cleanly by reverse replay!
+    assert t_100.cols == 80 && t_100.rows == 24
+    let alive_at_100 = for i in 0..s_100.particles.len() {
+        if s_100.particles[i].kind == 2 { break true }
+    } else { false }
+    let alive_at_600 = for i in 0..s_600.particles.len() {
+        if s_600.particles[i].kind == 2 { break true }
+    } else { false }
+    assert alive_at_100 && !alive_at_600
+
+    // Repeated reverse/seek hits bounded recent-window cache (`cache_hits >= 1`, `cache_len <= 4`)!
+    let (s_100_cached, _, tel_hit) = seek_eng.seek_to_ns(100_000_000, true)?
+    assert tel_hit.used_cache && tel_hit.cache_hits >= 1 && seek_eng.cache_len() <= 4
+    assert bt.diff_snapshots(cut_100ms, s_100_cached) is .None
+
+    // 2. Late join (snapshot at 100 ms + scrambled/duplicated suffix) -> identical 600 ms & 4-min cuts!
+    let late_rx = bt.ReconnectReceiver.new(30, 1, bt.PosU64(64))
+    let suffix: Vec<bt.BehaviorRecord> = []
+    for i in 0..records.len() {
+        let k = records[i].key()
+        if k.sequence >= 5 {
+            suffix.push(records[i].clone())
+            // Inject duplicate suffix records and pre-snapshot stale records!
+            suffix.push(records[i].clone())
+        }
+    }
+    let (late_sim, _, fresh1) = late_rx.apply_snapshot_and_suffix_once(cut_100ms, suffix, bt.WINDOW_4MIN_NS, true)?
+    assert fresh1
+    assert bt.diff_snapshots(cut_4min, late_sim.capture_checkpoint()) is .None
+    // Second redelivery of the exact same snapshot + suffix is idempotent (`fresh2 == false`, same digest)!
+    let (late_sim2, _, fresh2) = late_rx.apply_snapshot_and_suffix_once(cut_100ms, suffix, bt.WINDOW_4MIN_NS, true)?
+    assert !fresh2
+    assert bt.diff_snapshots(cut_4min, late_sim2.capture_checkpoint()) is .None
+
+    // 3. Reconnect + packet reordering + duplicates over multiplexed wire frames -> identical 4-min cut!
+    let frames: Vec<bt.WireFrame> = []
+    for i in 0..records.len() {
+        let (wf, _) = bt.encode_wire_frame(records[i])
+        frames.push(wf.clone())
+        if (i % 2) == 0 {
+            frames.push(wf)
+        }
+    }
+    // Reverse wire frame arrival order to stress reordering!
+    let rev_frames: Vec<bt.WireFrame> = []
+    let ri = frames.len()
+    while ri > 0 {
+        ri -= 1
+        rev_frames.push(frames[ri].clone())
+    }
+    let (wire_ordered, dups) = bt.decode_wire_frames_ordered(rev_frames)?
+    assert dups > 0
+    let wire_seek = bt.SeekEngine.from_records(wire_ordered, term, bt.PosU64(4))?
+    let (wire_4min, _, _) = wire_seek.seek_to_ns(bt.WINDOW_4MIN_NS, true)?
+    assert bt.diff_snapshots(cut_4min, wire_4min) is .None
+
+    // 4. Worker jitter (`PoolTasks` parallel frame encode/decode) -> identical 4-min cut!
+    provide { std.tasks.PoolTasks } {
+        let idxs: Vec<u64> = []
+        for i in 0..records.len() { idxs.push(i) }
+        let encoded_bytes = std.tasks.par_map(idxs, { idx =>
+            let (wf, _) = bt.encode_wire_frame(records[idx])
+            wf.bytes
+        })
+        let asm = bt.RecordAssembler.new()
+        let j = encoded_bytes.len()
+        while j > 0 {
+            j -= 1
+            let (_, r) = bt.decode_wire_frame(encoded_bytes[j])?
+            let _ = asm.push(move r)
+        }
+        let jitter_seek = bt.SeekEngine.from_records(asm.into_ordered(), term, bt.PosU64(4))?
+        let (jitter_4min, _, _) = jitter_seek.seek_to_ns(bt.WINDOW_4MIN_NS, true)?
+        assert bt.diff_snapshots(cut_4min, jitter_4min) is .None
+    }
+
+    // 5. Different viewer geometry / native vs browser client projection -> identical canonical state!
+    // Viewer A renders at 80x24 with 4ms jitter buffer; Viewer B renders at 200x60 with 30ms jitter buffer.
+    let pacing_native = bt.DisplayPacingEstimator.new(4_000_000, 16_000_000)
+    let pacing_browser = bt.DisplayPacingEstimator.new(30_000_000, 60_000_000)
+    pacing_native.observe_packet(100_000_000, 102_000_000, 2_000_000)
+    pacing_browser.observe_packet(100_000_000, 128_000_000, 24_000_000)
+    assert pacing_native.display_target_local_ns(600_000_000) != pacing_browser.display_target_local_ns(600_000_000)
+    // Both viewers observe identical canonical simulation digest at 600 ms regardless of viewport!
+    let (v_native, _, _) = seek_eng.seek_to_ns(600_000_000, true)?
+    let (v_browser, _, _) = wire_seek.seek_to_ns(600_000_000, true)?
+    assert v_native.state_digest == v_browser.state_digest
+    assert bt.diff_snapshots(v_native, v_browser) is .None
+
+    // 6. First-divergence reporter identifies exact divergent field, tick, and sequence!
+    let broken = cut_600ms.clone()
+    broken.particles[0].vel_x_milli += 7
+    let div = bt.diff_snapshots(cut_600ms, broken)
+    assert div is .Some(d)
+        && d.field_name == "particles"
+        && d.cut_ns == 600_000_000
+        && d.tick == cut_600ms.committed_tick
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn poll_rest_hot_loop(sim: view bt.BehavioralSim, iterations: u64) -> u64 {
+    let work: u64 = 0
+    for _ in 0..iterations {
+        work += bt.rest_scheduled_work_units(sim)
+    }
+    work
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn advance_at_rest_4min_zero_alloc(mut sim: bt.BehavioralSim) -> u64 fails { bt.Error } {
+    sim.advance_ns(bt.WINDOW_4MIN_NS, true)?
+}
+
+test "BT3 zero recurring work at rest with @budget(0 allocs), O(1) anchored advance_ns(4min) == 0 ticks, and wake" {
+    let sim = bt.BehavioralSim.new(1, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+    assert sim.is_at_rest()
+    let scheduled = poll_rest_hot_loop(sim, 10_000)
+    assert scheduled == 0
+
+    // Advancing a full 4-minute window (57,600 ticks) at rest MUST integrate 0 ticks with 0 heap allocs!
+    let integrated = advance_at_rest_4min_zero_alloc(mut sim)?
+    assert integrated == 0
+    assert sim.integrated_ticks_total == 0
+    assert sim.skipped_idle_ticks_total == 57_600
+    assert sim.clock.elapsed_ns() == bt.WINDOW_4MIN_NS
+    assert sim.sequencer.committed_tick() == 57_600
+    assert sim.sequencer.phase() is .PostBoundaryInputs
+
+    // Waking on a new event right after 4 minutes computes elapsed time from anchor and runs physics cleanly!
+    let woke_dt = bt.wake_elapsed_from_anchor(1_000_000_000, 10_500_000_000)?
+    assert woke_dt == 9_500_000_000
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let e1 = stamper.stamp(bt.WINDOW_4MIN_NS, bt.WINDOW_4MIN_NS, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let e2 = stamper.stamp(bt.WINDOW_4MIN_NS, bt.WINDOW_4MIN_NS, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 1200, vy_milli: 0 })?
+    let e3 = stamper.stamp(bt.WINDOW_4MIN_NS, bt.WINDOW_4MIN_NS, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })?
+    let _ = sim.admit_input(move e1)?
+    let _ = sim.admit_input(move e2)?
+    let _ = sim.admit_input(move e3)?
+    assert !sim.is_at_rest()
+    let active_steps = sim.advance_ns(62_500_000, true)?
+    assert active_steps == 15 && sim.integrated_ticks_total == 15
+    assert sim.particles[0].pos_x_subcell > 0
+
+    // Exact-hit regression: resting sim + contiguous SupportRemoved at 1s (tick 240),
+    // advance_ns(1s, true) MUST skip 240 idle ticks AND commit SupportRemoved at boundary 240!
+    let sim_hit = bt.BehavioralSim.new(2, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+    let st_hit = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let ev_1s = st_hit.stamp(1_000_000_000, 1_000_000_000, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    assert ev_1s.first_eligible_tick == 240
+    let _ = sim_hit.admit_input(move ev_1s)?
+    let hit_integrated = sim_hit.advance_ns(1_000_000_000, true)?
+    assert hit_integrated == 0
+    assert sim_hit.skipped_idle_ticks_total == 240
+    assert sim_hit.sequencer.committed_tick() == 240
+    assert sim_hit.sequencer.phase() is .PostBoundaryInputs
+    assert sim_hit.operator.applied_input_count == 1
+    assert sim_hit.sequencer.pending_len() == 0
+    assert (sim_hit.particles[0].flags & 1) == 0
+
+    // Same exact-hit with settle_final_boundary=false stays at PreBoundaryInputs with input still pending!
+    let sim_pre = bt.BehavioralSim.new(3, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+    let st_pre = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let ev_pre = st_pre.stamp(1_000_000_000, 1_000_000_000, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let _ = sim_pre.admit_input(move ev_pre)?
+    let pre_integrated = sim_pre.advance_ns(1_000_000_000, false)?
+    assert pre_integrated == 0
+    assert sim_pre.sequencer.committed_tick() == 240
+    assert sim_pre.sequencer.phase() is .PreBoundaryInputs
+    assert sim_pre.operator.applied_input_count == 0
+    assert sim_pre.sequencer.pending_len() == 1
+}

@@ -1,0 +1,45 @@
+/// In-Blood unit tests for `bt.cabi` exported C11 functions and `abi.C` header generation.
+namespace bt.cabi.tests
+
+test "exported C ABI entry points compute exact beat, 24h phase, boundaries, and gesture velocities" {
+    assert bt.cabi.semantics_version() == 1
+
+    let decl = abi.C.c_decl(Option<bt.cabi.CBeatPosition>.None)
+    assert decl.contains("CBeatPosition") && decl.contains("uint64_t")
+
+    let beat: u64 = 0
+    let off: u64 = 0
+    assert bt.cabi.c_beat_divmod(86_400_000_000_000, mut beat, mut off) == bt.cabi.STATUS_OK
+    assert beat == 1_382_400 && off == 0
+
+    let rem: u64 = 0
+    let steps1: u64 = 0
+    assert bt.cabi.c_phase_advance_240hz(4_166_666, mut rem, mut steps1) == bt.cabi.STATUS_OK
+    assert steps1 == 0 && rem == 999_999_840
+
+    let steps2: u64 = 0
+    assert bt.cabi.c_phase_advance_240hz(1, mut rem, mut steps2) == bt.cabi.STATUS_OK
+    assert steps2 == 1 && rem == 80
+
+    let bnd: u64 = 0
+    assert bt.cabi.c_first_eligible_boundary(19_000_000, 240, 1, mut bnd) == bt.cabi.STATUS_OK
+    assert bnd == 5
+    assert bt.cabi.c_first_eligible_boundary(19_000_000, 0, 1, mut bnd) == bt.cabi.STATUS_ERR_INVALID_RATE
+
+    let cols: [i64; 4] = [0, 4, 8, 12]
+    let drag_ns: [u64; 4] = [1_000_000, 19_000_000, 37_000_000, 55_000_000]
+    let v_num: i64 = 0
+    let v_den: u64 = 0
+    assert bt.cabi.c_gesture_velocity_x(cols, drag_ns, mut v_num, mut v_den) == bt.cabi.STATUS_OK
+    assert v_num == 2000 && v_den == 9
+
+    let sc_bytes: u64 = 0
+    let cp_digest: u64 = 0
+    assert bt.cabi.c_sidecar_checkpoint_selftest(0xB720_2026, mut sc_bytes, mut cp_digest) == bt.cabi.STATUS_OK
+    assert sc_bytes > 0 && cp_digest != 0
+
+    let d4min: u64 = 0
+    let chits: u64 = 0
+    assert bt.cabi.c_seek_reverse_selftest(0xB730_2026, mut d4min, mut chits) == bt.cabi.STATUS_OK
+    assert d4min != 0 && chits >= 1
+}

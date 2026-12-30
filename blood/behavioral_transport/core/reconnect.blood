@@ -1,0 +1,296 @@
+/// Reconnect resume by `(stream_epoch, sequence)`, duplicate discard, missing-range recovery,
+/// bounded queue pressure with explicit `Error.StreamGap`, and idempotent single-application
+/// snapshot + suffix restoration (`TIMING.md` §T3).
+namespace bt
+
+/// Resume cursor sent on reconnect to recover missing ranges without replaying already-committed records.
+@derive(Eq, Show)
+pub struct ReconnectResumeCursor {
+    pub session_id: u64
+    pub stream_epoch: u64
+    pub last_contiguous_seq: u64
+    pub highest_seen_seq: u64
+    pub missing_ranges: Vec<SeqRange>
+}
+
+/// Bounded live stream receiver handling reconnects, duplicates, reordering, missing-range
+/// tracking, and idempotent snapshot + suffix application (`TIMING.md` §T3).
+pub struct ReconnectReceiver {
+    pub session_id: u64
+    pub stream_epoch: u64
+    priv max_buffered: u64
+    priv contiguous_seq: u64
+    priv highest_seen_seq: u64
+    priv seen: Set<u64>
+    priv buffered: Vec<BehaviorRecord>
+    priv applied_snapshot_cut: Option<(u64, u64)>
+    pub duplicate_drops: u64
+    pub reordered_count: u64
+    pub recovered_gap_fills: u64
+    pub explicit_gap_errors: u64
+}
+
+/// Creates a reconnect-capable receiver for `(session_id, stream_epoch)` with bounded queue `max_buffered`.
+pub fn ReconnectReceiver.new(
+    session_id: u64,
+    stream_epoch: u64,
+    max_buffered: PosU64,
+) -> ReconnectReceiver {
+    let cap: u64 = max_buffered
+    ReconnectReceiver {
+        session_id
+        stream_epoch
+        max_buffered: cap
+        contiguous_seq: 0
+        highest_seen_seq: 0
+        seen: Set.new()
+        buffered: []
+        applied_snapshot_cut: .None
+        duplicate_drops: 0
+        reordered_count: 0
+        recovered_gap_fills: 0
+        explicit_gap_errors: 0
+    }
+}
+
+@inline
+pub fn ReconnectReceiver.contiguous_seq(rx: view ReconnectReceiver) -> u64 { rx.contiguous_seq }
+
+@inline
+pub fn ReconnectReceiver.highest_seen_seq(rx: view ReconnectReceiver) -> u64 { rx.highest_seen_seq }
+
+@inline
+pub fn ReconnectReceiver.buffered_len(rx: view ReconnectReceiver) -> u64 { rx.buffered.len() }
+
+/// Computes all currently missing sequence ranges `(contiguous_seq, highest_seen_seq]` for repair.
+pub fn ReconnectReceiver.missing_ranges(rx: view ReconnectReceiver) -> Vec<SeqRange> {
+    let ranges: Vec<SeqRange> = []
+    if rx.highest_seen_seq <= rx.contiguous_seq {
+        return ranges
+    }
+    let in_gap = false
+    let gap_start: u64 = 0
+    let s = rx.contiguous_seq + 1
+    while s <= rx.highest_seen_seq {
+        let present = rx.seen.contains(s)
+        if !present && !in_gap {
+            in_gap = true
+            gap_start = s
+        } else if present && in_gap {
+            ranges.push(SeqRange { start_seq: gap_start, end_seq: s - 1 })
+            in_gap = false
+        }
+        s += 1
+    }
+    if in_gap {
+        ranges.push(SeqRange { start_seq: gap_start, end_seq: rx.highest_seen_seq })
+    }
+    ranges
+}
+
+/// Builds the reconnect resume cursor carrying `(session_id, stream_epoch, last_contiguous_seq)`
+/// and exact missing ranges to request from the peer/server.
+pub fn ReconnectReceiver.resume_cursor(rx: view ReconnectReceiver) -> ReconnectResumeCursor {
+    ReconnectResumeCursor {
+        session_id: rx.session_id
+        stream_epoch: rx.stream_epoch
+        last_contiguous_seq: rx.contiguous_seq
+        highest_seen_seq: rx.highest_seen_seq
+        missing_ranges: rx.missing_ranges()
+    }
+}
+
+priv fn advance_rx_contiguous(mut rx: ReconnectReceiver) {
+    loop (cur: u64 = rx.contiguous_seq) {
+        let next = cur + 1
+        if rx.seen.contains(next) {
+            continue(next)
+        } else {
+            rx.contiguous_seq = cur
+            break
+        }
+    }
+}
+
+/// Admits one decoded `BehaviorRecord` from the live wire or reconnect repair stream.
+/// - Rejects mismatched `(session_id, stream_epoch)` with `Error.IncompatibleStream`.
+/// - Discards duplicate `(stream_epoch, sequence)` silently (`returns false`, increments `duplicate_drops`).
+/// - Preserves committed order under bounded queue pressure; if full, fails explicitly with `Error.StreamGap`!
+pub fn ReconnectReceiver.admit_record(
+    mut rx: ReconnectReceiver,
+    move rec: BehaviorRecord,
+) -> bool fails { Error } {
+    let k = rec.key()
+    if k.session_id != rx.session_id || k.stream_epoch != rx.stream_epoch {
+        fail Error.IncompatibleStream { message: "record session/epoch does not match active receiver" }
+    }
+    if k.sequence == 0 {
+        fail Error.CodecFault { at: 0, message: "record sequence must be >= 1" }
+    }
+    if k.sequence <= rx.contiguous_seq || rx.seen.contains(k.sequence) {
+        rx.duplicate_drops += 1
+        return false
+    }
+    if rx.buffered.len() >= rx.max_buffered {
+        rx.explicit_gap_errors += 1
+        fail Error.StreamGap {
+            epoch: rx.stream_epoch
+            expected_seq: rx.contiguous_seq + 1
+            observed_seq: k.sequence
+        }
+    }
+    let was_gap_fill = k.sequence < rx.highest_seen_seq
+    if was_gap_fill {
+        rx.reordered_count += 1
+        rx.recovered_gap_fills += 1
+    }
+    if k.sequence > rx.highest_seen_seq {
+        rx.highest_seen_seq = k.sequence
+    }
+    let _ = rx.seen.insert(k.sequence)
+    rx.buffered.push(move rec)
+    // Maintain canonical ascending sequence order in `buffered`.
+    let idx = rx.buffered.len() - 1
+    while idx > 0 && rx.buffered[idx - 1].key().sequence > rx.buffered[idx].key().sequence {
+        rx.buffered.swap(idx - 1, idx)
+        idx -= 1
+    }
+    advance_rx_contiguous(mut rx)
+    true
+}
+
+/// Explicitly drops uncommitted out-of-order tail records (`sequence > contiguous_seq`) to relieve
+/// backpressure when the bounded queue is full behind an unrecovered gap, rewinding `highest_seen_seq`
+/// to `contiguous_seq` so reconnect repair re-delivers them cleanly in order. Returns dropped count.
+pub fn ReconnectReceiver.drop_uncommitted_after_gap(mut rx: ReconnectReceiver) -> u64 {
+    let kept: Vec<BehaviorRecord> = []
+    let dropped: u64 = 0
+    let limit = rx.contiguous_seq
+    let taken = std.mem.take(mut rx.buffered)
+    for rec in move taken {
+        let s = rec.key().sequence
+        if s <= limit {
+            kept.push(move rec)
+        } else {
+            let _ = rx.seen.remove(s)
+            dropped += 1
+        }
+    }
+    rx.buffered = kept
+    rx.highest_seen_seq = rx.contiguous_seq
+    dropped
+}
+
+/// Decodes and admits one raw multiplexed wire frame (`BTWF`).
+pub fn ReconnectReceiver.admit_wire_frame(
+    mut rx: ReconnectReceiver,
+    frame_bytes: [u8],
+) -> bool fails { Error } {
+    let (_, rec) = decode_wire_frame(frame_bytes)?
+    rx.admit_record(move rec)?
+}
+
+/// Drains ONLY the contiguous ready prefix (`sequence <= contiguous_seq`) in strict canonical order.
+/// Any record sitting behind a missing sequence remains buffered until the gap is repaired!
+pub fn ReconnectReceiver.drain_contiguous(mut rx: ReconnectReceiver) -> Vec<BehaviorRecord> {
+    let ready: Vec<BehaviorRecord> = []
+    let remaining: Vec<BehaviorRecord> = []
+    let limit = rx.contiguous_seq
+    let taken = std.mem.take(mut rx.buffered)
+    for rec in move taken {
+        if rec.key().sequence <= limit {
+            ready.push(move rec)
+        } else {
+            remaining.push(move rec)
+        }
+    }
+    rx.buffered = remaining
+    ready
+}
+
+/// Applies a late-join or reconnect `CheckpointSnapshot` plus its ordered suffix records
+/// **at most once** (idempotent against duplicate snapshot + suffix re-delivery).
+/// Returns `(restored_sim, newly_applied_suffix_count, was_fresh_apply)`.
+pub fn ReconnectReceiver.apply_snapshot_and_suffix_once(
+    mut rx: ReconnectReceiver,
+    snap: view CheckpointSnapshot,
+    suffix: [BehaviorRecord],
+    target_ns: u64,
+    settle_final_boundary: bool,
+) -> (BehavioralSim, u64, bool) fails { Error } {
+    if snap.session_id != rx.session_id || snap.stream_epoch != rx.stream_epoch {
+        fail Error.IncompatibleStream { message: "snapshot session/epoch does not match receiver" }
+    }
+    let cut_id = (snap.stream_epoch, snap.last_contiguous_seq)
+    let fresh = match rx.applied_snapshot_cut {
+        .Some(prev) => prev != cut_id
+        .None => true
+    }
+    // Always validate and restore the snapshot deterministically.
+    let sim = BehavioralSim.restore_checkpoint(snap)?
+    // Advance receiver watermark to at least the snapshot's contiguous sequence so earlier
+    // retransmitted records are discarded as duplicates!
+    if snap.last_contiguous_seq > rx.contiguous_seq {
+        rx.contiguous_seq = snap.last_contiguous_seq
+    }
+    if snap.last_contiguous_seq > rx.highest_seen_seq {
+        rx.highest_seen_seq = snap.last_contiguous_seq
+    }
+    rx.applied_snapshot_cut = .Some(cut_id)
+
+    // Deduplicate and canonically order suffix records strictly AFTER `snap.last_contiguous_seq`.
+    let asm = RecordAssembler.new()
+    for i in 0..suffix.len() {
+        let k = suffix[i].key()
+        if k.session_id == rx.session_id && k.stream_epoch == rx.stream_epoch && k.sequence > snap.last_contiguous_seq {
+            let _ = asm.push(suffix[i].clone())
+        } else {
+            rx.duplicate_drops += 1
+        }
+    }
+    let ordered_suffix = asm.into_ordered()
+    let applied_inputs: u64 = 0
+    for i in 0..ordered_suffix.len() {
+        let rec = ordered_suffix[i]
+        let rseq = rec.key().sequence
+        let _ = rx.seen.insert(rseq)
+        if rseq > rx.highest_seen_seq {
+            rx.highest_seen_seq = rseq
+        }
+        if rec is .ActiveInput(inp) {
+            let stamped = StampedInput {
+                stream_epoch: inp.key.stream_epoch
+                sequence: inp.key.sequence
+                accepted_ns: beat_to_ns(inp.beat_pos)?
+                arrival_ns: inp.arrival_ns
+                declared_unit: inp.declared_unit
+                beat_pos: inp.beat_pos
+                first_eligible_tick: inp.first_eligible_tick
+                target_id: inp.target_id
+                source_revision: inp.source_revision
+                atomic_group: inp.atomic_group
+                payload: inp.payload
+            }
+            let committed = CommittedInput {
+                input: move stamped
+                effective_tick: inp.effective_tick
+                delayed: inp.effective_tick > inp.first_eligible_tick
+            }
+            if sim.admit_recorded(move committed)? {
+                applied_inputs += 1
+            }
+        } else {
+            let r_ns = beat_to_ns(rec.beat_pos())?
+            if r_ns <= target_ns {
+                sim.acknowledge_control_sequence(rseq)
+            }
+        }
+    }
+    advance_rx_contiguous(mut rx)
+    if target_ns > sim.clock.elapsed_ns() {
+        let _ = sim.advance_ns(target_ns - sim.clock.elapsed_ns(), settle_final_boundary)?
+    } else if settle_final_boundary && (sim.sequencer.phase() is .PreBoundaryInputs) {
+        let _ = sim.advance_ns(0, true)?
+    }
+    (sim, applied_inputs, fresh)
+}

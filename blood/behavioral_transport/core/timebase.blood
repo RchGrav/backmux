@@ -1,0 +1,355 @@
+/// Monotonic session timebase, exact unit scaling, separate clock telemetry, remote domain
+/// interval mapping, and 16 Hz beat indexing (`TIMING.md` §T1).
+namespace bt
+
+/// Nanoseconds per 16 Hz beat (`1_000_000_000 / 16 = 62_500_000` ns = 62.5 ms).
+pub const BEAT_NS: u64 = 62_500_000
+
+/// Number of 16 Hz beats in one 4-minute archive window (`240 s * 16 Hz = 3,840` beats).
+pub const WINDOW_4MIN_BEATS: u64 = 3_840
+
+/// Nanoseconds in one 4-minute window (`3,840 * 62,500,000 = 240,000,000,000` ns).
+pub const WINDOW_4MIN_NS: u64 = 240_000_000_000
+
+/// Nanoseconds in 24 hours (`86,400 * 1,000,000,000 = 86,400,000,000,000` ns).
+pub const DAY_24H_NS: u64 = 86_400_000_000_000
+
+pub const NS_PER_SECOND: u64 = 1_000_000_000
+pub const NS_PER_MILLI: u64 = 1_000_000
+pub const NS_PER_MICRO: u64 = 1_000
+
+/// Declared native integer representation unit of a time source.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum TimeUnit {
+    Nanoseconds
+    Microseconds
+    Milliseconds
+}
+
+/// Exact nanosecond multiplier for a declared `TimeUnit` (`1`, `1_000`, or `1_000_000`).
+@inline
+pub fn unit_scale_ns(unit: TimeUnit) -> u64 ensures { r => r == 1 || r == 1_000 || r == 1_000_000 } {
+    match unit {
+        .Nanoseconds => 1
+        .Microseconds => NS_PER_MICRO
+        .Milliseconds => NS_PER_MILLI
+    }
+}
+
+/// Scales raw integer source ticks in `unit` to exact integer nanoseconds without truncation.
+@inline
+pub fn scale_to_ns(raw_ticks: u64, unit: TimeUnit) -> u64 fails { Error } ensures { r => r >= raw_ticks || raw_ticks == 0 } {
+    let factor = unit_scale_ns(unit)
+    raw_ticks.checked_mul(factor) catch { std.Overflow => fail Error.Overflow }
+}
+
+/// 16 Hz beat coordinate `(beat, offset_ns)` where `offset_ns < 62_500_000`.
+/// A boundary event (`offset_ns == 0`) belongs to the new beat.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct BeatPosition {
+    pub beat: u64
+    pub offset_ns: u64
+}
+
+/// Exact `(beat, offset_ns) = divmod(elapsed_ns, 62_500_000)`.
+@inline
+pub fn beat_divmod(elapsed_ns: u64) -> BeatPosition ensures { r => r.offset_ns < 62_500_000 && r.beat * 62_500_000 + r.offset_ns == elapsed_ns } {
+    BeatPosition {
+        beat: elapsed_ns / BEAT_NS
+        offset_ns: elapsed_ns % BEAT_NS
+    }
+}
+
+/// Reconstructs elapsed session nanoseconds from a `BeatPosition` with checked overflow.
+@inline
+pub fn beat_to_ns(pos: BeatPosition) -> u64 fails { Error } requires pos.offset_ns < 62_500_000 {
+    let base = pos.beat.checked_mul(BEAT_NS) catch { std.Overflow => fail Error.Overflow }
+    base.checked_add(pos.offset_ns) catch { std.Overflow => fail Error.Overflow }
+}
+
+/// Returns the refined `BeatOffsetNs` (`< 62_500_000`) for a valid `BeatPosition`.
+@inline
+pub fn BeatPosition.refined_offset(pos: BeatPosition) -> Option<BeatOffsetNs> {
+    BeatOffsetNs.check(pos.offset_ns)
+}
+
+/// Returns the 0-based 4-minute window index (`3,840` beats per window).
+@inline
+pub fn window_4min_index(beat: u64) -> u64 {
+    beat / WINDOW_4MIN_BEATS
+}
+
+/// True when `pos` sits on an exact 4-minute (`3,840`-beat) archive window boundary.
+@inline
+pub fn is_4min_boundary(pos: BeatPosition) -> bool {
+    pos.offset_ns == 0 && (pos.beat % WINDOW_4MIN_BEATS) == 0
+}
+
+/// Clock quality and anomaly telemetry tracked separately from declared unit representation.
+@derive(Eq, Show)
+pub struct ClockTelemetry {
+    pub declared_unit: TimeUnit
+    pub declared_resolution_ns: u64
+    pub min_observed_step_ns: u64
+    pub last_sampling_delay_ns: u64
+    pub max_sampling_delay_ns: u64
+    pub last_arrival_jitter_ns: u64
+    pub max_arrival_jitter_ns: u64
+    pub sample_count: u64
+    pub non_monotonic_rejections: u64
+    pub clamped_backward_jumps: u64
+    pub max_backward_jump_ns: u64
+}
+
+/// Validated session timestamp preserving declared precision and distinct acquisition vs arrival.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct StampedTime {
+    pub elapsed_ns: u64
+    pub arrival_ns: u64
+    pub declared_unit: TimeUnit
+    pub beat_pos: BeatPosition
+}
+
+/// Authoritative session monotonic timebase anchored at `origin_ns`.
+@derive(Eq, Show)
+pub struct MonotonicTimebase {
+    priv origin_ns: u64
+    priv last_elapsed_ns: u64
+    priv last_arrival_ns: u64
+    priv has_samples: bool
+    pub telemetry: ClockTelemetry
+}
+
+/// Creates a fresh monotonic session timebase anchored at `origin_raw_ticks` in `declared_unit`.
+pub fn MonotonicTimebase.new(origin_raw_ticks: u64, declared_unit: TimeUnit, declared_resolution_ns: u64) -> MonotonicTimebase fails { Error } {
+    let origin_ns = scale_to_ns(origin_raw_ticks, declared_unit)?
+    let res = if declared_resolution_ns == 0 { unit_scale_ns(declared_unit) } else { declared_resolution_ns }
+    MonotonicTimebase {
+        origin_ns
+        last_elapsed_ns: 0
+        last_arrival_ns: 0
+        has_samples: false
+        telemetry: ClockTelemetry {
+            declared_unit
+            declared_resolution_ns: res
+            min_observed_step_ns: 0
+            last_sampling_delay_ns: 0
+            max_sampling_delay_ns: 0
+            last_arrival_jitter_ns: 0
+            max_arrival_jitter_ns: 0
+            sample_count: 0
+            non_monotonic_rejections: 0
+            clamped_backward_jumps: 0
+            max_backward_jump_ns: 0
+        }
+    }
+}
+
+/// Returns the latest accepted elapsed session time in nanoseconds.
+@inline
+pub fn MonotonicTimebase.last_elapsed_ns(tb: view MonotonicTimebase) -> u64 {
+    tb.last_elapsed_ns
+}
+
+/// Returns the session origin in nanoseconds of the source domain.
+@inline
+pub fn MonotonicTimebase.origin_ns(tb: view MonotonicTimebase) -> u64 {
+    tb.origin_ns
+}
+
+priv fn record_forward_telemetry(
+    mut tb: MonotonicTimebase,
+    elapsed_ns: u64,
+    arrival_ns: u64,
+) {
+    let sampling_delay = if arrival_ns >= elapsed_ns { arrival_ns - elapsed_ns } else { 0 }
+    tb.telemetry.last_sampling_delay_ns = sampling_delay
+    if sampling_delay > tb.telemetry.max_sampling_delay_ns {
+        tb.telemetry.max_sampling_delay_ns = sampling_delay
+    }
+    if tb.has_samples {
+        let source_delta = elapsed_ns - tb.last_elapsed_ns
+        if source_delta > 0 && (tb.telemetry.min_observed_step_ns == 0 || source_delta < tb.telemetry.min_observed_step_ns) {
+            tb.telemetry.min_observed_step_ns = source_delta
+        }
+        let arrival_delta = if arrival_ns >= tb.last_arrival_ns { arrival_ns - tb.last_arrival_ns } else { 0 }
+        let jitter = if arrival_delta >= source_delta { arrival_delta - source_delta } else { source_delta - arrival_delta }
+        tb.telemetry.last_arrival_jitter_ns = jitter
+        if jitter > tb.telemetry.max_arrival_jitter_ns {
+            tb.telemetry.max_arrival_jitter_ns = jitter
+        }
+    }
+    tb.last_elapsed_ns = elapsed_ns
+    if arrival_ns > tb.last_arrival_ns || !tb.has_samples {
+        tb.last_arrival_ns = arrival_ns
+    }
+    tb.has_samples = true
+    tb.telemetry.sample_count += 1
+}
+
+/// Converts a raw reading in `unit` to session-elapsed nanoseconds, failing `Error.NonMonotonic`
+/// if the reading falls before the session origin or before `last_elapsed_ns`.
+pub fn MonotonicTimebase.observe_strict(
+    mut tb: MonotonicTimebase,
+    raw_ticks: u64,
+    unit: TimeUnit,
+    arrival_elapsed_ns: u64,
+) -> StampedTime fails { Error } {
+    let abs_ns = scale_to_ns(raw_ticks, unit)?
+    if abs_ns < tb.origin_ns {
+        let jump = tb.origin_ns - abs_ns
+        tb.telemetry.non_monotonic_rejections += 1
+        if jump > tb.telemetry.max_backward_jump_ns {
+            tb.telemetry.max_backward_jump_ns = jump
+        }
+        fail Error.NonMonotonic { previous_ns: tb.last_elapsed_ns, attempted_ns: 0 }
+    }
+    let elapsed_ns = abs_ns - tb.origin_ns
+    if tb.has_samples && elapsed_ns < tb.last_elapsed_ns {
+        let jump = tb.last_elapsed_ns - elapsed_ns
+        tb.telemetry.non_monotonic_rejections += 1
+        if jump > tb.telemetry.max_backward_jump_ns {
+            tb.telemetry.max_backward_jump_ns = jump
+        }
+        fail Error.NonMonotonic { previous_ns: tb.last_elapsed_ns, attempted_ns: elapsed_ns }
+    }
+    record_forward_telemetry(mut tb, elapsed_ns, arrival_elapsed_ns)
+    StampedTime {
+        elapsed_ns
+        arrival_ns: arrival_elapsed_ns
+        declared_unit: unit
+        beat_pos: beat_divmod(elapsed_ns)
+    }
+}
+
+/// Observes a reading while clamping non-monotonic backward jumps to `last_elapsed_ns` and
+/// returning `(stamped, was_clamped)`.
+pub fn MonotonicTimebase.observe_clamped(
+    mut tb: MonotonicTimebase,
+    raw_ticks: u64,
+    unit: TimeUnit,
+    arrival_elapsed_ns: u64,
+) -> (StampedTime, bool) fails { Error } {
+    let abs_ns = scale_to_ns(raw_ticks, unit)?
+    let raw_elapsed = if abs_ns >= tb.origin_ns { abs_ns - tb.origin_ns } else { 0 }
+    let clamped = abs_ns < tb.origin_ns || (tb.has_samples && raw_elapsed < tb.last_elapsed_ns)
+    let elapsed_ns = if clamped {
+        let jump = if abs_ns < tb.origin_ns {
+            tb.origin_ns - abs_ns + tb.last_elapsed_ns
+        } else {
+            tb.last_elapsed_ns - raw_elapsed
+        }
+        tb.telemetry.clamped_backward_jumps += 1
+        if jump > tb.telemetry.max_backward_jump_ns {
+            tb.telemetry.max_backward_jump_ns = jump
+        }
+        tb.last_elapsed_ns
+    } else {
+        raw_elapsed
+    }
+    record_forward_telemetry(mut tb, elapsed_ns, arrival_elapsed_ns)
+    (
+        StampedTime {
+            elapsed_ns
+            arrival_ns: arrival_elapsed_ns
+            declared_unit: unit
+            beat_pos: beat_divmod(elapsed_ns)
+        },
+        clamped,
+    )
+}
+
+/// Remote producer sample carrying its own monotonic clock domain and source order.
+/// Raw monotonic clocks across machines have unrelated origins; only relative intervals transfer.
+@derive(Copy, Eq, Show)
+pub struct RemoteClockSample {
+    pub domain_id: u32
+    pub source_sequence: u64
+    pub source_ticks: u64
+    pub source_unit: TimeUnit
+    pub arrival_session_ns: u64
+}
+
+/// Accepted session mapping for a remote producer sample, keeping remote acquisition,
+/// mapped session acceptance, and host arrival distinct.
+@derive(Copy, Eq, Show)
+pub struct RemoteMappedStamp {
+    pub domain_id: u32
+    pub source_sequence: u64
+    pub remote_source_ns: u64
+    pub mapped_accepted_ns: u64
+    pub arrival_session_ns: u64
+    pub beat_pos: BeatPosition
+}
+
+/// Maps relative intervals from one remote producer's clock domain onto the authoritative
+/// session timeline while preserving monotonic session acceptance.
+@derive(Copy, Eq, Show)
+pub struct RemoteClockMapper {
+    pub domain_id: u32
+    priv anchored: bool
+    priv anchor_remote_ns: u64
+    priv anchor_session_ns: u64
+    priv last_remote_ns: u64
+    priv last_mapped_ns: u64
+    priv last_source_seq: u64
+}
+
+/// Creates an unanchored mapper for `domain_id`. The first accepted sample establishes the
+/// relative interval anchor against `arrival_session_ns`.
+@inline
+pub fn RemoteClockMapper.new(domain_id: u32) -> RemoteClockMapper {
+    RemoteClockMapper {
+        domain_id
+        anchored: false
+        anchor_remote_ns: 0
+        anchor_session_ns: 0
+        last_remote_ns: 0
+        last_mapped_ns: 0
+        last_source_seq: 0
+    }
+}
+
+/// Maps a remote producer sample onto the session timeline using relative source intervals
+/// (`remote_ns - anchor_remote_ns`) without assuming shared clock origins.
+pub fn RemoteClockMapper.map_sample(
+    mut mapper: RemoteClockMapper,
+    sample: RemoteClockSample,
+) -> RemoteMappedStamp fails { Error } {
+    let remote_ns = scale_to_ns(sample.source_ticks, sample.source_unit)?
+    if !mapper.anchored {
+        mapper.anchored = true
+        mapper.anchor_remote_ns = remote_ns
+        mapper.anchor_session_ns = sample.arrival_session_ns
+        mapper.last_remote_ns = remote_ns
+        mapper.last_mapped_ns = sample.arrival_session_ns
+        mapper.last_source_seq = sample.source_sequence
+        return RemoteMappedStamp {
+            domain_id: sample.domain_id
+            source_sequence: sample.source_sequence
+            remote_source_ns: remote_ns
+            mapped_accepted_ns: sample.arrival_session_ns
+            arrival_session_ns: sample.arrival_session_ns
+            beat_pos: beat_divmod(sample.arrival_session_ns)
+        }
+    }
+    if remote_ns < mapper.last_remote_ns {
+        fail Error.NonMonotonic { previous_ns: mapper.last_remote_ns, attempted_ns: remote_ns }
+    }
+    let rel_delta = remote_ns - mapper.anchor_remote_ns
+    let candidate = mapper.anchor_session_ns.checked_add(rel_delta) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    let mapped_ns = if candidate < mapper.last_mapped_ns { mapper.last_mapped_ns } else { candidate }
+    mapper.last_remote_ns = remote_ns
+    mapper.last_mapped_ns = mapped_ns
+    mapper.last_source_seq = sample.source_sequence
+    RemoteMappedStamp {
+        domain_id: sample.domain_id
+        source_sequence: sample.source_sequence
+        remote_source_ns: remote_ns
+        mapped_accepted_ns: mapped_ns
+        arrival_session_ns: sample.arrival_session_ns
+        beat_pos: beat_divmod(mapped_ns)
+    }
+}

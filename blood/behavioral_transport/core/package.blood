@@ -1,0 +1,29 @@
+/// Pure capability-free Deterministic Behavioral Transport core (`TIMING.md` §T1–§T3).
+Package {
+    name: "bt"
+    src: "."
+    caps: []
+    test_caps: [.Clock, .Scheduler]
+    deps: [
+        Dep {
+            name: "uint"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood"
+                rev: "c62c3ca2f03f6e3f3863a8bc4bb906ecd0abfc32"
+                path: "pkg/uint"
+            }
+            caps: []
+        }
+    ]
+    test_deps: [
+        Dep {
+            name: "verify"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood"
+                rev: "c62c3ca2f03f6e3f3863a8bc4bb906ecd0abfc32"
+                path: "pkg/verify"
+            }
+            caps: []
+        }
+    ]
+}

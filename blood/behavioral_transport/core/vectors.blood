@@ -1,0 +1,282 @@
+/// Reference vector parser and exhaustive verification runner for `timing-vectors.json`
+/// (`TIMING.md` §T1).
+namespace bt
+
+@derive(std.Json)
+pub struct VectorGestureCase {
+    pub name: str
+    pub accepted_ns: Vec<u64>
+    pub first_boundary: Vec<u64>
+    pub velocity_cells_per_second_ratio: Vec<u64>
+}
+
+@derive(std.Json)
+pub struct VectorGestureSection {
+    pub events: Vec<str>
+    pub columns: Vec<i64>
+    pub legacy_display_ns: Vec<u64>
+    pub cases: Vec<VectorGestureCase>
+}
+
+@derive(std.Json)
+pub struct VectorOrderingEvent {
+    pub accepted_ns: u64
+    pub sequence: u64
+    pub action: str
+}
+
+@derive(std.Json)
+pub struct VectorOrderingSection {
+    pub events: Vec<VectorOrderingEvent>
+    pub arrival_sequence: Vec<u64>
+    pub committed_sequence: Vec<u64>
+}
+
+@derive(Copy, std.Json)
+pub struct VectorBoundaryCase {
+    pub ns: u64
+    pub beat: u64
+    pub offset_ns: u64
+    pub steps: u64
+}
+
+@derive(std.Json)
+pub struct TimingVectorsDoc {
+    pub title: str
+    pub units: str
+    pub beat_ns: u64
+    pub tick_rate_hz: u64
+    pub gesture: VectorGestureSection
+    pub ordering: VectorOrderingSection
+    pub boundaries: Vec<VectorBoundaryCase>
+}
+
+/// Summary of a verified `timing-vectors.json` run.
+@derive(Copy, Eq, Show)
+pub struct VectorVerificationSummary {
+    pub boundary_cases_verified: u64
+    pub gesture_cases_verified: u64
+    pub ordering_events_verified: u64
+    pub flick_to_drag_ratio_num: u64
+    pub flick_to_drag_ratio_den: u64
+    pub legacy_display_speed_num: u64
+    pub legacy_display_speed_den: u64
+    pub timeline_600ms_digest: u64
+}
+
+priv fn parse_pointer_kind(label: str) -> PointerKind fails { Error } {
+    match label {
+        "secondary_down" => .SecondaryDown
+        "motion" => .Motion
+        "secondary_up" => .SecondaryUp
+        "primary_down" => .PrimaryDown
+        "primary_up" => .PrimaryUp
+        _ => fail Error.VectorMismatch { message: "unknown pointer event kind: ${label}" }
+    }
+}
+
+priv fn parse_ordering_payload(action: str) -> InputPayload fails { Error } {
+    match action {
+        "support_removed" => .SupportRemoved { target_id: 1 }
+        "impulse" => .Impulse { target_id: 1, vx_milli: 2400, vy_milli: 0 }
+        "release" => .Release { target_id: 1 }
+        _ => fail Error.VectorMismatch { message: "unknown ordering action: ${action}" }
+    }
+}
+
+/// Parses and verifies every boundary, irregular partition, zero-delta, pause/rate-change,
+/// ordering (`[43, 41, 41, 42] -> [41, 42, 43]`), flick/drag 9x velocity ratio, and 600 ms
+/// multi-cadence timeline invariance check against `timing-vectors.json`.
+pub fn verify_timing_vectors(json_text: str) -> VectorVerificationSummary fails { Error } {
+    let doc = std.json.decode<TimingVectorsDoc>(json_text) catch {
+        std.json.Bad { .. } => fail Error.VectorMismatch { message: "invalid timing-vectors.json syntax" }
+    }
+    if doc.beat_ns != BEAT_NS {
+        fail Error.VectorMismatch { message: "unexpected beat_ns in timing-vectors.json" }
+    }
+    let rate = RationalRate.new(doc.tick_rate_hz, 1)?
+
+    // 1. Verify all boundary vectors via:
+    //    (a) single jump from 0,
+    //    (b) irregular incremental delta chain across all boundary points + repeated zero deltas,
+    //    (c) 1x playback interrupted by pauses and rational speed changes (`1/3`, `1/2`, `2/1`, `1/1`).
+    let inc_clock = RationalPhaseClock.new(rate)
+    let prev_ns: u64 = 0
+    for i in 0..doc.boundaries.len() {
+        let b = doc.boundaries[i]
+        let pos = beat_divmod(b.ns)
+        if pos.beat != b.beat || pos.offset_ns != b.offset_ns {
+            fail Error.VectorMismatch { message: "beat_divmod mismatch at ns=${b.ns}" }
+        }
+        let (direct_steps, _) = steps_from_origin_wide(b.ns, rate)?
+        if direct_steps != b.steps {
+            fail Error.VectorMismatch { message: "direct steps mismatch at ns=${b.ns}" }
+        }
+        // Repeated zero-delta advance before and after irregular delta jump.
+        let z0 = inc_clock.advance(0)?
+        if z0.steps_delta != 0 {
+            fail Error.VectorMismatch { message: "zero-delta produced non-zero steps" }
+        }
+        let delta = b.ns - prev_ns
+        // Split `delta` into 3 irregular pieces (`delta / 7`, `delta / 3`, remainder) plus pause/resume.
+        let p1 = delta / 7
+        let p2 = (delta - p1) / 3
+        let p3 = delta - p1 - p2
+        let _ = inc_clock.advance(p1)?
+        let _ = inc_clock.pause(p2)?
+        let paused_noop = inc_clock.advance(99_999_999)?
+        if paused_noop.steps_delta != 0 {
+            fail Error.VectorMismatch { message: "paused clock advanced steps" }
+        }
+        inc_clock.resume()
+        let settled = inc_clock.advance(p3)?
+        if settled.total_steps != b.steps || settled.elapsed_ns != b.ns {
+            fail Error.VectorMismatch { message: "incremental partitioned steps mismatch at ns=${b.ns}" }
+        }
+        prev_ns = b.ns
+    }
+
+    // Also verify PlaybackClock with speed changes (`1/2 x` for 20 ms -> 10 ms sim, pause 50 ms -> 0,
+    // `2/1 x` for 25 ms -> 50 ms sim, `1/1 x` for 540 ms -> total 600 ms = 144 steps!).
+    let pb = PlaybackClock.new(rate)
+    let _ = pb.set_speed(0, 1, 2)?
+    let _ = pb.set_speed(20_000_000, 0, 1)?
+    let _ = pb.set_speed(50_000_000, 2, 1)?
+    let _ = pb.set_speed(25_000_000, 1, 1)?
+    let pb_final = pb.advance_wall(540_000_000)?
+    if pb_final.elapsed_ns != 600_000_000 || pb_final.total_steps != 144 {
+        fail Error.VectorMismatch { message: "PlaybackClock pause/speed-change 600ms check failed" }
+    }
+
+    // 2. Verify ordering (`[43, 41, 41, 42] -> [41, 42, 43]`) and pre/post-boundary state distinction.
+    let seq = InputSequencer.new(1, PosU64(64))
+    let min_seq = if doc.ordering.committed_sequence.len() > 0 { doc.ordering.committed_sequence[0] } else { 1 }
+    if min_seq > 1 {
+        seq.reset_at_cut(1, 0, .PreBoundaryInputs, min_seq - 1)
+    }
+    for i in 0..doc.ordering.arrival_sequence.len() {
+        let target_seq = doc.ordering.arrival_sequence[i]
+        let found: Option<VectorOrderingEvent> = .None
+        for j in 0..doc.ordering.events.len() {
+            if doc.ordering.events[j].sequence == target_seq {
+                found = .Some(VectorOrderingEvent {
+                    accepted_ns: doc.ordering.events[j].accepted_ns
+                    sequence: doc.ordering.events[j].sequence
+                    action: doc.ordering.events[j].action.clone()
+                })
+            }
+        }
+        let .Some(ev_spec) = found else {
+            fail Error.VectorMismatch { message: "missing ordering event definition" }
+        }
+        let payload = parse_ordering_payload(ev_spec.action)?
+        let stamped = StampedInput.from_wire(1, ev_spec.sequence, ev_spec.accepted_ns, rate, 1, 1, 1, payload)?
+        let _ = seq.admit(move stamped)?
+    }
+    // Advance sequencer cleanly to boundary 15 (`62_500_000` ns at 240 Hz -> boundary 15).
+    let due: Vec<CommittedInput> = []
+    for _ in 0..15 {
+        seq.commit_boundary_inputs(mut due)
+        if due.len() != 0 {
+            fail Error.VectorMismatch { message: "ordering events committed before boundary 15" }
+        }
+        seq.complete_step_integration()
+    }
+    let field = LinearTestField.new(true)
+    let pre_boundary_digest = field.state_digest()
+    seq.commit_boundary_inputs(mut due)
+    if due.len() != doc.ordering.committed_sequence.len() {
+        fail Error.VectorMismatch { message: "committed ordering length mismatch" }
+    }
+    for i in 0..due.len() {
+        if due[i].input.sequence != doc.ordering.committed_sequence[i] || due[i].effective_tick != 15 {
+            fail Error.VectorMismatch { message: "committed sequence order mismatch" }
+        }
+        field.apply_input(due[i])
+    }
+    let post_boundary_digest = field.state_digest()
+    if pre_boundary_digest == post_boundary_digest || field.supported || field.vel_x_milli != 2400 {
+        fail Error.VectorMismatch { message: "pre/post-boundary state failed to distinguish ordered impulse" }
+    }
+
+    // 3. Verify gesture flick vs drag boundaries, exact velocities, 9x ratio, and legacy 256 cells/s.
+    let flick_vel = RationalVelocity { num: 0, den: 1 }
+    let drag_vel = RationalVelocity { num: 0, den: 1 }
+    for ci in 0..doc.gesture.cases.len() {
+        let gcase = doc.gesture.cases[ci]
+        let samples: Vec<GestureSample> = []
+        for si in 0..gcase.accepted_ns.len() {
+            let t_ns = gcase.accepted_ns[si]
+            let bnd = first_eligible_boundary(t_ns, rate)?
+            if bnd != gcase.first_boundary[si] {
+                fail Error.VectorMismatch { message: "first_boundary mismatch in ${gcase.name}" }
+            }
+            let kind = parse_pointer_kind(doc.gesture.events[si])?
+            samples.push(GestureSample {
+                kind
+                col: doc.gesture.columns[si]
+                row: 0
+                accepted_ns: t_ns
+            })
+        }
+        let v_stroke = stroke_velocity_x(samples)?
+        let v_end = endpoint_segment_velocity_x(samples)?
+        if v_stroke != v_end {
+            fail Error.VectorMismatch { message: "uniform gesture stroke vs endpoint velocity mismatch" }
+        }
+        if v_end.num.to_u64() != gcase.velocity_cells_per_second_ratio[0] || v_end.den != gcase.velocity_cells_per_second_ratio[1] {
+            fail Error.VectorMismatch { message: "velocity ratio mismatch in ${gcase.name}" }
+        }
+        if gcase.name == "flick" {
+            flick_vel = v_end
+        } else if gcase.name == "drag" {
+            drag_vel = v_end
+        }
+    }
+    let (ratio_num, ratio_den) = velocity_ratio(flick_vel, drag_vel)?
+    if ratio_num != 9 || ratio_den != 1 {
+        fail Error.VectorMismatch { message: "flick-to-drag velocity ratio is not exact 9:1" }
+    }
+
+    let legacy_samples: Vec<GestureSample> = []
+    for si in 0..doc.gesture.legacy_display_ns.len() {
+        let kind = parse_pointer_kind(doc.gesture.events[si])?
+        legacy_samples.push(GestureSample {
+            kind
+            col: doc.gesture.columns[si]
+            row: 0
+            accepted_ns: doc.gesture.legacy_display_ns[si]
+        })
+    }
+    let legacy_vel = stroke_velocity_x(legacy_samples)?
+    if legacy_vel.num != 256 || legacy_vel.den != 1 {
+        fail Error.VectorMismatch { message: "legacy display midpoint speed is not 256/1 cells/s" }
+    }
+
+    // 4. Verify 600 ms timeline duration & state invariance across 30, 60, 144, uncapped + flood.
+    let r30 = run_600ms_timeline(30, 0)?
+    let r60 = run_600ms_timeline(60, 0)?
+    let r144 = run_600ms_timeline(144, 0)?
+    let runcapped = run_600ms_timeline(0, 0)?
+    let rflood = run_600ms_timeline(60, 512)?
+    if r30.state_digest != r60.state_digest || r60.state_digest != r144.state_digest || r144.state_digest != runcapped.state_digest {
+        fail Error.VectorMismatch { message: "600ms state digest diverged across presentation rates" }
+    }
+    if rflood.final_field.pos_x_subcell != r30.final_field.pos_x_subcell || rflood.final_field.vel_x_milli != r30.final_field.vel_x_milli {
+        fail Error.VectorMismatch { message: "pointer flood perturbed primary body simulation state" }
+    }
+    if r30.first_visible_presentation_ns < 600_000_000 || r60.first_visible_presentation_ns < 600_000_000 || r144.first_visible_presentation_ns < 600_000_000 || runcapped.first_visible_presentation_ns < 600_000_000 {
+        fail Error.VectorMismatch { message: "presentation displayed final state before 600ms source time" }
+    }
+
+    VectorVerificationSummary {
+        boundary_cases_verified: doc.boundaries.len()
+        gesture_cases_verified: doc.gesture.cases.len()
+        ordering_events_verified: doc.ordering.committed_sequence.len()
+        flick_to_drag_ratio_num: ratio_num
+        flick_to_drag_ratio_den: ratio_den
+        legacy_display_speed_num: legacy_vel.num.to_u64()
+        legacy_display_speed_den: legacy_vel.den
+        timeline_600ms_digest: r30.state_digest
+    }
+}

@@ -1,0 +1,301 @@
+/// Canonical JSONL trace replay and cut-dump engine for cross-implementation differential
+/// testing (`#214`, `bt_cli --replay-trace <input.jsonl> --dump-cuts <cuts.json>`).
+namespace bt
+
+/// Single JSONL line schema accepted by `--replay-trace <input.jsonl>`.
+/// Missing optional fields default to `0` / `""` / `false` via explicit defaults or field presence.
+@derive(std.Json)
+pub struct TraceLine {
+    pub kind: str
+    pub session_id: u64
+    pub stream_epoch: u64
+    pub sequence: u64
+    pub accepted_ns: u64
+    pub target_id: u32
+    pub source_revision: u64
+    pub atomic_group: u64
+    pub action: str
+    pub vx_milli: i64
+    pub vy_milli: i64
+    pub col_milli: i64
+    pub row_milli: i64
+    pub view_id: u32
+    pub cols: u32
+    pub rows: u32
+    pub arg: i64
+    pub settle_boundary: bool
+    pub rng_root_seed: u64
+    pub rate_p: u64
+    pub rate_q: u64
+}
+
+/// Canonical cut state snapshot dumped to JSON for cross-implementation comparison.
+@derive(Eq, std.Json, Show)
+pub struct CutDumpEntry {
+    pub cut_index: u64
+    pub cut_ns: u64
+    pub beat: u64
+    pub offset_ns: u64
+    pub committed_tick: u64
+    pub boundary_phase: str
+    pub last_contiguous_seq: u64
+    pub required_terminal_rev: u64
+    pub phase_remainder_lo: u64
+    pub phase_remainder_hi: u64
+    pub particle_count: u64
+    pub sleeping_count: u64
+    pub constraint_count: u64
+    pub pending_work_count: u64
+    pub pending_input_count: u64
+    pub applied_input_count: u64
+    pub derived_impulse_count: u64
+    pub wind_milli: i64
+    pub plan_accumulator: i64
+    pub fluid_sum: i64
+    pub primary_pos_x_subcell: i64
+    pub primary_pos_y_subcell: i64
+    pub primary_vel_x_milli: i64
+    pub primary_vel_y_milli: i64
+    pub state_digest_hex: str
+    pub state_digest_u64: u64
+    pub is_at_rest: bool
+}
+
+/// Top-level JSON document emitted by `--replay-trace <input.jsonl> --dump-cuts <cuts.json>`.
+@derive(Eq, std.Json, Show)
+pub struct TraceCutsReport {
+    pub schema_version: u32
+    pub semantics_version: u32
+    pub ok: bool
+    pub events_processed: u64
+    pub checkpoints_captured: u64
+    pub cuts: Vec<CutDumpEntry>
+}
+
+priv fn parse_trace_payload(line: view TraceLine) -> InputPayload fails { Error } {
+    match line.action {
+        "support_removed" => .SupportRemoved { target_id: line.target_id }
+        "impulse" => .Impulse { target_id: line.target_id, vx_milli: line.vx_milli, vy_milli: line.vy_milli }
+        "release" => .Release { target_id: line.target_id }
+        "pointer_down" | "primary_down" => .Pointer { kind: .PrimaryDown, view_id: line.view_id, col_milli: line.col_milli, row_milli: line.row_milli }
+        "secondary_down" => .Pointer { kind: .SecondaryDown, view_id: line.view_id, col_milli: line.col_milli, row_milli: line.row_milli }
+        "pointer_motion" | "motion" => .Pointer { kind: .Motion, view_id: line.view_id, col_milli: line.col_milli, row_milli: line.row_milli }
+        "pointer_up" | "primary_up" => .Pointer { kind: .PrimaryUp, view_id: line.view_id, col_milli: line.col_milli, row_milli: line.row_milli }
+        "secondary_up" => .Pointer { kind: .SecondaryUp, view_id: line.view_id, col_milli: line.col_milli, row_milli: line.row_milli }
+        "weather" => .Weather { wind_milli: line.vx_milli, precip_rate_milli: line.vy_milli.to_u32() }
+        "layout_support" => .LayoutSupport { cols: line.cols, rows: line.rows, region_id: line.target_id }
+        "quality_change" => .QualityChange { tier: (line.arg & 0xFF).to_u8(), max_particles: line.cols }
+        "plan_transaction" => .PlanTransaction { plan_id: line.view_id, op_code: line.target_id, arg: line.arg }
+        "resolved_pick" => .ResolvedPick { view_id: line.view_id, target_id: line.target_id, uv_u_milli: line.col_milli.to_u32(), uv_v_milli: line.row_milli.to_u32() }
+        _ => fail Error.VectorMismatch { message: "unknown trace action: ${line.action}" }
+    }
+}
+
+/// Converts a `CheckpointSnapshot` into a canonical `CutDumpEntry`.
+pub fn snapshot_to_cut_entry(
+    cut_index: u64,
+    snap: view CheckpointSnapshot,
+    at_rest: bool,
+) -> CutDumpEntry {
+    let pos = beat_divmod(snap.cut_ns)
+    let fluid_sum: i64 = 0
+    for i in 0..snap.operator.fluid_cells.len() {
+        fluid_sum += snap.operator.fluid_cells[i]
+    }
+    let px: i64 = 0
+    let py: i64 = 0
+    let vx: i64 = 0
+    let vy: i64 = 0
+    if snap.particles.len() > 0 {
+        px = snap.particles[0].pos_x_subcell
+        py = snap.particles[0].pos_y_subcell
+        vx = snap.particles[0].vel_x_milli
+        vy = snap.particles[0].vel_y_milli
+    }
+    let phase_str = match snap.boundary_phase {
+        .PreBoundaryInputs => "PreBoundaryInputs"
+        .PostBoundaryInputs => "PostBoundaryInputs"
+    }
+    let digest_hex = std.enc.hex_str(snap.state_digest)
+    CutDumpEntry {
+        cut_index
+        cut_ns: snap.cut_ns
+        beat: pos.beat
+        offset_ns: pos.offset_ns
+        committed_tick: snap.committed_tick
+        boundary_phase: phase_str
+        last_contiguous_seq: snap.last_contiguous_seq
+        required_terminal_rev: snap.required_terminal_rev
+        phase_remainder_lo: snap.phase_clock.remainder_lo
+        phase_remainder_hi: snap.phase_clock.remainder_hi
+        particle_count: snap.particles.len()
+        sleeping_count: snap.sleeping_stock.len()
+        constraint_count: snap.constraints.len()
+        pending_work_count: snap.pending_work.len()
+        pending_input_count: snap.pending_inputs.len()
+        applied_input_count: snap.operator.applied_input_count
+        derived_impulse_count: snap.operator.derived_impulse_count
+        wind_milli: snap.operator.wind_milli
+        plan_accumulator: snap.operator.plan_accumulator
+        fluid_sum
+        primary_pos_x_subcell: px
+        primary_pos_y_subcell: py
+        primary_vel_x_milli: vx
+        primary_vel_y_milli: vy
+        state_digest_hex: digest_hex
+        state_digest_u64: snap.state_digest_u64
+        is_at_rest: at_rest
+    }
+}
+
+/// Replays a JSONL trace document, handling `stream_start`, `input`, `progress`, `checkpoint`,
+/// `terminal_resize`, `seek`, and `cut` events, returning canonical `TraceCutsReport`.
+pub fn replay_trace_jsonl(jsonl: str) -> TraceCutsReport fails { Error } {
+    let raw_lines = jsonl.lines()
+    let sim = BehavioralSim.new(1, 1, RATE_240_HZ, DEFAULT_WORLD_SPEC, 0x00B7_0001u64)
+    let rate = RATE_240_HZ
+    let world = DEFAULT_WORLD_SPEC
+    let seed: u64 = 0x00B7_0001u64
+    let session_id: u64 = 1
+    let stream_epoch: u64 = 1
+    let term = TerminalArchive.new(80, 24)
+    let records: Vec<BehaviorRecord> = []
+    let cuts: Vec<CutDumpEntry> = []
+    let events_processed: u64 = 0
+    let checkpoints_captured: u64 = 0
+
+    for i in 0..raw_lines.len() {
+        let trimmed = raw_lines[i].trim()
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("#") {
+            continue
+        }
+        let line = std.json.decode<TraceLine>(trimmed) catch {
+            std.json.Bad { .. } => fail Error.VectorMismatch { message: "invalid JSONL trace line ${i + 1}" }
+        }
+        events_processed += 1
+        match line.kind {
+            "stream_start" => {
+                session_id = if line.session_id > 0 { line.session_id } else { 1 }
+                stream_epoch = if line.stream_epoch > 0 { line.stream_epoch } else { 1 }
+                let rp = if line.rate_p > 0 { line.rate_p } else { 240 }
+                let rq = if line.rate_q > 0 { line.rate_q } else { 1 }
+                rate = RationalRate.new(rp, rq)?
+                world = WorldSpec {
+                    cols: if line.cols > 0 { line.cols } else { 80 }
+                    rows: if line.rows > 0 { line.rows } else { 24 }
+                    cell_width_um: 9_000
+                    cell_height_um: 18_000
+                    unit_scale_milli: 1_000
+                }
+                seed = line.rng_root_seed
+                let ss_seq = if line.sequence > 0 { line.sequence } else { 1 }
+                sim = BehavioralSim.new(session_id, stream_epoch, rate, world, seed)
+                sim.acknowledge_control_sequence(ss_seq)
+                term = TerminalArchive.new(world.cols, world.rows)
+                records.clear()
+                records.push(.StreamStart(StreamStartRecord {
+                    key: RecordKey { session_id, stream_epoch, sequence: ss_seq }
+                    timeline_id: 1
+                    origin_ns: 0
+                    semantics_version: ENGINE_SEMANTICS_VERSION
+                    package_digests: []
+                    world
+                    arithmetic: DEFAULT_ARITHMETIC_POLICY
+                    sim_rate: rate
+                    beat_ns: BEAT_NS
+                    rng_algorithm: .Blake3SplitMix64V1
+                    rng_root_seed: seed
+                }))
+            }
+            "terminal_resize" => {
+                let _ = term.push_resize(line.accepted_ns, line.cols, line.rows)
+            }
+            "input" => {
+                let payload = parse_trace_payload(line)?
+                let stamped = StampedInput.from_wire(
+                    stream_epoch,
+                    line.sequence,
+                    line.accepted_ns,
+                    rate,
+                    line.target_id,
+                    line.source_revision,
+                    line.atomic_group,
+                    payload,
+                )?
+                let eff_tick = stamped.first_eligible_tick
+                let _ = sim.admit_input(stamped.clone())?
+                records.push(.ActiveInput(ActiveInputRecord {
+                    key: RecordKey { session_id, stream_epoch, sequence: line.sequence }
+                    beat_pos: beat_divmod(line.accepted_ns)
+                    arrival_ns: line.accepted_ns
+                    declared_unit: .Nanoseconds
+                    target_id: line.target_id
+                    first_eligible_tick: eff_tick
+                    effective_tick: eff_tick
+                    boundary_phase: .PreBoundaryInputs
+                    source_revision: line.source_revision
+                    atomic_group: line.atomic_group
+                    payload_ref_id: 0
+                    payload
+                }))
+            }
+            "progress" => {
+                if line.accepted_ns > sim.clock.elapsed_ns() {
+                    let _ = sim.advance_ns(line.accepted_ns - sim.clock.elapsed_ns(), line.settle_boundary)?
+                }
+                if line.sequence > 0 {
+                    sim.acknowledge_control_sequence(line.sequence)
+                }
+                records.push(.Progress(ProgressRecord {
+                    key: RecordKey { session_id, stream_epoch, sequence: line.sequence }
+                    committed_beat_pos: beat_divmod(line.accepted_ns)
+                    last_contiguous_seq: sim.sequencer.contiguous_sequence()
+                    committed_tick: sim.sequencer.committed_tick()
+                    required_source_revisions: [SourceRevisionRef { stream_id: 0, revision: sim.required_terminal_rev }]
+                }))
+            }
+            "checkpoint" => {
+                if line.accepted_ns > sim.clock.elapsed_ns() {
+                    let _ = sim.advance_ns(line.accepted_ns - sim.clock.elapsed_ns(), line.settle_boundary)?
+                } else if line.settle_boundary && (sim.sequencer.phase() is .PreBoundaryInputs) {
+                    let _ = sim.advance_ns(0, true)?
+                }
+                if line.sequence > 0 {
+                    sim.acknowledge_control_sequence(line.sequence)
+                }
+                let cp = sim.capture_checkpoint()
+                checkpoints_captured += 1
+                records.push(.Checkpoint(CheckpointRecord {
+                    key: RecordKey { session_id, stream_epoch, sequence: line.sequence }
+                    cut_beat_pos: beat_divmod(cp.cut_ns)
+                    snapshot: cp
+                }))
+            }
+            "cut" => {
+                if line.accepted_ns > sim.clock.elapsed_ns() {
+                    let _ = sim.advance_ns(line.accepted_ns - sim.clock.elapsed_ns(), line.settle_boundary)?
+                } else if line.settle_boundary && (sim.sequencer.phase() is .PreBoundaryInputs) {
+                    let _ = sim.advance_ns(0, true)?
+                }
+                let snap = sim.capture_checkpoint()
+                cuts.push(snapshot_to_cut_entry(cuts.len(), snap, sim.is_at_rest()))
+            }
+            "seek" => {
+                let eng = SeekEngine.from_records(records, term, PosU64(16))?
+                let (snap, _, _) = eng.seek_to_ns(line.accepted_ns, line.settle_boundary)?
+                sim = BehavioralSim.restore_checkpoint(snap)?
+                cuts.push(snapshot_to_cut_entry(cuts.len(), snap, sim.is_at_rest()))
+            }
+            _ => fail Error.VectorMismatch { message: "unknown trace event kind: ${line.kind}" }
+        }
+    }
+
+    TraceCutsReport {
+        schema_version: 1
+        semantics_version: ENGINE_SEMANTICS_VERSION
+        ok: true
+        events_processed
+        checkpoints_captured
+        cuts
+    }
+}

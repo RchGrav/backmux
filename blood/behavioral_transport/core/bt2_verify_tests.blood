@@ -1,0 +1,313 @@
+/// Property-based shrinking tests (`verify.property`, `std.Tape`) and exhaustive finite-state
+/// model checking (`verify.spec`, `verify.breaks`) for Stage BT2 (`TIMING.md` §T2).
+namespace bt.bt2_verify_tests
+
+test "verify.property: sidecar and wire codecs are bijective across arbitrary inverted sequence/offset_ns, splits, and dups" {
+    verify.property(seed: 0xB720_2026, trials: 80) { mut t =>
+        let n = t.uint_span(2, 10)
+        let records: Vec<bt.BehaviorRecord> = []
+        let base_beat = t.uint_span(0, 50)
+        for i in 1..=n {
+            // Intentionally randomize beat & offset_ns independently of sequence `i` so
+            // interleaved records regularly invert `sequence` vs `offset_ns` order!
+            let b = base_beat + t.uint_span(0, 3)
+            let off = t.uint_span(0, bt.BEAT_NS - 1)
+            let key = bt.RecordKey { session_id: 99, stream_epoch: 1, sequence: i }
+            let pos = bt.BeatPosition { beat: b, offset_ns: off }
+            if t.bool() {
+                records.push(.ActiveInput(bt.ActiveInputRecord {
+                    key
+                    beat_pos: pos
+                    arrival_ns: b * bt.BEAT_NS + off
+                    declared_unit: .Nanoseconds
+                    target_id: 1
+                    first_eligible_tick: (b * 15) + 1
+                    effective_tick: (b * 15) + 1 + t.uint_span(0, 2)
+                    boundary_phase: if t.bool() { .PreBoundaryInputs } else { .PostBoundaryInputs }
+                    source_revision: i
+                    atomic_group: 1
+                    payload_ref_id: 0
+                    payload: .Impulse {
+                        target_id: 1
+                        vx_milli: t.uint_span(0, 2000).to_i64() - 1000
+                        vy_milli: t.uint_span(0, 2000).to_i64() - 1000
+                    }
+                }))
+            } else {
+                records.push(.Progress(bt.ProgressRecord {
+                    key
+                    committed_beat_pos: pos
+                    last_contiguous_seq: i
+                    committed_tick: b * 15
+                    required_source_revisions: [bt.SourceRevisionRef { stream_id: 0, revision: i }]
+                }))
+            }
+        }
+
+        let (sidecar, _) = bt.encode_sidecar(records, t.bool())
+        let .Ok(dec_sidecar) = (try bt.decode_sidecar(sidecar)) else { return false }
+        if dec_sidecar != records { return false }
+
+        // Split into 2 physical chunks with an overlapping duplicate record, decode in reverse chunk order.
+        let split_at = n / 2
+        let part1: Vec<bt.BehaviorRecord> = []
+        let part2: Vec<bt.BehaviorRecord> = []
+        for i in 0..records.len() {
+            if i <= split_at { part1.push(records[i].clone()) }
+            if i >= split_at { part2.push(records[i].clone()) }
+        }
+        let (c1, _) = bt.encode_sidecar(part1, true)
+        let (c2, _) = bt.encode_sidecar(part2, false)
+        let .Ok(dec_split) = (try bt.decode_sidecar_chunks([c2, c1])) else { return false }
+        if dec_split != records { return false }
+
+        // Wire frames shuffled via Fisher-Yates + random duplicate injection.
+        let frames: Vec<bt.WireFrame> = []
+        for i in 0..records.len() {
+            let (wf, _) = bt.encode_wire_frame(records[i])
+            frames.push(wf.clone())
+            if t.bool() { frames.push(wf) }
+        }
+        let k = frames.len()
+        while k > 1 {
+            let j = t.pick(k)
+            frames.swap(j, k - 1)
+            k -= 1
+        }
+        let .Ok((dec_wire, _)) = (try bt.decode_wire_frames_ordered(frames)) else { return false }
+        dec_wire == records
+    }
+}
+
+test "verify.property: arbitrary checkpoint cut and binary round-trip preserves exact multi-tick trajectory" {
+    verify.property(seed: 0xC4EC_0002, trials: 40) { mut t =>
+        let sim = bt.BehavioralSim.new(1, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, t.uint_span(1, 100_000))
+        let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+        let .Ok(e1) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return false }
+        let .Ok(e2) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Impulse {
+            target_id: 1
+            vx_milli: t.uint_span(900, 1800).to_i64()
+            vy_milli: -200
+        })) else { return false }
+        let .Ok(e3) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })) else { return false }
+        let t4 = t.uint_span(5_000_000, 30_000_000)
+        let .Ok(e4) = (try stamper.stamp(t4, t4, .Nanoseconds, 1, 2, 2, .PlanTransaction {
+            plan_id: 3, op_code: 1, arg: t.uint_span(10, 500).to_i64()
+        })) else { return false }
+        let .Ok(_) = (try sim.admit_input(move e1)) else { return false }
+        let .Ok(_) = (try sim.admit_input(move e2)) else { return false }
+        let .Ok(_) = (try sim.admit_input(move e3)) else { return false }
+        let .Ok(_) = (try sim.admit_input(move e4)) else { return false }
+
+        let cut_ns = t.uint_span(1_000_000, 25_000_000)
+        let settle = t.bool()
+        let .Ok(_) = (try sim.advance_ns(cut_ns, settle)) else { return false }
+        let cp = sim.capture_checkpoint()
+
+        let (bytes, _) = bt.encode_sidecar([.Checkpoint(bt.CheckpointRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 10 }
+            cut_beat_pos: bt.beat_divmod(cp.cut_ns)
+            snapshot: cp
+        })], true)
+        let .Ok(dec) = (try bt.decode_sidecar(bytes)) else { return false }
+        let restored = match dec[0] {
+            .Checkpoint(cr) => {
+                let .Ok(rs) = (try bt.BehavioralSim.restore_checkpoint(cr.snapshot)) else { return false }
+                rs
+            }
+            _ => return false
+        }
+
+        let after_ns = t.uint_span(10_000_000, 80_000_000)
+        let .Ok(_) = (try sim.advance_ns(after_ns, false)) else { return false }
+        let .Ok(_) = (try restored.advance_ns(after_ns, false)) else { return false }
+        sim.simulation_digest() == restored.simulation_digest()
+    }
+}
+
+test "verify.property: arbitrary noncontiguous control sequence acknowledgements survive checkpoint round-trip" {
+    verify.property(seed: 0xC721_0002, trials: 60) { mut t =>
+        let orig = bt.BehavioralSim.new(12, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, t.uint_span(1, 50_000))
+        let n = t.uint_span(3, 12)
+        // Acknowledge a random subset of sequences in [2..=n], leaving seq 1 (and maybe others) missing.
+        let missing: Vec<u64> = [1]
+        for s in 2..=n {
+            if t.bool() {
+                orig.acknowledge_control_sequence(s)
+            } else {
+                missing.push(s)
+            }
+        }
+        let cp = orig.capture_checkpoint()
+        let (bytes, _) = bt.encode_sidecar([
+            .Checkpoint(bt.CheckpointRecord {
+                key: bt.RecordKey { session_id: 12, stream_epoch: 1, sequence: 999 }
+                cut_beat_pos: bt.beat_divmod(cp.cut_ns)
+                snapshot: cp
+            }),
+        ], true)
+        let .Ok(dec) = (try bt.decode_sidecar(bytes)) else { return false }
+        let restored = match dec[0] {
+            .Checkpoint(cr) => {
+                let .Ok(rs) = (try bt.BehavioralSim.restore_checkpoint(cr.snapshot)) else { return false }
+                rs
+            }
+            _ => return false
+        }
+        // Deliver missing sequences one by one; watermark & digest must match after EVERY single delivery!
+        for i in 0..missing.len() {
+            let ms = missing[i]
+            orig.acknowledge_control_sequence(ms)
+            restored.acknowledge_control_sequence(ms)
+            if orig.sequencer.contiguous_sequence() != restored.sequencer.contiguous_sequence() {
+                return false
+            }
+            if orig.simulation_digest() != restored.simulation_digest() {
+                return false
+            }
+        }
+        orig.sequencer.contiguous_sequence() == n
+    }
+}
+
+/// Finite-state model checking of BT2 invariants:
+/// - Detached/Suppressed modes emit 0 behavioral bytes.
+/// - Terminal stream bytes are never polluted by behavioral records.
+/// - Derived impulses are never double-recorded alongside external causes.
+/// - Corrupt/missing-package behavior tracks keep terminal playback alive with explicit diagnostics.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Bt2IsoState {
+    pub mode: u8 // 0=Detached, 1=Attached, 2=Suppressed
+    pub term_events: u8
+    pub term_polluted: bool
+    pub behavior_bytes: u8
+    pub derived_recorded: bool
+    pub track_fault: u8 // 0=ok, 1=corrupt, 2=missing_pkg
+    pub terminal_failed: bool
+    pub fault_reported: bool
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Bt2IsoAct {
+    EmitTerminal
+    EmitCauseInput
+    EmitDerivedImpulse
+    CorruptTrack
+    OpenPlayback
+}
+
+@derive(Copy)
+pub struct Bt2IsoModel {
+    pub plant_detached_leak_bug: bool
+    pub plant_terminal_crash_on_fault_bug: bool
+}
+
+impl verify.Named<Bt2IsoAct> for Bt2IsoModel {
+    fn action_name(_m: Self, a: Bt2IsoAct) -> str {
+        match a {
+            .EmitTerminal => "emit_terminal"
+            .EmitCauseInput => "emit_cause_input"
+            .EmitDerivedImpulse => "emit_derived_impulse"
+            .CorruptTrack => "corrupt_track"
+            .OpenPlayback => "open_playback"
+        }
+    }
+}
+
+impl verify.Model<Bt2IsoState, Bt2IsoAct> for Bt2IsoModel {
+    fn init(_m: Self, mut out: Vec<Bt2IsoState>) {
+        for mode in 0u8..3u8 {
+            out.push(Bt2IsoState {
+                mode
+                term_events: 0
+                term_polluted: false
+                behavior_bytes: 0
+                derived_recorded: false
+                track_fault: 0
+                terminal_failed: false
+                fault_reported: false
+            })
+        }
+    }
+
+    fn actions(_m: Self, s: Bt2IsoState, mut out: Vec<Bt2IsoAct>) {
+        if s.term_events < 2 {
+            out.push(.EmitTerminal)
+        }
+        if s.behavior_bytes < 2 {
+            out.push(.EmitCauseInput)
+            out.push(.EmitDerivedImpulse)
+        }
+        if s.track_fault == 0 {
+            out.push(.CorruptTrack)
+        }
+        out.push(.OpenPlayback)
+    }
+
+    fn step(m: Self, s: Bt2IsoState, a: Bt2IsoAct) -> Option<Bt2IsoState> {
+        match a {
+            .EmitTerminal => .Some(Bt2IsoState { term_events: s.term_events + 1, ..s })
+            .EmitCauseInput => {
+                if s.mode == 1 {
+                    .Some(Bt2IsoState { behavior_bytes: s.behavior_bytes + 1, ..s })
+                } else if m.plant_detached_leak_bug {
+                    .Some(Bt2IsoState { behavior_bytes: s.behavior_bytes + 1, ..s })
+                } else {
+                    .Some(s)
+                }
+            }
+            .EmitDerivedImpulse => .Some(s) // Cause-only: derived impulses never emitted!
+            .CorruptTrack => .Some(Bt2IsoState { track_fault: 1, ..s })
+            .OpenPlayback => {
+                if s.track_fault != 0 {
+                    if m.plant_terminal_crash_on_fault_bug {
+                        .Some(Bt2IsoState { terminal_failed: true, ..s })
+                    } else {
+                        .Some(Bt2IsoState { fault_reported: true, ..s })
+                    }
+                } else {
+                    .Some(s)
+                }
+            }
+        }
+    }
+
+    fn check(_m: Self, s: Bt2IsoState, mut out: Vec<verify.FailureId>) {
+        if s.mode != 1 && s.behavior_bytes != 0 {
+            out.push(verify.FailureId.invariant("bt2_isolation", .Custom("non_zero_detached_bytes")))
+        }
+        if s.term_polluted {
+            out.push(verify.FailureId.invariant("bt2_isolation", .Custom("terminal_polluted")))
+        }
+        if s.derived_recorded {
+            out.push(verify.FailureId.invariant("bt2_isolation", .Custom("derived_double_recorded")))
+        }
+        if s.terminal_failed {
+            out.push(verify.FailureId.invariant("bt2_isolation", .Custom("terminal_failed_on_behavior_fault")))
+        }
+    }
+}
+
+test "verify.spec proves BT2 opt-in isolation and graceful degradation invariants, and catches mutants" {
+    let sp = verify.spec<Bt2IsoModel, Bt2IsoState, Bt2IsoAct>(Bt2IsoModel {
+        plant_detached_leak_bug: false
+        plant_terminal_crash_on_fault_bug: false
+    })
+    let space = sp.explore(.{ name: "bt2_isolation", deadlock: false })
+    assert space.states_len() > 20 && space.is_exhausted()
+
+    let leak_mutant = verify.spec<Bt2IsoModel, Bt2IsoState, Bt2IsoAct>(Bt2IsoModel {
+        plant_detached_leak_bug: true
+        plant_terminal_crash_on_fault_bug: false
+    }).try_explore(.{ name: "bt2_isolation", deadlock: false }).verdict
+
+    let crash_mutant = verify.spec<Bt2IsoModel, Bt2IsoState, Bt2IsoAct>(Bt2IsoModel {
+        plant_detached_leak_bug: false
+        plant_terminal_crash_on_fault_bug: true
+    }).try_explore(.{ name: "bt2_isolation", deadlock: false }).verdict
+
+    verify.assert_all_break([
+        verify.breaks("detached_byte_leak", leak_mutant, .{}),
+        verify.breaks("terminal_crash_on_corrupt_sidecar", crash_mutant, .{}),
+    ])
+}

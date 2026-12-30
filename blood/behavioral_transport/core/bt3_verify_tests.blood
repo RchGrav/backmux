@@ -1,0 +1,356 @@
+/// Property-based shrinking tests (`verify.property`) and exhaustive finite-state model checking
+/// (`verify.spec`, `verify.breaks`) for Stage BT3 reconnect, gap, seek, and reverse invariants
+/// (`TIMING.md` §T3).
+namespace bt.bt3_verify_tests
+
+test "verify.property: random reconnect permutations, duplicates, and repeated forward/reverse seeks match uninterrupted playback" {
+    verify.property(seed: 0xB730_533C, trials: 40) { mut t =>
+        let rate = bt.RATE_240_HZ
+        let seed = t.uint_span(1, 99_999)
+        let term = bt.TerminalArchive.new(80, 24)
+        let _ = term.push_output(0, std.bytes.of_str("a\n"), "a", 1, 0)
+        let ss = bt.StreamStartRecord {
+            key: bt.RecordKey { session_id: 5, stream_epoch: 1, sequence: 1 }
+            timeline_id: 1
+            origin_ns: 0
+            semantics_version: bt.ENGINE_SEMANTICS_VERSION
+            package_digests: []
+            world: bt.DEFAULT_WORLD_SPEC
+            arithmetic: bt.DEFAULT_ARITHMETIC_POLICY
+            sim_rate: rate
+            beat_ns: bt.BEAT_NS
+            rng_algorithm: .Blake3SplitMix64V1
+            rng_root_seed: seed
+        }
+        let sim = bt.BehavioralSim.new(5, 1, rate, bt.DEFAULT_WORLD_SPEC, seed)
+        sim.acknowledge_control_sequence(1)
+        let stamper = bt.IngressStamper.new(1, bt.PosU64(2), rate)
+        let records: Vec<bt.BehaviorRecord> = [.StreamStart(ss)]
+
+        let vx = t.uint_span(900, 1800).to_i64()
+        let .Ok(e2) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return false }
+        let .Ok(e3) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: vx, vy_milli: -150 })) else { return false }
+        let .Ok(e4) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })) else { return false }
+        let t5 = t.uint_span(15_000_000, 45_000_000)
+        let .Ok(e5) = (try stamper.stamp(t5, t5, .Nanoseconds, 1, 1, 2, .Weather { wind_milli: t.uint_span(0, 400).to_i64(), precip_rate_milli: 200 })) else { return false }
+
+        let inputs: Vec<bt.StampedInput> = [e2, e3, e4, e5]
+        for i in 0..inputs.len() {
+            let inp = inputs[i]
+            let .Ok(_) = (try sim.admit_input(inp.clone())) else { return false }
+            records.push(.ActiveInput(bt.ActiveInputRecord {
+                key: bt.RecordKey { session_id: 5, stream_epoch: 1, sequence: inp.sequence }
+                beat_pos: inp.beat_pos
+                arrival_ns: inp.arrival_ns
+                declared_unit: inp.declared_unit
+                target_id: inp.target_id
+                first_eligible_tick: inp.first_eligible_tick
+                effective_tick: inp.first_eligible_tick
+                boundary_phase: .PreBoundaryInputs
+                source_revision: inp.source_revision
+                atomic_group: inp.atomic_group
+                payload_ref_id: 0
+                payload: inp.payload
+            }))
+        }
+
+        let cut_a_ns = t.uint_span(20_000_000, 60_000_000)
+        let cut_b_ns = cut_a_ns + t.uint_span(30_000_000, 90_000_000)
+        let .Ok(_) = (try sim.advance_ns(cut_a_ns, true)) else { return false }
+        sim.acknowledge_control_sequence(6)
+        let snap_a = sim.capture_checkpoint()
+        records.push(.Checkpoint(bt.CheckpointRecord {
+            key: bt.RecordKey { session_id: 5, stream_epoch: 1, sequence: 6 }
+            cut_beat_pos: bt.beat_divmod(cut_a_ns)
+            snapshot: snap_a.clone()
+        }))
+        let .Ok(_) = (try sim.advance_ns(cut_b_ns - cut_a_ns, true)) else { return false }
+        let snap_b = sim.capture_checkpoint()
+
+        // Scramble + duplicate records through wire transport and verify forward & reverse seek match!
+        let frames: Vec<bt.WireFrame> = []
+        for i in 0..records.len() {
+            let (wf, _) = bt.encode_wire_frame(records[i])
+            frames.push(wf.clone())
+            if t.bool() { frames.push(wf) }
+        }
+        let k = frames.len()
+        while k > 1 {
+            let j = t.pick(k)
+            frames.swap(j, k - 1)
+            k -= 1
+        }
+        let .Ok((ordered, _)) = (try bt.decode_wire_frames_ordered(frames)) else { return false }
+        let .Ok(eng) = (try bt.SeekEngine.from_records(ordered, term, bt.PosU64(3))) else { return false }
+        let .Ok((seek_b, _, _)) = (try eng.seek_to_ns(cut_b_ns, true)) else { return false }
+        let .Ok((seek_a_rev, _, _)) = (try eng.seek_to_ns(cut_a_ns, true)) else { return false }
+        let .Ok((seek_b_again, _, _)) = (try eng.seek_to_ns(cut_b_ns, true)) else { return false }
+        seek_b.state_digest == snap_b.state_digest
+            && seek_a_rev.state_digest == snap_a.state_digest
+            && seek_b_again.state_digest == snap_b.state_digest
+    }
+}
+
+/// Finite-state model checking of BT3 reconnect, gap, seek, and reverse invariants:
+/// - Reconnect applies snapshot + suffix once (never double-applying suffix).
+/// - Missing sequence gap blocks contiguous advance and withholds dependent visuals while keeping
+///   live terminal responsive.
+/// - Reverse across irreversible step always reconstructs the exact prior cut via checkpoint + replay.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Bt3SyncState {
+    pub term_step: u8
+    pub beh_contig: u8       // 0..=3
+    pub seen_mask: u8        // bits 0,1,2 -> seq 1,2,3
+    pub snap_applied: bool
+    pub suffix_double_applied: bool
+    pub visuals_withheld: bool
+    pub cur_cut: u8          // 0..=3
+    pub reverse_diverged: bool
+    pub terminal_blocked: bool
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Bt3SyncAct {
+    AdvanceTerminal
+    DeliverSeq1
+    DeliverSeq2
+    DeliverSeq3
+    ReconnectSnapshotAndSuffix
+    SeekForward3
+    ReverseTo1
+}
+
+@derive(Copy)
+pub struct Bt3SyncModel {
+    pub plant_double_suffix_bug: bool
+    pub plant_reverse_drift_bug: bool
+    pub plant_terminal_stall_bug: bool
+}
+
+impl verify.Named<Bt3SyncAct> for Bt3SyncModel {
+    fn action_name(_m: Self, a: Bt3SyncAct) -> str {
+        match a {
+            .AdvanceTerminal => "advance_terminal"
+            .DeliverSeq1 => "deliver_seq1"
+            .DeliverSeq2 => "deliver_seq2"
+            .DeliverSeq3 => "deliver_seq3"
+            .ReconnectSnapshotAndSuffix => "reconnect_snapshot_and_suffix"
+            .SeekForward3 => "seek_forward_3"
+            .ReverseTo1 => "reverse_to_1"
+        }
+    }
+}
+
+priv fn contig_from_mask(mask: u8) -> u8 {
+    if (mask & 1) == 0 {
+        0
+    } else if (mask & 2) == 0 {
+        1
+    } else if (mask & 4) == 0 {
+        2
+    } else {
+        3
+    }
+}
+
+impl verify.Model<Bt3SyncState, Bt3SyncAct> for Bt3SyncModel {
+    fn init(_m: Self, mut out: Vec<Bt3SyncState>) {
+        out.push(Bt3SyncState {
+            term_step: 0
+            beh_contig: 0
+            seen_mask: 0
+            snap_applied: false
+            suffix_double_applied: false
+            visuals_withheld: false
+            cur_cut: 0
+            reverse_diverged: false
+            terminal_blocked: false
+        })
+    }
+
+    fn actions(_m: Self, s: Bt3SyncState, mut out: Vec<Bt3SyncAct>) {
+        if s.term_step < 3 {
+            out.push(.AdvanceTerminal)
+        }
+        if (s.seen_mask & 1) == 0 { out.push(.DeliverSeq1) }
+        if (s.seen_mask & 2) == 0 { out.push(.DeliverSeq2) }
+        if (s.seen_mask & 4) == 0 { out.push(.DeliverSeq3) }
+        out.push(.ReconnectSnapshotAndSuffix)
+        if s.beh_contig == 3 && s.cur_cut < 3 {
+            out.push(.SeekForward3)
+        }
+        if s.cur_cut == 3 {
+            out.push(.ReverseTo1)
+        }
+    }
+
+    fn step(m: Self, s: Bt3SyncState, a: Bt3SyncAct) -> Option<Bt3SyncState> {
+        match a {
+            .AdvanceTerminal => {
+                let has_gap = s.seen_mask != 0 && s.beh_contig < 3
+                if has_gap && m.plant_terminal_stall_bug {
+                    return .Some(Bt3SyncState { terminal_blocked: true, ..s })
+                }
+                let next_term = s.term_step + 1
+                let lag = next_term > s.beh_contig
+                .Some(Bt3SyncState { term_step: next_term, visuals_withheld: lag, ..s })
+            }
+            .DeliverSeq1 => {
+                let mask = s.seen_mask | 1
+                let c = contig_from_mask(mask)
+                .Some(Bt3SyncState { seen_mask: mask, beh_contig: c, visuals_withheld: s.term_step > c, ..s })
+            }
+            .DeliverSeq2 => {
+                let mask = s.seen_mask | 2
+                let c = contig_from_mask(mask)
+                .Some(Bt3SyncState { seen_mask: mask, beh_contig: c, visuals_withheld: s.term_step > c || (mask != 0 && (mask & 1) == 0), ..s })
+            }
+            .DeliverSeq3 => {
+                let mask = s.seen_mask | 4
+                let c = contig_from_mask(mask)
+                .Some(Bt3SyncState { seen_mask: mask, beh_contig: c, visuals_withheld: s.term_step > c || c < 3, ..s })
+            }
+            .ReconnectSnapshotAndSuffix => {
+                if s.snap_applied && m.plant_double_suffix_bug {
+                    return .Some(Bt3SyncState { suffix_double_applied: true, ..s })
+                }
+                // Snapshot at seq 1 + suffix (seq 2, 3) idempotently brings contiguous watermark to 3!
+                .Some(Bt3SyncState {
+                    seen_mask: 7
+                    beh_contig: 3
+                    snap_applied: true
+                    visuals_withheld: false
+                    ..s
+                })
+            }
+            .SeekForward3 => .Some(Bt3SyncState { cur_cut: 3, ..s })
+            .ReverseTo1 => {
+                if m.plant_reverse_drift_bug {
+                    return .Some(Bt3SyncState { cur_cut: 1, reverse_diverged: true, ..s })
+                }
+                .Some(Bt3SyncState { cur_cut: 1, ..s })
+            }
+        }
+    }
+
+    fn check(_m: Self, s: Bt3SyncState, mut out: Vec<verify.FailureId>) {
+        if s.suffix_double_applied {
+            out.push(verify.FailureId.invariant("bt3_sync_reconnect_seek", .Custom("suffix_applied_twice")))
+        }
+        if s.reverse_diverged {
+            out.push(verify.FailureId.invariant("bt3_sync_reconnect_seek", .Custom("reverse_diverged")))
+        }
+        if s.terminal_blocked {
+            out.push(verify.FailureId.invariant("bt3_sync_reconnect_seek", .Custom("terminal_stalled_on_behavior_lag")))
+        }
+        if s.beh_contig > 0 && (s.seen_mask & 1) == 0 {
+            out.push(verify.FailureId.invariant("bt3_sync_reconnect_seek", .Custom("contiguous_past_gap")))
+        }
+    }
+}
+
+test "verify.spec exhaustive model check proves BT3 reconnect/gap/seek/reverse invariants and catches mutants" {
+    let sp = verify.spec<Bt3SyncModel, Bt3SyncState, Bt3SyncAct>(Bt3SyncModel {
+        plant_double_suffix_bug: false
+        plant_reverse_drift_bug: false
+        plant_terminal_stall_bug: false
+    })
+    let space = sp.explore(.{ name: "bt3_sync_reconnect_seek", deadlock: false })
+    assert space.states_len() > 40 && space.is_exhausted()
+
+    let m_dup = verify.spec<Bt3SyncModel, Bt3SyncState, Bt3SyncAct>(Bt3SyncModel {
+        plant_double_suffix_bug: true
+        plant_reverse_drift_bug: false
+        plant_terminal_stall_bug: false
+    }).try_explore(.{ name: "bt3_sync_reconnect_seek", deadlock: false }).verdict
+
+    let m_rev = verify.spec<Bt3SyncModel, Bt3SyncState, Bt3SyncAct>(Bt3SyncModel {
+        plant_double_suffix_bug: false
+        plant_reverse_drift_bug: true
+        plant_terminal_stall_bug: false
+    }).try_explore(.{ name: "bt3_sync_reconnect_seek", deadlock: false }).verdict
+
+    let m_stall = verify.spec<Bt3SyncModel, Bt3SyncState, Bt3SyncAct>(Bt3SyncModel {
+        plant_double_suffix_bug: false
+        plant_reverse_drift_bug: false
+        plant_terminal_stall_bug: true
+    }).try_explore(.{ name: "bt3_sync_reconnect_seek", deadlock: false }).verdict
+
+    verify.assert_all_break([
+        verify.breaks("reconnect_double_suffix", m_dup, .{}),
+        verify.breaks("reverse_checkpoint_drift", m_rev, .{}),
+        verify.breaks("terminal_stall_on_behavior_gap", m_stall, .{}),
+    ])
+}
+
+test "verify.property: ReconnectReceiver never exceeds configured capacity cap under arbitrary arrivals" {
+    verify.property(seed: 0xB730_CA91, trials: 80) { mut t =>
+        let cap_u = t.uint_span(1, 6)
+        let .Some(cap) = bt.PosU64.check(cap_u) else { return false }
+        let rx = bt.ReconnectReceiver.new(7, 1, cap)
+        let steps = t.uint_span(5, 25)
+        for _ in 0..steps {
+            let op = t.uint_span(0, 3)
+            if op <= 1 {
+                let seq = t.uint_span(1, 10)
+                let rec = bt.BehaviorRecord.Progress(bt.ProgressRecord {
+                    key: bt.RecordKey { session_id: 7, stream_epoch: 1, sequence: seq }
+                    committed_beat_pos: bt.BeatPosition { beat: seq, offset_ns: 0 }
+                    last_contiguous_seq: seq
+                    committed_tick: seq * 15
+                    required_source_revisions: []
+                })
+                let _ = try rx.admit_record(move rec)
+            } else if op == 2 {
+                let _ = rx.drain_contiguous()
+            } else {
+                let _ = rx.drop_uncommitted_after_gap()
+            }
+            if rx.buffered_len() > cap_u {
+                return false
+            }
+        }
+        true
+    }
+}
+
+test "verify.property: SyncCoordinator never advances exact cut on stale or gapped updates and rest advance_ns integrates 0 idle ticks" {
+    verify.property(seed: 0xB730_57A1, trials: 60) { mut t =>
+        let sc = bt.SyncCoordinator.new(50_000_000)
+        sc.advance_terminal(10, 10_000_000_000)
+        let base_seq = t.uint_span(2, 10)
+        let base_ns = t.uint_span(1_000, 1_000_000)
+        sc.update_behavior_coverage(base_seq, base_ns, 1, [])
+        if sc.exact_presentation_cut_ns() != base_ns { return false }
+
+        // Stale update (`seq < base_seq`) with larger timestamp and/or missing range must NOT advance cut!
+        let stale_seq = t.uint_span(0, base_seq - 1)
+        let future_ns = base_ns + t.uint_span(1, 5_000_000)
+        sc.update_behavior_coverage(stale_seq, future_ns, 1, [bt.SeqRange { start_seq: base_seq + 1, end_seq: base_seq + 1 }])
+        if sc.exact_presentation_cut_ns() != base_ns { return false }
+
+        // Non-stale update with unresolved gap must ALSO not advance exact cut!
+        sc.update_behavior_coverage(base_seq, future_ns, 1, [bt.SeqRange { start_seq: base_seq + 1, end_seq: base_seq + 2 }])
+        if sc.exact_presentation_cut_ns() != base_ns || !sc.diagnostics().dependent_visuals_withheld { return false }
+
+        // At-rest simulation fast-forwards arbitrary intervals (even with a future pending input) in O(1) with 0 idle ticks!
+        let sim = bt.BehavioralSim.new(1, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+        let jump_ns = t.uint_span(bt.BEAT_NS, bt.WINDOW_4MIN_NS)
+        let future_ns2 = jump_ns + bt.BEAT_NS
+        let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+        let .Ok(ev) = (try stamper.stamp(future_ns2, future_ns2, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return false }
+        let .Ok(_) = (try sim.admit_input(move ev)) else { return false }
+        let .Ok(integrated) = (try sim.advance_ns(jump_ns, true)) else { return false }
+        if integrated != 0 || sim.clock.elapsed_ns() != jump_ns { return false }
+
+        // Exact-hit boundary: input due at exact `hit_ns` MUST commit when `advance_ns(hit_ns, true)` finishes!
+        let sim2 = bt.BehavioralSim.new(2, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+        let hit_beats = t.uint_span(1, 32)
+        let hit_ns = hit_beats * bt.BEAT_NS
+        let st2 = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+        let .Ok(ev2) = (try st2.stamp(hit_ns, hit_ns, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return false }
+        let .Ok(_) = (try sim2.admit_input(move ev2)) else { return false }
+        let .Ok(int2) = (try sim2.advance_ns(hit_ns, true)) else { return false }
+        int2 == 0 && sim2.operator.applied_input_count == 1 && sim2.sequencer.pending_len() == 0
+    }
+}

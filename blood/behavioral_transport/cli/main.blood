@@ -1,0 +1,259 @@
+/// Standalone CLI runner for Backmux Blood Behavioral Transport:
+/// - `--verify-vectors <timing-vectors.json>`
+/// - `--replay-trace <input.jsonl> [--dump-cuts <cuts.json>]`
+/// - `--bench`
+namespace bt_cli
+
+@derive(std.Json)
+pub struct CliVectorOutput {
+    pub ok: bool
+    pub boundary_cases_verified: u64
+    pub gesture_cases_verified: u64
+    pub ordering_events_verified: u64
+    pub flick_to_drag_ratio: Vec<u64>
+    pub legacy_display_speed: Vec<u64>
+    pub timeline_600ms_digest: u64
+}
+
+@derive(std.Json)
+pub struct CliBenchOutput {
+    pub ok: bool
+    pub phase_steps_iterations: u64
+    pub phase_elapsed_ns: u64
+    pub phase_steps_per_sec: u64
+    pub phase_heap_allocs_delta: u64
+    pub sequencer_events_iterations: u64
+    pub sequencer_elapsed_ns: u64
+    pub sequencer_events_per_sec: u64
+    pub sidecar_roundtrip_iterations: u64
+    pub sidecar_elapsed_ns: u64
+    pub sidecar_encoded_bytes: u64
+    pub seek_reverse_iterations: u64
+    pub seek_reverse_elapsed_ns: u64
+    pub rest_poll_heap_allocs_delta: u64
+}
+
+/// Runs `--verify-vectors <path>` against `std.sys.Fs` and writes JSON verdict to `std.sys.Stdio`.
+pub fn run_verify_vectors(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bt_cli: failed to read vector file: ${path}")
+            return 1
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("bt_cli: malformed UTF-8 in vector file: ${path}")
+            return 1
+        }
+    }
+    let summary = bt.verify_timing_vectors(text) catch {
+        e => {
+            std.sys.Stdio.eprintln("bt_cli: vector verification failed: ${e}")
+            return 1
+        }
+    }
+    let out = CliVectorOutput {
+        ok: true
+        boundary_cases_verified: summary.boundary_cases_verified
+        gesture_cases_verified: summary.gesture_cases_verified
+        ordering_events_verified: summary.ordering_events_verified
+        flick_to_drag_ratio: [summary.flick_to_drag_ratio_num, summary.flick_to_drag_ratio_den]
+        legacy_display_speed: [summary.legacy_display_speed_num, summary.legacy_display_speed_den]
+        timeline_600ms_digest: summary.timeline_600ms_digest
+    }
+    let line = "${std.json.encode(out)}\n"
+    std.sys.Stdio.write_out(line) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+/// Runs `--replay-trace <input.jsonl> [--dump-cuts <cuts.json>]`.
+/// Writes canonical `TraceCutsReport` JSON to `dump_path` (or stdout if `dump_path` is `None` or `"-"`).
+pub fn run_replay_trace(input_path: str, dump_path: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let text = std.sys.Fs.read_text(input_path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bt_cli: failed to read trace file: ${input_path}")
+            return 1
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("bt_cli: malformed UTF-8 in trace file: ${input_path}")
+            return 1
+        }
+    }
+    let report = bt.replay_trace_jsonl(text) catch {
+        e => {
+            std.sys.Stdio.eprintln("bt_cli: trace replay failed: ${e}")
+            return 1
+        }
+    }
+    let encoded = "${std.json.encode(report)}\n"
+    match dump_path {
+        .Some(out_path) if out_path != "-" => {
+            std.sys.write_text(out_path, encoded) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("bt_cli: failed to write cuts file: ${out_path}")
+                    return 1
+                }
+            }
+            let summary_line = "{\"ok\":true,\"cuts_written\":${report.cuts.len()},\"output\":\"${out_path}\"}\n"
+            std.sys.Stdio.write_out(summary_line) catch { std.sys.IoError { .. } => return 1 }
+        }
+        _ => {
+            std.sys.Stdio.write_out(encoded) catch { std.sys.IoError { .. } => return 1 }
+        }
+    }
+    0
+}
+
+/// Runs deterministic BT1 + BT2 + BT3 throughput & heap-allocation benchmarks and writes JSON to stdout.
+pub fn run_bench(iterations: u64) -> u8 needs { std.sys.Stdio } {
+    let clock = bt.RationalPhaseClock.new(bt.RATE_240_HZ)
+    let .Ok(_) = (try clock.advance(4_166_667)) else { return 1 }
+    let allocs_before = std.perf.heap_allocs()
+    let t0 = std.perf.now_ns()
+    for _ in 0..iterations {
+        let .Ok(_) = (try clock.advance(4_166_667)) else { return 1 }
+    }
+    let t1 = std.perf.now_ns()
+    let allocs_after = std.perf.heap_allocs()
+    let phase_dt = if t1 > t0 { t1 - t0 } else { 1 }
+    let phase_ops_sec = (iterations * 1_000_000_000) / phase_dt
+
+    let seq_iters = if iterations >= 10 { iterations / 10 } else { iterations }
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let seq = bt.InputSequencer.new(1, bt.PosU64(256))
+    let due: Vec<bt.CommittedInput> = Vec.with_capacity(8)
+    let s0 = std.perf.now_ns()
+    let cur_ns: u64 = 1_000_000
+    for _ in 0..seq_iters {
+        let .Ok(ev) = (try stamper.stamp(
+            cur_ns,
+            cur_ns,
+            .Nanoseconds,
+            1,
+            1,
+            0,
+            .Pointer { kind: .Motion, view_id: 1, col_milli: 4000, row_milli: 0 },
+        )) else { return 1 }
+        let .Ok(_) = (try seq.admit(move ev)) else { return 1 }
+        due.clear()
+        seq.commit_boundary_inputs(mut due)
+        seq.complete_step_integration()
+        cur_ns += 4_166_667
+    }
+    let s1 = std.perf.now_ns()
+    let seq_dt = if s1 > s0 { s1 - s0 } else { 1 }
+    let seq_ops_sec = (seq_iters * 1_000_000_000) / seq_dt
+
+    // BT2 sidecar encode+zstd+decode benchmark.
+    let sim = bt.BehavioralSim.new(1, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 0xB720_0001u64)
+    let cp = sim.capture_checkpoint()
+    let sc_recs: Vec<bt.BehaviorRecord> = [
+        .StreamStart(bt.StreamStartRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 1 }
+            timeline_id: 1
+            origin_ns: 0
+            semantics_version: bt.ENGINE_SEMANTICS_VERSION
+            package_digests: []
+            world: bt.DEFAULT_WORLD_SPEC
+            arithmetic: bt.DEFAULT_ARITHMETIC_POLICY
+            sim_rate: bt.RATE_240_HZ
+            beat_ns: bt.BEAT_NS
+            rng_algorithm: .Blake3SplitMix64V1
+            rng_root_seed: 0xB720_0001u64
+        }),
+        .Checkpoint(bt.CheckpointRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 2 }
+            cut_beat_pos: bt.BeatPosition { beat: 0, offset_ns: 0 }
+            snapshot: cp
+        }),
+    ]
+    let sc_iters: u64 = if iterations >= 500 { iterations / 500 } else { 20 }
+    let sc_bytes_len: u64 = 0
+    let c0 = std.perf.now_ns()
+    for _ in 0..sc_iters {
+        let (bytes, _) = bt.encode_sidecar(sc_recs, true)
+        sc_bytes_len = bytes.len()
+        let .Ok(_) = (try bt.decode_sidecar(bytes)) else { return 1 }
+    }
+    let c1 = std.perf.now_ns()
+    let sc_dt = if c1 > c0 { c1 - c0 } else { 1 }
+
+    // BT3 seek & reverse benchmark + zero-alloc rest verification.
+    let term = bt.TerminalArchive.new(80, 24)
+    let .Ok(seek_eng) = (try bt.SeekEngine.from_records(sc_recs, term, bt.PosU64(4))) else { return 1 }
+    let seek_iters: u64 = if sc_iters >= 4 { sc_iters / 4 } else { 10 }
+    let k0 = std.perf.now_ns()
+    for _ in 0..seek_iters {
+        let .Ok(_) = (try seek_eng.seek_to_ns(50_000_000, true)) else { return 1 }
+        let .Ok(_) = (try seek_eng.seek_to_ns(0, true)) else { return 1 }
+    }
+    let k1 = std.perf.now_ns()
+    let seek_dt = if k1 > k0 { k1 - k0 } else { 1 }
+
+    let rest_before = std.perf.heap_allocs()
+    let rest_work: u64 = 0
+    for _ in 0..1_000 {
+        rest_work += bt.rest_scheduled_work_units(sim)
+    }
+    let rest_after = std.perf.heap_allocs()
+    let _ = rest_work
+
+    let report = CliBenchOutput {
+        ok: true
+        phase_steps_iterations: iterations
+        phase_elapsed_ns: phase_dt
+        phase_steps_per_sec: phase_ops_sec
+        phase_heap_allocs_delta: allocs_after - allocs_before
+        sequencer_events_iterations: seq_iters
+        sequencer_elapsed_ns: seq_dt
+        sequencer_events_per_sec: seq_ops_sec
+        sidecar_roundtrip_iterations: sc_iters
+        sidecar_elapsed_ns: sc_dt
+        sidecar_encoded_bytes: sc_bytes_len
+        seek_reverse_iterations: seek_iters
+        seek_reverse_elapsed_ns: seek_dt
+        rest_poll_heap_allocs_delta: rest_after - rest_before
+    }
+    let line = "${std.json.encode(report)}\n"
+    std.sys.Stdio.write_out(line) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+/// Dispatches CLI arguments (shared between `main` and hermetic `MemFs` / `Stdio.Capture` tests).
+pub fn dispatch_args(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 0 || args[0] == "--help" || args[0] == "-h" {
+        let usage = "usage: bt_cli (--verify-vectors <timing-vectors.json> | --replay-trace <input.jsonl> [--dump-cuts <cuts.json>] | --bench)\n"
+        std.sys.Stdio.write_out(usage) catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    if args[0] == "--verify-vectors" {
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("bt_cli: --verify-vectors requires a JSON path")
+            return 2
+        }
+        return run_verify_vectors(args[1])
+    }
+    if args[0] == "--replay-trace" {
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("bt_cli: --replay-trace requires a JSONL path")
+            return 2
+        }
+        let dump_path: Option<str> = .None
+        if args.len() >= 4 && args[2] == "--dump-cuts" {
+            dump_path = .Some(args[3].clone())
+        } else if args.len() > 2 {
+            std.sys.Stdio.eprintln("bt_cli: expected --dump-cuts <cuts.json>")
+            return 2
+        }
+        return run_replay_trace(args[1], dump_path)
+    }
+    if args[0] == "--bench" {
+        return run_bench(500_000)
+    }
+    std.sys.Stdio.eprintln("bt_cli: unknown flag `${args[0]}`")
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    dispatch_args(args)
+}

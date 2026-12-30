@@ -1,0 +1,543 @@
+/// Complete checkpoint capture/restore, independent BLAKE3 `simulation_digest()`, and
+/// field-by-field first-divergence comparison (`TIMING.md` §T2–§T3).
+namespace bt
+
+/// Complete, self-contained simulation checkpoint capturing 100% of future-affecting state:
+/// exact time/sequence/phase cut, source refs, `PhaseCheckpoint`, keyed `RngBank`, `OperatorState`
+/// (including fluid field), live particles, sleeping stock, constraints, pending work, pending
+/// inputs, pointer trackers, and canonical BLAKE3 `state_digest`.
+@derive(Eq, Show)
+pub struct CheckpointSnapshot {
+    pub session_id: u64
+    pub stream_epoch: u64
+    pub cut_ns: u64
+    pub committed_tick: u64
+    pub boundary_phase: BoundaryPhase
+    pub last_contiguous_seq: u64
+    pub required_terminal_rev: u64
+    pub source_refs: Vec<SourceRevisionRef>
+    pub phase_clock: PhaseCheckpoint
+    pub rng: RngBank
+    pub operator: OperatorState
+    pub particles: Vec<ParticleState>
+    pub sleeping_stock: Vec<SleepingStockItem>
+    pub constraints: Vec<ConstraintState>
+    pub pending_work: Vec<PendingWorkItem>
+    pub pending_inputs: Vec<StampedInput>
+    pub acked_control_seqs: Vec<u64>
+    pub pointer_trackers: Vec<PointerTrackerState>
+    pub state_digest: [u8; 32]
+    pub state_digest_u64: u64
+}
+
+/// First divergent field/event/tick reported when comparing two simulation cuts (`TIMING.md` §T3).
+@derive(Eq, Show)
+pub struct StateDivergence {
+    pub cut_ns: u64
+    pub tick: u64
+    pub field_name: str
+    pub event_seq: u64
+    pub expected: str
+    pub actual: str
+}
+
+/// Writes an `InputPayload` canonically into `b` for deterministic hashing and binary codecs.
+pub fn push_payload_canonical(mut b: std.bytes.Bytes, payload: InputPayload) {
+    match payload {
+        .SupportRemoved { target_id } => {
+            b.push_byte(1)
+            b.push_u32_le(target_id)
+        }
+        .Impulse { target_id, vx_milli, vy_milli } => {
+            b.push_byte(2)
+            b.push_u32_le(target_id)
+            b.push_u64_le(vx_milli.to_u64())
+            b.push_u64_le(vy_milli.to_u64())
+        }
+        .Release { target_id } => {
+            b.push_byte(3)
+            b.push_u32_le(target_id)
+        }
+        .Pointer { kind, view_id, col_milli, row_milli } => {
+            b.push_byte(4)
+            b.push_byte(pointer_kind_tag(kind))
+            b.push_u32_le(view_id)
+            b.push_u64_le(col_milli.to_u64())
+            b.push_u64_le(row_milli.to_u64())
+        }
+        .Weather { wind_milli, precip_rate_milli } => {
+            b.push_byte(5)
+            b.push_u64_le(wind_milli.to_u64())
+            b.push_u32_le(precip_rate_milli)
+        }
+        .LayoutSupport { cols, rows, region_id } => {
+            b.push_byte(6)
+            b.push_u32_le(cols)
+            b.push_u32_le(rows)
+            b.push_u32_le(region_id)
+        }
+        .QualityChange { tier, max_particles } => {
+            b.push_byte(7)
+            b.push_byte(tier)
+            b.push_u32_le(max_particles)
+        }
+        .PlanTransaction { plan_id, op_code, arg } => {
+            b.push_byte(8)
+            b.push_u32_le(plan_id)
+            b.push_u32_le(op_code)
+            b.push_u64_le(arg.to_u64())
+        }
+        .ResolvedPick { view_id, target_id, uv_u_milli, uv_v_milli } => {
+            b.push_byte(9)
+            b.push_u32_le(view_id)
+            b.push_u32_le(target_id)
+            b.push_u32_le(uv_u_milli)
+            b.push_u32_le(uv_v_milli)
+        }
+    }
+}
+
+@inline
+pub fn pointer_kind_tag(kind: PointerKind) -> u8 {
+    match kind {
+        .SecondaryDown => 1
+        .Motion => 2
+        .SecondaryUp => 3
+        .PrimaryDown => 4
+        .PrimaryUp => 5
+    }
+}
+
+pub fn pointer_kind_from_tag(tag: u8, at: u64) -> PointerKind fails { Error } {
+    match tag {
+        1 => .SecondaryDown
+        2 => .Motion
+        3 => .SecondaryUp
+        4 => .PrimaryDown
+        5 => .PrimaryUp
+        _ => fail Error.CodecFault { at, message: "unknown pointer kind tag" }
+    }
+}
+
+@inline
+pub fn boundary_phase_tag(phase: BoundaryPhase) -> u8 {
+    match phase {
+        .PreBoundaryInputs => 0
+        .PostBoundaryInputs => 1
+    }
+}
+
+pub fn boundary_phase_from_tag(tag: u8, at: u64) -> BoundaryPhase fails { Error } {
+    match tag {
+        0 => .PreBoundaryInputs
+        1 => .PostBoundaryInputs
+        _ => fail Error.CodecFault { at, message: "unknown boundary phase tag" }
+    }
+}
+
+@inline
+pub fn time_unit_tag(u: TimeUnit) -> u8 {
+    match u {
+        .Nanoseconds => 0
+        .Microseconds => 1
+        .Milliseconds => 2
+    }
+}
+
+pub fn time_unit_from_tag(tag: u8, at: u64) -> TimeUnit fails { Error } {
+    match tag {
+        0 => .Nanoseconds
+        1 => .Microseconds
+        2 => .Milliseconds
+        _ => fail Error.CodecFault { at, message: "unknown time unit tag" }
+    }
+}
+
+/// Computes the canonical 32-byte BLAKE3 simulation digest covering 100% of future-affecting
+/// simulation state: cut metadata, phase clock, keyed RNG, operator & fluid grid, live particles,
+/// sleeping stock, constraints, pending work, pending inputs, and pointer trackers.
+/// Completely independent of terminal cells, ANSI bytes, or viewer presentation!
+pub fn compute_snapshot_digest(
+    session_id: u64,
+    stream_epoch: u64,
+    cut_ns: u64,
+    committed_tick: u64,
+    boundary_phase: BoundaryPhase,
+    last_contiguous_seq: u64,
+    required_terminal_rev: u64,
+    source_refs: [SourceRevisionRef],
+    phase: PhaseCheckpoint,
+    rng: view RngBank,
+    op: view OperatorState,
+    particles: [ParticleState],
+    sleeping: [SleepingStockItem],
+    constraints: [ConstraintState],
+    pending_work: [PendingWorkItem],
+    pending_inputs: [StampedInput],
+    acked_control_seqs: [u64],
+    trackers: [PointerTrackerState],
+) -> [u8; 32] {
+    let b = std.bytes.Bytes.with_capacity(512)
+    b.push_str("bt-sim-digest-v1:")
+    b.push_u64_le(session_id)
+    b.push_u64_le(stream_epoch)
+    b.push_u64_le(cut_ns)
+    b.push_u64_le(committed_tick)
+    b.push_byte(boundary_phase_tag(boundary_phase))
+    b.push_u64_le(last_contiguous_seq)
+    b.push_u64_le(required_terminal_rev)
+
+    b.push_u32_le(source_refs.len().to_u32())
+    for i in 0..source_refs.len() {
+        b.push_u32_le(source_refs[i].stream_id)
+        b.push_u64_le(source_refs[i].revision)
+    }
+
+    b.push_u64_le(phase.rate_p)
+    b.push_u64_le(phase.rate_q)
+    b.push_u64_le(phase.phase_q)
+    b.push_u64_le(phase.remainder_lo)
+    b.push_u64_le(phase.remainder_hi)
+    b.push_u64_le(phase.total_steps)
+    b.push_u64_le(phase.elapsed_ns)
+    b.push_byte(if phase.paused { 1 } else { 0 })
+
+    b.push_u64_le(rng.root_seed)
+    b.push_u32_le(rng.streams.len().to_u32())
+    for i in 0..rng.streams.len() {
+        let s = rng.streams[i]
+        b.push_u32_le(s.domain_id)
+        b.push_u64_le(s.stable_id)
+        b.push_u64_le(s.key)
+        b.push_u64_le(s.counter)
+    }
+
+    b.push_u64_le(op.wind_milli.to_u64())
+    b.push_u32_le(op.precip_rate_milli)
+    b.push_u64_le(op.gravity_milli.to_u64())
+    b.push_byte(op.quality_tier)
+    b.push_u32_le(op.max_particles)
+    b.push_u32_le(op.active_plan_id)
+    b.push_u64_le(op.plan_accumulator.to_u64())
+    b.push_u32_le(op.world_cols)
+    b.push_u32_le(op.world_rows)
+    b.push_u64_le(op.next_entity_id)
+    b.push_u64_le(op.applied_input_count)
+    b.push_u64_le(op.derived_impulse_count)
+    b.push_u32_le(op.fluid_cells.len().to_u32())
+    for i in 0..op.fluid_cells.len() {
+        b.push_u64_le(op.fluid_cells[i].to_u64())
+    }
+
+    b.push_u32_le(particles.len().to_u32())
+    for i in 0..particles.len() {
+        let p = particles[i]
+        b.push_u64_le(p.id)
+        b.push_u32_le(p.target_id)
+        b.push_byte(p.kind)
+        b.push_u64_le(p.pos_x_subcell.to_u64())
+        b.push_u64_le(p.pos_y_subcell.to_u64())
+        b.push_u64_le(p.vel_x_milli.to_u64())
+        b.push_u64_le(p.vel_y_milli.to_u64())
+        b.push_u32_le(p.mass_milli)
+        b.push_u32_le(p.ttl_ticks)
+        b.push_byte(p.flags)
+    }
+
+    b.push_u32_le(sleeping.len().to_u32())
+    for i in 0..sleeping.len() {
+        let sl = sleeping[i]
+        b.push_u64_le(sl.id)
+        b.push_u32_le(sl.target_id)
+        b.push_byte(sl.kind)
+        b.push_u64_le(sl.col_milli.to_u64())
+        b.push_u64_le(sl.row_milli.to_u64())
+        b.push_u64_le(sl.rest_energy_milli.to_u64())
+        b.push_u64_le(sl.wake_threshold_milli.to_u64())
+    }
+
+    b.push_u32_le(constraints.len().to_u32())
+    for i in 0..constraints.len() {
+        let c = constraints[i]
+        b.push_u64_le(c.id)
+        b.push_u32_le(c.target_id)
+        b.push_byte(c.kind)
+        b.push_u64_le(c.anchor_x_subcell.to_u64())
+        b.push_u64_le(c.anchor_y_subcell.to_u64())
+        b.push_u32_le(c.stiffness_milli)
+        b.push_byte(if c.active { 1 } else { 0 })
+    }
+
+    b.push_u32_le(pending_work.len().to_u32())
+    for i in 0..pending_work.len() {
+        let w = pending_work[i]
+        b.push_u64_le(w.work_id)
+        b.push_u64_le(w.due_tick)
+        b.push_byte(w.op_kind)
+        b.push_u32_le(w.target_id)
+        b.push_u64_le(w.arg_a.to_u64())
+        b.push_u64_le(w.arg_b.to_u64())
+    }
+
+    b.push_u32_le(pending_inputs.len().to_u32())
+    for i in 0..pending_inputs.len() {
+        let inp = pending_inputs[i]
+        b.push_u64_le(inp.stream_epoch)
+        b.push_u64_le(inp.sequence)
+        b.push_u64_le(inp.accepted_ns)
+        b.push_u64_le(inp.first_eligible_tick)
+        b.push_u32_le(inp.target_id)
+        b.push_u64_le(inp.source_revision)
+        b.push_u64_le(inp.atomic_group)
+        push_payload_canonical(mut b, inp.payload)
+    }
+
+    b.push_u32_le(acked_control_seqs.len().to_u32())
+    for i in 0..acked_control_seqs.len() {
+        b.push_u64_le(acked_control_seqs[i])
+    }
+
+    b.push_u32_le(trackers.len().to_u32())
+    for i in 0..trackers.len() {
+        let tr = trackers[i]
+        b.push_u32_le(tr.view_id)
+        b.push_u32_le(tr.target_id)
+        b.push_u64_le(tr.last_accepted_ns)
+        b.push_u64_le(tr.last_col_milli.to_u64())
+        b.push_u64_le(tr.last_row_milli.to_u64())
+        b.push_byte(tr.button_mask)
+    }
+
+    std.hash.blake3(b.view_of())
+}
+
+/// Computes the 32-byte BLAKE3 simulation digest directly from a live `BehavioralSim`.
+pub fn BehavioralSim.simulation_digest(sim: view BehavioralSim) -> [u8; 32] {
+    let pending = sim.sequencer.pending_snapshot()
+    let acked_ctrl = sim.sequencer.acked_control_sequences()
+    compute_snapshot_digest(
+        sim.session_id,
+        sim.stream_epoch,
+        sim.clock.elapsed_ns(),
+        sim.sequencer.committed_tick(),
+        sim.sequencer.phase(),
+        sim.sequencer.contiguous_sequence(),
+        sim.required_terminal_rev,
+        sim.source_refs,
+        sim.clock.checkpoint(),
+        sim.rng,
+        sim.operator,
+        sim.particles,
+        sim.sleeping_stock,
+        sim.constraints,
+        sim.pending_work,
+        pending,
+        acked_ctrl,
+        sim.pointer_trackers,
+    )
+}
+
+/// Returns the compact 64-bit prefix of `simulation_digest()`.
+@inline
+pub fn BehavioralSim.simulation_digest_u64(sim: view BehavioralSim) -> u64 {
+    digest32_to_u64(sim.simulation_digest())
+}
+
+/// Captures a complete, self-contained `CheckpointSnapshot` covering 100% of future-affecting state.
+pub fn BehavioralSim.capture_checkpoint(sim: view BehavioralSim) -> CheckpointSnapshot {
+    let phase_cp = sim.clock.checkpoint()
+    let pending_inputs = sim.sequencer.pending_snapshot()
+    let acked_control_seqs = sim.sequencer.acked_control_sequences()
+    let digest = compute_snapshot_digest(
+        sim.session_id,
+        sim.stream_epoch,
+        sim.clock.elapsed_ns(),
+        sim.sequencer.committed_tick(),
+        sim.sequencer.phase(),
+        sim.sequencer.contiguous_sequence(),
+        sim.required_terminal_rev,
+        sim.source_refs,
+        phase_cp,
+        sim.rng,
+        sim.operator,
+        sim.particles,
+        sim.sleeping_stock,
+        sim.constraints,
+        sim.pending_work,
+        pending_inputs,
+        acked_control_seqs,
+        sim.pointer_trackers,
+    )
+    CheckpointSnapshot {
+        session_id: sim.session_id
+        stream_epoch: sim.stream_epoch
+        cut_ns: sim.clock.elapsed_ns()
+        committed_tick: sim.sequencer.committed_tick()
+        boundary_phase: sim.sequencer.phase()
+        last_contiguous_seq: sim.sequencer.contiguous_sequence()
+        required_terminal_rev: sim.required_terminal_rev
+        source_refs: sim.source_refs.clone()
+        phase_clock: phase_cp
+        rng: RngBank {
+            algorithm: sim.rng.algorithm
+            root_seed: sim.rng.root_seed
+            streams: sim.rng.streams.clone()
+        }
+        operator: OperatorState {
+            wind_milli: sim.operator.wind_milli
+            precip_rate_milli: sim.operator.precip_rate_milli
+            gravity_milli: sim.operator.gravity_milli
+            quality_tier: sim.operator.quality_tier
+            max_particles: sim.operator.max_particles
+            active_plan_id: sim.operator.active_plan_id
+            plan_accumulator: sim.operator.plan_accumulator
+            world_cols: sim.operator.world_cols
+            world_rows: sim.operator.world_rows
+            next_entity_id: sim.operator.next_entity_id
+            applied_input_count: sim.operator.applied_input_count
+            derived_impulse_count: sim.operator.derived_impulse_count
+            fluid_cells: sim.operator.fluid_cells.clone()
+        }
+        particles: sim.particles.clone()
+        sleeping_stock: sim.sleeping_stock.clone()
+        constraints: sim.constraints.clone()
+        pending_work: sim.pending_work.clone()
+        pending_inputs
+        acked_control_seqs
+        pointer_trackers: sim.pointer_trackers.clone()
+        state_digest: digest
+        state_digest_u64: digest32_to_u64(digest)
+    }
+}
+
+/// Restores a `BehavioralSim` from a `CheckpointSnapshot`, verifying its BLAKE3 state digest first.
+pub fn BehavioralSim.restore_checkpoint(snap: view CheckpointSnapshot) -> BehavioralSim fails { Error } {
+    let expected = compute_snapshot_digest(
+        snap.session_id,
+        snap.stream_epoch,
+        snap.cut_ns,
+        snap.committed_tick,
+        snap.boundary_phase,
+        snap.last_contiguous_seq,
+        snap.required_terminal_rev,
+        snap.source_refs,
+        snap.phase_clock,
+        snap.rng,
+        snap.operator,
+        snap.particles,
+        snap.sleeping_stock,
+        snap.constraints,
+        snap.pending_work,
+        snap.pending_inputs,
+        snap.acked_control_seqs,
+        snap.pointer_trackers,
+    )
+    if expected != snap.state_digest || digest32_to_u64(expected) != snap.state_digest_u64 {
+        fail Error.CodecFault { at: 0, message: "checkpoint BLAKE3 state_digest mismatch" }
+    }
+    let clock = RationalPhaseClock.restore(snap.phase_clock)?
+    let seq = InputSequencer.new(snap.stream_epoch, PosU64(4096))
+    seq.restore_from_cut_with_controls(
+        snap.stream_epoch,
+        snap.committed_tick,
+        snap.boundary_phase,
+        snap.last_contiguous_seq,
+        snap.pending_inputs,
+        snap.acked_control_seqs,
+    )
+    BehavioralSim {
+        session_id: snap.session_id
+        stream_epoch: snap.stream_epoch
+        clock
+        sequencer: seq
+        required_terminal_rev: snap.required_terminal_rev
+        source_refs: snap.source_refs.clone()
+        rng: RngBank {
+            algorithm: snap.rng.algorithm
+            root_seed: snap.rng.root_seed
+            streams: snap.rng.streams.clone()
+        }
+        operator: OperatorState {
+            wind_milli: snap.operator.wind_milli
+            precip_rate_milli: snap.operator.precip_rate_milli
+            gravity_milli: snap.operator.gravity_milli
+            quality_tier: snap.operator.quality_tier
+            max_particles: snap.operator.max_particles
+            active_plan_id: snap.operator.active_plan_id
+            plan_accumulator: snap.operator.plan_accumulator
+            world_cols: snap.operator.world_cols
+            world_rows: snap.operator.world_rows
+            next_entity_id: snap.operator.next_entity_id
+            applied_input_count: snap.operator.applied_input_count
+            derived_impulse_count: snap.operator.derived_impulse_count
+            fluid_cells: snap.operator.fluid_cells.clone()
+        }
+        particles: snap.particles.clone()
+        sleeping_stock: snap.sleeping_stock.clone()
+        constraints: snap.constraints.clone()
+        pending_work: snap.pending_work.clone()
+        pointer_trackers: snap.pointer_trackers.clone()
+        integrated_ticks_total: 0
+        skipped_idle_ticks_total: 0
+    }
+}
+
+/// Compares two `CheckpointSnapshot` cuts field-by-field and returns the first divergent field,
+/// tick, and sequence if they differ (`None` when canonically identical).
+pub fn diff_snapshots(a: view CheckpointSnapshot, b: view CheckpointSnapshot) -> Option<StateDivergence> {
+    let cut = a.cut_ns
+    let tick = a.committed_tick
+    let seq = a.last_contiguous_seq
+    if a.cut_ns != b.cut_ns {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "cut_ns", event_seq: seq, expected: "${a.cut_ns}", actual: "${b.cut_ns}" })
+    }
+    if a.committed_tick != b.committed_tick {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "committed_tick", event_seq: seq, expected: "${a.committed_tick}", actual: "${b.committed_tick}" })
+    }
+    if a.boundary_phase != b.boundary_phase {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "boundary_phase", event_seq: seq, expected: "${a.boundary_phase}", actual: "${b.boundary_phase}" })
+    }
+    if a.last_contiguous_seq != b.last_contiguous_seq {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "last_contiguous_seq", event_seq: seq, expected: "${a.last_contiguous_seq}", actual: "${b.last_contiguous_seq}" })
+    }
+    if a.phase_clock != b.phase_clock {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "phase_clock", event_seq: seq, expected: "${a.phase_clock}", actual: "${b.phase_clock}" })
+    }
+    if a.rng != b.rng {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "rng", event_seq: seq, expected: "${a.rng.streams.len()} streams", actual: "${b.rng.streams.len()} streams" })
+    }
+    if a.operator.fluid_cells != b.operator.fluid_cells {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "operator.fluid_cells", event_seq: seq, expected: "${a.operator.fluid_cells}", actual: "${b.operator.fluid_cells}" })
+    }
+    if a.operator != b.operator {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "operator", event_seq: seq, expected: "${a.operator}", actual: "${b.operator}" })
+    }
+    if a.particles != b.particles {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "particles", event_seq: seq, expected: "${a.particles}", actual: "${b.particles}" })
+    }
+    if a.sleeping_stock != b.sleeping_stock {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "sleeping_stock", event_seq: seq, expected: "${a.sleeping_stock}", actual: "${b.sleeping_stock}" })
+    }
+    if a.constraints != b.constraints {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "constraints", event_seq: seq, expected: "${a.constraints}", actual: "${b.constraints}" })
+    }
+    if a.pending_work != b.pending_work {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "pending_work", event_seq: seq, expected: "${a.pending_work}", actual: "${b.pending_work}" })
+    }
+    if a.pending_inputs != b.pending_inputs {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "pending_inputs", event_seq: seq, expected: "${a.pending_inputs.len()} pending", actual: "${b.pending_inputs.len()} pending" })
+    }
+    if a.acked_control_seqs != b.acked_control_seqs {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "acked_control_seqs", event_seq: seq, expected: "${a.acked_control_seqs}", actual: "${b.acked_control_seqs}" })
+    }
+    if a.pointer_trackers != b.pointer_trackers {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "pointer_trackers", event_seq: seq, expected: "${a.pointer_trackers}", actual: "${b.pointer_trackers}" })
+    }
+    if a.source_refs != b.source_refs || a.required_terminal_rev != b.required_terminal_rev {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "source_refs", event_seq: seq, expected: "rev=${a.required_terminal_rev}", actual: "rev=${b.required_terminal_rev}" })
+    }
+    if a.state_digest != b.state_digest {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "state_digest", event_seq: seq, expected: "${a.state_digest_u64}", actual: "${b.state_digest_u64}" })
+    }
+    .None
+}

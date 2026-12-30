@@ -1,0 +1,360 @@
+/// Property-based shrinking tests (`verify.property`, `verify.compare`, `std.Tape`),
+/// exhaustive finite-state model checking (`verify.spec`, `sp.explore`), and fail-first mutation
+/// proofs (`verify.breaks`) for `bt` Stage BT1 (`TIMING.md` §T1).
+namespace bt.bt1_verify_tests
+
+test "native tape property: arbitrary delta partitions with pauses equal single-jump phase clock" (seed: u64, mut tape: std.Tape) {
+    let p = tape.uint_span(1, 1_000)
+    let q = tape.uint_span(1, 17)
+    let rate = bt.RationalRate.new(p, q)?
+    let clock = bt.RationalPhaseClock.new(rate)
+    let chunks = tape.uint_span(1, 24)
+    let total_ns: u64 = 0
+    for _ in 0..chunks {
+        let delta = tape.uint_span(0, 500_000_000)
+        if tape.bool() {
+            let _ = clock.pause(0)?
+            let ignored = tape.uint_span(0, 100_000_000)
+            let p_step = clock.advance(ignored)?
+            assert p_step.steps_delta == 0
+            clock.resume()
+        }
+        let _ = clock.advance(delta)?
+        total_ns += delta
+    }
+    let (direct_steps, direct_rem) = bt.steps_from_origin_wide(total_ns, rate)?
+    assert clock.elapsed_ns() == total_ns
+    assert clock.total_steps() == direct_steps
+    assert clock.remainder() == direct_rem
+    let _ = seed
+}
+
+test "verify.property with ShortLex shrinking: arbitrary arrival permutations and duplicates converge" {
+    verify.property(seed: 0xB710_2026, trials: 120) { mut t =>
+        let n = t.uint_span(2, 12)
+        let order: Vec<u64> = []
+        for i in 1..=n {
+            order.push(i)
+            if t.bool() {
+                // Inject duplicate delivery!
+                order.push(i)
+            }
+        }
+        // Fisher-Yates shuffle driven by `std.Tape`.
+        let k = order.len()
+        while k > 1 {
+            let j = t.pick(k)
+            order.swap(j, k - 1)
+            k -= 1
+        }
+        let seq = bt.InputSequencer.new(1, bt.PosU64(128))
+        for i in 0..order.len() {
+            let s_num = order[i]
+            let payload = if s_num == 1 {
+                bt.InputPayload.SupportRemoved { target_id: 1 }
+            } else if s_num == n {
+                bt.InputPayload.Release { target_id: 1 }
+            } else {
+                bt.InputPayload.Impulse { target_id: 1, vx_milli: (s_num * 50).to_i64(), vy_milli: 0 }
+            }
+            let .Ok(ev) = (try bt.StampedInput.from_wire(1, s_num, 62_500_000, bt.RATE_240_HZ, 1, 1, 1, payload)) else {
+                return false
+            }
+            let .Ok(_) = (try seq.admit(move ev)) else { return false }
+        }
+        if seq.contiguous_sequence() != n { return false }
+        let empty_due: Vec<bt.CommittedInput> = []
+        for _ in 0..15 {
+            seq.commit_boundary_inputs(mut empty_due)
+            seq.complete_step_integration()
+        }
+        let due: Vec<bt.CommittedInput> = []
+        seq.commit_boundary_inputs(mut due)
+        if due.len() != n { return false }
+        for i in 0..n {
+            if due[i].input.sequence != i + 1 { return false }
+        }
+        true
+    }
+}
+
+test "verify.compare differential proof: fast 64-bit mul_wide matches general U128/U256 phase clock" {
+    verify.compare<(u64, u64), (u64, u64)>(
+        .{ name: "bt1_fast_vs_wide_q1", seed: 0x2400_0016, trials: 250, shrink_replays: 256 },
+        { mut t: std.Tape =>
+            let ns = t.uint_span(0, 200_000_000_000_000)
+            let hz = t.uint_span(1, 4_800)
+            (ns, hz)
+        },
+        { pair: (u64, u64) =>
+            let (ns, hz) = pair
+            let .Some(pos_hz) = bt.PosU64.check(hz) else { return (0, 0) }
+            bt.steps_from_origin_fast_q1(ns, pos_hz) ?? (0, 0)
+        },
+        { pair: (u64, u64) =>
+            let (ns, hz) = pair
+            let .Ok(rate) = (try bt.RationalRate.new(hz, 1)) else { return (0, 0) }
+            let .Ok((steps, rem)) = (try bt.steps_from_origin_wide(ns, rate)) else { return (0, 0) }
+            (steps, rem.limbs[0])
+        },
+    )
+}
+
+/// Finite-state model checking state for `RationalPhaseClock` + `InputSequencer` invariants.
+/// Models phase in exact units of `1/12` step (`phase_twelfths`), rate (`Fast` = 4/12 step per tick,
+/// `Slow` = 3/12 step per tick), `paused`, boundary phase (`Pre` vs `Post`), and out-of-order/dup
+/// delivery of sequences `1` and `2` due at boundary `1`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct PhaseSeqState {
+    pub tick: u8
+    pub rem_twelfths: u8
+    pub total_twelfths: u8
+    pub fast_rate: bool
+    pub paused: bool
+    pub post_boundary: bool
+    pub Pending_mask: u8
+    pub committed_mask: u8
+    pub duplicate_count: u8
+    pub order_violated: bool
+    pub applied_twice: bool
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum PhaseSeqAct {
+    AdvanceQuantum
+    Pause
+    Resume
+    SwitchRateWithPending
+    DeliverSeq1
+    DeliverSeq2
+    CommitBoundary
+    IntegrateStep
+}
+
+@derive(Copy)
+pub struct PhaseSeqModel {
+    pub plant_unsettled_rate_bug: bool
+    pub plant_dup_bug: bool
+    pub plant_post_boundary_recommit_bug: bool
+    pub plant_gap_out_of_order_bug: bool
+}
+
+impl verify.Named<PhaseSeqAct> for PhaseSeqModel {
+    fn action_name(_m: Self, a: PhaseSeqAct) -> str {
+        match a {
+            .AdvanceQuantum => "advance_quantum"
+            .Pause => "pause"
+            .Resume => "resume"
+            .SwitchRateWithPending => "switch_rate_with_pending"
+            .DeliverSeq1 => "deliver_seq1"
+            .DeliverSeq2 => "deliver_seq2"
+            .CommitBoundary => "commit_boundary"
+            .IntegrateStep => "integrate_step"
+        }
+    }
+}
+
+impl verify.Model<PhaseSeqState, PhaseSeqAct> for PhaseSeqModel {
+    fn init(_m: Self, mut out: Vec<PhaseSeqState>) {
+        out.push(PhaseSeqState {
+            tick: 0
+            rem_twelfths: 0
+            total_twelfths: 0
+            fast_rate: true
+            paused: false
+            post_boundary: false
+            Pending_mask: 0
+            committed_mask: 0
+            duplicate_count: 0
+            order_violated: false
+            applied_twice: false
+        })
+    }
+
+    fn actions(_m: Self, s: PhaseSeqState, mut out: Vec<PhaseSeqAct>) {
+        if s.total_twelfths < 24 {
+            out.push(.AdvanceQuantum)
+            if !s.paused {
+                out.push(.SwitchRateWithPending)
+                out.push(.Pause)
+            } else {
+                out.push(.Resume)
+            }
+        }
+        if s.duplicate_count < 2 {
+            out.push(.DeliverSeq1)
+            out.push(.DeliverSeq2)
+        }
+        if s.tick >= 1 {
+            // Allow CommitBoundary on both empty & nonempty boundaries, AND re-attempting while post_boundary!
+            if !s.post_boundary || s.Pending_mask != 0 {
+                out.push(.CommitBoundary)
+            }
+        }
+        if s.post_boundary && s.tick < 2 {
+            out.push(.IntegrateStep)
+        }
+    }
+
+    fn step(m: Self, s: PhaseSeqState, a: PhaseSeqAct) -> Option<PhaseSeqState> {
+        let rate_inc: u8 = if s.fast_rate { 4 } else { 3 }
+        match a {
+            .AdvanceQuantum => {
+                if s.paused {
+                    return .Some(s)
+                }
+                let sum = s.rem_twelfths + rate_inc
+                let step_add = sum / 12
+                let new_rem = sum % 12
+                .Some(PhaseSeqState {
+                    tick: s.tick + step_add
+                    rem_twelfths: new_rem
+                    total_twelfths: s.total_twelfths + rate_inc
+                    post_boundary: if step_add > 0 { false } else { s.post_boundary }
+                    ..s
+                })
+            }
+            .Pause => .Some(PhaseSeqState { paused: true, ..s })
+            .Resume => .Some(PhaseSeqState { paused: false, ..s })
+            .SwitchRateWithPending => {
+                let new_fast = !s.fast_rate
+                let applied_inc: u8 = if m.plant_unsettled_rate_bug {
+                    if new_fast { 4 } else { 3 }
+                } else {
+                    rate_inc
+                }
+                let sum = s.rem_twelfths + applied_inc
+                .Some(PhaseSeqState {
+                    tick: s.tick + (sum / 12)
+                    rem_twelfths: sum % 12
+                    total_twelfths: s.total_twelfths + rate_inc
+                    fast_rate: new_fast
+                    ..s
+                })
+            }
+            .DeliverSeq1 => {
+                let already = (s.Pending_mask & 1) != 0 || (s.committed_mask & 1) != 0
+                if already {
+                    if m.plant_dup_bug {
+                        return .Some(PhaseSeqState {
+                            applied_twice: true
+                            duplicate_count: s.duplicate_count + 1
+                            ..s
+                        })
+                    }
+                    return .Some(PhaseSeqState { duplicate_count: s.duplicate_count + 1, ..s })
+                }
+                .Some(PhaseSeqState { Pending_mask: s.Pending_mask | 1, ..s })
+            }
+            .DeliverSeq2 => {
+                let already = (s.Pending_mask & 2) != 0 || (s.committed_mask & 2) != 0
+                if already {
+                    if m.plant_dup_bug {
+                        return .Some(PhaseSeqState {
+                            applied_twice: true
+                            duplicate_count: s.duplicate_count + 1
+                            ..s
+                        })
+                    }
+                    return .Some(PhaseSeqState { duplicate_count: s.duplicate_count + 1, ..s })
+                }
+                .Some(PhaseSeqState { Pending_mask: s.Pending_mask | 2, ..s })
+            }
+            .CommitBoundary => {
+                // Gate 1 Finding 2: if already PostBoundaryInputs, cannot commit onto same tick!
+                if s.post_boundary {
+                    if m.plant_post_boundary_recommit_bug && s.Pending_mask != 0 {
+                        return .Some(PhaseSeqState { order_violated: true, ..s })
+                    }
+                    return .Some(s)
+                }
+                // Gate 1 Finding 3: seq 2 cannot commit while seq 1 has neither arrived nor committed!
+                let seq1_present = ((s.committed_mask | s.Pending_mask) & 1) != 0
+                let commit_mask = if seq1_present {
+                    s.Pending_mask
+                } else if m.plant_gap_out_of_order_bug {
+                    s.Pending_mask
+                } else {
+                    s.Pending_mask & 1
+                }
+                let next_committed = s.committed_mask | commit_mask
+                let next_pending = s.Pending_mask & (255u8 ^ commit_mask)
+                let bad_order = (next_committed & 2) != 0 && (next_committed & 1) == 0
+                .Some(PhaseSeqState {
+                    committed_mask: next_committed
+                    Pending_mask: next_pending
+                    post_boundary: true
+                    order_violated: s.order_violated || bad_order
+                    ..s
+                })
+            }
+            .IntegrateStep => .Some(PhaseSeqState {
+                tick: s.tick + 1
+                total_twelfths: s.total_twelfths + 12
+                post_boundary: false
+                ..s
+            })
+        }
+    }
+
+    fn check(_m: Self, s: PhaseSeqState, mut out: Vec<verify.FailureId>) {
+        if s.tick * 12 + s.rem_twelfths != s.total_twelfths {
+            out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("phase_drift")))
+        }
+        if s.applied_twice {
+            out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("duplicate_applied")))
+        }
+        if s.order_violated {
+            out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("order_or_phase_violated")))
+        }
+        if s.rem_twelfths >= 12 {
+            out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("remainder_out_of_bounds")))
+        }
+    }
+}
+
+test "verify.spec exhaustive model check proves phase conservation, dedup, PostBoundaryInputs, and gap invariants, and catches mutants" {
+    let sp = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
+        plant_unsettled_rate_bug: false
+        plant_dup_bug: false
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: false
+    })
+    let space = sp.explore(.{ name: "bt1_phase_sequencer", deadlock: false })
+    assert space.states_len() > 100 && space.is_exhausted()
+
+    let unsettled_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
+        plant_unsettled_rate_bug: true
+        plant_dup_bug: false
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: false
+    }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
+
+    let dup_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
+        plant_unsettled_rate_bug: false
+        plant_dup_bug: true
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: false
+    }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
+
+    let post_boundary_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
+        plant_unsettled_rate_bug: false
+        plant_dup_bug: false
+        plant_post_boundary_recommit_bug: true
+        plant_gap_out_of_order_bug: false
+    }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
+
+    let gap_ooo_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
+        plant_unsettled_rate_bug: false
+        plant_dup_bug: false
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: true
+    }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
+
+    verify.assert_all_break([
+        verify.breaks("unsettled_rate_change", unsettled_mutant, .{}),
+        verify.breaks("duplicate_admission", dup_mutant, .{}),
+        verify.breaks("post_boundary_recommit", post_boundary_mutant, .{}),
+        verify.breaks("gap_out_of_order_commit", gap_ooo_mutant, .{}),
+    ])
+}

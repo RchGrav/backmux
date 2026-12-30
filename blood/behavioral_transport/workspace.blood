@@ -1,0 +1,4 @@
+/// Clean-room Blood workspace for Backmux Deterministic Behavioral Transport (BT1, BT2, BT3).
+Workspace {
+    members: ["core", "cabi", "cli"]
+}
