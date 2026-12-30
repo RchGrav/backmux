@@ -4,7 +4,8 @@
 #include "backmux/app_live_rows.h"
 #include "th_rec.h"
 
-/* The pane parks its worker and immutable pages between history views. */
+/* Local workers and idle links park between views. A linked worker owns
+ * its stream from successful creation until asynchronous release. */
 struct mux_scroll_cache {
     struct link_files *link;
     th_scroll_worker *worker;

@@ -34,6 +34,10 @@ struct copy {
 
 struct link_files {
     int to, from;  /* the helper's standard input and output */
+    int cancel[2]; /* readable from cancellation through close */
+#ifdef BACKMUX_TESTING
+    int entered;
+#endif
     bool probing;  /* the first request's answer has not been read */
     bool answered; /* the stream is up */
     bool dead;     /* the machine did not answer: each call fails at once */
@@ -136,12 +140,23 @@ static void copy_read(struct copy *k, uint64_t off, const char *buf, size_t len)
 
 /* ---- asking the machine -------------------------------------------------------- */
 
+void link_files_cancel(struct link_files *f) {
+    /* Nonblocking. A full pipe already signals cancellation. */
+    (void)backmux_write_all(f->cancel[1], "x", 1);
+}
+
 static int wait_read(struct link_files *f, void *buf, size_t n) {
     for (char *at = buf; n;) {
-        struct pollfd p = {.fd = f->from, .events = POLLIN};
-        int ready = poll(&p, 1, WAIT_MS);
+        struct pollfd p[] = {{.fd = f->from, .events = POLLIN}, {.fd = f->cancel[0], .events = POLLIN}};
+#ifdef BACKMUX_TESTING
+        if (f->entered >= 0) {
+            (void)backmux_write_all(f->entered, "r", 1);
+            f->entered = -1;
+        }
+#endif
+        int ready = poll(p, 2, WAIT_MS);
         if (ready < 0 && errno == EINTR) continue;
-        if (ready <= 0) return -1;
+        if (ready <= 0 || p[1].revents) return -1;
         ssize_t r = read(f->from, at, n);
         if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         if (r <= 0) return -1;
@@ -300,22 +315,54 @@ static void prune(const struct backmux_store *store, const char *dir, const char
 
 /* ---- the stream ---------------------------------------------------------------- */
 
+/* Requests are single lines smaller than PIPE_BUF. A full write pipe is
+ * a failed transport, never a reason to block while cancelling a read. */
+static struct link_files *connect_pipes(int to, int from) {
+    struct link_files *f = calloc(1, sizeof(*f));
+    if (!f || backmux_cloexec_pipe(f->cancel) != 0) {
+        close(to), close(from);
+        free(f);
+        return NULL;
+    }
+    f->to = to, f->from = from;
+    for (int i = 0; i <= BACKMUX_RECORDING_PINOT; i++) f->k[i].fd = -1;
+#ifdef BACKMUX_TESTING
+    f->entered = -1;
+#endif
+    int fds[] = {to, from, f->cancel[0], f->cancel[1]};
+    for (size_t i = 0; i < sizeof(fds) / sizeof(*fds); i++) {
+        int flags = fcntl(fds[i], F_GETFL);
+        if (flags < 0 || fcntl(fds[i], F_SETFL, flags | O_NONBLOCK) < 0) {
+            link_files_close(f);
+            return NULL;
+        }
+    }
+    return f;
+}
+
+#ifdef BACKMUX_TESTING
+struct link_files *link_files_test_open(int to, int from, int entered) {
+    struct link_files *f = connect_pipes(to, from);
+    if (f) f->entered = entered;
+    return f;
+}
+#endif
+
 struct link_files *link_files_open(const struct backmux_store *store, const char *machine, const char *id) {
     if (!backmux_valid_alias(machine) || !backmux_valid_id(id)) return NULL;
-    struct link_files *f = calloc(1, sizeof(*f));
     int to[2] = {-1, -1}, from[2] = {-1, -1};
     char *args[] = {"remote", "_files", (char *)machine, (char *)id, NULL};
-    if (!f || backmux_cloexec_pipe(to) != 0 || backmux_cloexec_pipe(from) != 0 ||
+    if (backmux_cloexec_pipe(to) != 0 || backmux_cloexec_pipe(from) != 0 ||
         mux_links_spawn(args, to[0], from[1], -1) != 0) {
         for (int i = 0; i < 2; i++) {
             if (to[i] >= 0) close(to[i]);
             if (from[i] >= 0) close(from[i]);
         }
-        free(f);
         return NULL;
     }
     close(to[0]), close(from[1]);
-    f->to = to[1], f->from = from[0];
+    struct link_files *f = connect_pipes(to[1], from[0]);
+    if (!f) return NULL;
     static const char probe[] = "s runs\n"; /* answered once the stream is up */
     f->probing = backmux_write_all(f->to, probe, sizeof(probe) - 1) == 0;
     f->dead = !f->probing;
@@ -324,7 +371,6 @@ struct link_files *link_files_open(const struct backmux_store *store, const char
                  backmux_mkdir_p_mode(dir, 0700) == 0;
     if (cache) prune(store, dir, machine);
     for (int i = 0; i <= BACKMUX_RECORDING_PINOT; i++) {
-        f->k[i].fd = -1;
         /* .closing and .tail are replaced while the recording runs: never copied */
         if (cache && i == BACKMUX_RECORDING_RUNS) copy_open(&f->k[i], dir, id, kinds[i]);
     }
@@ -344,6 +390,7 @@ int link_files_ready(struct link_files *f) {
 
 void link_files_close(struct link_files *f) {
     if (!f) return;
+    close(f->cancel[0]), close(f->cancel[1]);
     close(f->to), close(f->from); /* the helper sees its input end, and ends */
     for (int i = 0; i <= BACKMUX_RECORDING_PINOT; i++) {
         if (f->k[i].fd >= 0) close(f->k[i].fd);

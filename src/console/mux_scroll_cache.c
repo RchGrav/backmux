@@ -15,8 +15,8 @@ struct mux_scroll_cache *mux_scroll_cache_take(struct pane *p) {
 
 void mux_scroll_cache_free(struct mux_scroll_cache *c) {
     if (!c) return;
-    th_scroll_free(c->worker);
-    link_files_close(c->link);
+    if (c->worker) th_scroll_free(c->worker);
+    else link_files_close(c->link);
     free(c);
 }
 
@@ -27,8 +27,11 @@ void mux_scroll_cache_park(struct mux *m, struct mux_scroll *s) {
     struct pane *p = s->pane;
     for (int i = 0; p && i < MUX_SLOTS; i++) {
         if (m->base[i] == p && c->worker && !c->failed) {
+            /* An interrupted response leaves a linked stream out of sync.
+             * Reuse only idle links. Local workers can cancel and resume. */
+            if (c->link && th_scroll_fd(c->worker) >= 0) break;
             mux_scroll_cache_free(p->scroll_cache);
-            th_scroll_cancel(c->worker);
+            if (!c->link) th_scroll_cancel(c->worker);
             c->loading = false;
             p->scroll_cache = c;
             return;
@@ -97,6 +100,9 @@ void mux_scroll_cache_layout(struct mux_scroll *s, bool refresh) {
                      live ? bm_live_rows_snapshot(ring) : NULL, overlap, release, refresh);
 }
 
+static void cancel_link(void *ctx) { link_files_cancel(ctx); }
+static void release_link(void *ctx) { link_files_close(ctx); }
+
 bool mux_scroll_cache_start(const struct mux *m, struct mux_scroll *s) {
     struct mux_scroll_cache *c = s->cache;
     struct pane *p = s->pane;
@@ -104,7 +110,7 @@ bool mux_scroll_cache_start(const struct mux *m, struct mux_scroll *s) {
     if (!c->worker) {
         th_play_io io = {0};
         if (p->machine[0]) {
-            if (!m->store || !(c->link = link_files_open(m->store, p->machine, p->id))) return false;
+            if (!c->link && (!m->store || !(c->link = link_files_open(m->store, p->machine, p->id)))) return false;
             struct backmux_recording_io src;
             link_files_io(c->link, &src);
             io = (th_play_io){src.ctx, src.size, src.read_at};
@@ -114,8 +120,11 @@ bool mux_scroll_cache_start(const struct mux *m, struct mux_scroll *s) {
         const char *ms = getenv("BACKMUX_TEST_ARCHIVE_DELAY_MS");
         if (ms) delay = (uint32_t)strtoul(ms, NULL, 10);
 #endif
-        c->worker = th_scroll_new(c->pinot_path, c->link ? &io : NULL, sizeof(struct backmux_cell),
-                                  backmux_recording_cells, delay);
+        size_t bytes = sizeof(struct backmux_cell);
+        if (c->link)
+            c->worker = th_scroll_new_owned(&io, cancel_link, release_link, bytes, backmux_recording_cells, delay);
+        else
+            c->worker = th_scroll_new(c->pinot_path, NULL, bytes, backmux_recording_cells, delay);
         if (!c->worker) return false;
     }
     mux_scroll_cache_layout(s, true);

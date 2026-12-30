@@ -75,12 +75,32 @@ static void async_key(struct mux *m, const char *key) {
     async_latency(start, "key");
 }
 
+#ifdef __APPLE__
+#include <mach/notify.h>
+
+/* A joined pthread can still have a Mach thread port during kernel teardown.
+ * In this single-threaded fixture require death of every remaining peer,
+ * including a port that died between enumeration and registration. */
+static void wait_for_thread_exit(mach_port_t task, thread_t thread) {
+    mach_port_t notify, previous;
+    assert(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &notify) == KERN_SUCCESS);
+    assert(mach_port_request_notification(task, thread, MACH_NOTIFY_DEAD_NAME, 1, notify,
+                                         MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous) == KERN_SUCCESS);
+    assert(previous == MACH_PORT_NULL);
+    mach_dead_name_notification_t event;
+    assert(mach_msg(&event.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(event),
+                    notify, 1000, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
+    assert(event.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME && event.not_port == thread);
+    assert(mach_port_deallocate(task, event.not_port) == KERN_SUCCESS);
+    assert(mach_port_mod_refs(task, notify, MACH_PORT_RIGHT_RECEIVE, -1) == KERN_SUCCESS);
+}
+#endif
+
 #if defined(__APPLE__) || defined(__linux__)
 static int async_resource_count(bool threads) {
 #if defined(__APPLE__)
     if (threads) {
-        /* proc_taskinfo includes terminating threads after pthread_join.
-         * Enumerate live Mach thread ports instead of sampling that total. */
+        /* Enumerate Mach ports so a joined thread must actually disappear. */
         thread_act_array_t list;
         mach_msg_type_number_t count;
         task_t task = mach_task_self();
@@ -105,6 +125,27 @@ static int async_resource_count(bool threads) {
 #endif
 }
 
+static void async_check_threads(int baseline) {
+#ifdef __APPLE__
+    if (baseline == 1) {
+        thread_act_array_t list;
+        mach_msg_type_number_t count;
+        task_t task = mach_task_self();
+        thread_t self = mach_thread_self();
+        assert(task_threads(task, &list, &count) == KERN_SUCCESS);
+        for (mach_msg_type_number_t i = 0; i < count; i++) {
+            if (list[i] != self && MACH_PORT_VALID(list[i])) wait_for_thread_exit(task, list[i]);
+            assert(mach_port_deallocate(task, list[i]) == KERN_SUCCESS);
+        }
+        assert(mach_port_deallocate(task, self) == KERN_SUCCESS);
+        assert(vm_deallocate(task, (vm_address_t)list, count * sizeof(*list)) == KERN_SUCCESS);
+    }
+#endif
+    int after = async_resource_count(true);
+    if (after != baseline) fprintf(stderr, "threads before=%d after=%d\n", baseline, after);
+    assert(after == baseline);
+}
+
 static void async_cancel_cycles(int fds, int threads) {
     for (int i = 0; i < 16; ++i) {
         struct pane p = {.id = "delayed", .rows = 3, .cols = 24};
@@ -117,10 +158,9 @@ static void async_cancel_cycles(int fds, int threads) {
         assert(mux_scroll_loader_fd(m) >= 0);
         sync_fixture_free(m);
     }
+    th_scroll_drain();
     assert(async_resource_count(false) == fds);
-    int after = async_resource_count(true);
-    if (after != threads) fprintf(stderr, "threads before=%d after=%d\n", threads, after);
-    assert(after == threads);
+    async_check_threads(threads);
     printf("PASS: 16 cold enter/leave/re-enter/free cycles, fds=%d threads=%d unchanged\n", fds, threads);
 }
 #endif

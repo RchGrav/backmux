@@ -1,5 +1,5 @@
 Scrollback - Select and copy text
-  Esc End q     Return to the live pane
+  Esc End q     Return to live output even during a read
   v             Toggle selection
   Arrows        Extend the selection
   y Enter ^C    Copy selected text to the system clipboard
