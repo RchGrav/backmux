@@ -1,7 +1,7 @@
 # Backmux + libth + FluiTTY — Ground-Truth Status & Spec Lock
 
 > **Last audited:** 2026-12-30
-> **Audited revisions:** Backmux `feature/effects-menu-228` on `72c9d5f9` with the weather integration below · `crates/libth` at `68e328a7` · FluiTTY at `eea5f7ea`
+> **Audited revisions:** Backmux `feature/effects-menu-228` on `3b52a227` with the weather integration below · `crates/libth` at `68e328a7` · FluiTTY at `631d0bfa`
 > **Access audit:** A1–A3 verified in `feature/next-access-a1-a3`; this worktree build has not replaced the installed executable or been pushed.
 > **Policy:** Every status claim below is verified against live execution or source code—never prose or assumptions. Update this file whenever a subsystem changes state.
 

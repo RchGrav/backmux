@@ -4,7 +4,7 @@ This branch has a real console path and a limited set of effect controls. It doe
 
 ## Build and try
 
-Use a checkout with libth initialized and Git read access to the private RchGrav/FluiTTY repository. Cargo.lock pins FluiTTY revision `eea5f7ea839d537d41ce2757c1cbd961791bc896`. No sibling checkout or experimental linker flags are needed. Private dependency access is an outstanding distribution issue for public source builds. Run in this worktree with a fresh test home or nested console.
+Use a checkout with libth initialized and Git read access to the private RchGrav/FluiTTY repository. Cargo.lock pins FluiTTY revision `631d0bfa78b7103a271c5c1f5275305e023c5073`. No sibling checkout or experimental linker flags are needed. Private dependency access is an outstanding distribution issue for public source builds. Run in this worktree with a fresh test home or nested console.
 
 ```sh
 CARGO_NET_GIT_FETCH_WITH_CLI=true make -j16 backmux backmux-test
