@@ -311,7 +311,58 @@ pub fn read_status_snapshot(store_dir: &Path, project_root: Option<&Path>) -> Va
         "status": st,
         "config": cfg,
         "todo": todo_summary,
+        "todo_mcp": build_todo_mcp_snapshot(store_dir, project_root, &cfg, &st, &clean_url),
+        "mcp_tunnel": build_mcp_tunnel_snapshot(store_dir),
     })
+}
+
+#[cfg(feature = "ai")]
+fn build_todo_mcp_snapshot(
+    store_dir: &Path,
+    project_root: Option<&Path>,
+    cfg: &WebConfigFile,
+    st: &WebStatusFile,
+    clean_url: &str,
+) -> Value {
+    let base = st.public_url.as_deref().unwrap_or(clean_url).trim_end_matches('/');
+    let proj = cfg
+        .todo_mcp_project
+        .clone()
+        .or_else(|| st.todo_mcp_project.clone())
+        .or_else(|| project_root.map(|p| p.display().to_string()));
+    json!({
+        "enabled": cfg.todo_mcp_enabled,
+        "running": st.running && cfg.todo_mcp_enabled,
+        "path": "/mcp/todo",
+        "endpoint": format!("{base}/mcp/todo"),
+        "local_endpoint": format!("{clean_url}/mcp/todo"),
+        "protected_resource_metadata": format!("{base}/.well-known/oauth-protected-resource"),
+        "authorization_server_metadata": format!("{base}/.well-known/oauth-authorization-server"),
+        "project": proj,
+        "active_oauth_grants": super::mcp_oauth::count_saved_oauth_grants(store_dir),
+    })
+}
+
+#[cfg(not(feature = "ai"))]
+fn build_todo_mcp_snapshot(
+    _store_dir: &Path,
+    _project_root: Option<&Path>,
+    _cfg: &WebConfigFile,
+    _st: &WebStatusFile,
+    _clean_url: &str,
+) -> Value {
+    Value::Null
+}
+
+#[cfg(feature = "ai")]
+fn build_mcp_tunnel_snapshot(store_dir: &Path) -> Value {
+    serde_json::to_value(crate::mcp::tunnel::read_live_tunnel_status(store_dir))
+        .unwrap_or(Value::Null)
+}
+
+#[cfg(not(feature = "ai"))]
+fn build_mcp_tunnel_snapshot(_store_dir: &Path) -> Value {
+    Value::Null
 }
 
 /// Apply partial JSON updates onto a `WebConfigFile`.
@@ -361,6 +412,14 @@ pub fn apply_config_patch(cfg: &mut WebConfigFile, args: &Value) -> Result<(), S
         cfg.trusted_proxies = arr.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect();
     }
     if let Some(v) = args["self_signed"].as_bool() { cfg.self_signed = v; }
+    if let Some(v) = args["todo_mcp_enabled"].as_bool() { cfg.todo_mcp_enabled = v; }
+    if args.get("todo_mcp_project").is_some() {
+        cfg.todo_mcp_project = args["todo_mcp_project"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+    }
     cfg.validate()
 }
 

@@ -85,11 +85,12 @@ impl WebPanel {
         };
         let help = if self.help_mode { "[? ON]" } else { "[?]" };
         format!(
-            " {} {} {} {}  {help}",
+            " {} {} {} {} {}  {help}",
             cur(Page::Local, &format!("[{}] Local", mk(self.config.is_local_enabled()))),
             cur(Page::Proxy, &format!("[{}] Proxy", mk(self.config.is_proxy_enabled()))),
             cur(Page::Remote, &format!("[{}] Remote", mk(self.config.is_remote_enabled()))),
             cur(Page::Advanced, "Advanced"),
+            cur(Page::Mcp, "MCP"),
         )
     }
 
@@ -174,6 +175,9 @@ impl WebPanel {
                 let label = self.password_label();
                 cursor = label.chars().count().saturating_sub(1);
                 label
+            } else if field == Field::TunnelToken && self.editing == Some(field) {
+                cursor = self.edit_cursor.min(w.saturating_sub(19));
+                "*".repeat(self.edit_buf.chars().count().min(w.saturating_sub(18)))
             } else if self.editing == Some(field) {
                 let (visible, col) = self.edit_view(w.saturating_sub(18));
                 cursor = col;
@@ -228,6 +232,14 @@ impl WebPanel {
             for (offset, line) in lines.iter().take(3).enumerate() {
                 push(&mut out, rows - 4 + offset, clip(&format!("  {line}"), w), ROLE_ERR);
             }
+        } else if reserved_bottom >= 4 && self.page == Page::Mcp {
+            for (offset, text) in [
+                "  Private: outbound only; web sharing may stay stopped.",
+                "  ChatGPT: Add custom MCP server > Tunnel",
+                "  Select the associated workspace tunnel.",
+            ].into_iter().enumerate() {
+                push(&mut out, rows - 4 + offset, clip(text, w), ROLE_DIM);
+            }
         } else if reserved_bottom >= 4 {
             let base = rows - 4;
             let active = crate::web::listeners::lan_urls(&self.status, &self.setup.addresses);
@@ -261,7 +273,7 @@ impl WebPanel {
         } else if self.help_mode {
             " Click or Enter any option for details  ? Exit help  Esc Close"
         } else {
-            " 1-4 Tabs  Space Toggle  Enter Edit  ? Help  s Start/Stop  q Close"
+            " 1-5 Tabs  Space Toggle  Enter Edit  ? Help  s Start/Stop  q Close"
         };
         if rows > 0 {
             let last_role = if self.notice.as_deref().is_some_and(|s| {

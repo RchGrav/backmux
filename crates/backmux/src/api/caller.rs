@@ -8,6 +8,8 @@ use std::{
 pub struct CallerScope {
     pub operator: bool,
     pub(crate) local_account: bool,
+    pub(crate) reviewer_authorized: bool,
+    pub(crate) actor_override: Option<(String, String)>,
     pub(crate) connection: Arc<std::sync::OnceLock<String>>,
     pub cwd: Option<PathBuf>,
     /// Canonical 12-hex record IDs successfully started by this broker through delegation.
@@ -88,8 +90,22 @@ impl Runner<'_> {
                 )
             })?;
             if let Some(record) = current {
-                return Ok(self.participant_from_record(record));
+                let p = self.participant_from_record(record);
+                let has_persona = p["persona_id"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty());
+                if has_persona || caller.actor_override.is_none() {
+                    return Ok(p);
+                }
             }
+        }
+        if let Some((id, name)) = &caller.actor_override {
+            let clean_name = self.masker.map_or_else(|| name.clone(), |m| m.mask_str(name));
+            return Ok(json!({
+                "kind": "account",
+                "id": id,
+                "name": clean_name,
+            }));
         }
         if caller.local_account {
             return Ok(

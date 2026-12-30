@@ -25,7 +25,7 @@ pub struct bm_mcp_server_cfg_t {
     pub store_dir: *const c_char,
 }
 
-fn mcp_status(err: &McpError) -> c_int {
+pub(crate) fn mcp_status(err: &McpError) -> c_int {
     match err {
         McpError::InvalidArg(_) => BM_ERR_INVALID_ARG,
         McpError::NotFound(_) => BM_ERR_NOT_FOUND,

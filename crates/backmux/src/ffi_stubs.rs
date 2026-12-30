@@ -27,6 +27,14 @@ mod mcp_stubs {
         set_disabled(err, cap)
     }
     #[no_mangle]
+    pub unsafe extern "C" fn bm_mcp_run_todo_server(_: *const c_void, err: *mut c_char, cap: usize) -> c_int {
+        set_disabled(err, cap)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn bm_mcp_tunnel_command(_: *const c_char, _: *const *const c_char, _: usize, err: *mut c_char, cap: usize) -> c_int {
+        set_disabled(err, cap)
+    }
+    #[no_mangle]
     pub unsafe extern "C" fn bm_mcp_registry_bytes(_: *mut *mut u8, len: *mut usize, err: *mut c_char, cap: usize) -> c_int {
         if !len.is_null() {
             *len = 0;

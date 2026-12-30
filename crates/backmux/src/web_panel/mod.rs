@@ -5,6 +5,10 @@ mod input;
 mod edit;
 mod setup;
 mod render;
+mod mcp;
+mod mcp_snapshot;
+#[cfg(all(test, feature = "ai"))]
+mod mcp_tests;
 
 use crate::events::DirWatcher;
 use crate::web::auth_config::WebAuthConfig;
@@ -58,17 +62,19 @@ pub enum Page {
     Proxy,
     Remote,
     Advanced,
+    Mcp,
 }
 
 impl Page {
-    pub const ALL: [Self; 4] = [Self::Local, Self::Proxy, Self::Remote, Self::Advanced];
+    pub const ALL: [Self; 5] = [Self::Local, Self::Proxy, Self::Remote, Self::Advanced, Self::Mcp];
 
     pub fn next(self) -> Self {
         match self {
             Self::Local => Self::Proxy,
             Self::Proxy => Self::Remote,
             Self::Remote => Self::Advanced,
-            Self::Advanced => Self::Local,
+            Self::Advanced => Self::Mcp,
+            Self::Mcp => Self::Local,
         }
     }
 
@@ -98,6 +104,7 @@ impl Page {
                 Field::NoHttpRedirect,
             ],
             Self::Advanced => Field::ADVANCED,
+            Self::Mcp => mcp::FIELDS,
         }
     }
 }
@@ -127,6 +134,21 @@ pub enum Field {
     AcmeEmail,
     NoIpCert,
     NoHttpRedirect,
+    TodoEnabled,
+    TodoProject,
+    TodoEndpoint,
+    TunnelService,
+    TunnelRestart,
+    TunnelId,
+    TunnelClient,
+    TunnelToken,
+    TunnelSettings,
+    ChatGptPlugins,
+    TunnelRunning,
+    TunnelConnected,
+    TunnelDiscovery,
+    TunnelLastCall,
+    TunnelDiagnostic,
 }
 
 impl Field {
@@ -156,6 +178,21 @@ impl Field {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::TodoEnabled => "Todo HTTP",
+            Self::TodoProject => "Todo project",
+            Self::TodoEndpoint => "Direct endpoint",
+            Self::TunnelService => "Private tunnel",
+            Self::TunnelRestart => "Reconnect",
+            Self::TunnelId => "Tunnel ID",
+            Self::TunnelClient => "Tunnel client",
+            Self::TunnelToken => "Tunnel token",
+            Self::TunnelSettings => "Tunnel settings",
+            Self::ChatGptPlugins => "ChatGPT Plugins",
+            Self::TunnelRunning => "Running",
+            Self::TunnelConnected => "Connected",
+            Self::TunnelDiscovery => "Discovery",
+            Self::TunnelLastCall => "Last call",
+            Self::TunnelDiagnostic => "Tunnel status",
             Self::Mode => "Modes",
             Self::Password => "Web password",
             Self::Lan => "LAN access",
@@ -199,6 +236,7 @@ impl Field {
                 | Self::PublicIp
                 | Self::AcmeEmail
                 | Self::TrustedProxies
+                | Self::TodoProject | Self::TunnelId | Self::TunnelClient | Self::TunnelToken
         )
     }
 
@@ -233,6 +271,9 @@ pub struct WebPanel {
     pub(super) auth_configured: bool,
     setup: setup::Setup,
     pub(super) todo_summary: Value,
+    pub(super) mcp_summary: Value,
+    pub(super) tunnel_summary: Value,
+    mcp_snapshot: mcp_snapshot::Snapshot,
     pub(super) page: Page,
     pub(super) sel: usize,
     pub(super) scroll: usize,
@@ -258,6 +299,9 @@ impl WebPanel {
             auth_configured: false,
             setup: setup::Setup::default(),
             todo_summary: Value::Null,
+            mcp_summary: Value::Null,
+            tunnel_summary: Value::Null,
+            mcp_snapshot: mcp_snapshot::Snapshot::default(),
             page: Page::Local,
             sel: 0,
             scroll: 0,
@@ -287,7 +331,8 @@ impl WebPanel {
     }
 
     pub fn watch_fd(&self) -> RawFd {
-        self.setup.fd().unwrap_or_else(|| self.watcher.as_ref().map_or(-1, DirWatcher::fd))
+        self.setup.fd().or_else(|| self.mcp_snapshot.fd())
+            .unwrap_or_else(|| self.watcher.as_ref().map_or(-1, DirWatcher::fd))
     }
 
     pub fn arm_watch(&mut self) {
@@ -302,6 +347,7 @@ impl WebPanel {
 
     pub fn on_ready(&mut self) -> bool {
         if self.setup.fd().is_some() { return self.finish_job(); }
+        if self.mcp_snapshot.fd().is_some() { return self.finish_mcp_snapshot(); }
         let Some(w) = self.watcher.as_mut() else {
             return false;
         };
@@ -361,8 +407,7 @@ impl WebPanel {
             let auth = WebAuthConfig::load(&self.store_dir);
             self.auth_configured = auth.has_any_auth();
             self.setup.password_set = auth.spake2.is_some();
-            let snap = manage::read_status_snapshot(&self.store_dir, self.project_root.as_deref());
-            self.todo_summary = snap["todo"].clone();
+            self.request_mcp_snapshot();
         }
     }
 
@@ -382,6 +427,7 @@ impl WebPanel {
     pub(super) fn field_value(&self, field: Field) -> String {
         let onoff = |b: bool| if b { "[x] on" } else { "[ ] off" }.to_string();
         match field {
+            f if mcp::FIELDS.contains(&f) => self.mcp_field_value(f),
             Field::Mode => self.config.mode.as_str().into(),
             Field::LocalEnabled => onoff(self.config.is_local_enabled()),
             Field::Lan => onoff(self.config.lan_addr.is_some()),
@@ -404,6 +450,7 @@ impl WebPanel {
             Field::AcmeEmail => self.config.acme_email.clone().unwrap_or_default(),
             Field::NoIpCert => onoff(!self.config.no_ip_cert),
             Field::NoHttpRedirect => onoff(!self.config.no_http_redirect),
+            _ => String::new(),
         }
     }
 

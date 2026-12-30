@@ -67,7 +67,12 @@ pub struct WebConfigFile {
     pub proxy_protocol: bool,
     pub trusted_proxies: Vec<String>,
     pub self_signed: bool,
+    #[serde(default)]
+    pub todo_mcp_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_mcp_project: Option<String>,
 }
+
 
 impl Default for WebConfigFile {
     fn default() -> Self {
@@ -94,6 +99,8 @@ impl Default for WebConfigFile {
             proxy_protocol: false,
             trusted_proxies: Vec::new(),
             self_signed: false,
+            todo_mcp_enabled: false,
+            todo_mcp_project: None,
         }
     }
 }
@@ -318,6 +325,12 @@ pub struct WebStatusFile {
     pub viewer_token_path: Option<String>,
     pub ip_cert: CertSlotStatus,
     pub fqdn_cert: CertSlotStatus,
+    #[serde(default)]
+    pub todo_mcp_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_mcp_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_mcp_project: Option<String>,
     pub updated_unix: i64,
 }
 

@@ -57,7 +57,7 @@ impl WebPanel {
         WebAction::Notice(message)
     }
 
-    fn run_job(
+    pub(super) fn run_job(
         &mut self,
         message: &str,
         work: impl FnOnce() -> Outcome + Send + 'static,

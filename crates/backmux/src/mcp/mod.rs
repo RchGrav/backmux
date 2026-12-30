@@ -10,6 +10,20 @@ pub mod inject;
 mod local;
 pub mod msg_tool;
 pub mod task_context;
+#[cfg(feature = "ai")]
+pub(crate) mod todo_schema;
+#[cfg(feature = "ai")]
+mod todo_attachments;
+#[cfg(feature = "ai")]
+pub(crate) mod todo_server;
+#[cfg(feature = "ai")]
+pub(crate) mod todo_tools;
+#[cfg(feature = "ai")]
+pub(crate) mod tunnel;
+#[cfg(feature = "ai")]
+pub(crate) mod tunnel_runtime;
+#[cfg(feature = "ai")]
+mod tunnel_service;
 pub(crate) mod peer;
 mod stdio;
 mod readers;
@@ -567,5 +581,11 @@ fn write_response<W: Write>(writer: &mut W, resp: &JsonRpcResponse) -> Result<()
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, feature = "ai"))]
+mod todo_mcp_tests;
+#[cfg(all(test, feature = "ai"))]
+mod todo_mcp_edge_tests;
+#[cfg(all(test, feature = "ai"))]
+mod tunnel_tests;
 
 pub use crate::api::valid_workspace_request;

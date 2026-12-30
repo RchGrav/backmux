@@ -140,7 +140,8 @@ pub fn help_card_for(field: Field) -> HelpCard {
                 "Keep redirects ON for public deployments so credentials are never sent in cleartext.",
             ],
         },
-        Field::Mode => HelpCard {
+        f if super::mcp::FIELDS.contains(&f) => super::mcp::help_card(f),
+        _ => HelpCard {
             title: "Operating modes",
             body: &[
                 "Backmux lets you independently enable Local, Proxy, and Remote listeners.",
@@ -150,7 +151,7 @@ pub fn help_card_for(field: Field) -> HelpCard {
                 "• Unchecked tabs stay dimmed and have zero effect on the running server.",
                 "",
                 "How it behaves",
-                "• Switch tabs with 1-4 or click the tab header. Toggle a mode with Space or its [ ] box.",
+                "• Switch tabs with 1-5 or click the tab header. Toggle a mode with Space or its [ ] box.",
                 "",
                 "Security caveat",
                 "Remote and Proxy modes require authentication before accepting connections.",

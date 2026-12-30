@@ -31,6 +31,8 @@ pub mod export;
 pub mod ffi_mask;
 #[cfg(feature = "ai")]
 pub mod ffi_mcp;
+#[cfg(feature = "ai")]
+mod ffi_todo_mcp;
 pub mod ffi_oauth;
 #[cfg(not(feature = "ai"))]
 pub mod ffi_stubs;

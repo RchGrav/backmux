@@ -7,7 +7,7 @@ pub mod auth;
 pub mod auth_config;
 mod auth_guards;
 pub mod auth_handlers;
-mod browser;
+pub(crate) mod browser;
 #[cfg(feature = "ai")]
 mod chat_admin;
 mod cli;
@@ -22,6 +22,14 @@ pub(crate) mod listeners;
 pub mod manage;
 #[cfg(feature = "ai")]
 pub mod mcp_http;
+#[cfg(feature = "ai")]
+pub(crate) mod mcp_oauth;
+#[cfg(feature = "ai")]
+mod mcp_oauth_handlers;
+#[cfg(feature = "ai")]
+pub(crate) mod mcp_todo_http;
+#[cfg(all(test, feature = "ai"))]
+mod mcp_todo_tests;
 pub mod oauth_oidc;
 pub mod peer_ws;
 pub mod port_diag;

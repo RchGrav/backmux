@@ -61,6 +61,7 @@ impl WebPanel {
                 self.save_config(true)
             }
             Page::Advanced => self.activate_selected(),
+            Page::Mcp => self.activate_mcp(Field::TodoEnabled),
         }
     }
 
@@ -101,6 +102,7 @@ impl WebPanel {
             b"2" => self.switch_page(Page::Proxy),
             b"3" => self.switch_page(Page::Remote),
             b"4" => self.switch_page(Page::Advanced),
+            b"5" => self.switch_page(Page::Mcp),
             b"\t" => self.switch_page(self.page.next()),
             b"j" | b"\x1b[B" => {
                 self.sel = (self.sel + 1).min(fields.len().saturating_sub(1));
@@ -140,6 +142,9 @@ impl WebPanel {
         if self.help_mode {
             self.active_help = Some(field);
             return WebAction::Redraw;
+        }
+        if super::mcp::FIELDS.contains(&field) {
+            return self.activate_mcp(field);
         }
         match field {
             Field::Lan => {
@@ -193,6 +198,9 @@ impl WebPanel {
     }
 
     fn handle_edit_key(&mut self, field: Field, key: &[u8]) -> WebAction {
+        if super::mcp::FIELDS.contains(&field) {
+            return self.mcp_edit_key(field, key);
+        }
         match key {
             b"\x1b" => {
                 self.editing = None;
@@ -259,8 +267,10 @@ impl WebPanel {
                 let was = self.page == Page::Remote;
                 let act = self.switch_page(Page::Remote);
                 return if was && (25..=29).contains(&c) { self.toggle_current_mode() } else { act };
-            } else {
+            } else if c < 49 {
                 return self.switch_page(Page::Advanced);
+            } else {
+                return self.switch_page(Page::Mcp);
             }
         }
         if r == 2 && !self.help_mode {
