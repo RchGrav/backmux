@@ -54,6 +54,23 @@ Keep builds, local validation, and GitHub Actions fast, cached, and strictly tie
 - **Async and compositor hygiene:** Never block the compositor wait loop or hold a `std::sync::Mutex` across an `.await` point. Offload blocking I/O or CPU-heavy work to `tokio::task::spawn_blocking`.
 - **Lifecycle and shutdown:** Every spawned background task must accept a cancellation mechanism (such as `CancellationToken` or channel closure) and drain/exit cleanly when triggered. Never leave detached tasks unmonitored.
 
+## Computational efficiency and resource proportionality
+
+Performance is a foundational design requirement throughout the entire system.
+
+- Work must be proportional to the data requested, affected or changed.
+- Before implementation, trace the complete execution path through underlying libraries and identify its computational, memory and I/O complexity.
+- Eliminate unnecessary computation, traversal, decompression, allocation, copying, serialization and system calls.
+- Exploit existing indexes, retained state, locality, incremental updates and reusable storage.
+- Localized operations must never require processing unrelated historical data.
+- Moving inefficient algorithms onto background threads does not constitute optimization.
+- Persistent workers handle expensive computation and blocking operations. The compositor consumes ready results without blocking.
+- Stationary and unchanged state incurs no recurring computational work.
+- Verify efficiency through instrumentation. Hold the requested workload constant while increasing unrelated data volume to expose hidden scaling problems.
+- Reviewers must examine algorithmic efficiency and resource amplification alongside functional correctness.
+
+Apply flight-software-derived discipline across Rust, Blood, and C: bounded computational complexity and provable loop bounds, predictable execution latency, explicit resource ownership and lifetimes, preallocated and reusable memory on hot paths, deterministic concurrency, worst-case performance analysis, requirements-to-test traceability, independent verification, zero-warning strict compilation/static analysis, and built-in resource usage measurement (bytes read/decompressed/allocated/copied, records visited, CPU time, and blocking latency) with regression detection.
+
 ## Modularity and boundaries
 
 - **Domain-driven layout:** Organize modules by vertical domain feature, keeping each domain's events, state transitions, and handlers cohesive.
