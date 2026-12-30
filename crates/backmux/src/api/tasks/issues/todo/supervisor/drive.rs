@@ -3,7 +3,10 @@
 mod schedule;
 use super::*;
 use schedule::Schedule;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc, Mutex,
+};
 
 fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
     let flow = workflow::load(&c.project.root, &c.cwd, c.args)?;
@@ -16,7 +19,7 @@ fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
     Ok(flow)
 }
 
-enum Control {
+pub(super) enum Control {
     Reload(Arc<workflow::Flow>),
     Stop,
     Stalled,
@@ -59,12 +62,16 @@ struct Worker {
     attempt: i64,
     host: Option<String>,
     agent: String,
-    send: mpsc::Sender<Control>,
+    cancel: Arc<AtomicBool>,
+    send: mpsc::SyncSender<Control>,
     wake: crate::events::WakeSender,
 }
 impl Worker {
     fn signal(&self, update: Control) {
-        let _ = self.send.send(update);
+        if matches!(update, Control::Stop) {
+            self.cancel.store(true, Ordering::Release);
+        }
+        let _ = self.send.try_send(update);
         self.wake.wake();
     }
 }
@@ -84,7 +91,11 @@ fn work(
     control: mpsc::Receiver<Control>,
     activity: Activity,
     supervisor: &crate::events::WakeSender,
+    cancelled: Arc<AtomicBool>,
 ) -> Result<Exit> {
+    if claim.plan["runner"] == "interactive" {
+        return interactive::work(c, cfg, claim, flow, wake, control, cancelled);
+    }
     let now = Instant::now();
     let mut live = Live {
         remote: None,
@@ -120,6 +131,7 @@ fn work(
                 Control::Stop => cancel = true,
             }
         }
+        cancel |= cancelled.load(Ordering::Acquire);
         let stop = cancel && !live.finalizing();
         let result = if stop {
             Some(Ok(String::new()))
@@ -134,9 +146,7 @@ fn work(
             }
         }
         activity.publish(
-            (live.remote.is_none()
-                && !live.jobs.active()
-                && live.claim.plan["runner"] != "native")
+            (live.remote.is_none() && !live.jobs.active() && live.claim.plan["runner"] != "native")
                 .then_some(live.progress),
             supervisor,
         );
@@ -192,8 +202,11 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
     if let Err(e) = cleanup::sweep(c, cfg, &flow) {
         log(&e);
     }
-    let (done, completed) = mpsc::channel::<Option<(i64, Result<Exit>)>>();
+    // Bound bursts of worker/cleanup completions; producers backpressure until drained.
+    let (done, completed) = mpsc::sync_channel::<Option<(i64, Result<Exit>)>>(64);
     std::thread::scope(|scope| {
+        // Own the receiver here so early errors disconnect blocked senders before joining.
+        let completed = completed;
         let mut active: Vec<Worker> = Vec::new();
         let mut startup = true;
         let mut schedule = Schedule::default();
@@ -307,7 +320,8 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                                 continue;
                             }
                         };
-                    let (send, rx) = mpsc::channel();
+                    // Bound reload bursts; cancellation also has an atomic flag so stop cannot be lost.
+                    let (send, rx) = mpsc::sync_channel(16);
                     let run = claim.run;
                     let agent = claim.plan["agent_name"]
                         .as_str()
@@ -315,6 +329,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                         .unwrap_or("")
                         .to_string();
                     let activity = Activity::default();
+                    let cancelled = Arc::new(AtomicBool::new(false));
                     active.push(Worker {
                         activity: activity.clone(),
                         id,
@@ -323,13 +338,24 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                         attempt: claim.attempt,
                         host,
                         agent,
+                        cancel: cancelled.clone(),
                         send,
                         wake: worker_wake.sender(),
                     });
                     let (flow, tx, signal) = (flow.clone(), done.clone(), wake.sender());
                     scope.spawn(move || {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            work(c, cfg, claim, flow, worker_wake, rx, activity, &signal)
+                            work(
+                                c,
+                                cfg,
+                                claim,
+                                flow,
+                                worker_wake,
+                                rx,
+                                activity,
+                                &signal,
+                                cancelled,
+                            )
                         }))
                         .unwrap_or_else(|_| Err(error("Worker panicked.")));
                         let _ = tx.send(Some((run, result)));

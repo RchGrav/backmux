@@ -99,3 +99,65 @@ The follow-up fixture reproduces unresolved-client misattribution and separate-s
 operator refusal on `6b96d1e0`; both pass with the follow-up fix. Linux coverage
 adds two-client `PR_SET_DUMPABLE=0` ownership denial in the C socket test and real
 detached-process fixture; that platform-specific branch requires Linux verification.
+
+## Agent performance evidence (`#186`, `#203`–`#205`)
+
+**Partial / installation evidence incomplete.** The P1–P3 implementation adds
+supervisor ID/name resolution, idempotent award attribution, explicit persona
+restoration alongside the weighted lottery, an economy report, attributed
+attempt/model intervals, cumulative usage ingestion, rolling burn reports and
+provider-aware routing. See [Todo performance and capacity](todo.md#persona-continuity-usage-and-routing)
+for interfaces and collection limits. Code and isolated regression coverage do
+not prove that the active installation has completed an assignment → review →
+award → later-return chain or has run a mixed-provider workload.
+
+The initial read-only installation audit for Comment 1152, rechecked during this work,
+found 8 personas, 445 total coins, 13 accomplishments and 21 persona events,
+with no active leases or reincarnations. `todo_runs`, `todo_usage` and
+`todo_quota` each had zero rows, while 75 telemetry rows and seven
+`square_earth` supervisor bindings existed. These observations preserve the
+historical awards; they do not establish runtime token collection, actual
+model use or successful resurrection. Continue collecting real assignment and
+provider observations before setting exchange rates or changing reward prices.
+A later read-only snapshot had 83 telemetry rows while all three usage/run/quota
+tables remained empty; the persona ledger fingerprints remained identical.
+Native provider usage still requires a reported source; it is not inferred
+from missing data or requested model settings.
+
+Remote native SSH launches still bypass persona reservation on the local
+wrapper and remote harness. Local explicit selection is covered by regression
+tests; remote persona continuity remains unverified.
+
+## Persistent Todo attempts and local campaigns (`#215`, `#216`)
+
+**Verified Live for isolated local campaigns; remote integration unverified.** Persistent native processes
+can participate in `todo.run` through interactive pool entries, using native
+agent discovery and message delivery. Attempt binding records distinct Format 6
+intervals, workspace, persona/provider/model evidence, usage, reviews and existing
+coin attribution. Recovery and stopping a supervisor preserve borrowed processes.
+Workflow scopes intersect ticket IDs, label clauses and parent scope; local Git
+worktree provisioning supports companion repositories and retains unpublished work.
+See [Local Todo workflows](local-todo-workflow.md) for the interface and limits.
+
+Remote existing-agent dispatch uses the existing peer control path; end-to-end
+remote execution remains unverified here. Remote replay returns the owning peer
+and an honest unavailable result because archive rendering is local. Native
+dispatch leases exclude concurrent attempts across project journals sharing one
+originating Backmux store, including peer aliases. Independent originating stores
+still need a receiver-side lease protocol. Manual binding overlap validation is
+per project journal. Native
+usage still needs provider-reported measurements. LOC snapshots cover the primary
+worktree; companion repositories need their own reported measurements. No ACP
+broker runtime is reintroduced (the prior broker APIs were removed in BM-61).
+
+Local evidence: an isolated managed native-agent fixture completed two scoped
+tickets on the same execution with separate recording intervals and input/cache/
+output token totals; a legacy ticket remained undispatched and stopping the
+supervisor preserved the agent. Regression tests cover local coupled worktrees,
+quality/quota routing, lease crash release, recovered baseline imports, review/
+coin attribution, and closed-interval replay. Full workspace tests and strict
+Clippy passed; CLI help was rendered at 80×24 and 120×40 through Backmux.
+Gate 1 exposed routed settings being counted as runtime observations. Regression
+coverage now checks tokens-only reports leave provider/model/effort unknown,
+retain separate target metrics, and accept later explicit runtime evidence.
+Historical rows without observation provenance are not automatically rewritten.

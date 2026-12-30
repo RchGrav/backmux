@@ -13,12 +13,50 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
             .map_err(|_| format!("Expected a number, got {s}."))
     };
     match op {
+        "bind-run" => {
+            while let Some(k) = words.next() {
+                if k == "--persistent" {
+                    params["persistent"] = json!(true);
+                    continue;
+                }
+                let (key, value) = if let Some(key) = k.strip_prefix("--") {
+                    (
+                        key.replace('-', "_"),
+                        words
+                            .next()
+                            .ok_or_else(|| format!("Provide a value for {k}."))?,
+                    )
+                } else {
+                    ("id".into(), k)
+                };
+                if params.get(&key).is_some() {
+                    return Err(format!("Specify {key} only once."));
+                }
+                params[&key] = match key.as_str() {
+                    "id" | "run" | "start_ns" | "end_ns" | "started_ms" | "finished_ms"
+                    | "wall_ms" | "input_tokens" | "cache_read_tokens" | "output_tokens"
+                    | "total_tokens" | "loc_added" | "loc_removed" | "findings_count" => {
+                        number(value)?
+                    }
+                    "proc_id" | "host" | "workspace" | "persona" | "persona_id"
+                    | "persona_name" | "provider" | "model" | "reasoning_effort" | "harness"
+                    | "review_outcome" | "reviewer" | "external_key" | "recording_missing"
+                    | "status" | "track" | "language" => json!(value),
+                    _ => return Err(format!("Unknown bind-run option {k}.")),
+                };
+            }
+            return Ok(Request {
+                method: "todo.bind_run".into(),
+                params,
+            });
+        }
         "projects" => return issues::parse_projects_subcommand(words),
         "leaderboard" | "lb" => return crate::personas::cli::parse_leaderboard(words),
         "dossier" => return crate::personas::cli::parse_dossier(words),
         "award" => return crate::personas::cli::parse_award(words),
         "propose-independent" => return crate::personas::cli::parse_independent(words),
-        "state" | "edit-comment" | "resolve-comment" | "remove-comment" | "attach" | "related" | "supervisor" => {
+        "state" | "edit-comment" | "resolve-comment" | "remove-comment" | "attach" | "related"
+        | "supervisor" => {
             params["action"] = json!(op);
             params["id"] = number(words.next().ok_or("Supply the issue number.")?)?;
             let value = words
@@ -26,8 +64,9 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 .ok_or("Supply the new state, supervisor, comment id, URL or related issue.")?;
             match op {
                 "state" => {
-                    let canon = crate::api::tasks::issues::todo::state_norm::normalize_todo_state(value)
-                        .unwrap_or(value);
+                    let canon =
+                        crate::api::tasks::issues::todo::state_norm::normalize_todo_state(value)
+                            .unwrap_or(value);
                     params["state"] = json!(canon);
                 }
                 "supervisor" => params["supervisor"] = json!(value),
@@ -126,7 +165,9 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                         let v = words.next().ok_or("Provide a value for --remote-cwd.")?;
                         params["remote_cwd"] = json!(v);
                     }
-                    other if other.starts_with('-') => return Err(format!("Unknown option {other}.")),
+                    other if other.starts_with('-') => {
+                        return Err(format!("Unknown option {other}."))
+                    }
                     peer => {
                         if params.get("peer").is_some() {
                             return Err("Specify peer only once.".into());
@@ -176,7 +217,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                         .next()
                         .ok_or_else(|| format!("Provide a value for {k}."))?;
                     match key.as_str() {
-                        "harness" | "skills_dir" | "workflow" => json!(v),
+                        "harness" | "skills_dir" | "workflow" | "tickets" | "labels" => json!(v),
                         "command" => serde_json::from_str(v)
                             .map_err(|_| "Pass a JSON array of ACP arguments.")?,
                         _ => number(v)?,
@@ -255,7 +296,11 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                         text(&d["master_alias"]),
                         d["epoch"],
                         d["quorum_size"],
-                        if d["is_master"] == true { "master" } else { "replica" },
+                        if d["is_master"] == true {
+                            "master"
+                        } else {
+                            "replica"
+                        },
                         d["head_seq"],
                     ));
                     if let Some(n) = d["outbox_pending"].as_i64().filter(|&n| n > 0) {
@@ -296,7 +341,7 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                     d["head_seq"]
                 ));
             }
-                "sync" => {
+            "sync" => {
                 for p in d["peers"].as_array().into_iter().flatten() {
                     out.push(format!(
                         "Synced {} · pulled +{} ({} skipped) · pushed +{} ({} skipped)",
@@ -316,8 +361,19 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                     text(&d["peer"])
                 ));
             }
-            _ => out.push(format!("todo.sync {mode}: {} events", d["events"].as_array().map_or(0, Vec::len))),
+            _ => out.push(format!(
+                "todo.sync {mode}: {} events",
+                d["events"].as_array().map_or(0, Vec::len)
+            )),
         }
+    } else if d.get("attempt_id").is_some() && d.get("run").is_some() {
+        out.push(format!(
+            "#{}  run {}  attempt {}  {}",
+            d["issue_id"],
+            d["run"],
+            d["attempt_id"],
+            text(&d["session"])
+        ));
     } else if let Some(created) = d["created"].as_str() {
         out.push(format!("Created {created}"));
     } else if let Some(skills) = d["skills"].as_array() {
@@ -375,8 +431,14 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
             out.push(line);
             if let Some(proposal) = row["proposal"].as_str() {
                 out.push(format!("  Proposal {} · {proposal}", row["revision"]));
-                out.push(format!("  Review history · backmux issue show {}", row["id"]));
-                out.push(format!("  Approve · backmux issue approve {} {}", row["id"], row["revision"]));
+                out.push(format!(
+                    "  Review history · backmux issue show {}",
+                    row["id"]
+                ));
+                out.push(format!(
+                    "  Approve · backmux issue approve {} {}",
+                    row["id"], row["revision"]
+                ));
             }
         }
         if d["issues"] == json!([]) {
@@ -435,7 +497,7 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
         }
     } else if let Some(prompt) = d["prompt"].as_str() {
         out.push(format!("Workflow   ·   {}", text(&d["workflow"])));
-        for key in ["after_create", "before_run", "after_run","before_remove"] {
+        for key in ["after_create", "before_run", "after_run", "before_remove"] {
             if let Some(script) = d["hooks"][key].as_str() {
                 out.push(format!("Hook · {key}"));
                 out.extend(script.lines().map(str::to_owned));
@@ -479,51 +541,5 @@ fn display_state(s: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalizes_closed_to_done_in_human_status_output() {
-        assert_eq!(display_state("closed"), "Done");
-        assert_eq!(display_state("Closed"), "Done");
-        assert_eq!(display_state("Done"), "Done");
-        assert_eq!(display_state("Todo"), "Todo");
-        let v = json!({
-            "status": "ok",
-            "data": {
-                "counts": {"closed": 5, "Closed": 2, "Done": 3, "Todo": 1},
-                "supervisor": {"active": false},
-                "issues": [{"id": 1, "priority": "normal", "state": "closed", "next_action": "review", "title": "Legacy"}],
-                "change_count": 0,
-                "changes": [],
-                "after": 0
-            }
-        });
-        let text = lines(&v).join("\n");
-        assert!(text.contains("10 Done"), "{text}");
-        assert!(text.contains("1 Todo"), "{text}");
-        assert!(!text.contains("closed"), "{text}");
-    }
-
-    #[test]
-    fn todo_status_omits_recent_activity_on_later_pages() {
-        let base = json!({
-            "status": "ok",
-            "data": {
-                "counts": {"Todo": 2},
-                "supervisor": {"active": false},
-                "issues": [{"id": 1, "priority": "normal", "state": "Todo", "next_action": "ready", "title": "One"}],
-                "change_count": 3,
-                "changes": [{"time_utc": "2026-12-20 00:00:00", "id": 1, "action": "create", "note": "First"}],
-                "after": 0
-            }
-        });
-        let page1 = lines(&base).join("\n");
-        assert!(page1.contains("Recent activity"), "{page1}");
-        let mut page2_json = base;
-        page2_json["data"]["after"] = json!(25);
-        page2_json["data"]["changes"] = json!([]);
-        let page2 = lines(&page2_json).join("\n");
-        assert!(!page2.contains("Recent activity"), "{page2}");
-    }
-}
+#[path = "todo_tests.rs"]
+mod tests;

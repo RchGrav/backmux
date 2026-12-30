@@ -8,6 +8,11 @@ use std::{
     os::unix::fs::OpenOptionsExt,
 };
 
+mod scope;
+#[cfg(test)]
+mod tests;
+pub(super) use scope::{queue_state, Tracker};
+
 const DEFAULT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../WORKFLOW.md"));
 fn problem(code: &str, message: &str) -> Reply {
     Reply::fail(code, message, "workflow")
@@ -19,7 +24,7 @@ struct Settings {
     tracker: Option<Tracker>,
     agent: Limits,
     hooks: Hooks,
-    workspace: Workspace,
+    workspace: workspace::Settings,
     worker: Worker,
     polling: Polling,
     acp: Acp,
@@ -32,11 +37,6 @@ struct Settings {
 pub(super) struct Worker {
     pub ssh_hosts: Vec<String>,
     pub max_concurrent_agents_per_host: Option<usize>,
-}
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct Workspace {
-    root: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(default)]
@@ -57,95 +57,6 @@ pub(super) struct Acp {
     pub read_timeout_ms: Option<u64>,
     turn_timeout_ms: Option<i64>,
     stall_timeout_ms: Option<i64>,
-}
-#[derive(Clone, Deserialize, serde::Serialize)]
-#[serde(default)]
-pub(super) struct Tracker {
-    kind: String,
-    provider: BTreeMap<String, Value>,
-    required_labels: Vec<String>,
-    active_states: Vec<String>,
-    pub terminal_states: Vec<String>,
-}
-impl Default for Tracker {
-    fn default() -> Self {
-        Self {
-            kind: "backmux".into(),
-            provider: BTreeMap::new(),
-            required_labels: vec![],
-            active_states: ["todo", "in progress", "agent review", "merging", "rework"]
-                .map(String::from)
-                .to_vec(),
-            terminal_states: ["done", "closed", "duplicate", "cancelled", "canceled"]
-                .map(String::from)
-                .to_vec(),
-        }
-    }
-}
-// Before the supervisor claims an approved revision it remains a manual
-// issue. Apply the same workflow routes and capacity limits as a new ticket.
-pub(super) fn queue_state(state: &str) -> &str {
-    if state == "approved" { "Todo" } else { state }
-}
-
-impl Tracker {
-    pub fn terminal(&self, state: &str) -> bool {
-        self.terminal_states
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(state.trim()))
-    }
-    pub fn dispatchable(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
-        if state != "approved" && !j.ticket(id)? {
-            return Ok(false);
-        }
-        if let Some(assignee) = self.provider.get("assignee").and_then(Value::as_str) {
-            if j.summary(id)?["assignee"] != assignee {
-                return Ok(false);
-            }
-        }
-        if queue_state(state).eq_ignore_ascii_case("Todo") {
-            // Follow a manual duplicate to its original. A manual issue can
-            // close as wont-fix, which is not a native ticket state.
-            let mut stmt = j.db.prepare(
-                "WITH RECURSIVE deps(id) AS (
-                    SELECT requires FROM issue_dependencies WHERE issue=?
-                    UNION SELECT duplicate_of FROM issues i JOIN deps ON i.id=deps.id
-                          WHERE duplicate_of IS NOT NULL
-                 ) SELECT i.state,t.issue IS NOT NULL FROM deps d JOIN issues i ON d.id=i.id
-                   LEFT JOIN todo_tickets t ON i.id=t.issue"
-            ).map_err(failure)?;
-            let mut rows = stmt.query([id]).map_err(failure)?;
-            while let Some(row) = rows.next().map_err(failure)? {
-                let dep: String = row.get(0).map_err(failure)?;
-                let ticket: bool = row.get(1).map_err(failure)?;
-                let closed = if ticket {
-                    self.terminal(&dep)
-                } else {
-                    matches!(dep.as_str(), "closed" | "duplicate" | "wont-fix")
-                };
-                if !closed {
-                    return Ok(false);
-                }
-            }
-        }
-        Ok(true)
-    }
-    pub fn active(&self, state: &str) -> bool {
-        self.active_states
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(state.trim()))
-            && !self.terminal(state)
-    }
-    pub fn routes(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
-        if !self.active(queue_state(state)) || !self.dispatchable(j, id, state)? {
-            return Ok(false);
-        }
-        if self.required_labels.is_empty() {
-            return Ok(true);
-        }
-        let labels = j.labels(id)?;
-        Ok(self.required_labels.iter().all(|s| labels.contains(s)))
-    }
 }
 #[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(default)]
@@ -209,6 +120,7 @@ pub(super) struct Flow {
     pub limits: Limits,
     pub tracker: Tracker,
     pub root: Option<PathBuf>,
+    pub workspace: workspace::Settings,
     pub worker: Worker,
     pub remote_root: String,
     pub watch_dir: PathBuf,
@@ -387,6 +299,9 @@ fn parse(
             *s = s.trim().to_lowercase();
         }
     }
+    tracker.apply_scope(x)?;
+    cfg.workspace.resolve(dir)?;
+    cfg.workspace.validate(&cfg.hooks, &cfg.worker, &cfg.pool)?;
     let mut l = cfg.agent;
     l.max_concurrent_agents_by_state = l
         .max_concurrent_agents_by_state
@@ -420,12 +335,12 @@ fn parse(
             .iter()
             .any(|s| s.trim().is_empty() || s.starts_with('-') || s.chars().any(char::is_control))
         || cfg.pool.iter().any(|e| {
-            e.host
+            e.host.as_deref().is_some_and(|s| {
+                s.trim().is_empty() || s.starts_with('-') || s.chars().any(char::is_control)
+            }) || e
+                .remote_root
                 .as_deref()
-                .is_some_and(|s| s.trim().is_empty() || s.starts_with('-') || s.chars().any(char::is_control))
-                || e.remote_root
-                    .as_deref()
-                    .is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control))
+                .is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control))
                 || e.remote_repo
                     .as_deref()
                     .is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control))
@@ -460,11 +375,18 @@ fn parse(
     } else {
         Err(())
     };
+    let integration_branch = cfg
+        .workspace
+        .integration_ref
+        .clone()
+        .or(branch)
+        .unwrap_or_else(|| "main".into());
     Ok(Flow {
         limits: l,
         hooks: cfg.hooks,
         tracker,
         root,
+        workspace: cfg.workspace,
         worker: cfg.worker,
         remote_root,
         watch_dir: dir.into(),
@@ -480,7 +402,7 @@ fn parse(
         review: cfg.review,
         template,
         source: source.into(),
-        integration_branch: branch.unwrap_or_else(|| "main".into()),
+        integration_branch,
     })
 }
 impl Flow {
@@ -489,9 +411,9 @@ impl Flow {
             return self
                 .pool
                 .iter()
-                .all(|e| e.effective_runner(self.runner) == pool::RunnerKind::Native);
+                .all(|e| e.effective_runner(self.runner) != pool::RunnerKind::Acp);
         }
-        self.runner == pool::RunnerKind::Native
+        self.runner != pool::RunnerKind::Acp
     }
 
     pub fn all_remote_hosts(&self) -> Vec<(String, String)> {
@@ -548,13 +470,22 @@ impl Flow {
     }
 
     pub fn render(&self, j: &Journal, id: i64, attempt: i64) -> Result<Value> {
-        let sdir = j.db.path().filter(|p| !p.is_empty()).and_then(|p| Path::new(p).parent()?.parent()).map(Path::to_path_buf);
+        let sdir =
+            j.db.path()
+                .filter(|p| !p.is_empty())
+                .and_then(|p| Path::new(p).parent()?.parent())
+                .map(Path::to_path_buf);
         self.render_issue_with_store(j.normalized(id, &self.tracker)?, attempt, sdir.as_deref())
     }
     pub fn render_issue(&self, issue: Value, attempt: i64) -> Result<Value> {
         self.render_issue_with_store(issue, attempt, None)
     }
-    pub(crate) fn render_issue_with_store(&self, issue: Value, attempt: i64, store_dir: Option<&Path>) -> Result<Value> {
+    pub(crate) fn render_issue_with_store(
+        &self,
+        issue: Value,
+        attempt: i64,
+        store_dir: Option<&Path>,
+    ) -> Result<Value> {
         let vars =
             liquid::to_object(&json!({"issue":issue,"attempt":(attempt>0).then_some(attempt),"integration_branch":self.integration_branch}))
                 .map_err(|_| invalid("Invalid issue context."))?;
@@ -563,15 +494,30 @@ impl Flow {
             .as_ref()
             .map_err(|_| problem("template_parse_error", "Invalid Liquid template or filter."))?
             .render(&vars)
-            .map_err(|_| problem("template_render_error", "Cannot render workflow. Check the issue variables."))?;
+            .map_err(|_| {
+                problem(
+                    "template_render_error",
+                    "Cannot render workflow. Check the issue variables.",
+                )
+            })?;
         if prompt.trim().is_empty() {
-            return Err(problem("template_render_error", "The rendered prompt is empty."));
+            return Err(problem(
+                "template_render_error",
+                "The rendered prompt is empty.",
+            ));
         }
-        if let Some(b) = crate::personas::briefing::workflow_briefing_for_assignee(store_dir, &self.watch_dir, issue["assignee"].as_str()) {
+        if let Some(b) = crate::personas::briefing::workflow_briefing_for_assignee(
+            store_dir,
+            &self.watch_dir,
+            issue["assignee"].as_str(),
+        ) {
             prompt = format!("{b}\n{prompt}");
         }
+        if self.workspace.local_only {
+            prompt = format!("Local-only task: use local Git worktrees. Do not clone, fetch, pull, push, publish a PR, or run remote Git operations. Preserve all worktrees and report results locally.\n{prompt}");
+        }
         Ok(
-            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"acp":self.acp,"worker":{"ssh_hosts":self.worker.ssh_hosts,"max_concurrent_agents_per_host":self.worker.max_concurrent_agents_per_host},"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
+            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"acp":self.acp,"worker":{"ssh_hosts":self.worker.ssh_hosts,"max_concurrent_agents_per_host":self.worker.max_concurrent_agents_per_host},"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"scope":self.tracker.scope_json(),"workspace":self.workspace,"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
         )
     }
 }

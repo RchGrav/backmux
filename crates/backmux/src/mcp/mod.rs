@@ -9,10 +9,11 @@ pub mod discovery;
 pub mod inject;
 mod local;
 pub mod msg_tool;
-pub mod task_context;
 pub(crate) mod peer;
-mod stdio;
 mod readers;
+mod stdio;
+pub mod task_context;
+mod tool_calls;
 pub use crate::api::upstreams::registry;
 pub mod upstream;
 mod view;
@@ -23,14 +24,13 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::util::jsonrpc::{JsonRpcId, JsonRpcRequest, JsonRpcResponse};
 use crate::api::{self, native, CallerScope, PendingRead};
 use crate::mcp::discovery::{
-    tools_for, exposed_tools, handle_describe, handle_exposed_call,
-    render_catalog, text_result,
+    exposed_tools, handle_describe, handle_exposed_call, render_catalog, text_result, tools_for,
 };
 use crate::mcp::registry::{McpError, McpRegistry, ServerMode};
 use crate::mcp::upstream::UpstreamPool;
+use crate::util::jsonrpc::{JsonRpcId, JsonRpcRequest, JsonRpcResponse};
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 use local::invalid;
 
@@ -94,6 +94,11 @@ impl McpServer {
         Self::open_with_stores(config, false)
     }
 
+    #[cfg(test)]
+    pub(crate) fn config_allows_for_test(&self, verb: &str) -> bool {
+        self.host.config.check(&[verb.to_string()]).is_ok()
+    }
+
     pub(crate) fn open_with_stores(
         config: McpServerConfig,
         system_processes: bool,
@@ -103,11 +108,12 @@ impl McpServer {
         // discovered or invoked, including by callers that already know a name.
         let mut active = (*registry).clone();
         active.servers.retain(|name, entry| {
-            name == &entry.name && if config.expose.is_empty() {
-                entry.mode == ServerMode::Brokered
-            } else {
-                entry.mode != ServerMode::Disabled && config.expose.contains(name)
-            }
+            name == &entry.name
+                && if config.expose.is_empty() {
+                    entry.mode == ServerMode::Brokered
+                } else {
+                    entry.mode != ServerMode::Disabled && config.expose.contains(name)
+                }
         });
         let mcp_marker = if config.expose.is_empty() {
             local::write_mcp_marker(&config.store_dir, &config.session_id)
@@ -115,7 +121,10 @@ impl McpServer {
             None
         };
         let host = api::Host::open(api::Config {
-            upstream_registry: Some(api::upstreams::RegistrySnapshot::new(config.registry_path, registry.clone())),
+            upstream_registry: Some(api::upstreams::RegistrySnapshot::new(
+                config.registry_path,
+                registry.clone(),
+            )),
             session_id: config.session_id,
             store_dir: config.store_dir,
             system_processes,
@@ -150,7 +159,7 @@ impl McpServer {
         // An inherited name or --session alone cannot establish the caller's broker.
         let writer = Arc::new(std::sync::Mutex::new(writer));
         std::thread::scope(|scope| {
-            let mut readers:Option<readers::Readers> = None;
+            let mut readers: Option<readers::Readers> = None;
             let result = (|| {
                 loop {
                     let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
@@ -223,9 +232,17 @@ impl McpServer {
                             None => readers.insert(readers::Readers::start(scope, writer.clone())?),
                         };
                         if let Err(e) = group.submit(req.id.clone(), op, self.structured) {
-                            let code = if matches!(e,McpError::InvalidArg(_)) {-32602} else {-32000};
-                            let resp = JsonRpcResponse::err(req.id,code,self.host.masker.mask_str(&e.to_string()));
-                            write_response(&mut *writer.lock().unwrap(),&resp)?;
+                            let code = if matches!(e, McpError::InvalidArg(_)) {
+                                -32602
+                            } else {
+                                -32000
+                            };
+                            let resp = JsonRpcResponse::err(
+                                req.id,
+                                code,
+                                self.host.masker.mask_str(&e.to_string()),
+                            );
+                            write_response(&mut *writer.lock().unwrap(), &resp)?;
                         }
                         continue;
                     }
@@ -251,7 +268,10 @@ impl McpServer {
             || req.method != "tools/call"
             || p["name"] != "backmux_call"
             || !target_is_backmux
-            || !matches!(call["action"].as_str()?, "operation.read" | "recording.search.read")
+            || !matches!(
+                call["action"].as_str()?,
+                "operation.read" | "recording.search.read"
+            )
             || call
                 .as_object()?
                 .keys()
@@ -261,14 +281,19 @@ impl McpServer {
         {
             return None;
         }
-        self.host.prepare_read(call["action"].as_str()?, args.clone()).ok()
+        self.host
+            .prepare_read(call["action"].as_str()?, args.clone())
+            .ok()
     }
 
     fn direct_instructions(&mut self) -> Result<String, McpError> {
         self.host.refresh_output()?;
         let mut messages = Vec::new();
         for name in &self.expose {
-            if let Some(text) = self.pool.instructions(name, self.host.vault.as_ref(), &self.host.masker)? {
+            if let Some(text) =
+                self.pool
+                    .instructions(name, self.host.vault.as_ref(), &self.host.masker)?
+            {
                 messages.push(format!("{name} (tool prefix {name}__):\n{text}"));
             }
         }
@@ -281,9 +306,14 @@ impl McpServer {
         val.get("id")?;
         let req: JsonRpcRequest = match serde_json::from_value(val) {
             Ok(r) => r,
-            Err(e) => return serde_json::to_value(JsonRpcResponse::err(
-                JsonRpcId::Null, -32600, format!("invalid request: {e}"),
-            )).ok(),
+            Err(e) => {
+                return serde_json::to_value(JsonRpcResponse::err(
+                    JsonRpcId::Null,
+                    -32600,
+                    format!("invalid request: {e}"),
+                ))
+                .ok()
+            }
         };
         serde_json::to_value(self.handle_request(req)).ok()
     }
@@ -301,7 +331,13 @@ impl McpServer {
                 } else {
                     match self.direct_instructions() {
                         Ok(text) => text,
-                        Err(e) => return JsonRpcResponse::err(id, -32000, self.host.masker.mask_str(&e.to_string())),
+                        Err(e) => {
+                            return JsonRpcResponse::err(
+                                id,
+                                -32000,
+                                self.host.masker.mask_str(&e.to_string()),
+                            )
+                        }
                     }
                 };
                 JsonRpcResponse::ok(
@@ -323,16 +359,19 @@ impl McpServer {
                     }
                     Ok(tools)
                 } else {
-                    self.host.refresh_output().map_err(McpError::from).and_then(|()| {
-                        let tools = exposed_tools(
-                            &self.expose,
-                            &mut self.pool,
-                            self.host.vault.as_ref(),
-                            &self.host.masker,
-                        );
-                        self.host.check_output()?;
-                        tools
-                    })
+                    self.host
+                        .refresh_output()
+                        .map_err(McpError::from)
+                        .and_then(|()| {
+                            let tools = exposed_tools(
+                                &self.expose,
+                                &mut self.pool,
+                                self.host.vault.as_ref(),
+                                &self.host.masker,
+                            );
+                            self.host.check_output()?;
+                            tools
+                        })
                 };
                 match tools_res {
                     Ok(tools) => JsonRpcResponse::ok(id, json!({ "tools": tools })),
@@ -370,182 +409,6 @@ impl McpServer {
                 }
             }
             other => JsonRpcResponse::err(id, -32601, format!("method not found: {other}")),
-        }
-    }
-
-    fn dispatch_tool_call(&mut self, name: &str, arguments: Value) -> Result<Value, McpError> {
-        let local_target = arguments["target"] == "backmux"
-            || (arguments.get("target").is_none()
-                && (arguments.get("action").is_some() || arguments.get("args").is_some()));
-        if self.expose.is_empty() && name == "backmux_call" && local_target {
-            return self.tool_call(name, arguments);
-        }
-        self.host.refresh_output()?;
-        let result = self.tool_call(name, arguments);
-        self.host.check_output()?;
-        result
-    }
-
-    fn tool_call(&mut self, name: &str, mut arguments: Value) -> Result<Value, McpError> {
-        if !self.expose.is_empty() {
-            return handle_exposed_call(
-                name,
-                arguments,
-                &self.expose,
-                &mut self.pool,
-                self.host.vault.as_ref(),
-                &self.host.masker,
-            );
-        }
-
-        if !arguments.is_object() {
-            return Err(invalid("Tool arguments must be an object."));
-        }
-        match name {
-            "screenshot" => {
-                arguments.as_object_mut().unwrap().entry("format").or_insert(json!("png"));
-                let reply = self.host.call("screenshot", arguments, Some(false))?;
-                let text = reply.body["data"]["text"].as_str().map(str::to_owned);
-                let mut result = local::render(reply, self.structured);
-                if let Some(text) = text {
-                    result["content"][0]["text"] = Value::String(text);
-                }
-                Ok(result)
-            }
-            "backmux_view" if self.host.config.caller.operator => {
-                view::call(&self.host.config, &arguments)
-            }
-            "backmux_catalog" => {
-                if let Some(machine) = arguments.get("machine").filter(|v| *v != "local") {
-                    let machine = machine
-                        .as_str()
-                        .ok_or_else(|| invalid("Expected a machine name."))?
-                        .to_owned();
-                    arguments.as_object_mut().unwrap().remove("machine");
-                    return native::Runner::new(&self.host.config, Some(&self.host.masker))
-                        .peer_request(&machine, "backmux_catalog", arguments)
-                        .map_err(|r| {
-                            invalid(
-                                r.body["error"]["message"]
-                                    .as_str()
-                                    .unwrap_or("Remote catalog unavailable."),
-                            )
-                        });
-                }
-                if arguments.get("query").is_some() {
-                    return Ok(text_result(&self.host.config.search_actions(&arguments)?));
-                }
-                if let Some(group) = arguments.get("group") {
-                    return Ok(text_result(
-                        &self.host.config.group(
-                            group
-                                .as_str()
-                                .ok_or_else(|| invalid("Expected a group name."))?,
-                        )?,
-                    ));
-                }
-                let tag = arguments.get("tag").and_then(Value::as_str);
-                let mut text = render_catalog(&self.host.config.session_id, &self.pool, tag);
-                text.push_str(&format!("\n{}", local::index(&self.host.config)));
-                if self.host.config.caller.operator {
-                    text.push_str("\nTerminal PNG and pointer: backmux_view. The user enables access with /view on.");
-                }
-                Ok(text_result(&self.host.masker.mask_str(&text)))
-            }
-            "backmux_describe" => {
-                let target = match arguments.get("target").and_then(Value::as_str) {
-                    Some(t) => t,
-                    None if arguments.get("action").is_some() => "backmux",
-                    None => return Err(McpError::InvalidArg("missing 'target'".to_string())),
-                };
-                if let Some(action) = arguments.get("action") {
-                    if target != "backmux" {
-                        return Err(invalid("Use action with target backmux."));
-                    }
-                    return Ok(text_result(
-                        &self
-                            .host
-                            .config
-                            .describe_action(
-                                action
-                                    .as_str()
-                                    .ok_or_else(|| invalid("Expected an action name."))?,
-                            )?
-                            .to_string(),
-                    ));
-                }
-                if target == "backmux_view" && self.host.config.caller.operator {
-                    return Ok(text_result(&view::definition().to_string()));
-                }
-                if target.starts_with("backmux_") {
-                    if let Some(schema) = tools_for(&self.host.config)
-                        .into_iter()
-                        .find(|tool| tool["name"] == target)
-                    {
-                        return Ok(text_result(&schema.to_string()));
-                    }
-                }
-                handle_describe(
-                    target,
-                    &mut self.pool,
-                    self.host.vault.as_ref(),
-                    &self.host.masker,
-                )
-            }
-            "backmux_call" => {
-                let target = match arguments.get("target") {
-                    Some(v) => v
-                        .as_str()
-                        .ok_or_else(|| McpError::InvalidArg("invalid 'target'".to_string()))?,
-                    None if arguments.get("action").is_some() || arguments.get("args").is_some() => {
-                        "backmux"
-                    }
-                    None => return Err(McpError::InvalidArg("missing 'target'".to_string())),
-                };
-                if arguments.get("action").is_some_and(|v| !v.is_string())
-                    || arguments.get("background").is_some_and(|v| !v.is_boolean())
-                    || arguments.get("arguments").is_some_and(|v| !v.is_object())
-                {
-                    return Err(invalid("Invalid action, arguments or background value."));
-                }
-                if arguments.as_object().unwrap().keys().any(|k| {
-                    !matches!(
-                        k.as_str(),
-                        "target" | "action" | "args" | "arguments" | "background"
-                    )
-                }) {
-                    return Err(invalid("Unknown backmux_call field."));
-                }
-                if target == "backmux" {
-                    return self.local_call(&arguments);
-                }
-                if ["action", "args", "background"]
-                    .iter()
-                    .any(|k| arguments.get(k).is_some())
-                {
-                    return Err(invalid("Use arguments for upstream tools."));
-                }
-                let (server, tool) = target
-                    .split_once('/')
-                    .ok_or_else(|| invalid("Use backmux or server/tool."))?;
-                self.pool.call_tool(
-                    server,
-                    tool,
-                    arguments
-                        .get("arguments")
-                        .cloned()
-                        .unwrap_or_else(|| json!({})),
-                    self.host.vault.as_ref(),
-                    &self.host.masker,
-                )
-            }
-            "backmux_msg" | "backmux_delegate" => {
-                let action = if name == "backmux_msg" { "message.send" } else { "agent.delegate" };
-                msg_tool::content(self.host.call(action, arguments, Some(false))?)
-            }
-            other => Err(McpError::NotFound(format!(
-                "Unknown tool {other}. Use tools/list to see available tools."
-            ))),
         }
     }
 }

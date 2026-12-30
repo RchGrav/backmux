@@ -4,6 +4,9 @@ use super::{failure, invalid, Journal, Reply, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 
+pub(super) use super::supervisor_identity::{
+    actor_canonical_tokens, caller_matches_assignee, caller_matches_supervisor,
+};
 /// Required structured fields when a bound Supervisor escalates to `Human Review`.
 const REQUIRED_ESCALATION_FIELDS: &[&str] = &[
     "decision question",
@@ -97,7 +100,11 @@ pub(super) fn enforce_assign(
     // Always preserve the outgoing assignee in history before any overwrite so a
     // supervisor who was previously assigned cannot reassign away and self-approve.
     if let Ok(cur) = j.summary(id) {
-        if let Some(prev) = cur["assignee"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(prev) = cur["assignee"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             record_assignee_history(j, id, prev, actor_id)?;
         }
     }
@@ -139,9 +146,7 @@ pub(super) fn enforce_assign(
     {
         return Err(Reply::fail(
             "self_approval_forbidden",
-            &format!(
-                "Supervisor {sup_id} cannot assign supervised ticket #{id} to themselves."
-            ),
+            &format!("Supervisor {sup_id} cannot assign supervised ticket #{id} to themselves."),
             "todo",
         ));
     }
@@ -240,7 +245,10 @@ pub(super) fn maybe_award_on_done(
     if store_dir.as_os_str().is_empty() || args["action"] != "state" {
         return;
     }
-    let Some(acc) = args["accomplishment"].as_str().filter(|s| !s.trim().is_empty()) else {
+    let Some(acc) = args["accomplishment"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+    else {
         return;
     };
     if out["issue"]["state"].as_str() != Some("Done") {
@@ -276,31 +284,52 @@ pub(super) fn maybe_award_on_done(
     if coins == 0 {
         return;
     }
-    let Ok(pstore) = crate::personas::store::PersonaStore::open(store_dir, true) else {
-        return;
+    let award_res = {
+        let Ok(pstore) = crate::personas::store::PersonaStore::open(store_dir, true) else {
+            return;
+        };
+        let pid = project
+            .map(|p| super::auto_replicate::derive_project_id(&p.root))
+            .unwrap_or_else(|| "global".into());
+        let plabel = project
+            .and_then(|p| p.root.file_name().and_then(|s| s.to_str()))
+            .unwrap_or("Project");
+        let actor_id = actor["id"].as_str().unwrap_or("unknown");
+        let actor_pid = actor["persona_id"].as_str();
+        crate::personas::awards::award_verified_coins(
+            &pstore,
+            assignee,
+            coins,
+            crate::personas::AwardKind::TicketCompletion,
+            &pid,
+            plabel,
+            Some(issue_id),
+            acc,
+            actor_id,
+            actor_pid,
+            human,
+            false,
+        )
+        .ok()
+        .map(|(persona, seq)| {
+            let sid = pstore.local_store_id().unwrap_or_else(|_| "local".into());
+            (persona, seq, sid, actor_id.to_string())
+        })
     };
-    let pid = project
-        .map(|p| super::auto_replicate::derive_project_id(&p.root))
-        .unwrap_or_else(|| "global".into());
-    let plabel = project
-        .and_then(|p| p.root.file_name().and_then(|s| s.to_str()))
-        .unwrap_or("Project");
-    let actor_id = actor["id"].as_str().unwrap_or("unknown");
-    let actor_pid = actor["persona_id"].as_str();
-    if let Ok((persona, seq)) = crate::personas::awards::award_verified_coins(
-        &pstore,
-        assignee,
-        coins,
-        crate::personas::AwardKind::TicketCompletion,
-        &pid,
-        plabel,
-        Some(issue_id),
-        acc,
-        actor_id,
-        actor_pid,
-        human,
-        false,
-    ) {
+    if let Some((persona, seq, sid, actor_id)) = award_res {
+        let tx_key = format!("{sid}:{seq}");
+        let _ = super::attribution::link_coin_award_idempotent(
+            j,
+            &tx_key,
+            issue_id,
+            &persona.persona_id,
+            Some(&persona.display_name),
+            coins,
+            "ticket_completion",
+            acc,
+            Some(&actor_id),
+            Some(seq),
+        );
         out["coin_award"] = serde_json::json!({
             "persona_id": persona.persona_id,
             "display_name": persona.display_name,
@@ -385,9 +414,8 @@ pub(super) fn allocate_bounty_on_create(
     let default_bounty = default_priority_bounty(priority);
     if !human {
         if let Some(pid) = parent_issue {
-            let parent_rem: Option<i64> = j
-                .db
-                .query_row(
+            let parent_rem: Option<i64> =
+                j.db.query_row(
                     "SELECT COALESCE(bounty_pool_remaining, coin_bounty, 0)
                      FROM todo_tickets WHERE issue=?1",
                     [pid],
@@ -408,83 +436,6 @@ pub(super) fn allocate_bounty_on_create(
         }
     }
     Ok((default_bounty, default_bounty))
-}
-
-/// Extract all canonical identifier tokens associated with an actor JSON payload.
-pub(super) fn actor_canonical_tokens(actor: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for key in ["persona_id", "process", "run_id", "id"] {
-        if let Some(s) = actor[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            out.push(s.to_string());
-            if let Some(stripped) = s.strip_prefix("process:") {
-                for seg in stripped.split(':') {
-                    if seg.len() == 12 && seg.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        out.push(seg.to_ascii_lowercase());
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-fn caller_matches_supervisor(sup_id: &str, actor: &Value) -> bool {
-    let sup = sup_id.trim();
-    if sup.is_empty() {
-        return false;
-    }
-    actor_canonical_tokens(actor)
-        .iter()
-        .any(|tok| tok.eq_ignore_ascii_case(sup))
-}
-
-fn caller_matches_assignee(j: &Journal, id: i64, actor: &Value) -> bool {
-    let tokens = actor_canonical_tokens(actor);
-    let actor_name = actor["name"].as_str().map(str::trim).unwrap_or("");
-    let matches_str = |cand: &str| {
-        let c = cand.trim();
-        !c.is_empty()
-            && (tokens.iter().any(|t| t.eq_ignore_ascii_case(c))
-                || (!actor_name.is_empty() && actor_name.eq_ignore_ascii_case(c)))
-    };
-    if let Ok(summary) = j.summary(id) {
-        if let Some(assignee) = summary["assignee"].as_str() {
-            if matches_str(assignee) {
-                return true;
-            }
-        }
-    }
-    if let Ok(mut stmt) = j
-        .db
-        .prepare("SELECT agent FROM todo_runs WHERE issue=?1 AND role='implementation'")
-    {
-        if let Ok(rows) = stmt.query_map([id], |r| r.get::<_, String>(0)) {
-            if rows.flatten().any(|a| matches_str(&a)) {
-                return true;
-            }
-        }
-    }
-    if let Ok(mut stmt) = j
-        .db
-        .prepare("SELECT assignee FROM todo_assignee_history WHERE issue=?1")
-    {
-        if let Ok(rows) = stmt.query_map([id], |r| r.get::<_, String>(0)) {
-            if rows.flatten().any(|a| matches_str(&a)) {
-                return true;
-            }
-        }
-    }
-    if let Ok(mut stmt) = j
-        .db
-        .prepare("SELECT note FROM issue_events WHERE issue=?1 AND action IN ('assign','start') AND note IS NOT NULL")
-    {
-        if let Ok(rows) = stmt.query_map([id], |r| r.get::<_, String>(0)) {
-            if rows.flatten().any(|a| matches_str(&a)) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn has_structured_escalation(note: &str) -> Vec<&'static str> {
@@ -548,9 +499,8 @@ pub(super) fn enforce_transition(
     if target_state == "Human Review" {
         let mut combined = note.to_string();
         if prev_state == "Supervisor Review" && combined.trim().is_empty() {
-            if let Ok(Some(latest)) = j
-                .db
-                .query_row(
+            if let Ok(Some(latest)) =
+                j.db.query_row(
                     "SELECT body FROM todo_comments WHERE issue=?1 ORDER BY id DESC LIMIT 1",
                     [id],
                     |r| r.get::<_, String>(0),

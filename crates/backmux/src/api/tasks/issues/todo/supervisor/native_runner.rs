@@ -78,6 +78,9 @@ pub(super) fn build_argv_with_extra(
     vars.insert("role", role.to_string());
     vars.insert("workspace", workspace.display().to_string());
     vars.insert("harness", harness.to_string());
+    for key in ["target_model", "reasoning_effort", "persona_id"] {
+        vars.insert(key, plan[key].as_str().unwrap_or("").to_string());
+    }
     if let Some(cfg) = mcp_config {
         vars.insert("mcp_config", cfg.display().to_string());
     }
@@ -87,6 +90,34 @@ pub(super) fn build_argv_with_extra(
             .collect()
     } else {
         let mut argv = default_argv(harness, prompt_file);
+        let mut selection_args = Vec::new();
+        if matches!(
+            harness,
+            "codex" | "codex-acp" | "agy" | "antigravity" | "gemini" | "claude" | "claude-code"
+        ) {
+            if let Some(model) = plan["target_model"].as_str().filter(|s| !s.is_empty()) {
+                selection_args.extend(["--model".to_string(), model.to_string()]);
+            }
+        }
+        if let Some(effort) = plan["reasoning_effort"].as_str().filter(|s| !s.is_empty()) {
+            match harness {
+                "codex" | "codex-acp" => selection_args.extend([
+                    "-c".to_string(),
+                    format!("model_reasoning_effort={}", json!(effort)),
+                ]),
+                "agy" | "antigravity" => {
+                    selection_args.extend(["--effort".to_string(), effort.to_string()])
+                }
+                _ => {}
+            }
+        }
+        // Model options for `codex exec` belong after its subcommand.
+        let at = if matches!(harness, "codex" | "codex-acp") {
+            2
+        } else {
+            1
+        };
+        argv.splice(at..at, selection_args);
         if !extra_args.is_empty() && !argv.is_empty() {
             argv.splice(1..1, extra_args.iter().cloned());
         }
@@ -105,7 +136,28 @@ pub(super) fn build_argv_with_mcp(
 ) -> Vec<String> {
     let extra = inj.map_or(&[][..], |i| i.extra_args.as_slice());
     let cfg = inj.map(|i| i.config_path.as_path());
-    build_argv_with_extra(plan, harness, issue_id, role, workspace, prompt_file, extra, cfg)
+    build_argv_with_extra(
+        plan,
+        harness,
+        issue_id,
+        role,
+        workspace,
+        prompt_file,
+        extra,
+        cfg,
+    )
+}
+
+fn add_routing_env(plan: &Value, env: &mut serde_json::Map<String, Value>) {
+    for (key, name) in [
+        ("persona_id", "BACKMUX_PERSONA_ID"),
+        ("reasoning_effort", "BACKMUX_REASONING_EFFORT"),
+        ("target_model", "BACKMUX_TARGET_MODEL"),
+    ] {
+        if let Some(value) = plan[key].as_str().filter(|s| !s.is_empty()) {
+            env.insert(name.into(), json!(value));
+        }
+    }
 }
 
 /// Build remote argv and env without touching the local filesystem or leaking local host paths.
@@ -120,14 +172,16 @@ pub(super) fn prepare_remote_launch(
 ) -> (Vec<String>, serde_json::Map<String, Value>) {
     let prompt_file = remote_workspace.join(PROMPT_FILE);
     let quota_file = remote_workspace.join(QUOTA_FILE);
-    let base_argv = build_argv(plan, harness, issue_id, role, remote_workspace, &prompt_file);
-    let (extra_args, mcp_env) = crate::mcp::inject::prepare_remote(
+    let base_argv = build_argv(
+        plan,
         harness,
-        "backmux",
-        Some(agent_name),
-        None,
-        &base_argv,
+        issue_id,
+        role,
+        remote_workspace,
+        &prompt_file,
     );
+    let (extra_args, mcp_env) =
+        crate::mcp::inject::prepare_remote(harness, "backmux", Some(agent_name), None, &base_argv);
     let mut env_map = serde_json::Map::new();
     env_map.insert("BACKMUX_PROJECT_ROOT".into(), json!(remote_workspace));
     env_map.insert("BACKMUX_TODO_ID".into(), json!(issue_id.to_string()));
@@ -139,6 +193,7 @@ pub(super) fn prepare_remote_launch(
     if let Some(target) = plan["review_target"].as_str() {
         env_map.insert("BACKMUX_TODO_REVIEW_TARGET".into(), json!(target));
     }
+    add_routing_env(plan, &mut env_map);
     if let Some(extra) = plan["env"].as_object() {
         for (k, v) in extra {
             if let Some(s) = v.as_str() {
@@ -272,6 +327,7 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         if let Some(target) = live.claim.plan["review_target"].as_str() {
             env_map.insert("BACKMUX_TODO_REVIEW_TARGET".into(), json!(target));
         }
+        add_routing_env(&live.claim.plan, &mut env_map);
         if let Some(extra) = live.claim.plan["env"].as_object() {
             for (k, v) in extra {
                 if let Some(s) = v.as_str() {
@@ -307,6 +363,12 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         })
     };
 
+    let mut bind_args = json!({"id":live.claim.id,"run":live.claim.run,
+        "persona":live.claim.plan["persona_id"],"harness":agent_name,"persistent":false});
+    if live.remote.is_none() {
+        binding::prepare_measurements(c.path, &mut bind_args)?;
+    }
+    let start_ns = super::super::binding::now_ns();
     let receipt = call(&mut live.host, "process.launch", launch_args)?;
     live.execution = receipt["execution"].clone();
     let run_id = live.claim.run;
@@ -320,7 +382,11 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
             .or_else(|| receipt["process"].as_str())
             .unwrap_or("");
         if !proc_id.is_empty() {
-            j.session_started(run_id, c.actor, Some(&format!("recording:{proc_id}")))?;
+            bind_args["proc_id"] = json!(proc_id);
+            bind_args["start_ns"] = json!(start_ns);
+            let bound =
+                j.transaction(|| binding::bind(&j, Some(&live.host.config.store_dir), &bind_args))?;
+            j.session_started(run_id, c.actor, bound["session"].as_str())?;
         }
         j.run_prompt(run_id, &prompt)?;
     }
@@ -372,45 +438,49 @@ fn ingest_quota_file(c: &Context, live: &Live) -> bool {
         exhausted,
     };
     if let Ok(j) = open(c.path, false) {
+        let sdir = c.path.parent().and_then(|p| p.parent());
         let _ = pool::record_quota(&j, agent, &q);
-        let input = val["input_tokens"].as_i64();
-        let output = val["output_tokens"].as_i64();
-        let total = val["total_tokens"]
-            .as_i64()
-            .or_else(|| Some(input?.saturating_add(output?)));
-        if input.is_some() || output.is_some() || total.is_some() {
-            let _ = j.db.execute(
-                "INSERT INTO todo_usage(run,input,output,total,used,capacity,limits,changed_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-                 ON CONFLICT(run) DO UPDATE SET
-                   input=coalesce(excluded.input,input),
-                   output=coalesce(excluded.output,output),
-                   total=coalesce(excluded.total,total),
-                   used=coalesce(excluded.used,used),
-                   capacity=coalesce(excluded.capacity,capacity),
-                   changed_ms=excluded.changed_ms",
-                params![
-                    live.claim.run,
-                    input,
-                    output,
-                    total,
-                    val["context_used"].as_i64(),
-                    val["context_size"].as_i64(),
-                    val.get("rate_limits").map(Value::to_string),
-                    now(),
-                ],
-            );
-        }
+        let _ = burn::ingest_observation(
+            &j,
+            sdir,
+            &burn::UsageObservation {
+                run: Some(live.claim.run),
+                issue: Some(live.claim.id),
+                harness: Some(agent.to_string()),
+                provider: val["provider"].as_str().map(str::to_string),
+                model: val["model"]
+                    .as_str()
+                    .or_else(|| val["resolved_model"].as_str())
+                    .map(str::to_string),
+                model_version: val["model_version"].as_str().map(str::to_string),
+                reasoning_effort: val["reasoning_effort"].as_str().map(str::to_string),
+                quota_pool: val["quota_pool"]
+                    .as_str()
+                    .or_else(|| live.claim.plan["quota_pool"].as_str())
+                    .map(str::to_string),
+                input_tokens: val["input_tokens"].as_i64(),
+                output_tokens: val["output_tokens"].as_i64(),
+                cached_tokens: val["cached_tokens"].as_i64(),
+                reasoning_tokens: val["reasoning_tokens"].as_i64(),
+                total_tokens: val["total_tokens"].as_i64(),
+                context_used: val["context_used"].as_i64(),
+                context_size: val["context_size"].as_i64(),
+                remaining_pct: val["remaining_pct"].as_f64(),
+                remaining_units: remaining,
+                limit_units: val["quota_limit"].as_i64(),
+                reset_at_ms: val["reset_at_ms"].as_i64(),
+                exhausted: Some(exhausted),
+                has_start_baseline: Some(true),
+                completion_only: true,
+                ..Default::default()
+            },
+        );
     }
     exhausted
 }
 
 /// Handle process exit for a native CLI PTY run.
-pub(super) fn handle_exit(
-    live: &mut Live,
-    c: &Context,
-    result: &Value,
-) -> Result<Option<String>> {
+pub(super) fn handle_exit(live: &mut Live, c: &Context, result: &Value) -> Result<Option<String>> {
     let exhausted = ingest_quota_file(c, live);
     let code = result["data"]["exit_code"].as_i64();
     if result["status"] == "ok" && code == Some(0) && !exhausted {
@@ -434,131 +504,5 @@ pub(super) fn handle_exit(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splices_mcp_extra_args_and_substitutes_mcp_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let ws = dir.path();
-        let pf = ws.join(PROMPT_FILE);
-        let plan_default = json!({});
-
-        let mut env = serde_json::Map::new();
-        let base_claude = build_argv(&plan_default, "claude", 7, "implementation", ws, &pf);
-        let inj_claude = crate::mcp::inject::prepare_native_launch(
-            &mut env,
-            "claude",
-            ws,
-            "/bin/backmux",
-            "claude-worker",
-            &base_claude,
-        )
-        .unwrap();
-        let argv_claude = build_argv_with_mcp(
-            &plan_default,
-            "claude",
-            7,
-            "implementation",
-            ws,
-            &pf,
-            Some(&inj_claude),
-        );
-        assert_eq!(argv_claude[0], "claude");
-        assert_eq!(argv_claude[1], "--mcp-config");
-        assert_eq!(argv_claude[2], inj_claude.config_path.display().to_string());
-        assert_eq!(argv_claude[3], "-p");
-
-        let mut env_codex = serde_json::Map::new();
-        let base_codex = build_argv(&plan_default, "codex", 8, "implementation", ws, &pf);
-        let inj_codex = crate::mcp::inject::prepare_native_launch(
-            &mut env_codex,
-            "codex",
-            ws,
-            "/bin/backmux",
-            "codex-worker",
-            &base_codex,
-        )
-        .unwrap();
-        let argv_codex = build_argv_with_mcp(
-            &plan_default,
-            "codex",
-            8,
-            "implementation",
-            ws,
-            &pf,
-            Some(&inj_codex),
-        );
-        assert_eq!(argv_codex[0], "codex");
-        assert_eq!(argv_codex[1], "-c");
-        assert!(argv_codex[2].contains("mcp_servers.backmux.command="));
-
-        let plan_cmd = json!({
-            "command": ["claude", "--mcp-config", "{mcp_config}", "-p", "{prompt_file}"]
-        });
-        let argv_cmd = build_argv_with_mcp(
-            &plan_cmd,
-            "claude",
-            9,
-            "implementation",
-            ws,
-            &pf,
-            Some(&inj_claude),
-        );
-        assert_eq!(
-            argv_cmd,
-            vec![
-                "claude".to_string(),
-                "--mcp-config".to_string(),
-                inj_claude.config_path.display().to_string(),
-                "-p".to_string(),
-                pf.display().to_string(),
-            ]
-        );
-
-        let argv_agy = build_argv(&plan_default, "agy", 10, "implementation", ws, &pf);
-        assert_eq!(argv_agy[0], "agy");
-        assert!(argv_agy.contains(&"-p".to_string()));
-        assert!(!argv_agy.contains(&"--prompt-file".to_string()));
-        assert!(argv_agy.last().unwrap().contains(&pf.display().to_string()));
-    }
-
-    #[test]
-    fn remote_launch_leaks_zero_local_paths() {
-        let remote_ws = Path::new("/srv/pi-work/BM-42");
-        let plan = json!({"review_target": "pi-worker"});
-        let (argv, env) = prepare_remote_launch(
-            &plan,
-            "codex",
-            "mac-rev",
-            42,
-            "review",
-            remote_ws,
-            "pi-host",
-        );
-        assert_eq!(env["BACKMUX_PROJECT_ROOT"], json!("/srv/pi-work/BM-42"));
-        assert_eq!(env["BACKMUX_TODO_HOST"], json!("pi-host"));
-        assert_eq!(env["BACKMUX_TODO_PROMPT_FILE"], json!("/srv/pi-work/BM-42/.backmux-prompt.md"));
-        assert_eq!(env["BACKMUX_MCP_BIN"], json!("backmux"));
-        assert!(!env.contains_key("BACKMUX_MCP_CONFIG"));
-        assert!(!env.contains_key("OPENCODE_CONFIG"));
-        assert!(argv.iter().any(|a| a.contains("mcp_servers.backmux.command=\"backmux\"")));
-        assert!(!argv.iter().any(|a| a.contains("--mcp-config")));
-    }
-
-    #[test]
-    fn role_prompts_enforce_agents_md_specs_and_lint() {
-        for (role, tag) in [
-            ("implementation", "[Repository Rules & Specifications]"),
-            ("review", "[Autonomous Agent Review]"),
-            ("supervisor_review", "[Supervisor Review]"),
-        ] {
-            let p = compose_role_prompt(role, 7, Some("worker"), "Do task.");
-            assert!(p.contains(tag), "{role}: {p}");
-            assert!(p.contains("AGENTS.md"), "{role}: {p}");
-            assert!(p.contains("# Authoritative specifications"), "{role}: {p}");
-            assert!(p.contains("make lint"), "{role}: {p}");
-            assert!(p.ends_with("Do task."), "{role}: {p}");
-        }
-    }
-}
+#[path = "native_runner_tests.rs"]
+mod tests;

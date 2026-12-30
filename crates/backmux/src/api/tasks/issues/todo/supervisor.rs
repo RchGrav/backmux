@@ -3,6 +3,7 @@
 mod cleanup;
 pub(super) use cleanup::lifecycle;
 mod drive;
+mod interactive;
 mod native_runner;
 mod remote;
 pub(super) use remote::forward;
@@ -40,8 +41,13 @@ impl Context<'_> {
         .map_err(failure)
     }
     fn update(&self, run: i64, status: &str, msg: &str, due: Option<i64>) -> Result<()> {
+        let mut measurements = json!({"run":run,"status":status,"finished_ms":now()});
+        binding::prepare_measurements(self.path, &mut measurements)?;
         let j = open(self.path, false)?;
-        j.transaction(|| j.complete(run, status, msg, due, self.actor))
+        j.transaction(|| {
+            binding::record_measurements(&j, run, &measurements)?;
+            j.complete(run, status, msg, due, self.actor)
+        })
     }
 }
 // Call outside journal locks. Failure to enrich or write a diagnostic must
@@ -125,12 +131,13 @@ impl Live {
             self.remote = Some(remote);
             created
         } else {
-            workspace::prepare(
+            workspace::prepare_for_flow(
                 c.project,
                 &self.claim.workspace,
                 c.path,
                 self.claim.id,
                 self.claim.revision,
+                &self.flow,
             )?
         };
         self.check(c)?;
@@ -292,8 +299,10 @@ fn recover(c: &Context, cfg: &Config) -> Result<()> {
         )
         .map_err(failure)?;
         let mut q =
-            j.db.prepare("SELECT run,execution FROM todo_runs WHERE status='running'")
-                .map_err(failure)?;
+            j.db.prepare(
+                "SELECT run,execution FROM todo_runs WHERE status='running' AND task IS NOT NULL",
+            )
+            .map_err(failure)?;
         let rows = q
             .query_map([], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
@@ -306,7 +315,8 @@ fn recover(c: &Context, cfg: &Config) -> Result<()> {
         let job:Option<String>=open(c.path,false)?.db.query_row(
             "SELECT execution FROM todo_steps WHERE run=? AND status='running' AND phase!='turn'",
             [run],|r|r.get(0)).optional().map_err(failure)?;
-        for s in job.into_iter().chain(execution) {
+        let persistent = super::binding::persistent(&open(c.path, false)?, run)?;
+        for s in job.into_iter().chain(execution.filter(|_| !persistent)) {
             let mut host = Host::open(cfg.clone()).map_err(error)?;
             terminate(&mut host, &serde_json::from_str(&s).map_err(error)?)?;
         }
@@ -346,7 +356,9 @@ pub(super) fn run(
         .unwrap_or(false);
     if native_only {
         if !cfg.allows("run") {
-            return Err(error("Native CLI runner requires process launch permission."));
+            return Err(error(
+                "Native CLI runner requires process launch permission.",
+            ));
         }
     } else if !r.config.allows("acp") {
         return Err(error("ACP control is required."));

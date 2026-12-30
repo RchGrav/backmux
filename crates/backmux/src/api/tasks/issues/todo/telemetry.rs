@@ -135,8 +135,14 @@ fn diff_loc(workspace: Option<&str>) -> (i64, i64) {
     let mut removed = 0i64;
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let mut parts = line.split_whitespace();
-        let a = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-        let d = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        let a = parts
+            .next()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        let d = parts
+            .next()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
         added = added.saturating_add(a);
         removed = removed.saturating_add(d);
     }
@@ -153,7 +159,10 @@ pub(super) fn record_transition(
     actor: &Value,
     note: &str,
 ) {
-    if !matches!(from_state, "Agent Review" | "Supervisor Review" | "Human Review") {
+    if !matches!(
+        from_state,
+        "Agent Review" | "Supervisor Review" | "Human Review"
+    ) {
         return;
     }
     if !matches!(to_state, "Merging" | "Done" | "Rework") {
@@ -163,9 +172,8 @@ pub(super) fn record_transition(
         return;
     };
     let rev = summary["revision"].as_i64().unwrap_or(0);
-    let impl_row: Option<(i64, String, Option<String>)> = j
-        .db
-        .query_row(
+    let impl_row: Option<(i64, String, Option<String>)> =
+        j.db.query_row(
             "SELECT run, agent, workspace FROM todo_runs
              WHERE issue=?1 AND revision=?2 AND role='implementation'
              ORDER BY run DESC LIMIT 1",
@@ -216,9 +224,8 @@ pub(super) fn record_transition(
     // background worker/supervisor process (never on the UI thread, and avoids
     // racing worktree merge/cleanup). For interactive human transitions, offload
     // to the bounded worker (falling back inline if the queue is full).
-    let must_compute_inline = to_state == "Done"
-        || actor["kind"].as_str() == Some("process")
-        || db_path.is_none();
+    let must_compute_inline =
+        to_state == "Done" || actor["kind"].as_str() == Some("process") || db_path.is_none();
     let (init_added, init_removed) = if must_compute_inline {
         diff_loc(valid_ws.as_deref())
     } else {
@@ -239,6 +246,22 @@ pub(super) fn record_transition(
             init_removed,
             recorded_ms
         ],
+    );
+    let sdir = db_path
+        .as_ref()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent());
+    attribution::record_review_transition_attribution(
+        j,
+        sdir,
+        issue_id,
+        run_id,
+        Some(&harness),
+        outcome,
+        rework_inc,
+        findings,
+        actor,
+        recorded_ms,
     );
     if inserted.is_ok() && !must_compute_inline {
         let row_id = j.db.last_insert_rowid();
@@ -266,9 +289,8 @@ pub(super) fn record_transition(
 
 /// Aggregate per-harness performance metrics for `todo.status`.
 pub(super) fn summarize(j: &Journal) -> Result<Value> {
-    let mut stmt = j
-        .db
-        .prepare(
+    let mut stmt =
+        j.db.prepare(
             "SELECT harness,
                     count(*),
                     coalesce(sum(outcome='approved_first_pass'),0),
@@ -489,7 +511,9 @@ mod tests {
         };
         assert!(worker.try_enqueue(make(1)).is_ok());
         // Capacity 1 is now full; second try_enqueue must return Err(job) so caller computes inline.
-        let overflow = worker.try_enqueue(make(2)).expect_err("expected Full fallback");
+        let overflow = worker
+            .try_enqueue(make(2))
+            .expect_err("expected Full fallback");
         assert_eq!(overflow.row_id, 2);
     }
 }

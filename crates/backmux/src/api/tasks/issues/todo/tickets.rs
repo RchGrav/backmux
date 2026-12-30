@@ -54,9 +54,7 @@ fn workpad(text: &str) -> bool {
         let Some(second) = parts.next() else {
             return false;
         };
-        parts.next().is_none()
-            && !first.is_empty()
-            && second.eq_ignore_ascii_case("workpad")
+        parts.next().is_none() && !first.is_empty() && second.eq_ignore_ascii_case("workpad")
     })
 }
 
@@ -229,10 +227,14 @@ impl Journal {
                     string(x, "state")?
                 };
                 let supervised_worker = !human
-                    && supervisor_gate::ticket_supervisor_id(self, id)?
-                        .is_some_and(|sup| !supervisor_gate::actor_canonical_tokens(actor).iter().any(|t| t.eq_ignore_ascii_case(&sup)));
+                    && supervisor_gate::ticket_supervisor_id(self, id)?.is_some_and(|sup| {
+                        !supervisor_gate::caller_matches_supervisor(&sup, actor)
+                    });
                 let state = state_norm::normalize_todo_state(raw_state).ok_or_else(|| {
-                    invalid(&state_norm::invalid_state_message(raw_state, supervised_worker))
+                    invalid(&state_norm::invalid_state_message(
+                        raw_state,
+                        supervised_worker,
+                    ))
                 })?;
                 let prev_state = self
                     .summary(id)?
@@ -280,10 +282,7 @@ impl Journal {
                     )
                     .map_err(failure)?;
                 if note.is_empty() {
-                    note = format!(
-                        "supervisor={}",
-                        next_sup.as_deref().unwrap_or("none")
-                    );
+                    note = format!("supervisor={}", next_sup.as_deref().unwrap_or("none"));
                 }
             }
             "comment" => {
@@ -419,7 +418,10 @@ mod tests {
             "## Gemini Workpad",
             "## Antigravity Workpad",
         ] {
-            assert!(workpad(&format!("{heading}\nnotes")), "expected match: {heading}");
+            assert!(
+                workpad(&format!("{heading}\nnotes")),
+                "expected match: {heading}"
+            );
         }
         for heading in [
             "### Workpad",

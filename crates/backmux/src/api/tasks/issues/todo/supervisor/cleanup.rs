@@ -69,6 +69,9 @@ pub(in super::super) fn lifecycle(
     result
 }
 pub(super) fn discover(c: &Context, flow: &workflow::Flow) -> Result<()> {
+    if flow.workspace.local_only || flow.workspace.strategy == workspace::Strategy::GitWorktree {
+        return Ok(());
+    }
     let terminal = {
         let j = open(c.path, false)?;
         let mut q =
@@ -83,11 +86,14 @@ pub(super) fn discover(c: &Context, flow: &workflow::Flow) -> Result<()> {
                 ))
             })
             .map_err(failure)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(failure)?
-            .into_iter()
-            .filter(|(_, _, s)| flow.tracker.terminal(s))
-            .collect::<Vec<_>>()
+        let mut terminal = Vec::new();
+        for row in rows {
+            let item = row.map_err(failure)?;
+            if flow.tracker.terminal(&item.2) && flow.tracker.in_scope(&j, item.0)? {
+                terminal.push(item);
+            }
+        }
+        terminal
     };
     let remote_hosts = flow.all_remote_hosts();
     if flow.worker.ssh_hosts.is_empty() {
@@ -113,6 +119,9 @@ pub(super) fn discover(c: &Context, flow: &workflow::Flow) -> Result<()> {
     Ok(())
 }
 pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<()> {
+    if flow.workspace.local_only || flow.workspace.strategy == workspace::Strategy::GitWorktree {
+        return Ok(());
+    }
     let paths = {
         let j = open(c.path, false)?;
         let mut q =
@@ -134,11 +143,18 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
                 ))
             })
             .map_err(failure)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(failure)?
+        let mut paths = Vec::new();
+        for row in rows {
+            let item = row.map_err(failure)?;
+            if flow.tracker.in_scope(&j, item.1)? {
+                paths.push(item);
+            }
+        }
+        paths
     };
     for (path, id, _rev, identity, state) in paths {
         if !flow.tracker.terminal(&state)
+            || workspace::retain(&path)
             || path.file_name().and_then(|s| s.to_str()) != Some(format!("BM-{id}").as_str())
             || c.project.root.starts_with(&path)
         {
@@ -187,4 +203,74 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
         }
     }
     remote::sweep(c, cfg, flow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn cleanup_respects_campaign_scope_local_only_and_linked_worktree_retention() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let project_dir = root.join("project");
+        fs::create_dir(&project_dir).unwrap();
+        let project = Project::resolve(&project_dir).unwrap();
+        let tasks = root.join("tasks");
+        fs::create_dir(&tasks).unwrap();
+        fs::set_permissions(&tasks, fs::Permissions::from_mode(0o700)).unwrap();
+        let db = tasks.join(format!("{}.sqlite", project.scope));
+        let actor = json!({"id":"test"});
+        {
+            let j = open(&db, true).unwrap();
+            for label in ["campaign", "legacy", "campaign"] {
+                j.write_ticket(
+                    true,
+                    &json!({"title":"Finished", "state":"Done", "labels":[label]}),
+                    &actor,
+                    true,
+                )
+                .unwrap();
+            }
+        }
+        let workspaces = root.join("workspaces");
+        for id in 1..=3 {
+            let path = workspaces.join(format!("BM-{id}"));
+            workspace::prepare(&project, &path, &db, id, 0).unwrap();
+            workspace::mark(&db, &path, "active", None).unwrap();
+            fs::write(path.join("unpublished"), "retain when out of scope").unwrap();
+        }
+        // Even a damaged linked-worktree pointer must not authorize deletion.
+        fs::write(
+            workspaces.join("BM-3/.git"),
+            "gitdir: /missing/worktrees/three",
+        )
+        .unwrap();
+        let template = format!("---\ntracker:\n  kind: backmux\n  required_labels: [campaign]\nworkspace:\n  root: {}\n  local_only: true\n---\nLocal task\n", workspaces.display());
+        fs::write(project_dir.join("WORKFLOW.md"), &template).unwrap();
+        let flow = workflow::load(&project_dir, &project_dir, &json!({})).unwrap();
+        let args = json!({});
+        let context = Context {
+            path: &db,
+            cwd: project_dir.clone(),
+            project: &project,
+            actor: &actor,
+            owner: "test".into(),
+            skills: json!({}),
+            args: &args,
+        };
+        sweep(&context, &Config::default(), &flow).unwrap();
+        assert!(workspaces.join("BM-1/unpublished").is_file());
+        fs::write(
+            project_dir.join("WORKFLOW.md"),
+            template.replace("local_only: true", "local_only: false"),
+        )
+        .unwrap();
+        let flow = workflow::load(&project_dir, &project_dir, &json!({})).unwrap();
+        sweep(&context, &Config::default(), &flow).unwrap();
+        assert!(!workspaces.join("BM-1").exists());
+        assert!(workspaces.join("BM-2/unpublished").is_file());
+        assert!(workspaces.join("BM-3/unpublished").is_file());
+    }
 }

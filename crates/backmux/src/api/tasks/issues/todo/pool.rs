@@ -20,6 +20,7 @@ pub(super) enum RunnerKind {
     #[default]
     Acp,
     Native,
+    Interactive,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -43,7 +44,15 @@ impl HarnessRole {
 pub(super) struct PoolEntry {
     pub name: String,
     pub harness: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub cost_tier: Option<String>,
+    pub quota_pool: Option<String>,
     pub runner: Option<RunnerKind>,
+    pub mode: Option<RunnerKind>,
+    pub existing_agent: Option<String>,
+    pub workspace: Option<String>,
     pub command: Option<Vec<String>>,
     pub roles: Vec<HarnessRole>,
     pub strengths: Vec<String>,
@@ -65,7 +74,11 @@ impl PoolEntry {
     }
 
     pub fn effective_runner(&self, default_runner: RunnerKind) -> RunnerKind {
-        self.runner.unwrap_or(default_runner)
+        if self.existing_agent.is_some() {
+            RunnerKind::Interactive
+        } else {
+            self.mode.or(self.runner).unwrap_or(default_runner)
+        }
     }
 }
 
@@ -107,7 +120,7 @@ pub(super) fn record_quota(j: &Journal, harness: &str, q: &QuotaRow) -> Result<(
     Ok(())
 }
 
-fn load_quota(j: &Journal, harness: &str) -> Option<QuotaRow> {
+pub(super) fn load_quota(j: &Journal, harness: &str) -> Option<QuotaRow> {
     j.db.query_row(
         "SELECT remaining,quota_limit,context_headroom,reset_at_ms,exhausted FROM todo_quota WHERE harness=?",
         [harness],
@@ -124,12 +137,61 @@ fn load_quota(j: &Journal, harness: &str) -> Option<QuotaRow> {
     .ok()
 }
 
-fn is_exhausted(q: Option<&QuotaRow>, now_ms: i64) -> bool {
+pub(super) fn is_exhausted(q: Option<&QuotaRow>, now_ms: i64) -> bool {
     let Some(q) = q else { return false };
     if q.reset_at_ms.is_some_and(|t| t <= now_ms) {
         return false;
     }
     q.exhausted || q.remaining == Some(0)
+}
+
+/// Capacity stays in its own quota pool's units. A configured limit alone is
+/// not an observation, and a passed reset deadline does not prove replenishment.
+pub(super) struct CapacityState {
+    pub remaining_pct: Option<f64>,
+    pub remaining_units: Option<i64>,
+    pub observed: bool,
+    pub nearly_depleted: bool,
+    pub burn_risk: bool,
+}
+
+pub(super) fn capacity_state(
+    entry: &PoolEntry,
+    quota: Option<&QuotaRow>,
+    shared: Option<&burn_rollup::QuotaPoolState>,
+    now_ms: i64,
+) -> CapacityState {
+    let quota = quota.filter(|q| q.reset_at_ms.is_none_or(|t| t > now_ms));
+    let shared = shared.filter(|q| q.reset_at_ms.is_none_or(|t| t > now_ms));
+    let remaining_units = shared
+        .and_then(|q| q.remaining_units)
+        .or_else(|| quota.and_then(|q| q.remaining));
+    let limit = shared
+        .and_then(|q| q.limit_units)
+        .or_else(|| quota.and_then(|q| q.quota_limit))
+        .or(entry.quota_limit);
+    let remaining_pct = shared
+        .and_then(|q| q.remaining_pct)
+        .or_else(|| Some(100.0 * remaining_units? as f64 / limit.filter(|n| *n > 0)? as f64));
+    // Project this pool's measured burn to its own reset deadline. Never compare
+    // token counts, quota units or percentage-point rates between providers.
+    let burn_risk =
+        shared.is_some_and(
+            |q| match (q.burn_pct_per_hour, remaining_pct, q.reset_at_ms) {
+                (Some(burn), Some(remaining), Some(reset)) if burn > 0.0 => {
+                    burn * (reset - now_ms) as f64 / 3_600_000.0 >= remaining
+                }
+                _ => false,
+            },
+        );
+    CapacityState {
+        remaining_pct,
+        remaining_units,
+        observed: remaining_pct.is_some() || remaining_units.is_some(),
+        nearly_depleted: remaining_pct.is_some_and(|pct| pct < 15.0)
+            || remaining_units.is_some_and(|units| units <= 0),
+        burn_risk,
+    }
 }
 
 /// Return true when `pool` defines at least one entry for `role` allowed to
@@ -146,8 +208,7 @@ pub(super) fn has_configured_role(
     }
     pool.iter().any(|entry| {
         entry.accepts_role(role)
-            && !(require_distinct
-                && exclude.is_some_and(|ex| !ex.is_empty() && entry.name == ex))
+            && !(require_distinct && exclude.is_some_and(|ex| !ex.is_empty() && entry.name == ex))
     })
 }
 
@@ -187,6 +248,7 @@ pub(super) fn select_entry<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) fn select_entry_with_hosts<'a>(
     pool: &'a [PoolEntry],
     j: &Journal,
@@ -195,11 +257,15 @@ pub(super) fn select_entry_with_hosts<'a>(
     host_counts: &BTreeMap<String, usize>,
     max_per_host: Option<usize>,
     exclude_agent: Option<&str>,
-    remaining_subtasks: i64,
+    _remaining_subtasks: i64,
     require_distinct: bool,
 ) -> Option<&'a PoolEntry> {
     let now_ms = now();
-    type Rank = (u8, i64, usize, usize);
+    let qpools = burn_rollup::compute_quota_pools(j, pool, now_ms).unwrap_or_default();
+    let qmap: BTreeMap<String, &burn_rollup::QuotaPoolState> =
+        qpools.iter().map(|q| (q.quota_pool.clone(), q)).collect();
+    // Prefer healthy observed capacity, then spread load without equating units.
+    type Rank = (u8, u8, usize, usize);
     let mut candidates: Vec<(&PoolEntry, Rank)> = Vec::new();
     for (idx, entry) in pool.iter().enumerate() {
         if !entry.accepts_role(role) {
@@ -220,8 +286,19 @@ pub(super) fn select_entry_with_hosts<'a>(
         if entry.max_concurrent.is_some_and(|cap| active >= cap) {
             continue;
         }
+        let prov = burn::infer_provider(
+            entry.provider.as_deref(),
+            entry.harness.as_deref().or(Some(&entry.name)),
+            entry.model.as_deref(),
+        );
+        let qpool_name = burn::default_quota_pool(
+            entry.quota_pool.as_deref(),
+            prov.as_deref(),
+            entry.harness.as_deref().or(Some(&entry.name)),
+        );
+        let qstate = qpool_name.as_deref().and_then(|qp| qmap.get(qp).copied());
         let quota = load_quota(j, &entry.name);
-        if is_exhausted(quota.as_ref(), now_ms) {
+        if is_exhausted(quota.as_ref(), now_ms) || qstate.is_some_and(|qs| qs.exhausted) {
             continue;
         }
         let headroom = quota.as_ref().and_then(|q| q.context_headroom);
@@ -229,16 +306,11 @@ pub(super) fn select_entry_with_hosts<'a>(
             (Some(min), Some(cur)) if cur < min => 1u8,
             _ => 0u8,
         };
-        let remaining = quota
-            .as_ref()
-            .and_then(|q| q.remaining)
-            .or(entry.quota_limit)
-            .unwrap_or(i64::MAX / 2);
-        // Prefer harnesses whose remaining quota comfortably covers remaining subtasks.
-        let deficit = if remaining < remaining_subtasks { 1 } else { 0 };
+        let capacity = capacity_state(entry, quota.as_ref(), qstate, now_ms);
+        let deficit = u8::from(capacity.nearly_depleted || capacity.burn_risk) * 2;
         let key = (
             low_headroom.saturating_add(deficit),
-            i64::MAX / 2 - remaining.min(i64::MAX / 2),
+            u8::from(!capacity.observed),
             active,
             idx,
         );
@@ -249,9 +321,8 @@ pub(super) fn select_entry_with_hosts<'a>(
 }
 
 pub(super) fn pool_summary(j: &Journal) -> Result<Value> {
-    let mut stmt = j
-        .db
-        .prepare(
+    let mut stmt =
+        j.db.prepare(
             "SELECT harness,remaining,quota_limit,context_headroom,reset_at_ms,exhausted,updated_ms
              FROM todo_quota ORDER BY harness",
         )
@@ -390,8 +461,16 @@ mod tests {
             roles: vec![HarnessRole::Worker],
             ..Default::default()
         }];
-        assert!(!has_configured_reviewer(&worker_only, Some("worker-a"), true));
-        assert!(!has_configured_reviewer(&worker_only, Some("worker-a"), false));
+        assert!(!has_configured_reviewer(
+            &worker_only,
+            Some("worker-a"),
+            true
+        ));
+        assert!(!has_configured_reviewer(
+            &worker_only,
+            Some("worker-a"),
+            false
+        ));
 
         // Single worker+reviewer pool rejects self-review when distinct is required.
         let combo = vec![PoolEntry {

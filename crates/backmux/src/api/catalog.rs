@@ -1,9 +1,9 @@
 //! The broker uses the same action definitions for discovery and validation.
 mod links;
 mod query;
-pub(super) use query::Query;
 pub(crate) use super::validation::valid;
 use super::{Config, Error};
+pub(super) use query::Query;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -16,8 +16,21 @@ pub fn install_command_help(command: CommandHelp) -> Result<(), CommandHelp> {
 }
 
 pub(super) const BASIC: &[&str] = &[
-    "list", "ps", "info", "inspect", "screenshot", "logs", "wait", "msg", "inbox", "help", "ports",
-    "stats", "resize",
+    "list",
+    "ps",
+    "info",
+    "inspect",
+    "screenshot",
+    "logs",
+    "wait",
+    "msg",
+    "inbox",
+    "help",
+    "ports",
+    "stats",
+    "resize",
+    "todo",
+    "agents",
 ];
 
 pub(super) fn invalid(message: impl Into<String>) -> Error {

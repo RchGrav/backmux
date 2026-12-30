@@ -346,7 +346,7 @@ impl Runner<'_> {
         let mode = plan.mode;
         #[cfg(feature = "ai")]
         let reservation = if plan.validate().is_ok() {
-            self.prepare_persona_launch_plan(&mut plan)
+            self.prepare_persona_launch_plan(&mut plan)?
         } else {
             None
         };
@@ -382,7 +382,10 @@ impl Runner<'_> {
     }
 
     #[cfg(feature = "ai")]
-    pub(crate) fn extract_persona_launch_meta(&self, plan: &LaunchPlan) -> Option<PersonaLaunchMeta> {
+    pub(crate) fn extract_persona_launch_meta(
+        &self,
+        plan: &LaunchPlan,
+    ) -> Option<PersonaLaunchMeta> {
         if self.config.store_dir.as_os_str().is_empty() {
             return None;
         }
@@ -400,10 +403,26 @@ impl Runner<'_> {
         let thread_id = lookup_env("CODEX_THREAD_ID")
             .or_else(|| lookup_env("CLAUDE_SESSION_ID"))
             .or_else(|| lookup_env("BACKMUX_HARNESS_THREAD_ID"));
-        let allow_explicit = self
-            .participant()
-            .ok()
-            .is_some_and(|actor| super::persona_api::is_persona_operator(self, &actor));
+        let allow_explicit = self.participant().ok().is_some_and(|actor| {
+            if super::persona_api::is_persona_operator(self, &actor) {
+                return true;
+            }
+            let Some(issue) = lookup_env("BACKMUX_TODO_ID")
+                .and_then(|id| id.parse::<i64>().ok())
+                .filter(|id| *id > 0)
+            else {
+                return false;
+            };
+            let project = lookup_env("BACKMUX_PROJECT_ROOT");
+            self.task_path_for(project.as_deref())
+                .ok()
+                .is_some_and(|path| {
+                    super::tasks::issues::todo::verify_supervisor_award_authority(
+                        &path, issue, &actor,
+                    )
+                    .is_ok()
+                })
+        });
         let explicit_persona = if allow_explicit {
             lookup_env("BACKMUX_PERSONA_ID")
         } else {
@@ -420,8 +439,10 @@ impl Runner<'_> {
     pub(crate) fn prepare_persona_launch_plan(
         &self,
         plan: &mut LaunchPlan,
-    ) -> Option<crate::personas::perks::PersonaLaunchReservation> {
-        let meta = self.extract_persona_launch_meta(plan)?;
+    ) -> Result<Option<crate::personas::perks::PersonaLaunchReservation>, Reply> {
+        let Some(meta) = self.extract_persona_launch_meta(plan) else {
+            return Ok(None);
+        };
         let node_id =
             crate::peer_mesh::identity::NodeIdentity::load_or_create(&self.config.store_dir)
                 .map(|n| n.node_id)
@@ -438,7 +459,12 @@ impl Runner<'_> {
         let proj_label = proj_cwd
             .as_deref()
             .and_then(crate::project::Project::resolve)
-            .and_then(|p| p.root.file_name().and_then(|s| s.to_str()).map(str::to_string));
+            .and_then(|p| {
+                p.root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_string)
+            });
 
         let res = crate::personas::perks::preclaim_persona_for_launch(
             &self.config.store_dir,
@@ -449,8 +475,18 @@ impl Runner<'_> {
             proj_id.as_deref(),
             proj_label.as_deref(),
             None,
-        )
-        .ok()?;
+        );
+        let res = match res {
+            Ok(res) => res,
+            Err(message) if meta.explicit_persona.is_some() => {
+                return Err(Reply::fail(
+                    "persona_launch_failed",
+                    &message,
+                    "process.launch",
+                ));
+            }
+            Err(_) => return Ok(None),
+        };
 
         plan.env
             .insert("BACKMUX_PERSONA_ID".into(), res.account.persona_id.clone());
@@ -477,11 +513,12 @@ impl Runner<'_> {
                 &res.account.display_name,
             );
             if plan.env.contains_key("BACKMUX_NAME") {
-                plan.env.insert("BACKMUX_NAME".into(), resolved_name.clone());
+                plan.env
+                    .insert("BACKMUX_NAME".into(), resolved_name.clone());
             }
             plan.name = Some(resolved_name);
         }
-        Some(res)
+        Ok(Some(res))
     }
 
     #[cfg(feature = "ai")]
@@ -528,3 +565,7 @@ pub(crate) struct PersonaLaunchMeta {
     pub(crate) thread_id: Option<String>,
     pub(crate) explicit_persona: Option<String>,
 }
+
+#[cfg(all(test, feature = "ai"))]
+#[path = "tests_persona_launch.rs"]
+mod persona_launch_tests;
