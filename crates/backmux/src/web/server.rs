@@ -141,7 +141,10 @@ pub async fn run_server(
                 .as_ref()
                 .map(|p| p.display().to_string()),
             ip_cert: CertSlotStatus {
-                enabled: tls_active && !cfg.no_ip_cert && cfg.public_ip.is_some(),
+                enabled: tls_active
+                    && !cfg.self_signed
+                    && !cfg.no_ip_cert
+                    && cfg.public_ip.is_some(),
                 subjects: cfg
                     .public_ip
                     .map(|ip| vec![ip.to_string()])
@@ -149,8 +152,7 @@ pub async fn run_server(
                 ..Default::default()
             },
             fqdn_cert: CertSlotStatus {
-                enabled: tls_active && !cfg.domains.is_empty(),
-                subjects: cfg.domains.clone(),
+                enabled: tls_active && !cfg.self_signed && !cfg.domains.is_empty(),
                 ..Default::default()
             },
             ..Default::default()
@@ -330,6 +332,7 @@ pub async fn run_server(
             let key_pem =
                 std::fs::read(key).map_err(|e| format!("Failed to read {}: {e}", key.display()))?;
             let loaded = load_certified_key_from_pem(&cert_pem, &key_pem)?;
+            tracker.update(|st| super::access::manual_status(st, &loaded));
             if !loaded.dns_names.is_empty() {
                 resolver.set_fqdn_certs(&loaded.dns_names, Arc::clone(&loaded.key));
             }
@@ -355,6 +358,9 @@ pub async fn run_server(
                 }
             }
             sans.extend(cfg.domains.clone());
+            if let Some(ip) = cfg.lan_desktop {
+                sans.push(ip.to_string());
+            }
             let (cert_pem, key_pem) = issue_lan_server_pem(&store_dir, &sans)?;
             let loaded = load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes())?;
             if !loaded.dns_names.is_empty() {

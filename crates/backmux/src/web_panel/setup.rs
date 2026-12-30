@@ -14,12 +14,21 @@ use std::os::unix::net::UnixStream;
 use tokio::sync::oneshot;
 use zeroize::{Zeroize, Zeroizing};
 
+pub(super) enum Completion {
+    Message(String),
+    Preview(crate::web::windows::Plan),
+}
+impl From<&str> for Completion {
+    fn from(s: &str) -> Self {
+        Self::Message(s.into())
+    }
+}
 type JobResult = Result<String, Box<WebFailureDiag>>;
 
 struct Job {
     label: &'static str,
     ready: UnixStream,
-    result: oneshot::Receiver<JobResult>,
+    result: oneshot::Receiver<Result<Completion, Box<WebFailureDiag>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -33,6 +42,9 @@ impl Drop for Job {
 pub(super) struct Setup {
     job: Option<Job>,
     pub(super) failure_diag: Option<WebFailureDiag>,
+    pub(super) preview: Option<crate::web::windows::Plan>,
+    pub(super) guide: Option<usize>,
+    pub(super) oidc: bool,
     pub(super) password_set: bool,
     pub(super) replace: bool,
     pub(super) addresses: Vec<IpAddr>,
@@ -88,6 +100,15 @@ impl WebPanel {
         message: &str,
         work: impl FnOnce() -> JobResult + Send + 'static,
     ) -> WebAction {
+        self.run_completion_job(label, message, move || work().map(Completion::Message))
+    }
+
+    pub(super) fn run_completion_job(
+        &mut self,
+        label: &'static str,
+        message: &str,
+        work: impl FnOnce() -> Result<Completion, Box<WebFailureDiag>> + Send + 'static,
+    ) -> WebAction {
         if self.setup.job.is_some() {
             return WebAction::None;
         }
@@ -133,7 +154,12 @@ impl WebPanel {
         self.setup.job = None;
         self.refresh();
         match result {
-            Ok(message) => {
+            Ok(Completion::Preview(plan)) => {
+                self.setup.failure_diag = None;
+                self.setup.preview = Some(plan);
+                self.notice = None;
+            }
+            Ok(Completion::Message(message)) => {
                 self.setup.failure_diag = None;
                 self.notice = Some(message);
             }

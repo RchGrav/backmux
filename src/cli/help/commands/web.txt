@@ -35,6 +35,23 @@ LAN ACCESS & PAIRING
   a hidden phrase prompt. A browser that already trusts the LAN CA can open
   https://<ip>:<port>/pair directly.
 
+SERVER ACCESS
+  Press i in Server for the access guide. Scroll with Up and Down.
+  Remote accepts a full domain name or a public IP with IP Cert on.
+  Map public TCP 80 to Validation port for HTTP-01. Map Public HTTPS
+  to HTTPS port separately. Staging tests issuance. Select production
+  for browser trust. Keep both routes open for automatic renewal.
+  Advanced accepts paths to a manual PEM chain and private key.
+  For headless OIDC, register the callback shown in Access and select
+  Continue with SSO in the browser on the destination desktop.
+
+WINDOWS AND WSL
+  Start LAN HTTPS. In Access, press w to preview the Private interface,
+  then Enter to request Windows approval. Use x to remove sharing.
+  Mirrored mode uses Windows and Hyper-V rules. NAT forwards TCP to
+  the WSL address and restarts HTTPS to include the Windows address.
+  Use the displayed HTTPS URL and sign in from the other device.
+
 SUBCOMMANDS
   open [--board|--terminal] [--no-start]
                               Open browser via one-time link (or print OSC 52)

@@ -58,6 +58,9 @@ impl WebPanel {
         if self.in_flight_label().is_some() && !matches!(key, b"q" | b"\x1b") {
             return WebAction::None;
         }
+        if self.setup.guide.is_some() {
+            return self.guide_key(key);
+        }
         if self.editing == Some(Field::ConnectHost) {
             return self.pair_phrase_key(key);
         }
@@ -119,6 +122,7 @@ impl WebPanel {
                 }
                 WebAction::Redraw
             }
+            b"i" => self.show_guide(),
             b"1" => self.switch_page(Page::Guided),
             b"2" => self.switch_page(Page::Advanced),
             b"\t" => self.switch_page(self.page.next()),
@@ -239,6 +243,11 @@ impl WebPanel {
                         }
                         WebAction::Redraw
                     }
+                    Field::Certificate
+                        if self.draft.tls_cert.is_some() || self.draft.tls_key.is_some() =>
+                    {
+                        self.report("Clear both PEM paths in Advanced to change certificate mode.")
+                    }
                     Field::Certificate => {
                         self.draft.self_signed = !self.draft.self_signed;
                         self.mark_draft_edited();
@@ -261,7 +270,8 @@ impl WebPanel {
                     }
                     _ if field.is_text() => {
                         self.notice = None;
-                        self.setup.replace = field.is_endpoint();
+                        self.setup.replace = field.is_endpoint()
+                            || matches!(field, Field::PublicPort | Field::ValidationPort);
                         self.edit_buf = if field == Field::ConnectUrl {
                             self.connect_url.clone()
                         } else {
@@ -289,6 +299,9 @@ impl WebPanel {
                 return self.update_endpoint(field, &raw);
             }
             match field {
+                Field::ValidationPort | Field::PublicPort | Field::CertPath | Field::KeyPath => {
+                    return self.save_access(field, raw)
+                }
                 Field::ConnectUrl => return self.set_connect_url(&raw),
                 Field::AdvertiseName => {
                     self.draft.advertise_name = (!raw.is_empty()).then_some(raw);
@@ -337,6 +350,9 @@ impl WebPanel {
 
     pub fn handle_mouse(&mut self, button: i32, row: i32, col: i32, release: bool) -> WebAction {
         if release || (button & 96) != 0 || row < 0 || col < 0 {
+            return WebAction::None;
+        }
+        if self.setup.guide.is_some() {
             return WebAction::None;
         }
         if self.in_flight_label().is_some() {
@@ -392,6 +408,7 @@ impl WebPanel {
             ("[d]", b"d"),
             ("[n]", b"n"),
             ("[r]", b"r"),
+            ("[i]", b"i"),
             ("[?]", b"?"),
         ] {
             if let Some(bpos) = bar.find(tag) {

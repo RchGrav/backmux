@@ -61,6 +61,9 @@ fn format_addr_in_use_with_owners(
     err: &std::io::Error,
     owners: &[PortOwner],
 ) -> String {
+    if label == "HTTP-01 listener" {
+        return format!("HTTP-01 listener {addr} is already in use. Map public TCP 80 to a free --http-addr such as {}:8080.", addr.ip());
+    }
     let alt_port = suggest_alt_port(addr.port());
     if let Some(owner) = owners.first() {
         format!(

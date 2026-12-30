@@ -86,6 +86,11 @@ PY
     exit 1
 }
 "$BM" screenshot webhost > "$tmp/panel80.txt"
+"$BM" send webhost "i"
+"$BM" wait webhost --match 'Windows / WSL' --timeout 5000 >/dev/null
+"$BM" screenshot webhost --image "$tmp/access80.png"
+"$BM" send webhost -k Escape
+"$BM" wait webhost --match 'Server — Web & ACME' --timeout 5000 >/dev/null
 grep -q 'Stopped' "$tmp/panel80.txt"
 grep -q 'Guided' "$tmp/panel80.txt"
 grep -q 'Advanced' "$tmp/panel80.txt"
@@ -249,6 +254,13 @@ blocker_pid=""
     "$BM" screenshot webhost --ruler >&2
     exit 1
 }
+
+"$BM" send webhost "i"
+"$BM" wait webhost --match 'HTTP-01' --timeout 5000 >/dev/null
+"$BM" screenshot webhost --ruler > "$tmp/access120.txt"
+grep -q 'public TCP 80' "$tmp/access120.txt"
+"$BM" send webhost -k Escape
+"$BM" wait webhost --match 'Server — Web & ACME' --timeout 5000 >/dev/null
 
 # 7. Verify web.open (launch:false) derives active bound URL and never leaks operator token or exchange code.
 open_out="$("$BM" api web.open '{"start":false,"launch":false}')"

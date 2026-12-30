@@ -145,6 +145,9 @@ pub(super) fn configuration(
     let cfg = WebConfigFile::load(store);
     listeners::check(store, &cfg, &WebStatusFile::default())?;
     let mut server = parse_args(&cfg.to_cli_args(None))?;
+    if let Some(desktop) = super::windows::reconcile(store, &cfg)? {
+        server.lan_desktop = Some(desktop);
+    }
     server.execution = Some(record.execution.ok_or("Missing web execution identity.")?);
     Ok((server, Some(cfg)))
 }
@@ -298,7 +301,9 @@ pub fn start_service(
     let execution = launch(&mut host, project)?;
     let id = execution.process.id();
     refresh_log_symlink(&web, id);
-    let deadline = Instant::now() + Duration::from_secs(8);
+    // A saved Windows share may require interactive consent for a changed route.
+    let timeout = if super::windows::saved(store).is_some() { 120 } else { 8 };
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     loop {
         watcher.drain();
         let status = published_status(store);
@@ -330,7 +335,8 @@ pub fn start_service(
 pub fn restart_service(store: &Path, project: Option<&Path>) -> Result<WebStatusFile, String> {
     super::upgrade_watch::maybe_wait_for_caller_exit();
     let live = read_live_status(store);
-    listeners::check(store, &WebConfigFile::load(store), &live)?;
+    let cfg = WebConfigFile::load(store);
+    listeners::check(store, &cfg, &live)?;
     if super::upgrade_watch::should_detach_self_restart(&live) {
         let exe = crate::executable::resolve_installed_self_exe()
             .map_err(|e| format!("Cannot resolve the Backmux executable. {e}"))?;
@@ -338,11 +344,21 @@ pub fn restart_service(store: &Path, project: Option<&Path>) -> Result<WebStatus
         super::upgrade_watch::spawn_detached_web_restart(&exe, store, project, wait_pid)?;
         return Ok(live);
     }
-    stop_service(store)?;
+    // Keep the old LAN listener available if Windows refuses the replacement.
+    if live.running && live.execution.is_some() && cfg.is_local_enabled() && cfg.lan_addr.is_some() {
+        super::windows::reconcile(store, &cfg)?;
+    }
+    stop_record(store)?;
     start_service(store, project, None)
 }
 
 pub fn stop_service(store: &Path) -> Result<WebStatusFile, String> {
+    let status = stop_record(store)?;
+    super::windows::disable(store)?;
+    Ok(status)
+}
+
+fn stop_record(store: &Path) -> Result<WebStatusFile, String> {
     let current = published_status(store);
     // A native start can have a process record before it has a listener.
     // A running listener must match its launch exactly. A stopped or absent

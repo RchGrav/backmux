@@ -60,6 +60,7 @@ pub fn build_http01_router(
     let state = Http01State { tokens, redirect };
     Router::new()
         .route("/.well-known/acme-challenge/{token}", get(serve_challenge))
+        .route("/.well-known/backmux-http01", get(|| async { "Backmux HTTP-01" }))
         .fallback(redirect_or_404)
         .with_state(state)
 }
@@ -174,6 +175,8 @@ mod tests {
             let _ = axum::serve(listener, router).await;
         });
 
+        let check = raw_get(addr, "/.well-known/backmux-http01", "example.org").await;
+        assert!(check.ends_with("Backmux HTTP-01"), "{check}");
         let guard = ChallengeTokenGuard::insert(Arc::clone(&tokens), "tok123".into(), "tok123.thumb".into());
         let ok = raw_get(addr, "/.well-known/acme-challenge/tok123", "127.0.0.1").await;
         assert!(ok.starts_with("HTTP/1.1 200 OK"), "{ok}");

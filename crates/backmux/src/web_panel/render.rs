@@ -83,6 +83,22 @@ impl WebPanel {
             Field::ProxyProtocol => onoff(self.draft.proxy_protocol),
             Field::ProxyTls => onoff(self.draft.proxy_tls),
             Field::RemoteEnabled => onoff(self.draft.is_remote_enabled()),
+            Field::ValidationPort => self
+                .draft
+                .http_addr
+                .parse::<std::net::SocketAddr>()
+                .map(|a| a.port().to_string())
+                .unwrap_or_default(),
+            Field::PublicPort => self
+                .draft
+                .external_https_port
+                .map(|p| p.to_string())
+                .unwrap_or_default(),
+            Field::CertPath => self.draft.tls_cert.clone().unwrap_or_default(),
+            Field::KeyPath => self.draft.tls_key.clone().unwrap_or_default(),
+            Field::Certificate if self.draft.tls_cert.is_some() || self.draft.tls_key.is_some() => {
+                "Manual PEM (Advanced)".into()
+            }
             Field::Certificate => {
                 if self.draft.self_signed {
                     "LAN only (HTTPS)".into()
@@ -134,11 +150,11 @@ impl WebPanel {
             } else {
                 "[a] Apply"
             };
-            format!(" {apply_lbl}  [o] Open  [p] Pair  [x] Stop sharing  [s] Stop  [r] Refresh")
+            format!(" {apply_lbl}  [o] Open  [p] Pair  [x] Stop sharing  [s] Stop  [r] Refresh  [i] Access")
         } else if pending {
-            " [a] Apply  [s] Start  [o] Open  [p] Pair  [d] Discard  [?] Help".into()
+            " [a] Apply  [s] Start  [o] Open  [p] Pair  [d] Discard  [?] Help  [i] Access".into()
         } else {
-            " [s] Start  [a] Apply  [o] Open  [p] Pair  [?] Help  [r] Refresh".into()
+            " [s] Start  [a] Apply  [o] Open  [p] Pair  [?] Help  [r] Refresh  [i] Access".into()
         }
     }
 
@@ -167,6 +183,9 @@ impl WebPanel {
     pub fn render(&mut self, rows: usize, cols: usize) -> RenderedWeb {
         self.last_rows = rows.max(1);
         self.last_cols = cols.max(1);
+        if let Some(offset) = self.setup.guide {
+            return self.render_guide(rows, cols, offset);
+        }
         let w = cols.max(20);
         let pending = self.has_pending_changes();
         let usable = compute_usable_urls(&self.status, &self.saved, &self.setup.addresses);

@@ -6,6 +6,7 @@
 mod actions;
 mod desktop;
 mod edit;
+mod guide;
 pub mod help_cards;
 mod input;
 mod render;
@@ -144,6 +145,10 @@ pub enum Field {
     AcmeEmail,
     NoIpCert,
     NoHttpRedirect,
+    ValidationPort,
+    PublicPort,
+    CertPath,
+    KeyPath,
 }
 
 impl Field {
@@ -172,6 +177,10 @@ impl Field {
         Self::AcmeEmail,
         Self::NoIpCert,
         Self::NoHttpRedirect,
+        Self::ValidationPort,
+        Self::PublicPort,
+        Self::CertPath,
+        Self::KeyPath,
         Self::ConnectUrl,
         Self::ConnectHost,
         Self::ConnectBrowser,
@@ -180,6 +189,10 @@ impl Field {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::ValidationPort => "Validation port",
+            Self::PublicPort => "Public HTTPS",
+            Self::CertPath => "PEM chain",
+            Self::KeyPath => "PEM key path",
             Self::Mode => "View",
             Self::GuidedScope => "Share with",
             Self::Password => "Web password",
@@ -232,6 +245,10 @@ impl Field {
                 | Self::HttpsPort
                 | Self::ProxyAddr
                 | Self::Listen
+                | Self::ValidationPort
+                | Self::PublicPort
+                | Self::CertPath
+                | Self::KeyPath
                 | Self::Domains
                 | Self::PublicIp
                 | Self::AcmeEmail
@@ -256,6 +273,10 @@ impl Field {
             Self::Listen
                 | Self::HttpsPort
                 | Self::Certificate
+                | Self::ValidationPort
+                | Self::PublicPort
+                | Self::CertPath
+                | Self::KeyPath
                 | Self::Domains
                 | Self::PublicIp
                 | Self::AcmeEnv
@@ -415,6 +436,8 @@ impl WebPanel {
     }
 
     pub fn hide(&mut self) {
+        self.setup.guide = None;
+        self.setup.preview = None;
         self.cancel_edit();
         self.open = false;
         self.help_mode = false;
@@ -520,6 +543,7 @@ impl WebPanel {
         if self.open {
             self.setup.addresses = crate::web::lan_ca::local_interface_ips(true);
             let auth = WebAuthConfig::load(&self.store_dir);
+            self.setup.oidc = auth.oidc_configured();
             self.auth_configured = auth.has_any_auth();
             self.lan_pairing_enabled = auth.lan_pairing_enabled;
             self.setup.password_set = auth.spake2.is_some();
