@@ -8,27 +8,7 @@ unsafe extern "C" fn marks(_: u32) -> *const u32 {
 fn base_input(now: i64) -> Input {
     Input {
         now,
-        wind: 0.,
-        celsius: f32::NAN,
-        rain: 0.,
-        snowman: false,
-        bar: false,
-        names: false,
-        local: false,
-        thunder: false,
-        air: 0,
-        sky: [0.; 6],
-        views: std::ptr::null(),
-        view_count: 0,
-        display: std::ptr::null(),
-        borders: std::ptr::null(),
-        protection: std::ptr::null(),
-        percent: 100,
-        severity: 0,
-        snow: true,
-        living: false,
-        clear: false,
-        hidden: false,
+        ..super::tests::request()
     }
 }
 

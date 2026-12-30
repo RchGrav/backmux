@@ -2,6 +2,8 @@
 //! retains accumulated material across subsequent reports.
 use super::*;
 
+pub(super) const OPEN: u8 = 3; // BM_DRAIN_OPEN
+
 impl Input {
     pub(super) fn report(&self) -> EnvironmentReport {
         let mut report = EnvironmentReport {
@@ -12,10 +14,9 @@ impl Input {
             },
             wind_x: self.wind,
             rain_flux: self.rain,
-            precip_rate_scale: if self.snow {
+            drain_open: self.drainage == OPEN,
+            precip_rate_scale: if self.snow || self.rain > 0. {
                 f32::from(self.percent.clamp(20, 500)) / 100.
-            } else if self.rain > 0. {
-                1.
             } else {
                 0.
             },

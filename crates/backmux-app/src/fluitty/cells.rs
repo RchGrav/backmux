@@ -8,6 +8,9 @@ fn color(rgb: [u8; 3], index: u8, default: bool, indexed: bool) -> Option<ColorS
         (false, true) => ColorProvenance::Indexed(index),
         _ => ColorProvenance::TrueColor,
     };
+    // libvterm supplies only the index. Keep it for ANSI output while
+    // giving the effect compositor real channels for contrast and tints.
+    let rgb = if indexed { indexed_rgb(index) } else { rgb };
     Some(ColorSpec { rgb, provenance })
 }
 
@@ -67,4 +70,23 @@ pub(super) fn project(
         semantic,
         link_id: c.link,
     })
+}
+
+#[test]
+fn indexed_colors_keep_their_palette_identity_and_admit_tint() {
+    let cell = BackmuxCell {
+        width: 1,
+        flags: BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_INDEXED,
+        fg_idx: 237,
+        bg_idx: 236,
+        ..Default::default()
+    };
+    let projected = project(&cell, &[], SemanticFlags(0), &mut ClusterTable::default()).unwrap();
+    assert_eq!(projected.bg.rgb, [48; 3]);
+    assert_eq!(projected.bg.provenance, ColorProvenance::Indexed(236));
+    assert_eq!(projected.fg.rgb, [58; 3]);
+    assert_eq!(projected.fg.provenance, ColorProvenance::Indexed(237));
+    assert!(!projected
+        .semantic
+        .contains(SemanticFlags::EXPLICIT_BLACK_BG));
 }

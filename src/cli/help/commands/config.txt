@@ -134,6 +134,9 @@ with status 1 and describes the default.
     values from 10 to 19 as 20.
     Press Ctrl-Space p to open the slider. Drag it or use Left and Right.
     The logarithmic slider has its midpoint at 100%.
+    Ctrl-Space p saves a zone override. Animation speed in Effects
+    saves the shared setting and uses it across the current console
+    until you adjust a zone override with Ctrl-Space p.
     Changes apply immediately and persist for future terminals.
     This controls pane movement, zoom, chat and the agent pointer.
 

@@ -9,7 +9,7 @@ unsafe extern "C" fn marks(_: u32) -> *const u32 {
     std::ptr::null()
 }
 
-fn request() -> Input {
+pub(super) fn request() -> Input {
     Input {
         now: 0,
         wind: 0.,
@@ -31,6 +31,10 @@ fn request() -> Input {
         severity: 0,
         snow: true,
         living: false,
+        water_flow: 0,
+        drainage: 0,
+        inhabitants: true,
+        drain_open: false,
         clear: false,
         hidden: false,
     }
@@ -418,3 +422,6 @@ fn revisions_isolate_adjacent_panes_and_retire_moved_geometry() {
     assert_eq!(s.source.cells[19].glyph, GlyphRef::Blank);
     assert_eq!(s.views.len(), 1);
 }
+
+#[path = "scene_tests/effects_menu.rs"]
+mod effects_menu;

@@ -80,6 +80,9 @@ struct bm_scene_copies {
 };
 /* Last retained prepare, excluding the later terminal presentation. */
 bool bm_scene_copy_stats(const void *session, struct bm_scene_copies *out);
+/* Session-wide water flow and drainage IDs for EnvironmentReport. */
+enum bm_water_flow { BM_FLOW_ACROSS, BM_FLOW_PER_PANE, BM_FLOW_POROUS, BM_FLOW_COUNT };
+enum bm_drainage { BM_DRAIN_AUTO, BM_DRAIN_SOIL, BM_DRAIN_MANUAL, BM_DRAIN_OPEN, BM_DRAIN_COUNT };
 struct bm_scene_input {
     int64_t now;
     float wind, celsius, rain;
@@ -95,6 +98,8 @@ struct bm_scene_input {
     const uint8_t *borders; /* borrowed cols × (rows - bar) role mask or NULL */
     /* NULL uses the previous and current pre-overlay paint journals. */
     const struct bm_protection_delta *protection;
+    uint8_t water_flow, drainage;
+    bool inhabitants, drain_open; /* drain_open requests a temporary outlet unless drainage is Open */
 };
 /* With display and nonempty views, prepare queues owned metadata.
  * Attach or drain behavior after bm_present_frame commits that source. */

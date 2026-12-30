@@ -46,6 +46,10 @@ pub(super) struct Input {
     display: *const retained::Display,
     borders: *const u8,
     protection: *const surfaces::ProtectionDelta,
+    water_flow: u8,
+    drainage: u8,
+    inhabitants: bool,
+    drain_open: bool,
 }
 
 pub(super) struct Scene {
@@ -60,6 +64,8 @@ pub(super) struct Scene {
     shape: (u16, u16),
     revision: SourceRevision,
     environment: bool,
+    weather_settings: (u8, u8, bool),
+    drain_until: Option<u64>,
     living: Option<InstanceId>,
     start: EnvironmentReport,
     current: EnvironmentReport,
@@ -137,6 +143,8 @@ impl Scene {
                 ..Default::default()
             },
             environment: false,
+            weather_settings: (0, 0, true),
+            drain_until: None,
             living: None,
             start: calm,
             current: calm,
@@ -163,7 +171,21 @@ impl Scene {
     fn advance(&mut self, input: &Input) -> Option<()> {
         let mut structural_change = false;
         let now = input.now;
-        let target = input.report();
+        let mut target = input.report();
+        // The pinned engine has a level-triggered outlet. Give a single
+        // request one simulation second of flow without changing the mode.
+        let sim_ns = self.engine.world().sim_time_ns();
+        if input.drainage == environment::OPEN {
+            self.drain_until = None;
+        } else if input.drain_open {
+            self.drain_until = Some(sim_ns.saturating_add(1_000_000_000));
+        } else if self.drain_until.is_some_and(|until| sim_ns >= until) {
+            self.drain_until = None;
+        }
+        target.drain_open |= self.drain_until.is_some();
+        // An outlet change must not restart a precipitation fade.
+        self.target.drain_open = target.drain_open;
+        self.start.drain_open = target.drain_open;
         if target != self.target {
             self.start = self.current;
             self.target = target;
@@ -224,8 +246,11 @@ impl Scene {
         // presentation rates (30/60/144/uncapped) — never inject synthetic 16 ms
         // steps on uncapped frames. Limit suspended-client debt to 250 ms.
         let elapsed = (now - self.last).clamp(0, 250);
-        let next = environment::between(self.start, self.target, now - self.onset);
-        if self.environment && self.current != next {
+        let mut next = environment::between(self.start, self.target, now - self.onset);
+        next.drain_open = target.drain_open;
+        let settings = (input.water_flow, input.drainage, input.inhabitants);
+        if self.environment && (self.current != next || settings != self.weather_settings) {
+            self.weather_settings = settings;
             self.engine.apply_environment_report(&next);
             self.record_env_update(&next, input.severity, input.rain, elapsed as u64);
         }
@@ -241,7 +266,7 @@ impl Scene {
             .engine
             .next_deadline_ns()
             .map(|n| n.div_ceil(1_000_000) as i64)
-            .or_else(|| (self.current != self.target).then_some(16));
+            .or_else(|| (self.current != self.target || self.drain_until.is_some()).then_some(16));
         // Stay on the clock's phase across ordinary late frames. Never
         // request a train of catch-up repaints after a suspended terminal.
         self.due = wake.map(|ms| {

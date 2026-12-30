@@ -21,35 +21,55 @@ change input routing, selection, clipboard text, scrollback or the pane recordin
   copy highlight. A screenshot of the whole terminal includes these layers.
   A screenshot of the process shows the program screen.
 
-## Storm controls
+## Effects controls
 
-Click Effects (FX on a narrow bar) or press Ctrl-Space e.
-Screen effect covers all visible panes in the active zone. Choose ripple,
-storm, fog, breeze, snow, sand or sun. Animation starts immediately and
-continues when another application has keyboard focus. Hidden zones keep
-their state until you return. Detached programs run without a compositor.
-Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
-The compositor paints the result on a copy. Pane recordings keep the original program output.
+Press Ctrl-Space e in a full-screen console built with effects. The scene
+follows the displayed console across panes and zones. Move with Up/Down or
+j/k and cycle with Left/Right or h/l. Click the angle brackets to cycle
+and the value to activate. Esc, q or a click outside closes the dialog.
+Weather requires Enter or a click to apply. Leaving the row discards
+an uncommitted choice. Other settings change immediately.
 
-With Storm or Snow running, press R in Effects to watch the scene with the menu
-out of the way. Left and Right change the intensity. Esc returns to the
-menu. Varying changes automatically. Drizzle through Torrential hold a
-steady rate. Changing intensity keeps the water already collected.
+| Row | Action |
+|---|---|
+| Effects | Toggle On or Hidden with Enter or v. The world continues to run while hidden. |
+| Weather | Choose Clear, Flurries, Snow, Heavy snow, Blizzard, Rain, Thunderstorm, Thaw or Local weather. Clear ends precipitation while accumulated material continues to evolve. |
+| Intensity | Adjust from 20% to 500% in steps of 20 percentage points. The - and + keys also select this row. |
+| Water flow | Select Across panes, Per pane or Porous. |
+| Drainage | Select Auto-level, Soil, Manual or Open. Open keeps the basin outlet open. |
+| Drain water (d) | Open the outlet temporarily while keeping the weather and drainage settings. Water leaves through the outlet over time. |
+| Inhabitants | Set the water and sky wildlife preference to On or Off. |
+| Animation speed | Drag the logarithmic slider or use Left/Right to save the shared 20–500% motion preference. Ctrl-Space p still edits the current zone override. |
+| Local weather (w) | Open the location, report and alerts. With monitoring off, selecting Local weather under Weather opens this dialog to set a location. |
+| Reset world (x) | Detach the behavior stream and remove accumulated snow, water and ice. Restore Clear, 100% intensity and default water and wildlife preferences. |
 
-Storm intensity changes the number of drops entering each column per simulation step.
-Varying alternates quiet and heavy rain. Choose a steady intensity from Drizzle to Torrential,
-or select Weather report to follow the most recent observation or current hourly forecast.
-Weather always follows the report. Location off, missing data and expired reports produce no automatic rain.
-The controls use relative rates for display. They do not measure local rainfall or predict flooding.
-Each zone stores its own storm intensity. With Snow selected, the fixed
-settings are Dusting, Light, Moderate, Heavy and Blizzard. Higher settings
-increase both the number of flakes and accumulation. Snow lands on exposed
-letters and dividers. Scrolling text and sweeping the pointer lift loose snow
-and carry it along with nearby flakes. Weather supplies wind and, when a
-current temperature is available above 32 °F, gradually melts the snowpack.
-Without a temperature reading, the simulation skips thermal melting.
+**Engine availability.** With FluiTTY `7d4856a1`, the console retains water
+flow, drainage and wildlife choices and includes them in opt-in weather
+records. Applying different flow policies, automatic leveling, soil
+absorption and wildlife simulation requires the engine update in #227.
+Manual drainage and the open outlet work on the current engine.
 
-## Water and its inhabitants
+In a shell, drag settled snow with the secondary mouse button to roll a
+snowball. Drag up to lift and stack it. Mouse-aware programs keep their
+buttons. The precipitation rates are visual settings. They do not measure
+local rainfall or predict flooding.
+
+## Local weather
+
+Press Ctrl-Space e, then w to open Local weather. Press L to edit the
+location. Enter saves a US city, ZIP code, coordinates, auto or off.
+Auto estimates location from the public IP address. Off stops requests and
+uses the local clock. The report distinguishes observations from hourly
+forecasts and labels expired reports. Hiding effects leaves monitoring
+active. Press A to acknowledge an alert or Esc to leave it unread.
+
+## Historical water and lighting design
+
+The following sections describe the retired renderer and design targets.
+For the current FluiTTY features and limitations see the
+[integration notes](fluitty/integration.md#session-wide-effects-228).
+
+### Water and its inhabitants
 
 Underwater keystrokes make ripples. Bubbles slide left under
 B–M and right under N–Z, following the first consonant until a space,
@@ -66,7 +86,7 @@ tries to turn away, but strong circulation can spin it around and leave
 it unsteady for a few seconds. It heads for the edge as the water gets
 shallow. Without water it hops to the edge.
 
-## Water budget
+### Water budget
 
 One raindrop owns one Braille dot of water in every speed and brightness layer.
 Wind carries drops across the side edges. Each drop transfers its unit once on impact.
@@ -121,7 +141,7 @@ Opening DRAIN lets individual drops pass through sooner. Water runs toward
 these openings. Vowels and punctuation release drops more often than
 consonants and solid bars. A pane wall stays closed.
 
-## Shared surfaces and light
+### Shared surfaces and light
 
 The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
@@ -145,17 +165,3 @@ Leaves drift on the surface.
 The weather layer supplies one sky and one population when a screen effect runs over it.
 A rainbow can appear in sunlight during light rain and for up to 20 simulation seconds
 after rain. Clear nights can show a meteor or a passing pair of navigation lights.
-
-## Local weather
-
-Press Ctrl-Space e, then W to open Local weather. Press L to enter a US city, ZIP code,
-coordinates, auto or off. Enter saves the location for all zones. Auto uses an IP location
-estimate. Off stops requests and uses the local clock for light.
-The report distinguishes an observation from an hourly forecast and labels unavailable
-or expired data. Alert checks can continue after you turn off the visuals.
-
-The bottom bar shows Weather or WX while weather effects run. An urgent warning
-or an urgent severe or extreme alert also shows a flashing button when effects are off.
-Esc closes the pane and leaves the alert unread. A acknowledges the displayed alert.
-The button stays marked until the alert ends. Each new alert needs its own acknowledgment.
-Use weather.gov for official updates and safety instructions.

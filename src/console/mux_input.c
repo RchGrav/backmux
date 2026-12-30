@@ -20,6 +20,10 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
+    if (m->fl == FL_SCENE && m->speed_drag && (motion || release)) {
+        mux_scene_mouse(m, b, col, row, release);
+        return;
+    }
     struct bm_pick pick = {0};
     int phase = wheel || (motion && button == 3) ? 3 : release ? 2 : motion ? 1 : 0;
     if (!m->assumed)
@@ -94,7 +98,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         return;
     }
     if (m->fl == FL_SCENE) {
-        if (press && button == 0) mux_scene_mouse(m, col, row);
+        mux_scene_mouse(m, b, col, row, release);
         return;
     }
     if (m->fl == FL_SPEED) {

@@ -439,7 +439,13 @@ impl Pending {
         self.shape = shape;
         self.generation = delta.map(|d| d.generation);
         self.copies.view_bytes = update_views(&mut self.views, views)?;
+        // A second prepare can supersede the first before presentation.
+        let drain_open = input.drain_open
+            || self
+                .input
+                .is_some_and(|prev| prev.drain_open && prev.drainage != environment::OPEN);
         self.input = Some(Input {
+            drain_open,
             views: std::ptr::null(),
             view_count: 0,
             display: std::ptr::null(),
