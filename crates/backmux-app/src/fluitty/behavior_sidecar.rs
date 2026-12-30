@@ -353,6 +353,12 @@ impl SidecarRecorder {
     pub fn queued_packet_count(&self) -> usize {
         self.queued_packets.len()
     }
+    pub fn pending_record_count(&self) -> usize {
+        self.pending.len()
+    }
+    pub fn peek_packet_len(&self) -> Option<usize> {
+        self.queued_packets.front().map(|p| p.body.len())
+    }
     pub fn drain_packet(&mut self) -> Option<MultiplexPacket> {
         self.queued_packets.pop_front()
     }
@@ -380,10 +386,18 @@ impl SidecarRecorder {
 
     /// Flush buffered records to `<id>.fbeh`, enqueue the live `MultiplexPacket` (bounded),
     /// and return a clone. Returns `Ok(None)` when detached, suppressed, or idle (0 bytes).
+    /// Under live queue backpressure (`queued_packets.len() >= MAX_QUEUED_LIVE_PACKETS`),
+    /// returns an explicit `Err` BEFORE mutating `pending`, disk, or `queued_packets` so
+    /// committed live packets are never silently evicted or lost.
     pub fn flush(&mut self) -> Result<Option<MultiplexPacket>, String> {
         if self.mode != BehaviorAttachment::Attached || self.pending.is_empty() {
             self.pending.clear();
             return Ok(None);
+        }
+        if self.queued_packets.len() >= MAX_QUEUED_LIVE_PACKETS {
+            return Err(format!(
+                "live behavior packet queue full ({MAX_QUEUED_LIVE_PACKETS}): backpressure, drain queued packets before flushing"
+            ));
         }
         let batch = std::mem::take(&mut self.pending);
         let bytes = encode_sidecar_chunk(self.session_id, self.stream_epoch, &batch)?;
@@ -403,9 +417,6 @@ impl SidecarRecorder {
             stream_epoch: self.stream_epoch,
             body: bytes,
         };
-        if self.queued_packets.len() >= MAX_QUEUED_LIVE_PACKETS {
-            self.queued_packets.pop_front();
-        }
         self.queued_packets.push_back(pkt.clone());
         Ok(Some(pkt))
     }

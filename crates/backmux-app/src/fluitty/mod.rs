@@ -45,6 +45,68 @@ extern "C" fn bm_scene_prepare(
 ) -> bool {
     false
 }
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_attach(
+    _: *mut c_void,
+    _: *const std::os::raw::c_char,
+    _: u64,
+    _: u64,
+    _: u16,
+) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_detach(_: *mut c_void) {}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_drain_packet(_: *mut c_void, _: *mut u8, _: usize) -> usize {
+    0
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_ingest_live(
+    _: *mut c_void,
+    _: *const u8,
+    _: usize,
+    _: u64,
+) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_checkpoint(_: *mut c_void, _: bool) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_seek(_: *mut c_void, _: u64, _: *mut u64, _: *mut usize) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_status(
+    _: *const c_void,
+    _: *mut u64,
+    _: *mut u64,
+    _: *mut u64,
+) -> i32 {
+    -1
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_open(_: *const std::os::raw::c_char, _: bool) -> *mut c_void {
+    std::ptr::null_mut()
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_seek(_: *mut c_void, _: u64, _: *mut u64, _: *mut usize) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_drop(_: *mut c_void) {}
 use crate::cell::BackmuxCell;
 use cells::project;
 use fluitty_host_adapter::{FluittyScheduler, HostOutputSession};

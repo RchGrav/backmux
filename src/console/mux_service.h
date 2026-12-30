@@ -18,6 +18,8 @@ void mux_weather_tick(struct mux *m);
 void mux_motion_load(struct mux *m);
 void mux_motion_save(struct mux *m, const char *key, const char *val);
 void mux_scene_prepare(struct mux *m);
+void mux_scene_drain_behavior(struct mux *m);
+void *mux_play_open_behavior(const char *log_dir, const char *pane_id);
 void mux_scene_draw(struct mux *m);
 void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n);
 void mux_scene_mouse(struct mux *m, int col, int row);

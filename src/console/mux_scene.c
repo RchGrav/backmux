@@ -54,7 +54,10 @@ void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n) {
         else if (key == 'm') m->scene.snowman = true;
         else if (key == 'l') m->scene.living = true;
         else if (key == 'v') m->scene.hidden = !m->scene.hidden;
-        else m->scene.mode = MANUAL_OFF, m->scene.clear = true, m->scene.grabbed = false, m->scene.hidden = false, m->scene.behavior_attached = false;
+        else {
+            if (m->scene.behavior_attached && m->presenter) bm_scene_behavior_detach(m->presenter);
+            m->scene.mode = MANUAL_OFF, m->scene.clear = true, m->scene.grabbed = false, m->scene.hidden = false, m->scene.behavior_attached = false;
+        }
     } else if (key != 27 && key != 'q' && key != '\r') return;
     m->fl = FL_NONE;
 }
@@ -109,8 +112,39 @@ void mux_scene_prepare(struct mux *m) {
         const char *sidecar = getenv("BACKMUX_BEHAVIOR_SIDECAR");
         if (sidecar && sidecar[0] != '\0') {
             const char *path = strcmp(sidecar, "1") == 0 ? NULL : sidecar;
-            if (bm_scene_behavior_attach(m->presenter, path, (uint64_t)(m->now > 0 ? m->now : 1), 1, 1))
+            if (bm_scene_behavior_attach(m->presenter, path, (uint64_t)(m->now > 0 ? m->now : 1), 1, 1)) {
                 m->scene.behavior_attached = true;
+                (void)bm_scene_behavior_checkpoint(m->presenter, false);
+            }
         }
     }
+    if (m->scene.behavior_attached) mux_scene_drain_behavior(m);
+}
+
+void mux_scene_drain_behavior(struct mux *m) {
+    if (!m || !m->presenter || !m->scene.behavior_attached) return;
+    uint8_t stack_buf[4096];
+    for (int i = 0; i < 64; i++) {
+        size_t need = bm_scene_behavior_drain_packet(m->presenter, stack_buf, sizeof(stack_buf));
+        if (need == 0) break;
+        if (need <= sizeof(stack_buf)) {
+            (void)bm_scene_behavior_ingest_live(m->presenter, stack_buf, need, UINT64_MAX);
+            continue;
+        }
+        uint8_t *heap = malloc(need);
+        if (!heap) break;
+        size_t got = bm_scene_behavior_drain_packet(m->presenter, heap, need);
+        if (got > 0 && got <= need)
+            (void)bm_scene_behavior_ingest_live(m->presenter, heap, got, UINT64_MAX);
+        free(heap);
+    }
+}
+
+void *mux_play_open_behavior(const char *log_dir, const char *pane_id) {
+    const char *opt = getenv("BACKMUX_BEHAVIOR_SIDECAR");
+    if (!opt || opt[0] == '\0' || !log_dir || !pane_id || !pane_id[0]) return NULL;
+    char pinot[BACKMUX_PATH_MAX];
+    int n = snprintf(pinot, sizeof(pinot), "%s/%s.pinot", log_dir, pane_id);
+    if (n <= 0 || (size_t)n >= sizeof(pinot)) return NULL;
+    return bm_behavior_player_open(pinot, true);
 }

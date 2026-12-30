@@ -403,3 +403,64 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
         vec![(1, 0, 0), (2, 1_000_000, 1), (3, 0, 2), (4, 0, 3)]
     );
 }
+
+#[test]
+fn t2_live_packet_queue_backpressure_never_silently_evicts_committed_seq_1() {
+    let mut rec = SidecarRecorder::new(BehaviorAttachment::Attached, None, 505, 1, 1);
+    let make_input = |seq: u64| SidecarRecord::ActiveInput {
+        sequence: seq,
+        beat: (seq * 1_000_000) / SIDECAR_BEAT_NS,
+        offset_ns: (seq * 1_000_000) % SIDECAR_BEAT_NS,
+        precision: "Nanoseconds".into(),
+        target_json: "\"Global\"".into(),
+        effective_step: seq,
+        phase_remainder: "0".into(),
+        payload_json: format!(
+            r#"{{"Impulse":{{"center":[{seq}.0,1.0,0.0],"radius":1.0,"impulse":[0.0,1.0,0.0],"material":1}}}}"#
+        ),
+        source_revision: None,
+        atomic_group: None,
+    };
+
+    // Fill the bounded live queue completely (64 committed ActiveInput packets).
+    for seq in 1..=64u64 {
+        assert_eq!(rec.record(seq * 1_000_000, make_input(seq)), Some(seq));
+        assert!(rec.flush().expect("flush within capacity").is_some());
+    }
+    assert_eq!(rec.queued_packet_count(), 64);
+
+    // 65th ActiveInput MUST trigger explicit backpressure Err rather than silently evicting seq 1.
+    assert_eq!(rec.record(65 * 1_000_000, make_input(65)), Some(65));
+    let err = rec
+        .flush()
+        .expect_err("65th packet must fail with explicit backpressure error");
+    assert!(
+        err.contains("queue full") && err.contains("backpressure"),
+        "unexpected backpressure error: {err}"
+    );
+    assert_eq!(rec.queued_packet_count(), 64);
+    assert_eq!(
+        rec.pending_record_count(),
+        1,
+        "backpressured seq 65 must stay buffered in pending, never dropped"
+    );
+
+    // First drained packet MUST still be seq 1 (NEVER seq 2!).
+    let first_pkt = rec.drain_packet().expect("seq 1 must remain intact");
+    let first_recs = decode_sidecar_chunks(&first_pkt.body).expect("decode seq 1");
+    assert_eq!(first_recs.len(), 1);
+    assert_eq!(first_recs[0].key.sequence, 1);
+
+    // After freeing a slot, recording seq 66 and retrying flush succeeds and delivers 65+66 cleanly.
+    assert_eq!(rec.record(66 * 1_000_000, make_input(66)), Some(66));
+    assert!(rec.flush().expect("flush after drain").is_some());
+    assert_eq!(rec.pending_record_count(), 0);
+
+    let mut seen = vec![first_recs[0].key.sequence];
+    while let Some(pkt) = rec.drain_packet() {
+        for r in decode_sidecar_chunks(&pkt.body).expect("decode drained packet") {
+            seen.push(r.key.sequence);
+        }
+    }
+    assert_eq!(seen, (1..=66u64).collect::<Vec<_>>());
+}

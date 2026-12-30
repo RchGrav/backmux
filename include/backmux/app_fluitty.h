@@ -89,9 +89,23 @@ void bm_scene_capture(const void *session, struct backmux_cell *copy, size_t len
 /* Opt-in sparse behavioral sidecar (<stem>.fbeh) + live multiplexed FBEH v1 packet bridge.
  * Default state is Detached (0 behavioral bytes). pinot_path_utf8 is borrowed for this call
  * only (NULL selects in-memory live multiplexed packet queueing without touching disk).
- * bm_scene_behavior_drain_packet copies the oldest queued FBEH v1 packet into dst (up to
- * dst_cap bytes) and returns the packet byte length, or 0 when no packet is queued. */
+ * bm_scene_behavior_drain_packet peeks the oldest queued FBEH v1 packet: if dst == NULL or
+ * dst_cap < packet_len, it returns packet_len WITHOUT popping so packets are never truncated;
+ * otherwise it pops and copies the exact packet bytes and returns packet_len (0 if empty).
+ * bm_scene_behavior_ingest_live feeds a drained FBEH v1 packet into the live LiveBehaviorSync
+ * receiver (passing UINT64_MAX for terminal_ns uses the scene's monotonic simulation clock).
+ * bm_scene_behavior_status returns -1 detached, 0 Synced, 1 Lagging, 2 GapDetected. */
 bool bm_scene_behavior_attach(void *session, const char *pinot_path_utf8,
                               uint64_t session_id, uint64_t stream_epoch, uint16_t channel_id);
 void bm_scene_behavior_detach(void *session);
 size_t bm_scene_behavior_drain_packet(void *session, uint8_t *dst, size_t dst_cap);
+bool bm_scene_behavior_ingest_live(void *session, const uint8_t *data, size_t len, uint64_t terminal_ns);
+bool bm_scene_behavior_checkpoint(void *session, bool pre_boundary_input);
+bool bm_scene_behavior_seek(void *session, uint64_t target_ns, uint64_t *out_checkpoint_ns, size_t *out_suffix_count);
+int32_t bm_scene_behavior_status(const void *session, uint64_t *out_behavior_ns,
+                                 uint64_t *out_missing_start, uint64_t *out_missing_end);
+/* Opt-in recording playback sidecar reader/seeker backed by LiveBehaviorSync.
+ * Returns NULL when disabled or when no compatible <stem>.fbeh exists (terminal playback continues). */
+void *bm_behavior_player_open(const char *pinot_path_utf8, bool enabled);
+bool bm_behavior_player_seek(void *player, uint64_t target_ns, uint64_t *out_checkpoint_ns, size_t *out_suffix_count);
+void bm_behavior_player_drop(void *player);

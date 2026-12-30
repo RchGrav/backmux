@@ -319,3 +319,182 @@ fn t2_scene_opt_in_sidecar_is_zero_bytes_when_detached_and_writes_fbeh_when_atta
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn t3_host_ffi_live_drain_sync_checkpoint_seek_and_player_playback_end_to_end() {
+    use scene_behavior::*;
+    use std::ffi::CString;
+    let dir = std::env::temp_dir().join(format!(
+        "backmux-host-e2e-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pinot_path = dir.join("session.pinot");
+    let pinot_cstr = CString::new(pinot_path.to_str().unwrap()).unwrap();
+    let fbeh_path = behavior_sidecar::sidecar_path_for_pinot(&pinot_path);
+
+    let (scene, raw) = make_scene(false);
+    let mut sink = Sink {
+        scene: Some(scene),
+        grid: Grid::default(),
+        revision: 0,
+        presenter: HostOutputSession::new(
+            ViewProfile {
+                epoch: 1,
+                endpoint_id: 1,
+                ..Default::default()
+            },
+            PerformancePolicy::Uncapped,
+        ),
+    };
+    let h: *mut c_void = std::ptr::from_mut(&mut sink).cast();
+    let chrome = [false; 480];
+
+    // 1. Default Detached host path: 0 behavioral bytes, drain returns 0, status = -1.
+    let mut inp = base_input(0);
+    inp.severity = 2;
+    inp.wind = 0.4;
+    inp.snowman = true;
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+    assert_eq!(
+        unsafe { bm_scene_behavior_drain_packet(h, std::ptr::null_mut(), 0) },
+        0
+    );
+    assert_eq!(
+        unsafe {
+            bm_scene_behavior_status(
+                h,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        -1
+    );
+    assert!(!fbeh_path.exists());
+
+    // 2. Opt-in attach via real C FFI + initial checkpoint + live env/pointer/thaw updates.
+    assert!(unsafe { bm_scene_behavior_attach(h, pinot_cstr.as_ptr(), 777, 1, 1) });
+    assert!(unsafe { bm_scene_behavior_checkpoint(h, false) });
+
+    inp.snowman = false;
+    inp.now = 16;
+    inp.wind = 0.75;
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+    inp.now = 32;
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+    let _ = unsafe { bm_scene_pointer(h, 3, 20, 8, 36) };
+
+    inp.now = 48;
+    inp.celsius = 9.0; // irreversible thaw transition after checkpoint 0
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+    inp.now = 64;
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+    assert!(unsafe { bm_scene_behavior_checkpoint(h, false) });
+
+    inp.now = 80;
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+
+    // 3. Peek-first non-truncating drain + real production ingest into LiveBehaviorSync
+    //    AND parallel replay into a fresh follower HostEngineSession.
+    let mut follower_sync = behavior_sync::LiveBehaviorSync::new(777, 1, 256, 8);
+    let mut follower_session = HostEngineSession::new(
+        1,
+        ViewProfile {
+            epoch: 1,
+            endpoint_id: 1,
+            rows: 12,
+            cols: 40,
+            ..Default::default()
+        },
+        WorldConfig::default(),
+    )
+    .unwrap();
+    let mut drained_packets = 0usize;
+    loop {
+        let peek = unsafe { bm_scene_behavior_drain_packet(h, std::ptr::null_mut(), 0) };
+        if peek == 0 {
+            break;
+        }
+        // Too-small buffer MUST return full packet length without popping!
+        let mut tiny = [0u8; 4];
+        assert_eq!(
+            unsafe { bm_scene_behavior_drain_packet(h, tiny.as_mut_ptr(), tiny.len()) },
+            peek
+        );
+        let mut buf = vec![0u8; peek];
+        assert_eq!(
+            unsafe { bm_scene_behavior_drain_packet(h, buf.as_mut_ptr(), buf.len()) },
+            peek
+        );
+        assert!(unsafe { bm_scene_behavior_ingest_live(h, buf.as_ptr(), buf.len(), u64::MAX) });
+        let pkt = behavior_sidecar::MultiplexPacket {
+            channel_id: 1,
+            session_id: 777,
+            stream_epoch: 1,
+            body: buf,
+        };
+        follower_sync.ingest_packet(&pkt).unwrap();
+        drained_packets += 1;
+    }
+    assert!(
+        drained_packets >= 5,
+        "expected StreamStart + 2 checkpoints + env/pointer packets, got {drained_packets}"
+    );
+    let (applied, _ticks) = follower_sync
+        .apply_contiguous_to_session(&mut follower_session, 64_000_000)
+        .unwrap();
+    assert!(applied >= 2, "follower must apply live behavioral inputs");
+
+    // Live sync status must be Synced (0), and forward/reverse seek cuts must succeed.
+    let mut beh_ns = 0u64;
+    let status = unsafe {
+        bm_scene_behavior_status(h, &mut beh_ns, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    assert_eq!(status, 0, "expected LiveSyncStatus::Synced");
+    assert!(beh_ns > 0);
+
+    let mut cp_ns_fwd = 0u64;
+    let mut suf_fwd = 0usize;
+    assert!(unsafe { bm_scene_behavior_seek(h, beh_ns, &mut cp_ns_fwd, &mut suf_fwd) });
+    assert!(cp_ns_fwd <= beh_ns);
+    let mut cp_ns_rev = 0u64;
+    let mut suf_rev = 0usize;
+    assert!(unsafe { bm_scene_behavior_seek(h, 0, &mut cp_ns_rev, &mut suf_rev) });
+    assert_eq!(cp_ns_rev, 0);
+
+    // 4. Playback consumer FFI (`bm_behavior_player_*`): disabled -> NULL; enabled -> forward & reverse seek!
+    assert!(unsafe { bm_behavior_player_open(pinot_cstr.as_ptr(), false) }.is_null());
+    let player = unsafe { bm_behavior_player_open(pinot_cstr.as_ptr(), true) };
+    assert!(!player.is_null(), "opt-in playback must load .fbeh sidecar");
+    let mut pl_cp = 0u64;
+    let mut pl_suf = 0usize;
+    assert!(unsafe { bm_behavior_player_seek(player, beh_ns, &mut pl_cp, &mut pl_suf) });
+    assert_eq!(pl_cp, cp_ns_fwd);
+    assert!(unsafe { bm_behavior_player_seek(player, 0, &mut pl_cp, &mut pl_suf) });
+    assert_eq!(pl_cp, 0);
+    unsafe { bm_behavior_player_drop(player) };
+
+    // 5. Detach: subsequent prepare writes 0 new bytes and queues 0 packets.
+    unsafe { bm_scene_behavior_detach(h) };
+    let size_after_detach = std::fs::metadata(&fbeh_path).unwrap().len();
+    inp.now = 96;
+    inp.wind = 0.9;
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+    inp.now = 112;
+    assert!(unsafe { bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), chrome.as_ptr(), marks) });
+    assert_eq!(
+        std::fs::metadata(&fbeh_path).unwrap().len(),
+        size_after_detach
+    );
+    assert_eq!(
+        unsafe { bm_scene_behavior_drain_packet(h, std::ptr::null_mut(), 0) },
+        0
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

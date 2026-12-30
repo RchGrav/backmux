@@ -1,6 +1,7 @@
 /* Playback reconstructs the active pane's recording at the playhead.
  * The playback bar (play_bar.c) covers the pane's last row. */
 #include "mux_th.h"
+#include "backmux/app_fluitty.h"
 #include "compose_internal.h"
 #include "mux_play_async.h"
 #include "play_search.h"
@@ -39,6 +40,7 @@ struct mux_play {
     bool start_at_first, start_search;
     unsigned char initial_query[512];
     size_t initial_len;
+    void *behavior_player;
 };
 
 /* The pane's rows above the playback bar. */
@@ -111,6 +113,7 @@ void mux_play_leave(struct mux *m) {
     if (pl->r) th_reader_close(pl->r);
     backmux_moves_close(&pl->moves);
     mux_th_close(&pl->src); /* after the readers that read through it */
+    if (pl->behavior_player) bm_behavior_player_drop(pl->behavior_player);
     free(pl->frame.cells);
     free(pl);
     m->play = NULL;
@@ -130,6 +133,7 @@ static void load_playback(struct mux *m) {
     pl->at_ns = pl->start_at_first ? pl->first_ns : pl->through_ns;
     pl->bar_end_ns = pl->through_ns;
     if (!ok || !take_frame(pl)) { no_recording(m); return; }
+    if (!pl->src.link && !pl->behavior_player) pl->behavior_player = mux_play_open_behavior(m->store->log_dir, pl->pane->id);
     pl->wall_ms = mux_mono_ms();
     if (pl->start_search) {
         find(m, -1, -1);
@@ -212,6 +216,7 @@ static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
     pl->search.landed = false;
     pl->at_ns = time_ns;
     if (pl->bar_end_ns < time_ns) pl->bar_end_ns = time_ns;
+    if (pl->behavior_player) (void)bm_behavior_player_seek(pl->behavior_player, time_ns > pl->first_ns ? time_ns - pl->first_ns : 0, NULL, NULL);
 }
 
 static void jump_to(struct mux_play *pl, uint64_t time_ns) {

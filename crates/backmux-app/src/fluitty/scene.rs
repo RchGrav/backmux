@@ -58,6 +58,7 @@ pub(super) struct Scene {
     pub(super) hidden: bool,
     pub(super) visibility_changed: bool,
     pub(super) sidecar: behavior_sidecar::SidecarRecorder,
+    pub(super) behavior_sync: Option<behavior_sync::LiveBehaviorSync>,
 }
 
 impl Scene {
@@ -137,6 +138,7 @@ impl Scene {
                 1,
                 1,
             ),
+            behavior_sync: None,
         })
     }
 
@@ -205,6 +207,7 @@ impl Scene {
         if elapsed > 0 {
             self.engine.step_ns(elapsed as u64 * 1_000_000);
             self.last = now;
+            self.record_behavior_progress();
         } else if now > self.last {
             self.last = now;
         }
