@@ -3,10 +3,11 @@
 //! The child can replace history via ED3.
 use crate::cell::BackmuxCell as Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 const WRAPPED: u8 = 0x10;
-const MAX_LIVE_LINES: usize = 4096;
-const MAX_LIVE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LIVE_LINES: usize = 32_768;
+const MAX_LIVE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Default)]
 struct Line {
@@ -84,9 +85,9 @@ impl Line {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct LiveRows {
-    lines: VecDeque<Line>,
+    lines: VecDeque<Rc<Line>>,
     bytes: usize,
     evicted_total: u64,
 }
@@ -95,7 +96,7 @@ impl LiveRows {
     fn push(&mut self, cells: &[Cell]) -> bool {
         let line = Line::from_cells(cells);
         self.bytes += line.allocated();
-        self.lines.push_back(line);
+        self.lines.push_back(Rc::new(line));
         while self.lines.len() > MAX_LIVE_LINES
             || (self.bytes > MAX_LIVE_BYTES && self.lines.len() > 1)
         {
@@ -111,6 +112,48 @@ impl LiveRows {
 #[no_mangle]
 pub extern "C" fn bm_live_rows_new() -> *mut LiveRows {
     Box::into_raw(Box::default())
+}
+
+// Selection pins only the immutable rows, even if the pane subsequently evicts them.
+#[no_mangle]
+pub unsafe extern "C" fn bm_live_rows_snapshot(rows: &LiveRows) -> *mut LiveRows {
+    Box::into_raw(Box::new(rows.clone()))
+}
+
+// The archive can lag by an entire burst. Find its last displaced row
+// in the ring, checking the preceding rows to disambiguate repeated text.
+// Compare glyphs at display width, ignoring differences in palette encoding.
+#[no_mangle]
+pub unsafe extern "C" fn bm_live_rows_overlap(
+    rows: &LiveRows,
+    cells: *const Cell,
+    height: i32,
+    cols: i32,
+    limit: u64,
+) -> u64 {
+    if height <= 0 || cols <= 0 || cells.is_null() {
+        return 0;
+    }
+    let n = (height as usize) * (cols as usize);
+    let page = unsafe { std::slice::from_raw_parts(cells, n) };
+    let max = rows.lines.len().min(limit as usize);
+    for end in (1..=max).rev() {
+        let mut matches = true;
+        for (i, row) in page.rchunks_exact(cols as usize).take(end).enumerate() {
+            let line = &rows.lines[end - i - 1];
+            if !row.iter().enumerate().all(|(x, cell)| {
+                let ch = line.glyphs.get(x).copied().unwrap_or(0);
+                cell.ch == ch || matches!((cell.ch, ch), (0, 32) | (32, 0))
+            }) {
+                matches = false;
+                break;
+            }
+        }
+        if matches {
+            return end as u64;
+        }
+    }
+    0
 }
 
 #[no_mangle]
@@ -240,7 +283,7 @@ mod tests {
         assert_eq!(history.lines.len(), MAX_LIVE_LINES);
         assert!(history.bytes <= MAX_LIVE_BYTES);
         assert_eq!(history.evicted_total, 50);
-        // Oldest kept line is L00050; newest is L04145.
+        // Oldest kept line is L00050; newest is L32817.
         let mut first = [Cell::default(); 6];
         assert_eq!(unsafe { bm_live_rows_draw(&history, 0, 1, 6, first.as_mut_ptr()) }, 1);
         let first_str: String = first.iter().map(|c| char::from_u32(c.ch).unwrap_or(' ')).collect();
@@ -257,7 +300,7 @@ mod tests {
                 ..Cell::default()
             })
             .collect();
-        for _ in 0..600 {
+        for _ in 0..1200 {
             assert!(byte_ring.push(&wide_row));
         }
         assert!(byte_ring.lines.len() < MAX_LIVE_LINES);

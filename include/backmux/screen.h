@@ -107,8 +107,11 @@ struct backmux_screen;
 struct backmux_screen *backmux_screen_new(int rows, int cols);
 void backmux_screen_free(struct backmux_screen *s);
 void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n);
-/* Per-pane DEC Mode 2026 (synchronized output) state; releases on ?2026l, RIS, or end_sync. */
+/* Per-pane DEC Mode 2026 (synchronized output) state. */
 bool backmux_screen_sync_active(const struct backmux_screen *s);
+/* Milliseconds until publication, or -1 when idle. At the 200 ms deadline
+ * release the held frame and return 0 once. now_ms uses CLOCK_MONOTONIC. */
+int64_t backmux_screen_sync_due(struct backmux_screen *s, int64_t now_ms);
 void backmux_screen_end_sync(struct backmux_screen *s);
 uint64_t backmux_screen_pub_gen(const struct backmux_screen *s);
 /* Called synchronously before leaving the alternate grid. The caller keeps
@@ -141,7 +144,6 @@ struct backmux_screen_change {
 };
 struct backmux_screen_hooks {
     void (*cursor)(void *ctx, int row, int col, bool visible);
-    void (*clear_view)(void *ctx); /* full primary clear, preserves archived rows */
     void (*clear_history)(void *ctx); /* ED3 on primary */
     void (*pushline)(void *ctx, int cols, const struct backmux_cell *cells);
     /* True: the recorder took the move, so cells does not come for the

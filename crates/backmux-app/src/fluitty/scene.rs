@@ -303,9 +303,8 @@ unsafe extern "C" fn bm_scene_prepare(
         return true;
     }
     s.scene = None;
-    s.presenter
-        .invalidate_endpoint(s.presenter.profile().epoch.saturating_add(1));
-    s.revision = 0;
+    // Recheck all cells formerly covered by effects without clearing the terminal.
+    s.grid.desktop = None;
     input.clear
 }
 

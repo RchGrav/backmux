@@ -24,7 +24,10 @@ struct mux_scroll {
     uint64_t spatial_max;         /* evicted rows available within active app launch boundary */
     uint64_t spatial_up;          /* current upward scroll offset in spatial mode (0 = live) */
     uint64_t drawn_spatial_up;
-    uint64_t pushed; /* primary rows displaced since the last archive refresh */
+    /* Display order: archive[start..start+prefix], ring, primary screen. */
+    uint64_t archive_count, archive_start, prefix;
+    bool archive_changed, archive_only;
+    struct bm_live_rows *selected_rows;
     uint64_t live_evicted; /* bm_live_rows_evicted seen at last refresh */
     bool live_dirty;
     th_state *view;
@@ -61,4 +64,5 @@ void mux_scroll_update_live(struct mux_scroll *s);
 
 bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapshot *out);
 void mux_copy_spatial(struct mux *m, struct mux_scroll *s);
+void mux_scroll_end_drag(struct mux_scroll *s);
 void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame, int row, int col);

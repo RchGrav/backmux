@@ -1402,10 +1402,9 @@ static void broker_serve(struct broker *b) {
             pfds[nfds++] = (struct pollfd){.fd = tap_fd, .events = b->inq_len >= BROKER_INQ_HIGH ? 0 : POLLIN};
         }
         int64_t now = now_ms();
-        /* Wait for an event. Time limits only these: output after the exit
-         * (one quiet second ends it), a request arriving after the output
-         * ended, and an exit with no event (no pidfd before Linux 5.3). */
         int64_t timeout = b->target_done || (!watch_exit && b->target > 0) ? 1000 : INT64_MAX;
+        int64_t sync_due = backmux_screen_sync_due(b->screen, now);
+        if (sync_due >= 0 && sync_due < timeout) timeout = sync_due;
         if (b->eof_ms && b->eof_ms + BROKER_SNIFF_MS - now < timeout) timeout = b->eof_ms + BROKER_SNIFF_MS - now;
         int64_t msg_due = msgs_due_in(b, now);
         if (msg_due < timeout) timeout = msg_due;
@@ -1463,6 +1462,7 @@ static void broker_serve(struct broker *b) {
             }
             break;
         }
+        if (sync_due > 0) (void)backmux_screen_sync_due(b->screen, now_ms());
         pump_shell_exec(b);
         bool quiet = pr == 0;
         if (pr > 0 && pfds[exit_idx].revents) reap_target(b, true); /* it has exited: no wait */

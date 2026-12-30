@@ -114,7 +114,8 @@ static int cursor_cb(VTermPos pos, VTermPos old, int visible, void *user) {
     return 1;
 }
 
-/* Convert the evicted primary-screen row before libvterm moves the rows. */
+/* Only ED3 clears primary history. A damage rectangle says nothing about
+ * why the cells changed (erase, resize, reverse video, buffer switch). */
 static int clear_history_cb(void *user) {
     struct backmux_screen *s = user;
     struct backmux_screen_modes modes;
@@ -165,25 +166,32 @@ static void display_damage(struct backmux_screen *s, VTermRect rect) {
 static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     struct backmux_screen *s = user;
     s->pushed_rows = 0;
-    /* A pure vertical scroll references already converted rows. Delay the
-     * copy until publication so a synchronized write cannot leak early.
-     * All origins must remain on the same side of their destinations for
-     * an in-place cache update. Fall back to VT damage for mixed directions. */
+    /* Only compose shifts of the same band in the same direction. A single
+     * translation lets publication read each origin before overwriting it. */
     int delta = src.start_row - dest.start_row;
-    int direction = delta > 0 ? 1 : -1;
-    if (s->row_source && s->pending && !s->repaint && delta &&
+    int top = delta > 0 ? dest.start_row : src.start_row;
+    int end = delta > 0 ? src.end_row : dest.end_row;
+    if (s->pending && !s->repaint && delta &&
         (!s->hooks || (!s->hooks->cells && !s->hooks->moverows)) &&
         !dest.start_col && !src.start_col && dest.end_col == s->display.cols &&
         src.end_col == s->display.cols && dest.start_row >= 0 && src.start_row >= 0 &&
         dest.end_row <= s->display.rows && src.end_row <= s->display.rows &&
         dest.end_row > dest.start_row && src.end_row - dest.end_row == delta &&
-        (!s->move_direction || s->move_direction == direction)) {
-        s->move_direction = direction;
+        (!s->move_delta || (s->move_top == top && s->move_end == end &&
+                            (s->move_delta > 0) == (delta > 0)))) {
+        s->move_top = top;
+        s->move_end = end;
+        if (abs(s->move_delta) < end - top) s->move_delta += delta;
         size_t n = (size_t)(dest.end_row - dest.start_row);
-        memmove(s->row_source + dest.start_row, s->row_source + src.start_row, n * sizeof(*s->row_source));
         memmove(s->pending + dest.start_row, s->pending + src.start_row, n * sizeof(*s->pending));
+        /* Opened rows have no cached origin. Reread them even if another
+         * scroll in this batch moves them into the middle of the band. */
+        int first = delta > 0 ? dest.end_row : top;
+        for (int r = first; r < first + abs(delta); r++)
+            s->pending[r] = (struct backmux_row_damage){0, s->display.cols};
         return 1;
     }
+    if (s->move_delta) s->repaint = true;
     display_damage(s, dest);
     struct backmux_screen_move move = {.dest_top = dest.start_row, .src_top = src.start_row,
                                        .count = dest.end_row - dest.start_row};
@@ -205,11 +213,6 @@ static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
 static int damage_cb(VTermRect rect, void *user) {
     display_damage(user, rect);
     struct backmux_screen *s = user;
-    if (s->hooks && s->hooks->clear_view && !rect.start_row && !rect.start_col &&
-        rect.end_row == s->state->rows && rect.end_col == s->state->cols && !s->state->mode.alt_screen) {
-        s->row_continues = false;
-        s->hooks->clear_view(s->hooks_ctx);
-    }
     int count = rect.end_col - rect.start_col;
     if (!s->hooks || !s->hooks->cells || count <= 0) return 0;
     if (count > s->pushcap) {
@@ -252,7 +255,7 @@ void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_scr
     s->hooks_callbacks.sb_clear = hooks && hooks->clear_history ? clear_history_cb : NULL;
     s->hooks_callbacks.sb_pushline = hooks && hooks->pushline ? pushline_cb : NULL;
     s->hooks_callbacks.moverect = (s->surface_id || (hooks && (hooks->moverows || hooks->pushline))) ? moverect_cb : NULL;
-    s->hooks_callbacks.damage = (s->surface_id || (hooks && (hooks->cells || hooks->clear_view))) ? damage_cb : NULL;
+    s->hooks_callbacks.damage = (s->surface_id || (hooks && hooks->cells)) ? damage_cb : NULL;
     if (hooks && hooks->pushline) {
         s->pushed_rows = 0;
         s->row_continues = backmux_screen_row_continues(s, 0);
@@ -339,6 +342,14 @@ bool backmux_screen_sync_active(const struct backmux_screen *s) {
     return s && s->sync_active;
 }
 
+int64_t backmux_screen_sync_due(struct backmux_screen *s, int64_t now_ms) {
+    if (!s || !s->sync_active) return -1;
+    int64_t left = s->sync_since_ms + 200 - now_ms;
+    if (left > 0) return left;
+    backmux_screen_clear_sync(s);
+    return 0;
+}
+
 void backmux_screen_end_sync(struct backmux_screen *s) {
     if (!s) return;
     backmux_screen_clear_sync(s);
@@ -349,6 +360,9 @@ void backmux_screen_end_sync(struct backmux_screen *s) {
 
 static void sync_begin(struct backmux_screen *s) {
     if (s->sync_active) return;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return;
+    s->sync_since_ms = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
     backmux_snapshot_free(&s->sync_snap);
     s->sync_snap_valid = backmux_screen_capture_live(s, &s->sync_snap) == 0;
     s->sync_active = true;
@@ -470,8 +484,6 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
     }
     bool resized = v->rows != next.rows || v->cols != next.cols;
     if (resized) {
-        free(s->row_source);
-        s->row_source = calloc(next.rows, sizeof(*s->row_source));
         free(s->pending);
         free(s->delta);
         s->pending = calloc(next.rows, sizeof(*s->pending));
@@ -484,12 +496,14 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
         memcpy(next.title, s->title, sizeof(next.title));
         memcpy(s->delta, s->pending, next.rows * sizeof(*s->delta));
         for (int j = 0; j < next.rows; ++j) {
-            int r = s->move_direction < 0 ? next.rows - j - 1 : j;
+            int r = s->move_delta < 0 ? next.rows - j - 1 : j;
             struct backmux_cell *row = next.cells + (size_t)r * next.cols;
             struct backmux_row_damage touched = s->delta[r];
             s->delta[r] = (struct backmux_row_damage){0};
-            if (s->row_source && s->row_source[r] != r) {
-                const struct backmux_cell *src = next.cells + (size_t)s->row_source[r] * next.cols;
+            int origin = r + s->move_delta;
+            if (s->move_delta && r >= s->move_top && r < s->move_end &&
+                origin >= s->move_top && origin < s->move_end) {
+                const struct backmux_cell *src = next.cells + (size_t)origin * next.cols;
                 int start = 0, end = next.cols;
                 while (start < end && !memcmp(row + start, src + start, sizeof(*row))) start++;
                 while (end - start >= 16 && !memcmp(row + end - 16, src + end - 16, 16 * sizeof(*row))) end -= 16;
@@ -524,9 +538,7 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
         read_cells(s, &next);
     }
     if (s->pending) memset(s->pending, 0, next.rows * sizeof(*s->pending));
-    if (s->row_source)
-        for (int r = 0; r < next.rows; ++r) s->row_source[r] = r;
-    s->move_direction = 0;
+    s->move_delta = 0;
     s->repaint = false;
     *v = next;
     s->display_gen = s->pub_gen;
@@ -539,6 +551,12 @@ uint64_t backmux_screen_surface_id(const struct backmux_screen *s) {
 
 const struct backmux_row_damage *backmux_screen_delta(const struct backmux_screen *s, uint64_t *base) {
     if (!s || !base || !s->incremental || s->sync_active) return NULL;
+    /* The C viewport and retained presenter share this delta. Reject a
+     * mismatched span before either consumer narrows its copy. */
+    for (int r = 0; r < s->display.rows; r++) {
+        struct backmux_row_damage d = s->delta[r];
+        if ((d.first || d.end) && (d.first >= d.end || d.end > s->display.cols)) return NULL;
+    }
     *base = s->delta_base;
     return s->delta;
 }

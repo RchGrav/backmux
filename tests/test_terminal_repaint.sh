@@ -44,6 +44,8 @@ def size(*args):
     for row in range(10980):
         print(f"width{width}-row{row:03}")
     print(f"prompt-{width}", flush=True)
+# Darwin discards a default-ignored SIGWINCH even when it is blocked.
+signal.signal(signal.SIGWINCH, lambda *_: None)
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH})
 size()
 while True:
@@ -55,7 +57,7 @@ bm detach --name host --size 110 35 -- "$BM" shell --name child "$tmp/show"
 bm wait host --match prompt-110 --timeout 5000 || { bm screenshot host --ruler; bm screenshot child --ruler; exit 1; }
 for width in 84 100; do
     bm resize host "$width" 29
-    bm wait host --match "prompt-$width" --timeout 5000
+    bm wait host --match "prompt-$width" --timeout 5000 || { bm screenshot host --ruler; bm screenshot child --ruler; exit 1; }
     # Hide only the disposable test recordings before opening history.
     if [ "$width" = 84 ]; then
         test -n "$(find "$tmp" \( -name '*.pinot' -o -name '*.th6' \) -print -quit)" || fail "missing test recording"

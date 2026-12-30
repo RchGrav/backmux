@@ -47,7 +47,7 @@ void mux_scroll_leave(struct mux *m) {
     mux_scroll_cache_park(m, s);
     th_state_destroy(s->view);
     free(s->frame.cells);
-    free(s->frozen.cells);
+    mux_scroll_end_drag(s);
     free(s);
     m->scroll = NULL;
     m->dirty = true;
@@ -68,17 +68,11 @@ static void start_scrolling(struct mux *m) {
         return;
     }
     if (s->spatial_max == 0) {
-        if (!s->terminal_owned && s->pane->live_rows &&
-            bm_live_rows_count(s->pane->live_rows, s->cols) > 0) {
-            s->terminal_owned = true;
-            if (mux_scroll_refresh(s) && s->spatial_max > 0) goto ready;
-        }
         if (!s->terminal_owned && (s->pending.deadline || wait_initial_beat(s))) return;
         /* No scrollback history yet in this application: leave display unchanged. */
         mux_scroll_leave(m);
         return;
     }
-ready:
     mux_th_wait_close(&s->wait, &s->pending);
     s->ready = true;
     s->spatial_up = 0;
@@ -144,19 +138,15 @@ static void poll_loader(struct mux *m) {
     int got = take_loader(c, &was_initial);
     if (got == 0) return;
     if (got > 0) {
-        if (s->terminal_owned && s->ready) {
+        s->archive_changed = true;
+        if (s->ready) {
             /* Account for output/evictions before handing off to the archive. */
             (void)mux_scroll_refresh(s);
             s->live_dirty = true;
             m->dirty = true;
             return;
         }
-        if (was_initial) {
-            opened(m);
-            return;
-        }
-        s->drawn = false;
-        (void)mux_scroll_refresh(s);
+        opened(m);
         m->dirty = true;
     } else if (was_initial && !s->terminal_owned) {
         mux_scroll_leave(m);
@@ -180,6 +170,7 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     struct backmux_screen_modes modes;
     backmux_screen_modes(p->scr, &modes);
     if (modes.alt_screen) return;
+    if (p->history_cleared && (!p->live_rows || !bm_live_rows_count(p->live_rows, p->cols))) return;
     /* Transfer the history view only when another pane requests it. */
     if (m->scroll) mux_scroll_leave(m);
     m->pn.keys = PANEL_NONE;
@@ -205,15 +196,9 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     (void)take_loader(c, &was_init);
     uint64_t live_count = p->live_rows ? bm_live_rows_count(p->live_rows, s->cols) : 0;
     if (c->moves.play && s->view) {
-        mux_scroll_cache_refresh(c);
-        uint64_t archive_count = 0;
-        if (!(live_count > 0 && bm_live_rows_evicted(p->live_rows) == 0 &&
-              (th_play_scrollback_size(c->moves.play, s->rows, s->cols, &archive_count) != TH_OK ||
-               archive_count < live_count))) {
-            opened(m);
-            m->dirty = true;
-            return;
-        }
+        opened(m);
+        m->dirty = true;
+        return;
     }
     if (live_count > 0) {
         s->terminal_owned = true;
@@ -332,9 +317,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
     } else if (n == 1 && k[0] == 'v') {
         if (!s->ready) return true;
         if (s->sp_sel) {
-            s->sp_sel = false;
-            free(s->frozen.cells);
-            s->frozen = (struct backmux_snapshot){0};
+            mux_scroll_end_drag(s);
         } else {
             mux_scroll_begin_drag(s, &s->frame, 0, 0);
             s->dragging = false;
@@ -513,8 +496,7 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     }
     if (p->cols != s->cols || p->rows != s->rows) {
         if (s->sp_sel) {
-            s->sp_sel = s->dragging = false;
-            backmux_snapshot_free(&s->frozen);
+            mux_scroll_end_drag(s);
         }
         bool home = s->spatial_max == s->spatial_up;
         s->cols = p->cols;
@@ -522,11 +504,11 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
         (void)mux_scroll_refresh(s);
         if (home) s->spatial_up = s->spatial_max;
     }
-    if (s->terminal_owned) (void)mux_scroll_refresh(s);
+    if (s->terminal_owned || s->archive_changed) (void)mux_scroll_refresh(s);
     if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
         s->drawn = false;
         if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return false;
-        s->live_dirty = true;
+        s->live_dirty = backmux_screen_sync_active(p->scr);
         s->drawn_spatial_up = s->spatial_up;
         s->drawn = true;
     }

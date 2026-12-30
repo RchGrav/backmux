@@ -521,6 +521,7 @@ static void test_readline_resize(void) {
 }
 
 #include "screen_sync_test.h"
+#include "screen_movement_test.h"
 
 int main(void) {
     test_utf8_boundaries();
@@ -537,6 +538,7 @@ int main(void) {
     test_redundant_sync_reset();
     test_synchronized_update_2026();
     test_display_deltas();
+    test_region_scrolls();
     test_compositor_frames();
     test_compositor_cursor_visibility();
     test_line_editor();

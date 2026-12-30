@@ -386,7 +386,6 @@ void mux_copy_spatial(struct mux *m, struct mux_scroll *s) {
         left = 0;
     }
     backmux_snapshot_free(&page);
-    backmux_snapshot_free(&s->frozen);
-    s->dragging = s->sp_sel = s->drawn = false;
+    mux_scroll_end_drag(s);
     (void)finish_copy(m, next, ok);
 }

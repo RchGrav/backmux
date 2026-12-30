@@ -190,15 +190,11 @@ unsafe extern "C" fn bm_present_frame(
     let [rows, cols, cursor_row, cursor_col] = unsafe { *dims.cast::<[u16; 4]>() };
     let m = unsafe { *modes.cast::<[u8; 10]>() };
     let title = unsafe { std::slice::from_raw_parts(title, title_len) };
-    if rows == 0
-        || cols == 0
-        || rows > 1000
-        || cols > 1000
-        || cursor_row >= rows
-        || cursor_col >= cols
-    {
+    if rows == 0 || cols == 0 || rows > 1000 || cols > 1000 {
         return -1;
     }
+    let cursor_row = cursor_row.min(rows - 1);
+    let cursor_col = cursor_col.min(cols - 1);
     if usize::from(rows) * usize::from(cols) > (isize::MAX as usize) / size_of::<BackmuxCell>() {
         return -1;
     }
@@ -232,16 +228,23 @@ unsafe extern "C" fn bm_present_frame(
     }
     // SAFETY: UI thread alone owns the handle until bm_present_drop.
     let sink = unsafe { &mut *(*slot).cast::<Sink>() };
-    // An invalid host shadow requires a fresh baseline even at the same size.
-    // A changed shape can also have the same number of cells as the old one.
+    // A cold host shadow requires full damage. Only a new geometry resets
+    // the terminal endpoint, which would otherwise emit ED2 on every reset.
     let profile = sink.presenter.profile();
-    let reset = previous.is_null() || (rows, cols) != (profile.rows, profile.cols);
-    if reset && sink.revision != 0 {
+    let resized = (rows, cols) != (profile.rows, profile.cols);
+    if resized && sink.revision != 0 {
         let Some(next) = profile.epoch.checked_add(1) else {
             return -1;
         };
         sink.presenter.invalidate_endpoint(next);
         sink.revision = 0;
+    } else if let Some(batch) = sink.presenter.pending_batch_id() {
+        // A rejected write remains in flight. Acknowledge its retry before
+        // submitting new cells, or the presenter would return only that retry.
+        let Some((_, len)) = send(sink.presenter.pending_bytes(), batch, write) else {
+            return -1;
+        };
+        accepted(&mut sink.presenter, batch, len);
     }
 
     // SAFETY: the host owns a parallel boolean plane for the entire grid.
@@ -250,28 +253,40 @@ unsafe extern "C" fn bm_present_frame(
     let roles = unsafe { std::slice::from_raw_parts(roles, raw.len()) };
     let cursor = (m[0] != 0)
         .then_some(usize::from(cursor_row) * usize::from(cols) + usize::from(cursor_col));
+    let input = retained::Frame {
+        raw,
+        mask,
+        roles,
+        cols,
+        rows,
+        marks,
+        // SAFETY: optional display and all nested data are borrowed for this call.
+        display: unsafe { display.as_ref() },
+    };
     if sink
         .grid
-        .project_display(
-            retained::Frame {
-                raw,
-                mask,
-                roles,
-                cols,
-                rows,
-                marks,
-                // SAFETY: optional display and all nested data are borrowed for this call.
-                display: unsafe { display.as_ref() },
-            },
-            reset,
-            cursor,
-        )
+        .project_display(input, resized || previous.is_null(), cursor)
         .is_none()
     {
-        return -1;
+        // Retained metadata can lag a split or drag. Discard any partially
+        // staged graph and publish the host's complete image in this call.
+        if input.display.is_none()
+            || sink
+                .grid
+                .project_display(
+                    retained::Frame {
+                        display: None,
+                        ..input
+                    },
+                    true,
+                    cursor,
+                )
+                .is_none()
+        {
+            return -1;
+        }
     }
     let profile = sink.presenter.profile_mut();
-    let epoch = profile.epoch;
     profile.rows = rows;
     profile.cols = cols;
     profile.sync_output_2026 = m[7] != 0;
@@ -370,18 +385,20 @@ unsafe extern "C" fn bm_present_frame(
             }
         }
     }
-    if len == 0 {
-        return 0;
+    if len != 0 {
+        accepted(&mut sink.presenter, batch_id, len);
     }
-    let progress = OutputProgress::WriteAccepted {
+    0
+}
+
+fn accepted(presenter: &mut HostOutputSession, batch_id: u64, len: usize) {
+    presenter.on_output_progress(OutputProgress::WriteAccepted {
         endpoint_id: 1,
-        epoch,
+        epoch: presenter.profile().epoch,
         batch_id,
         bytes_written: len,
         batch_complete: true,
-    };
-    sink.presenter.on_output_progress(progress);
-    0
+    });
 }
 
 #[cfg(test)]

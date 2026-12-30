@@ -120,7 +120,6 @@ void backmux_screen_free(struct backmux_screen *s) {
     free(s->clip);
     free(s->clip_ready);
     backmux_snapshot_free(&s->display);
-    free(s->row_source);
     free(s->pending);
     free(s->delta);
     free(s->pushrow);

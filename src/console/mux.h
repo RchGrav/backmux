@@ -52,6 +52,7 @@ struct pane {
     struct backmux_screen *scr;
     struct bm_live_rows *live_rows;
     struct mux_scroll_cache *scroll_cache;
+    bool history_cleared; /* ED3 limits later archive access to post-clear evictions */
     int live_cols; /* zero until a row scrolls off, negative on archive fallback */
     int row, col, rows, cols; /* where its program is drawn, on its window */
     bool ended;

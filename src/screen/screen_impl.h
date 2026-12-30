@@ -36,14 +36,14 @@ struct backmux_screen {
     bool row_continues;
     struct backmux_links *links; /* OSC 8 addresses by id (links.c) */
     bool sync_active;            /* DEC mode 2026 currently open */
+    int64_t sync_since_ms;
     bool sync_snap_valid;        /* sync_snap holds pre-?2026h committed view */
     struct backmux_snapshot sync_snap;
     struct backmux_snapshot display;
     uint64_t display_gen, surface_id, delta_base;
     struct backmux_row_damage *pending, *delta;
     bool repaint, incremental;
-    int *row_source;
-    int move_direction;
+    int move_top, move_end, move_delta; /* source = destination + delta in this band */
     uint64_t pub_gen;            /* incremented when externally visible frame changes */
     unsigned char sync_csi_state; /* ECMA-48 CSI ? parameter scanner state */
     unsigned sync_csi_num;

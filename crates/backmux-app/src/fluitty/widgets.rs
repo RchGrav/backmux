@@ -78,6 +78,11 @@ impl Desktop {
             let sources = unsafe { std::slice::from_raw_parts(display.sources, display.count) };
             edges = unsafe { std::slice::from_raw_parts(display.edges, display.edge_count) };
             for (i, source) in sources.iter().enumerate() {
+                // A collapsed viewport owns no cells. Retire any previous
+                // binding at the end of staging, as for an absent source.
+                if source.rows <= 0 || source.cols <= 0 {
+                    continue;
+                }
                 if source.cells.is_null() {
                     self.widget(
                         f,
@@ -208,6 +213,11 @@ impl Desktop {
     }
 
     fn widget(&mut self, f: &Frame<'_>, key: Key, rect: CellRect) -> Option<()> {
+        // History widgets read the already-composited host grid directly.
+        let rect = rect.intersect(CellRect::new(0, 0, f.rows, f.cols));
+        if rect.is_empty() {
+            return Some(());
+        }
         let size = (rect.rows, rect.cols);
         let stack = match key {
             Key::Widget(tag, _) => 200 + i32::from(tag),

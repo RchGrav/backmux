@@ -1,5 +1,18 @@
 use super::*;
 
+// A writer is synchronous on the console thread, so parallel tests stay isolated.
+thread_local! {
+    pub(super) static WIRE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) unsafe extern "C" fn record_bytes(_: i32, ptr: *const c_void, n: usize) -> i32 {
+    // SAFETY: the presenter lends n bytes to the callback.
+    WIRE.with_borrow_mut(|v| {
+        v.extend_from_slice(unsafe { std::slice::from_raw_parts(ptr.cast(), n) })
+    });
+    0
+}
+
 unsafe extern "C" fn marks(id: u32) -> *const u32 {
     static ACCENT: [u32; 2] = [0x301, 0];
     if id == 1 {
@@ -77,7 +90,7 @@ fn cluster_churn_cannot_reuse_stale_handles() {
 }
 
 #[test]
-fn reconnect_reuses_session_without_stale_receipts() {
+fn cold_refresh_keeps_receipts_and_resize_rejects_stale_receipts() {
     unsafe extern "C" fn accept(_: i32, _: *const c_void, _: usize) -> i32 {
         0
     }
@@ -86,8 +99,10 @@ fn reconnect_reuses_session_without_stale_receipts() {
         ..Default::default()
     }; 12];
     let mut handle = std::ptr::null_mut();
-    let mut first = std::ptr::null_mut();
-    for (epoch, rows, cols, valid) in [(1, 2, 6, false), (2, 2, 6, false), (3, 3, 4, true)] {
+    let mut first = std::ptr::null_mut::<c_void>();
+    for (epoch, rev, rows, cols, valid) in
+        [(1, 1, 2, 6, false), (1, 2, 2, 6, false), (2, 1, 3, 4, true)]
+    {
         let previous = if valid {
             raw.as_ptr()
         } else {
@@ -112,7 +127,7 @@ fn reconnect_reuses_session_without_stale_receipts() {
             )
         };
         assert_eq!(status, 0);
-        if epoch == 1 {
+        if first.is_null() {
             first = handle;
         }
         assert_eq!(handle, first);
@@ -120,18 +135,18 @@ fn reconnect_reuses_session_without_stale_receipts() {
         assert_eq!(sink.grid.runs.len(), usize::from(rows));
         let p = &mut sink.presenter;
         assert_eq!(p.profile().epoch, epoch);
-        assert_eq!(p.shown_revision(), 1);
+        assert_eq!(p.shown_revision(), rev);
         assert!(!p.has_in_flight());
         let ack = |epoch| OutputProgress::PresentationAck {
             endpoint_id: 1,
             epoch,
-            applied_revision: 1,
+            applied_revision: rev,
             presented_ns: None,
         };
         p.on_output_progress(ack(epoch - 1));
-        assert_eq!(p.last_acked_revision(), None);
+        assert_eq!(p.last_acked_revision(), (rev == 2).then_some(1));
         p.on_output_progress(ack(epoch));
-        assert_eq!(p.last_acked_revision(), Some(1));
+        assert_eq!(p.last_acked_revision(), Some(rev));
     }
     unsafe { bm_present_drop(handle) }
 }
@@ -168,6 +183,9 @@ fn failed_write_does_not_advance_display() {
     unsafe extern "C" fn reject(_: i32, _: *const c_void, _: usize) -> i32 {
         -1
     }
+    unsafe extern "C" fn accept(_: i32, _: *const c_void, _: usize) -> i32 {
+        0
+    }
     let raw = [BackmuxCell {
         width: 1,
         ch: 'x' as u32,
@@ -199,6 +217,32 @@ fn failed_write_does_not_advance_display() {
         let sink = &*handle.cast::<Sink>();
         assert_eq!(sink.presenter.shown_revision(), 0);
         assert!(sink.presenter.has_in_flight());
+        // Recover the pending write and submit the new frame in the same call.
+        let next = [BackmuxCell {
+            ch: 'y' as u32,
+            ..raw[0]
+        }];
+        assert_eq!(
+            bm_present_frame(
+                &mut handle,
+                next.as_ptr(),
+                std::ptr::null(),
+                [true].as_ptr(),
+                [0].as_ptr(),
+                [1, 1, 0, 0].as_ptr(),
+                modes.as_ptr(),
+                b"".as_ptr(),
+                0,
+                marks,
+                accept,
+                std::ptr::null(),
+            ),
+            0
+        );
+        let sink = &*handle.cast::<Sink>();
+        assert_eq!(sink.presenter.profile().epoch, 1);
+        assert_eq!(sink.presenter.shown_revision(), 2);
+        assert!(!sink.presenter.has_in_flight());
         bm_present_drop(handle);
     }
 }

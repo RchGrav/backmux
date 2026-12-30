@@ -517,15 +517,7 @@ fn revisions_isolate_adjacent_panes_and_retire_moved_geometry() {
 
 #[test]
 fn composed_ansi_restores_latest_edit_once_on_resize_with_original_colors() {
-    thread_local! {static OUTPUT:std::cell::RefCell<Vec<u8>>=const {std::cell::RefCell::new(Vec::new())};}
-    unsafe extern "C" fn collect(_: i32, data: *const c_void, n: usize) -> i32 {
-        // SAFETY: the synchronous writer receives exactly n bytes.
-        OUTPUT.with(|b| {
-            b.borrow_mut()
-                .extend_from_slice(unsafe { std::slice::from_raw_parts(data.cast::<u8>(), n) })
-        });
-        0
-    }
+    use crate::fluitty::tests::{record_bytes, WIRE};
     let (scene, mut raw) = fixture();
     let mut sink = Sink {
         scene: Some(scene),
@@ -556,13 +548,13 @@ fn composed_ansi_restores_latest_edit_once_on_resize_with_original_colors() {
                     b"".as_ptr(),
                     0,
                     marks,
-                    collect,
+                    record_bytes,
                     std::ptr::null(),
                 )
             },
             0
         );
-        OUTPUT.with(|b| String::from_utf8(b.take()).unwrap())
+        String::from_utf8(WIRE.take()).unwrap()
     };
     raw[255].flags = 4;
     raw[255].fg_idx = 42;
@@ -590,7 +582,16 @@ fn composed_ansi_restores_latest_edit_once_on_resize_with_original_colors() {
     assert!(s.engine.all_active_leases().is_empty());
     let out = emit(&mut sink, &raw, 15, 32, std::ptr::null());
     assert_eq!(out.matches('Z').count(), 1);
+    assert!(out.contains("\x1b[2J"));
     assert!(!out.contains('Q'));
     assert!(out.contains(";38;5;42;48;2;12;34;56mZ"), "{out:?}");
     assert!(!emit(&mut sink, &raw, 15, 32, raw.as_ptr()).contains('Z'));
+
+    q.clear = true;
+    let h = std::ptr::from_mut(&mut sink).cast();
+    let mask = [false; 480];
+    // SAFETY: the UI thread owns the sink and both arrays for this call.
+    assert!(unsafe { bm_scene_prepare(h, &q, 15, 32, raw.as_ptr(), mask.as_ptr(), marks) });
+    assert!(!emit(&mut sink, &raw, 15, 32, raw.as_ptr()).contains("\x1b[2J"));
+    assert_eq!(sink.grid.runs.len(), 15);
 }

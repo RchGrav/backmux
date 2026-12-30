@@ -302,6 +302,18 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
             wait->requested_zone = 0;
         }
     }
+    /* Release a stalled synchronized update even when no more PTY bytes
+     * arrive. Include hidden panes so the latch cannot outlive a layout. */
+    int64_t sync_due = -1, sync_now = mux_mono_ms();
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        const struct pane *p = m->base[i];
+        if (!p) continue;
+        int64_t due = backmux_screen_sync_due(p->scr, sync_now);
+        if (due == 0 && p->visible) {
+            m->dirty = true;
+            hold = 0;
+        } else if (due > 0) fold_due(&sync_due, due);
+    }
     if (!hold) mux_render(m);
     if (m->output_failed) return 1;
 
@@ -390,7 +402,12 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->bus = bus_due_in(m->bus, m->now);
     wait->approval = mux_approval_due(m);
     fold_due(&wait->refresh, mux_weather_due(m));
-    wait->effect = bm_scene_due(m->presenter, mux_mono_ms());
+    int64_t now = mux_mono_ms();
+    if (sync_due >= 0) {
+        int64_t left = sync_due - (now - sync_now);
+        fold_due(&wait->refresh, left > 0 ? left : 0);
+    }
+    wait->effect = bm_scene_due(m->presenter, now);
     wait->motion = bm_feedback_due(m->feedback, m->now);
     return BM_WAIT;
 }

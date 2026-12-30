@@ -55,6 +55,21 @@ struct Source {
     damage: *const RowDamage,
 }
 
+impl Source {
+    // Validate the entire delta before staging a span. On a geometry mismatch
+    // the complete source is authoritative, including rows outside the delta.
+    fn ranges(&self) -> Option<&[RowDamage]> {
+        if self.damage.is_null() {
+            return None;
+        }
+        // SAFETY: a non-null delta borrows one span per source row for this call.
+        let rows = unsafe { std::slice::from_raw_parts(self.damage, usize::from(self.height)) };
+        rows.iter()
+            .all(|d| (d.first == 0 && d.end == 0) || (d.first < d.end && d.end <= self.width))
+            .then_some(rows)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 struct Edge {
@@ -246,12 +261,11 @@ impl Desktop {
             commit_seq: src.generation,
             output_seq: src.generation,
         };
-        if rebind
-            || old.is_some_and(|e| {
-                e.revision != revision
-                    && (src.damage.is_null() || e.revision.commit_seq != src.base)
-            })
-        {
+        let changed = old.is_none_or(|e| e.revision != revision);
+        let spans = old
+            .filter(|e| changed && !rebind && e.revision.commit_seq == src.base)
+            .and_then(|_| src.ranges());
+        if rebind || (changed && spans.is_none()) {
             let mut table = ClusterTable::new();
             let cells = raw
                 .iter()
@@ -283,16 +297,11 @@ impl Desktop {
                 );
                 return Some(());
             }
-        } else if old?.revision != revision {
-            // SAFETY: the delta describes one half-open span per source row.
-            let ranges = unsafe { std::slice::from_raw_parts(src.damage, usize::from(size.0)) };
+        } else if let Some(ranges) = spans {
             let mut table = ClusterTable::new();
             for (r, d) in ranges.iter().enumerate() {
                 if d.end == 0 {
                     continue;
-                }
-                if d.first >= d.end || d.end > size.1 {
-                    return None;
                 }
                 let start = r * usize::from(size.1);
                 self.scratch.clear();
@@ -387,6 +396,7 @@ impl Desktop {
 #[path = "widgets.rs"]
 mod widgets;
 
+#[derive(Clone, Copy)]
 pub(super) struct Frame<'a> {
     pub raw: &'a [BackmuxCell],
     pub mask: &'a [bool],
@@ -536,22 +546,18 @@ impl Display {
             if left >= right {
                 continue;
             }
-            if prev.generation == src.base
-                && next.generation == src.generation
-                && !src.damage.is_null()
-            {
-                for (y, d) in
-                    unsafe { std::slice::from_raw_parts(src.damage, usize::from(src.height)) }
-                        .iter()
-                        .enumerate()
-                {
-                    let row = src.row + y as i32;
+            let spans = (prev.generation == src.base && next.generation == src.generation)
+                .then(|| src.ranges())
+                .flatten();
+            if let Some(ranges) = spans {
+                for (y, d) in ranges.iter().enumerate() {
+                    let row = src.row.saturating_add(y as i32);
                     if d.end == 0 || row < 0 || row >= i32::from(rows) {
                         continue;
                     }
                     let base = row as usize * stride;
-                    let start = (src.col + i32::from(d.first)).max(0) as usize;
-                    let end = (src.col + i32::from(d.end)).max(0) as usize;
+                    let start = src.col.saturating_add(i32::from(d.first)).max(0) as usize;
+                    let end = src.col.saturating_add(i32::from(d.end)).max(0) as usize;
                     dirty.extend(base + start.max(left)..base + end.min(right));
                 }
             } else {
