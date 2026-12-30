@@ -110,7 +110,7 @@ pub(super) struct Desktop {
     scratch: Vec<CellRecord>,
 }
 
-fn source_cell(
+pub(super) fn source_cell(
     raw: &BackmuxCell,
     marks: GetMarks,
     flags: u8,

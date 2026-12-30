@@ -37,6 +37,7 @@ impl Scene {
         borders: &[u8],
     ) -> Option<()> {
         self.sync_views(&[], rows, cols, raw, mask, marks, borders)
+            .map(|_| ())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -49,7 +50,8 @@ impl Scene {
         mask: &[bool],
         marks: GetMarks,
         borders: &[u8],
-    ) -> Option<()> {
+    ) -> Option<Vec<usize>> {
+        let mut edits = Vec::new();
         let resized = self.shape != (rows, cols);
         let layout = resized
             || self.views.len() != views.len()
@@ -137,6 +139,9 @@ impl Scene {
             }
             dirty = true;
             self.source.cells[j] = cell;
+            if self.sidecar.is_attached() && !layout {
+                edits.push(j);
+            }
             if !full {
                 // Compact the consumed damage prefix, including ownership
                 // and color edits that do not produce a semantic WriteRun.
@@ -174,7 +179,7 @@ impl Scene {
             self.views.extend_from_slice(views);
         }
         if !dirty {
-            return Some(());
+            return Some(edits);
         }
         if !self.changes.is_empty() {
             self.engine.feed_semantic_ops(&self.changes);
@@ -203,6 +208,7 @@ impl Scene {
                 (!full).then_some(&self.dirty[..changed]),
                 |ch| backmux::font::unifont_glyph(ch as u32),
             )
-            .ok()
+            .ok()?;
+        Some(edits)
     }
 }

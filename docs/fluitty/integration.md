@@ -4,11 +4,14 @@ This branch has a real console path and a limited set of effect controls. It doe
 
 ## Build and try
 
-Use a checkout with libth initialized and Git read access to the private RchGrav/FluiTTY repository. Cargo.lock pins main commit `7f0be1865594fbd61c515a5f8c2b217f58c158c5` (PR 8). No sibling checkout or experimental linker flags are needed. Private dependency access is an outstanding distribution issue for public source builds. Run in this worktree with a fresh test home or nested console.
+Use a checkout with libth initialized and Git read access to the private RchGrav/FluiTTY repository. Cargo.lock pins FluiTTY revision `bcadfe6ae050abf926f635e19023b723ec9c0020`. No sibling checkout or experimental linker flags are needed. Private dependency access is an outstanding distribution issue for public source builds. Run in this worktree with a fresh test home or nested console.
 
 ```sh
 CARGO_NET_GIT_FETCH_WITH_CLI=true make -j16 backmux backmux-test
-make fluitty-test screen-test
+make screen-test
+tests/test_behavior_checkpoint.sh
+bash tests/test_console_fluitty.sh
+tests/test_console_behavior.sh
 cargo test --locked -p backmux-app -p backmux
 ./backmux shell
 ```
@@ -23,6 +26,44 @@ Press **Ctrl-Space e**. Choose **f** flurries, **s** snow, **h** heavy snow, **b
 * The Rust wait loop uses the earlier of its existing events and the scene deadline. The host only schedules interpolation while parameters are changing and otherwise follows next_deadline_ns. The engine runs 16 ms steps, with two workers available and no focus check. Each render consumes measured elapsed time with suspended-client debt bounded to 250 ms. This is a maximum catch-up interval, never a sleep. Dropping the client drops the world. A clean session has no scene timer. No changes to broker lifetime or PTY bytes.
 * `fluitty/mod.rs` maps changed spans, marks, widths, colors, modes and protected chrome including opaque spaces. The active engine borrows the same output session by swapping it in for present_composed and restoring it before WriteAccepted. No parallel ANSI writer. Successful synchronous writes commit the shadow. No physical PresentationAck is fabricated. Resize resets the endpoint, resynchronizes geometry and cancels stale text leases. A plan error invalidates the baseline and drops the scene. Output failures propagate. Inline attach retaining external scrollback still uses clean comp_flush. Standalone manager and chat remain outside this full-screen migration.
 * Process capture remains upstream. GUI capture runs before decoration. Only explicit whole-display capture copies the completed scratch frame after successful presentation and applies compose_cells to that copy, retaining protected UI. The clean shadow and future slide sources stay separate. Capture costs a second composition. The enclosing terminal in a nested test sees all emitted bytes as ordinary child output.
+
+## Behavioral recording and playback
+
+The default detached scene emits zero behavioral bytes. A console started with `BACKMUX_BEHAVIOR_SIDECAR=/private/path/demo.pinot` appends to `demo.fbeh` and uses that file for native replay. New files request mode 0600. The track contains glyphs from the displayed console, potentially spanning multiple programs. Protect it as terminal output. The value `1` selects in-memory following and native lookup of the selected pane's own recording. The terminal transport and its search, copy and selection data stay independent.
+
+### FBEH v1 wire contract
+
+The file concatenates self-contained packets. Each starts with ASCII `FBEH`, little-endian u16 version 1, then unsigned varint session ID and stream epoch. Each beat frame has a varint length, frame bytes and a little-endian IEEE CRC32 over those bytes. Frame bytes begin with a signed beat delta and unsigned record count. Each record has signed sequence and nanosecond offset deltas, one-byte tag, one-byte dictionary mode and varint payload ID. Signed deltas use zigzag varints. Beat and sequence start at zero per packet, offset at zero per beat. Mode 0 defines a varint-length UTF-8 JSON object, mode 1 references a prior definition in the same packet. One beat spans 62,500,000 ns. Apply in sequence order.
+
+| Tag and JSON `kind` | Fields and meaning |
+|---|---|
+| 0 `StreamStart` | `session_id`, `timeline_id`, `stream_epoch`, `engine_semantics_version`, `package_digests`, `asset_digests`, `world_dims`, `arithmetic_policy`, `time_domains`, `rng_algorithm`, `rng_seed`, `rng_streams`. The console supplies the Unix nanosecond attachment time as both session ID and timeline origin. The C attach hook uses its caller's session ID for both. Simulation cuts retain the engine's elapsed time, including on a mid-session attach. |
+| 1 `ActiveInput` | `sequence`, `beat`, `offset_ns`, `precision`, `target`, `effective_step`, decimal-string `phase_remainder`, `payload`, `source_revision`, `atomic_group`. The host distinguishes the acquisition timestamp from `applied_ns`, the pre-integration instant. Payload variants include `EnvironmentValue`, `PointerPath` and `LayoutOrSupportChange`. |
+| 2 `Progress` | `committed_ns`, `last_contiguous_seq`, `required_sources` and the optional Backmux extension `simulation_digest` as an array of 32 bytes. At an exact progress cut, replay verifies this digest when present. |
+| 3 `Checkpoint` | `cut_ns`, `cut_tick`, `cut_sequence` (preceding sequence), `boundary_phase`, `source_refs`, `clock_phase`, `rng_state`, 32-byte `simulation_digest` and engine JSON bytes in `snapshot_payload`. The host adds `backmux_source` as `[[rows,cols],seeds]` and, when needed, `backmux_pending` pointer samples. A checkpoint covers its own cut without a later progress marker. |
+
+The pinned FluiTTY `ProgressRecord` has no digest member. Its decoder accepts Backmux's extra field and drops it when serializing again. Backmux accepts that original three-field form without a digest comparison at progress. The checkpoint digest remains mandatory. The regression `host_progress_extension_is_optional_for_the_pinned_engine` exercises both decoders. The sparse source fields also belong to the Backmux host and must survive transport for faithful foreground replay.
+
+A source revision contains `pane_id`, `buffer_epoch`, `alt_screen`, `commit_seq` and `output_seq`. Within an epoch, a foreground edit advances the commit by one. `LayoutOrSupportChange` carries `cols`, `rows`, `playable_bounds`, `support_revision` (the new commit), `applied_ns`, changed `edits` and ordered semantic `ops`. Each edit uses the seed tuple `[row_major_index,base_scalar,width,semantic_flags,[r,g,b]]`. A NUL scalar clears the glyph. Replay feeds the operations and rebinds damaged cells with the host font. A scroll impulse instead carries `updraft` at the existing revision. The initial seed list omits blank cells.
+
+Attach, explicit requests and structural changes such as layout, ground bounds and plan installation capture full engine checkpoints. Progress can trigger another after 480 beats (30 seconds of simulation) since the previous checkpoint, deferred while the scene holds a Living Type instance. Ordinary edits do not checkpoint. The live queue holds 64 packets. A full queue reports backpressure before committing another packet. The C drain hook returns the required size without popping on a short or null destination.
+
+The C attach path and packet buffers are borrowed for the call. A null path selects memory only. The producer owns the independent sink returned by `bm_scene_behavior_follower` until detach, reattach or drop. Pass complete packet bytes to `bm_scene_behavior_ingest_live` and use `UINT64_MAX` for the receiver's committed horizon. `bm_scene_behavior_matches` compares the digest and composition over the same source. The caller owns a successful `bm_behavior_player_open` handle until `bm_behavior_player_drop`. After a successful seek, `bm_behavior_player_render` borrows a writable rows × columns display copy and a 32-byte digest destination.
+
+Native open validates the first stream header and retains its file and origin. `bm_behavior_player_origin_ns` returns `timeline_id`. At absolute Pinot time `at_ns`, native playback outside scrollback requests `at_ns - max(first_ns, origin_ns)` when nonnegative. The browser subtracts the positive difference between the origin and the known Pinot run start from elapsed time. If the run start is unavailable, it uses elapsed time directly. Live mode requests the contiguous horizon. A seek selects the nearest indexed checkpoint and contiguous suffix. Forward playback extends a committed world, while reverse seeks restore and replay. The independent live follower uses the same source and engine logic. FluiTTY `bcadfe6a` serializes transient glyph slots as empty. On a digest mismatch for a single standalone live-region plan, Backmux can reconstruct the slots by running the recorded plan from its activation on a fresh engine. Clock, RNG and canonical digest must match. Mixed weather and active glyph plans requiring this fallback remain unsupported. Native drawing uses a private frame and only overlays occupied cells matching the recorded foreground. See [the C interface](../../include/backmux/app_fluitty.h).
+
+### Operator HTTP access
+
+The browser opts in with `behavior=1`. `GET /api/terminal/{target}/behavior` requires an operator session and a registered renderer. Responses are uncached. Send the returned file identity `ETag` in `If-Match` on subsequent requests.
+
+* With no query, the response starts at byte zero. `after_bytes=N` seeks directly to N. Binary pages target 8 MiB with whole FBEH chunks, allowing a single larger chunk. `X-Backmux-Behavior-Length` gives the observed end. The initial page also carries `X-Backmux-Pinot-Start-Ns` when the run start is available. At EOF the response is 204, or `wait=1` with an offset waits for a filesystem event. A changed identity or out-of-range offset returns 409.
+* `target_ns=N` requests a simulation cut. Optional `through_bytes=B` limits replay to the observed prefix. The browser supplies `session` and `epoch` together as exact unsigned decimal integers. The JSON response contains decimal strings `target_ns`, `checkpoint_ns` and `tick`, numeric `suffix_count`, `cols`, `rows`, hexadecimal `digest` and `cells` tuples of index, code point and packed RGB. The overlay skips occupied positions and non-ASCII rows to protect terminal text. The browser keeps integer clock phase and binary-searches checkpoint positions.
+* The 64 MiB limit applies to one page or selected replay window. The server retains up to 16 offset indexes (4,096 checkpoint positions and 8,192 recent progress boundaries each) and four idle replay engines. It extends framing through the covering cut, checking for co-timed records. Replacement and truncation invalidate retained state. Up to two readers run on the blocking pool. The browser treats 404 as absent, 401/403 as disabled, 409/413/429 as lagging and malformed data as corrupt. Terminal playback continues.
+
+### Regression measurements
+
+* The earlier Linux 100×30 blizzard probe reached 95,430,907 B after 32 single-cell edits. On macOS, `tests/test_behavior_checkpoint.sh` measured 2,891,725 B initially plus 32,926 B for those edits and progress. It checks one checkpoint, 32 one-cell changes and exact forward, reverse and continuation frames. Both standalone Living Type starts (0 and 192 ms) reproduced all 3,000 cells at 192 ms, after an appended glyph change at 208 ms and again after reversing to 192 ms.
+* At 4,192 ms the earlier Linux probe reported 5,783,201 to 49,165,064 B read and 280–306 to 2,068–2,098 ms as future history grew. The local framing test holds the cut fixed with 32 and 256 future chunks. Both cold reads total 12,936 B including 640 B of indexing and four selected chunks in a 12,296 B input buffer. A separate real-engine test with 1,020,147 and 10,721,214 B archives decodes 510,854 B in two chunks in both cases. Repeated requests, including after a future append, decode zero additional bytes. A 561 B tail from 75,498,822 B reads exactly 561 B. These are byte and chunk measurements on independent fixtures, without a new Linux latency measurement.
 
 ## Weather requirements and scope
 

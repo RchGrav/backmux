@@ -8,9 +8,12 @@ if [[ -n "$fixtures" ]]; then fixtures=$(cd "$fixtures" && pwd); fi
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 make -s -f Makefile -f - behavior-probe PROBE="$root/check" <<'MAKE'
-behavior-probe:
+# The production static binary uses paths-static.o on Linux. This probe
+# links like backmux-dynamic, so build its own full set including paths.o.
+PROBE_OBJS := $(filter-out $(OBJ)/cli/main.o,$(OBJS))
+behavior-probe: $(PROBE_OBJS) $(APP_LIB) $(TH_LIB)
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o "$(PROBE)" tests/behavior_checkpoint_test.c \
-	  $(filter-out $(OBJ)/cli/main.o,$(OBJS)) $(APP_LIB) $(TH_LIBS)
+	  $(PROBE_OBJS) $(APP_LIB) $(TH_LIBS)
 MAKE
 cd "$root"
 ./check >rendered
@@ -28,13 +31,13 @@ def varint(stream):
             return value
     raise AssertionError("invalid varint")
 
-def records(path):
+def records(path, session=42):
     # Read actual wire bytes independently of the native player.
     data = Path(path).read_bytes()
     stream = BytesIO(data)
     while stream.tell() < len(data):
         assert stream.read(6) == b'FBEH\x01\x00'
-        assert (varint(stream), varint(stream)) == (42, 1)
+        assert (varint(stream), varint(stream)) == (session, 1)
         dictionary = {}
         while stream.tell() < len(data) and not data.startswith(b'FBEH', stream.tell()):
             frame = BytesIO(stream.read(varint(stream)))
@@ -47,12 +50,13 @@ def records(path):
                 key = varint(frame)
                 if mode == 0:
                     dictionary[key] = json.loads(frame.read(varint(frame)))
-                if tag == 3:
-                    yield dictionary[key]
+                yield tag, dictionary[key]
 
 def checkpoints(path):
     out = {}
-    for record in records(path):
+    for tag, record in records(path):
+        if tag != 3:
+            continue
         ms = record['cut_ns'] // 1_000_000
         assert record['cut_ns'] == ms * 1_000_000
         assert record['cut_tick'] * 16 == ms
@@ -61,6 +65,17 @@ def checkpoints(path):
         out[ms] = (bytes(record['snapshot_payload']), bytes(record['simulation_digest']).hex())
     return out
 
+changes = []
+snapshots = 0
+for tag, rec in records('growth.fbeh', 44):
+    if tag == 3:
+        snapshots += 1
+    elif tag == 1 and 'LayoutOrSupportChange' in rec['payload']:
+        change = rec['payload']['LayoutOrSupportChange']
+        assert len(change['edits']) == 1 and len(change['ops']) == 1
+        assert rec['source_revision']['commit_seq'] == change['support_revision']
+        changes.append(change['edits'][0][0])
+assert snapshots == 1 and changes == list(range(1015, 1047))
 tracks = {stem: checkpoints(stem + '.fbeh') for stem in ('left', 'right')}
 left, right = (track[4192] for track in tracks.values())
 for payload, _ in (left, right):

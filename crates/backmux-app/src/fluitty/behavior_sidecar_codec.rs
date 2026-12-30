@@ -52,11 +52,13 @@ pub fn encode_sidecar_chunk(
             } else {
                 let pid = next_pid;
                 next_pid = next_pid.saturating_add(1);
-                dict.insert(raw.clone(), pid);
                 frame.push(0);
                 put_varint(&mut frame, u64::from(pid));
                 put_varint(&mut frame, raw.len() as u64);
                 frame.extend_from_slice(&raw);
+                if records.len() > 1 {
+                    dict.insert(raw, pid);
+                }
             }
         }
         let crc = crc32_ieee(&frame);
@@ -67,14 +69,23 @@ pub fn encode_sidecar_chunk(
     Ok(out)
 }
 
+#[cfg(all(test, feature = "web"))]
+thread_local! {
+    pub(crate) static DECODED: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 /// Decode one or more concatenated `FBEH v1` chunks/packets into deduplicated ordered records.
 pub fn decode_sidecar_chunks(bytes: &[u8]) -> Result<Vec<OrderedSidecarRecord>, String> {
+    #[cfg(all(test, feature = "web"))]
+    DECODED.with(|c| c.set((c.get().0 + bytes.len(), c.get().1)));
     let mut map: BTreeMap<SidecarKey, OrderedSidecarRecord> = BTreeMap::new();
     let mut pos = 0usize;
     while pos < bytes.len() {
         if pos + 6 > bytes.len() || bytes[pos..pos + 4] != SIDECAR_MAGIC {
             return Err("invalid sidecar magic".into());
         }
+        #[cfg(all(test, feature = "web"))]
+        DECODED.with(|c| c.set((c.get().0, c.get().1 + 1)));
         let ver = u16::from_le_bytes([bytes[pos + 4], bytes[pos + 5]]);
         if ver != SIDECAR_VERSION {
             return Err(format!("unsupported sidecar version {ver}"));

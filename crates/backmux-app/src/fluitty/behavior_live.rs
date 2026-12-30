@@ -31,8 +31,11 @@ fn follower(sink: &mut Sink) -> Option<&mut Sink> {
     // Only the terminal planes are shared inputs. The follower's physics
     // and effect canvas come entirely from its own replay session.
     let copy = scene.follower.as_deref_mut()?;
-    copy.grid.cells.clone_from(&sink.grid.cells);
-    copy.grid.chrome.clone_from(&sink.grid.chrome);
+    if copy.revision != sink.revision || copy.grid.cells.len() != sink.grid.cells.len() {
+        copy.grid.cells.clone_from(&sink.grid.cells);
+        copy.grid.chrome.clone_from(&sink.grid.chrome);
+        copy.revision = sink.revision;
+    }
     Some(copy)
 }
 

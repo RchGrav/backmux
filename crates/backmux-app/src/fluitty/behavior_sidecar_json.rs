@@ -348,7 +348,7 @@ impl SidecarRecord {
                 clock_phase,
                 rng_state,
                 simulation_digest,
-                payload_bytes,
+                ..
             } => json!({
                 "kind": "Checkpoint",
                 "cut_ns": cut_ns,
@@ -367,13 +367,32 @@ impl SidecarRecord {
                 "clock_phase": clock_phase.to_json(),
                 "rng_state": rng_state,
                 "simulation_digest": hex_to_bytes32(simulation_digest).to_vec(),
-                "snapshot_payload": payload_bytes,
             }),
         };
-        serde_json::to_vec(&v).map_err(|e| e.to_string())
+        let mut bytes = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+        if let Self::Checkpoint { payload_bytes, .. } = self {
+            // Avoid allocating a JSON Value for each byte of a world snapshot.
+            bytes.pop();
+            bytes.extend_from_slice(br#","snapshot_payload":"#);
+            serde_json::to_writer(&mut bytes, payload_bytes).map_err(|e| e.to_string())?;
+            bytes.push(b'}');
+        }
+        Ok(bytes)
     }
 
     pub(crate) fn from_json_bytes(raw: &[u8]) -> Result<Self, String> {
+        // Decode host checkpoints directly into Vec<u8>. Preserve the
+        // generic FBEH reader for other JSON layouts.
+        #[cfg(feature = "fx")]
+        if raw.starts_with(br#"{"boundary_phase":"#)
+            && raw[..raw.len().min(4096)]
+                .windows(br#""kind":"Checkpoint""#.len())
+                .any(|s| s == br#""kind":"Checkpoint""#)
+        {
+            return serde_json::from_slice::<fluitty_scene_api::CheckpointRecord>(raw)
+                .map(Into::into)
+                .map_err(|e| e.to_string());
+        }
         let v: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
         let obj = v
             .as_object()

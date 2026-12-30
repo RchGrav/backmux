@@ -1,8 +1,8 @@
 //! Opt-in `Scene` behavioral sidecar lifecycle & FFI attachment hooks (`TIMING.md` §T2/§T3).
 use super::*;
 use crate::fluitty::behavior_sidecar::{
-    decode_sidecar_chunks, open_sidecar_for_playback, BehaviorAttachment, MultiplexPacket,
-    SidecarPlaybackStatus, SidecarRecord, SidecarRecorder, SIDECAR_BEAT_NS,
+    decode_sidecar_chunks, BehaviorAttachment, MultiplexPacket, SidecarRecord, SidecarRecorder,
+    SIDECAR_BEAT_NS,
 };
 use crate::fluitty::behavior_sync::{LiveBehaviorSync, LiveSyncStatus};
 use std::collections::BTreeMap;
@@ -10,7 +10,8 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 
-use super::replay::{BehaviorPlayer, Receiver};
+use super::archive::Archive;
+use super::replay::Receiver;
 
 impl Scene {
     /// Opt into sparse behavioral sidecar (`<id>.fbeh`) + live multiplexed channel recording.
@@ -101,6 +102,7 @@ impl Scene {
             return Err("empty engine checkpoint".into());
         }
         behavior_source::capture(self, &mut cp)?;
+        self.checkpoint_ns = cp.cut_ns;
         self.sidecar.record(cp.cut_ns, cp.into());
         self.sidecar.flush()
     }
@@ -124,7 +126,6 @@ impl Scene {
         // separately. Replaying the preceding frame must not see the next report.
         let applied_ns = self.engine.world().primary_clock().sim_time_ns();
         let sim_ns = applied_ns.saturating_add(elapsed_ms * 1_000_000);
-        let seq = self.sidecar.next_sequence();
         let payload = serde_json::json!({
             "EnvironmentValue": {
                 "applied_ns": applied_ns,
@@ -138,6 +139,11 @@ impl Scene {
             }
         })
         .to_string();
+        self.record_global(sim_ns, payload);
+    }
+
+    pub(super) fn record_global(&mut self, sim_ns: u64, payload: String) {
+        let seq = self.sidecar.next_sequence();
         let rev = self.revision.into();
         let tick = self.engine.world().primary_clock().current_tick.0;
         self.sidecar.record(
@@ -248,6 +254,13 @@ impl Scene {
             },
         );
         let _ = self.sidecar.flush();
+        // Bound replay work at 30 s of simulation since the last real cut.
+        // Avoid snapshotting ephemeral glyph slots during a foreground plan.
+        if sim_ns.saturating_sub(self.checkpoint_ns) >= 480 * SIDECAR_BEAT_NS
+            && self.living.is_none()
+        {
+            let _ = self.record_behavior_checkpoint(false);
+        }
     }
 }
 
@@ -344,18 +357,14 @@ pub(super) unsafe extern "C" fn bm_behavior_player_open(
     let Ok(path_str) = unsafe { CStr::from_ptr(pinot_path_utf8) }.to_str() else {
         return std::ptr::null_mut();
     };
-    let (records, status) = open_sidecar_for_playback(Path::new(path_str), true, &BTreeMap::new());
-    if !matches!(status, SidecarPlaybackStatus::Active { .. }) || records.is_empty() {
-        return std::ptr::null_mut();
-    }
-    BehaviorPlayer::open(records).map_or(std::ptr::null_mut(), |player| {
+    Archive::open(Path::new(path_str)).map_or(std::ptr::null_mut(), |player| {
         Box::into_raw(Box::new(player)).cast()
     })
 }
 
 #[no_mangle]
 pub(super) unsafe extern "C" fn bm_behavior_player_origin_ns(player: *const c_void) -> u64 {
-    unsafe { player.cast::<BehaviorPlayer>().as_ref() }.map_or(0, |p| p.origin_ns)
+    unsafe { player.cast::<Archive>().as_ref() }.map_or(0, |p| p.origin_ns)
 }
 
 #[no_mangle]
@@ -365,7 +374,7 @@ pub(super) unsafe extern "C" fn bm_behavior_player_seek(
     out_checkpoint_ns: *mut u64,
     out_suffix_count: *mut usize,
 ) -> bool {
-    let Some(player) = (unsafe { player.cast::<BehaviorPlayer>().as_mut() }) else {
+    let Some(player) = (unsafe { player.cast::<Archive>().as_mut() }) else {
         return false;
     };
     let Some(cut) = player.seek(target_ns) else {
@@ -393,7 +402,7 @@ pub(super) unsafe extern "C" fn bm_behavior_player_render(
     digest: *mut u8,
     marks: GetMarks,
 ) -> bool {
-    let Some(player) = (unsafe { player.cast::<BehaviorPlayer>().as_ref() }) else {
+    let Some(player) = (unsafe { player.cast::<Archive>().as_ref() }) else {
         return false;
     };
     if cells.is_null() || digest.is_null() || rows == 0 || cols == 0 {
@@ -402,7 +411,10 @@ pub(super) unsafe extern "C" fn bm_behavior_player_render(
     // SAFETY: caller owns the display copy and 32-byte digest through this call.
     let out =
         unsafe { std::slice::from_raw_parts_mut(cells, usize::from(rows) * usize::from(cols)) };
-    let Some(hash) = player.render(out, rows, cols, marks) else {
+    let Some(hash) = player
+        .player()
+        .and_then(|p| p.render(out, rows, cols, marks))
+    else {
         return false;
     };
     unsafe { std::ptr::copy_nonoverlapping(hash.0.as_ptr(), digest, 32) };
@@ -413,7 +425,7 @@ pub(super) unsafe extern "C" fn bm_behavior_player_render(
 #[no_mangle]
 pub(super) unsafe extern "C" fn bm_behavior_player_drop(player: *mut c_void) {
     if !player.is_null() {
-        // SAFETY: caller relinquishes unique ownership of the `Box<BehaviorPlayer>` handle.
-        drop(unsafe { Box::from_raw(player.cast::<BehaviorPlayer>()) });
+        // SAFETY: caller relinquishes unique ownership of the `Box<Archive>` handle.
+        drop(unsafe { Box::from_raw(player.cast::<Archive>()) });
     }
 }

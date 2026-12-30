@@ -9,15 +9,25 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::fs::OpenOptions;
-use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::OnceLock;
 use tokio::sync::Semaphore;
 
-/// The application owns the engine. Borrow an immutable complete sidecar and
-/// return a JSON projection for one exact nanosecond cut.
-type Renderer = fn(&[u8], u64) -> Option<Vec<u8>>;
+use crate::behavior_index as index;
+use std::ops::Range;
+
+fn status(error: index::Error) -> StatusCode {
+    match error {
+        index::Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
+        index::Error::Conflict => StatusCode::CONFLICT,
+        index::Error::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+    }
+}
+
+/// The engine borrows either a strict sequential stream or StreamStart and a
+/// verified contiguous checkpoint range beginning at the supplied sequence.
+type Renderer = fn(&mut std::fs::File, Range<u64>, Range<u64>, u64, Option<u64>) -> Option<Vec<u8>>;
 static RENDERER: OnceLock<Renderer> = OnceLock::new();
 
 pub fn install_behavior_renderer(renderer: Renderer) -> Result<(), Renderer> {
@@ -29,13 +39,14 @@ pub fn install_behavior_renderer(renderer: Renderer) -> Result<(), Renderer> {
 // Up to 32 browser panes may wait for an append without holding a reader.
 static REQUESTS: Semaphore = Semaphore::const_new(32);
 static READERS: Semaphore = Semaphore::const_new(2);
-const MAX_TRACK_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BehaviorQuery {
     pub(super) target_ns: Option<u64>,
     pub(super) after_bytes: Option<u64>,
+    pub(super) session: Option<u64>,
+    pub(super) epoch: Option<u64>,
     pub(super) through_bytes: Option<u64>,
     #[serde(default)]
     pub(super) wait: u8,
@@ -57,6 +68,8 @@ pub(super) async fn behavior_handler(
     let renderer = *RENDERER.get().ok_or(StatusCode::FORBIDDEN)?;
     if (query.target_ns.is_some() && query.after_bytes.is_some())
         || (query.through_bytes.is_some() && query.target_ns.is_none())
+        || query.session.is_some() != query.epoch.is_some()
+        || (query.session.is_some() && query.target_ns.is_none())
         || query.wait > 1
         || (query.wait == 1 && query.after_bytes.is_none())
     {
@@ -166,9 +179,6 @@ fn read_track(
     if !meta.is_file() {
         return Err(StatusCode::NOT_FOUND);
     }
-    if meta.len() > MAX_TRACK_BYTES {
-        return Err(StatusCode::PAYLOAD_TOO_LARGE);
-    }
     // An append-only stream keeps its identity while its byte count grows.
     // A replacement or truncation requires a new initial snapshot.
     let tag = format!("\"{:x}-{:x}\"", meta.dev(), meta.ino());
@@ -191,16 +201,27 @@ fn read_track(
         )
             .into_response());
     }
-    let mut bytes = vec![0; (end - start) as usize];
-    file.seek(SeekFrom::Start(start))
-        .and_then(|_| file.read_exact(&mut bytes))
-        .map_err(|_| StatusCode::CONFLICT)?;
     let (mime, body) = match query.target_ns {
-        Some(ns) => (
-            "application/json",
-            renderer(&bytes, ns).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?,
+        Some(ns) => {
+            let stream = query.session.zip(query.epoch);
+            if end < 8 {
+                return Err(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            let (header, span, checkpoint) =
+                index::ranges(&mut file, &meta, end, ns, stream).map_err(status)?;
+            if header.end - header.start + (span.end - span.start) > 64 << 20 {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            (
+                "application/json",
+                renderer(&mut file, header, span, ns, Some(checkpoint))
+                    .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?,
+            )
+        }
+        None => (
+            "application/octet-stream",
+            index::page(&mut file, start, end).map_err(status)?,
         ),
-        None => ("application/octet-stream", bytes),
     };
     let mut response = (
         [
@@ -211,6 +232,11 @@ fn read_track(
         body,
     )
         .into_response();
+    if query.target_ns.is_none() {
+        response
+            .headers_mut()
+            .insert("x-backmux-behavior-length", end.into());
+    }
     if query.target_ns.is_none() && query.after_bytes.is_none() {
         if let Some(ns) = run_start(&path) {
             response

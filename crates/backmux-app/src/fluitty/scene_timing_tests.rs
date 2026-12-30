@@ -562,7 +562,7 @@ fn browser_projection_replays_real_sidecar_and_rejects_invalid_cuts() {
         frames.push(scene.engine.simulation_digest().to_hex());
     }
     let render = |i: usize| {
-        let bytes = crate::fluitty::behavior_frame(&bytes, i as u64 * 16_000_000).unwrap();
+        let bytes = crate::fluitty::behavior_frame(&bytes, i as u64 * 16_000_000, None).unwrap();
         let frame: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(frame["tick"], i.to_string());
         assert_eq!(frame["digest"], frames[i]);
@@ -572,7 +572,7 @@ fn browser_projection_replays_real_sidecar_and_rejects_invalid_cuts() {
     let end = render(12);
     assert_ne!(render(3)["cells"], end["cells"]);
     assert_eq!(end, render(12));
-    assert!(crate::fluitty::behavior_frame(&bytes, u64::MAX).is_none());
+    assert!(crate::fluitty::behavior_frame(&bytes, u64::MAX, None).is_none());
     // A valid CRC alone cannot authorize a fabricated continuation.
     use behavior_sidecar::{decode_sidecar_chunks, encode_sidecar_chunk, SidecarRecord};
     let mut records = decode_sidecar_chunks(&bytes).unwrap();
@@ -584,10 +584,14 @@ fn browser_projection_replays_real_sidecar_and_rejects_invalid_cuts() {
     };
     *simulation_digest = Some("00".repeat(32));
     let bad = encode_sidecar_chunk(42, 1, &records).unwrap();
-    assert!(crate::fluitty::behavior_frame(&bad, 192_000_000).is_none());
+    assert!(crate::fluitty::behavior_frame(&bad, 192_000_000, None).is_none());
     records.remove(2);
     let gap = encode_sidecar_chunk(42, 1, &records).unwrap();
-    assert!(crate::fluitty::behavior_frame(&gap, 48_000_000).is_none());
+    assert!(crate::fluitty::behavior_frame(&gap, 48_000_000, None).is_none());
     *bytes.last_mut().unwrap() ^= 1;
-    assert!(crate::fluitty::behavior_frame(&bytes, 0).is_none());
+    assert!(crate::fluitty::behavior_frame(&bytes, 0, None).is_none());
 }
+
+#[cfg(feature = "web")]
+#[path = "behavior_archive_tests.rs"]
+mod archive_tests;

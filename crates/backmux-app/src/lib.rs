@@ -239,7 +239,7 @@ mod entry {
             let _ = backmux::api::install_log_reader(super::log_reader::open);
             let _ = backmux::api::install_renderer(super::recordings::render);
             #[cfg(all(feature = "web", feature = "fx"))]
-            let _ = backmux::web::install_behavior_renderer(super::fluitty::behavior_frame);
+            let _ = backmux::web::install_behavior_renderer(super::fluitty::render_archive);
         }
         if argc >= 2 {
             let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();

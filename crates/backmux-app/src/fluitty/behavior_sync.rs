@@ -110,6 +110,23 @@ impl LiveBehaviorSync {
         }
     }
 
+    // Only an archive index which checked every sequence before the selected
+    // checkpoint may bridge this gap. Live receivers never skip records.
+    pub(super) fn begin_indexed_checkpoint(&mut self, rec: &OrderedSidecarRecord) -> Option<()> {
+        let SidecarRecord::Checkpoint { cut_sequence, .. } = rec.record else {
+            return None;
+        };
+        if self.last_contiguous_seq != 1
+            || self.pending.len() != 1
+            || cut_sequence.checked_add(1)? != rec.key.sequence
+            || cut_sequence < 1
+        {
+            return None;
+        }
+        self.last_contiguous_seq = cut_sequence;
+        Some(())
+    }
+
     pub fn advance_terminal_ns(&mut self, committed_ns: u64) {
         self.terminal_ns = self.terminal_ns.max(committed_ns);
     }

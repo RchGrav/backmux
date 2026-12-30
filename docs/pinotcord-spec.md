@@ -15,7 +15,13 @@ Key invariants:
 - **Zero-cost silence (`0 B`):** Idle beats emit no records, no filler bytes, and no recurring background work.
 - **Never mutate live PTY output:** Capture observes bytes emitted to the terminal without rewriting, stripping, or masking terminal output.
 - **Lossless and directly reversible:** Both forward replay and backward rewind apply the same self-inverse cell XOR and undo operations.
-- **Zero sidecar files:** No `.skey`, `.ekey`, or `.sidecar` files are written alongside chunks.
+- **No required Pinot sidecars.** No `.skey`, `.ekey`, or `.sidecar` files are written alongside chunks.
+
+### Optional effects recording
+
+Backmux can record the display's FluiTTY scene in a sibling `<id>.fbeh`. This opt-in stream has its own FBEH v1 framing, simulation clock, source revisions and checkpoint index. It adds zero bytes to Pinot and requires no libth codec, search, copy, selection or terminal wire changes. A missing or incompatible track leaves the terminal playable. See the [record and HTTP contracts](fluitty/integration.md#behavioral-recording-and-playback) for the origin, ordered inputs, seek and failure behavior.
+
+A 100×30 blizzard with 32 one-cell edits produced 95,430,907 bytes on the earlier Linux probe. The sparse macOS regression wrote a 2,891,725-byte initial stream and added 32,926 bytes including progress, for 2,924,651 bytes total.
 
 ---
 

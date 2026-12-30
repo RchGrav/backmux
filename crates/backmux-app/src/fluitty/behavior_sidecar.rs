@@ -8,6 +8,8 @@
 mod codec;
 #[path = "behavior_sidecar_json.rs"]
 mod json_wire;
+#[cfg(all(test, feature = "web"))]
+pub(crate) use codec::DECODED;
 pub use codec::{decode_sidecar_chunks, encode_sidecar_chunk};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, OpenOptions};

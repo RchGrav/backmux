@@ -6,8 +6,10 @@ pub(crate) use retained::Paint;
 mod behavior_checkpoint;
 #[cfg(feature = "fx")]
 pub mod behavior_sidecar;
-#[cfg(all(feature = "web", feature = "fx"))]
+#[cfg(all(test, feature = "web", feature = "fx"))]
 pub(crate) use scene::behavior_frame;
+#[cfg(all(feature = "web", feature = "fx"))]
+pub(crate) use scene::render_archive;
 #[cfg(feature = "fx")]
 pub mod behavior_sync;
 #[cfg(feature = "fx")]

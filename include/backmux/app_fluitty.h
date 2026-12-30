@@ -93,7 +93,7 @@ void bm_scene_capture(const void *session, struct backmux_cell *copy, size_t len
  * dst_cap < packet_len, it returns packet_len WITHOUT popping so packets are never truncated;
  * otherwise it pops and copies the exact packet bytes and returns packet_len (0 if empty).
  * bm_scene_behavior_ingest_live feeds a drained FBEH v1 packet into the live LiveBehaviorSync
- * receiver (passing UINT64_MAX for terminal_ns uses the scene's monotonic simulation clock).
+ * receiver (UINT64_MAX selects the contiguous committed horizon).
  * bm_scene_behavior_status returns -1 detached, 0 Synced, 1 Lagging, 2 GapDetected. */
 bool bm_scene_behavior_attach(void *session, const char *pinot_path_utf8,
                               uint64_t session_id, uint64_t stream_epoch, uint16_t channel_id);
@@ -104,8 +104,12 @@ bool bm_scene_behavior_checkpoint(void *session, bool pre_boundary_input);
 bool bm_scene_behavior_seek(void *session, uint64_t target_ns, uint64_t *out_checkpoint_ns, size_t *out_suffix_count);
 int32_t bm_scene_behavior_status(const void *session, uint64_t *out_behavior_ns,
                                  uint64_t *out_missing_start, uint64_t *out_missing_end);
-/* Opt-in recording playback sidecar reader/seeker backed by LiveBehaviorSync.
- * Returns NULL when disabled or when no compatible <stem>.fbeh exists (terminal playback continues). */
+/* Open validates the StreamStart header. NULL means disabled, missing or invalid.
+ * origin_ns is the timeline_id supplied by the recording session. Seek takes
+ * simulation nanoseconds and validates the indexed checkpoint and input suffix.
+ * A checkpoint covers its own cut even before the first Progress. A failed
+ * seek leaves terminal playback available and invalidates the rendered frame.
+ * Drop the owned player after use. See docs/fluitty/integration.md. */
 void *bm_behavior_player_open(const char *pinot_path_utf8, bool enabled);
 bool bm_behavior_player_seek(void *player, uint64_t target_ns, uint64_t *out_checkpoint_ns, size_t *out_suffix_count);
 void bm_behavior_player_drop(void *player);

@@ -122,15 +122,21 @@ pub(super) unsafe extern "C" fn bm_scene_scroll(
     let x = |v: i32| v.clamp(0, i32::from(cols)) as u16;
     let y = |v: i32| v.clamp(0, i32::from(rows)) as u16;
     if x(left) < x(right) && y(top) < y(bottom) && lines > 0 {
-        scene.engine.apply_env_impulse(EnvImpulse::ScrollUpdraft {
+        let impulse = EnvImpulse::ScrollUpdraft {
             col_start: x(left),
             col_end: x(right),
             top_row: y(top),
             bottom_row: y(bottom),
             lines_up: u16::try_from(lines).unwrap_or(u16::MAX),
-        });
+        };
+        scene.engine.apply_env_impulse(impulse);
         if scene.sidecar.is_attached() {
-            let _ = scene.record_behavior_checkpoint(false);
+            let now = scene.engine.world().sim_time_ns();
+            let payload = serde_json::json!({"LayoutOrSupportChange": {
+                "cols": cols, "rows": rows, "playable_bounds": scene.engine.ground_bounds(),
+                "support_revision": scene.revision.commit_seq, "updraft": impulse, "applied_ns": now
+            }});
+            scene.record_global(now, payload.to_string());
         }
     }
 }

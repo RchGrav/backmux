@@ -202,6 +202,7 @@ export class BehaviorTrack {
   #highest = 0n
   #pending = new Map()
   #archive = []
+  #checkpoints = []
 
   constructor(enabled = true) {
     if (!enabled) this.status = 'Disabled'
@@ -221,6 +222,7 @@ export class BehaviorTrack {
           this.session = entry.session
           this.epoch = entry.epoch
           this.#archive = []
+          this.#checkpoints = []
           this.#pending.clear()
           this.sequence = this.#highest = this.horizon = 0n
         }
@@ -236,6 +238,11 @@ export class BehaviorTrack {
           }
           const through = rec.committed ?? rec.cut
           if (through > this.horizon) this.horizon = through
+          if (rec.kind === 'Checkpoint') {
+            const previous = this.#checkpoints.at(-1)
+            check(previous === undefined || this.#archive[previous].ns <= rec.ns)
+            this.#checkpoints.push(this.#archive.length)
+          }
           if (rec.kind !== 'StreamStart') this.#archive.push(rec)
         }
         if (this.#pending.size > 256) {
@@ -253,8 +260,15 @@ export class BehaviorTrack {
   seek(target) {
     target = uint(target)
     if (this.status !== 'Active' || target > this.horizon) return null
-    const i = this.#archive.findLastIndex((rec) => rec.kind === 'Checkpoint' && rec.ns <= target)
-    if (i === -1) return null
+    let lo = 0,
+      hi = this.#checkpoints.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (this.#archive[this.#checkpoints[mid]].ns <= target) lo = mid + 1
+      else hi = mid
+    }
+    if (!lo) return null
+    const i = this.#checkpoints[lo - 1]
     const cp = this.#archive[i]
     let { steps, p, q, remainder, ns } = cp
     const advance = (to) => {

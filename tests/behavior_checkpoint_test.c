@@ -42,6 +42,8 @@ static void drain(void *producer, void *remote, int ms) {
     }
 }
 
+#include "behavior_growth_test.h"
+
 static void verify(void *player, const char *path, uint64_t ms, const Frame expected) {
     uint64_t checkpoint_ns = UINT64_MAX;
     size_t suffix = SIZE_MAX;
@@ -110,6 +112,68 @@ static void run(const char *path, float wind, Frame cut) {
     bm_present_drop(sink);
 }
 
+static bool living_type(const char *path, int start_ms) {
+    void *sink = NULL;
+    present(&sink);
+    struct bm_scene_input input = {.percent = 100};
+    for (int ms = 0; ms <= 192; ms += 16) {
+        input.now = ms;
+        input.living = ms == 0;
+        assert(bm_scene_prepare(sink, &input, ROWS, COLS, base, chrome, backmux_marks));
+        if (ms == start_ms) {
+            assert(bm_scene_behavior_attach(sink, path, 43, 1, 1));
+            if (ms) assert(bm_scene_behavior_checkpoint(sink, false));
+        }
+        present(&sink);
+    }
+    Frame live, replay;
+    memcpy(live, base, sizeof live);
+    bm_scene_capture(sink, live, COUNT);
+    void *player = bm_behavior_player_open(path, true);
+    assert(player);
+    uint64_t checkpoint_ns = UINT64_MAX;
+    size_t suffix = SIZE_MAX;
+    uint8_t digest[32];
+    memcpy(replay, base, sizeof replay);
+    bool sought = bm_behavior_player_seek(player, 192000000, &checkpoint_ns, &suffix);
+    if (sought) {
+        assert(checkpoint_ns == (uint64_t)start_ms * 1000000);
+        assert(bm_behavior_player_render(player, replay, ROWS, COLS, digest, backmux_marks));
+    }
+    size_t changed = 0, differences = 0;
+    for (size_t i = 0; i < COUNT; ++i) {
+        changed += live[i].ch != base[i].ch;
+        differences += memcmp(&live[i], &replay[i], sizeof live[i]) != 0;
+    }
+    fprintf(stderr, "Living Type %d -> 192 ms: seek %d, %zu changed glyphs, %zu mismatches\n",
+            start_ms, sought, changed, differences);
+    assert(changed > 15);
+    /* Extend the same open handle after the checkpoint-only seek. */
+    size_t edit = 10 * COLS + 17;
+    uint32_t previous = base[edit].ch;
+    base[edit].ch = 'Z';
+    input.now = 208;
+    assert(bm_scene_prepare(sink, &input, ROWS, COLS, base, chrome, backmux_marks));
+    present(&sink);
+    Frame next;
+    memcpy(next, base, sizeof next);
+    bm_scene_capture(sink, next, COUNT);
+    bm_scene_behavior_detach(sink);
+    bm_present_drop(sink);
+    memcpy(replay, base, sizeof replay);
+    assert(bm_behavior_player_seek(player, 208000000, &checkpoint_ns, &suffix));
+    assert(checkpoint_ns == (uint64_t)start_ms * 1000000 && suffix > 0);
+    assert(bm_behavior_player_render(player, replay, ROWS, COLS, digest, backmux_marks));
+    assert(!memcmp(next, replay, sizeof next));
+    base[edit].ch = previous;
+    memcpy(replay, base, sizeof replay);
+    assert(bm_behavior_player_seek(player, 192000000, &checkpoint_ns, &suffix));
+    assert(bm_behavior_player_render(player, replay, ROWS, COLS, digest, backmux_marks));
+    assert(!memcmp(live, replay, sizeof live));
+    bm_behavior_player_drop(player);
+    return sought && differences == 0;
+}
+
 int backmux_cli_main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -127,5 +191,11 @@ int backmux_cli_main(int argc, char **argv) {
         differences += memcmp(&left[i], &right[i], sizeof left[i]) != 0;
     assert(differences >= 200);
     fprintf(stderr, "Opposite winds differ in %zu cells at %d ms\n", differences, CUT);
+    growth();
+    for (size_t i = 0; i < COUNT; ++i) base[i].ch = ' ';
+    for (size_t i = 0; i < 15; ++i) base[10 * COLS + 15 + i].ch = 'A' + i;
+    bool from_start = living_type("living-start.pinot", 0);
+    bool mid_plan = living_type("living-mid.pinot", 192);
+    assert(from_start && mid_plan);
     return 0;
 }

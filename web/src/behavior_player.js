@@ -2,8 +2,8 @@ import { BehaviorTrack } from './behavior.js'
 
 const statusOf = (code) => {
   if (code === 404) return 'Absent'
-  if (code === 401 || code === 403 || code === 413) return 'Disabled'
-  if (code === 429 || code === 409) return 'Lagging'
+  if (code === 401 || code === 403) return 'Disabled'
+  if (code === 429 || code === 409 || code === 413) return 'Lagging'
   return 'Corrupt'
 }
 
@@ -12,7 +12,8 @@ const statusOf = (code) => {
 export class BehaviorPlayer {
   #track = new BehaviorTrack()
   #abort = new AbortController()
-  #offset = 0
+  #offset = 0n
+  #snapshotEnd = 0n
   #etag
   #pinotStart = 0n
   #position = 0n
@@ -50,7 +51,7 @@ export class BehaviorPlayer {
         if (res.status === 409 && this.#offset) {
           this.#track = new BehaviorTrack()
           this.#etag = this.#last = this.#wanted = undefined
-          this.#offset = 0
+          this.#offset = this.#snapshotEnd = 0n
           this.present('Lagging')
           continue
         }
@@ -61,7 +62,12 @@ export class BehaviorPlayer {
           this.present(this.#track.status)
           return
         }
-        if (!this.#offset) this.#pinotStart = BigInt(res.headers.get('X-Backmux-Pinot-Start-Ns') || '0')
+        if (!this.#offset) {
+          this.#pinotStart = BigInt(res.headers.get('X-Backmux-Pinot-Start-Ns') || '0')
+          // Each response ends on a complete FBEH chunk. Index the startup
+          // snapshot before rendering, even if more data arrives as we read.
+          this.#snapshotEnd = BigInt(res.headers.get('X-Backmux-Behavior-Length') || '0')
+        }
         this.#etag = res.headers.get('ETag')
         const bytes = new Uint8Array(await res.arrayBuffer())
         if (this.#abort.signal.aborted) return
@@ -71,7 +77,7 @@ export class BehaviorPlayer {
           this.present(this.#track.status)
           return
         }
-        this.#offset += bytes.length
+        this.#offset += BigInt(bytes.length)
         this.seek(this.#position, this.#live)
       }
     } catch {
@@ -86,7 +92,7 @@ export class BehaviorPlayer {
     this.#live = live
     this.#position = elapsed
     const track = this.#track
-    if (track.status !== 'Active' || this.#abort.signal.aborted) return
+    if (track.status !== 'Active' || this.#abort.signal.aborted || this.#offset < this.#snapshotEnd) return
     const start = this.#pinotStart && track.origin > this.#pinotStart ? track.origin - this.#pinotStart : 0n
     // A silent terminal need not produce new frames for behavior to advance.
     const target = live ? track.horizon : elapsed - start
@@ -108,7 +114,9 @@ export class BehaviorPlayer {
     this.#rendering = true
     const cut = this.#wanted
     try {
-      const res = await this.#fetch('?target_ns=' + cut.target + '&through_bytes=' + cut.through)
+      const res = await this.#fetch(
+        `?target_ns=${cut.target}&through_bytes=${cut.through}&session=${cut.session}&epoch=${cut.epoch}`,
+      )
       const frame = res.ok ? await res.json() : null
       // While the source advances, show each completed live cut and
       // coalesce the backlog. Seeks and new epochs invalidate old renders.

@@ -5,10 +5,11 @@ use behavior_sync::{apply_sidecar_record_to_session, LiveBehaviorSync};
 
 pub(super) struct Receiver {
     pub sync: LiveBehaviorSync,
-    cursor: Option<(behavior_sidecar::SidecarKey, u64)>,
+    source: behavior_source::Source,
+    cursor: Option<(behavior_sidecar::SidecarKey, u64, usize, bool)>,
 }
 
-fn engine(
+pub(super) fn engine(
     cols: u16,
     rows: u16,
     seed: u64,
@@ -38,7 +39,11 @@ fn engine(
 
 impl Receiver {
     pub fn new(sync: LiveBehaviorSync) -> Self {
-        Self { sync, cursor: None }
+        Self {
+            sync,
+            source: Default::default(),
+            cursor: None,
+        }
     }
 
     fn start(&self) -> Option<(u16, u16, u64, u64)> {
@@ -70,19 +75,19 @@ impl Receiver {
         &self,
         rec: &OrderedSidecarRecord,
         scheduler: Arc<FluittyScheduler>,
-    ) -> Option<HostEngineSession> {
+    ) -> Option<(HostEngineSession, behavior_source::Source)> {
         let (cols, rows, seed, _) = self.start()?;
         let cp = rec.record.checkpoint()?;
         if cp.cut_sequence.checked_add(1)? != rec.key.sequence {
             return None;
         }
         let mut session = engine(cols, rows, seed, scheduler.clone())?;
-        behavior_source::restore(&mut session, &cp)?;
+        let mut source = behavior_source::restore(&mut session, &cp)?;
         // Host canvas dimensions are independent from the restored world.
         let viewport = session.world().viewport();
         if viewport != (cols, rows) {
             session = engine(viewport.0, viewport.1, seed, scheduler)?;
-            behavior_source::restore(&mut session, &cp)?;
+            source = behavior_source::restore(&mut session, &cp)?;
         }
         if session.world().primary_clock().to_phase_clock() != cp.clock_phase
             || session.world().rng_streams_snapshot() != cp.rng_state
@@ -90,11 +95,11 @@ impl Receiver {
         {
             return None;
         }
-        Some(session)
+        Some((session, source))
     }
 
-    /// A live cursor can only extend its committed prefix. Every arbitrary seek
-    /// starts with a fresh canvas and world, even on a repeated or reverse cut.
+    /// Extend a committed prefix in place. Reverse seeks and speculative
+    /// sub-frame previews must start at the selected checkpoint.
     pub fn replay(
         &mut self,
         session: &mut HostEngineSession,
@@ -111,13 +116,16 @@ impl Receiver {
         let mut sequence = cp.key.sequence;
         let mut count = 0;
         let mut now = cut_ns;
-        if let Some((_, seq)) = self.cursor.take().filter(|(key, _)| {
-            live && *key == cp.key && session.world().primary_clock().sim_time_ns() <= target
+        if let Some((_, seq, prior, _)) = self.cursor.take().filter(|(key, _, _, mode)| {
+            live == *mode
+                && *key == cp.key
+                && session.world().primary_clock().sim_time_ns() <= target
         }) {
+            count = prior;
             sequence = seq;
             now = session.world().primary_clock().sim_time_ns();
         } else {
-            *session = self.restore(cp, session.world().scheduler().clone())?;
+            (*session, self.source) = self.restore(cp, session.world().scheduler().clone())?;
         }
         while let Some(rec) = self.sync.record(sequence.checked_add(1)?) {
             let ns = rec
@@ -125,12 +133,17 @@ impl Receiver {
                 .checked_mul(SIDECAR_BEAT_NS)?
                 .checked_add(rec.offset_ns)?;
             match &rec.record {
-                SidecarRecord::ActiveInput { payload_json, .. } => {
-                    let value = serde_json::from_str::<serde_json::Value>(payload_json).ok()?;
+                SidecarRecord::ActiveInput {
+                    payload_json,
+                    source_revision,
+                    ..
+                } => {
+                    let mut value = serde_json::from_str::<serde_json::Value>(payload_json).ok()?;
                     // Acquisition and enqueue instants differ for timed waypoints.
                     let applied = value
                         .get("EnvironmentValue")
-                        .or_else(|| value.get("PointerPath"))?
+                        .or_else(|| value.get("PointerPath"))
+                        .or_else(|| value.get("LayoutOrSupportChange"))?
                         .get("applied_ns")
                         .and_then(|v| v.as_u64())
                         .unwrap_or(ns);
@@ -146,7 +159,10 @@ impl Receiver {
                         session.world_mut().step_ns(applied - now);
                         now = applied;
                     }
-                    if !apply_sidecar_record_to_session(session, rec) {
+                    if let Some(change) = value.get_mut("LayoutOrSupportChange") {
+                        self.source
+                            .apply(session, (*source_revision)?.into(), change)?;
+                    } else if !apply_sidecar_record_to_session(session, rec) {
                         return None;
                     }
                     count += 1;
@@ -183,7 +199,7 @@ impl Receiver {
         if session.world().primary_clock().sim_time_ns() != target {
             return None;
         }
-        self.cursor = Some((cp.key, sequence));
+        self.cursor = (target == now).then_some((cp.key, sequence, count, live));
         Some((cut_ns, count))
     }
 }
@@ -195,11 +211,17 @@ pub(super) struct BehaviorPlayer {
 }
 
 impl BehaviorPlayer {
-    pub fn open(records: Vec<OrderedSidecarRecord>) -> Option<Self> {
+    pub(super) fn open_range(
+        records: Vec<OrderedSidecarRecord>,
+        checkpoint: Option<u64>,
+    ) -> Option<Self> {
         let key = records.last()?.key;
         let mut sync =
             LiveBehaviorSync::new(key.session_id, key.stream_epoch, records.len().max(64), 16);
         for record in records {
+            if checkpoint == Some(record.key.sequence) {
+                sync.begin_indexed_checkpoint(&record)?;
+            }
             if record.key.session_id == key.session_id
                 && record.key.stream_epoch == key.stream_epoch
                 && !sync.ingest_record(record)
@@ -218,10 +240,23 @@ impl BehaviorPlayer {
         })
     }
 
+    pub(super) fn append(&mut self, bytes: &[u8]) -> Option<()> {
+        let sync = &mut self.receiver.sync;
+        for record in behavior_sidecar::decode_sidecar_chunks(bytes).ok()? {
+            if !sync.ingest_record(record) || sync.consume_contiguous_through(u64::MAX) != 1 {
+                return None;
+            }
+        }
+        Some(())
+    }
+
     pub fn seek(&mut self, target: u64) -> Option<(u64, usize)> {
         let mut session = match self.session.take() {
             Some(session) => session,
-            None => engine(1, 1, 0, shared_host_scheduler())?,
+            None => {
+                self.receiver.cursor = None;
+                engine(1, 1, 0, shared_host_scheduler())?
+            }
         };
         let cut = self.receiver.replay(&mut session, target, false)?;
         self.session = Some(session);
@@ -246,14 +281,16 @@ impl BehaviorPlayer {
             })
         };
         for (i, j) in indices() {
-            base[j] = convert(&out[i], marks, SemanticFlags(0), &mut table)?;
+            base[j] = retained::source_cell(&out[i], marks, 0, &mut table)?;
         }
         let cells = session.compose_cells(Some(0), h, w, &base, &[], None);
         for (i, j) in indices() {
+            // Only the engine can grant a foreground lease. Apply it to the
+            // recorded glyph, never to unrelated text at the same position.
             if cells[j] != base[j]
                 && out[i].width == 1
-                && matches!(out[i].ch, 0 | 32)
                 && out[i].marks == 0
+                && (matches!(out[i].ch, 0 | 32) || self.receiver.source.matches(j, &base[j]))
             {
                 write_effect_cell(&mut out[i], cells[j], &base[j]);
             }
@@ -262,9 +299,21 @@ impl BehaviorPlayer {
     }
 }
 
+#[cfg(all(feature = "web", test))]
+pub(crate) fn behavior_frame(
+    bytes: &[u8],
+    target_ns: u64,
+    checkpoint: Option<u64>,
+) -> Option<Vec<u8>> {
+    let mut player = BehaviorPlayer::open_range(
+        behavior_sidecar::decode_sidecar_chunks(bytes).ok()?,
+        checkpoint,
+    )?;
+    project(&mut player, target_ns)
+}
+
 #[cfg(feature = "web")]
-pub(crate) fn behavior_frame(bytes: &[u8], target_ns: u64) -> Option<Vec<u8>> {
-    let mut player = BehaviorPlayer::open(behavior_sidecar::decode_sidecar_chunks(bytes).ok()?)?;
+pub(super) fn project(player: &mut BehaviorPlayer, target_ns: u64) -> Option<Vec<u8>> {
     let (checkpoint_ns, suffix_count) = player.seek(target_ns)?;
     let session = player.session.as_ref()?;
     let (cols, rows) = session.world().viewport();

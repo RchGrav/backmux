@@ -7,6 +7,7 @@ import { connection } from '../src/connection.js'
 
 const url = connection('https://backmux.test').behavior('example/1')
 const origin = 1_797_777_777_777_777_777n
+const session = 9_007_199_254_740_993n
 const beat = 62_500_000n
 
 // Independent binary writer for FBEH v1, including unquoted u64 JSON fields.
@@ -18,7 +19,12 @@ function varint(n) {
 
 function packet(seq, ns, data, epoch = 1) {
   const tag = ['StreamStart', 'ActiveInput', 'Progress', 'Checkpoint'].indexOf(data.kind)
-  const raw = Buffer.from(JSON.stringify(data).replace('"ORIGIN"', String(origin)))
+  const raw = Buffer.from(
+    JSON.stringify(data)
+      .replace('"ORIGIN"', String(origin))
+      .replace('"SESSION"', String(session))
+      .replace('"EPOCH"', String(epoch)),
+  )
   const frame = Buffer.from([
     ...varint(2n * (ns / beat)),
     1,
@@ -34,7 +40,7 @@ function packet(seq, ns, data, epoch = 1) {
   checksum.writeUInt32LE(crc32(frame))
   return Buffer.concat([
     Buffer.from('FBEH'),
-    Buffer.from([1, 0, 42, epoch, ...varint(BigInt(frame.length))]),
+    Buffer.from([1, 0, ...varint(session), ...varint(BigInt(epoch)), ...varint(BigInt(frame.length))]),
     frame,
     checksum,
   ])
@@ -46,8 +52,8 @@ const start = (epoch = 1) =>
     0n,
     {
       kind: 'StreamStart',
-      session_id: 42,
-      stream_epoch: epoch,
+      session_id: 'SESSION',
+      stream_epoch: 'EPOCH',
       timeline_id: 'ORIGIN',
       engine_semantics_version: 1,
       world_dims: { rows: 2, cols: 4 },
@@ -185,6 +191,7 @@ test('HTTP failures never request a behavioral frame', async (t) => {
   for (const [code, state] of [
     [403, 'Disabled'],
     [404, 'Absent'],
+    [413, 'Lagging'],
     [422, 'Corrupt'],
   ]) {
     request.mock.mockImplementation(async () => new Response(null, { status: code }))
@@ -195,7 +202,106 @@ test('HTTP failures never request a behavioral frame', async (t) => {
     client.close()
     assert.deepEqual(states, [state])
   }
-  assert.equal(request.mock.calls.length, 3)
+  assert.equal(request.mock.calls.length, 4)
+})
+
+test('bounded FBEH reads index 32 support edits before rendering, then seek backwards', async (t) => {
+  const step = 16_000_000n
+  const slices = [Buffer.concat([start(), cp(2, 0n)])]
+  for (let i = 1; i <= 32; ++i) {
+    const ns = BigInt(i) * step
+    const edit = input(2 * i + 1, ns, {
+      LayoutOrSupportChange: { support_revision: i, cols: 100, rows: 30, edits: [[i, 'A']] },
+    })
+    slices.push(Buffer.concat([edit, progress(2 * i + 2, ns)]))
+  }
+  const total = slices.reduce((n, bytes) => n + bytes.length, 0)
+  const offsets = []
+  const cuts = []
+  const states = []
+  let notify = Promise.withResolvers()
+  const client = new BehaviorPlayer(url, (status, result) => {
+    states.push([status, result?.target_ns])
+    notify.resolve()
+  })
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    const query = url.searchParams
+    if (query.has('target_ns')) {
+      const ns = BigInt(query.get('target_ns'))
+      cuts.push([ns, query.get('through_bytes')])
+      return frame(ns, { suffix_count: Number(ns / step) })
+    }
+    const bytes = slices[offsets.length]
+    offsets.push([query.get('after_bytes'), opts.headers['If-Match']])
+    if (!bytes) return new Response(null, { status: 204 })
+    // Simulate a terminal repaint between consecutive archive reads.
+    client.seek(0n, true)
+    return new Response(bytes, {
+      headers: { ...head.headers, 'X-Backmux-Behavior-Length': String(total) },
+    })
+  })
+  await client.connect()
+  await notify.promise
+  notify = Promise.withResolvers()
+  client.seek(8n * step + 101n)
+  await notify.promise
+  client.close()
+  assert.deepEqual(offsets.shift(), [null, undefined])
+  let end = 0
+  for (const bytes of slices) {
+    end += bytes.length
+    assert.deepEqual(offsets.shift(), [String(end), '"file"'])
+  }
+  assert.deepEqual(offsets, [])
+  assert.deepEqual(cuts, [
+    [32n * step, String(total)],
+    [8n * step, String(total)],
+  ])
+  assert.deepEqual(states, [
+    ['Active', '512000000'],
+    ['Active', '128000000'],
+  ])
+})
+
+test('large initial archive continues by byte offset and resets on replacement', async (t) => {
+  const requests = []
+  const states = []
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    requests.push([url.search, opts.headers['If-Match']])
+    if (requests.length === 1) {
+      return new Response(initial, {
+        headers: { ...head.headers, 'X-Backmux-Behavior-Length': '95430907' },
+      })
+    }
+    return new Response(null, { status: requests.length === 2 ? 409 : 404 })
+  })
+  const client = new BehaviorPlayer(url, (state) => states.push(state))
+  await client.connect()
+  client.close()
+  assert.deepEqual(requests, [
+    ['', undefined],
+    ['?after_bytes=' + initial.length + '&wait=1', '"file"'],
+    ['', undefined],
+  ])
+  assert.deepEqual(states, ['Lagging', 'Absent'])
+})
+
+test('replay requests identify the latest session and epoch with exact u64 values', async (t) => {
+  const epoch = 18_446_744_073_709_551_615n
+  const bytes = Buffer.concat([initial, start(epoch), cp(2, 0n, epoch)])
+  const renders = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (!url.search) return new Response(bytes, head)
+    if (url.searchParams.has('after_bytes')) return new Response(null, { status: 204 })
+    renders.push(Object.fromEntries(url.searchParams))
+    return frame(0n)
+  })
+  const client = new BehaviorPlayer(url, () => {})
+  await client.connect()
+  client.close()
+  assert.deepEqual(renders, [
+    { target_ns: '0', through_bytes: String(bytes.length), session: String(session), epoch: String(epoch) },
+  ])
 })
 
 test('forward and reverse verify server cut, clock and checkpoint digest', async (t) => {
@@ -211,6 +317,8 @@ test('forward and reverse verify server cut, clock and checkpoint digest', async
     assert.equal(opts.headers['If-Match'], '"file"')
     if (url.searchParams.has('after_bytes')) return new Response(null, { status: 204 })
     assert.equal(url.searchParams.get('through_bytes'), String(initial.length))
+    assert.equal(url.searchParams.get('session'), String(session))
+    assert.equal(url.searchParams.get('epoch'), '1')
     const ns = BigInt(url.searchParams.get('target_ns'))
     return frame(ns)
   })

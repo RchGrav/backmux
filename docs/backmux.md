@@ -166,6 +166,16 @@ The LCD, recorded pointer, live client and search are separate choices.
 Ctrl-Space R cycles mux capture through screen, screen with effects, and
 off. Open Ended in Record Manager to find `compositor_<pid>`.
 For a demo with effects from the first frame, use `backmux shell --record-compositor-fx`.
+
+To replay effects independently of the screen capture, start an effects-enabled
+console with `BACKMUX_BEHAVIOR_SIDECAR=/private/path/demo.pinot`. Backmux appends
+to `demo.fbeh` and uses that file for native playback. Choose a private location
+because the track includes text from the displayed console. Set the variable to
+`1` for live following without a disk writer and native playback from each pane's
+own track. Leave it unset for ordinary terminal playback. Web operators can add
+`behavior=1` to the query string to follow a recording in the store.
+See [FluiTTY recording and HTTP access](fluitty/integration.md#behavioral-recording-and-playback).
+
 For an ACP conversation, select the broker in Running or Ended.
 Press `p` to play the masked prompts, replies and tool titles.
 Press `x` to export. For a recording, the export starts with clip

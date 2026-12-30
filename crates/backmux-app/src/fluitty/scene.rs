@@ -1,6 +1,8 @@
 //! Plan controls for one displayed terminal. Only FluiTTY owns material,
 //! particles, glyph leases, simulation time and presentation damage.
 use super::*;
+#[path = "behavior_archive.rs"]
+mod archive;
 #[path = "behavior_source.rs"]
 mod behavior_source;
 #[path = "environment.rs"]
@@ -10,6 +12,8 @@ mod replay;
 #[path = "scene_behavior.rs"]
 mod scene_behavior;
 #[cfg(feature = "web")]
+pub(crate) use archive::render_archive;
+#[cfg(all(test, feature = "web"))]
 pub(crate) use replay::behavior_frame;
 #[path = "surfaces.rs"]
 mod surfaces;
@@ -64,6 +68,7 @@ pub(super) struct Scene {
     pub(super) hidden: bool,
     pub(super) visibility_changed: bool,
     pub(super) sidecar: behavior_sidecar::SidecarRecorder,
+    checkpoint_ns: u64,
     follower: Option<Box<Sink>>,
     receiver: Option<Box<replay::Receiver>>,
 }
@@ -145,6 +150,7 @@ impl Scene {
                 1,
                 1,
             ),
+            checkpoint_ns: 0,
             follower: None,
             receiver: None,
         })
@@ -328,7 +334,7 @@ unsafe extern "C" fn bm_scene_prepare(
                 &mut scene.dirty,
             )?;
         }
-        scene.sync_views(
+        let edits = scene.sync_views(
             views,
             rows,
             cols,
@@ -337,12 +343,20 @@ unsafe extern "C" fn bm_scene_prepare(
             marks,
             borders,
         )?;
-        // A changed support map is terminal-dependent. Anchor it before the next integration.
-        if scene.sidecar.is_attached()
-            && (previous_revision != scene.revision
-                || previous_bounds != scene.engine.world().ground_bounds())
-        {
-            let _ = scene.record_behavior_checkpoint(true);
+        if scene.sidecar.is_attached() {
+            if previous_revision.buffer_epoch != scene.revision.buffer_epoch
+                || previous_bounds != scene.engine.world().ground_bounds()
+            {
+                // Geometry changes also invalidate leases and resize the canvas.
+                let _ = scene.record_behavior_checkpoint(true);
+            } else if previous_revision != scene.revision {
+                let elapsed = if scene.due.is_some_and(|d| input.now >= d) {
+                    (input.now - scene.last).clamp(0, 250) as u64
+                } else {
+                    0
+                };
+                scene.record_source_edits(&edits, elapsed)?;
+            }
         }
         scene.advance(input)
     };

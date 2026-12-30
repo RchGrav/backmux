@@ -266,8 +266,14 @@ async fn behavior_route_limits_archive_access_and_resumes_by_byte_offset() {
         )
     };
     let mut operator = session(Role::Operator);
-    super::super::install_behavior_renderer(|bytes, ns| {
-        (bytes == b"FBEH-suffix").then(|| format!(r#"{{"target_ns":"{ns}"}}"#).into_bytes())
+    // Frame the original suffix as the checkpoint payload. The mock renderer
+    // must receive exactly the indexed prefix even with a later append.
+    const HEAD: &[u8] = b"FBEH\x01\x00\x2a\x01\x08\x00\x01\x02\x00\x00\x00\x01\x00CRC!";
+    const CUT: &[u8] = b"FBEH\x01\x00\x2a\x01\x13\x00\x01\x04\x00\x03\x00\x01\x0bFBEH-suffixCRC!";
+    super::super::install_behavior_renderer(|file, header, span, ns, sequence| {
+        assert_eq!(sequence, Some(2));
+        let bytes = crate::behavior_index::read_ranges(file, header, span).ok()?;
+        (bytes == [HEAD, CUT].concat()).then(|| format!(r#"{{"target_ns":"{ns}"}}"#).into_bytes())
     }).unwrap();
     assert_eq!(get(HeaderMap::new(), None, None).await.unwrap_err(), StatusCode::UNAUTHORIZED);
     assert_eq!(get(session(Role::Viewer), None, None).await.unwrap_err(), StatusCode::FORBIDDEN);
@@ -296,18 +302,29 @@ async fn behavior_route_limits_archive_access_and_resumes_by_byte_offset() {
     let (suffix, ()) = tokio::join!(bounded, append);
     let suffix = suffix.unwrap().unwrap();
     assert_eq!(&to_bytes(suffix.into_body(), 256).await.unwrap()[..], b"-suffix");
-    fs::write(&track, b"FBEH-suffix-more").unwrap();
+    fs::write(&track, [HEAD, CUT, b"-more"].concat()).unwrap();
+    let prefix = (HEAD.len() + CUT.len()) as u64;
     let frame = behavior_handler(
         State(state.clone()), operator.clone(), Path("demo".into()),
         Query(BehaviorQuery {
             target_ns: Some(9_007_199_254_740_993),
-            through_bytes: Some(11),
+            through_bytes: Some(prefix),
             ..Default::default()
         }),
     ).await.unwrap();
     assert_eq!(frame.headers()[header::CONTENT_TYPE], "application/json");
     assert_eq!(&to_bytes(frame.into_body(), 256).await.unwrap()[..], br#"{"target_ns":"9007199254740993"}"#);
-    assert_eq!(get(operator.clone(), None, Some(21)).await.unwrap_err(), StatusCode::CONFLICT);
+    assert_eq!(get(operator.clone(), None, Some(prefix + 10)).await.unwrap_err(), StatusCode::CONFLICT);
+    // A small tail remains readable even after the track crosses 64 MiB.
+    let after = (65_u64 << 20) + 77;
+    fs::File::options().write(true).open(&track).unwrap().set_len(after).unwrap();
+    {
+        use std::io::Write;
+        fs::File::options().append(true).open(&track).unwrap().write_all(b"next").unwrap();
+    }
+    let tail = get(operator.clone(), None, Some(after)).await.unwrap();
+    assert_eq!(tail.headers()["x-backmux-behavior-length"], (after + 4).to_string());
+    assert_eq!(&to_bytes(tail.into_body(), 4).await.unwrap()[..], b"next");
     fs::rename(&track, store.join("old.fbeh")).unwrap();
     fs::write(&track, b"FBEH-new").unwrap();
     assert_eq!(get(operator.clone(), None, Some(4)).await.unwrap_err(), StatusCode::CONFLICT);

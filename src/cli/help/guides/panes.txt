@@ -226,6 +226,15 @@ Each of the nine zones has its own settings for Slide and speed.
 The logarithmic slider has its midpoint at the default speed of 100%.
 The setting also affects zoom, chat movement and the agent pointer.
 
+Recording effects
+
+Ctrl-Space e opens Effects. To record a scene for replay, start the
+console with BACKMUX_BEHAVIOR_SIDECAR=/private/path/demo.pinot.
+Backmux writes demo.fbeh beside the recording. Protect this file like
+terminal output because it can contain displayed text.
+Set the variable to 1 for a live follower without writing a file.
+During playback, 1 looks for the selected pane's own .fbeh file.
+
 Local weather
 
 Backmux estimates the location from the console host's
