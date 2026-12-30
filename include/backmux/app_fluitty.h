@@ -69,7 +69,7 @@ struct bm_scene_input {
     float wind, celsius, rain;
     uint16_t percent;
     uint8_t severity;
-    bool snow, living, clear, snowman;
+    bool snow, living, clear, snowman, hidden;
     bool bar, names, local, thunder;
     uint8_t air;
     float sky[6];

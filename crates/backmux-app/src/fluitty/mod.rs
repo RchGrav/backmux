@@ -339,13 +339,21 @@ unsafe extern "C" fn bm_present_frame(
     // for this submission. There is only one byte stream and one ACK owner.
     #[cfg(feature = "fx")]
     let result = if let Some(scene) = &mut sink.scene {
-        std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
-        let result = scene
-            .engine
-            .present_composed(&frame, Some(&grid.runs), &want)
-            .map(|slice| send(slice.bytes, slice.batch_id, write));
-        std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
-        result
+        let runs = (!scene.visibility_changed).then_some(grid.runs.as_slice());
+        scene.visibility_changed = false;
+        if scene.hidden {
+            sink.presenter
+                .present_clean_frame(&frame, runs, &want)
+                .map(|slice| send(slice.bytes, slice.batch_id, write))
+        } else {
+            std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
+            let result = scene
+                .engine
+                .present_composed(&frame, runs, &want)
+                .map(|slice| send(slice.bytes, slice.batch_id, write));
+            std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
+            result
+        }
     } else {
         sink.presenter
             .present_clean_frame(&frame, Some(&grid.runs), &want)

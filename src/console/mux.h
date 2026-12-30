@@ -255,7 +255,7 @@ struct mux {
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
     void *presenter;
-    struct { int mode, percent; bool living, clear, snowman, grabbed; } scene;
+    struct { int mode, percent; bool living, clear, snowman, grabbed, hidden; } scene;
     bool output_failed;
     int trows, tcols;
     struct bm_feedback *feedback;

@@ -21,6 +21,7 @@ pub(super) struct Input {
     living: bool,
     clear: bool,
     snowman: bool,
+    hidden: bool,
     bar: bool,
     names: bool,
     local: bool,
@@ -51,6 +52,9 @@ pub(super) struct Scene {
     onset: i64,
     last: i64,
     due: Option<i64>,
+    uncapped: bool,
+    pub(super) hidden: bool,
+    pub(super) visibility_changed: bool,
 }
 
 impl Scene {
@@ -74,11 +78,12 @@ impl Scene {
     ) -> Option<Self> {
         profile.rows = rows;
         profile.cols = cols;
+        let uncapped = std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1");
         let engine = HostEngineSession::with_scheduler(
             1,
             profile,
             WorldConfig {
-                policy: if std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1") {
+                policy: if uncapped {
                     PerformancePolicy::Uncapped
                 } else {
                     PerformancePolicy::Auto
@@ -119,6 +124,9 @@ impl Scene {
             onset: now,
             last: now,
             due: None,
+            uncapped,
+            hidden: false,
+            visibility_changed: false,
         })
     }
 
@@ -164,31 +172,31 @@ impl Scene {
                 self.living = None;
             }
         }
+        if self.hidden != input.hidden {
+            self.hidden = input.hidden;
+            self.visibility_changed = true;
+        }
         if self.due.is_some_and(|d| now < d) {
             return Some(());
         }
         if self.due.is_none() {
             self.last = now;
         }
-        static UNCAPPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let uncapped =
-            *UNCAPPED.get_or_init(|| std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1"));
         let next = environment::between(self.start, self.target, now - self.onset);
         if self.environment && self.current != next {
             self.engine.apply_environment_report(&next);
         }
         self.current = next;
-        // Limit suspended-client debt. Ordinary late frames retain elapsed time.
-        let raw_elapsed = (now - self.last).clamp(0, 250);
-        let elapsed = if uncapped {
-            raw_elapsed.max(16)
-        } else {
-            raw_elapsed
-        };
+        // T1 (#188): advance strictly by true elapsed monotonic time across all
+        // presentation rates (30/60/144/uncapped) — never inject synthetic 16 ms
+        // steps on uncapped frames. Limit suspended-client debt to 250 ms.
+        let elapsed = (now - self.last).clamp(0, 250);
         if elapsed > 0 {
             self.engine.step_ns(elapsed as u64 * 1_000_000);
+            self.last = now;
+        } else if now > self.last {
+            self.last = now;
         }
-        self.last = now;
         let wake = self
             .engine
             .next_deadline_ns()
@@ -197,7 +205,7 @@ impl Scene {
         // Stay on the clock's phase across ordinary late frames. Never
         // request a train of catch-up repaints after a suspended terminal.
         self.due = wake.map(|ms| {
-            if uncapped {
+            if self.uncapped {
                 return now;
             }
             let period = ms.max(1);
@@ -323,6 +331,9 @@ unsafe extern "C" fn bm_scene_pointer(
     else {
         return false;
     };
+    if scene.hidden {
+        return false;
+    }
     let engine = &mut scene.engine;
     let phase = match phase {
         3 => PointerPhase::Move,
@@ -376,6 +387,9 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
     let Some(scene) = s.scene.as_ref() else {
         return;
     };
+    if scene.hidden {
+        return;
+    }
     let (rows, cols) = scene.shape;
     let cells = scene
         .engine
@@ -420,3 +434,6 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
 #[cfg(test)]
 #[path = "scene_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "scene_timing_tests.rs"]
+mod timing_tests;

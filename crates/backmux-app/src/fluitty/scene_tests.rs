@@ -26,6 +26,7 @@ fn request() -> Input {
         snow: true,
         living: false,
         clear: false,
+        hidden: false,
     }
 }
 
