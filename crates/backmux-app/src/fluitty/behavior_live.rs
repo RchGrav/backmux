@@ -31,8 +31,18 @@ fn follower(sink: &mut Sink) -> Option<&mut Sink> {
     // Only the terminal planes are shared inputs. The follower's physics
     // and effect canvas come entirely from its own replay session.
     let copy = scene.follower.as_deref_mut()?;
-    if copy.revision != sink.revision || copy.grid.cells.len() != sink.grid.cells.len() {
-        copy.grid.cells.clone_from(&sink.grid.cells);
+    let base = if sink
+        .grid
+        .desktop
+        .as_ref()
+        .is_some_and(|d| d.graph.subpixel_canvas().is_some())
+    {
+        &scene.source.cells
+    } else {
+        &sink.grid.cells
+    };
+    if copy.revision != sink.revision || copy.grid.cells.len() != base.len() {
+        copy.grid.cells.clone_from(base);
         copy.grid.chrome.clone_from(&sink.grid.chrome);
         copy.revision = sink.revision;
     }
@@ -129,6 +139,13 @@ unsafe extern "C" fn bm_scene_behavior_matches(producer: *mut c_void, copy: *con
     if std::ptr::eq(producer, copy) {
         return false;
     }
+    // Standalone comparison is explicitly requested by this diagnostic.
+    // The normal retained presenter never updates the standalone canvas.
+    let Some(source) = (unsafe { producer.cast::<Sink>().as_mut() }).and_then(|s| s.scene.as_mut())
+    else {
+        return false;
+    };
+    source.engine.flush_canvas();
     let Some(src) = (unsafe { producer.cast::<Sink>().as_ref() }).and_then(|s| s.scene.as_ref())
     else {
         return false;

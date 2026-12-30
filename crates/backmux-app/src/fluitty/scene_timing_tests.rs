@@ -151,7 +151,15 @@ fn e5_end_precipitation_hide_effects_and_clear_scene_have_distinct_semantics() {
         inp.snowman = t == 0;
         sink.scene.as_mut().unwrap().advance(&inp).unwrap();
     }
+    let before = sink.scene.as_ref().unwrap().engine.canvas_flush_count();
     let initial_present = present(&mut sink, std::ptr::null());
+    assert_eq!(
+        sink.scene.as_ref().unwrap().engine.canvas_flush_count(),
+        before
+    );
+    let graph = &sink.grid.desktop.as_ref().unwrap().graph;
+    assert!(graph.subpixel_canvas().is_some());
+    assert_eq!(graph.revision(), 1);
     assert!(
         has_braille(&initial_present),
         "visible snow/snowman must emit Braille FX"
@@ -492,6 +500,7 @@ fn t3_real_checkpoint_continuation() {
         }
         scene.advance(&input).unwrap();
     }
+    scene.engine.flush_canvas();
     let cp = scene.engine.capture_checkpoint(
         1,
         BoundaryCutPhase::PostBoundaryInput,

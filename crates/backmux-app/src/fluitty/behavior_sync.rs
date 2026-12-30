@@ -5,7 +5,7 @@ use super::behavior_sidecar::{
     decode_sidecar_chunks, MultiplexPacket, OrderedSidecarRecord, SidecarKey, SidecarRecord,
     SIDECAR_BEAT_NS,
 };
-use fluitty_effects::{EffectControls, EnvironmentReport, SnowSeverity};
+use backmux_weather::{EnvironmentReport, SnowSeverity};
 use fluitty_host_adapter::HostEngineSession;
 use fluitty_scene_api::PointerPhase;
 use serde_json::Value;
@@ -488,8 +488,7 @@ pub(super) fn apply_sidecar_record_to_session(
             let Ok(report) = serde_json::from_value(report.clone()) else {
                 return false;
             };
-            session.apply_environment_report(&report);
-            return true;
+            return super::scene::apply_report(session, &report).is_ok();
         }
         let severity = match env
             .get("severity_code")
@@ -511,8 +510,7 @@ pub(super) fn apply_sidecar_record_to_session(
             snow_severity: severity,
             ..Default::default()
         };
-        session.apply_environment_report(&report);
-        return true;
+        return super::scene::apply_report(session, &report).is_ok();
     }
     if let Some(pp) = val.get("PointerPath").and_then(Value::as_object) {
         let beat_base = rec.beat.saturating_mul(SIDECAR_BEAT_NS);

@@ -35,7 +35,7 @@ static void first_wheel(bool live) {
     th_scroll_stats(worker, &after);
     assert(before.bytes_read == after.bytes_read && before.chunks_decoded == after.chunks_decoded);
     uint64_t elapsed = async_now_us() - start;
-    assert(elapsed < 5000);
+    check_latency(elapsed, "first wheel through blit", HOT_SCROLL_US);
     printf("PASS: first wheel from RAM (%s), %" PRIu64 "/16 chunks, %" PRIu64
            " B background reads, no further reads, %" PRIu64 " us through blit\n",
            live ? "2 live rows" : "no ring", before.chunks_decoded, before.bytes_read, elapsed);

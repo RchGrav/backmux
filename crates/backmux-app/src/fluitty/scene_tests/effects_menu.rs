@@ -33,7 +33,11 @@ fn outlet_drains_pooled_water_and_retains_rain_and_intensity() {
         input.drain_open = false;
     }
     assert!(drained(&scene) > 0);
-    assert_eq!(scene.weather_settings, (0, 2, true));
+    let report = scene.engine.environment_report();
+    assert_eq!(
+        (report.water_flow, report.drainage, report.inhabitants),
+        (0, 2, true)
+    );
     assert_eq!(scene.engine.environment_report(), input.report());
     assert!(scene.engine.environment_stock().airborne_raindrops > 0);
 }
@@ -111,4 +115,20 @@ fn changed_settings_replay_without_repeated_events_or_new_checkpoints() {
             digest
         );
     }
+}
+
+#[test]
+fn inhabitants_wake_a_settled_world_and_keep_flying_in_clear_weather() {
+    let (mut sink, mut q, _) = settled_front();
+    let scene = sink.scene.as_mut().unwrap();
+    q.inhabitants = true;
+    q.now += 16;
+    scene.advance(&q).unwrap();
+    let gull = |s: &Scene| s.engine.world().agent_states(2).unwrap()[0].pos;
+    let before = gull(scene);
+    assert!(scene.due.is_some());
+    q.now += 32;
+    scene.advance(&q).unwrap();
+    assert_ne!(before, gull(scene));
+    assert!(scene.due.is_some());
 }

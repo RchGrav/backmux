@@ -41,10 +41,10 @@ static const char *hint(const struct mux *m) {
             return "Secondary drag rolls snowballs. Lift and stack them.";
         return "Enter applies. Clear stops new precipitation.";
     case INTENSITY: return "Use - or + to adjust precipitation from 20% to 500%.";
-    case FLOW: return "Flow changes require the updated weather engine.";
-    case DRAINAGE: return "Open drains now. Auto-level and Soil need an update.";
+    case FLOW: return "Share water, separate panes or let glyphs seep.";
+    case DRAINAGE: return "Limit depth, soak into soil, hold or drain water.";
     case OUTLET: return "Enter or d drains pooled water and keeps the weather.";
-    case INHABITANTS: return "Wildlife requires the updated weather engine.";
+    case INHABITANTS: return "Toggle birds, aircraft and aquatic life.";
     case SPEED: return "Drag the slider or use Left and Right to set speed.";
     case WEATHER: return "Enter or w opens the report, location and alerts.";
     default: return "Enter or x clears weather, snow, ice and water.";

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="320" viewBox="0 0 512 320">
+  <title>Common bottlenose dolphin</title>
+  <defs>
+    <linearGradient id="skin" gradientUnits="userSpaceOnUse" x1="288" y1="86" x2="294" y2="209">
+      <stop stop-color="#203a5e"/>
+      <stop offset=".24" stop-color="#286085"/>
+      <stop offset=".55" stop-color="#5297ad"/>
+      <stop offset=".82" stop-color="#9dd0d5"/>
+      <stop offset="1" stop-color="#5e9cae"/>
+    </linearGradient>
+    <linearGradient id="porcelain" gradientUnits="userSpaceOnUse" x1="342" y1="151" x2="351" y2="204">
+      <stop stop-color="#b2dae0"/>
+      <stop offset=".56" stop-color="#effbf1"/>
+      <stop offset="1" stop-color="#9ec6d4"/>
+    </linearGradient>
+    <linearGradient id="caudal" gradientUnits="userSpaceOnUse" x1="127" y1="124" x2="149" y2="202">
+      <stop stop-color="#173553"/>
+      <stop offset=".43" stop-color="#3d7999"/>
+      <stop offset=".72" stop-color="#72afbc"/>
+      <stop offset="1" stop-color="#c6e6df"/>
+    </linearGradient>
+    <linearGradient id="fin" x1="0" y1="0" x2="1" y2=".8">
+      <stop stop-color="#112844"/>
+      <stop offset=".45" stop-color="#20496d"/>
+      <stop offset="1" stop-color="#498eaa"/>
+    </linearGradient>
+    <linearGradient id="flipper" gradientUnits="userSpaceOnUse" x1="310" y1="197" x2="351" y2="238">
+      <stop stop-color="#82c1d1"/>
+      <stop offset=".29" stop-color="#417c9c"/>
+      <stop offset=".7" stop-color="#244467"/>
+      <stop offset="1" stop-color="#112d49"/>
+    </linearGradient>
+    <linearGradient id="rostrum" gradientUnits="userSpaceOnUse" x1="467" y1="125" x2="470" y2="156">
+      <stop stop-color="#416e8a"/>
+      <stop offset=".5" stop-color="#8bc0cd"/>
+      <stop offset="1" stop-color="#e3f6e9"/>
+    </linearGradient>
+  </defs>
+
+  <g id="far-flipper" data-parent="body" data-pivot="362 169" data-depth="-2">
+    <path fill="#102c4b" d="M339 166Q378 147 385 179C389 202 410 221 406 245Q404 251 397 246C371 231 345 204 339 166Z"/>
+    <path fill="#315a7a" d="M371 178C383 205 398 220 403 241Q382 226 366 199Z"/>
+  </g>
+
+  <g id="far-fluke" data-parent="peduncle" data-pivot="78 205" data-depth="-1">
+    <path fill="url(#fin)" d="M90 189C63 167 30 157 9 156Q3 157 10 163C31 180 32 206 54 215Q71 224 88 217Q103 210 90 189Z"/>
+    <path fill="#6eb7c9" d="M12 158Q51 163 78 191Q41 171 12 158Z"/>
+    <path fill="#132d4f" d="M21 172C39 198 43 191 59 212Q42 209 34 193Z"/>
+  </g>
+
+  <g id="near-fluke" data-parent="peduncle" data-pivot="78 205" data-depth="1">
+    <path fill="url(#fin)" d="M59 203Q83 186 98 204C106 234 85 266 54 292Q46 296 48 287C60 249 30 233 59 203Z"/>
+    <path fill="#4486a3" d="M82 215Q76 248 52 284C64 255 47 233 66 215Z"/>
+    <path fill="#a0d4da" d="M97 213C99 246 75 273 51 291C70 271 87 246 97 213Z"/>
+  </g>
+
+  <g id="peduncle" data-parent="body" data-pivot="183 165" data-depth="0">
+    <path fill="url(#caudal)" d="M63 199C100 177 149 146 196 119Q229 107 241 148C255 190 220 201 178 198C139 196 102 209 78 218Q56 218 63 199Z"/>
+    <path fill="#142f51" d="M65 199C114 169 160 139 195 120L216 127Q149 146 65 205Z"/>
+    <path fill="#77b8c6" d="M82 193Q137 152 193 138Q125 166 82 193Z"/>
+    <path fill="#d6eee8" d="M87 214C136 189 178 179 210 179L210 196Q155 191 87 214Z"/>
+  </g>
+
+  <g id="dorsal-fin" data-parent="body" data-pivot="245 108" data-depth="0">
+    <path fill="url(#fin)" d="M191 131C231 99 224 65 190 33Q185 26 195 28C234 34 258 58 279 82Q290 94 314 96L292 122Z"/>
+    <path fill="#649eb7" d="M194 30C228 35 254 58 280 85Q288 91 300 94C266 96 246 46 194 30Z"/>
+    <path fill="#193658" d="M207 47C234 67 241 91 231 108L204 119Q235 86 207 47Z"/>
+  </g>
+
+  <g id="body" data-pivot="301 149" data-depth="0">
+    <path fill="url(#skin)" d="M151 146C204 112 272 84 343 86C392 87 436 100 451 127C458 140 457 152 445 161C417 183 367 200 315 204C263 208 220 199 177 198Q157 197 149 181Q141 164 151 146Z"/>
+    <path fill="#1c4164" d="M151 146C208 110 272 84 343 86Q424 86 450 126C414 103 370 107 335 109C269 110 222 113 151 146Z"/>
+    <path fill="#73b7c9" d="M211 124Q280 85 355 92Q388 95 404 103Q321 87 211 124Z"/>
+    <path fill="#b4e2e5" d="M256 107Q300 92 344 94Q306 96 256 107Z"/>
+    <path fill="#182f4c" d="M369 93Q382 91 389 97Q378 99 369 93Z"/>
+    <path fill="#307694" d="M136 157C227 113 298 126 385 139C334 138 304 140 249 155C209 165 181 153 150 150Z"/>
+    <path fill="#518fa6" d="M95 196Q149 142 228 143C207 148 172 151 148 165Z"/>
+    <path fill="#99ced3" d="M102 197C194 146 275 147 325 162C239 148 208 174 158 185Z"/>
+    <path fill="url(#porcelain)" d="M133 193C215 167 251 158 309 167C349 174 394 169 448 151L445 161C409 189 348 204 294 205C246 206 211 198 177 198Q151 196 133 193Z"/>
+    <path fill="#f4fff6" d="M336 192Q393 177 430 169Q398 190 336 192Z"/>
+    <path fill="#498697" d="M298 187C333 153 363 149 402 141Q361 157 341 184Q320 199 298 187Z"/>
+    <path fill="#4d91ae" d="M401 105Q437 113 448 131Q438 135 425 125Q413 111 401 105Z"/>
+    <path fill="#aedadd" d="M411 112Q429 116 437 124Q429 121 420 121Z"/>
+  </g>
+
+  <g id="beak" data-parent="body" data-pivot="439 145" data-depth="0">
+    <path fill="url(#rostrum)" d="M423 145Q443 130 451 129C461 131 487 127 497 128Q510 129 504 141Q492 154 463 160Q446 165 428 166L409 154Z"/>
+    <path fill="#e7f5e8" d="M415 155Q444 167 498 143C490 157 456 162 433 169L415 169Z"/>
+    <path fill="#163653" d="M412 151C439 162 476 149 505 138Q503 144 496 146C468 157 432 165 412 151Z"/>
+    <path fill="#30546e" d="M452 130Q483 126 497 128Q469 130 453 138Z"/>
+    <path fill="#c5e8e9" d="M472 136L497 131Q502 132 497 135L472 138Z"/>
+  </g>
+
+  <g id="eye" data-parent="body" data-pivot="408 140" data-depth="1">
+    <path fill="#24526d" d="M363 145C384 142 397 128 416 134Q425 138 431 137Q421 142 414 146Q403 151 392 145Q380 142 363 145Z"/>
+    <path fill="#daefea" d="M397 141Q405 133 418 139Q413 151 397 141Z"/>
+    <ellipse fill="#0d2035" cx="408" cy="140" rx="8" ry="6.5"/>
+    <circle fill="#effff8" cx="411" cy="138" r="2.2"/>
+  </g>
+
+  <g id="near-flipper" data-parent="body" data-pivot="333 177" data-depth="2">
+    <path fill="url(#flipper)" d="M312 171C286 203 286 233 246 265Q238 273 250 271C294 267 338 225 351 183Q345 163 312 171Z"/>
+    <path fill="#aed8dc" d="M315 171Q295 186 282 220Q298 197 326 172Z"/>
+    <path fill="#152f51" d="M348 180C330 216 298 255 249 270C292 268 338 226 351 183Z"/>
+    <path fill="#427e99" d="M314 198Q302 222 275 245Q308 223 314 198Z"/>
+  </g>
+</svg>

@@ -22,6 +22,19 @@ counts 12 distinct intermediate rows for a 30-row cubic glide at 4 ms,
 up from 3 at 16 ms. This measures sampling opportunities. Actual frame
 delivery depends on rendering work and the terminal.
 
+## Scrollback on the compositor
+
+The [first wheel](../../tests/scroll_prewarm_test.h) and [cancellation](../../tests/scroll_cancel_io_test.h)
+limits are **≤500 µs normally and ≤1000 µs with C sanitizers**, down from <5 ms.
+After the archive signals readiness, the wheel timer includes dispatch, first
+blit, row verification and counters. Linux review measured 51–69 µs with
+two live rows (73–139 µs sanitized). Blitting alone took 29.9–35.9 µs.
+With a read in flight, the teardown timer includes any explicit cancellation
+and ends when free or leave returns. Linux worker free took 22–47 µs.
+Waiting for readiness, stream shutdown and draining workers are separate.
+On macOS the same first gesture took 5 µs without a ring and 26 µs with two live rows (34 and 37 µs sanitized). Each read 129 B of one of 16 chunks during prefetch, with zero additional archive reads during the gesture.
+See [the archive contract](../pinotcord-spec.md) for the cold path.
+
 ## Native presentation at 200 × 60
 
 The [widget benchmark](../../crates/backmux-app/src/fluitty/widget_tests.rs)

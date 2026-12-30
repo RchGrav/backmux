@@ -74,7 +74,7 @@ static void cancel_callback(bool owned, bool explicit_cancel) {
     }
     th_scroll_free(w);
     uint64_t elapsed = async_now_us() - start;
-    async_latency(start, "in-flight callback cancellation and free");
+    check_latency(elapsed, "in-flight callback cancellation and free", HOT_SCROLL_US);
     /* The borrowed stream stays alive through this off-compositor barrier. */
     th_scroll_drain();
     uint64_t total = async_now_us() - start;
@@ -113,7 +113,7 @@ static void cancel_transport(bool leave) {
         assert(!s.cache && !p.scroll_cache);
     } else mux_scroll_cache_free(cache);
     uint64_t elapsed = async_now_us() - start;
-    async_latency(start, "linked cache free");
+    check_latency(elapsed, "linked cache free", HOT_SCROLL_US);
     struct pollfd eof = {.fd = request[0], .events = POLLIN};
     assert(poll(&eof, 1, 250) == 1 && read(request[0], buf, sizeof(buf)) == 0);
     th_scroll_drain();

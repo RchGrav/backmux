@@ -401,8 +401,6 @@ unsafe extern "C" fn bm_present_frame(
     let mask = unsafe { std::slice::from_raw_parts(chrome, raw.len()) };
     // SAFETY: one semantic byte per host cell, borrowed until return.
     let roles = unsafe { std::slice::from_raw_parts(roles, raw.len()) };
-    let cursor = (m[0] != 0)
-        .then_some(usize::from(cursor_row) * usize::from(cols) + usize::from(cursor_col));
     let input = retained::Frame {
         raw,
         mask,
@@ -413,11 +411,78 @@ unsafe extern "C" fn bm_present_frame(
         // SAFETY: optional display and all nested data are borrowed for this call.
         display: unsafe { display.as_ref() },
     };
-    if sink
-        .grid
-        .project_display(input, resized || previous.is_null(), cursor)
-        .is_none()
-    {
+    let profile = sink.presenter.profile_mut();
+    profile.rows = rows;
+    profile.cols = cols;
+    profile.sync_output_2026 = m[7] != 0;
+    sink.revision = sink.revision.saturating_add(1);
+    let want = TerminalModeWant {
+        cursor_row,
+        cursor_col,
+        cursor_visible: m[0] != 0,
+        cursor_shape: CursorShape::from_decscusr(m[1]),
+        app_cursor_keys: m[2] != 0,
+        app_keypad: m[3] != 0,
+        bracketed_paste: m[4] != 0,
+        focus_report: m[5] != 0,
+        mouse_mode: MouseReportMode::from_u8(m[6]),
+        mouse_sgr: true,
+        sync_output_2026: m[7] != 0,
+        bell_count: u32::from(m[8]),
+        title: String::from_utf8_lossy(title).into_owned(),
+    };
+    let reset = resized || previous.is_null();
+    #[cfg(feature = "fx")]
+    let sent = if sink.scene.is_some() {
+        sink.present_effects(input, reset, &want, write, context)
+    } else {
+        present_native(sink, input, reset, &want, m[9] != 0, write, context)
+    };
+    #[cfg(not(feature = "fx"))]
+    let sent = present_native(sink, input, reset, &want, m[9] != 0, write, context);
+    let Some((batch_id, len)) = sent else {
+        return -1;
+    };
+    // Publish the inspection shadow only after accepting the entire byte sequence.
+    if let Some(display) = unsafe { display.as_ref() } {
+        if !display.shown.is_null() {
+            let shown = unsafe { std::slice::from_raw_parts_mut(display.shown, raw.len()) };
+            let runs = sink.grid.runs.as_slice();
+            #[cfg(feature = "fx")]
+            let runs = sink
+                .scene
+                .as_ref()
+                .map_or(runs, |s| s.engine.last_retained_damage());
+            for r in runs {
+                let i = usize::from(r.row) * usize::from(cols);
+                let span = i + usize::from(r.col_start)..i + usize::from(r.col_end);
+                shown[span.clone()].copy_from_slice(&raw[span]);
+            }
+        }
+    }
+    if len != 0 {
+        accepted(&mut sink.presenter, batch_id, len);
+    }
+    0
+}
+
+fn present_native(
+    sink: &mut Sink,
+    input: retained::Frame<'_>,
+    reset: bool,
+    want: &TerminalModeWant,
+    bar: bool,
+    write: WriteAll,
+    context: *mut c_void,
+) -> Option<(u64, usize)> {
+    let retained::Frame {
+        rows, cols, mask, ..
+    } = input;
+    let cursor = want
+        .cursor_visible
+        .then_some(usize::from(want.cursor_row) * usize::from(cols) + usize::from(want.cursor_col));
+    let links = Osc8LinkTable::new();
+    if sink.grid.project_display(input, reset, cursor).is_none() {
         // Retained metadata can lag a split or drag. Discard any partially
         // staged graph and publish the host's complete image in this call.
         if input.display.is_none()
@@ -433,27 +498,12 @@ unsafe extern "C" fn bm_present_frame(
                 )
                 .is_none()
         {
-            return -1;
+            return None;
         }
     }
-    #[cfg(feature = "fx")]
-    if let Some(scene) = &mut sink.scene {
-        if scene
-            .sync_committed(&sink.grid, rows, cols, raw, marks)
-            .is_none()
-        {
-            return -1;
-        }
-    }
-    let profile = sink.presenter.profile_mut();
-    profile.rows = rows;
-    profile.cols = cols;
-    profile.sync_output_2026 = m[7] != 0;
-    sink.revision = sink.revision.saturating_add(1);
     let grid = &mut sink.grid;
     // Preserve Backmux's existing stacking within chrome. FluiTTY owns
     // final composition, including opaque spaces and the protected bar.
-    let bar = m[9] != 0;
     let split = rows - u16::from(bar);
     let layer = |first: u16, end: u16, kind, z_order| {
         let span = usize::from(first) * usize::from(cols)..usize::from(end) * usize::from(cols);
@@ -494,68 +544,11 @@ unsafe extern "C" fn bm_present_frame(
         row_lineage: &[],
         protected_layers: &layers[usize::from(split == 0)..1 + usize::from(bar)],
     };
-    let want = TerminalModeWant {
-        cursor_row,
-        cursor_col,
-        cursor_visible: m[0] != 0,
-        cursor_shape: CursorShape::from_decscusr(m[1]),
-        app_cursor_keys: m[2] != 0,
-        app_keypad: m[3] != 0,
-        bracketed_paste: m[4] != 0,
-        focus_report: m[5] != 0,
-        mouse_mode: MouseReportMode::from_u8(m[6]),
-        mouse_sgr: true,
-        sync_output_2026: m[7] != 0,
-        bell_count: u32::from(m[8]),
-        title: String::from_utf8_lossy(title).into_owned(),
-    };
-    // Move the same endpoint (including shown state) into the engine
-    // for this submission. There is only one byte stream and one ACK owner.
-    #[cfg(feature = "fx")]
-    let result = if let Some(scene) = &mut sink.scene {
-        let runs = (!scene.visibility_changed).then_some(grid.runs.as_slice());
-        scene.visibility_changed = false;
-        if scene.hidden {
-            sink.presenter
-                .present_clean_frame(&frame, runs, &want)
-                .map(|slice| send(slice.bytes, slice.batch_id, write, context))
-        } else {
-            std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
-            let result = scene
-                .engine
-                .present_composed(&frame, runs, &want)
-                .map(|slice| send(slice.bytes, slice.batch_id, write, context));
-            std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
-            result
-        }
-    } else {
-        sink.presenter
-            .present_clean_frame(&frame, Some(&grid.runs), &want)
-            .map(|slice| send(slice.bytes, slice.batch_id, write, context))
-    };
-    #[cfg(not(feature = "fx"))]
-    let result = sink
+    let slice = sink
         .presenter
-        .present_clean_frame(&frame, Some(&grid.runs), &want)
-        .map(|slice| send(slice.bytes, slice.batch_id, write, context));
-    let Ok(Some((batch_id, len))) = result else {
-        return -1;
-    };
-    // Publish the inspection shadow only after accepting the entire byte sequence.
-    if let Some(display) = unsafe { display.as_ref() } {
-        if !display.shown.is_null() {
-            let shown = unsafe { std::slice::from_raw_parts_mut(display.shown, raw.len()) };
-            for r in &grid.runs {
-                let i = usize::from(r.row) * usize::from(cols);
-                let span = i + usize::from(r.col_start)..i + usize::from(r.col_end);
-                shown[span.clone()].copy_from_slice(&raw[span]);
-            }
-        }
-    }
-    if len != 0 {
-        accepted(&mut sink.presenter, batch_id, len);
-    }
-    0
+        .present_clean_frame(&frame, Some(&grid.runs), want)
+        .ok()?;
+    send(slice.bytes, slice.batch_id, write, context)
 }
 
 fn accepted(presenter: &mut HostOutputSession, batch_id: u64, len: usize) {

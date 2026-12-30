@@ -113,3 +113,40 @@ fn reports_drive_environment_without_duplicate_plan_precipitation() {
     assert_eq!(report.thunder_intensity, 0.);
     assert_eq!(report.rain_flux, 0.);
 }
+
+#[test]
+fn blizzard_enters_below_the_protected_name_bar() {
+    let (mut s, _) = fixture();
+    let mut q = request();
+    q.names = true;
+    q.bar = true;
+    q.severity = 3;
+    q.wind = 0.85;
+    q.inhabitants = false;
+    let raw = vec![
+        BackmuxCell {
+            width: 1,
+            flags: 3,
+            ..Default::default()
+        };
+        3000
+    ];
+    let mut mask = [false; 3000];
+    mask[..100].fill(true);
+    mask[2900..].fill(true);
+    s.commit_source(&q, &[], 30, 100, &raw, &mask, marks, &[], None)
+        .unwrap();
+    for frame in 0..=312 {
+        q.now = frame * 16;
+        s.advance(&q).unwrap();
+    }
+    s.engine.flush_canvas();
+    let result = s
+        .engine
+        .compose_cells(Some(0), 30, 100, &s.source.cells, &[], None);
+    let flakes = result[100..2800]
+        .iter()
+        .filter(|c| matches!(c.glyph, GlyphRef::Scalar('\u{2801}'..='\u{28ff}')))
+        .count();
+    assert!(flakes >= 250, "only {flakes} sky cells under name bar");
+}

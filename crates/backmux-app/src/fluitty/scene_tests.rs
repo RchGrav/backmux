@@ -71,6 +71,7 @@ fn fixture() -> (Scene, Vec<BackmuxCell>) {
 fn reversing_a_front_preserves_stock_and_sleeps_until_source_changes() {
     let (mut s, mut raw) = fixture();
     let mut q = request();
+    q.inhabitants = false; // Only a motionless world can sleep.
     s.advance(&q).unwrap();
     assert_eq!(s.due, Some(16));
     for frame in 1..=110 {
@@ -151,6 +152,8 @@ fn explicit_visual_capture_keeps_the_clean_source_and_ui_intact() {
     let mut mask = [false; 480];
     mask[0..40].fill(true);
     sink.grid.update(&raw, None, 40, marks, &mask).unwrap();
+    // This fixture has no retained FX graph. Rasterize the standalone view once.
+    sink.scene.as_mut().unwrap().engine.flush_canvas();
     let mut visual = raw.clone();
     capture(&sink, &mut visual);
     assert_eq!(&visual[..40], &raw[..40]);
@@ -163,6 +166,7 @@ fn explicit_visual_capture_keeps_the_clean_source_and_ui_intact() {
 fn settled_front() -> (Sink, Input, f64) {
     let (mut s, _) = fixture();
     let mut q = request();
+    q.inhabitants = false; // Only a motionless world can sleep.
     q.severity = 3;
     for frame in 0..=140 {
         q.now = frame * 16;
