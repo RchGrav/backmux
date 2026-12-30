@@ -167,27 +167,38 @@ int mux_scroll_loader_fd(const struct mux *m) {
     return th_play_loader_fd(c->loader);
 }
 
-static void poll_loader(struct mux *m) {
-    struct mux_scroll *s = m->scroll;
-    struct mux_scroll_cache *c = s ? s->cache : NULL;
-    if (!c || !c->loader || (!c->loading && !c->reloading)) return;
+static int take_loader(struct mux_scroll_cache *c, bool *was_initial) {
+    if (!c || !c->loader || (!c->loading && !c->reloading)) return 0;
     th_play *play = NULL;
     th_status status = TH_OK;
     uint64_t gen = 0;
-    if (th_play_loader_take(c->loader, &play, &status, &gen) != 1) return;
+    if (th_play_loader_take(c->loader, &play, &status, &gen) != 1) return 0;
     if (gen != c->load_gen) {
         if (play) th_play_close(play);
-        return;
+        return 0;
     }
-    bool was_initial = c->loading;
+    *was_initial = c->loading;
     c->loading = c->reloading = false;
     if (status == TH_OK && play) {
         if (c->moves.play) th_play_close(c->moves.play);
         c->moves.play = play;
+        return 1;
+    }
+    if (play) th_play_close(play);
+    return -1;
+}
+
+static void poll_loader(struct mux *m) {
+    struct mux_scroll *s = m->scroll;
+    struct mux_scroll_cache *c = s ? s->cache : NULL;
+    bool was_initial = false;
+    int got = take_loader(c, &was_initial);
+    if (got == 0) return;
+    if (got > 0) {
         if (s->terminal_owned && s->ready) {
             uint64_t archive_count = 0;
             if (!s->sp_sel &&
-                th_play_scrollback_size(play, s->rows, s->cols, &archive_count) == TH_OK &&
+                th_play_scrollback_size(c->moves.play, s->rows, s->cols, &archive_count) == TH_OK &&
                 archive_count >= s->spatial_up && archive_count > 0 &&
                 archive_count >= s->spatial_max) {
                 s->terminal_owned = false;
@@ -206,12 +217,9 @@ static void poll_loader(struct mux *m) {
         s->drawn = false;
         (void)refresh(s);
         m->dirty = true;
-    } else {
-        if (play) th_play_close(play);
-        if (was_initial && !s->terminal_owned) {
-            mux_scroll_leave(m);
-            mux_notice(m, "No recorded text. Try prefix , for playback.");
-        }
+    } else if (was_initial && !s->terminal_owned) {
+        mux_scroll_leave(m);
+        mux_notice(m, "No recorded text. Try prefix , for playback.");
     }
 }
 
@@ -252,10 +260,8 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     mux_th_wait_arm(&s->wait, m, p);
     if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
 
-    if (c->reloading) {
-        poll_loader(m);
-        if (m->scroll != s) return;
-    }
+    bool was_init = false;
+    (void)take_loader(c, &was_init);
     uint64_t live_count = p->live_rows ? bm_live_rows_count(p->live_rows, s->cols) : 0;
     if (c->moves.play && s->view) {
         mux_scroll_cache_refresh(c);

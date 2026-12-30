@@ -110,7 +110,7 @@ void mux_scroll_update_live(struct mux_scroll *s) {
     if (!mixed(s)) return;
     struct backmux_snapshot live;
     if (backmux_screen_snapshot(s->pane->scr, &live) != 0) return;
-    if (!live.modes.alt_screen && live.modes.mouse == BACKMUX_MOUSE_NONE &&
+    if (!live.modes.alt_screen && (s->terminal_owned || live.modes.mouse == BACKMUX_MOUSE_NONE) &&
         s->frame.cells && s->frame.rows > 0 && s->frame.cols > 0) {
         size_t top = s->spatial_up + s->pushed;
         if (top < s->frame.rows)
