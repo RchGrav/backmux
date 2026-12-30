@@ -1,6 +1,16 @@
-# Spatial history and independent pane sizes
+# Reflow inside spatial recordings
 
 [Dispatch and decisions](README.md) · [Progressive search contract](https://github.com/RchGrav/backmux/blob/81c2d08a5edd50d6fcb64ad28559f74aa698624a/docs/search/progressive-v1/README.md)
+
+**The main case is a spatial-only agent TUI.** A recording can consist entirely of screen cells while the conversation inside it behaves like flowing text. Detect that body from the recorded frames and give it the same indentation-aware wrapping as native logical output. A separate transcript, existing logical scrollback, an application hint or a companion stream is unnecessary.
+
+| Region | Projection at any viewport width |
+|---|---|
+| Header | Pin to the top. Retain original rows and cell positions. Clip the right edge. |
+| Conversation and log output | Recover logical lines across the full source width, then word-wrap to the available width. Preserve indentation, hard breaks and occurrence identity. |
+| Chat box and input controls | Pin to the bottom left. Retain the source rows and cell positions. Clip the right edge. |
+
+The header and chat can change content while remaining in place. Recompute the available body height when either band changes height. Right clipping is local to the projection. All source columns remain available when the view widens.
 
 ## R1 · Identify movement by text and geometry
 
@@ -12,7 +22,7 @@ Compare resolved graphemes, positions, widths, continuations and wrap semantics.
 
 ## R2 · Track application-controlled scrolling without fragmenting history
 
-Preserve stable region and row references across redraws. Reuse logical identities where they exist. For application-controlled views align overlapping sequences in either direction, reference newly exposed content and retain disjoint visibility intervals. Resolve identical lines using neighboring occurrences and source order. Preserve observed frames when a relationship remains ambiguous. Moving a region does not establish that its contents are reflowable.
+Preserve stable region and row references across redraws. Reuse logical identities where they exist. For application-controlled views align overlapping sequences in either direction, reference newly exposed content and retain disjoint visibility intervals. Resolve identical lines using neighboring occurrences and source order. Preserve observed frames when a relationship remains ambiguous. Provide this correspondence to R5, which distinguishes flowing prose from fixed-position structures within a moving region.
 
 **Verify** rows 20–29, then 23–32, then 20–29. With unchanged unique rows there are 13 distinct source rows. Rows 20–22 have two visibility intervals and their original identities on return. Repeat across identical lines, a changed line, same-beat direction reversal and a recording boundary. Browsing spatial history leaves logical history counts unchanged. A jump with no overlap leaves unobserved content unknown.
 
@@ -22,13 +32,31 @@ Map the displayed pointer back to the correct source row and column. In playback
 
 **Verify** the [60 × 16 adjacent-region fixture](https://github.com/RchGrav/backmux/blob/f70c690ca5d185c844f1da9a0421614290fe00d4/tests/adjacent_regions.py). Start at L30 R30. Browse back three rows on the left, then the right, then forward on the left. Expect L27 R30, L27 R27, L30 R27. Repeat with stacked regions and inversion in native playback, live web history and exported HTML. Check rendered cells, copy, hit testing and playhead. Update the [disabled test expectation](https://github.com/RchGrav/backmux/blob/f70c690ca5d185c844f1da9a0421614290fe00d4/tests/check_html_scrollback.cjs#L77-L90) alongside working behavior.
 
-## R4 · Fit a canonical terminal into a narrower view
+## R4 · Project one session at independent viewer widths
 
-The user selects the application's terminal resolution. Each viewer independently controls its viewport and, where supported, each pane's font size. Anchor the live view at lower left. Pin stationary spatial header and input bands to their respective edges. Clip their right side and allow inspection by panning. Deterministically word-wrap logical content into the available middle, respecting soft wraps, hard breaks, wide cells and grapheme boundaries. Preserve the selected row and grapheme when reading history. A fully spatial TUI retains its grid.
+Let C be the source width and W the available pane width in cells after layout and font selection. By default show source columns [0, min(C, W)) for every header and chat row. Keep each row at its original height and fill any unused space to the right when W exceeds C. The right side of either band never wraps into the pane. Clip wide glyphs at whole-grapheme boundaries.
 
-Use one mapping for cursor, click, selection, copy and search. Keep view-only zoom and explicit session resize distinct. Reuse retained surfaces and line references. Measure one-line edit and width-change costs.
+Use the **full** conversation width as input to R5 before any clipping. Arrange the wrapped result between the pinned bands. At the live edge, anchor the newest output directly above the chat box. Make older wrapped lines available by scrolling. While reading history, preserve the selected occurrence and grapheme across width changes and background discovery.
 
-**Verify** simultaneous 200- and 100-column views of one 200-column session. Split, zoom, change one font and restore. View changes produce zero PTY resize events. The full-size client and recording geometry stay unchanged. The reduced view preserves spatial alignment, readable prose and the current input. Both viewers resolve the same occurrence, source text and time. Check a long word, a combining sequence and a wide glyph at the clip boundary.
+Share one source map across hit testing, cursor, selection, copy, search and replay. Retain the original frame at its source geometry. Split, font change and view-only zoom are per viewer. Only an explicit session resize changes the application's PTY. Reuse retained rows and line references. Measure incremental edits and width changes independently.
+
+## R5 · Derive logical lines from spatial-only frames
+
+**This is the primary feature.** Implement it for live views and historical playback, including existing recordings that contain only spatial data.
+
+1. Use R1 and R2 to follow the text that moves together across successive frames. Compare resolved text and cell geometry at full width. Locate where the scrolling correspondence diverges from separately repainted header and chat rows. Use available margins and scroll operations as evidence. Handle full application redraws without those hints. Retain stable region identity through highlights, edits, repeated rows and direction reversals.
+2. Reconstruct logical runs as references to ordered source spans. Prefer recorded wrap boundaries where present. For application-wrapped rows, use evidence such as the preceding row's usable right edge, whether the next word could have fit, continuation alignment and repeated placements. Join supported continuations across the old right margin. Distinguish actual hard breaks, blank lines, list items and fixed-column structures. Keep genuine ambiguity local to the affected boundary. A long independent text run can still wrap in the narrower view.
+3. Preserve indentation in **display cells**. Keep the first-line indent. Continue plain paragraphs at that indent and hanging lists at the first content column after the marker. Retain nested levels, meaningful internal spacing and source hard breaks. Wrap each line within W minus its applicable indent. Use whole graphemes for overlong words. If an indent leaves no room, keep the source indent in the map and make content reachable without dropping text or stalling layout.
+4. Map each displayed text span back to the original occurrence, source row, column range and time. Distinguish repeated layout indentation from source content. Preserve appearance on glyphs while excluding styling from text identity. Reconstruct copy text without synthetic wrap breaks or repeated continuation padding. Search visibility remains tied to the recorded frame. Keep the derived view disposable and the source unchanged.
+5. Use the same rules in native, live web and exported HTML views. Cache by source revision, region and available width. An edit should invalidate affected runs and placement offsets without duplicating the recording for each viewer.
+
+### Primary acceptance case
+
+Feed only the `input` of [spatial-reflow.json](spatial-reflow.json) as spatial frames. Rows are right-padded with blank cells to the source width. Coordinates are zero-based. Each inverse span is [row, start, end) with an exclusive end column. The fixture supplies neither logical records nor region or wrap labels. Keep `expected` solely in the test harness. Compare text after trimming right-side padding only.
+
+At 250,000 µs the header and chat have both changed. In the sample narrower view, their right-side Help and Send controls disappear from view. The four-cell-indented body contains **address belongs** on one displayed line. “address” came from source row 6, column 192, and “belongs” from row 7, column 4. Both retain their original styles. This catches right-side loss, independently wrapping each physical row, and lost indentation.
+
+The numerical widths in the fixture are examples. Vary **both** source and pane widths independently, including uneven splits, one-column changes, wider views and font changes. Exercise a multirow chat box, hanging lists, mixed-width graphemes, long words and explicit blank lines. Repeat without inverse styling and with the highlight moving alone. Check backward and forward scrolling, stable selection, exact copied text and identical source hit times. Restore the original size and compare the canonical frame cell for cell. A second viewer stays put and the application receives zero resize events.
 
 ## Evidence to carry forward
 

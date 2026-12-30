@@ -1,0 +1,212 @@
+{
+  "input": {
+    "columns": 200,
+    "frames": [
+      {
+        "time_us": 0,
+        "rows": [
+          "Task 1                                                                                                                                                 Help",
+          "The runner picked up the request.",
+          "I opened the Server panel.",
+          "The port remained unchanged.",
+          "I started a second client.",
+          "The desktop discovered the host.",
+          "The handshake completed.",
+          "I checked the running listener.",
+          "The browser opened the session.",
+          "> Check 1                                                                                                                                          Send"
+        ],
+        "inverse": [
+          [
+            2,
+            2,
+            9
+          ]
+        ]
+      },
+      {
+        "time_us": 62500,
+        "rows": [
+          "Task 2                                                                                                                                                 Help",
+          "I opened the Server panel.",
+          "The port remained unchanged.",
+          "I started a second client.",
+          "The desktop discovered the host.",
+          "The handshake completed.",
+          "I checked the running listener.",
+          "The browser opened the session.",
+          "    The agent finished checking the connection from the desktop and found the server was still listening on every interface. The important detail is in the second half of this line, where the address",
+          "> Check 2                                                                                                                                          Send"
+        ],
+        "inverse": [
+          [
+            3,
+            2,
+            9
+          ]
+        ]
+      },
+      {
+        "time_us": 125000,
+        "rows": [
+          "Task 3                                                                                                                                                 Help",
+          "The port remained unchanged.",
+          "I started a second client.",
+          "The desktop discovered the host.",
+          "The handshake completed.",
+          "I checked the running listener.",
+          "The browser opened the session.",
+          "    The agent finished checking the connection from the desktop and found the server was still listening on every interface. The important detail is in the second half of this line, where the address",
+          "    belongs to the remote machine and the port stays the same when you split the window.",
+          "> Check 3                                                                                                                                          Send"
+        ],
+        "inverse": [
+          [
+            4,
+            2,
+            9
+          ]
+        ]
+      },
+      {
+        "time_us": 187500,
+        "rows": [
+          "Task 4                                                                                                                                                 Help",
+          "I started a second client.",
+          "The desktop discovered the host.",
+          "The handshake completed.",
+          "I checked the running listener.",
+          "The browser opened the session.",
+          "    The agent finished checking the connection from the desktop and found the server was still listening on every interface. The important detail is in the second half of this line, where the address",
+          "    belongs to the remote machine and the port stays the same when you split the window.",
+          "Verification complete.",
+          "> Check 4                                                                                                                                          Send"
+        ],
+        "inverse": [
+          [
+            2,
+            2,
+            9
+          ]
+        ]
+      },
+      {
+        "time_us": 250000,
+        "rows": [
+          "Task 5                                                                                                                                                 Help",
+          "I started a second client.",
+          "The desktop discovered the host.",
+          "The handshake completed.",
+          "I checked the running listener.",
+          "The browser opened the session.",
+          "    The agent finished checking the connection from the desktop and found the server was still listening on every interface. The important detail is in the second half of this line, where the address",
+          "    belongs to the remote machine and the port stays the same when you split the window.",
+          "Verification complete.",
+          "> Check 5                                                                                                                                          Send"
+        ],
+        "inverse": [
+          [
+            6,
+            192,
+            199
+          ],
+          [
+            7,
+            88,
+            200
+          ]
+        ]
+      },
+      {
+        "time_us": 312500,
+        "rows": [
+          "Task 6                                                                                                                                                 Help",
+          "I opened the Server panel.",
+          "The port remained unchanged.",
+          "I started a second client.",
+          "The desktop discovered the host.",
+          "The handshake completed.",
+          "I checked the running listener.",
+          "The browser opened the session.",
+          "    The agent finished checking the connection from the desktop and found the server was still listening on every interface. The important detail is in the second half of this line, where the address",
+          "> Check 6                                                                                                                                          Send"
+        ],
+        "inverse": [
+          [
+            4,
+            2,
+            9
+          ]
+        ]
+      },
+      {
+        "time_us": 375000,
+        "rows": [
+          "Task 7                                                                                                                                                 Help",
+          "I started a second client.",
+          "The desktop discovered the host.",
+          "The handshake completed.",
+          "I checked the running listener.",
+          "The browser opened the session.",
+          "    The agent finished checking the connection from the desktop and found the server was still listening on every interface. The important detail is in the second half of this line, where the address",
+          "    belongs to the remote machine and the port stays the same when you split the window.",
+          "Verification complete.",
+          "> Check 7                                                                                                                                          Send"
+        ],
+        "inverse": [
+          [
+            2,
+            2,
+            9
+          ]
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "time_us": 250000,
+    "columns": 100,
+    "rows": [
+      "Task 5",
+      "The desktop discovered the host.",
+      "The handshake completed.",
+      "I checked the running listener.",
+      "The browser opened the session.",
+      "    The agent finished checking the connection from the desktop and found the server was still",
+      "    listening on every interface. The important detail is in the second half of this line, where the",
+      "    address belongs to the remote machine and the port stays the same when you split the window.",
+      "Verification complete.",
+      "> Check 5"
+    ],
+    "copy_paragraph": "    The agent finished checking the connection from the desktop and found the server was still listening on every interface. The important detail is in the second half of this line, where the address belongs to the remote machine and the port stays the same when you split the window.",
+    "map": [
+      {
+        "view": [
+          7,
+          4
+        ],
+        "source": [
+          6,
+          192
+        ]
+      },
+      {
+        "view": [
+          7,
+          12
+        ],
+        "source": [
+          7,
+          4
+        ]
+      }
+    ],
+    "inverse_text": [
+      [
+        7,
+        4,
+        11
+      ]
+    ]
+  }
+}
