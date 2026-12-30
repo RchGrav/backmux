@@ -447,11 +447,12 @@ fn ingest_observation_inner(
                 delta_out
             };
             j.db.execute(
-                "INSERT INTO todo_usage(run,input,output,total,used,capacity,changed_ms)
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 FROM todo_runs WHERE run=?1
+                "INSERT INTO todo_usage(run,input,output,total,used,capacity,changed_ms,cache_read)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM todo_runs WHERE run=?1
                  ON CONFLICT(run) DO UPDATE SET
                    input=COALESCE(todo_usage.input,0)+excluded.input,
                    output=COALESCE(todo_usage.output,0)+excluded.output,
+                   cache_read=COALESCE(todo_usage.cache_read,0)+excluded.cache_read,
                    total=COALESCE(todo_usage.total,0)+excluded.total,
                    used=COALESCE(excluded.used, todo_usage.used),
                    capacity=COALESCE(excluded.capacity, todo_usage.capacity),
@@ -463,7 +464,12 @@ fn ingest_observation_inner(
                     delta_tot.saturating_add(attached_total),
                     obs.context_used,
                     obs.context_size,
-                    ts_ms
+                    ts_ms,
+                    if attached_total > 0 {
+                        cur_cached.unwrap_or(0)
+                    } else {
+                        delta_cached
+                    }
                 ],
             )
             .map_err(failure)?;

@@ -161,9 +161,9 @@ pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
 }
 impl Journal {
     pub(super) fn usage(&self, run: i64) -> Result<Value> {
-        self.db.query_row("SELECT input,output,total,used,capacity FROM todo_usage WHERE run=?",[run],|r|Ok(json!({
+        self.db.query_row("SELECT input,output,total,used,capacity,cache_read FROM todo_usage WHERE run=?",[run],|r|Ok(json!({
             "input_tokens":r.get::<_,Option<i64>>(0)?,"output_tokens":r.get::<_,Option<i64>>(1)?,
-            "total_tokens":r.get::<_,Option<i64>>(2)?,"context_used":r.get::<_,Option<i64>>(3)?,"context_size":r.get::<_,Option<i64>>(4)?
+            "cache_read_tokens":r.get::<_,Option<i64>>(5)?,"total_tokens":r.get::<_,Option<i64>>(2)?,"context_used":r.get::<_,Option<i64>>(3)?,"context_size":r.get::<_,Option<i64>>(4)?
         }))).optional().map_err(failure).map(Option::unwrap_or_default)
     }
     pub(super) fn snapshot(&self, mut data: Value) -> Result<Value> {

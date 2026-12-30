@@ -319,8 +319,14 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
                 ))
             })
             .map_err(failure)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(failure)?
+        let mut entries = Vec::new();
+        for row in rows {
+            let item = row.map_err(failure)?;
+            if flow.tracker.in_scope(&j, item.0)? {
+                entries.push(item);
+            }
+        }
+        entries
     };
     for (id, host, root, path, identity, state) in entries {
         if !flow.tracker.terminal(&state) {
@@ -331,10 +337,7 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
             log_issue(c, id, 0, Some(&host), "verify workspace", &e);
             continue;
         }
-        let remote = Remote {
-            host,
-            key,
-        };
+        let remote = Remote { host, key };
         remote.mark(c, "removing")?;
         if let Some(script) = &flow.hooks.before_remove {
             if let Err(e) = lifecycle(

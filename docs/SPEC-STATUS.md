@@ -94,3 +94,33 @@ from missing data or requested model settings.
 Remote native SSH launches still bypass persona reservation on the local
 wrapper and remote harness. Local explicit selection is covered by regression
 tests; remote persona continuity remains unverified.
+
+## Persistent Todo attempts and local campaigns (`#215`, `#216`)
+
+**Verified Live for isolated local campaigns; remote integration unverified.** Persistent native processes
+can participate in `todo.run` through interactive pool entries, using native
+agent discovery and message delivery. Attempt binding records distinct Format 6
+intervals, workspace, persona/provider/model evidence, usage, reviews and existing
+coin attribution. Recovery and stopping a supervisor preserve borrowed processes.
+Workflow scopes intersect ticket IDs, label clauses and parent scope; local Git
+worktree provisioning supports companion repositories and retains unpublished work.
+See [Local Todo workflows](local-todo-workflow.md) for the interface and limits.
+
+Remote existing-agent dispatch uses the existing peer control path; end-to-end
+remote execution remains unverified here. Remote replay returns the owning peer
+and an honest unavailable result because archive rendering is local. Native
+dispatch leases exclude concurrent attempts across project journals sharing one
+originating Backmux store, including peer aliases. Independent originating stores
+still need a receiver-side lease protocol. Manual binding overlap validation is
+per project journal. Native
+usage still needs provider-reported measurements. LOC snapshots cover the primary
+worktree; companion repositories need their own reported measurements. No ACP
+broker runtime is reintroduced (the prior broker APIs were removed in BM-61).
+
+Local evidence: an isolated managed native-agent fixture completed two scoped
+tickets on the same execution with separate recording intervals and input/cache/
+output token totals; a legacy ticket remained undispatched and stopping the
+supervisor preserved the agent. Regression tests cover local coupled worktrees,
+quality/quota routing, lease crash release, recovered baseline imports, review/
+coin attribution, and closed-interval replay. Full workspace tests and strict
+Clippy passed; CLI help was rendered at 80×24 and 120×40 through Backmux.

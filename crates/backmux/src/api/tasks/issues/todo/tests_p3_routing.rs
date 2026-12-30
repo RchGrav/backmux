@@ -245,3 +245,221 @@ fn p3_multi_provider_routing_quota_ranking_fix_override_and_escalation_with_pers
     assert!(d_escalated.rationale.contains("escalated from"));
     assert!(d_escalated.rationale.contains("amber_sentinel"));
 }
+
+fn p5_ticket(j: &Journal, title: &str) -> i64 {
+    j.write_ticket(true, &json!({"title": title}), &json!({"id": "test"}), true)
+        .unwrap()["issue"]["id"]
+        .as_i64()
+        .unwrap()
+}
+
+fn p5_choose(
+    j: &Journal,
+    issue: i64,
+    entries: &[pool::PoolEntry],
+    active: &BTreeMap<String, usize>,
+    selection: Option<&routing::TicketRoutingOverride>,
+) -> Option<routing::RoutingDecision> {
+    routing::select_for_assignment(
+        entries,
+        j,
+        None,
+        issue,
+        pool::HarnessRole::Worker,
+        active,
+        &BTreeMap::new(),
+        None,
+        None,
+        1,
+        true,
+        selection,
+    )
+}
+
+fn p5_entry(name: &str, provider: &str, model: &str) -> pool::PoolEntry {
+    pool::PoolEntry {
+        name: name.into(),
+        provider: Some(provider.into()),
+        model: Some(model.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn p5_helium_is_only_eligible_for_easy_work_even_with_deep_labels() {
+    let (_tmp, _store, j) = setup_journal();
+    let mut helium = p5_entry("helium", "google", "gemini-helium-high");
+    helium.cost_tier = Some("deep".into());
+    helium.reasoning_effort = Some("xhigh".into());
+    let active = BTreeMap::new();
+    for title in ["Fix concurrent state transitions", "Implement new endpoint"] {
+        let id = p5_ticket(&j, title);
+        assert!(p5_choose(&j, id, &[helium.clone()], &active, None).is_none());
+        let selection = routing::TicketRoutingOverride {
+            override_agent: Some("helium".into()),
+            ..Default::default()
+        };
+        assert!(p5_choose(&j, id, &[helium.clone()], &active, Some(&selection)).is_none());
+    }
+    let id = p5_ticket(&j, "Update glossary docs wording");
+    assert_eq!(
+        p5_choose(&j, id, &[helium], &active, None)
+            .unwrap()
+            .chosen_entry
+            .name,
+        "helium"
+    );
+}
+
+#[test]
+fn p5_deep_work_fails_over_burn_pressure_within_capable_model_tiers() {
+    let (_tmp, _store, j) = setup_journal();
+    let id = p5_ticket(&j, "Fix deadlock in distributed protocol");
+    let entries = vec![
+        p5_entry("astra", "openai", "gpt-6-astra"),
+        p5_entry("neon", "google", "gemini-4-neon"),
+        p5_entry("helium", "google", "gemini-helium-high"),
+        pool::PoolEntry {
+            cost_tier: Some("standard".into()),
+            ..p5_entry("standard", "other", "configured-standard")
+        },
+    ];
+    let active = BTreeMap::new();
+    assert_eq!(
+        p5_choose(&j, id, &entries, &active, None)
+            .unwrap()
+            .chosen_entry
+            .name,
+        "astra"
+    );
+    let ts = now();
+    for (at, remaining) in [(ts - 3_600_000, 95.0), (ts, 60.0)] {
+        burn::ingest_observation(
+            &j,
+            None,
+            &burn::UsageObservation {
+                harness: Some("astra".into()),
+                provider: Some("openai".into()),
+                remaining_pct: Some(remaining),
+                reset_at_ms: Some(ts + 7_200_000),
+                ts_ms: Some(at),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let decision = p5_choose(&j, id, &entries, &active, None).unwrap();
+    assert_eq!(decision.chosen_entry.name, "neon");
+    assert!(decision.rationale.contains("burn predicts exhaustion"));
+    assert_eq!(
+        decision.candidates_considered[2]["skipped"],
+        "insufficient_quality"
+    );
+    assert_eq!(
+        decision.candidates_considered[3]["skipped"],
+        "insufficient_quality"
+    );
+    pool::record_quota(
+        &j,
+        "neon",
+        &pool::QuotaRow {
+            remaining: Some(0),
+            exhausted: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Burning capacity is preferable to silently downgrading a deep task.
+    assert_eq!(
+        p5_choose(&j, id, &entries, &active, None)
+            .unwrap()
+            .chosen_entry
+            .name,
+        "astra"
+    );
+    pool::record_quota(
+        &j,
+        "astra",
+        &pool::QuotaRow {
+            remaining: Some(0),
+            exhausted: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(p5_choose(&j, id, &entries, &active, None).is_none());
+    assert!(p5_choose(
+        &j,
+        id,
+        &[p5_entry("astra-next", "openai", "gpt-6.3-astra")],
+        &active,
+        None
+    )
+    .is_some());
+}
+
+#[test]
+fn p5_interactive_agent_keeps_actual_settings_and_accepts_only_one_attempt() {
+    let (_tmp, _store, j) = setup_journal();
+    let id = p5_ticket(&j, "Fix protocol concurrency");
+    let entry = pool::PoolEntry {
+        existing_agent: Some("amber_sentinel".into()),
+        reasoning_effort: Some("high".into()),
+        max_concurrent: Some(8),
+        ..p5_entry("interactive-astra", "openai", "gpt-6-astra")
+    };
+    let active = BTreeMap::new();
+    // Repeated rework recommends xhigh, but cannot silently reconfigure a pane.
+    attribution::upsert_attempt(
+        &j,
+        None,
+        &attribution::AttemptRecordInput {
+            issue: id,
+            rework_count: Some(2),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let entries = [entry];
+    let decision = p5_choose(&j, id, &entries, &active, None).unwrap();
+    assert_eq!(decision.demands.recommended_effort, "xhigh");
+    assert_eq!(decision.reasoning_effort, "high");
+    assert_eq!(
+        decision.chosen_entry.reasoning_effort.as_deref(),
+        Some("high")
+    );
+    assert_eq!(decision.target_model.as_deref(), Some("gpt-6-astra"));
+    let busy = BTreeMap::from([("interactive-astra".into(), 1)]);
+    assert!(p5_choose(&j, id, &entries, &busy, None).is_none());
+    for selection in [
+        routing::TicketRoutingOverride {
+            override_model: Some("gpt-6.3-astra".into()),
+            ..Default::default()
+        },
+        routing::TicketRoutingOverride {
+            override_reasoning_effort: Some("xhigh".into()),
+            ..Default::default()
+        },
+    ] {
+        assert!(p5_choose(&j, id, &entries, &active, Some(&selection)).is_none());
+    }
+    let matching = routing::TicketRoutingOverride {
+        override_model: Some("gpt-6-astra".into()),
+        override_reasoning_effort: Some("high".into()),
+        ..Default::default()
+    };
+    assert!(p5_choose(&j, id, &entries, &active, Some(&matching)).is_some());
+}
+
+#[test]
+fn p5_unknown_interactive_effort_remains_unknown() {
+    let (_tmp, _store, j) = setup_journal();
+    let id = p5_ticket(&j, "Update docs wording");
+    let entry = pool::PoolEntry {
+        mode: Some(pool::RunnerKind::Interactive),
+        ..p5_entry("existing", "openai", "gpt-6-astra")
+    };
+    let decision = p5_choose(&j, id, &[entry], &BTreeMap::new(), None).unwrap();
+    assert_eq!(decision.reasoning_effort, "unknown");
+    assert_eq!(decision.chosen_entry.reasoning_effort, None);
+}

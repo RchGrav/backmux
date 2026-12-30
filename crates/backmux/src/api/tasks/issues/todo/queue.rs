@@ -40,7 +40,9 @@ impl Journal {
         let mut ids = Vec::new();
         while let Some(row) = rows.next().map_err(failure)? {
             let state: String = row.get(1).map_err(failure)?;
-            if tracker.active(workflow::queue_state(&state)) {
+            if tracker.active(workflow::queue_state(&state))
+                && tracker.in_scope(self, row.get(0).map_err(failure)?)?
+            {
                 ids.push(row.get(0).map_err(failure)?)
             }
         }
@@ -74,7 +76,10 @@ impl Journal {
         let issue = self.summary(id)?;
         let rev = issue["revision"].as_i64().unwrap();
         let last = self.last(id, rev)?;
-        let workspace = workspace::location(ctx.path, ctx.project, id, flow);
+        let workspace = x["workspace"]
+            .as_str()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| workspace::location(ctx.path, ctx.project, id, flow));
         let role = x["role"].as_str().unwrap_or("implementation").to_string();
 
         let mut plan = json!({"cwd":workspace});
@@ -100,6 +105,8 @@ impl Journal {
             plan["review_target"] = json!(target);
         }
         for key in [
+            "existing_agent",
+            "workspace",
             "persona_id",
             "provider",
             "target_model",
@@ -159,7 +166,7 @@ impl Journal {
             )?;
         }
         let normalized = self.normalized(id, &flow.tracker)?;
-        let task = if last.is_null() {
+        let task = if last.is_null() || last["task"].is_null() {
             self.create(issue["title"].as_str().unwrap())?["id"].clone()
         } else {
             last["task"].clone()
@@ -241,6 +248,7 @@ impl Journal {
             detail["reason"] = json!(output.chars().take(512).collect::<String>());
         }
         self.run_event(run, actor, "todo.result", detail);
+        binding::finish(self, run, binding::now_ns())?;
         let fin_ts = now();
         self.db
             .execute(

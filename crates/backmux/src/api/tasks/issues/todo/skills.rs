@@ -120,8 +120,10 @@ fn write_once(dir: &File, name: &str, value: &str) -> io::Result<()> {
 
 pub(super) fn land_watch(plan: &Value) -> String {
     let branch = plan["integration_branch"].as_str().unwrap_or("main");
-    bundled!("third_party/symphony/.codex/skills/land/land_watch.py")
-        .replace("against main and push", &format!("against {branch} and push"))
+    bundled!("third_party/symphony/.codex/skills/land/land_watch.py").replace(
+        "against main and push",
+        &format!("against {branch} and push"),
+    )
 }
 
 pub(super) fn files<'a>(skill: &'a Value, watch: &'a str) -> Vec<(&'static str, &'a str)> {
@@ -214,7 +216,7 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
     if flow.hooks.after_create.is_some() && (!r.config.allows("run") || !r.config.allows("stop")) {
         return Err(invalid("This host does not allow workflow jobs."));
     }
-    let created = workspace::prepare(&project, &workspace, path, id, rev)?;
+    let created = workspace::prepare_for_flow(&project, &workspace, path, id, rev, &flow)?;
     if created {
         if let Some(script) = &flow.hooks.after_create {
             if let Err(e) = supervisor::lifecycle(

@@ -26,7 +26,7 @@ fn extract_target(execution: Option<&Value>, session: Option<&str>) -> Option<St
     }
     if let Some(s) = session.filter(|s| !s.is_empty()) {
         if let Some(id) = s.strip_prefix("recording:") {
-            return Some(id.to_string());
+            return Some(id.split('@').next().unwrap_or(id).to_string());
         }
     }
     None
@@ -38,10 +38,16 @@ fn load_candidate(j: &Journal, issue_id: i64, x: &Value) -> Result<Candidate> {
     let want_time = x["time_ms"].as_i64();
 
     // Load all runs for this issue ordered newest first.
-    type RunRow = (i64, Option<String>, i64, Option<i64>, Option<String>, Option<String>);
-    let mut stmt = j
-        .db
-        .prepare(
+    type RunRow = (
+        i64,
+        Option<String>,
+        i64,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+    );
+    let mut stmt =
+        j.db.prepare(
             "SELECT run, task, started_ms, finished_ms, execution, session
              FROM todo_runs WHERE issue=?1 ORDER BY run DESC",
         )
@@ -67,8 +73,8 @@ fn load_candidate(j: &Journal, issue_id: i64, x: &Value) -> Result<Candidate> {
         let found: Option<(i64, String, i64, String)> = j
             .db
             .query_row(
-                "SELECT seq, task, time_ms, detail FROM events WHERE seq=?1",
-                [seq],
+                "SELECT seq, task, time_ms, detail FROM events WHERE seq=?1 AND task IN (SELECT task FROM todo_runs WHERE issue=?2)",
+                params![seq,issue_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
@@ -101,9 +107,8 @@ fn load_candidate(j: &Journal, issue_id: i64, x: &Value) -> Result<Candidate> {
             return Ok(c);
         }
         // Also allow matching issue_events.seq so callers can pass any timeline event.
-        let ie: Option<(i64, i64)> = j
-            .db
-            .query_row(
+        let ie: Option<(i64, i64)> =
+            j.db.query_row(
                 "SELECT seq, time_ms FROM issue_events WHERE issue=?1 AND seq=?2",
                 params![issue_id, seq],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -116,6 +121,9 @@ fn load_candidate(j: &Journal, issue_id: i64, x: &Value) -> Result<Candidate> {
         }
     }
 
+    if want_seq.is_some() && c.event_time_ms.is_none() {
+        return Err(invalid("The event does not belong to this ticket."));
+    }
     let picked = if let Some(rid) = want_run {
         runs.iter().find(|r| r.0 == rid)
     } else if let Some(tms) = c.event_time_ms.or(want_time) {
@@ -145,6 +153,29 @@ fn load_candidate(j: &Journal, issue_id: i64, x: &Value) -> Result<Candidate> {
     Ok(c)
 }
 
+fn interval(session: Option<&str>) -> Result<Option<(i64, Option<i64>)>> {
+    let Some(raw) = session
+        .and_then(|s| s.strip_prefix("recording:"))
+        .and_then(|s| s.split_once('@').map(|p| p.1))
+    else {
+        return Ok(None);
+    };
+    let parse = |v: &str| v.parse::<i64>().ok().filter(|n| *n >= 0);
+    let (start, end) = raw
+        .split_once("..")
+        .ok_or_else(|| invalid("Invalid recording interval."))?;
+    let start = parse(start).ok_or_else(|| invalid("Invalid recording start_ns."))?;
+    let end = if end.is_empty() {
+        None
+    } else {
+        Some(parse(end).ok_or_else(|| invalid("Invalid recording end_ns."))?)
+    };
+    if end.is_some_and(|e| e < start) {
+        return Err(invalid("Invalid recording interval order."));
+    }
+    Ok(Some((start, end)))
+}
+
 pub(super) fn resolve(r: &Runner<'_>, j: &Journal, x: &Value) -> Result<Value> {
     let issue_id = x["id"]
         .as_i64()
@@ -152,7 +183,26 @@ pub(super) fn resolve(r: &Runner<'_>, j: &Journal, x: &Value) -> Result<Value> {
     let cols = x["cols"].as_u64().unwrap_or(80) as u32;
     let rows = x["rows"].as_u64().unwrap_or(24) as u32;
     let format = x["format"].as_str().unwrap_or("json");
-    let c = load_candidate(j, issue_id, x)?;
+    let mut c = load_candidate(j, issue_id, x)?;
+    let binding = c
+        .run_id
+        .map(|run| super::binding::details(j, run))
+        .transpose()?
+        .unwrap_or_default();
+    // Session events are immutable snapshots and may still carry an open end.
+    // The attempt binding owns the finalized interval for every event replay.
+    if let (Some(proc_id), Some(start)) =
+        (binding["proc_id"].as_str(), binding["start_ns"].as_i64())
+    {
+        c.target = Some(proc_id.to_owned());
+        c.session_id = Some(format!(
+            "recording:{proc_id}@{start}..{}",
+            binding["end_ns"]
+                .as_i64()
+                .map(|n| n.to_string())
+                .unwrap_or_default()
+        ));
+    }
 
     let unavailable = |reason: &str| -> Value {
         json!({
@@ -167,6 +217,14 @@ pub(super) fn resolve(r: &Runner<'_>, j: &Journal, x: &Value) -> Result<Value> {
         })
     };
 
+    if let Some(reason) = binding["recording_missing"].as_str() {
+        return Ok(unavailable(reason));
+    }
+    if let Some(host) = binding["host"].as_str().filter(|h| !h.is_empty()) {
+        let mut out = unavailable("Remote recording playback requires the recording-owning peer.");
+        out["host"] = json!(host);
+        return Ok(out);
+    }
     let Some(target) = c.target.as_deref() else {
         return Ok(unavailable(
             "No process or recording target is linked to this event.",
@@ -175,7 +233,15 @@ pub(super) fn resolve(r: &Runner<'_>, j: &Journal, x: &Value) -> Result<Value> {
     let Some(event_time_ms) = c.event_time_ms else {
         return Ok(unavailable("No timestamp is recorded for this event."));
     };
-    let event_ns = (event_time_ms.max(0) as u64).saturating_mul(1_000_000);
+    let requested_ns = (event_time_ms.max(0) as u64).saturating_mul(1_000_000);
+    let bounds = interval(c.session_id.as_deref())?;
+    let event_ns = bounds.map_or(requested_ns, |(start, end)| {
+        if x.get("time_ms").is_none() && x.get("event_seq").is_none() {
+            end.unwrap_or(start) as u64
+        } else {
+            requested_ns.clamp(start as u64, end.map(|n| n as u64).unwrap_or(u64::MAX))
+        }
+    });
     let fmt = match format {
         "json" | "text" => None,
         "ruler" => Some(RenderFormat::Ruler),
@@ -191,7 +257,10 @@ pub(super) fn resolve(r: &Runner<'_>, j: &Journal, x: &Value) -> Result<Value> {
                 "event_time_ms": event_time_ms,
                 "frame_time_ms": res.frame_time_ns / 1_000_000,
                 "elapsed_ms": res.elapsed_ns / 1_000_000,
-                "clamped": res.clamped,
+                "clamped": res.clamped || requested_ns != event_ns,
+                "event_time_ns": event_ns,
+                "recording_start_ns": bounds.map(|b|b.0),
+                "recording_end_ns": bounds.and_then(|b|b.1),
                 "todo_run": c.run_id,
                 "target": res.target,
                 "run": res.run,
@@ -234,8 +303,14 @@ mod tests {
         let actor = json!({"id": "tester"});
         j.write_ticket(true, &json!({"title": "Parallel"}), &actor, true)
             .unwrap();
-        let task_a = j.create("Agent A").unwrap()["id"].as_str().unwrap().to_string();
-        let task_b = j.create("Agent B").unwrap()["id"].as_str().unwrap().to_string();
+        let task_a = j.create("Agent A").unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let task_b = j.create("Agent B").unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         j.db.execute(
             "INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,finished_ms,execution,session,task)
              VALUES(1,0,'o','impl','a',1,'done',1000,2000,?1,'sess-a1',?2)",
@@ -254,12 +329,16 @@ mod tests {
             params![json!({"process":"proc-a"}).to_string(), task_a],
         )
         .unwrap();
-        j.event(&task_b, "tester", "todo.session", &json!({"run": 2, "issue": 1}))
-            .unwrap();
-        let seq_b: i64 = j
-            .db
-            .query_row("SELECT max(seq) FROM events", [], |r| r.get(0))
-            .unwrap();
+        j.event(
+            &task_b,
+            "tester",
+            "todo.session",
+            &json!({"run": 2, "issue": 1}),
+        )
+        .unwrap();
+        let seq_b: i64 =
+            j.db.query_row("SELECT max(seq) FROM events", [], |r| r.get(0))
+                .unwrap();
         let cb = load_candidate(&j, 1, &json!({"event_seq": seq_b})).unwrap();
         assert_eq!(cb.target.as_deref(), Some("proc-b"));
         assert_eq!(cb.session_id.as_deref(), Some("sess-b1"));
@@ -268,6 +347,24 @@ mod tests {
         assert_eq!(cr.target.as_deref(), Some("proc-a"));
         assert_eq!(cr.session_id.as_deref(), Some("sess-a2"));
         assert_eq!(cr.event_time_ms, Some(2700));
+    }
+
+    #[test]
+    fn interval_references_keep_process_identity_and_integer_boundaries() {
+        assert_eq!(
+            extract_target(None, Some("recording:abc@1000000001..2000000002")).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            interval(Some("recording:abc@1000000001..2000000002")).unwrap(),
+            Some((1000000001, Some(2000000002)))
+        );
+        assert_eq!(interval(Some("recording:abc")).unwrap(), None);
+        assert_eq!(
+            interval(Some("recording:abc@1..")).unwrap(),
+            Some((1, None))
+        );
+        assert!(interval(Some("recording:abc@2..1")).is_err());
     }
 
     #[test]
@@ -323,7 +420,8 @@ mod tests {
 
         let j = open(Path::new("/missing-bm10-seek/journal"), false).unwrap();
         let actor = json!({"id": "tester"});
-        j.write_ticket(true, &json!({"title": "Seek"}), &actor, true).unwrap();
+        j.write_ticket(true, &json!({"title": "Seek"}), &actor, true)
+            .unwrap();
         let start_ms = (start_ns / 1_000_000) as i64;
         let mid_ms = ((start_ns + 2 * B) / 1_000_000) as i64;
         let end_ms = (end_ns / 1_000_000) as i64;
@@ -340,15 +438,78 @@ mod tests {
             ..Default::default()
         };
         let runner = Runner::new(&cfg, None);
-        let out = resolve(&runner, &j, &json!({ "id": 1, "time_ms": mid_ms, "format": "json", "cols": 32, "rows": 6 })).unwrap();
+        let out = resolve(
+            &runner,
+            &j,
+            &json!({ "id": 1, "time_ms": mid_ms, "format": "json", "cols": 32, "rows": 6 }),
+        )
+        .unwrap();
         assert_eq!(out["available"], true, "{out}");
         assert_eq!(out["event_time_ms"], mid_ms);
         assert!(out["frame_time_ms"].as_i64().unwrap() <= mid_ms, "{out}");
         assert_eq!(out["target"], proc_id);
         assert_eq!(out["run"], 1);
-        assert!(out["player_url"].as_str().unwrap().contains("?at_ms="), "{out}");
+        assert!(
+            out["player_url"].as_str().unwrap().contains("?at_ms="),
+            "{out}"
+        );
         let lines = out["lines"].as_array().unwrap();
-        assert!(lines[0].as_str().unwrap().contains("frame-early"), "{lines:?}");
-        assert!(!lines[0].as_str().unwrap().contains("frame-late"), "{lines:?}");
+        assert!(
+            lines[0].as_str().unwrap().contains("frame-early"),
+            "{lines:?}"
+        );
+        assert!(
+            !lines[0].as_str().unwrap().contains("frame-late"),
+            "{lines:?}"
+        );
+        let interval_start = start_ns + 2 * B + 1;
+        let interval_end = start_ns + 6 * B + 2;
+        j.db.execute(
+            "UPDATE todo_runs SET session=?1",
+            [format!(
+                "recording:{proc_id}@{interval_start}..{interval_end}"
+            )],
+        )
+        .unwrap();
+        let before = resolve(
+            &runner,
+            &j,
+            &json!({"id":1,"time_ms":start_ms,"cols":32,"rows":6}),
+        )
+        .unwrap();
+        assert_eq!(before["event_time_ns"], interval_start);
+        assert_eq!(before["clamped"], true);
+        assert!(before["lines"][0].as_str().unwrap().contains("frame-early"));
+        let after = resolve(
+            &runner,
+            &j,
+            &json!({"id":1,"time_ms":end_ms+1000,"cols":32,"rows":6}),
+        )
+        .unwrap();
+        assert_eq!(after["event_time_ns"], interval_end);
+        assert_eq!(after["target"], proc_id);
+        assert!(after["lines"][0].as_str().unwrap().contains("frame-late"));
+        j.db.execute(
+            "INSERT INTO todo_bindings(run,proc_id,start_ns,end_ns) VALUES(1,?1,?2,?3)",
+            params![proc_id, interval_start, interval_end],
+        )
+        .unwrap();
+        let task = j.create("Replay immutable event").unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        j.db.execute("UPDATE todo_runs SET task=?1 WHERE run=1", [&task])
+            .unwrap();
+        j.event(&task,"tester","todo.session",&json!({"run":1,"session_id":format!("recording:{proc_id}@{interval_start}.."),"execution":{"process":proc_id}})).unwrap();
+        let seq: i64 =
+            j.db.query_row("SELECT MAX(seq) FROM events", [], |r| r.get(0))
+                .unwrap();
+        let event = resolve(
+            &runner,
+            &j,
+            &json!({"id":1,"event_seq":seq,"time_ms":end_ms+1000,"cols":32,"rows":6}),
+        )
+        .unwrap();
+        assert_eq!(event["event_time_ns"], interval_end);
     }
 }

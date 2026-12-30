@@ -11,11 +11,23 @@ Review work and run agents
                                     Show proposals, work and supervisor status.
   runs [<id>] [--after <id>] [--limit <1..50>]
                                     Read attempts and agent reports.
+  bind-run <id> --proc-id <id> --start-ns <n> [--end-ns <n>]
+                                    Bind one attempt to a process recording.
+                                    Use --run <n> to update an existing attempt.
+                                    --workspace accepts a local Git worktree;
+                                    --host identifies a remote workspace owner.
+                                    --persona, --provider, --model and
+                                    --reasoning-effort record worker identity.
+                                    --input-tokens, --cache-read-tokens and
+                                    --output-tokens are attempt totals.
+                                    --review-outcome pass|rework and
+                                    --findings-count record review evidence.
   preview <id> [--attempt <n>]      Inspect the workflow prompt.
   skills                            Preview bundled ACP skill paths.
   deploy <id>                       Prepare the checkout and skills only.
   run [<workflow.md>]               Run eligible tickets and approved issues.
-  stop                              Stop the supervisor and active jobs.
+  stop                              Stop supervision and owned jobs; preserve
+                                    existing interactive agent processes.
   web [options]                     Serve the Todo HTTPS/WebSocket web UI.
   export [<file>]                   Write .backmux/tickets.json snapshot.
   import [<file>] [--replace]       Load .backmux/tickets.json snapshot.
@@ -33,13 +45,16 @@ Review work and run agents
 Run options
   --skills-dir .example/skills      Add a skill directory for deploy or run.
   --harness <id>                    Choose an ACP adapter or set acp.harness.
+  --tickets <id,id,...>             Restrict dispatch to these ticket ids.
+  --labels <label,label,...>         Require labels; !label excludes a label.
   --jobs <1..16>                    Limit concurrent agents.
   --timeout-ms <milliseconds>       Set a deadline for each turn.
   --workflow <file>                 Select a workflow file or builtin.
   --command '<argv-json>'           Supply ACP arguments instead of a harness.
 
   Use a trusted project. Workflow hooks run automatically. The workflow
-  directs agents to publish PRs and land them after a human selects Merging.
+  can direct publication after a human selects Merging. Local-only workflows
+  retain Git worktrees and direct agents to avoid remote publication.
   Active tickets continue across turns and sessions. Provider charges apply.
   Use backmux api todo.status and backmux api help '{"query":"todo"}' for JSON.
 

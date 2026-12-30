@@ -20,6 +20,7 @@ pub(super) enum RunnerKind {
     #[default]
     Acp,
     Native,
+    Interactive,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -49,6 +50,9 @@ pub(super) struct PoolEntry {
     pub cost_tier: Option<String>,
     pub quota_pool: Option<String>,
     pub runner: Option<RunnerKind>,
+    pub mode: Option<RunnerKind>,
+    pub existing_agent: Option<String>,
+    pub workspace: Option<String>,
     pub command: Option<Vec<String>>,
     pub roles: Vec<HarnessRole>,
     pub strengths: Vec<String>,
@@ -70,7 +74,11 @@ impl PoolEntry {
     }
 
     pub fn effective_runner(&self, default_runner: RunnerKind) -> RunnerKind {
-        self.runner.unwrap_or(default_runner)
+        if self.existing_agent.is_some() {
+            RunnerKind::Interactive
+        } else {
+            self.mode.or(self.runner).unwrap_or(default_runner)
+        }
     }
 }
 

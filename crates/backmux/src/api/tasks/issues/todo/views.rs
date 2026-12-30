@@ -90,6 +90,7 @@ impl Journal {
             row["steps"] = json!(events);
             let run_num = row["run"].as_i64().unwrap();
             row["tokens"] = self.usage(run_num)?;
+            row["binding"] = super::binding::details(self, run_num)?;
             if let Ok(Some((
                 pid,
                 prov,

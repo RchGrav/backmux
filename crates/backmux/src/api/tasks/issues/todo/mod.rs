@@ -1,11 +1,17 @@
 //! One project journal for manual issue work and supervised ACP attempts.
 mod activity;
 mod assets;
+mod attempt_loc;
 pub(crate) mod attribution;
 mod attribution_family;
 mod attribution_hooks;
 mod attribution_queries;
 pub(crate) mod auto_replicate;
+mod binding;
+mod binding_accounting;
+mod binding_measurements;
+#[cfg(test)]
+mod binding_tests;
 pub(crate) mod burn;
 mod burn_ingest;
 mod burn_rollup;
@@ -88,7 +94,7 @@ CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
 
-const TODO_SCHEMA_VERSION: i64 = 2;
+const TODO_SCHEMA_VERSION: i64 = 3;
 
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
@@ -96,7 +102,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
         let ready: bool = j
             .db
             .query_row(
-                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_cluster_meta') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_assignee_history') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_attempts') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_attempts') WHERE name='track') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_counter_state') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_ticket_routing') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_tickets') WHERE name='supervisor_id') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_sync_meta') WHERE name='project_id')",
+                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_cluster_meta') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_assignee_history') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_attempts') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_attempts') WHERE name='track') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_counter_state') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_bindings') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_ticket_routing') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_tickets') WHERE name='supervisor_id') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_sync_meta') WHERE name='project_id')",
                 [TODO_SCHEMA_VERSION],
                 |r| r.get(0),
             )
@@ -112,6 +118,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     j.db.execute_batch(TABLES).map_err(failure)?;
     j.db.execute_batch(pool::SCHEMA).map_err(failure)?;
     j.db.execute_batch(telemetry::SCHEMA).map_err(failure)?;
+    binding::ensure_schema(&j)?;
     attribution::ensure_schema(&j)?;
     j.db.execute_batch(burn::SCHEMA).map_err(failure)?;
     j.db.execute_batch(routing::SCHEMA).map_err(failure)?;
@@ -393,6 +400,7 @@ impl Runner<'_> {
                 j.dashboard(x, &path, &self.tracker(&j)?)?
             }
             "runs" => open(&path, false)?.runs(x)?,
+            "bind_run" => binding::handle(self, &path, x)?,
             "attribute" => perf_api::handle_attribute(self, &path, x)?,
             "performance" => perf_api::handle_performance(
                 self,

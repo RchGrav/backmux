@@ -15,6 +15,9 @@ pub(super) use super::routing_demands::{
 };
 
 fn entry_tier(entry: &pool::PoolEntry) -> &'static str {
+    if is_helium(entry) {
+        return "economical";
+    }
     if let Some(ref ct) = entry.cost_tier {
         match ct.trim().to_ascii_lowercase().as_str() {
             "economical" | "low" | "fast" => return "economical",
@@ -34,17 +37,49 @@ fn entry_tier(entry: &pool::PoolEntry) -> &'static str {
     if let Some(ref m) = entry.model {
         let ml = m.to_ascii_lowercase();
         if ml.contains("flash")
-            || ml.contains("mini")
+            || ml.split(['-', '_', ':', '.']).any(|part| part == "mini")
             || ml.contains("lite")
             || ml.contains("haiku")
         {
             return "economical";
         }
-        if ml.contains("pro") || ml.contains("o3") || ml.contains("opus") || ml.contains("xhigh") {
+        if ["pro", "o3", "opus", "xhigh", "astra", "neon"]
+            .iter()
+            .any(|family| ml.contains(family))
+        {
             return "deep";
         }
     }
     "standard"
+}
+
+fn is_helium(entry: &pool::PoolEntry) -> bool {
+    entry
+        .model
+        .as_deref()
+        .is_some_and(|model| model.to_ascii_lowercase().contains("gemini-helium"))
+}
+
+fn is_interactive(entry: &pool::PoolEntry) -> bool {
+    entry.effective_runner(pool::RunnerKind::Acp) == pool::RunnerKind::Interactive
+}
+
+fn effective_selection(
+    entry: &pool::PoolEntry,
+    selection: Option<&TicketRoutingOverride>,
+) -> pool::PoolEntry {
+    let mut effective = entry.clone();
+    if !is_interactive(entry) {
+        if let Some(selection) = selection {
+            if let Some(model) = &selection.override_model {
+                effective.model = Some(model.clone());
+            }
+            if let Some(effort) = &selection.override_reasoning_effort {
+                effective.reasoning_effort = Some(effort.clone());
+            }
+        }
+    }
+    effective
 }
 
 fn tier_distance(want: &str, have: &str) -> u8 {
@@ -146,7 +181,9 @@ pub(super) fn select_for_assignment(
             continue;
         }
         let active = active_counts.get(&entry.name).copied().unwrap_or(0);
-        if entry.max_concurrent.is_some_and(|cap| active >= cap) {
+        if (is_interactive(entry) && active >= 1)
+            || entry.max_concurrent.is_some_and(|cap| active >= cap)
+        {
             continue;
         }
 
@@ -185,7 +222,12 @@ pub(super) fn select_for_assignment(
                     .is_some_and(|p| p.eq_ignore_ascii_case(want))
             });
             let model_matches = ov.override_model.as_ref().is_none_or(|want| {
-                if let Some(provider) = burn::infer_provider(None, None, Some(want)) {
+                if is_interactive(entry) {
+                    entry
+                        .model
+                        .as_deref()
+                        .is_some_and(|m| m.eq_ignore_ascii_case(want))
+                } else if let Some(provider) = burn::infer_provider(None, None, Some(want)) {
                     prov.as_deref() == Some(provider.as_str())
                 } else {
                     ov.override_agent.is_some()
@@ -196,11 +238,38 @@ pub(super) fn select_for_assignment(
                             .is_some_and(|m| m.eq_ignore_ascii_case(want))
                 }
             });
-            if !agent_matches || !provider_matches || !model_matches {
+            let effort_matches = !is_interactive(entry)
+                || ov.override_reasoning_effort.as_ref().is_none_or(|want| {
+                    entry
+                        .reasoning_effort
+                        .as_deref()
+                        .is_some_and(|effort| effort.eq_ignore_ascii_case(want))
+                });
+            if !agent_matches || !provider_matches || !model_matches || !effort_matches {
                 consider_log
                     .push(json!({"agent": entry.name, "skipped": "operator_selection_mismatch"}));
                 continue;
             }
+        }
+
+        let effective = effective_selection(entry, active_ov);
+        let etier = entry_tier(&effective);
+        // Legacy entries without model/tier information remain eligible. Known
+        // insufficient tiers cannot become capable merely because quota is free.
+        let known_tier = effective.model.is_some()
+            || effective.cost_tier.is_some()
+            || effective.reasoning_effort.is_some();
+        let insufficient_tier = matches!(
+            (demands.recommended_tier, etier),
+            ("deep", "standard" | "economical") | ("standard", "economical")
+        );
+        if (is_helium(&effective) && !matches!(demands.complexity.as_str(), "low" | "easy"))
+            || (known_tier && insufficient_tier)
+        {
+            consider_log.push(json!({
+                "agent": entry.name, "tier": etier, "skipped": "insufficient_quality"
+            }));
+            continue;
         }
 
         let headroom = direct_q.as_ref().and_then(|q| q.context_headroom);
@@ -214,7 +283,6 @@ pub(super) fn select_for_assignment(
         let nearly_depleted = capacity.nearly_depleted;
         let depletion_penalty = u8::from(nearly_depleted || capacity.burn_risk) * 2;
 
-        let etier = entry_tier(entry);
         let t_dist = if active_ov
             .is_some_and(|o| o.override_agent.is_some() || o.override_model.is_some())
         {
@@ -254,23 +322,29 @@ pub(super) fn select_for_assignment(
 
     scored.sort_by_key(|(_, r, _, _, _)| *r);
     let (win_idx, _, win_meta, win_prov, win_qpool) = scored.into_iter().next()?;
-    let mut chosen = pool_slice[win_idx].clone();
+    let mut chosen = effective_selection(&pool_slice[win_idx], active_ov);
     let op_override = active_ov.is_some();
-    let chosen_model = active_ov
-        .and_then(|o| o.override_model.clone())
-        .or_else(|| chosen.model.clone());
-    let chosen_effort = active_ov
-        .and_then(|o| o.override_reasoning_effort.clone())
-        .or_else(|| {
-            if demands.escalated {
-                Some(demands.recommended_effort.to_string())
-            } else {
-                chosen.reasoning_effort.clone()
-            }
-        })
-        .unwrap_or_else(|| demands.recommended_effort.to_string());
-    chosen.model = chosen_model.clone();
-    chosen.reasoning_effort = Some(chosen_effort.clone());
+    let chosen_model = chosen.model.clone();
+    let chosen_effort = if is_interactive(&chosen) {
+        chosen
+            .reasoning_effort
+            .clone()
+            .unwrap_or_else(|| "unknown".into())
+    } else {
+        active_ov
+            .and_then(|o| o.override_reasoning_effort.clone())
+            .or_else(|| {
+                if demands.escalated {
+                    Some(demands.recommended_effort.to_string())
+                } else {
+                    chosen.reasoning_effort.clone()
+                }
+            })
+            .unwrap_or_else(|| demands.recommended_effort.to_string())
+    };
+    if !is_interactive(&chosen) {
+        chosen.reasoning_effort = Some(chosen_effort.clone());
+    }
 
     let quota_note = if let Some(pct) = win_meta["remaining_pct"].as_f64() {
         format!(

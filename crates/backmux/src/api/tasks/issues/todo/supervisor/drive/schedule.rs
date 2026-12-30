@@ -287,7 +287,13 @@ impl Schedule {
             let chosen_host = entry.host.clone().or_else(|| host.clone());
             let mut a = c.args.clone();
             a["agent_name"] = json!(entry.name);
-            a["runner"] = json!("native");
+            a["runner"] = json!(entry.effective_runner(flow.runner));
+            if entry.effective_runner(flow.runner) == pool::RunnerKind::Interactive {
+                a["existing_agent"] = json!(entry.existing_agent.as_deref().unwrap_or(&entry.name));
+            }
+            if let Some(ws) = &entry.workspace {
+                a["workspace"] = json!(ws);
+            }
             a["provider"] = json!(routed.provider);
             a["target_model"] = json!(routed.target_model);
             a["reasoning_effort"] = json!(routed.reasoning_effort);
@@ -332,9 +338,7 @@ impl Schedule {
             (a, chosen_host)
         } else {
             let mut a = flow.bindings(c.args)?;
-            if flow.runner == pool::RunnerKind::Native {
-                a["runner"] = json!("native");
-            }
+            a["runner"] = json!(flow.runner);
             if is_review {
                 a["role"] = json!(if is_supervisor_review {
                     "supervisor_review"
@@ -381,6 +385,10 @@ fn escalate_if_no_reviewer(
     )?;
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "../interactive_tests.rs"]
+mod interactive_tests;
 
 #[cfg(test)]
 mod tests {

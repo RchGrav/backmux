@@ -1,6 +1,10 @@
-//! Only an independently registered directory belongs to a ticket. The
-//! workflow's after_create hook populates it, including any Git clone.
+//! Registered workspace ownership is independent of its name or provisioning strategy.
 use super::*;
+mod git_worktree;
+mod settings;
+pub(super) use settings::{Settings, Strategy};
+#[cfg(test)]
+mod tests;
 use std::{
     fs,
     io::Write,
@@ -12,7 +16,9 @@ pub(super) fn location(_: &Path, _: &Project, id: i64, flow: &workflow::Flow) ->
         .clone()
         .unwrap_or_else(|| {
             let tmp = std::env::temp_dir();
-            tmp.canonicalize().unwrap_or(tmp).join("symphony_workspaces")
+            tmp.canonicalize()
+                .unwrap_or(tmp)
+                .join("symphony_workspaces")
         })
         .join(format!("BM-{id}"))
 }
@@ -47,13 +53,6 @@ fn binding(tasks: &Path, path: &Path) -> PathBuf {
 }
 pub(in crate::api::tasks) fn journal(tasks: &Path, cwd: &Path) -> Option<PathBuf> {
     for dir in cwd.canonicalize().ok()?.ancestors() {
-        if !dir
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("BM-"))
-        {
-            continue;
-        }
         let pointer = binding(tasks, dir);
         let Ok(text) = fs::read_to_string(&pointer) else {
             continue;
@@ -240,4 +239,26 @@ pub(super) fn mark(db: &Path, path: &Path, status: &str, detail: Option<&str>) -
         )
         .map_err(failure)?;
     Ok(())
+}
+
+/// Prepare using the workflow strategy. Local Git worktrees are retained and
+/// never cloned, fetched, pushed, or handed to a cleanup hook by provisioning.
+pub(super) fn prepare_for_flow(
+    project: &Project,
+    path: &Path,
+    db: &Path,
+    id: i64,
+    rev: i64,
+    flow: &workflow::Flow,
+) -> Result<bool> {
+    match flow.workspace.strategy {
+        Strategy::Directory => prepare(project, path, db, id, rev),
+        Strategy::GitWorktree => git_worktree::prepare(project, path, db, id, rev, &flow.workspace),
+    }
+}
+
+/// Linked Git worktrees may contain unpublished commits and coupled worktrees.
+/// Automatic cleanup must preserve them regardless of the active workflow.
+pub(super) fn retain(path: &Path) -> bool {
+    path.join(".git").is_file()
 }

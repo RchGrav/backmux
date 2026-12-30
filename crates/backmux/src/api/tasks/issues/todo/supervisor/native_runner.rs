@@ -363,6 +363,14 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
         })
     };
 
+    let mut bind_args = json!({"id":live.claim.id,"run":live.claim.run,
+        "persona":live.claim.plan["persona_id"],"provider":live.claim.plan["provider"],
+        "reasoning_effort":live.claim.plan["reasoning_effort"],"harness":agent_name,
+        "persistent":false,"metrics":{"requested_model":live.claim.plan["target_model"]}});
+    if live.remote.is_none() {
+        binding::prepare_measurements(c.path, &mut bind_args)?;
+    }
+    let start_ns = super::super::binding::now_ns();
     let receipt = call(&mut live.host, "process.launch", launch_args)?;
     live.execution = receipt["execution"].clone();
     let run_id = live.claim.run;
@@ -376,7 +384,11 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
             .or_else(|| receipt["process"].as_str())
             .unwrap_or("");
         if !proc_id.is_empty() {
-            j.session_started(run_id, c.actor, Some(&format!("recording:{proc_id}")))?;
+            bind_args["proc_id"] = json!(proc_id);
+            bind_args["start_ns"] = json!(start_ns);
+            let bound =
+                j.transaction(|| binding::bind(&j, Some(&live.host.config.store_dir), &bind_args))?;
+            j.session_started(run_id, c.actor, bound["session"].as_str())?;
         }
         j.run_prompt(run_id, &prompt)?;
     }
