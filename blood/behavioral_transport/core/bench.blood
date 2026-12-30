@@ -1,0 +1,49 @@
+/// Native `blood bench` microbenchmarks for `bt` (`TIMING.md` §T1).
+namespace bt
+
+pub fn bench_beat_divmod(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    let t: u64 = 0
+    while b.step() {
+        let pos = beat_divmod(t)
+        acc = acc.wrapping_add(pos.beat).wrapping_add(pos.offset_ns)
+        t = t.wrapping_add(4_166_667)
+    }
+    acc
+}
+
+pub fn bench_phase_clock_240hz(mut b: std.perf.Bencher) -> u64 {
+    let clock = RationalPhaseClock.new(RATE_240_HZ)
+    let acc: u64 = 0
+    while b.step() {
+        let .Ok(s) = (try clock.advance(4_166_667)) else { return acc }
+        acc = acc.wrapping_add(s.steps_delta)
+    }
+    acc.wrapping_add(clock.total_steps())
+}
+
+pub fn bench_ingress_stamp_and_commit(mut b: std.perf.Bencher) -> u64 {
+    let stamper = IngressStamper.new(1, PosU64(1), RATE_240_HZ)
+    let seq = InputSequencer.new(1, PosU64(256))
+    let due: Vec<CommittedInput> = Vec.with_capacity(8)
+    let t_ns: u64 = 1_000_000
+    let acc: u64 = 0
+    while b.step() {
+        let .Ok(ev) = (try stamper.stamp(
+            t_ns,
+            t_ns,
+            .Nanoseconds,
+            1,
+            1,
+            0,
+            .Pointer { kind: .Motion, view_id: 1, col_milli: 4000, row_milli: 2000 },
+        )) else { return acc }
+        let .Ok(_) = (try seq.admit(move ev)) else { return acc }
+        due.clear()
+        seq.commit_boundary_inputs(mut due)
+        seq.complete_step_integration()
+        acc = acc.wrapping_add(due.len())
+        t_ns = t_ns.wrapping_add(4_166_667)
+    }
+    acc
+}

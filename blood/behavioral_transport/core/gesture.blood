@@ -1,0 +1,346 @@
+/// Exact rational gesture velocity from accepted timestamps (never resampled from rendered frames),
+/// unclamped linear test field, and 600 ms multi-cadence timeline invariance (`TIMING.md` §T1, `ENGINE.md` §E3).
+namespace bt
+
+/// Timestamped pointer gesture sample in cell coordinates (`col`, `row`) at `accepted_ns`.
+@derive(Copy, Eq, Show)
+pub struct GestureSample {
+    pub kind: PointerKind
+    pub col: i64
+    pub row: i64
+    pub accepted_ns: u64
+}
+
+/// Canonical reduced rational velocity `num / den` cells per second (`den >= 1`, `gcd(|num|, den) == 1`).
+@derive(Copy, Eq, Hash, Show)
+pub struct RationalVelocity {
+    pub num: i64
+    pub den: u64
+}
+
+/// Reduces `(raw_num, raw_den)` to canonical lowest terms (`den >= 1`).
+pub fn RationalVelocity.new(raw_num: i64, raw_den: u64) -> RationalVelocity fails { Error } ensures { r => r.den >= 1 } {
+    if raw_den == 0 {
+        fail Error.DegenerateGesture { sample_count: 0, delta_ns: 0 }
+    }
+    if raw_num == 0 {
+        return RationalVelocity { num: 0, den: 1 }
+    }
+    let abs_num = abs_i64_to_u64(raw_num)
+    let g = gcd_u64(abs_num, raw_den)
+    let red_abs = abs_num / g
+    let red_den = raw_den / g
+    let signed_num = if raw_num < 0 {
+        0i64 - red_abs.to_i64()
+    } else {
+        red_abs.to_i64()
+    }
+    RationalVelocity { num: signed_num, den: red_den }
+}
+
+/// Exact dimensionless ratio `(a / b)` of two non-zero positive velocities using `uint.U128`
+/// cross-multiplication so large numerators/denominators never overflow `u64`.
+pub fn velocity_ratio(a: RationalVelocity, b: RationalVelocity) -> (u64, u64) fails { Error } {
+    if a.num <= 0 || b.num <= 0 {
+        fail Error.DegenerateGesture { sample_count: 0, delta_ns: 0 }
+    }
+    let lhs = uint.U128.from_u64(a.num.to_u64()).checked_mul(uint.U128.from_u64(b.den)) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    let rhs = uint.U128.from_u64(b.num.to_u64()).checked_mul(uint.U128.from_u64(a.den)) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    if lhs.limbs[1] == 0 && rhs.limbs[1] == 0 {
+        let l = lhs.limbs[0]
+        let r = rhs.limbs[0]
+        let g = gcd_u64(l, r)
+        return (l / g, r / g)
+    }
+    let (q, rem) = lhs.div_rem(rhs) catch { std.DivByZero => fail Error.ZeroRate }
+    if rem == uint.U128.ZERO && q.limbs[1] == 0 {
+        return (q.limbs[0], 1)
+    }
+    fail Error.Overflow
+}
+
+/// Computes exact horizontal stroke velocity `(col_last - col_first) * 1_000_000_000 / (t_last - t_first)`
+/// in cells per second from accepted input timestamps (never resampled from presentation frames).
+pub fn stroke_velocity_x(samples: [GestureSample]) -> RationalVelocity fails { Error } {
+    if samples.len() < 2 {
+        fail Error.DegenerateGesture { sample_count: samples.len(), delta_ns: 0 }
+    }
+    let first = samples[0]
+    let last = samples[samples.len() - 1]
+    if last.accepted_ns <= first.accepted_ns {
+        fail Error.DegenerateGesture { sample_count: samples.len(), delta_ns: 0 }
+    }
+    let dt_ns = last.accepted_ns - first.accepted_ns
+    let dcol = last.col - first.col
+    let scaled_num = dcol.checked_mul(NS_PER_SECOND.to_i64()) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    RationalVelocity.new(scaled_num, dt_ns)?
+}
+
+/// Computes exact endpoint segment velocity `(col_n - col_{n-1}) * 1_000_000_000 / (t_n - t_{n-1})`
+/// in cells per second from the final two accepted gesture samples.
+pub fn endpoint_segment_velocity_x(samples: [GestureSample]) -> RationalVelocity fails { Error } {
+    if samples.len() < 2 {
+        fail Error.DegenerateGesture { sample_count: samples.len(), delta_ns: 0 }
+    }
+    let prev = samples[samples.len() - 2]
+    let last = samples[samples.len() - 1]
+    if last.accepted_ns <= prev.accepted_ns {
+        fail Error.DegenerateGesture { sample_count: samples.len(), delta_ns: 0 }
+    }
+    let dt_ns = last.accepted_ns - prev.accepted_ns
+    let dcol = last.col - prev.col
+    let scaled_num = dcol.checked_mul(NS_PER_SECOND.to_i64()) catch {
+        std.Overflow => fail Error.Overflow
+    }
+    RationalVelocity.new(scaled_num, dt_ns)?
+}
+
+/// Deterministic unclamped 2D linear test field body (`TIMING.md` §T1).
+/// Positions are stored in `1 / (240 * 1000)` cell sub-units (`subcell`), velocities in
+/// `1 / 1000` cells/s (`milli_cells_per_s`), so each 240 Hz step integrates `pos += vel`
+/// with zero floating-point rounding drift and zero velocity clamping!
+@derive(Eq, Hash, Show)
+pub struct LinearTestField {
+    pub supported: bool
+    pub drag_joint_active: bool
+    pub pos_x_subcell: i64
+    pub pos_y_subcell: i64
+    pub vel_x_milli: i64
+    pub vel_y_milli: i64
+    pub applied_events: u64
+    pub integrated_steps: u64
+    pub last_pointer_ns: Option<u64>
+    pub last_pointer_col_milli: i64
+}
+
+/// Creates a stationary supported body at `(0, 0)` in the unclamped linear test field.
+@inline
+pub fn LinearTestField.new(initially_supported: bool) -> LinearTestField {
+    LinearTestField {
+        supported: initially_supported
+        drag_joint_active: false
+        pos_x_subcell: 0
+        pos_y_subcell: 0
+        vel_x_milli: 0
+        vel_y_milli: 0
+        applied_events: 0
+        integrated_steps: 0
+        last_pointer_ns: .None
+        last_pointer_col_milli: 0
+    }
+}
+
+/// Applies one committed behavioral input at the current tick boundary.
+/// Order-sensitive by design: an impulse while `supported == true` is absorbed by the support,
+/// whereas `support_removed -> impulse -> release` launches the body freely!
+pub fn LinearTestField.apply_input(mut field: LinearTestField, ev: CommittedInput) {
+    field.applied_events += 1
+    match ev.input.payload {
+        .SupportRemoved { .. } => {
+            field.supported = false
+            field.drag_joint_active = true
+        }
+        .Impulse { vx_milli, vy_milli, .. } => {
+            if !field.supported {
+                field.vel_x_milli += vx_milli
+                field.vel_y_milli += vy_milli
+            }
+        }
+        .Release { .. } => {
+            field.drag_joint_active = false
+        }
+        .Pointer { kind, col_milli, .. } => {
+            match kind {
+                .SecondaryDown | .PrimaryDown => {
+                    field.supported = false
+                    field.drag_joint_active = true
+                    field.last_pointer_ns = .Some(ev.input.accepted_ns)
+                    field.last_pointer_col_milli = col_milli
+                }
+                .Motion => {
+                    if field.drag_joint_active {
+                        if field.last_pointer_ns is .Some(prev_ns) && ev.input.accepted_ns > prev_ns {
+                            let dt_ns = ev.input.accepted_ns - prev_ns
+                            let dcol_milli = col_milli - field.last_pointer_col_milli
+                            // Unclamped linear velocity in milli-cells/s: `dcol_milli * 10^9 / dt_ns`.
+                            field.vel_x_milli = (dcol_milli * NS_PER_SECOND.to_i64()) / dt_ns.to_i64()
+                        }
+                        field.last_pointer_ns = .Some(ev.input.accepted_ns)
+                        field.last_pointer_col_milli = col_milli
+                    }
+                }
+                .SecondaryUp | .PrimaryUp => {
+                    if field.drag_joint_active {
+                        if field.last_pointer_ns is .Some(prev_ns) && ev.input.accepted_ns > prev_ns {
+                            let dt_ns = ev.input.accepted_ns - prev_ns
+                            let dcol_milli = col_milli - field.last_pointer_col_milli
+                            field.vel_x_milli = (dcol_milli * NS_PER_SECOND.to_i64()) / dt_ns.to_i64()
+                        }
+                        field.drag_joint_active = false
+                        field.last_pointer_ns = .Some(ev.input.accepted_ns)
+                        field.last_pointer_col_milli = col_milli
+                    }
+                }
+            }
+        }
+        .Weather { wind_milli, .. } => {
+            if !field.supported {
+                field.vel_x_milli += wind_milli
+            }
+        }
+        .LayoutSupport { .. } | .QualityChange { .. } | .PlanTransaction { .. } | .ResolvedPick { .. } => {}
+    }
+}
+
+/// Integrates one 240 Hz step (`dt = 1/240 s`). Free bodies advance `pos_subcell += vel_milli`.
+@inline
+pub fn LinearTestField.integrate_step_240hz(mut field: LinearTestField) {
+    if !field.supported && !field.drag_joint_active {
+        field.pos_x_subcell += field.vel_x_milli
+        field.pos_y_subcell += field.vel_y_milli
+    }
+    field.integrated_steps += 1
+}
+
+/// Canonical 64-bit FNV-1a / SplitMix-mixed structural state digest of `LinearTestField`,
+/// independent of terminal cells, ANSI output, or frame rate.
+@inline
+@overflow(wrap)
+pub fn LinearTestField.state_digest(field: view LinearTestField) -> u64 {
+    let h: u64 = 0x9e37_79b9_7f4a_7c15
+    let flags: u64 = (if field.supported { 1 } else { 0 }) | (if field.drag_joint_active { 2 } else { 0 })
+    h = mix64(h ^ flags)
+    h = mix64(h ^ field.pos_x_subcell.to_u64())
+    h = mix64(h ^ field.pos_y_subcell.to_u64())
+    h = mix64(h ^ field.vel_x_milli.to_u64())
+    h = mix64(h ^ field.vel_y_milli.to_u64())
+    h = mix64(h ^ field.applied_events)
+    h = mix64(h ^ field.integrated_steps)
+    h
+}
+
+@inline
+@overflow(wrap)
+pub fn mix64(x: u64) -> u64 {
+    let z = x + 0x9e37_79b9_7f4a_7c15
+    z = (z ^ (z >> 30)) * 0xbf58_476d_1ce4_e5b9
+    z = (z ^ (z >> 27)) * 0x94d0_49bb_1331_11eb
+    z ^ (z >> 31)
+}
+
+/// Separately logged source time, committed tick, wall time, and first visible presentation
+/// for proving 600 ms timeline invariance across presentation cadences (`TIMING.md` §T1).
+@derive(Eq, Show)
+pub struct TimelineCompletionLog {
+    pub presentation_hz: u64
+    pub pointer_flood_samples: u64
+    pub target_source_time_ns: u64
+    pub committed_tick: u64
+    pub wall_time_ns: u64
+    pub first_visible_presentation_ns: u64
+    pub final_field: LinearTestField
+    pub state_digest: u64
+}
+
+/// Executes a 600 ms (`600,000,000` ns = 144 steps at 240 Hz) behavioral timeline at an arbitrary
+/// presentation cadence (`presentation_hz == 0` means uncapped 1-ms polling bursts) with optional
+/// `flood_count` pointer flood samples, returning the completion telemetry and simulation state.
+pub fn run_600ms_timeline(
+    presentation_hz: u64,
+    flood_count: u64,
+) -> TimelineCompletionLog fails { Error } {
+    let target_ns: u64 = 600_000_000
+    let stamper = IngressStamper.new(1, PosU64(1), RATE_240_HZ)
+    let sequencer = InputSequencer.new(1, PosU64(4096))
+
+    // Authoritative milestone events on the 600 ms timeline:
+    // t = 0 ns: support removed; t = 62.5 ms (beat 1): impulse +1200;
+    // optional pointer flood across [100 ms, 300 ms] that only moves an inactive secondary hover
+    // or deterministic symmetric flood; t = 600 ms: final release marker.
+    let e0 = stamper.stamp(0, 0, .Nanoseconds, 1, 1, 0, .SupportRemoved { target_id: 1 })?
+    let _ = sequencer.admit(move e0)?
+    let e1 = stamper.stamp(62_500_000, 62_500_000, .Nanoseconds, 1, 2, 0, .Impulse { target_id: 1, vx_milli: 1200, vy_milli: -400 })?
+    let _ = sequencer.admit(move e1)?
+    let e_rel = stamper.stamp(62_500_000, 62_500_000, .Nanoseconds, 1, 2, 0, .Release { target_id: 1 })?
+    let _ = sequencer.admit(move e_rel)?
+
+    for i in 0..flood_count {
+        let t_ns = 100_000_000 + (i * 200_000_000) / (if flood_count > 0 { flood_count } else { 1 })
+        let sample = stamper.stamp(
+            t_ns,
+            t_ns + 25_000,
+            .Nanoseconds,
+            2,
+            3,
+            0,
+            .Pointer { kind: .Motion, view_id: 1, col_milli: (i * 100).to_i64(), row_milli: 0 },
+        )?
+        let _ = sequencer.admit(move sample)?
+    }
+
+    let e_end = stamper.stamp(target_ns, target_ns, .Nanoseconds, 1, 4, 0, .Impulse { target_id: 1, vx_milli: 300, vy_milli: 100 })?
+    let _ = sequencer.admit(move e_end)?
+
+    let clock = RationalPhaseClock.new(RATE_240_HZ)
+    let field = LinearTestField.new(true)
+    let due_buf: Vec<CommittedInput> = []
+    let first_visible_ns: Option<u64> = .None
+
+    // Frame clock for presentation (`presentation_hz == 0` -> uncapped 625,000 ns micro-bursts).
+    let pres_rate = if presentation_hz == 0 {
+        RationalRate.new(1600, 1)?
+    } else {
+        RationalRate.new(presentation_hz, 1)?
+    }
+    let frame_idx: u64 = 1
+    let wall_ns: u64 = 0
+
+    while first_visible_ns is .None {
+        let (next_frame_ns, rem_frame) = tick_start_ns(frame_idx, pres_rate)?
+        let frame_wall_ns = if rem_frame > 0 { next_frame_ns + 1 } else { next_frame_ns }
+        let sim_target = if frame_wall_ns > target_ns { target_ns } else { frame_wall_ns }
+        let delta = sim_target - clock.elapsed_ns()
+        let step_info = clock.advance(delta)?
+        for _ in 0..step_info.steps_delta {
+            due_buf.clear()
+            sequencer.commit_boundary_inputs(mut due_buf)
+            for k in 0..due_buf.len() {
+                field.apply_input(due_buf[k])
+            }
+            sequencer.complete_step_integration()
+            field.integrate_step_240hz()
+        }
+        wall_ns = frame_wall_ns
+        if clock.elapsed_ns() == target_ns && clock.total_steps() == 144 {
+            // Settle boundary 144 (`t = 600 ms`) inputs before presenting the final 600 ms cut!
+            due_buf.clear()
+            sequencer.commit_boundary_inputs(mut due_buf)
+            for k in 0..due_buf.len() {
+                field.apply_input(due_buf[k])
+            }
+            if frame_wall_ns >= target_ns {
+                first_visible_ns = .Some(frame_wall_ns)
+            }
+        }
+        frame_idx += 1
+    }
+
+    let visible = first_visible_ns ?? wall_ns
+    let digest = field.state_digest()
+    TimelineCompletionLog {
+        presentation_hz
+        pointer_flood_samples: flood_count
+        target_source_time_ns: clock.elapsed_ns()
+        committed_tick: sequencer.committed_tick()
+        wall_time_ns: wall_ns
+        first_visible_presentation_ns: visible
+        final_field: field
+        state_digest: digest
+    }
+}

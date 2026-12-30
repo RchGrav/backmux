@@ -1,0 +1,19 @@
+/// C11 ABI export surface (`@export("bt_*")`) over pure `bt`.
+Package {
+    name: "bt.cabi"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "bt" }
+        Dep {
+            name: "abi"
+            source: .Git {
+                url: "/Users/rich/blood"
+                rev: "c62c3ca2f03f6e3f3863a8bc4bb906ecd0abfc32"
+                path: "pkg/abi"
+            }
+            caps: []
+        }
+    ]
+    ffi: Ffi { symbols: ["bt_*"] }
+}

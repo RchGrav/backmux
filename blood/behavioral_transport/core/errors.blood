@@ -1,0 +1,89 @@
+/// Domain errors, refined scalar types, and exact integer GCD/LCM helpers for `bt`.
+namespace bt
+
+/// Behavioral transport engine semantics version.
+pub const ENGINE_SEMANTICS_VERSION: u32 = 1
+
+/// Strictly positive 64-bit integer (`>= 1`), used for rational numerators, denominators,
+/// and 1-based sequence numbers where zero is illegal by construction.
+pub type PosU64 = u64 where self >= 1
+
+/// Exact nanosecond offset within a 16 Hz beat (`[0, 62_500_000)`).
+pub type BeatOffsetNs = u64 where self < 62_500_000
+
+/// Closed failure set for behavioral timing, sidecar encoding/decoding, and sync/replay.
+@derive(Eq, Show)
+pub enum Error {
+    /// A rational rate numerator or denominator was zero.
+    ZeroRate
+    /// Checked integer or wide rational arithmetic overflowed `u64` / `U128`.
+    Overflow
+    /// A monotonic clock source jumped backward in time.
+    NonMonotonic {
+        pub previous_ns: u64
+        pub attempted_ns: u64
+    }
+    /// A gesture or stroke had zero elapsed time or fewer than two samples.
+    DegenerateGesture {
+        pub sample_count: u64
+        pub delta_ns: u64
+    }
+    /// Reference vector JSON failed to parse or violated an invariant.
+    VectorMismatch {
+        pub message: str
+    }
+    /// Binary sidecar or live wire record was truncated, malformed, or failed digest check.
+    CodecFault {
+        pub at: u64
+        pub message: str
+    }
+    /// Stream metadata, semantics version, or package digest is incompatible.
+    IncompatibleStream {
+        pub message: str
+    }
+    /// Referenced effect package or canonical asset is unavailable.
+    MissingPackage {
+        pub package_digest: u64
+    }
+    /// Bounded queue overflow or unrecoverable sequence gap on a stream.
+    StreamGap {
+        pub epoch: u64
+        pub expected_seq: u64
+        pub observed_seq: u64
+    }
+    /// No compatible checkpoint exists at or before the requested seek cut.
+    CheckpointNotFound {
+        pub target_ns: u64
+    }
+}
+
+/// Euclidean greatest common divisor over `u64` (`gcd(0, 0) == 0`, `gcd(a, 0) == a`).
+@inline
+pub fn gcd_u64(a: u64, b: u64) -> u64 {
+    let x = a
+    let y = b
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+
+/// Checked least common multiple over positive `u64` values (`a >= 1`, `b >= 1`).
+@inline
+pub fn lcm_u64(a: u64, b: u64) -> u64 fails { Error } requires a >= 1 && b >= 1 ensures { r => r >= a && r >= b } {
+    let g = gcd_u64(a, b)
+    let scaled = a / g
+    scaled.checked_mul(b) catch { std.Overflow => fail Error.Overflow }
+}
+
+/// Absolute value of a signed `i64` as `u64` without overflow on `i64.MIN`.
+@inline
+pub fn abs_i64_to_u64(v: i64) -> u64 {
+    if v >= 0 {
+        v.to_u64()
+    } else {
+        (0u64).wrapping_sub(v.to_u64())
+    }
+}

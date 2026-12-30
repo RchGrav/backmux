@@ -1,0 +1,133 @@
+/// Exported C11 ABI entry points (`@export("bt_*")`) over pure `bt` (`TIMING.md` §T1–§T3).
+namespace bt.cabi
+
+pub const STATUS_OK: i32 = 0
+pub const STATUS_ERR_INVALID_RATE: i32 = -1
+pub const STATUS_ERR_OVERFLOW: i32 = -2
+pub const STATUS_ERR_DEGENERATE_GESTURE: i32 = -3
+pub const STATUS_ERR_VECTOR_MISMATCH: i32 = -4
+pub const STATUS_ERR_MALFORMED_UTF8: i32 = -5
+pub const STATUS_ERR_LENGTH_MISMATCH: i32 = -6
+
+/// C11 flat struct layout for a 16 Hz beat coordinate, introspectable via `abi.C`.
+@repr(C) @derive(abi.C, Copy, Eq, Show)
+pub struct CBeatPosition {
+    pub beat: u64
+    pub offset_ns: u64
+}
+
+/// Returns the behavioral transport engine semantics version (`1`).
+@export("bt_semantics_version")
+pub fn semantics_version() -> u32 {
+    bt.ENGINE_SEMANTICS_VERSION
+}
+
+/// Computes `(beat, offset_ns) = divmod(elapsed_ns, 62_500_000)` over the C ABI.
+@export("bt_beat_divmod")
+pub fn c_beat_divmod(elapsed_ns: u64, mut out_beat: u64, mut out_offset_ns: u64) -> i32 {
+    let pos = bt.beat_divmod(elapsed_ns)
+    out_beat = pos.beat
+    out_offset_ns = pos.offset_ns
+    STATUS_OK
+}
+
+/// Advances a 240 Hz (`p = 240, q = 1`) rational phase accumulator by `delta_ns`, updating
+/// `inout_remainder_ns` (`0 <= rem < 1_000_000_000`) and writing `out_steps`.
+@export("bt_phase_advance_240hz")
+pub fn c_phase_advance_240hz(
+    delta_ns: u64,
+    mut inout_remainder_ns: u64,
+    mut out_steps: u64,
+) -> i32 {
+    if inout_remainder_ns >= bt.NS_PER_SECOND {
+        return STATUS_ERR_INVALID_RATE
+    }
+    let cp = bt.PhaseCheckpoint {
+        rate_p: 240
+        rate_q: 1
+        phase_q: 1
+        remainder_lo: inout_remainder_ns
+        remainder_hi: 0
+        total_steps: 0
+        elapsed_ns: 0
+        paused: false
+    }
+    let .Ok(clock) = (try bt.RationalPhaseClock.restore(cp)) else {
+        return STATUS_ERR_INVALID_RATE
+    }
+    let .Ok(step) = (try clock.advance(delta_ns)) else {
+        return STATUS_ERR_OVERFLOW
+    }
+    inout_remainder_ns = step.remainder.limbs[0]
+    out_steps = step.steps_delta
+    STATUS_OK
+}
+
+/// Computes `first_eligible_boundary = ceil(accepted_ns * rate_p / (1_000_000_000 * rate_q))`.
+@export("bt_first_eligible_boundary")
+pub fn c_first_eligible_boundary(
+    accepted_ns: u64,
+    rate_p: u64,
+    rate_q: u64,
+    mut out_boundary: u64,
+) -> i32 {
+    let .Ok(rate) = (try bt.RationalRate.new(rate_p, rate_q)) else {
+        return STATUS_ERR_INVALID_RATE
+    }
+    let .Ok(bnd) = (try bt.first_eligible_boundary(accepted_ns, rate)) else {
+        return STATUS_ERR_OVERFLOW
+    }
+    out_boundary = bnd
+    STATUS_OK
+}
+
+/// Computes canonical reduced horizontal stroke velocity `out_num / out_den` cells/s from
+/// parallel slices `cols` and `accepted_ns`.
+@export("bt_gesture_velocity_x")
+pub fn c_gesture_velocity_x(
+    cols: [i64],
+    accepted_ns: [u64],
+    mut out_num: i64,
+    mut out_den: u64,
+) -> i32 {
+    if cols.len() != accepted_ns.len() {
+        return STATUS_ERR_LENGTH_MISMATCH
+    }
+    if cols.len() < 2 {
+        return STATUS_ERR_DEGENERATE_GESTURE
+    }
+    let samples: Vec<bt.GestureSample> = Vec.with_capacity(cols.len())
+    for i in 0..cols.len() {
+        samples.push(bt.GestureSample {
+            kind: .Motion
+            col: cols[i]
+            row: 0
+            accepted_ns: accepted_ns[i]
+        })
+    }
+    let .Ok(vel) = (try bt.stroke_velocity_x(samples)) else {
+        return STATUS_ERR_DEGENERATE_GESTURE
+    }
+    out_num = vel.num
+    out_den = vel.den
+    STATUS_OK
+}
+
+/// Verifies `timing-vectors.json` UTF-8 bytes over the C ABI, writing verified boundary count
+/// and the 600 ms timeline simulation digest.
+@export("bt_verify_timing_vectors_json")
+pub fn c_verify_timing_vectors_json(
+    json_utf8: [u8],
+    mut out_boundaries_verified: u64,
+    mut out_timeline_digest: u64,
+) -> i32 {
+    let .Ok(text) = (try std.text.from_utf8_slice(json_utf8)) else {
+        return STATUS_ERR_MALFORMED_UTF8
+    }
+    let .Ok(summary) = (try bt.verify_timing_vectors(text)) else {
+        return STATUS_ERR_VECTOR_MISMATCH
+    }
+    out_boundaries_verified = summary.boundary_cases_verified
+    out_timeline_digest = summary.timeline_600ms_digest
+    STATUS_OK
+}

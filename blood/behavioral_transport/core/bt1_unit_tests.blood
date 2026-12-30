@@ -1,0 +1,356 @@
+/// Unit, budget (`@budget(max_heap_allocs: 0)`), and deterministic concurrency (`Tasks.Deterministic`)
+/// tests for `bt` Stage BT1 (`TIMING.md` §T1 + `timing-vectors.json`).
+namespace bt.bt1_unit_tests
+
+pub const TIMING_VECTORS_JSON: str = r#"{
+  "title": "Backmux behavioral time reference vectors v1",
+  "units": "ns from session origin except where named",
+  "beat_ns": 62500000,
+  "tick_rate_hz": 240,
+  "gesture": {
+    "events": ["secondary_down", "motion", "motion", "secondary_up"],
+    "columns": [0, 4, 8, 12],
+    "legacy_display_ns": [7812500, 23437500, 39062500, 54687500],
+    "cases": [
+      {
+        "name": "flick",
+        "accepted_ns": [1000000, 3000000, 5000000, 7000000],
+        "first_boundary": [1, 1, 2, 2],
+        "velocity_cells_per_second_ratio": [2000, 1]
+      },
+      {
+        "name": "drag",
+        "accepted_ns": [1000000, 19000000, 37000000, 55000000],
+        "first_boundary": [1, 5, 9, 14],
+        "velocity_cells_per_second_ratio": [2000, 9]
+      }
+    ]
+  },
+  "ordering": {
+    "events": [
+      {"accepted_ns": 62500000, "sequence": 41, "action": "support_removed"},
+      {"accepted_ns": 62500000, "sequence": 42, "action": "impulse"},
+      {"accepted_ns": 62500000, "sequence": 43, "action": "release"}
+    ],
+    "arrival_sequence": [43, 41, 41, 42],
+    "committed_sequence": [41, 42, 43]
+  },
+  "boundaries": [
+    {"ns": 0, "beat": 0, "offset_ns": 0, "steps": 0},
+    {"ns": 4166666, "beat": 0, "offset_ns": 4166666, "steps": 0},
+    {"ns": 4166667, "beat": 0, "offset_ns": 4166667, "steps": 1},
+    {"ns": 62499999, "beat": 0, "offset_ns": 62499999, "steps": 14},
+    {"ns": 62500000, "beat": 1, "offset_ns": 0, "steps": 15},
+    {"ns": 600000000, "beat": 9, "offset_ns": 37500000, "steps": 144},
+    {"ns": 239999999999, "beat": 3839, "offset_ns": 62499999, "steps": 57599},
+    {"ns": 240000000000, "beat": 3840, "offset_ns": 0, "steps": 57600},
+    {"ns": 86400000000000, "beat": 1382400, "offset_ns": 0, "steps": 20736000}
+  ]
+}"#
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn zero_alloc_hot_step(t_ns: u64) -> (bt.BeatPosition, u64, u64) fails { bt.Error } {
+    let pos = bt.beat_divmod(t_ns)
+    let clock = bt.RationalPhaseClock.new(bt.RATE_240_HZ)
+    let step = clock.advance(t_ns)?
+    let bnd = bt.first_eligible_boundary(t_ns, bt.RATE_240_HZ)?
+    (pos, step.total_steps, bnd)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn zero_alloc_gesture_ratio() -> (u64, u64) fails { bt.Error } {
+    let flick: [bt.GestureSample; 4] = [
+        bt.GestureSample { kind: .SecondaryDown, col: 0, row: 0, accepted_ns: 1_000_000 }
+        bt.GestureSample { kind: .Motion, col: 4, row: 0, accepted_ns: 3_000_000 }
+        bt.GestureSample { kind: .Motion, col: 8, row: 0, accepted_ns: 5_000_000 }
+        bt.GestureSample { kind: .SecondaryUp, col: 12, row: 0, accepted_ns: 7_000_000 }
+    ]
+    let drag: [bt.GestureSample; 4] = [
+        bt.GestureSample { kind: .SecondaryDown, col: 0, row: 0, accepted_ns: 1_000_000 }
+        bt.GestureSample { kind: .Motion, col: 4, row: 0, accepted_ns: 19_000_000 }
+        bt.GestureSample { kind: .Motion, col: 8, row: 0, accepted_ns: 37_000_000 }
+        bt.GestureSample { kind: .SecondaryUp, col: 12, row: 0, accepted_ns: 55_000_000 }
+    ]
+    let vf = bt.endpoint_segment_velocity_x(flick)?
+    let vd = bt.endpoint_segment_velocity_x(drag)?
+    bt.velocity_ratio(vf, vd)?
+}
+
+test "all reference timing-vectors.json cases pass full verification" {
+    let report = bt.verify_timing_vectors(TIMING_VECTORS_JSON)?
+    assert report.boundary_cases_verified == 9
+    assert report.gesture_cases_verified == 2
+    assert report.ordering_events_verified == 3
+    assert report.flick_to_drag_ratio_num == 9 && report.flick_to_drag_ratio_den == 1
+    assert report.legacy_display_speed_num == 256 && report.legacy_display_speed_den == 1
+}
+
+test "hot-path beat, phase clock, boundary, and gesture math allocate zero heap bytes" {
+    let allocs_before = std.perf.heap_allocs()
+    let bytes_before = std.perf.heap_bytes()
+    let (pos, steps, bnd) = zero_alloc_hot_step(86_400_000_000_000)?
+    let (r_num, r_den) = zero_alloc_gesture_ratio()?
+    let allocs_after = std.perf.heap_allocs()
+    let bytes_after = std.perf.heap_bytes()
+    assert pos.beat == 1_382_400 && pos.offset_ns == 0
+    assert steps == 20_736_000 && bnd == 20_736_000
+    assert r_num == 9 && r_den == 1
+    assert allocs_after == allocs_before && bytes_after == bytes_before
+}
+
+test "monotonic session timebase preserves unit precision, tracks telemetry, and rejects backward jumps" {
+    let tb = bt.MonotonicTimebase.new(1_000, .Microseconds, 1_000)?
+    assert tb.origin_ns() == 1_000_000
+
+    let s1 = tb.observe_strict(1_500, .Microseconds, 520_000)?
+    assert s1.elapsed_ns == 500_000 && s1.declared_unit == .Microseconds
+    assert tb.telemetry.last_sampling_delay_ns == 20_000
+
+    let s2 = tb.observe_strict(2, .Milliseconds, 1_050_000)?
+    assert s2.elapsed_ns == 1_000_000 && s2.declared_unit == .Milliseconds
+    assert tb.telemetry.min_observed_step_ns == 500_000
+    assert tb.telemetry.last_arrival_jitter_ns == 30_000
+
+    // Backward jump to 1,400 us (elapsed 400,000 ns < 1,000,000 ns) fails NonMonotonic.
+    let res = try tb.observe_strict(1_400, .Microseconds, 1_100_000)
+    assert res is .Err(bt.Error.NonMonotonic { previous_ns: 1_000_000, attempted_ns: 400_000 })
+    assert tb.telemetry.non_monotonic_rejections == 1
+    assert tb.telemetry.max_backward_jump_ns == 600_000
+
+    // Clamped mode handles backward jump explicitly while recording telemetry.
+    let (clamped_stamp, was_clamped) = tb.observe_clamped(1_200, .Microseconds, 1_200_000)?
+    assert was_clamped && clamped_stamp.elapsed_ns == 1_000_000
+    assert tb.telemetry.clamped_backward_jumps == 1
+    assert tb.telemetry.max_backward_jump_ns == 800_000
+}
+
+test "remote producer clock mapper translates relative intervals without assuming shared origins" {
+    let mapper = bt.RemoteClockMapper.new(7)
+    // Remote machine clock starts at arbitrary 9_000_000 us (9000 s uptime); host session is at 50 ms.
+    let m0 = mapper.map_sample(bt.RemoteClockSample {
+        domain_id: 7
+        source_sequence: 100
+        source_ticks: 9_000_000
+        source_unit: .Microseconds
+        arrival_session_ns: 50_000_000
+    })?
+    assert m0.remote_source_ns == 9_000_000_000
+    assert m0.mapped_accepted_ns == 50_000_000
+    assert m0.arrival_session_ns == 50_000_000
+
+    // Next gesture report arrives 2 ms later in remote source time, but 9 ms later in network arrival.
+    let m1 = mapper.map_sample(bt.RemoteClockSample {
+        domain_id: 7
+        source_sequence: 101
+        source_ticks: 9_002_000
+        source_unit: .Microseconds
+        arrival_session_ns: 59_000_000
+    })?
+    assert m1.mapped_accepted_ns == 52_000_000
+    assert m1.arrival_session_ns == 59_000_000
+    assert m1.mapped_accepted_ns != m1.arrival_session_ns
+}
+
+test "phase clock settles previous rate before rate changes and eliminates 13.824 ms/day truncation drift" {
+    // Demonstrate truncated 4,166,666 ns step loses 13,824,000 ns (13.824 ms) over 20,736,000 steps.
+    let truncated_day_ns: u64 = 20_736_000 * 4_166_666
+    assert bt.DAY_24H_NS - truncated_day_ns == 13_824_000
+
+    // RationalPhaseClock preserves exact fractional phase across non-integer rate changes:
+    // 1 ms at 240/1 Hz -> 0.24 step; settle & switch to 240/3 Hz (80 Hz), run 1 ms -> +0.08 = 0.32 step;
+    // settle & switch back to 240/1 Hz, run 2.833334 ms -> crosses step 1 cleanly!
+    let clock = bt.RationalPhaseClock.new(bt.RATE_240_HZ)
+    let rate_80 = bt.RationalRate.new(240, 3)?
+    let s1 = clock.change_rate(1_000_000, rate_80)?
+    assert s1.steps_delta == 0
+    let s2 = clock.change_rate(1_000_000, bt.RATE_240_HZ)?
+    assert s2.steps_delta == 0
+    // Because 0.24 + 0.08 = 0.32 = 320,000,000 / 1,000,000,000, `phase_q` normalizes right back to 1!
+    assert clock.phase_q() == 1
+    assert clock.remainder() == uint.U128.from_u64(320_000_000)
+
+    let cp = clock.checkpoint()
+    let restored = bt.RationalPhaseClock.restore(cp)?
+    assert restored == clock
+}
+
+test "equal-timestamp ingress preserves arrival order and delayed input records later effective_tick" {
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let a = stamper.stamp(10_000_000, 10_000_000, .Nanoseconds, 1, 1, 5, .SupportRemoved { target_id: 1 })?
+    let b = stamper.stamp(10_000_000, 10_000_100, .Nanoseconds, 1, 1, 5, .Impulse { target_id: 1, vx_milli: 900, vy_milli: 0 })?
+    let c = stamper.stamp(10_000_000, 10_000_200, .Nanoseconds, 1, 1, 5, .Release { target_id: 1 })?
+    assert a.sequence == 1 && b.sequence == 2 && c.sequence == 3
+    // `ceil(10_000_000 * 240 / 10^9) = ceil(2.4) = 3`.
+    assert a.first_eligible_tick == 3
+
+    let seq = bt.InputSequencer.new(1, bt.PosU64(32))
+    // Commit ticks 0..5 BEFORE `c` arrives late at tick 5!
+    let _ = seq.admit(move b)?
+    let _ = seq.admit(move a)?
+    let committed: Vec<bt.CommittedInput> = []
+    for _ in 0..3 {
+        seq.commit_boundary_inputs(mut committed)
+        seq.complete_step_integration()
+    }
+    assert seq.committed_tick() == 3
+    seq.commit_boundary_inputs(mut committed)
+    assert committed.len() == 2
+    assert committed[0].input.sequence == 1 && !committed[0].delayed && committed[0].effective_tick == 3
+    assert committed[1].input.sequence == 2 && !committed[1].delayed && committed[1].effective_tick == 3
+    seq.complete_step_integration()
+    seq.complete_step_integration()
+    assert seq.committed_tick() == 5
+
+    // Now `c` (whose `first_eligible_tick == 3`) arrives after tick 3 already committed!
+    let _ = seq.admit(move c)?
+    let late_out: Vec<bt.CommittedInput> = []
+    seq.commit_boundary_inputs(mut late_out)
+    assert late_out.len() == 1
+    assert late_out[0].input.first_eligible_tick == 3
+    assert late_out[0].effective_tick == 5 && late_out[0].delayed
+
+    // Replaying recorded assignments applies each event once at its recorded `effective_tick`.
+    let replay_seq = bt.InputSequencer.new(1, bt.PosU64(32))
+    for item in move committed {
+        let _ = replay_seq.admit_recorded(move item)?
+    }
+    for item in move late_out {
+        let _ = replay_seq.admit_recorded(move item)?
+    }
+    let replay_ticks: Vec<u64> = []
+    let buf_due: Vec<bt.CommittedInput> = []
+    for _ in 0..6 {
+        buf_due.clear()
+        replay_seq.commit_boundary_inputs(mut buf_due)
+        for k in 0..buf_due.len() {
+            replay_ticks.push(buf_due[k].effective_tick)
+        }
+        replay_seq.complete_step_integration()
+    }
+    assert replay_ticks.len() == 3
+    assert replay_ticks[0] == 3 && replay_ticks[1] == 3 && replay_ticks[2] == 5
+}
+
+test "unclamped linear test field reproduces exact 9x flick vs drag launch speed and post-release travel" {
+    // Run flick [1, 3, 5, 7] ms across cols [0, 4, 8, 12] vs drag [1, 19, 37, 55] ms across cols [0, 4, 8, 12],
+    // then integrate 24 free steps (100 ms) after secondary_up and compare free displacement!
+    let flick_field = bt.LinearTestField.new(true)
+    let flick_times: [u64; 4] = [1_000_000, 3_000_000, 5_000_000, 7_000_000]
+    let drag_times: [u64; 4] = [1_000_000, 19_000_000, 37_000_000, 55_000_000]
+    let cols_milli: [i64; 4] = [0, 4_000, 8_000, 12_000]
+    let kinds: [bt.PointerKind; 4] = [.SecondaryDown, .Motion, .Motion, .SecondaryUp]
+
+    let flick_stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    for i in 0..4 {
+        let ev = flick_stamper.stamp(
+            flick_times[i],
+            flick_times[i],
+            .Nanoseconds,
+            1,
+            1,
+            0,
+            .Pointer { kind: kinds[i], view_id: 1, col_milli: cols_milli[i], row_milli: 0 },
+        )?
+        flick_field.apply_input(bt.CommittedInput { input: move ev, effective_tick: i + 1, delayed: false })
+    }
+    for _ in 0..24 {
+        flick_field.integrate_step_240hz()
+    }
+
+    let drag_field = bt.LinearTestField.new(true)
+    let drag_stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    for i in 0..4 {
+        let ev = drag_stamper.stamp(
+            drag_times[i],
+            drag_times[i],
+            .Nanoseconds,
+            1,
+            1,
+            0,
+            .Pointer { kind: kinds[i], view_id: 1, col_milli: cols_milli[i], row_milli: 0 },
+        )?
+        drag_field.apply_input(bt.CommittedInput { input: move ev, effective_tick: i + 1, delayed: false })
+    }
+    for _ in 0..24 {
+        drag_field.integrate_step_240hz()
+    }
+
+    // `flick` velocity is 2,000,000 milli-cells/s (`2000/1` cells/s); `drag` is `222,222` (`2,000,000 / 9`).
+    // Check exact rational velocity 9:1 and integer milli-velocity ratio:
+    assert flick_field.vel_x_milli == 2_000_000
+    assert drag_field.vel_x_milli == 222_222
+    assert flick_field.pos_x_subcell == 24 * 2_000_000
+    assert drag_field.pos_x_subcell == 24 * 222_222
+}
+
+priv fn prepare_worker_slot(slot: u64) -> bt.StampedInput {
+    // Disjoint worker preparation in scrambled order: returns stamped input for sequence `(8 - slot)`.
+    let seq = 8 - slot
+    let action = if seq == 1 {
+        bt.InputPayload.SupportRemoved { target_id: 1 }
+    } else if seq == 8 {
+        bt.InputPayload.Release { target_id: 1 }
+    } else {
+        bt.InputPayload.Impulse { target_id: 1, vx_milli: (seq * 100).to_i64(), vy_milli: 0 }
+    }
+    bt.StampedInput {
+        stream_epoch: 1
+        sequence: seq
+        accepted_ns: 62_500_000
+        arrival_ns: 62_500_000 + slot * 1_000
+        declared_unit: .Nanoseconds
+        beat_pos: bt.beat_divmod(62_500_000)
+        first_eligible_tick: 15
+        target_id: 1
+        source_revision: 1
+        atomic_group: 1
+        payload: action
+    }
+}
+
+@tag("vm_fiber")
+test "concurrent worker preparation via Tasks.Deterministic commits identical ordered state" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let slots: [u64; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
+        let prepared = std.tasks.par_map(slots, { s => prepare_worker_slot(s) })
+        let sequencer = bt.InputSequencer.new(1, bt.PosU64(64))
+        for item in move prepared {
+            let _ = sequencer.admit(move item)?
+        }
+        assert sequencer.contiguous_sequence() == 8
+        for _ in 0..15 {
+            let empty_due: Vec<bt.CommittedInput> = []
+            sequencer.commit_boundary_inputs(mut empty_due)
+            sequencer.complete_step_integration()
+        }
+        let due: Vec<bt.CommittedInput> = []
+        sequencer.commit_boundary_inputs(mut due)
+        assert due.len() == 8
+        for i in 0..8 {
+            assert due[i].input.sequence == i + 1
+        }
+    }
+}
+
+test "parallel OS thread worker preparation via PoolTasks commits identical ordered state" {
+    provide { std.tasks.PoolTasks } {
+        let slots: [u64; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
+        let prepared = std.tasks.par_map(slots, { s => prepare_worker_slot(s) })
+        let sequencer = bt.InputSequencer.new(1, bt.PosU64(64))
+        for item in move prepared {
+            let _ = sequencer.admit(move item)?
+        }
+        assert sequencer.contiguous_sequence() == 8
+        for _ in 0..15 {
+            let empty_due: Vec<bt.CommittedInput> = []
+            sequencer.commit_boundary_inputs(mut empty_due)
+            sequencer.complete_step_integration()
+        }
+        let due: Vec<bt.CommittedInput> = []
+        sequencer.commit_boundary_inputs(mut due)
+        assert due.len() == 8
+        for i in 0..8 {
+            assert due[i].input.sequence == i + 1
+        }
+    }
+}

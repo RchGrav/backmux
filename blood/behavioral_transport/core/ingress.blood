@@ -1,0 +1,381 @@
+/// Authoritative ingress stamping, committed sequence ordering, duplicate filtering,
+/// delayed `effective_tick` accounting, and pre/post-boundary checkpoint phase separation
+/// (`TIMING.md` §T1).
+namespace bt
+
+/// Distinguishes simulation/checkpoint state at integration boundary `k` just before boundary `k`
+/// inputs are applied (`PreBoundaryInputs`) from state after boundary `k` inputs are applied and
+/// before interval `[k, k + 1)` integrates (`PostBoundaryInputs`).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum BoundaryPhase {
+    PreBoundaryInputs
+    PostBoundaryInputs
+}
+
+/// Pointer button or motion transition kind (`ENGINE.md` §E3 / `timing-vectors.json`).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum PointerKind {
+    SecondaryDown
+    Motion
+    SecondaryUp
+    PrimaryDown
+    PrimaryUp
+}
+
+/// Canonical behavioral input drivers recorded at authoritative ingress (`TIMING.md` §T1–§T2).
+/// Never records a derived simulation result alongside its external cause.
+@derive(Copy, Eq, Hash, Show)
+pub enum InputPayload {
+    /// Support constraint removed from target body/region (`timing-vectors.json`: `"support_removed"`).
+    SupportRemoved {
+        pub target_id: u32
+    }
+    /// Direct external impulse applied to target (`timing-vectors.json`: `"impulse"`).
+    Impulse {
+        pub target_id: u32
+        pub vx_milli: i64
+        pub vy_milli: i64
+    }
+    /// Constraint or drag joint released (`timing-vectors.json`: `"release"`).
+    Release {
+        pub target_id: u32
+    }
+    /// Normalized pointer path sample or button edge (`ENGINE.md` §E3).
+    Pointer {
+        pub kind: PointerKind
+        pub view_id: u32
+        pub col_milli: i64
+        pub row_milli: i64
+    }
+    /// Accepted weather driver parameter change.
+    Weather {
+        pub wind_milli: i64
+        pub precip_rate_milli: u32
+    }
+    /// Layout or support geometry update tied to a terminal revision.
+    LayoutSupport {
+        pub cols: u32
+        pub rows: u32
+        pub region_id: u32
+    }
+    /// Explicit simulation-altering quality level change.
+    QualityChange {
+        pub tier: u8
+        pub max_particles: u32
+    }
+    /// Declarative plan transaction.
+    PlanTransaction {
+        pub plan_id: u32
+        pub op_code: u32
+        pub arg: i64
+    }
+    /// Resolved pick when transient source geometry is not reconstructible from terminal history.
+    ResolvedPick {
+        pub view_id: u32
+        pub target_id: u32
+        pub uv_u_milli: u32
+        pub uv_v_milli: u32
+    }
+}
+
+/// Authoritatively stamped behavioral input record before worker dispatch or transport queueing.
+@derive(Eq, Hash, Show)
+pub struct StampedInput {
+    pub stream_epoch: u64
+    pub sequence: u64
+    pub accepted_ns: u64
+    pub arrival_ns: u64
+    pub declared_unit: TimeUnit
+    pub beat_pos: BeatPosition
+    pub first_eligible_tick: u64
+    pub target_id: u32
+    pub source_revision: u64
+    pub atomic_group: u64
+    pub payload: InputPayload
+}
+
+/// Input committed onto a concrete simulation tick boundary `effective_tick`.
+/// When `first_eligible_tick` had already committed before this input arrived, `effective_tick`
+/// records the actual later boundary (`effective_tick > first_eligible_tick`, `delayed == true`).
+@derive(Eq, Hash, Show)
+pub struct CommittedInput {
+    pub input: StampedInput
+    pub effective_tick: u64
+    pub delayed: bool
+}
+
+/// Authoritative ingress stamper: stamps accepted monotonic session time and strictly increasing
+/// committed `sequence` BEFORE queueing or worker dispatch, preserving source arrival order for
+/// equal timestamps.
+@derive(Copy, Eq, Show)
+pub struct IngressStamper {
+    pub stream_epoch: u64
+    pub rate: RationalRate
+    priv next_sequence: u64
+    priv last_accepted_ns: u64
+    priv has_stamped: bool
+}
+
+/// Creates an authoritative ingress stamper for `stream_epoch` starting at `initial_sequence` (`>= 1`).
+pub fn IngressStamper.new(
+    stream_epoch: u64,
+    initial_sequence: PosU64,
+    rate: RationalRate,
+) -> IngressStamper {
+    let seq: u64 = initial_sequence
+    IngressStamper {
+        stream_epoch
+        rate
+        next_sequence: seq
+        last_accepted_ns: 0
+        has_stamped: false
+    }
+}
+
+@inline
+pub fn IngressStamper.next_sequence(stamper: IngressStamper) -> u64 { stamper.next_sequence }
+
+@inline
+pub fn IngressStamper.last_accepted_ns(stamper: IngressStamper) -> u64 { stamper.last_accepted_ns }
+
+/// Stamps one incoming event at authoritative ingress. Equal `accepted_ns` timestamps are valid
+/// and receive consecutive `sequence` numbers in exact source arrival order. Backward timestamps
+/// fail `Error.NonMonotonic`.
+pub fn IngressStamper.stamp(
+    mut stamper: IngressStamper,
+    accepted_ns: u64,
+    arrival_ns: u64,
+    declared_unit: TimeUnit,
+    target_id: u32,
+    source_revision: u64,
+    atomic_group: u64,
+    payload: InputPayload,
+) -> StampedInput fails { Error } {
+    if stamper.has_stamped && accepted_ns < stamper.last_accepted_ns {
+        fail Error.NonMonotonic {
+            previous_ns: stamper.last_accepted_ns
+            attempted_ns: accepted_ns
+        }
+    }
+    let seq = stamper.next_sequence
+    let next_seq = seq.checked_add(1) catch { std.Overflow => fail Error.Overflow }
+    let first_tick = first_eligible_boundary(accepted_ns, stamper.rate)?
+    stamper.next_sequence = next_seq
+    stamper.last_accepted_ns = accepted_ns
+    stamper.has_stamped = true
+    StampedInput {
+        stream_epoch: stamper.stream_epoch
+        sequence: seq
+        accepted_ns
+        arrival_ns
+        declared_unit
+        beat_pos: beat_divmod(accepted_ns)
+        first_eligible_tick: first_tick
+        target_id
+        source_revision
+        atomic_group
+        payload
+    }
+}
+
+/// Builds an externally stamped input (for replay or wire ingestion where `sequence` was already
+/// assigned by the upstream authoritative ingress).
+pub fn StampedInput.from_wire(
+    stream_epoch: u64,
+    sequence: u64,
+    accepted_ns: u64,
+    rate: RationalRate,
+    target_id: u32,
+    source_revision: u64,
+    atomic_group: u64,
+    payload: InputPayload,
+) -> StampedInput fails { Error } {
+    if sequence == 0 {
+        fail Error.CodecFault { at: 0, message: "sequence number must be >= 1" }
+    }
+    let first_tick = first_eligible_boundary(accepted_ns, rate)?
+    StampedInput {
+        stream_epoch
+        sequence
+        accepted_ns
+        arrival_ns: accepted_ns
+        declared_unit: .Nanoseconds
+        beat_pos: beat_divmod(accepted_ns)
+        first_eligible_tick: first_tick
+        target_id
+        source_revision
+        atomic_group
+        payload
+    }
+}
+
+/// Logical sequencer ordering concurrent worker/network deliveries by `(stream_epoch, sequence)`,
+/// deduplicating retransmits, tracking contiguous progress, and committing due inputs onto tick
+/// boundaries with explicit `PreBoundaryInputs` vs `PostBoundaryInputs` phases.
+pub struct InputSequencer {
+    pub stream_epoch: u64
+    priv committed_tick: u64
+    priv phase: BoundaryPhase
+    priv contiguous_seq: u64
+    priv max_Queue_cap: u64
+    priv seen_sequences: Set<u64>
+    priv pending: Vec<StampedInput>
+    priv duplicate_drops: u64
+    priv reordered_admissions: u64
+    priv delayed_commits: u64
+}
+
+/// Creates a logical sequencer for `stream_epoch` with bounded pending capacity `max_pending`.
+pub fn InputSequencer.new(stream_epoch: u64, max_pending: PosU64) -> InputSequencer {
+    let cap: u64 = max_pending
+    InputSequencer {
+        stream_epoch
+        committed_tick: 0
+        phase: .PreBoundaryInputs
+        contiguous_seq: 0
+        max_Queue_cap: cap
+        seen_sequences: Set.new()
+        pending: []
+        duplicate_drops: 0
+        reordered_admissions: 0
+        delayed_commits: 0
+    }
+}
+
+@inline
+pub fn InputSequencer.committed_tick(seq: view InputSequencer) -> u64 { seq.committed_tick }
+
+@inline
+pub fn InputSequencer.phase(seq: view InputSequencer) -> BoundaryPhase { seq.phase }
+
+@inline
+pub fn InputSequencer.contiguous_sequence(seq: view InputSequencer) -> u64 { seq.contiguous_seq }
+
+@inline
+pub fn InputSequencer.pending_len(seq: view InputSequencer) -> u64 { seq.pending.len() }
+
+@inline
+pub fn InputSequencer.duplicate_drops(seq: view InputSequencer) -> u64 { seq.duplicate_drops }
+
+@inline
+pub fn InputSequencer.reordered_admissions(seq: view InputSequencer) -> u64 { seq.reordered_admissions }
+
+@inline
+pub fn InputSequencer.delayed_commits(seq: view InputSequencer) -> u64 { seq.delayed_commits }
+
+priv fn advance_contiguous_watermark(mut seq: InputSequencer) {
+    loop (cur: u64 = seq.contiguous_seq) {
+        let next = cur + 1
+        if seq.seen_sequences.contains(next) {
+            continue(next)
+        } else {
+            seq.contiguous_seq = cur
+            break
+        }
+    }
+}
+
+/// Admits an input from an ingress queue, worker completion, or transport packet.
+/// Returns `false` if discarded as a duplicate `(stream_epoch, sequence)`, `true` if newly admitted.
+/// Fails `Error.IncompatibleStream` on epoch mismatch or `Error.StreamGap` if bounded queue is full.
+pub fn InputSequencer.admit(mut seq: InputSequencer, move item: StampedInput) -> bool fails { Error } {
+    if item.stream_epoch != seq.stream_epoch {
+        fail Error.IncompatibleStream { message: "input stream_epoch does not match active epoch" }
+    }
+    if item.sequence <= seq.contiguous_seq || seq.seen_sequences.contains(item.sequence) {
+        seq.duplicate_drops += 1
+        return false
+    }
+    if seq.pending.len() >= seq.max_Queue_cap {
+        fail Error.StreamGap {
+            epoch: seq.stream_epoch
+            expected_seq: seq.contiguous_seq + 1
+            observed_seq: item.sequence
+        }
+    }
+    let item_seq = item.sequence
+    if seq.pending.len() > 0 && item_seq < seq.pending[seq.pending.len() - 1].sequence {
+        seq.reordered_admissions += 1
+    }
+    let _ = seq.seen_sequences.insert(item_seq)
+    seq.pending.push(move item)
+    // Keep `pending` sorted in committed `sequence` order so due boundary extraction is deterministic.
+    let idx = seq.pending.len() - 1
+    while idx > 0 && seq.pending[idx - 1].sequence > seq.pending[idx].sequence {
+        seq.pending.swap(idx - 1, idx)
+        idx -= 1
+    }
+    advance_contiguous_watermark(mut seq)
+    true
+}
+
+/// Admits a pre-recorded `CommittedInput` for exact deterministic replay at its recorded
+/// `effective_tick` (applying each event once at its recorded boundary).
+pub fn InputSequencer.admit_recorded(mut seq: InputSequencer, move recorded: CommittedInput) -> bool fails { Error } {
+    let eff = recorded.effective_tick
+    let adjusted = StampedInput {
+        first_eligible_tick: eff
+        ..recorded.input
+    }
+    seq.admit(move adjusted)?
+}
+
+/// Applies due inputs for the current boundary `committed_tick` in committed `sequence` order,
+/// transitioning phase from `PreBoundaryInputs` to `PostBoundaryInputs` and appending committed
+/// events into `out`. Any input whose `first_eligible_tick < committed_tick` records
+/// `effective_tick = committed_tick` and `delayed = true`.
+pub fn InputSequencer.commit_boundary_inputs(
+    mut seq: InputSequencer,
+    mut out: Vec<CommittedInput>,
+) {
+    let tick = seq.committed_tick
+    let remaining: Vec<StampedInput> = []
+    let taken = std.mem.take(mut seq.pending)
+    for item in move taken {
+        let first_tick = item.first_eligible_tick
+        if first_tick <= tick {
+            let delayed = first_tick < tick
+            if delayed {
+                seq.delayed_commits += 1
+            }
+            out.push(CommittedInput {
+                input: move item
+                effective_tick: tick
+                delayed
+            })
+        } else {
+            remaining.push(move item)
+        }
+    }
+    seq.pending = remaining
+    seq.phase = .PostBoundaryInputs
+}
+
+/// Completes integration of interval `[committed_tick, committed_tick + 1)`, advancing
+/// `committed_tick` by 1 and resetting phase to `PreBoundaryInputs` for the new boundary.
+@inline
+pub fn InputSequencer.complete_step_integration(mut seq: InputSequencer) {
+    if seq.phase is .PreBoundaryInputs {
+        // Empty boundary with no due inputs committed directly.
+        seq.phase = .PostBoundaryInputs
+    }
+    seq.committed_tick += 1
+    seq.phase = .PreBoundaryInputs
+}
+
+/// Resets the sequencer to a new `(stream_epoch, tick, phase, last_contiguous_seq)` on epoch
+/// cutover or checkpoint restore.
+pub fn InputSequencer.reset_at_cut(
+    mut seq: InputSequencer,
+    stream_epoch: u64,
+    committed_tick: u64,
+    phase: BoundaryPhase,
+    contiguous_seq: u64,
+) {
+    seq.stream_epoch = stream_epoch
+    seq.committed_tick = committed_tick
+    seq.phase = phase
+    seq.contiguous_seq = contiguous_seq
+    seq.seen_sequences.clear()
+    seq.pending.clear()
+}

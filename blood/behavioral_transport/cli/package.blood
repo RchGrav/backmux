@@ -1,0 +1,10 @@
+/// Standalone CLI runner for vector verification, trace replay/cut dumps, and benchmarks.
+Package {
+    name: "bt_cli"
+    src: "."
+    entry: "bt_cli.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "bt", caps: [] }
+    ]
+}
