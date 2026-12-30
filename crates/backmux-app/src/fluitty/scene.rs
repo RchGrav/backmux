@@ -1,10 +1,16 @@
 //! Plan controls for one displayed terminal. Only FluiTTY owns material,
 //! particles, glyph leases, simulation time and presentation damage.
 use super::*;
+#[path = "behavior_source.rs"]
+mod behavior_source;
 #[path = "environment.rs"]
 mod environment;
+#[path = "behavior_replay.rs"]
+mod replay;
 #[path = "scene_behavior.rs"]
 mod scene_behavior;
+#[cfg(feature = "web")]
+pub(crate) use replay::behavior_frame;
 #[path = "surfaces.rs"]
 mod surfaces;
 use fluitty_effects::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverity};
@@ -58,7 +64,8 @@ pub(super) struct Scene {
     pub(super) hidden: bool,
     pub(super) visibility_changed: bool,
     pub(super) sidecar: behavior_sidecar::SidecarRecorder,
-    pub(super) behavior_sync: Option<behavior_sync::LiveBehaviorSync>,
+    follower: Option<Box<Sink>>,
+    receiver: Option<Box<replay::Receiver>>,
 }
 
 impl Scene {
@@ -138,11 +145,13 @@ impl Scene {
                 1,
                 1,
             ),
-            behavior_sync: None,
+            follower: None,
+            receiver: None,
         })
     }
 
     fn advance(&mut self, input: &Input) -> Option<()> {
+        let mut structural_change = false;
         let now = input.now;
         let target = input.report();
         if target != self.target {
@@ -153,11 +162,14 @@ impl Scene {
         if !self.environment && (input.local || input.snow || input.rain > 0. || input.snowman) {
             self.engine.apply_environment_report(&self.current);
             self.environment = true;
+            structural_change = true;
         }
         if input.snowman && self.engine.snowman_count() == 0 {
             self.engine.spawn_snowman(0.7);
+            structural_change = true;
         }
         if input.living {
+            structural_change = true;
             if let Some(id) = self.living.take() {
                 self.engine.cancel_plan(id).ok()?;
             }
@@ -182,11 +194,15 @@ impl Scene {
             if unsafe_edge {
                 self.engine.cancel_plan(id).ok()?;
                 self.living = None;
+                structural_change = true;
             }
         }
         if self.hidden != input.hidden {
             self.hidden = input.hidden;
             self.visibility_changed = true;
+        }
+        if structural_change && self.sidecar.is_attached() {
+            let _ = self.record_behavior_checkpoint(false);
         }
         if self.due.is_some_and(|d| now < d) {
             return Some(());
@@ -194,16 +210,16 @@ impl Scene {
         if self.due.is_none() {
             self.last = now;
         }
-        let next = environment::between(self.start, self.target, now - self.onset);
-        if self.environment && self.current != next {
-            self.engine.apply_environment_report(&next);
-            self.record_env_update(&next, input.severity, input.rain);
-        }
-        self.current = next;
         // T1 (#188): advance strictly by true elapsed monotonic time across all
         // presentation rates (30/60/144/uncapped) — never inject synthetic 16 ms
         // steps on uncapped frames. Limit suspended-client debt to 250 ms.
         let elapsed = (now - self.last).clamp(0, 250);
+        let next = environment::between(self.start, self.target, now - self.onset);
+        if self.environment && self.current != next {
+            self.engine.apply_environment_report(&next);
+            self.record_env_update(&next, input.severity, input.rain, elapsed as u64);
+        }
+        self.current = next;
         if elapsed > 0 {
             self.engine.step_ns(elapsed as u64 * 1_000_000);
             self.last = now;
@@ -276,6 +292,8 @@ unsafe extern "C" fn bm_scene_prepare(
         let len = usize::from(rows) * usize::from(cols);
         let scene = s.scene.as_mut()?;
         let bottom = rows.saturating_sub(u16::from(input.bar)).max(1);
+        let previous_revision = scene.revision;
+        let previous_bounds = scene.engine.world().ground_bounds();
         scene.engine.set_ground_bounds(Some(PlayableBounds {
             row_start: u16::from(input.names && bottom > 1),
             row_end: bottom,
@@ -319,6 +337,13 @@ unsafe extern "C" fn bm_scene_prepare(
             marks,
             borders,
         )?;
+        // A changed support map is terminal-dependent. Anchor it before the next integration.
+        if scene.sidecar.is_attached()
+            && (previous_revision != scene.revision
+                || previous_bounds != scene.engine.world().ground_bounds())
+        {
+            let _ = scene.record_behavior_checkpoint(true);
+        }
         scene.advance(input)
     };
     if prepare().is_some() {
@@ -392,6 +417,7 @@ unsafe extern "C" fn bm_scene_pointer(
             row as f32,
             stamp,
         );
+        scene.record_pointer_input(stamp, PointerPhase::Up, true, col, row);
         return false;
     }
     true
@@ -419,30 +445,33 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
         if ui.semantic.contains(SemanticFlags::PROTECTED_CHROME) || c == *base {
             continue;
         }
-        if c.glyph != base.glyph {
-            dst.ch = match c.glyph {
-                GlyphRef::Scalar(ch) => ch as u32,
-                GlyphRef::Blank => 0,
-                GlyphRef::Cluster(_) => continue,
-            };
-            dst.marks = 0;
-        }
-        dst.width = c.width;
-        dst.attrs = c.attrs.0;
-        dst.fg = c.fg.rgb;
-        dst.bg = c.bg.rgb;
-        dst.flags &= !15;
-        for (color, idx, def, indexed) in
-            [(c.fg, &mut dst.fg_idx, 1, 4), (c.bg, &mut dst.bg_idx, 2, 8)]
-        {
-            match color.provenance {
-                ColorProvenance::Default => dst.flags |= def,
-                ColorProvenance::Indexed(i) => {
-                    *idx = i;
-                    dst.flags |= indexed;
-                }
-                ColorProvenance::TrueColor => {}
+        write_effect_cell(dst, c, base);
+    }
+}
+
+fn write_effect_cell(dst: &mut BackmuxCell, c: CellRecord, base: &CellRecord) {
+    if c.glyph != base.glyph {
+        dst.ch = match c.glyph {
+            GlyphRef::Scalar(ch) => ch as u32,
+            GlyphRef::Blank => 0,
+            GlyphRef::Cluster(_) => return,
+        };
+        dst.marks = 0;
+    }
+    dst.width = c.width;
+    dst.attrs = c.attrs.0;
+    dst.fg = c.fg.rgb;
+    dst.bg = c.bg.rgb;
+    dst.flags &= !15;
+    for (color, idx, def, indexed) in [(c.fg, &mut dst.fg_idx, 1, 4), (c.bg, &mut dst.bg_idx, 2, 8)]
+    {
+        match color.provenance {
+            ColorProvenance::Default => dst.flags |= def,
+            ColorProvenance::Indexed(i) => {
+                *idx = i;
+                dst.flags |= indexed;
             }
+            ColorProvenance::TrueColor => {}
         }
     }
 }

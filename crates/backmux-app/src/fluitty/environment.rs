@@ -129,5 +129,8 @@ pub(super) unsafe extern "C" fn bm_scene_scroll(
             bottom_row: y(bottom),
             lines_up: u16::try_from(lines).unwrap_or(u16::MAX),
         });
+        if scene.sidecar.is_attached() {
+            let _ = scene.record_behavior_checkpoint(false);
+        }
     }
 }

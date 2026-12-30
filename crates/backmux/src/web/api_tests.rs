@@ -237,3 +237,81 @@ fn web_project_targeting_isolates_projects_and_rejects_unregistered_traversal() 
     assert_eq!(cur_b["status"], "ok");
     assert_eq!(cur_b["data"]["display_name"], "proj_b");
 }
+
+#[tokio::test]
+async fn behavior_route_limits_archive_access_and_resumes_by_byte_offset() {
+    use super::super::term_behavior::{behavior_handler, BehaviorQuery};
+    use axum::body::to_bytes;
+    use axum::extract::{Path, Query};
+    use std::fs;
+    use th::calls::Calls;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path();
+    let state = test_web_state(store, store);
+    let track = store.join("demo.fbeh");
+    fs::write(store.join("demo.json"), br#"{"id":"demo"}"#).unwrap();
+    let session = |role| {
+        let mut headers = HeaderMap::new();
+        let cookie = format!("{SESSION_COOKIE}={}", state.auth.create_session(role));
+        headers.insert(header::COOKIE, cookie.parse().unwrap());
+        headers
+    };
+    let get = |headers, target_ns, after_bytes| {
+        behavior_handler(
+            State(state.clone()),
+            headers,
+            Path("demo".into()),
+            Query(BehaviorQuery { target_ns, after_bytes, ..Default::default() }),
+        )
+    };
+    let mut operator = session(Role::Operator);
+    super::super::install_behavior_renderer(|bytes, ns| {
+        (bytes == b"FBEH-suffix").then(|| format!(r#"{{"target_ns":"{ns}"}}"#).into_bytes())
+    }).unwrap();
+    assert_eq!(get(HeaderMap::new(), None, None).await.unwrap_err(), StatusCode::UNAUTHORIZED);
+    assert_eq!(get(session(Role::Viewer), None, None).await.unwrap_err(), StatusCode::FORBIDDEN);
+    assert_eq!(get(operator.clone(), None, None).await.unwrap_err(), StatusCode::NOT_FOUND);
+    fs::write(&track, b"FBEH").unwrap();
+    assert_eq!(get(operator.clone(), Some(1), None).await.unwrap_err(), StatusCode::UNPROCESSABLE_ENTITY);
+    let runs_file = fs::File::options().read(true).write(true).create_new(true).open(store.join("demo.runs")).unwrap();
+    let mut runs = th::lifetimes::Runs::open(th::io::FileStorage::new(runs_file)).unwrap();
+    runs.begin_run(1_800_000_000_123_456_789, th::gop::TRANSPORT_PTY, b"").unwrap();
+    runs.commit().unwrap();
+    let initial = get(operator.clone(), None, None).await.unwrap();
+    assert_eq!(initial.headers()["x-backmux-pinot-start-ns"], "1800000000123456789");
+    assert_eq!(initial.headers()[header::CACHE_CONTROL], "no-store");
+    operator.insert(header::IF_MATCH, initial.headers()[header::ETAG].clone());
+    assert_eq!(&to_bytes(initial.into_body(), 256).await.unwrap()[..], b"FBEH");
+    assert_eq!(get(operator.clone(), None, Some(4)).await.unwrap().status(), StatusCode::NO_CONTENT);
+    let pending = behavior_handler(
+        State(state.clone()), operator.clone(), Path("demo".into()),
+        Query(BehaviorQuery { after_bytes: Some(4), wait: 1, ..Default::default() }),
+    );
+    let append = async {
+        use std::io::Write;
+        fs::File::options().append(true).open(&track).unwrap().write_all(b"-suffix").unwrap();
+    };
+    let bounded = tokio::time::timeout(std::time::Duration::from_secs(3), pending);
+    let (suffix, ()) = tokio::join!(bounded, append);
+    let suffix = suffix.unwrap().unwrap();
+    assert_eq!(&to_bytes(suffix.into_body(), 256).await.unwrap()[..], b"-suffix");
+    fs::write(&track, b"FBEH-suffix-more").unwrap();
+    let frame = behavior_handler(
+        State(state.clone()), operator.clone(), Path("demo".into()),
+        Query(BehaviorQuery {
+            target_ns: Some(9_007_199_254_740_993),
+            through_bytes: Some(11),
+            ..Default::default()
+        }),
+    ).await.unwrap();
+    assert_eq!(frame.headers()[header::CONTENT_TYPE], "application/json");
+    assert_eq!(&to_bytes(frame.into_body(), 256).await.unwrap()[..], br#"{"target_ns":"9007199254740993"}"#);
+    assert_eq!(get(operator.clone(), None, Some(21)).await.unwrap_err(), StatusCode::CONFLICT);
+    fs::rename(&track, store.join("old.fbeh")).unwrap();
+    fs::write(&track, b"FBEH-new").unwrap();
+    assert_eq!(get(operator.clone(), None, Some(4)).await.unwrap_err(), StatusCode::CONFLICT);
+    fs::remove_file(&track).unwrap();
+    std::os::unix::fs::symlink(store.join("old.fbeh"), &track).unwrap();
+    assert_eq!(get(operator, None, None).await.unwrap_err(), StatusCode::NOT_FOUND);
+}

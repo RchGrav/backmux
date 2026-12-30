@@ -19,7 +19,15 @@ void mux_motion_load(struct mux *m);
 void mux_motion_save(struct mux *m, const char *key, const char *val);
 void mux_scene_prepare(struct mux *m);
 void mux_scene_drain_behavior(struct mux *m);
-void *mux_play_open_behavior(const char *log_dir, const char *pane_id);
+/* Exists only for a locally opened, compatible behavioral track. */
+struct mux_behavior_player {
+    void *engine;
+    uint64_t origin_ns, checkpoint_ns;
+    size_t suffix_count;
+    uint8_t digest[32];
+};
+struct mux_behavior_player *mux_play_open_behavior(const char *log_dir, const char *pane_id);
+void mux_play_close_behavior(struct mux_behavior_player *player);
 void mux_scene_draw(struct mux *m);
 void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n);
 void mux_scene_mouse(struct mux *m, int col, int row);

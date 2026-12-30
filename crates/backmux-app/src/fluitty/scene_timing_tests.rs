@@ -498,3 +498,96 @@ fn t3_host_ffi_live_drain_sync_checkpoint_seek_and_player_playback_end_to_end() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn t3_real_checkpoint_continuation() {
+    let (mut scene, _) = make_scene(false);
+    let mut input = base_input(0);
+    input.severity = 3;
+    input.wind = 1.;
+    for t in (0..=4192).step_by(16) {
+        input.now = t;
+        if t >= 2400 {
+            input.wind = 0.;
+        }
+        scene.advance(&input).unwrap();
+    }
+    let cp = scene.engine.capture_checkpoint(
+        1,
+        BoundaryCutPhase::PostBoundaryInput,
+        vec![scene.revision],
+    );
+    assert_eq!((cp.cut_ns, cp.cut_tick), (4_192_000_000, 262));
+    let (mut follower, _) = make_scene(false);
+    follower.engine.restore_checkpoint(&cp).unwrap();
+    follower.engine.flush_canvas();
+    for _ in 0..5 {
+        assert_eq!(
+            scene.engine.simulation_digest(),
+            follower.engine.simulation_digest()
+        );
+        let render = |s: &Scene| {
+            s.engine
+                .compose_cells(Some(0), 12, 40, &scene.source.cells, &[], None)
+        };
+        assert_eq!(render(&scene), render(&follower));
+        scene.engine.step_ns(16_000_000);
+        follower.engine.step_ns(16_000_000);
+    }
+}
+
+#[cfg(feature = "web")]
+#[test]
+fn browser_projection_replays_real_sidecar_and_rejects_invalid_cuts() {
+    let (mut scene, _) = make_scene(false);
+    let mut input = base_input(0);
+    input.severity = 3;
+    input.snowman = true;
+    input.wind = -0.85;
+    scene.advance(&input).unwrap();
+    scene
+        .engine
+        .handle_pointer_event_timed(false, PointerPhase::Move, 8., 6., 12);
+    assert_eq!(scene.engine.world().material_state().queue.pending_len(), 1);
+    scene.attach_behavior_sidecar(None, 42, 1, 1).unwrap();
+    let mut bytes = Vec::new();
+    let mut frames = Vec::new();
+    for i in 0..=12 {
+        input.now = i * 16;
+        input.snowman = false;
+        scene.advance(&input).unwrap();
+        while let Some(packet) = scene.drain_behavior_packet() {
+            bytes.extend(packet.body);
+        }
+        frames.push(scene.engine.simulation_digest().to_hex());
+    }
+    let render = |i: usize| {
+        let bytes = crate::fluitty::behavior_frame(&bytes, i as u64 * 16_000_000).unwrap();
+        let frame: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(frame["tick"], i.to_string());
+        assert_eq!(frame["digest"], frames[i]);
+        assert!(!frame["cells"].as_array().unwrap().is_empty());
+        frame
+    };
+    let end = render(12);
+    assert_ne!(render(3)["cells"], end["cells"]);
+    assert_eq!(end, render(12));
+    assert!(crate::fluitty::behavior_frame(&bytes, u64::MAX).is_none());
+    // A valid CRC alone cannot authorize a fabricated continuation.
+    use behavior_sidecar::{decode_sidecar_chunks, encode_sidecar_chunk, SidecarRecord};
+    let mut records = decode_sidecar_chunks(&bytes).unwrap();
+    let SidecarRecord::Progress {
+        simulation_digest, ..
+    } = &mut records.last_mut().unwrap().record
+    else {
+        panic!("missing progress")
+    };
+    *simulation_digest = Some("00".repeat(32));
+    let bad = encode_sidecar_chunk(42, 1, &records).unwrap();
+    assert!(crate::fluitty::behavior_frame(&bad, 192_000_000).is_none());
+    records.remove(2);
+    let gap = encode_sidecar_chunk(42, 1, &records).unwrap();
+    assert!(crate::fluitty::behavior_frame(&gap, 48_000_000).is_none());
+    *bytes.last_mut().unwrap() ^= 1;
+    assert!(crate::fluitty::behavior_frame(&bytes, 0).is_none());
+}

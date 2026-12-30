@@ -12,6 +12,7 @@ pub use codec::{decode_sidecar_chunks, encode_sidecar_chunk};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const SIDECAR_MAGIC: [u8; 4] = *b"FBEH";
@@ -181,6 +182,8 @@ pub enum SidecarRecord {
         atomic_group: Option<u64>,
     },
     Progress {
+        /// Optional on engine-only FBEH v1 streams. The host verifies exact replay cuts.
+        simulation_digest: Option<String>,
         last_contiguous_seq: u64,
         committed_ns: u64,
         required_sources: Vec<WireSourceRevision>,
@@ -402,7 +405,9 @@ impl SidecarRecorder {
         let batch = std::mem::take(&mut self.pending);
         let bytes = encode_sidecar_chunk(self.session_id, self.stream_epoch, &batch)?;
         if let Some(path) = &self.sidecar_path {
+            // Checkpoints can include source glyphs from the terminal.
             let mut f = OpenOptions::new()
+                .mode(0o600)
                 .create(true)
                 .append(true)
                 .open(path)

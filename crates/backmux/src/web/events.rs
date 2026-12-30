@@ -58,7 +58,7 @@ impl EventHub {
     }
 }
 
-struct WatcherFd(DirWatcher);
+pub(super) struct WatcherFd(pub(super) DirWatcher);
 
 impl AsRawFd for WatcherFd {
     fn as_raw_fd(&self) -> RawFd {
@@ -111,6 +111,12 @@ pub fn spawn_watchers(
     handles
 }
 
+pub(super) fn register_watcher(watcher: DirWatcher) -> io::Result<AsyncFd<WatcherFd>> {
+    // SAFETY: WatcherFd owns the same open descriptor until AsyncFd deregisters it.
+    unsafe { AsyncFd::register_with_interest(WatcherFd(watcher), tokio::io::Interest::READABLE) }
+        .map_err(Into::into)
+}
+
 fn spawn_fd_loop(
     watcher: DirWatcher,
     kind: &'static str,
@@ -118,11 +124,7 @@ fn spawn_fd_loop(
     mut shutdown: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        // SAFETY: `WatcherFd` owns `DirWatcher`, whose fd stays valid and unchanged
-        // for the entire lifetime of `async_fd`.
-        let Ok(mut async_fd) = (unsafe {
-            AsyncFd::register_with_interest(WatcherFd(watcher), tokio::io::Interest::READABLE)
-        }) else {
+        let Ok(mut async_fd) = register_watcher(watcher) else {
             return;
         };
         loop {

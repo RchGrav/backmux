@@ -21,11 +21,11 @@ api-core = ["backmux/api-core"]
 backmux = { path = "../backmux", default-features = false, features = ["weather"] }
 libc = "0.2"
 png = "0.17.16"
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 unicode-width = "0.2"
 monty = { version = "=1.7.0", optional = true }
 monty-types = { version = "=1.7.0", optional = true }
 resvg = { version = "0.45.1", default-features = false, optional = true }
-fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "623b4d8f79e7308eac6052bc8c6043acf348339a", default-features = false }
-fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "623b4d8f79e7308eac6052bc8c6043acf348339a", optional = true }
-fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "623b4d8f79e7308eac6052bc8c6043acf348339a", default-features = false }
+fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "bcadfe6ae050abf926f635e19023b723ec9c0020", default-features = false }
+fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "bcadfe6ae050abf926f635e19023b723ec9c0020", optional = true }
+fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "bcadfe6ae050abf926f635e19023b723ec9c0020", default-features = false }

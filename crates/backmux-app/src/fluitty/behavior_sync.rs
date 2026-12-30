@@ -72,7 +72,8 @@ pub struct LiveBehaviorSync {
     pending: BTreeMap<SidecarKey, OrderedSidecarRecord>,
     archive: BTreeMap<SidecarKey, OrderedSidecarRecord>,
     dropped_overflow_seqs: BTreeSet<u64>,
-    recent_checkpoints: VecDeque<OrderedSidecarRecord>,
+    recent_checkpoints: VecDeque<SidecarKey>,
+    checkpoints: BTreeMap<(u64, u64), SidecarKey>,
     duplicate_drops: u64,
     clock_offset_ns: i64,
     jitter_ns: u64,
@@ -101,6 +102,7 @@ impl LiveBehaviorSync {
             archive: BTreeMap::new(),
             dropped_overflow_seqs: BTreeSet::new(),
             recent_checkpoints: VecDeque::new(),
+            checkpoints: BTreeMap::new(),
             duplicate_drops: 0,
             clock_offset_ns: 0,
             jitter_ns: 0,
@@ -151,6 +153,7 @@ impl LiveBehaviorSync {
         self.archive.clear();
         self.dropped_overflow_seqs.clear();
         self.recent_checkpoints.clear();
+        self.checkpoints.clear();
     }
 
     pub fn ingest_packet(&mut self, pkt: &MultiplexPacket) -> Result<usize, String> {
@@ -193,12 +196,6 @@ impl LiveBehaviorSync {
             }
         }
         self.dropped_overflow_seqs.remove(&rec.key.sequence);
-        if matches!(rec.record, SidecarRecord::Checkpoint { .. }) {
-            while self.recent_checkpoints.len() >= self.max_recent_cache {
-                self.recent_checkpoints.pop_front();
-            }
-            self.recent_checkpoints.push_back(rec.clone());
-        }
         self.pending.insert(rec.key, rec);
         self.recompute_contiguous();
         true
@@ -350,30 +347,10 @@ impl LiveBehaviorSync {
 
     /// Reconstruct a forward or reverse seek cut using the nearest prior checkpoint + ordered suffix.
     pub fn plan_seek_cut(&self, target_ns: u64) -> Result<ReconstructedCut, String> {
-        let cached = self
-            .recent_checkpoints
-            .iter()
-            .filter(|r| match &r.record {
-                SidecarRecord::Checkpoint { cut_ns, .. } => *cut_ns <= target_ns,
-                _ => false,
-            })
-            .max_by_key(|r| r.key.sequence);
-        let indexed = self
-            .archive
-            .values()
-            .chain(self.pending.values())
-            .filter(|r| match &r.record {
-                SidecarRecord::Checkpoint { cut_ns, .. } => *cut_ns <= target_ns,
-                _ => false,
-            })
-            .max_by_key(|r| r.key.sequence);
-
-        let (cp_rec, cache_hit) = match (cached, indexed) {
-            (Some(c), Some(i)) if c.key.sequence >= i.key.sequence => (c, true),
-            (Some(c), None) => (c, true),
-            (_, Some(i)) => (i, false),
-            (None, None) => return Err(format!("no compatible checkpoint <= {target_ns} ns")),
-        };
+        let cp_rec = self
+            .checkpoint_at(target_ns)
+            .ok_or_else(|| format!("no compatible checkpoint <= {target_ns} ns"))?;
+        let cache_hit = self.recent_checkpoints.contains(&cp_rec.key);
         let SidecarRecord::Checkpoint {
             cut_ns,
             pre_boundary_input,
@@ -414,6 +391,34 @@ impl LiveBehaviorSync {
         })
     }
 
+    pub(super) fn record(&self, sequence: u64) -> Option<&OrderedSidecarRecord> {
+        if sequence > self.last_contiguous_seq {
+            return None;
+        }
+        let key = SidecarKey {
+            session_id: self.session_id,
+            stream_epoch: self.stream_epoch,
+            sequence,
+        };
+        self.archive.get(&key).or_else(|| self.pending.get(&key))
+    }
+
+    pub(super) fn checkpoint_at(&self, target_ns: u64) -> Option<&OrderedSidecarRecord> {
+        let (_, key) = self
+            .checkpoints
+            .range(..=(target_ns, u64::MAX))
+            .next_back()?;
+        self.record(key.sequence)
+    }
+
+    pub(super) fn committed_ns(&self) -> u64 {
+        self.known_silent_ns.max(
+            self.checkpoints
+                .last_key_value()
+                .map_or(0, |((ns, _), _)| *ns),
+        )
+    }
+
     fn recompute_contiguous(&mut self) {
         let mut cur = self.last_contiguous_seq;
         loop {
@@ -434,6 +439,13 @@ impl LiveBehaviorSync {
             if let SidecarRecord::Progress { committed_ns, .. } = &rec.record {
                 self.known_silent_ns = self.known_silent_ns.max(*committed_ns);
             }
+            if let SidecarRecord::Checkpoint { cut_ns, .. } = &rec.record {
+                self.checkpoints.insert((*cut_ns, key.sequence), key);
+                if self.recent_checkpoints.len() >= self.max_recent_cache {
+                    self.recent_checkpoints.pop_front();
+                }
+                self.recent_checkpoints.push_back(key);
+            }
             cur += 1;
         }
         self.last_contiguous_seq = cur;
@@ -444,7 +456,7 @@ impl LiveBehaviorSync {
     }
 }
 
-fn apply_sidecar_record_to_session(
+pub(super) fn apply_sidecar_record_to_session(
     session: &mut HostEngineSession,
     rec: &OrderedSidecarRecord,
 ) -> bool {
@@ -455,6 +467,13 @@ fn apply_sidecar_record_to_session(
         return false;
     };
     if let Some(env) = val.get("EnvironmentValue").and_then(Value::as_object) {
+        if let Some(report) = env.get("report") {
+            let Ok(report) = serde_json::from_value(report.clone()) else {
+                return false;
+            };
+            session.apply_environment_report(&report);
+            return true;
+        }
         let severity = match env
             .get("severity_code")
             .and_then(Value::as_u64)

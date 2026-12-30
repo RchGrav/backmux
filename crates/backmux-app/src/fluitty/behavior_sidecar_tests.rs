@@ -109,6 +109,7 @@ fn record_session(
     sidecar.record(
         200_000_000,
         SidecarRecord::Progress {
+            simulation_digest: None,
             last_contiguous_seq: 4,
             committed_ns: 200_000_000,
             required_sources: vec![WireSourceRevision {
@@ -154,6 +155,9 @@ fn t2_detached_attached_suppressed_produce_identical_pinot_search_and_copy() {
     assert!(!sidecar_path_for_pinot(&suppressed_pinot).exists());
     assert!(attached_bytes > 0);
     assert!(sidecar_path_for_pinot(&attached_pinot).exists());
+    use std::os::unix::fs::PermissionsExt;
+    let meta = fs::metadata(sidecar_path_for_pinot(&attached_pinot)).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o077, 0);
 
     let bytes_det = read_all_pinot_bytes(&detached_pinot);
     let bytes_att = read_all_pinot_bytes(&attached_pinot);
@@ -250,6 +254,7 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
     rec.record(
         0,
         SidecarRecord::Progress {
+            simulation_digest: None,
             last_contiguous_seq: 2,
             committed_ns: 0,
             required_sources: vec![],
@@ -285,6 +290,7 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
     assert_eq!(
         p,
         SidecarRecord::Progress {
+            simulation_digest: None,
             last_contiguous_seq: 3,
             committed_ns: 50_000_000,
             required_sources: vec![WireSourceRevision {

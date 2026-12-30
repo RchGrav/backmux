@@ -84,11 +84,11 @@ pub fn decode_sidecar_chunks(bytes: &[u8]) -> Result<Vec<OrderedSidecarRecord>, 
         let stream_epoch = get_varint(bytes, &mut pos)?;
         let mut last_beat = 0u64;
         let mut last_seq = 0u64;
-        let mut dict: HashMap<u32, Vec<u8>> = HashMap::new();
+        let mut dict: HashMap<u32, &[u8]> = HashMap::new();
         while pos < bytes.len() && !(pos + 4 <= bytes.len() && bytes[pos..pos + 4] == SIDECAR_MAGIC)
         {
             let flen = get_varint(bytes, &mut pos)? as usize;
-            if pos + flen + 4 > bytes.len() {
+            if bytes.len() - pos < 4 || flen > bytes.len() - pos - 4 {
                 return Err("truncated sidecar frame".into());
             }
             let frame = &bytes[pos..pos + flen];
@@ -115,23 +115,23 @@ pub fn decode_sidecar_chunks(bytes: &[u8]) -> Result<Vec<OrderedSidecarRecord>, 
                     0 => {
                         let pid = get_varint(frame, &mut fp)? as u32;
                         let plen = get_varint(frame, &mut fp)? as usize;
-                        if fp + plen > frame.len() {
+                        if plen > frame.len() - fp {
                             return Err("truncated sidecar payload".into());
                         }
-                        let raw = frame[fp..fp + plen].to_vec();
+                        let raw = &frame[fp..fp + plen];
                         fp += plen;
-                        dict.insert(pid, raw.clone());
+                        dict.insert(pid, raw);
                         raw
                     }
                     1 => {
                         let pid = get_varint(frame, &mut fp)? as u32;
-                        dict.get(&pid)
+                        *dict
+                            .get(&pid)
                             .ok_or_else(|| format!("unknown payload ref {pid}"))?
-                            .clone()
                     }
                     _ => return Err("invalid payload encoding mode".into()),
                 };
-                let record = SidecarRecord::from_json_bytes(&payload)?;
+                let record = SidecarRecord::from_json_bytes(payload)?;
                 if record.tag() != tag {
                     return Err("record tag mismatch".into());
                 }
@@ -166,6 +166,9 @@ fn get_varint(data: &[u8], pos: &mut usize) -> Result<u64, String> {
     loop {
         let b = *data.get(*pos).ok_or_else(|| "unexpected eof".to_string())?;
         *pos += 1;
+        if shift == 63 && b > 1 {
+            return Err("varint overflow".into());
+        }
         out |= u64::from(b & 0x7F) << shift;
         if (b & 0x80) == 0 {
             return Ok(out);

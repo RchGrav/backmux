@@ -3,7 +3,11 @@ mod cells;
 mod retained;
 pub(crate) use retained::Paint;
 #[cfg(feature = "fx")]
+mod behavior_checkpoint;
+#[cfg(feature = "fx")]
 pub mod behavior_sidecar;
+#[cfg(all(feature = "web", feature = "fx"))]
+pub(crate) use scene::behavior_frame;
 #[cfg(feature = "fx")]
 pub mod behavior_sync;
 #[cfg(feature = "fx")]
@@ -107,6 +111,33 @@ extern "C" fn bm_behavior_player_seek(_: *mut c_void, _: u64, _: *mut u64, _: *m
 #[cfg(not(feature = "fx"))]
 #[no_mangle]
 extern "C" fn bm_behavior_player_drop(_: *mut c_void) {}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_origin_ns(_: *const c_void) -> u64 {
+    0
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_render(
+    _: *mut c_void,
+    _: *mut BackmuxCell,
+    _: u16,
+    _: u16,
+    _: *mut u8,
+    _: GetMarks,
+) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_follower(_: *mut c_void) -> *mut c_void {
+    std::ptr::null_mut()
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_matches(_: *mut c_void, _: *const c_void) -> bool {
+    false
+}
 use crate::cell::BackmuxCell;
 use cells::project;
 use fluitty_host_adapter::{FluittyScheduler, HostOutputSession};

@@ -112,10 +112,12 @@ void mux_scene_prepare(struct mux *m) {
         const char *sidecar = getenv("BACKMUX_BEHAVIOR_SIDECAR");
         if (sidecar && sidecar[0] != '\0') {
             const char *path = strcmp(sidecar, "1") == 0 ? NULL : sidecar;
-            if (bm_scene_behavior_attach(m->presenter, path, (uint64_t)(m->now > 0 ? m->now : 1), 1, 1)) {
-                m->scene.behavior_attached = true;
-                (void)bm_scene_behavior_checkpoint(m->presenter, false);
-            }
+            /* Anchor to the run's Unix clock once. Simulation deltas stay monotonic. */
+            struct timespec wall;
+            if (clock_gettime(CLOCK_REALTIME, &wall) != 0) return;
+            uint64_t origin = (uint64_t)wall.tv_sec * TH_SECOND_NS + (uint64_t)wall.tv_nsec;
+            m->scene.behavior_attached =
+                bm_scene_behavior_attach(m->presenter, path, origin, 1, 1);
         }
     }
     if (m->scene.behavior_attached) mux_scene_drain_behavior(m);
@@ -123,28 +125,54 @@ void mux_scene_prepare(struct mux *m) {
 
 void mux_scene_drain_behavior(struct mux *m) {
     if (!m || !m->presenter || !m->scene.behavior_attached) return;
+    void *follower = bm_scene_behavior_follower(m->presenter);
+    if (!follower) return;
     uint8_t stack_buf[4096];
+    bool received = false;
     for (int i = 0; i < 64; i++) {
         size_t need = bm_scene_behavior_drain_packet(m->presenter, stack_buf, sizeof(stack_buf));
         if (need == 0) break;
-        if (need <= sizeof(stack_buf)) {
-            (void)bm_scene_behavior_ingest_live(m->presenter, stack_buf, need, UINT64_MAX);
-            continue;
+        uint8_t *packet = stack_buf;
+        if (need > sizeof(stack_buf)) {
+            packet = malloc(need);
+            if (!packet) return; /* The producer still owns this packet. */
+            if (bm_scene_behavior_drain_packet(m->presenter, packet, need) != need) {
+                free(packet);
+                return;
+            }
         }
-        uint8_t *heap = malloc(need);
-        if (!heap) break;
-        size_t got = bm_scene_behavior_drain_packet(m->presenter, heap, need);
-        if (got > 0 && got <= need)
-            (void)bm_scene_behavior_ingest_live(m->presenter, heap, got, UINT64_MAX);
-        free(heap);
+        received = bm_scene_behavior_ingest_live(follower, packet, need, UINT64_MAX);
+        if (packet != stack_buf) free(packet);
+        if (!received) {
+            mux_notice(m, "The effects follower could not replay a packet.");
+            return;
+        }
     }
+    if (received && !bm_scene_behavior_drain_packet(m->presenter, NULL, 0) &&
+        !bm_scene_behavior_matches(m->presenter, follower))
+        mux_notice(m, "The effects follower is out of sync.");
 }
 
-void *mux_play_open_behavior(const char *log_dir, const char *pane_id) {
+struct mux_behavior_player *mux_play_open_behavior(const char *log_dir, const char *pane_id) {
     const char *opt = getenv("BACKMUX_BEHAVIOR_SIDECAR");
     if (!opt || opt[0] == '\0' || !log_dir || !pane_id || !pane_id[0]) return NULL;
     char pinot[BACKMUX_PATH_MAX];
-    int n = snprintf(pinot, sizeof(pinot), "%s/%s.pinot", log_dir, pane_id);
-    if (n <= 0 || (size_t)n >= sizeof(pinot)) return NULL;
-    return bm_behavior_player_open(pinot, true);
+    if (strcmp(opt, "1") == 0) {
+        int n = snprintf(pinot, sizeof(pinot), "%s/%s.pinot", log_dir, pane_id);
+        if (n <= 0 || (size_t)n >= sizeof(pinot)) return NULL;
+        opt = pinot;
+    }
+    void *engine = bm_behavior_player_open(opt, true);
+    if (!engine) return NULL;
+    struct mux_behavior_player *player = calloc(1, sizeof(*player));
+    if (player) {
+        player->engine = engine;
+        player->origin_ns = bm_behavior_player_origin_ns(engine);
+    } else bm_behavior_player_drop(engine);
+    return player;
+}
+
+void mux_play_close_behavior(struct mux_behavior_player *player) {
+    bm_behavior_player_drop(player->engine);
+    free(player);
 }

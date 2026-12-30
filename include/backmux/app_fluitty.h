@@ -109,3 +109,13 @@ int32_t bm_scene_behavior_status(const void *session, uint64_t *out_behavior_ns,
 void *bm_behavior_player_open(const char *pinot_path_utf8, bool enabled);
 bool bm_behavior_player_seek(void *player, uint64_t target_ns, uint64_t *out_checkpoint_ns, size_t *out_suffix_count);
 void bm_behavior_player_drop(void *player);
+/* Borrow the independent follower until producer detach/drop. Do not free it.
+ * UINT64_MAX on ingest follows the contiguous committed simulation horizon.
+ * Compare the two physical digests and rendered layers over the same source. */
+void *bm_scene_behavior_follower(void *producer);
+bool bm_scene_behavior_matches(void *producer, const void *follower);
+uint64_t bm_behavior_player_origin_ns(const void *player);
+/* After a successful seek, composite into a private rows*cols display copy
+ * and write the engine's 32-byte canonical digest. All buffers borrowed. */
+bool bm_behavior_player_render(void *player, struct backmux_cell *cells, uint16_t rows, uint16_t cols,
+                               uint8_t digest[32], const uint32_t *(*marks)(uint32_t));

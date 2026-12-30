@@ -88,6 +88,7 @@ fn t3_pinot_live_sync_lag_reconnect_gap_repair_and_reverse_seek_across_4min_boun
     rec.record(
         four_min_ns,
         SidecarRecord::Progress {
+            simulation_digest: None,
             last_contiguous_seq: 3,
             committed_ns: four_min_ns,
             required_sources: vec![WireSourceRevision {
@@ -203,6 +204,7 @@ fn t3_backmux_sync_ooo_progress_bounded_repair_epoch_isolation_and_host_session_
         beat: ns / SIDECAR_BEAT_NS,
         offset_ns: ns % SIDECAR_BEAT_NS,
         record: SidecarRecord::Progress {
+            simulation_digest: None,
             last_contiguous_seq: seq,
             committed_ns: ns,
             required_sources: vec![],

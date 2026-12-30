@@ -319,19 +319,26 @@ impl SidecarRecord {
                 })
             }
             Self::Progress {
+                simulation_digest,
                 last_contiguous_seq,
                 committed_ns,
                 required_sources,
-            } => json!({
-                "kind": "Progress",
-                "last_contiguous_seq": last_contiguous_seq,
-                "committed_ns": committed_ns,
-                "required_sources": required_sources
-                    .iter()
-                    .copied()
-                    .map(WireSourceRevision::to_json)
-                    .collect::<Vec<_>>(),
-            }),
+            } => {
+                let mut progress = json!({
+                    "kind": "Progress",
+                    "last_contiguous_seq": last_contiguous_seq,
+                    "committed_ns": committed_ns,
+                    "required_sources": required_sources
+                        .iter()
+                        .copied()
+                        .map(WireSourceRevision::to_json)
+                        .collect::<Vec<_>>(),
+                });
+                if let Some(hash) = simulation_digest {
+                    progress["simulation_digest"] = json!(hex_to_bytes32(hash));
+                }
+                progress
+            }
             Self::Checkpoint {
                 cut_ns,
                 cut_tick,
@@ -486,6 +493,9 @@ impl SidecarRecord {
                 atomic_group: obj.get("atomic_group").and_then(Value::as_u64),
             }),
             "Progress" => Ok(Self::Progress {
+                simulation_digest: obj
+                    .get("simulation_digest")
+                    .map(|v| parse_digest_field(Some(v))),
                 last_contiguous_seq: req_u64("last_contiguous_seq")?,
                 committed_ns: req_u64("committed_ns")?,
                 required_sources: obj
