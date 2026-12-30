@@ -14,6 +14,10 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(test)]
+#[path = "ro_db_tests.rs"]
+mod tests;
+
 type FileStamp = (u64, u64, i64, i64, u64);
 
 pub(super) struct RoDb {
@@ -263,13 +267,15 @@ impl RoDb {
 
             let mut ev_stmt = conn
                 .prepare(
-                    "SELECT seq,time_ms,action,state,revision,note
+                    "SELECT seq,time_ms,action,state,revision,note,actor,task,related,
+                            datetime(time_ms / 1000, 'unixepoch')
                      FROM issue_events WHERE issue=?1 ORDER BY seq",
                 )
                 .ok()?;
             let mut events = Vec::new();
             let mut latest_investigate: Option<String> = None;
             let mut latest_propose: Option<String> = None;
+            let mut latest_verify: Option<String> = None;
             let rows = ev_stmt
                 .query_map([id], |r| {
                     Ok((
@@ -279,15 +285,22 @@ impl RoDb {
                         r.get::<_, String>(3)?,
                         r.get::<_, i64>(4)?,
                         r.get::<_, Option<String>>(5)?,
+                        serde_json::from_str::<Value>(&r.get::<_, String>(6)?)
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<i64>>(8)?,
+                        r.get::<_, String>(9)?,
                     ))
                 })
                 .ok()?;
-            for row in rows.flatten() {
-                let (seq, time_ms, action, state, rev, note) = row;
+            for row in rows {
+                let (seq, time_ms, action, state, rev, note, actor, task, related, time_utc) = row.ok()?;
                 if action == "investigate" {
                     latest_investigate = note.clone();
                 } else if action == "propose" {
                     latest_propose = note.clone();
+                } else if action == "verify" {
+                    latest_verify = note.clone();
                 }
                 events.push(json!({
                     "seq": seq,
@@ -296,6 +309,10 @@ impl RoDb {
                     "state": state,
                     "revision": rev,
                     "note": note,
+                    "actor": actor,
+                    "task": task,
+                    "related": related,
+                    "time_utc": time_utc,
                 }));
             }
 
@@ -341,7 +358,7 @@ impl RoDb {
                 .flatten()
                 .collect();
 
-            let show = json!({
+            let mut show = json!({
                 "issue": issue,
                 "description": description,
                 "supervisor_id": supervisor_id,
@@ -352,8 +369,10 @@ impl RoDb {
                 "latest": {
                     "investigate": latest_investigate,
                     "propose": latest_propose,
+                    "verify": latest_verify,
                 }
             });
+            load_ticket_details(conn, id, &mut show).ok()?;
             (show, runs)
         };
         self.apply_mask(&mut show);
@@ -400,4 +419,35 @@ impl RoDb {
     pub(super) fn is_connected(&self) -> bool {
         self.conn.is_some()
     }
+}
+
+/// Match the comment and link payloads returned by `todo.show` without reopening
+/// the journal for writes. A missing schema falls back to the API worker path.
+fn load_ticket_details(conn: &Connection, id: i64, show: &mut Value) -> rusqlite::Result<()> {
+    let mut comments = conn.prepare(
+        "SELECT c.id,c.body,c.resolved,c.workpad,c.updated_ms,e.actor
+         FROM todo_comments c JOIN issue_events e ON e.seq=c.id WHERE c.issue=?1 ORDER BY c.id",
+    )?;
+    show["comments"] = json!(comments.query_map([id], |r| Ok(json!({
+        "id": r.get::<_, i64>(0)?, "body": r.get::<_, String>(1)?,
+        "resolved": r.get::<_, bool>(2)?, "workpad": r.get::<_, bool>(3)?,
+        "updated_ms": r.get::<_, i64>(4)?,
+        "actor": serde_json::from_str::<Value>(&r.get::<_, String>(5)?)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    let mut attachments = conn.prepare(
+        "SELECT url,title FROM todo_attachments WHERE issue=?1 ORDER BY rowid",
+    )?;
+    show["attachments"] = json!(attachments.query_map([id], |r| Ok(json!({
+        "url": r.get::<_, String>(0)?, "title": r.get::<_, Option<String>>(1)?,
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    for (key, sql) in [
+        ("related", "SELECT rhs FROM todo_relations WHERE lhs=?1 UNION SELECT lhs FROM todo_relations WHERE rhs=?1"),
+        ("blocked_by", "SELECT requires FROM issue_dependencies WHERE issue=?1 ORDER BY requires"),
+        ("blocks", "SELECT issue FROM issue_dependencies WHERE requires=?1 ORDER BY issue"),
+    ] {
+        show[key] = json!(conn.prepare(sql)?.query_map([id], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?);
+    }
+    Ok(())
 }

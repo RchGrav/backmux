@@ -114,6 +114,7 @@ pub async fn run_server(
         WebMode::Edge
     };
     let startup_fp = crate::executable::startup_binary_fingerprint();
+    let persisted_web_cfg = super::state::WebConfigFile::load(&store_dir);
     let tracker = StatusTracker::new(
         &store_dir,
         WebStatusFile {
@@ -155,6 +156,13 @@ pub async fn run_server(
                 enabled: tls_active && !cfg.self_signed && !cfg.domains.is_empty(),
                 ..Default::default()
             },
+            todo_mcp_enabled: persisted_web_cfg.todo_mcp_enabled,
+            todo_mcp_path: persisted_web_cfg
+                .todo_mcp_enabled
+                .then(|| "/mcp/todo".to_string()),
+            todo_mcp_project: persisted_web_cfg
+                .todo_mcp_project
+                .or_else(|| Some(project_root.display().to_string())),
             ..Default::default()
         },
     );

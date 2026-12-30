@@ -60,6 +60,17 @@ impl Runner<'_> {
         {
             return false;
         }
+        if self.local_processes("").is_some_and(|source| source.agent_origin()) {
+            return false;
+        }
+        if self.config.caller.reviewer_authorized {
+            let forced_agent =
+                std::env::var("BACKMUX_TEST_HELP_READER").as_deref() == Ok("agent");
+            let in_todo_worker = std::env::var("BACKMUX_TODO_ID")
+                .ok()
+                .is_some_and(|s| !s.trim().is_empty());
+            return !forced_agent && !in_todo_worker;
+        }
         if !self.config.caller.local_account
             || self
                 .local_processes("")

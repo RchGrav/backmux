@@ -4,11 +4,17 @@
 //! views over the same `WebConfigFile`, separating edited `draft` values from
 //! saved `config.json`, post-bind active `status.json` listeners, and client-usable URLs.
 mod actions;
+mod fields;
+pub use fields::Field;
 mod desktop;
 mod edit;
 mod guide;
 pub mod help_cards;
 mod input;
+mod mcp;
+mod mcp_snapshot;
+#[cfg(all(test, feature = "ai"))]
+mod mcp_tests;
 mod render;
 mod setup;
 mod status_render;
@@ -19,7 +25,6 @@ mod trust;
 use crate::events::DirWatcher;
 use crate::web::auth::unix_now;
 use crate::web::auth_config::WebAuthConfig;
-use crate::web::manage;
 use crate::web::pairing::{list_paired_devices, load_invite, PairedDevice, PersistedPairingInvite};
 use crate::web::state::{detect_stale_status, read_live_status, WebConfigFile, WebStatusFile};
 use serde_json::Value;
@@ -69,13 +74,15 @@ pub enum Page {
     #[default]
     Guided,
     Advanced,
+    Mcp,
 }
 
 impl Page {
     pub fn next(self) -> Self {
         match self {
             Self::Guided => Self::Advanced,
-            Self::Advanced => Self::Guided,
+            Self::Advanced => Self::Mcp,
+            Self::Mcp => Self::Guided,
         }
     }
 }
@@ -112,181 +119,6 @@ pub enum RowItem {
     RememberedHost(usize),
 }
 
-/// Editable fields shared across Guided and Advanced views.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Field {
-    Mode,
-    GuidedScope,
-    LocalEnabled,
-    Lan,
-    LocalAddr,
-    LocalPort,
-    LanDiscovery,
-    AdvertiseName,
-    PairDevice,
-    ConnectUrl,
-    ConnectHost,
-    ConnectBrowser,
-    ExportLanCa,
-    ProxyEnabled,
-    ProxyAddr,
-    ProxyPort,
-    TrustedProxies,
-    ProxyProtocol,
-    ProxyTls,
-    RemoteEnabled,
-    Password,
-    Listen,
-    HttpsPort,
-    Certificate,
-    Domains,
-    PublicIp,
-    AcmeEnv,
-    AcmeEmail,
-    NoIpCert,
-    NoHttpRedirect,
-    ValidationPort,
-    PublicPort,
-    CertPath,
-    KeyPath,
-}
-
-impl Field {
-    pub const ADVANCED: &'static [Self] = &[
-        Self::LocalEnabled,
-        Self::Lan,
-        Self::LocalAddr,
-        Self::LocalPort,
-        Self::LanDiscovery,
-        Self::AdvertiseName,
-        Self::PairDevice,
-        Self::ProxyEnabled,
-        Self::ProxyAddr,
-        Self::ProxyPort,
-        Self::TrustedProxies,
-        Self::ProxyProtocol,
-        Self::ProxyTls,
-        Self::RemoteEnabled,
-        Self::Password,
-        Self::Listen,
-        Self::HttpsPort,
-        Self::Certificate,
-        Self::Domains,
-        Self::PublicIp,
-        Self::AcmeEnv,
-        Self::AcmeEmail,
-        Self::NoIpCert,
-        Self::NoHttpRedirect,
-        Self::ValidationPort,
-        Self::PublicPort,
-        Self::CertPath,
-        Self::KeyPath,
-        Self::ConnectUrl,
-        Self::ConnectHost,
-        Self::ConnectBrowser,
-        Self::ExportLanCa,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::ValidationPort => "Validation port",
-            Self::PublicPort => "Public HTTPS",
-            Self::CertPath => "PEM chain",
-            Self::KeyPath => "PEM key path",
-            Self::Mode => "View",
-            Self::GuidedScope => "Share with",
-            Self::Password => "Web password",
-            Self::Lan => "LAN HTTPS",
-            Self::LocalPort => "Local port",
-            Self::LanDiscovery => "LAN discovery",
-            Self::AdvertiseName => "Server name",
-            Self::PairDevice => "Pair device",
-            Self::ConnectUrl => "Host URL",
-            Self::ConnectHost => "Connect to host",
-            Self::ConnectBrowser => "Open browser",
-            Self::ExportLanCa => "Export LAN CA",
-            Self::ProxyPort => "Proxy port",
-            Self::Certificate => "Certificate",
-            Self::HttpsPort => "HTTPS port",
-            Self::LocalEnabled => "Local mode",
-            Self::LocalAddr => "Local IP",
-            Self::ProxyEnabled => "Proxy mode",
-            Self::ProxyAddr => "Proxy IP",
-            Self::TrustedProxies => "Authorized IPs",
-            Self::ProxyProtocol => "PROXY proto",
-            Self::ProxyTls => "Proxy TLS",
-            Self::RemoteEnabled => "Remote mode",
-            Self::Listen => "HTTPS IP",
-            Self::Domains => "Domains",
-            Self::PublicIp => "Public IP",
-            Self::AcmeEnv => "ACME",
-            Self::AcmeEmail => "ACME Email",
-            Self::NoIpCert => "IP Cert",
-            Self::NoHttpRedirect => "HTTP->HTTPS",
-        }
-    }
-
-    pub(super) fn is_port(self) -> bool {
-        matches!(self, Self::LocalPort | Self::ProxyPort | Self::HttpsPort)
-    }
-
-    pub(super) fn is_endpoint(self) -> bool {
-        self.is_port() || matches!(self, Self::LocalAddr | Self::ProxyAddr | Self::Listen)
-    }
-
-    pub fn is_text(self) -> bool {
-        matches!(
-            self,
-            Self::ConnectUrl
-                | Self::LocalAddr
-                | Self::LocalPort
-                | Self::AdvertiseName
-                | Self::ProxyPort
-                | Self::HttpsPort
-                | Self::ProxyAddr
-                | Self::Listen
-                | Self::ValidationPort
-                | Self::PublicPort
-                | Self::CertPath
-                | Self::KeyPath
-                | Self::Domains
-                | Self::PublicIp
-                | Self::AcmeEmail
-                | Self::TrustedProxies
-        )
-    }
-
-    pub fn is_proxy_setting(self) -> bool {
-        matches!(
-            self,
-            Self::ProxyAddr
-                | Self::ProxyPort
-                | Self::TrustedProxies
-                | Self::ProxyProtocol
-                | Self::ProxyTls
-        )
-    }
-
-    pub fn is_remote_setting(self) -> bool {
-        matches!(
-            self,
-            Self::Listen
-                | Self::HttpsPort
-                | Self::Certificate
-                | Self::ValidationPort
-                | Self::PublicPort
-                | Self::CertPath
-                | Self::KeyPath
-                | Self::Domains
-                | Self::PublicIp
-                | Self::AcmeEnv
-                | Self::AcmeEmail
-                | Self::NoIpCert
-                | Self::NoHttpRedirect
-        )
-    }
-}
-
 pub struct WebPanel {
     pub(super) store_dir: PathBuf,
     pub(super) project_root: Option<PathBuf>,
@@ -314,6 +146,9 @@ pub struct WebPanel {
     pub(super) last_open_url: Option<String>,
     setup: setup::Setup,
     pub(super) todo_summary: Value,
+    pub(super) mcp_summary: Value,
+    pub(super) tunnel_summary: Value,
+    mcp_snapshot: mcp_snapshot::Snapshot,
     pub(super) page: Page,
     pub(super) sel: usize,
     pub(super) scroll: usize,
@@ -357,6 +192,9 @@ impl WebPanel {
             last_open_url: None,
             setup: setup::Setup::default(),
             todo_summary: Value::Null,
+            mcp_summary: Value::Null,
+            tunnel_summary: Value::Null,
+            mcp_snapshot: mcp_snapshot::Snapshot::default(),
             page: Page::Guided,
             sel: 0,
             scroll: 0,
@@ -385,6 +223,7 @@ impl WebPanel {
     pub fn watch_fd(&self) -> RawFd {
         self.setup
             .fd()
+            .or_else(|| self.mcp_snapshot.fd())
             .unwrap_or_else(|| self.watcher.as_ref().map_or(-1, DirWatcher::fd))
     }
 
@@ -401,6 +240,9 @@ impl WebPanel {
     pub fn on_ready(&mut self) -> bool {
         if self.setup.fd().is_some() {
             return self.finish_job();
+        }
+        if self.mcp_snapshot.fd().is_some() {
+            return self.finish_mcp_snapshot();
         }
         let Some(w) = self.watcher.as_mut() else {
             return false;
@@ -496,12 +338,15 @@ impl WebPanel {
                 ],
             },
             Page::Advanced => Field::ADVANCED.to_vec(),
+            Page::Mcp => mcp::FIELDS.to_vec(),
         }
         .into_iter()
         .map(RowItem::Field)
         .collect();
 
-        if self.page == Page::Advanced || self.guided_scope() == GuidedScope::LocalNetwork {
+        if self.page == Page::Advanced
+            || (self.page == Page::Guided && self.guided_scope() == GuidedScope::LocalNetwork)
+        {
             for (idx, dev) in self.paired_devices.iter().enumerate() {
                 if !dev.revoked {
                     items.push(RowItem::PairedDevice(idx));
@@ -547,8 +392,7 @@ impl WebPanel {
             self.auth_configured = auth.has_any_auth();
             self.lan_pairing_enabled = auth.lan_pairing_enabled;
             self.setup.password_set = auth.spake2.is_some();
-            let snap = manage::read_status_snapshot(&self.store_dir, self.project_root.as_deref());
-            self.todo_summary = snap["todo"].clone();
+            self.request_mcp_snapshot();
         }
     }
 

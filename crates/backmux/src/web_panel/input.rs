@@ -125,6 +125,7 @@ impl WebPanel {
             b"i" => self.show_guide(),
             b"1" => self.switch_page(Page::Guided),
             b"2" => self.switch_page(Page::Advanced),
+            b"5" => self.switch_page(Page::Mcp),
             b"\t" => self.switch_page(self.page.next()),
             b"j" | b"\x1b[B" => {
                 self.sel = (self.sel + 1).min(rows.len().saturating_sub(1));
@@ -196,6 +197,9 @@ impl WebPanel {
                 if self.help_mode {
                     self.active_help = Some(field);
                     return WebAction::Redraw;
+                }
+                if super::mcp::FIELDS.contains(&field) {
+                    return self.activate_mcp(field);
                 }
                 match field {
                     Field::GuidedScope => self.set_guided_scope(self.guided_scope().next()),
@@ -288,6 +292,9 @@ impl WebPanel {
     }
 
     fn handle_edit_key(&mut self, field: Field, key: &[u8]) -> WebAction {
+        if super::mcp::FIELDS.contains(&field) {
+            return self.mcp_edit_key(field, key);
+        }
         if !self.in_bracketed_paste && key == b"\x1b" {
             self.cancel_edit();
             self.notice = None;
@@ -378,6 +385,8 @@ impl WebPanel {
                 return self.switch_page(Page::Guided);
             } else if c < 31 {
                 return self.switch_page(Page::Advanced);
+            } else if c < 41 {
+                return self.switch_page(Page::Mcp);
             }
             return WebAction::Redraw;
         }

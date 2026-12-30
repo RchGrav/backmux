@@ -5,6 +5,9 @@ Backmux offers a session broker with six tools. A client can call a known action
 Call `screenshot` with `{"target":"editor"}` to get the annotated image and full text grid in one response.
 Use `{"target":"editor","format":"text"}` for text alone. The standalone command server accepts `{"argv":["editor"]}`.
 
+For scoped Todo tools, direct MCP OAuth and private ChatGPT tunnels, see
+[Todo MCP and private access](todo-mcp.md).
+
 ## Choose access
 
 The MCP server and broker run as your account with full Backmux control access by default.

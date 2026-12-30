@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "backmux/app_todo.h"
+#include "backmux/app_mcp.h"
 #include "backmux/app_live_rows.h"
 
 #include "backmux/app_fluitty.h"

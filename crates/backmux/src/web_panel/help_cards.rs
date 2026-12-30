@@ -212,7 +212,8 @@ pub fn help_card_for(field: Field) -> HelpCard {
                 "Keep redirects ON for public deployments so credentials are never sent in cleartext.",
             ],
         },
-        Field::Mode => HelpCard {
+        f if super::mcp::FIELDS.contains(&f) => super::mcp::help_card(f),
+        _ => HelpCard {
             title: "Guided & Advanced views",
             body: &[
                 "Guided and Advanced are two views over the same Server configuration.",

@@ -62,6 +62,8 @@ pub struct WebState {
     pub terms: Arc<super::term_ws::TermHub>,
     #[cfg(feature = "ai")]
     pub mcp_hub: Arc<super::mcp_http::McpHttpHub>,
+    #[cfg(feature = "ai")]
+    pub todo_mcp: Arc<super::mcp_todo_http::TodoMcpHttpState>,
 }
 
 pub type ActionCallResult = Result<(Value, Option<Vec<u8>>), (StatusCode, String)>;
@@ -92,6 +94,8 @@ impl WebState {
             .to_string();
         let cords = super::cord_ws::CordRegistry::new(&store_dir);
         let terms = super::term_ws::TermHub::new(&store_dir);
+        #[cfg(feature = "ai")]
+        let todo_mcp = super::mcp_todo_http::TodoMcpHttpState::new(&store_dir);
         let auth_config = AuthConfigHandle::load(&store_dir);
         let tls_provenance = TlsProvenanceCell::new(if tls_active {
             TlsProvenance::VerifiedAcmeOrManual
@@ -126,6 +130,8 @@ impl WebState {
             terms,
             #[cfg(feature = "ai")]
             mcp_hub: super::mcp_http::McpHttpHub::new(),
+            #[cfg(feature = "ai")]
+            todo_mcp,
         }
     }
 
@@ -282,7 +288,8 @@ pub fn build_app_router(state: WebState) -> Router {
             post(super::mcp_http::mcp_post_handler)
                 .get(super::mcp_http::mcp_get_handler)
                 .delete(super::mcp_http::mcp_delete_handler),
-        );
+        )
+        .merge(super::mcp_todo_http::router(state.clone()));
     router.with_state(state)
 }
 

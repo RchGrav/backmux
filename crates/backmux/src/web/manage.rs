@@ -7,7 +7,6 @@ pub use super::manage_tx::apply_config_transaction;
 pub use super::service::{restart_service, start_service, stop_service};
 use super::state::{read_live_status, WebConfigFile, WebMode, WebStatusFile};
 use crate::http_client::{post_json, RequestOpts};
-use crate::project::Project;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -335,65 +334,7 @@ pub fn open_authenticated(
 }
 
 /// Sanitized snapshot of web config, live status, cert/ARI, token paths, and project Todo summary.
-pub fn read_status_snapshot(store_dir: &Path, project_root: Option<&Path>) -> Value {
-    let cfg = WebConfigFile::load(store_dir);
-    let mut st = read_live_status(store_dir);
-    if st.operator_token_path.is_none() {
-        let op = read_operator_token_path(store_dir);
-        if op.exists() {
-            st.operator_token_path = Some(op.display().to_string());
-        }
-    }
-    if st.viewer_token_path.is_none() {
-        let vp = store_dir.join("web").join("viewer.token");
-        if vp.exists() {
-            st.viewer_token_path = Some(vp.display().to_string());
-        }
-    }
-    let clean_url = active_bound_open_url(&st).ok();
-    let todo_summary = project_root
-        .and_then(Project::resolve)
-        .map(|proj| {
-            let api_cfg = crate::api::Config {
-                store_dir: store_dir.to_path_buf(),
-                caller: crate::api::CallerScope {
-                    operator: true,
-                    local_account: true,
-                    cwd: Some(proj.root.clone()),
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            crate::api::Host::open(api_cfg)
-                .ok()
-                .and_then(|mut host| {
-                    host.call("todo.status", json!({"limit": 1}), None)
-                        .ok()
-                        .map(|r| {
-                            json!({
-                                "project": proj.root.file_name().and_then(|n| n.to_str()).unwrap_or("project"),
-                                "counts": r.body["data"]["counts"],
-                                "supervisor_active": r.body["data"]["supervisor"]["active"],
-                                "running": r.body["data"]["running"].as_array().map(|a| a.len()).unwrap_or(0),
-                            })
-                        })
-                })
-                .unwrap_or(Value::Null)
-        })
-        .unwrap_or(Value::Null);
-
-    json!({
-        "running": st.running,
-        "pid": st.pid,
-        "mode": if st.running { st.mode.as_str() } else { cfg.mode.as_str() },
-        "tls": st.tls,
-        "url": clean_url,
-        "public_url": st.public_url,
-        "status": st,
-        "config": cfg,
-        "todo": todo_summary,
-    })
-}
+pub use super::manage_snapshot::read_status_snapshot;
 
 /// Apply partial JSON updates onto a `WebConfigFile`.
 pub fn apply_config_patch(cfg: &mut WebConfigFile, args: &Value) -> Result<(), String> {
@@ -482,6 +423,16 @@ pub fn apply_config_patch(cfg: &mut WebConfigFile, args: &Value) -> Result<(), S
     }
     if let Some(v) = args["self_signed"].as_bool() {
         cfg.self_signed = v;
+    }
+    if let Some(v) = args["todo_mcp_enabled"].as_bool() {
+        cfg.todo_mcp_enabled = v;
+    }
+    if args.get("todo_mcp_project").is_some() {
+        cfg.todo_mcp_project = args["todo_mcp_project"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
     }
     cfg.validate()
 }

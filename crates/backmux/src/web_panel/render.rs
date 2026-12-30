@@ -25,6 +25,7 @@ impl WebPanel {
     pub(super) fn field_value(&self, field: Field) -> String {
         let onoff = |b: bool| if b { "[x] on" } else { "[ ] off" }.to_string();
         match field {
+            f if super::mcp::FIELDS.contains(&f) => self.mcp_field_value(f),
             Field::Mode => if self.page == Page::Guided {
                 "Guided"
             } else {
@@ -117,6 +118,7 @@ impl WebPanel {
             Field::AcmeEmail => self.draft.acme_email.clone().unwrap_or_default(),
             Field::NoIpCert => onoff(!self.draft.no_ip_cert),
             Field::NoHttpRedirect => onoff(!self.draft.no_http_redirect),
+            _ => String::new(),
         }
     }
 
@@ -139,7 +141,12 @@ impl WebPanel {
             mk(self.draft.is_remote_enabled()),
         );
         let help = if self.help_mode { "[? ON]" } else { "[?]" };
-        format!(" {g}  {a}   {summary}   {help}")
+        let m = if self.page == Page::Mcp {
+            ">[5] MCP<"
+        } else {
+            " [5] MCP "
+        };
+        format!(" {g}  {a}  {m}   {summary}   {help}")
     }
 
     pub(super) fn action_bar_text(&self) -> String {
@@ -335,6 +342,9 @@ impl WebPanel {
                         let label = self.password_label();
                         cursor = label.chars().count().saturating_sub(1);
                         label
+                    } else if field == Field::TunnelToken && self.editing == Some(field) {
+                        cursor = self.edit_cursor.min(w.saturating_sub(19));
+                        "*".repeat(self.edit_buf.chars().count().min(w.saturating_sub(18)))
                     } else if self.editing == Some(field) {
                         let (visible, col) = self.edit_view(w.saturating_sub(18));
                         cursor = col;
@@ -397,7 +407,7 @@ impl WebPanel {
         } else if self.help_mode {
             " Click or Enter any option for details  ? Exit help  Esc Close"
         } else {
-            " 1 Guided  2 Advanced  Enter Edit  a Apply  s Start/Stop  p Pair  q Close"
+            " 1 Guided  2 Advanced  5 MCP  Enter Edit  a Apply  s Start/Stop  p Pair  q Close"
         };
         if rows > 0 {
             let err_footer = self.notice.as_deref().is_some_and(|s| {
