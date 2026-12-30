@@ -100,6 +100,27 @@ Primary console output uses the same `16 Hz` beat clock, `PNCH008` chunk alignme
 - **Alternate primary views (`thalt` / `PNTH`):** Up to 16 resident primary histories in live RAM (LRU-evicted without losing archived rewind fidelity). Switching emits self-inverse `BeatOp::ThaltSwitch { delta: prev ^ next }` (`0x09`) and `UndoEntry::ThaltSwitch` (`0x06`).
 - **Compact closed line (`0x42`):** A single completed plain logical line (`spatial_h == 0`, `base_kf_major <= 1`, `undo_arena_offset == 1`, default cursor) encodes in 3 bytes plus varint head/tail.
 
+### Native scrollback and retrieval
+
+The console presents recorded history, a bounded ring of displaced primary rows and the published grid as a single document. The ring retains up to 32,768 rows or 32 MiB of glyph and style payload. It clips and pads captured rows. The worker reflows recorded logical lines. A held clear or synchronized repaint publishes the replacement and grid together. A selection pins its pressed cells and ring, preserving row continuations across page joins and live updates. Clipboard reads resume on page completion before sending one OSC 52 payload.
+
+Attaching an ordinary local pane prepares its path. Near the older boundary, or on a jump beyond the ring, a persistent worker opens the active launch and matches at most the ring's candidate suffix against an immutable snapshot. Text alone cannot disambiguate every repeated sequence. The console uses the longest verified suffix and accounts for ring evictions during the request. The worker owns the player, tail and row index. Its latest request supersedes an older jump. The console polls the nonblocking wake pipe and keeps the previous frame until the requested cells are available. See the [C interface and ownership rules](../crates/libth/SPEC.md).
+
+Local chunk filenames and file metadata supply time and byte ranges. A linked stream supplies an eight-byte length and 48-byte header per range. A request decodes the target window and required anchors, edits and picture context. Missing chunks retain Format 8 recovery. The worker caches six decoded chunks and twelve rendered pages, including the join and up to two pages on either side of the viewport. Home starts at the oldest window. As the reader moves from either end, measured wraps replace the provisional one-row height of untouched logical lines. The scroll thumb can adjust accordingly. The prefix index is reusable up to the earliest changed line. Full exports, exact synchronous counts and complete history searches can require the entire requested history.
+
+#### Locality measurements
+
+The libth test `localized_scrollback_visits_only_requested_chunks` compares the eager reader with a window for the same 24 × 128 ASCII cells. The fixture doubles unrelated sealed history while retaining the requested bytes. One macOS arm64 debug run gave the following results. CPU time varies by run. Allocations and copies cover the instrumented buffers, excluding allocator and codec internals.
+
+| Reader | Chunks decoded / available | Read B | Zstd output B | Records | Lines indexed | Copied B | Allocated B | Allocations | CPU ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eager | 16 / 16 | 2,621,283 | 3,334,060 | 256 | 25,600 | 3,279,872 | 9,510,687 | 25,635 | 29.77 |
+| Window | 2 / 16 | 327,777 | 416,778 | 32 | 3,200 | 412,672 | 1,253,499 | 3,207 | 5.20 |
+| Eager | 32 / 32 | 5,243,730 | 6,668,284 | 512 | 51,200 | 6,556,672 | 18,948,958 | 51,267 | 56.03 |
+| Window | 2 / 32 | 327,712 | 416,778 | 32 | 3,200 | 412,672 | 1,253,434 | 3,207 | 5.29 |
+
+The adjacent page required zero further reads, decompression or indexing. A one-line append read 202 bytes and indexed two lines. A half-width reflow read zero bytes. A three-beat search and a middle playback seek each decoded two chunks. With 300 ms injected on the worker, the longest timed consumer call was 13.04 µs. The [console test](../tests/scroll_async_test.h) separately requires under 5 ms per call through entry, wheel, blit, completion and resize. The same 300 ms delay produced maxima of 146 µs normally and 329 µs with C sanitizers. The [clipboard test](../tests/scroll_copy_async_test.h) compares OSC 52 bytes across 16 sealed chunks, the ring and the primary screen during live output.
+
 ---
 
 ## 5. Binary Format v8 (`PINOT002` v8 & `PNCH008`)

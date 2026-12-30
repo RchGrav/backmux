@@ -358,38 +358,89 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
     return true;
 }
 
-/* Read at most one viewport at a time. Keep one row of overlap for the
- * continuation flag when a wrapped line crosses a page boundary. */
-void mux_copy_spatial(struct mux *m, struct mux_scroll *s) {
+/* A release can span more pages than the archive cache retains. Keep the
+ * next unread row and the text already gathered until the worker wakes us.
+ * The selection owns the pinned ring, live grid and pressed frame. */
+struct mux_scroll_copy {
+    struct mux_copy_buffer text;
+    uint64_t first, last, top, max;
+    int left, right;
+    bool pending_break;
+};
+
+void mux_copy_spatial_rebase(struct mux_scroll *s, uint64_t split, uint64_t added) {
+    struct mux_scroll_copy *c = s->copy;
+    if (c->first >= split) c->first += added;
+    if (c->last >= split) c->last += added;
+    if (c->top >= split) c->top += added;
+    c->max += added;
+}
+
+void mux_copy_spatial_cancel(struct mux_scroll *s) {
+    if (!s->copy) return;
+    free(s->copy->text.data);
+    free(s->copy);
+    s->copy = NULL;
+}
+
+static struct mux_scroll_copy selection(const struct mux_scroll *s) {
     uint64_t top = s->spatial_max - s->spatial_up;
-    uint64_t a = s->sp_anchor, b = top + s->select_row;
-    int left = s->sp_col, right = s->select_col;
-    if (a > b) {
-        uint64_t row = a;
-        a = b;
-        b = row;
-        left = s->select_col;
-        right = s->sp_col;
-    }
-    struct mux_copy_buffer next = {0};
+    uint64_t end = top + s->select_row;
+    bool reverse = s->sp_anchor > end;
+    return (struct mux_scroll_copy){
+        .first = reverse ? end : s->sp_anchor, .last = reverse ? s->sp_anchor : end,
+        .left = reverse ? s->select_col : s->sp_col, .right = reverse ? s->sp_col : s->select_col,
+        .top = top, .max = s->spatial_max,
+    };
+}
+
+void mux_copy_spatial(struct mux *m, struct mux_scroll *s) {
+    struct mux_scroll_copy c = s->copy ? *s->copy : selection(s);
+    /* A preceding archive window may have been prepended while loading.
+     * The pressed document is pinned, so no rows can be added at its end. */
+    uint64_t added = s->spatial_max - c.max;
+    c.first += added;
+    c.last += added;
+    c.top += added;
+    c.max = s->spatial_max;
     struct backmux_snapshot page = {0};
     bool ok = true;
-    while (a != b || left != right || next.len) {
-        uint64_t start = a > s->spatial_max ? s->spatial_max : a;
-        if (a >= top && b < top + s->rows) start = top;
+    s->dragging = false;
+    while (c.first != c.last || c.left != c.right || c.text.len) {
+        uint64_t start = c.first > c.max ? c.max : c.first;
+        if (c.first >= c.top && c.last < c.top + s->rows) start = c.top;
         if (!mux_scroll_frame(s, start, &page)) {
-            ok = false;
+            if (s->page_pending) {
+                if (!s->copy) s->copy = malloc(sizeof(*s->copy));
+                if (s->copy) {
+                    *s->copy = c;
+                    backmux_snapshot_free(&page);
+                    return;
+                }
+            }
+            mux_notice(m, "Could not read the selected rows.");
+            free(c.text.data);
+            c.text = (struct mux_copy_buffer){0};
             break;
         }
-        bool more = b >= start + page.rows;
-        int last = more ? (page.rows > 1 ? page.rows - 2 : 0) : (int)(b - start);
-        ok = copy_snap_range(&next, &page, NULL, NULL, (int)(a - start), left, last,
-                             more ? page.cols - 1 : right, more);
+        /* Normally the last row is lookahead for a soft wrap. In a
+         * one-row pane only the following page can tell us how to join. */
+        if (c.pending_break && !(page.cells[0].flags & BACKMUX_CELL_WRAPPED)) {
+            while (c.text.len && c.text.data[c.text.len - 1] == ' ') c.text.len--;
+            if (!(ok = append(&c.text, "\n", 1))) break;
+        }
+        bool more = c.last >= start + page.rows;
+        c.pending_break = more && page.rows == 1;
+        int last = more ? (page.rows > 1 ? page.rows - 2 : 0) : (int)(c.last - start);
+        ok = copy_snap_range(&c.text, &page, NULL, NULL, (int)(c.first - start), c.left,
+                             last, more ? page.cols - 1 : c.right, more && !c.pending_break);
         if (!ok || !more) break;
-        a = start + last + 1;
-        left = 0;
+        c.first = start + last + 1;
+        c.left = 0;
     }
     backmux_snapshot_free(&page);
+    free(s->copy);
+    s->copy = NULL;
     mux_scroll_end_drag(s);
-    (void)finish_copy(m, next, ok);
+    (void)finish_copy(m, c.text, ok);
 }

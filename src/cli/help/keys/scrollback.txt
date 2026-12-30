@@ -6,8 +6,8 @@ Scrollback - Select and copy text
   Wheel       Scroll three rows in the active pane
   PgUp PgDn   Scroll by a page
   Up Down     Scroll by a row
-  Home        Show the first line
-  Drag        Release to copy the selected text
+  Home        Keep this page until the first line is ready
+  Drag        Release to copy once all rows are ready
   In a scrolling terminal, turn the wheel during a drag to extend
   the selection beyond the visible rows.
   Click a pane to focus it. Opening history there returns the previous

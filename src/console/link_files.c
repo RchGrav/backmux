@@ -236,7 +236,9 @@ static int io_read(void *ctx, int file, uint64_t offset, void *data, size_t len)
         return 0;
     }
     if (k->checked && copy_has(k, offset, len)) return pread_all(k->fd, data, len, offset);
-    if (len < AHEAD && offset < k->size && (k->win || (k->win = malloc(AHEAD)))) {
+    /* Pinot range headers are sparse. Read-ahead here would also fetch
+     * the compressed payload of every unrelated chunk. */
+    if (file != BACKMUX_RECORDING_PINOT && len < AHEAD && offset < k->size && (k->win || (k->win = malloc(AHEAD)))) {
         size_t want = k->size - offset < AHEAD ? (size_t)(k->size - offset) : AHEAD;
         k->win_len = 0; /* a failed read leaves part of it overwritten */
         if (want >= len && fetch(f, file, offset, k->win, want) == 0) {

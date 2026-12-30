@@ -1,4 +1,4 @@
-/* Shared async Pinot loading helpers for playback and scrollback. */
+/* Async Pinot playback loading and the scrollback wake descriptor. */
 #pragma once
 #include "backmux/config.h"
 #include "backmux/types.h"
@@ -37,7 +37,7 @@ int mux_play_async_poll(struct mux_play_async *a, struct backmux_moves *moves);
 int mux_play_async_fd(const struct mux_play_async *a);
 void mux_play_async_close(struct mux_play_async *a);
 
-/* Wake pipe fd for an in-flight non-terminal-owned scrollback load, or -1. */
+/* Wake pipe fd for a pending scrollback layout or page, or -1. */
 int mux_scroll_loader_fd(const struct mux *m);
 
 /* Apply playback cursor style/blink phase onto comp_want. */

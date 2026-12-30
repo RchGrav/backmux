@@ -58,6 +58,9 @@ int backmux_recording_run_count(const char *runs_path, uint64_t *count_out);
  * of the beat's. */
 int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_ns, bool spread, unsigned cols,
                             unsigned rows, struct backmux_snapshot *out, th_cursor *cursor);
+/* Write rows*cols backmux_cell values to borrowed storage. Safe for a
+ * worker with exclusive ownership of the state and destination. */
+bool backmux_recording_cells(const th_state *state, bool continued, uint32_t rows, uint32_t cols, void *out);
 bool backmux_recording_snapshot(const th_state *state, struct backmux_snapshot *out);
 int backmux_recording_copy(const struct backmux_recording *recording, FILE *out);
 /* Visible HTML player control bits (matches TH_HTML_CTRL_* in th_rec.h). */
