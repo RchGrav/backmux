@@ -93,7 +93,7 @@ fn scope_band(mut p: EffectPlan, r0: u16, r1: u16, dur: i64) -> EffectPlan {
                 .insert("row_end".into(), ParamValue::Int(i64::from(r1)));
         } else if n.params.contains_key("duration_ms") {
             n.params.insert("duration_ms".into(), ParamValue::Int(dur));
-        } else if n.op == OpKind::GuideToTargets {
+        } else if matches!(n.op, OpKind::GuideToTargets | OpKind::ParticlesToText) {
             n.params.insert("return_ms".into(), ParamValue::Int(dur));
         }
     }

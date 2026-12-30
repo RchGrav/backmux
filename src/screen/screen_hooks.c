@@ -554,6 +554,9 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
         read_cells(s, &next);
     }
     if (s->pending) memset(s->pending, 0, next.rows * sizeof(*s->pending));
+    s->published_shift = (struct backmux_row_shift){0};
+    if (s->incremental && s->move_delta && abs(s->move_delta) < s->move_end - s->move_top)
+        s->published_shift = (struct backmux_row_shift){s->move_top, s->move_end, -s->move_delta};
     s->move_delta = 0;
     s->repaint = false;
     *v = next;
@@ -563,6 +566,11 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
 
 uint64_t backmux_screen_surface_id(const struct backmux_screen *s) {
     return s ? s->surface_id : 0;
+}
+
+struct backmux_row_shift backmux_screen_row_shift(const struct backmux_screen *s) {
+    if (!s || s->sync_active || s->display_gen != s->pub_gen) return (struct backmux_row_shift){0};
+    return s->published_shift;
 }
 
 const struct backmux_row_damage *backmux_screen_delta(const struct backmux_screen *s, uint64_t *base) {

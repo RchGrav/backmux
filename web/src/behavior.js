@@ -1,5 +1,7 @@
 // FBEH v1 travels outside the terminal wire. Keep a compact index here. The
 // native replay endpoint owns snapshots, physics and canonical digest checks.
+// Checkpoint compatibility follows the engine independently of the FBEH framing.
+const ENGINE_SEMANTICS_VERSION = 2
 const BEAT = 62_500_000n
 const SECOND = 1_000_000_000n
 const MAX = (1n << 64n) - 1n
@@ -113,7 +115,8 @@ function metadata(bytes) {
   const { kind } = data
   switch (kind) {
     case 'StreamStart':
-      check(data.engine_semantics_version === 1 && data.world_dims?.rows > 0 && data.world_dims?.cols > 0)
+      check(data.engine_semantics_version === ENGINE_SEMANTICS_VERSION)
+      check(data.world_dims?.rows > 0 && data.world_dims?.cols > 0)
       return {
         kind,
         session: uint(data.session_id),

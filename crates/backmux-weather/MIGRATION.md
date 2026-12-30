@@ -2,7 +2,7 @@
 
 This list tracks 78 application tests from FluiTTY `4ce59bb9`. The first column gives each test name in Backmux. The second identifies additional engine tests at FluiTTY `8a053a35` when a separate primitive-level regression exists.
 
-Run `cargo test --locked -p backmux-weather --features lab-fixtures` from the workspace root. Four suites covering live barriers, drifts, phase changes and retained output also run by default. The other ten suites and the historical reference executable require `lab-fixtures`. The reference code is compiled only for its own test executable. The optional `fluitty-effects` dependency supplies historical lab scenes and stays out of normal Backmux builds.
+Run `cargo test --locked -p backmux-weather --features lab-fixtures` from the workspace root. Four suites covering live barriers, drifts, phase changes and retained output also run by default. The other ten suites and the historical reference executable require `lab-fixtures`. The reference code is compiled only for its own test executable. Historical scenes in `fluitty-effects` are available only with the lab feature. The console uses its production API.
 
 ## tests/rc2/reference/checks/environmental_transitions_e1.rs
 
@@ -119,7 +119,13 @@ Backmux runs [`tests/live_barriers.rs`](tests/live_barriers.rs).
 
 ## tests/rc2/tests/live_drifts.rs
 
-Backmux runs [`tests/live_drifts.rs`](tests/live_drifts.rs).
+Backmux runs [`tests/live_drifts.rs`](tests/live_drifts.rs). In #233 the former
+assertion that every space between words stayed blank would have required
+the renderer to erase real snowfall. Occupied glyphs and unlit gaps still
+match their sources. Each lit gap now requires backing canvas coverage,
+and an isolated dot keeps the background obtained without that dot.
+[`tests/snow_optics.rs`](tests/snow_optics.rs) exercises the North and Ridge
+snowbank with the production package and an independent signed OKLab check.
 
 | Original and external test | Additional engine coverage |
 |---|---|
@@ -172,6 +178,9 @@ Backmux runs [`tests/production.rs`](tests/production.rs).
 ## crates/fluitty-host-adapter/tests/rc2_workloads_v14_demos.rs
 
 Backmux runs [`tests/rc2_workloads_v14_demos.rs`](tests/rc2_workloads_v14_demos.rs).
+The lab fixture sets the same 160 ms return interval on `ParticlesToText`
+for the new Living Type graph as on the previous `GuideToTargets` operator.
+The assertion that all leases have cleared after 12 ticks remains in place.
 
 | Original and external test | Additional engine coverage |
 |---|---|

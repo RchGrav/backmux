@@ -14,7 +14,7 @@ pub(in crate::fluitty) struct View {
 }
 
 impl View {
-    fn same_layout(self, other: Self) -> bool {
+    pub(super) fn same_layout(self, other: Self) -> bool {
         Self {
             generation: other.generation,
             ..self
@@ -66,7 +66,7 @@ impl Scene {
         marks: GetMarks,
         borders: &[u8],
     ) -> Option<()> {
-        self.sync_views(&[], rows, cols, raw, mask, marks, borders, None)
+        self.sync_views(None, &[], rows, cols, raw, mask, marks, borders, None)
             .map(|_| ())
     }
 
@@ -94,7 +94,17 @@ impl Scene {
             col_start: 0,
             col_end: cols,
         }));
-        let edits = self.sync_views(views, rows, cols, raw, mask, marks, borders, graph)?;
+        let edits = self.sync_views(
+            Some(input),
+            views,
+            rows,
+            cols,
+            raw,
+            mask,
+            marks,
+            borders,
+            graph,
+        )?;
         if self.sidecar.is_attached() {
             if previous_revision.buffer_epoch != self.revision.buffer_epoch
                 || previous_bounds != self.engine.world().ground_bounds()
@@ -102,12 +112,7 @@ impl Scene {
                 // Geometry changes also invalidate leases and resize the canvas.
                 let _ = self.record_behavior_checkpoint(true);
             } else if previous_revision != self.revision {
-                let elapsed = if self.due.is_some_and(|d| input.now >= d) {
-                    (input.now - self.last).clamp(0, 250) as u64
-                } else {
-                    0
-                };
-                self.record_source_edits(&edits, elapsed)?;
+                self.record_source_edits(&edits, self.input_elapsed_ms(input.now))?;
             }
         }
         self.advance(input)
@@ -116,6 +121,7 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sync_views(
         &mut self,
+        input: Option<&Input>,
         views: &[View],
         rows: u16,
         cols: u16,
@@ -134,6 +140,11 @@ impl Scene {
                 .iter()
                 .zip(views)
                 .any(|(old, new)| !old.same_layout(*new));
+        // Capture against the previous seeds. Reuse the same layout check
+        // that decides whether to start a new source epoch below.
+        if let Some(input) = input {
+            self.prepare_scroll(input, views, layout)?;
+        }
         let rebuild = resized || self.source.clusters.len() > raw.len();
         if layout {
             self.layout_seq += 1;

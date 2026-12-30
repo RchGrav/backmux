@@ -30,7 +30,8 @@ pub(super) fn request() -> Input {
         percent: 100,
         severity: 0,
         snow: true,
-        reserved: 0,
+        smooth_scroll: false,
+        scroll: Default::default(),
         water_flow: 0,
         drainage: 0,
         inhabitants: true,
@@ -393,7 +394,7 @@ fn revisions_isolate_adjacent_panes_and_retire_moved_geometry() {
         },
     ];
     let sync = |s: &mut Scene, v: &[View], r: &[BackmuxCell]| {
-        s.sync_views(v, 12, 40, r, &[false; 480], marks, &[], None)
+        s.sync_views(None, v, 12, 40, r, &[false; 480], marks, &[], None)
             .unwrap()
     };
     sync(&mut s, &views, &raw);

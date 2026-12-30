@@ -143,6 +143,13 @@ impl Source {
         {
             return None;
         }
+        if let Some(value) = change.get_mut("scroll_motion") {
+            if revision != self.revision {
+                return None;
+            }
+            let command = serde_json::from_value(value.take()).ok()?;
+            return smooth::apply(session, command).map(|_| ());
+        }
         if let Some(updraft) = change.get_mut("updraft") {
             if revision != self.revision {
                 return None;

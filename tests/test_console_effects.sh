@@ -79,7 +79,7 @@ for cols in 80 100; do
     see 'Weather.*Snow'
     see 'Water flow.*Porous'
     see 'Drainage.*Manual'
-    send --keys 'k k k k Enter'
+    send --keys 'k k k k k Enter'
     capture inhabitants 'Inhabitants.*Off'
     send -k Right
     see 'Inhabitants.*On'
@@ -96,6 +96,15 @@ for cols in 80 100; do
     see 'Animation speed.*100%'
     test "$("$bm" config get fx-speed)" = 100
     send -k j
+    capture smooth-off 'Smooth scrolling.*Off'
+    send -k Right
+    capture smooth-on 'Smooth scrolling.*On'
+    see 'Animate pane scrolling'
+    send -k Enter
+    see 'Smooth scrolling.*Off'
+    send --mouse "click,$((start+4)),$((y+1))"
+    see 'Smooth scrolling.*On'
+    send -k j
     capture weather 'Enter or w opens the report'
     see 'Local weather.*Clock only'
     send -k Enter
@@ -109,6 +118,10 @@ for cols in 80 100; do
     see 'Drainage.*Auto-level'
     see 'Water flow.*Across panes'
     see 'Weather.*Clear'
+    # Reset world affects weather, not the console scrolling preference.
+    see 'Smooth scrolling.*On'
+    send --mouse "click,$start,$((y+1))"
+    see 'Smooth scrolling.*Off'
     send --mouse "click,$((start+32)),$((y-6))"
     see 'Weather.*Flurries'
     send --mouse "click,$((start+4)),$((y-6))"

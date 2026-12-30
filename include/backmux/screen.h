@@ -212,6 +212,10 @@ int backmux_char_width(uint32_t cp);
  * result or mismatched base generation requires a full source publication. */
 struct backmux_row_damage { uint16_t first, end; };
 const struct backmux_row_damage *backmux_screen_delta(const struct backmux_screen *s, uint64_t *base);
+/* Translation within that incremental delta. Half-open screen rows, negative
+ * up, positive down. Zero offset for ambiguous moves or no surviving rows. */
+struct backmux_row_shift { int top, end, offset; };
+struct backmux_row_shift backmux_screen_row_shift(const struct backmux_screen *s);
 /* Borrow on the owning thread until the next mutation, view refresh or free.
  * The identity follows the screen across layout changes and never names a slot. */
 uint64_t backmux_screen_surface_id(const struct backmux_screen *s);

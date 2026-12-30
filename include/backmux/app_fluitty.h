@@ -83,13 +83,20 @@ bool bm_scene_copy_stats(const void *session, struct bm_scene_copies *out);
 /* Session-wide water flow and drainage IDs for EnvironmentReport. */
 enum bm_water_flow { BM_FLOW_ACROSS, BM_FLOW_PER_PANE, BM_FLOW_POROUS, BM_FLOW_COUNT };
 enum bm_drainage { BM_DRAIN_AUTO, BM_DRAIN_SOIL, BM_DRAIN_MANUAL, BM_DRAIN_OPEN, BM_DRAIN_COUNT };
+/* One unambiguous row translation in a half-open display rectangle.
+ * id names the surface (0 if absent), base the previous live generation
+ * (0 for history). Positive moves displayed content down, negative up. */
+struct bm_scroll_motion {
+    uint64_t id, base;
+    int32_t top, left, bottom, right, offset_rows;
+};
 struct bm_scene_input {
     int64_t now;
     float wind, celsius, rain;
     uint16_t percent;
     uint8_t severity;
     bool snow;
-    uint8_t reserved; /* Keep the following C ABI offsets stable. Set to zero. */
+    bool smooth_scroll; /* opt-in display animation, independent of weather */
     bool clear, snowman, hidden;
     bool bar, names, local, thunder;
     uint8_t air;
@@ -102,6 +109,7 @@ struct bm_scene_input {
     const struct bm_protection_delta *protection;
     uint8_t water_flow, drainage;
     bool inhabitants, drain_open; /* drain_open requests a temporary outlet unless drainage is Open */
+    struct bm_scroll_motion scroll;
 };
 /* With display and nonempty views, prepare queues owned metadata.
  * Attach or drain behavior after bm_present_frame commits that source. */

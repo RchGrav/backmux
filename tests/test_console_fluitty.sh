@@ -32,6 +32,11 @@ send --text 'sleep 5 && echo WEATHER-READY' -k Enter
 see '^WEATHER-READY'
 "$bm" screenshot host --text >"$root/weather"
 "$bm" screenshot host --scale 2 --image "$root/weather.png"
+if [[ -n "${BACKMUX_EFFECTS_EVIDENCE:-}" ]]; then
+    mkdir -p "$BACKMUX_EFFECTS_EVIDENCE"
+    cp "$root/weather.png" "$BACKMUX_EFFECTS_EVIDENCE/snowman.png"
+    cp "$root/weather" "$BACKMUX_EFFECTS_EVIDENCE/snowman.txt"
+fi
 python3 -B "$(dirname "$0")/check_snowman.py" "$root/weather.png"
 "$bm" screenshot source --text >"$root/program"
 python3 - "$root/weather" "$root/program" <<'PY'

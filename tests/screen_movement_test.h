@@ -49,6 +49,8 @@ static void test_region_scrolls(void) {
         {"\033[3;8r\033[T\033[1;9r\033[T", false},            /* overlapping bands */
         {"\033[r\033[S\033[?69h\033[3;20s\033[T\033[s\033[?69l", false}, /* partial width */
         {"\033[S\033[4;5H\033[3P", false},                   /* horizontal move */
+        {"\033[4;9r\033[2T", true},                         /* content down */
+        {"\033[5;4Hfresh", true},                            /* no movement */
     };
     int batch = 0;
     for (size_t i = 0; i < sizeof(moves) / sizeof(*moves); i++) {
@@ -56,6 +58,12 @@ static void test_region_scrolls(void) {
         compare_display(s, &probe, batch++);
         uint64_t base;
         CHECK(!!backmux_screen_delta(s, &base) == moves[i].incremental, "wrong move fallback at batch %zu", i);
+        struct backmux_row_shift shift = backmux_screen_row_shift(s);
+        if (i == 0) {
+            CHECK(shift.top == 1 && shift.end == 10 && shift.offset == -3, "same-band moves accumulate");
+        } else if (i == 6) {
+            CHECK(shift.top == 3 && shift.end == 9 && shift.offset == 2, "reverse row translation");
+        } else CHECK(!shift.offset, "unexpected row translation at batch %zu", i);
     }
     uint32_t seed = 217;
     for (int i = 0; i < 512; i++) {

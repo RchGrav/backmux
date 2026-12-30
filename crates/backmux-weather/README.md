@@ -72,3 +72,57 @@ terminal quantization. Its rows show fish, dolphin, gull, swallow, mallard,
 octopus and aircraft. The three columns use depths 8, 2.5 and 0.55.
 The flight and dolphin tests exercise the running solver with real rain,
 support edits, updrafts, ice and drainage.
+
+## Watch the interactions
+
+The wildlife tests choose initial populations, terrain and weather. Captions
+mark simulation events. Timestamps are relative to the first sample.
+
+```sh
+make -j16 backmux-test
+export BACKMUX_MOTION_DIR="$(mktemp -d)"
+cargo test --locked -p backmux-weather --test dolphin --test dolphin_school \
+    --test shore --test flight --test flocks
+python3 tests/weather_motion.py --frames "$BACKMUX_MOTION_DIR"/*.json
+```
+
+Each sample uses the running solver and retained terminal compositor.
+The script displays resolved rows in an isolated Backmux terminal, takes
+a native PNG screenshot and verifies every glyph against the original
+rows. Omit `--frames` to keep only the contact sheets. The separate
+[live console test](../../tests/test_console_world.sh) splits the window,
+changes focus and opens the Window Panel during a blizzard. It checks
+visible motion on both sides and one continuous behavioral recording.
+
+- The dolphin hunts a school, breathes, dives, breaks thin ice and rebounds
+  from thick ice. The test counts both airborne drops and pooled water
+  during flight, then checks the pool alone after the last drop lands.
+  The drain turns the swimmer through more than two revolutions. It keeps
+  spinning during recovery, then uses signed roll error to level itself.
+- The octopus enters from depth, follows a fish, jets, coasts and reaches
+  with eight articulated arms. Changing the fish's starting position yields
+  either a grip and release or a miss and retry. A checkpoint taken during
+  a grip also exercises escape under lightning.
+- Gull, swallow, mallard and aircraft strips show a missed dive, a gust,
+  landing, flock response, a sustained surface wake and depth-dependent
+  changes of scale. The mallard control disables contact impulses.
+
+## Weather over terminal colors
+
+Run the following from the repository root with the test binary built.
+
+```sh
+export BACKMUX_MOTION_DIR="$(mktemp -d)"
+cargo test --locked -p backmux-weather --test snow_optics --test immersion --test sky_optics
+python3 tests/weather_motion.py --frames "$BACKMUX_MOTION_DIR"/*.json
+BACKMUX_OPTICS_EVIDENCE="$BACKMUX_MOTION_DIR/live" bash tests/test_console_optics.sh
+```
+
+The controlled tests check gray ink on gray material (A), a blizzard over
+North and Ridge (B), rising water over green, yellow, blue, reverse video,
+indexed and explicit black colors (C–F), cloud shadow and lightning (G–H).
+The highlighted words keep their glyphs. The water test changes the source
+underwater and checks every cell after the outlet empties the pool.
+The nested 80×24 console separately exercises Blizzard, Rain and
+Thunderstorm over a stationary ANSI chart. The live samples use elapsed
+time, so a particular frame need not coincide with a flash.

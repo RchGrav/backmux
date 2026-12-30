@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 
 pub const SIDECAR_MAGIC: [u8; 4] = *b"FBEH";
 pub const SIDECAR_VERSION: u16 = 1;
-pub const SIDECAR_SEMANTICS_VERSION: u32 = 1;
+// FBEH framing and checkpoint compatibility evolve independently.
+pub const SIDECAR_SEMANTICS_VERSION: u32 = fluitty_scene_api::ENGINE_SEMANTICS_VERSION;
 pub const SIDECAR_BEAT_NS: u64 = 62_500_000;
 const MAX_QUEUED_LIVE_PACKETS: usize = 64;
 

@@ -7,7 +7,7 @@ struct mux_scene {
     int mode, percent, row, choice;
     uint8_t water_flow, drainage;
     bool inhabitants, drain_open, clear, snowman, grabbed, hidden;
-    bool behavior_attached, session_speed;
+    bool behavior_attached, session_speed, smooth_scroll;
 };
 
 struct mux_weather {

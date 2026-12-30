@@ -147,7 +147,7 @@ void comp_size(const struct compositor *c, int *rows, int *cols) {
 void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
     if (!c->frame) return;
     c->overlay = c->reuse = false;
-    c->view_count = c->edge_count = 0;
+    comp_begin_views(c);
     c->layer = BM_LABEL;
     while (c->paint.count) {
         size_t i = c->paint.indices[--c->paint.count];

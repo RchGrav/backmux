@@ -237,6 +237,7 @@ mod tests {
                 // Cover the empty cells after the first commit. The cursor must
                 // erase the tint at its new location and restore the prior one.
                 d.graph.set_atmospheric_tints(&[1, 2].map(|col| CellBgTint {
+                    optics: None,
                     row: 0,
                     col,
                     rgb: [40, 120, 200],

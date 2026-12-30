@@ -15,6 +15,8 @@ mod scene_behavior;
 pub(crate) use archive::render_archive;
 #[cfg(all(test, feature = "web"))]
 pub(crate) use replay::behavior_frame;
+#[path = "smooth.rs"]
+mod smooth;
 #[path = "surfaces.rs"]
 mod surfaces;
 use backmux_weather::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverity};
@@ -31,7 +33,7 @@ pub(super) struct Input {
     percent: u16,
     severity: u8,
     snow: bool,
-    reserved: u8,
+    smooth_scroll: bool,
     clear: bool,
     snowman: bool,
     hidden: bool,
@@ -50,6 +52,7 @@ pub(super) struct Input {
     drainage: u8,
     inhabitants: bool,
     drain_open: bool,
+    scroll: smooth::Motion,
 }
 
 pub(super) struct Scene {
@@ -63,6 +66,7 @@ pub(super) struct Scene {
     changes: Vec<SemanticOp>,
     shape: (u16, u16),
     revision: SourceRevision,
+    scrolling: Option<smooth::Active>,
     environment: bool,
     drain_until: Option<u64>,
     start: EnvironmentReport,
@@ -158,6 +162,7 @@ impl Scene {
                 pane_id: 0,
                 ..Default::default()
             },
+            scrolling: None,
             environment: false,
             drain_until: None,
             start: calm,
@@ -179,6 +184,16 @@ impl Scene {
             follower: None,
             receiver: None,
         })
+    }
+
+    // A scroll command and its replacement seeds belong to the same
+    // acquisition frame. Older cuts must see neither half of the update.
+    fn input_elapsed_ms(&self, now: i64) -> u64 {
+        if self.due.is_some_and(|d| now >= d) {
+            now.saturating_sub(self.last).clamp(0, 250) as u64
+        } else {
+            0
+        }
     }
 
     fn advance(&mut self, input: &Input) -> Option<()> {
@@ -298,7 +313,12 @@ unsafe extern "C" fn bm_scene_prepare(
             return None;
         }
         if s.scene.is_none() {
-            if !input.local && !input.snow && input.rain <= 0. && !input.snowman {
+            if !input.local
+                && !input.snow
+                && input.rain <= 0.
+                && !input.snowman
+                && !input.smooth_scroll
+            {
                 return Some(());
             }
             let shared_sched = s
