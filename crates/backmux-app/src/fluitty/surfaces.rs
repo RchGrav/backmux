@@ -36,7 +36,7 @@ impl Scene {
         marks: GetMarks,
         borders: &[u8],
     ) -> Option<()> {
-        self.sync_views(&[], rows, cols, raw, mask, marks, borders)
+        self.sync_views(&[], rows, cols, raw, mask, marks, borders, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -49,6 +49,7 @@ impl Scene {
         mask: &[bool],
         marks: GetMarks,
         borders: &[u8],
+        graph: Option<&fluitty_host_adapter::RetainedCompositor>,
     ) -> Option<()> {
         let resized = self.shape != (rows, cols);
         let layout = resized
@@ -83,6 +84,9 @@ impl Scene {
         let stable = !dirty && !views.is_empty() && self.views == views;
         let full = dirty || views.is_empty() || (self.dirty.is_empty() && !stable);
         let count = if full { raw.len() } else { self.dirty.len() };
+        let layers = graph
+            .filter(|_| count > 0)
+            .map(|g| g.physical_layers().collect::<Vec<_>>());
         let mut changed = 0;
         for k in 0..count {
             let j = if full { k } else { self.dirty[k] };
@@ -121,6 +125,24 @@ impl Scene {
                     semantic: SemanticFlags(SemanticFlags::PROTECTED_CHROME),
                     ..Default::default()
                 }
+            } else if let Some(layers) = layers.as_ref().filter(|_| !divider) {
+                let point = CellPoint::new(y as i32, x as i32);
+                let mut value = CellRecord::default();
+                for layer in layers.iter().rev() {
+                    if layer.coverage(point) == 0 {
+                        continue;
+                    }
+                    if let Some((_, _, source)) = layer.source_cell(point) {
+                        value = *source;
+                        if let GlyphRef::Cluster(h) = value.glyph {
+                            let cluster = layer.clusters()?.get(h)?;
+                            value.glyph = self.source.clusters.intern(cluster.base, &cluster.marks);
+                        }
+                    }
+                    // A view's empty padding still hides a lower pane.
+                    break;
+                }
+                value
             } else {
                 convert(
                     &raw[j],
@@ -204,5 +226,63 @@ impl Scene {
                 |ch| backmux::font::unifont_glyph(ch as u32),
             )
             .ok()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Pending {
+    input: Option<Input>,
+    views: Vec<View>,
+    mask: Vec<bool>,
+    borders: Vec<u8>,
+}
+impl Pending {
+    pub(super) fn queue(&mut self, input: &Input, views: &[View], mask: &[bool], borders: &[u8]) {
+        self.views.clear();
+        self.views.extend_from_slice(views);
+        self.mask.clear();
+        self.mask.extend_from_slice(mask);
+        self.borders.clear();
+        self.borders.extend_from_slice(borders);
+        self.input = Some(Input {
+            views: std::ptr::null(),
+            view_count: 0,
+            display: std::ptr::null(),
+            borders: std::ptr::null(),
+            ..*input
+        });
+    }
+}
+
+impl Scene {
+    pub(in crate::fluitty) fn sync_committed(
+        &mut self,
+        grid: &Grid,
+        rows: u16,
+        cols: u16,
+        raw: &[BackmuxCell],
+        marks: GetMarks,
+    ) -> Option<()> {
+        let Some(input) = self.pending.input.take() else {
+            return Some(());
+        };
+        let graph = &grid.desktop.as_ref()?.graph;
+        let pending = std::mem::take(&mut self.pending);
+        if raw.len() != pending.mask.len() {
+            return None;
+        }
+        let result = self.sync_views(
+            &pending.views,
+            rows,
+            cols,
+            raw,
+            &pending.mask,
+            marks,
+            &pending.borders,
+            Some(graph),
+        );
+        self.pending = pending;
+        result?;
+        self.advance(&input)
     }
 }

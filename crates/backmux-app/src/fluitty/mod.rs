@@ -49,6 +49,13 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 pub(super) fn shared_host_scheduler() -> Arc<FluittyScheduler> {
+    if let Some(n) = std::env::var("BACKMUX_FLUITTY_WORKERS")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|n| (1..=16).contains(n))
+    {
+        return Arc::new(FluittyScheduler::with_workers(n));
+    }
     if std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1") {
         let hw = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 16) as u16)
@@ -79,7 +86,7 @@ unsafe extern "C" fn bm_present_drop(ptr: *mut c_void) {
 }
 
 type GetMarks = unsafe extern "C" fn(u32) -> *const u32;
-type WriteAll = unsafe extern "C" fn(i32, *const c_void, usize) -> i32;
+type WriteAll = unsafe extern "C" fn(*mut c_void, *const c_void, usize) -> i32;
 
 // Presentation planes are updated only for committed graph damage.
 #[derive(Default)]
@@ -173,6 +180,8 @@ unsafe extern "C" fn bm_present_frame(
     title_len: usize,
     marks: GetMarks,
     write: WriteAll,
+    context: *mut c_void,
+    assume: bool,
     display: *const retained::Display,
 ) -> i32 {
     if handle.is_null()
@@ -244,6 +253,36 @@ unsafe extern "C" fn bm_present_frame(
         sink.revision = 0;
     }
 
+    if assume {
+        if previous.is_null() {
+            return -1;
+        }
+        // SAFETY: comp_assume copied this exact geometry. Consume the
+        // external baseline before writing any inspection shadow cells.
+        let before = unsafe { std::slice::from_raw_parts(previous, raw.len()) };
+        let mut clusters = ClusterTable::new();
+        let Some(cells) = before
+            .iter()
+            .map(|c| retained::source_cell(c, marks, 0, &mut clusters))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return -1;
+        };
+        let frame = ComposedCellFrame {
+            revision: 0,
+            rows,
+            cols,
+            cells: &cells,
+            clusters: &clusters,
+            links: &links,
+            row_lineage: &[],
+            protected_layers: &[],
+        };
+        if !matches!(sink.presenter.assume_display(&frame), Ok(true)) {
+            return -1;
+        }
+    }
+
     // SAFETY: the host owns a parallel boolean plane for the entire grid.
     let mask = unsafe { std::slice::from_raw_parts(chrome, raw.len()) };
     // SAFETY: one semantic byte per host cell, borrowed until return.
@@ -269,6 +308,15 @@ unsafe extern "C" fn bm_present_frame(
         .is_none()
     {
         return -1;
+    }
+    #[cfg(feature = "fx")]
+    if let Some(scene) = &mut sink.scene {
+        if scene
+            .sync_committed(&sink.grid, rows, cols, raw, marks)
+            .is_none()
+        {
+            return -1;
+        }
     }
     let profile = sink.presenter.profile_mut();
     let epoch = profile.epoch;
@@ -343,19 +391,19 @@ unsafe extern "C" fn bm_present_frame(
         let result = scene
             .engine
             .present_composed(&frame, Some(&grid.runs), &want)
-            .map(|slice| send(slice.bytes, slice.batch_id, write));
+            .map(|slice| send(slice.bytes, slice.batch_id, write, context));
         std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
         result
     } else {
         sink.presenter
             .present_clean_frame(&frame, Some(&grid.runs), &want)
-            .map(|slice| send(slice.bytes, slice.batch_id, write))
+            .map(|slice| send(slice.bytes, slice.batch_id, write, context))
     };
     #[cfg(not(feature = "fx"))]
     let result = sink
         .presenter
         .present_clean_frame(&frame, Some(&grid.runs), &want)
-        .map(|slice| send(slice.bytes, slice.batch_id, write));
+        .map(|slice| send(slice.bytes, slice.batch_id, write, context));
     let Ok(Some((batch_id, len))) = result else {
         return -1;
     };
@@ -387,9 +435,9 @@ unsafe extern "C" fn bm_present_frame(
 #[cfg(test)]
 mod tests;
 
-fn send(bytes: &[u8], batch: u64, write: WriteAll) -> Option<(u64, usize)> {
+fn send(bytes: &[u8], batch: u64, write: WriteAll, context: *mut c_void) -> Option<(u64, usize)> {
     // SAFETY: synchronous callback accepts the borrowed bytes before returning.
-    if !bytes.is_empty() && unsafe { write(1, bytes.as_ptr().cast(), bytes.len()) } != 0 {
+    if !bytes.is_empty() && unsafe { write(context, bytes.as_ptr().cast(), bytes.len()) } != 0 {
         return None;
     }
     Some((batch, bytes.len()))

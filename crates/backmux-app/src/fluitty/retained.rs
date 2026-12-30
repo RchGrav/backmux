@@ -10,12 +10,13 @@ pub(crate) struct Paint {
     tags: *mut u16,
     count: usize,
     capacity: usize,
+    values: *mut BackmuxCell,
 }
 
 impl Paint {
     // The display owns one entry per cell. Watermarks and feedback use the
     // same validated index they just wrote in the display buffer.
-    pub(crate) fn mark(&mut self, index: usize, tag: u16) {
+    pub(crate) fn mark(&mut self, index: usize, tag: u16, value: BackmuxCell) {
         if index >= self.capacity {
             return;
         }
@@ -26,6 +27,7 @@ impl Paint {
                 *self.indices.add(self.count) = index as u32;
                 self.count += 1;
             }
+            *self.values.add(index) = value;
             *slot = tag;
         }
     }
@@ -96,7 +98,7 @@ struct Entry {
 }
 
 pub(super) struct Desktop {
-    graph: RetainedCompositor,
+    pub(super) graph: RetainedCompositor,
     layers: HashMap<Key, Entry>,
     revision: u64,
     cursor: Option<usize>,
@@ -110,7 +112,7 @@ pub(super) struct Desktop {
     scratch: Vec<CellRecord>,
 }
 
-fn source_cell(
+pub(super) fn source_cell(
     raw: &BackmuxCell,
     marks: GetMarks,
     flags: u8,

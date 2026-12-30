@@ -78,7 +78,7 @@ fn cluster_churn_cannot_reuse_stale_handles() {
 
 #[test]
 fn reconnect_reuses_session_without_stale_receipts() {
-    unsafe extern "C" fn accept(_: i32, _: *const c_void, _: usize) -> i32 {
+    unsafe extern "C" fn accept(_: *mut c_void, _: *const c_void, _: usize) -> i32 {
         0
     }
     let raw = [BackmuxCell {
@@ -108,6 +108,8 @@ fn reconnect_reuses_session_without_stale_receipts() {
                 0,
                 marks,
                 accept,
+                std::ptr::null_mut(),
+                false,
                 std::ptr::null(),
             )
         };
@@ -165,7 +167,7 @@ fn identical_cells_changing_ownership_move_between_layers() {
 
 #[test]
 fn failed_write_does_not_advance_display() {
-    unsafe extern "C" fn reject(_: i32, _: *const c_void, _: usize) -> i32 {
+    unsafe extern "C" fn reject(_: *mut c_void, _: *const c_void, _: usize) -> i32 {
         -1
     }
     let raw = [BackmuxCell {
@@ -191,6 +193,8 @@ fn failed_write_does_not_advance_display() {
                 0,
                 marks,
                 reject,
+                std::ptr::null_mut(),
+                false,
                 std::ptr::null(),
             ),
             -1

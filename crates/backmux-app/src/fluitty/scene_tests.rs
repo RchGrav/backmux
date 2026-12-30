@@ -1,4 +1,6 @@
 use super::*;
+#[path = "scene_tests/handoff.rs"]
+mod handoff;
 
 unsafe extern "C" fn marks(_: u32) -> *const u32 {
     std::ptr::null()
@@ -477,7 +479,7 @@ fn revisions_isolate_adjacent_panes_and_retire_moved_geometry() {
         },
     ];
     let sync = |s: &mut Scene, v: &[View], r: &[BackmuxCell]| {
-        s.sync_views(v, 12, 40, r, &[false; 480], marks, &[])
+        s.sync_views(v, 12, 40, r, &[false; 480], marks, &[], None)
             .unwrap()
     };
     sync(&mut s, &views, &raw);
@@ -518,7 +520,7 @@ fn revisions_isolate_adjacent_panes_and_retire_moved_geometry() {
 #[test]
 fn composed_ansi_restores_latest_edit_once_on_resize_with_original_colors() {
     thread_local! {static OUTPUT:std::cell::RefCell<Vec<u8>>=const {std::cell::RefCell::new(Vec::new())};}
-    unsafe extern "C" fn collect(_: i32, data: *const c_void, n: usize) -> i32 {
+    unsafe extern "C" fn collect(_: *mut c_void, data: *const c_void, n: usize) -> i32 {
         // SAFETY: the synchronous writer receives exactly n bytes.
         OUTPUT.with(|b| {
             b.borrow_mut()
@@ -557,6 +559,8 @@ fn composed_ansi_restores_latest_edit_once_on_resize_with_original_colors() {
                     0,
                     marks,
                     collect,
+                    std::ptr::null_mut(),
+                    false,
                     std::ptr::null(),
                 )
             },

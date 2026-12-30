@@ -62,6 +62,7 @@ fn view_span_frame_label_and_moving_help_share_committed_geometry() {
             tags: tags.as_mut_ptr(),
             count: 9,
             capacity: 32,
+            values: image.as_mut_ptr(),
         };
         let display = Display {
             sources: src,

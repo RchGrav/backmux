@@ -191,7 +191,7 @@ pub unsafe extern "C" fn bm_feedback_draw(
     }
     if let Some(log) = paint.as_mut() {
         for &(index, _) in &overlay.saved {
-            log.mark(index, 101);
+            log.mark(index, 101, *cells.add(index));
         }
     }
 }
