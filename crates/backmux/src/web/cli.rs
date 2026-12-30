@@ -22,6 +22,7 @@ pub fn try_run_subcommand(
         "open" => Some(cmd_open_or_link(rest, store_dir, default_board, true)),
         "link" => Some(cmd_open_or_link(rest, store_dir, default_board, false)),
         "token" => Some(cmd_token(rest, store_dir)),
+        "pair" => Some(super::pair_helper::cmd_pair(rest, store_dir)),
         "password" => Some(cli_auth::cmd_password(rest, store_dir)),
         "ca-export" => Some(cli_auth::cmd_ca_export(rest, store_dir)),
         "oauth" => Some(cli_auth::cmd_oauth(rest, store_dir)),
@@ -57,7 +58,11 @@ fn cmd_open_or_link(
             "--board" => board = true,
             "--terminal" => board = false,
             "--no-start" => start_if_stopped = false,
-            other => return Err(format!("Unknown web option '{other}'. Run 'backmux help web' for usage.")),
+            other => {
+                return Err(format!(
+                    "Unknown web option '{other}'. Run 'backmux help web' for usage."
+                ))
+            }
         }
     }
     let cwd = std::env::current_dir().ok();
@@ -96,13 +101,20 @@ fn cmd_token(args: &[String], store_dir: &Path) -> Result<i32, String> {
 fn cmd_status(store_dir: &Path) -> Result<i32, String> {
     let st = read_live_status(store_dir);
     let cfg = WebConfigFile::load(store_dir);
-    let url = manage::local_base_url(&st, &cfg);
-    let tok_path = st
-        .operator_token_path
-        .clone()
-        .unwrap_or_else(|| manage::read_operator_token_path(store_dir).display().to_string());
+    let url = manage::active_bound_open_url(&st).unwrap_or_else(|_| "unavailable".into());
+    let tok_path = st.operator_token_path.clone().unwrap_or_else(|| {
+        manage::read_operator_token_path(store_dir)
+            .display()
+            .to_string()
+    });
     if st.running {
-        println!("running pid={} url={} mode={} tls={}", st.pid.unwrap_or(0), url, st.mode.as_str(), st.tls);
+        println!(
+            "running pid={} url={} mode={} tls={}",
+            st.pid.unwrap_or(0),
+            url,
+            st.mode.as_str(),
+            st.tls
+        );
         super::listeners::print_active(&st);
     } else {
         println!("stopped url={} mode={} tls=false", url, cfg.mode.as_str());
@@ -129,8 +141,11 @@ fn cmd_start(store_dir: &Path, restart: bool) -> Result<i32, String> {
     } else {
         manage::start_service(store_dir, cwd.as_deref(), None)?
     };
-    let cfg = WebConfigFile::load(store_dir);
-    println!("running pid={} url={}", st.pid.unwrap_or(0), manage::local_base_url(&st, &cfg));
+    println!(
+        "running pid={} url={}",
+        st.pid.unwrap_or(0),
+        manage::active_bound_open_url(&st).unwrap_or_else(|_| "unavailable".into())
+    );
     super::listeners::print_active(&st);
     Ok(0)
 }

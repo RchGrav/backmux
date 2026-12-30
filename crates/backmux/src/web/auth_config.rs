@@ -77,6 +77,11 @@ pub struct WebAuthConfig {
     pub oidc: OidcConfig,
     pub webauthn_creds: Vec<WebAuthnCred>,
     pub fido2_mode: Fido2Mode,
+    /// Enabled when `Local network -> Pair device` has minted a 7-word `SPAKE2+` pairing
+    /// invitation or paired devices exist, permitting LAN-CA (`--self-signed`) binds without
+    /// requiring a separate static password first.
+    #[serde(default)]
+    pub lan_pairing_enabled: bool,
 }
 
 impl WebAuthConfig {
@@ -231,9 +236,7 @@ pub fn validate_bind_policy(cfg: &ServerConfig, auth_cfg: &WebAuthConfig) -> Res
         }
     }
     if cfg.proxy_protocol && cfg.trusted_proxies.is_empty() {
-        return Err(
-            "Refusing --proxy-protocol without at least one --trusted-proxy IP.".into(),
-        );
+        return Err("Refusing --proxy-protocol without at least one --trusted-proxy IP.".into());
     }
     let proxy_active = cfg.proxy_protocol
         || !cfg.trusted_proxies.is_empty()
@@ -244,14 +247,23 @@ pub fn validate_bind_policy(cfg: &ServerConfig, auth_cfg: &WebAuthConfig) -> Res
             "Refusing proxy mode without authentication configured. Set a password first with 'backmux web password'.".into(),
         );
     }
-    if cfg.http_only.is_none() && cfg.local_http.is_none() && cfg.proxy_http.is_none() && cfg.proxy_https.is_none() {
-        if !is_loopback_ip(cfg.https_addr.ip()) && auth_cfg.spake2.is_none() {
+    let lan_pair_ok = auth_cfg.lan_pairing_enabled && cfg.self_signed;
+    if cfg.http_only.is_none()
+        && cfg.local_http.is_none()
+        && cfg.proxy_http.is_none()
+        && cfg.proxy_https.is_none()
+    {
+        if !is_loopback_ip(cfg.https_addr.ip()) && !auth_cfg.has_any_auth() && !lan_pair_ok {
             return Err(format!(
-                "Refusing to bind non-loopback address {} without a password. Set one first with 'backmux web password'.",
+                "Refusing to bind non-loopback address {} without a password or active device pairing. Set a password with 'backmux web password' or choose Pair device.",
                 cfg.https_addr
             ));
         }
-    } else if cfg.remote_enabled && !is_loopback_ip(cfg.https_addr.ip()) && auth_cfg.spake2.is_none() {
+    } else if cfg.remote_enabled
+        && !is_loopback_ip(cfg.https_addr.ip())
+        && !auth_cfg.has_any_auth()
+        && !lan_pair_ok
+    {
         return Err(format!(
             "Refusing to bind non-loopback address {} without a password. Set one first with 'backmux web password'.",
             cfg.https_addr
@@ -303,10 +315,22 @@ mod tests {
             "fe80::1",
             "::ffff:192.168.72.49",
         ] {
-            assert!(is_lan_or_loopback(parse(lan)), "expected LAN/loopback for {lan}");
+            assert!(
+                is_lan_or_loopback(parse(lan)),
+                "expected LAN/loopback for {lan}"
+            );
         }
-        for pub_ip in ["1.1.1.1", "8.8.8.8", "203.0.113.5", "2001:db8::1", "::ffff:203.0.113.5"] {
-            assert!(!is_lan_or_loopback(parse(pub_ip)), "expected off-LAN for {pub_ip}");
+        for pub_ip in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "203.0.113.5",
+            "2001:db8::1",
+            "::ffff:203.0.113.5",
+        ] {
+            assert!(
+                !is_lan_or_loopback(parse(pub_ip)),
+                "expected off-LAN for {pub_ip}"
+            );
         }
     }
 
@@ -345,9 +369,15 @@ mod tests {
         let lan: IpAddr = "192.168.72.91".parse().unwrap();
         let pub_ip: IpAddr = "203.0.113.5".parse().unwrap();
         assert!(check_offlan_tls_gate(Some(lan), TlsProvenance::LanCaOrSelfSigned, false).is_ok());
-        assert!(check_offlan_tls_gate(Some(pub_ip), TlsProvenance::LanCaOrSelfSigned, false).is_err());
-        assert!(check_offlan_tls_gate(Some(pub_ip), TlsProvenance::LanCaOrSelfSigned, true).is_ok());
-        assert!(check_offlan_tls_gate(Some(pub_ip), TlsProvenance::VerifiedAcmeOrManual, false).is_ok());
+        assert!(
+            check_offlan_tls_gate(Some(pub_ip), TlsProvenance::LanCaOrSelfSigned, false).is_err()
+        );
+        assert!(
+            check_offlan_tls_gate(Some(pub_ip), TlsProvenance::LanCaOrSelfSigned, true).is_ok()
+        );
+        assert!(
+            check_offlan_tls_gate(Some(pub_ip), TlsProvenance::VerifiedAcmeOrManual, false).is_ok()
+        );
         assert!(check_offlan_tls_gate(Some(pub_ip), TlsProvenance::PlainHttp, false).is_ok());
     }
 
@@ -368,7 +398,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         let reloaded = WebAuthConfig::load(dir.path());
         assert_eq!(reloaded.fido2_mode, Fido2Mode::RequiredWithOauth);

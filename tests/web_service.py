@@ -1,4 +1,5 @@
-"""Run against the isolated store from test_web_panel.sh after panel stop."""
+"""Standalone isolated managed web service lifecycle regressions."""
+import atexit
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,30 @@ import tempfile
 import time
 from urllib.request import ProxyHandler, build_opener
 
-binary = sys.argv[1]
-status = Path(os.environ["XDG_STATE_HOME"]) / "backmux/web/status.json"
+binary = str(Path(sys.argv[1]).resolve())
+fixture = tempfile.TemporaryDirectory(prefix="bm-web-service-")
+root = Path(fixture.name)
+for key in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_PARENT", "BACKMUX_STORE"):
+    os.environ.pop(key, None)
+for key, child in (("HOME", "home"), ("XDG_STATE_HOME", "state"), ("XDG_CONFIG_HOME", "config")):
+    (root / child).mkdir()
+    os.environ[key] = str(root / child)
+os.environ["BACKMUX_ACTOR_HOME"] = str(root / "home")
+os.chdir(root)
+subprocess.run(["git", "init", "-q"], check=True)
+subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "init", "--allow-empty"], check=True)
+status = root / "state/backmux/web/status.json"
+
+
+def cleanup():
+    records = subprocess.run([binary, "ps", "-q"], capture_output=True, text=True, timeout=15)
+    for ident in records.stdout.split():
+        subprocess.run([binary, "kill", ident], capture_output=True, timeout=15)
+    os.chdir(root.parent)
+    fixture.cleanup()
+
+
+atexit.register(cleanup)
 
 
 def command(*args, succeeds=True):
@@ -38,6 +61,12 @@ def running():
     return service
 
 
+with socket.socket() as available:
+    available.bind(("127.0.0.1", 0))
+    initial_address = "127.0.0.1:%d" % available.getsockname()[1]
+command("api", "web.control", json.dumps({"action": "configure", "mode": "http-only", "http_only_addr": initial_address}))
+command("web", "start")
+command("web", "stop")
 stopped = observe()
 assert stopped["state"] == "exited" and stopped["exit_code"] is not None, stopped
 # The launch client can be a terminal. Closing it must leave the Service alive.
@@ -232,3 +261,5 @@ command("wait", other_id, "--exit", "--timeout", "5000")
 before = observe()
 assert "Another program" in command("web", "start", succeeds=False)
 assert observe()["execution"] == before["execution"]
+
+print("web_service: PASS (managed lifetime, stale identity, failed restart, migration, binary rollover)")

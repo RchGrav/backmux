@@ -98,20 +98,25 @@ pub(super) fn is_current(store: &Path, status: &WebStatusFile) -> Result<bool, S
     let Some(execution) = &status.execution else {
         return Ok(false);
     };
-    Ok(observe(&mut host(store)?, execution.process.id())?.is_some_and(|r| {
-        r.state == ProcessState::Running
-            && r.kind == "Service"
-            && r.records_exit
-            && r.execution.as_ref() == Some(execution)
-            && r.pid == status.pid.map(|pid| pid as i32)
-    }))
+    Ok(
+        observe(&mut host(store)?, execution.process.id())?.is_some_and(|r| {
+            r.state == ProcessState::Running
+                && r.kind == "Service"
+                && r.records_exit
+                && r.execution.as_ref() == Some(execution)
+                && r.pid == status.pid.map(|pid| pid as i32)
+        }),
+    )
 }
 
 /// A retained launch reads the same saved settings as the Server panel, even
 /// when started from the process manager. A shell's inherited ID cannot opt in.
-pub(super) fn configuration(store: &Path, args: &[String]) -> Result<ServerConfig, String> {
+pub(super) fn configuration(
+    store: &Path,
+    args: &[String],
+) -> Result<(ServerConfig, Option<WebConfigFile>), String> {
     if args != ["--managed"] {
-        return parse_args(args);
+        return parse_args(args).map(|server| (server, None));
     }
     let id = env::var("BACKMUX_ID").map_err(|_| "Start the service with backmux web start.")?;
     // The launcher confirms exec before publishing the process record. On
@@ -141,7 +146,7 @@ pub(super) fn configuration(store: &Path, args: &[String]) -> Result<ServerConfi
     listeners::check(store, &cfg, &WebStatusFile::default())?;
     let mut server = parse_args(&cfg.to_cli_args(None))?;
     server.execution = Some(record.execution.ok_or("Missing web execution identity.")?);
-    Ok(server)
+    Ok((server, Some(cfg)))
 }
 
 fn launch(host: &mut Host, project: Option<&Path>) -> Result<ExecutionRef, String> {
@@ -158,10 +163,7 @@ fn launch(host: &mut Host, project: Option<&Path>) -> Result<ExecutionRef, Strin
             .call("process.inspect", json!({"target":target}), None)
             .map_err(|e| e.to_string())?;
         let saved_argv = info.body["data"]["record"]["argv"].as_array();
-        if record.kind != "Service"
-            || !record.records_exit
-            || !is_managed_web_argv(saved_argv)
-        {
+        if record.kind != "Service" || !record.records_exit || !is_managed_web_argv(saved_argv) {
             return Err(format!(
                 "Another program uses the name {NAME}. Rename it before starting Web."
             ));
@@ -224,7 +226,11 @@ fn saved_managed_program(store: &Path, status: &WebStatusFile) -> Option<String>
     let execution = status.execution.as_ref()?;
     let mut h = host(store).ok()?;
     let info = h
-        .call("process.inspect", json!({"target": execution.process.id()}), None)
+        .call(
+            "process.inspect",
+            json!({"target": execution.process.id()}),
+            None,
+        )
         .ok()?;
     info.body["data"]["record"]["argv"]
         .as_array()
@@ -407,7 +413,11 @@ mod tests {
 
     #[test]
     fn managed_web_argv_matches_across_binary_path_changes() {
-        let old = json!(["/opt/homebrew/Cellar/backmux/0.7.1/bin/backmux", "web", "--managed"]);
+        let old = json!([
+            "/opt/homebrew/Cellar/backmux/0.7.1/bin/backmux",
+            "web",
+            "--managed"
+        ]);
         let local = json!(["/tmp/build/backmux", "web", "--managed"]);
         assert!(is_managed_web_argv(old.as_array()));
         assert!(is_managed_web_argv(local.as_array()));
@@ -415,10 +425,18 @@ mod tests {
         for other in [
             json!(["", "web", "--managed"]),
             json!(["/usr/bin/python3", "app.py"]),
-            json!(["/usr/local/bin/backmux", "web", "--http-only", "127.0.0.1:8787"]),
+            json!([
+                "/usr/local/bin/backmux",
+                "web",
+                "--http-only",
+                "127.0.0.1:8787"
+            ]),
             json!(["/usr/local/bin/backmux", "web"]),
         ] {
-            assert!(!is_managed_web_argv(other.as_array()), "unexpected match: {other}");
+            assert!(
+                !is_managed_web_argv(other.as_array()),
+                "unexpected match: {other}"
+            );
         }
         assert!(!is_managed_web_argv(None));
     }
@@ -446,7 +464,13 @@ mod tests {
         fs::remove_file(web.join("server.log")).unwrap();
         fs::write(web.join("server.log"), "legacy log").unwrap();
         refresh_log_symlink(&web, "cccc55556666");
-        assert!(!fs::symlink_metadata(web.join("server.log")).unwrap().file_type().is_symlink());
-        assert_eq!(fs::read_to_string(web.join("server.log")).unwrap(), "legacy log");
+        assert!(!fs::symlink_metadata(web.join("server.log"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::read_to_string(web.join("server.log")).unwrap(),
+            "legacy log"
+        );
     }
 }

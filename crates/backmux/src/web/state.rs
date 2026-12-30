@@ -39,8 +39,12 @@ impl WebMode {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Persisted settings for managed `backmux web` launches (`<store_dir>/web/config.json`).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebConfigFile {
     pub mode: WebMode,
@@ -51,6 +55,10 @@ pub struct WebConfigFile {
     /// When selected in the Server panel, serve Local over LAN HTTPS instead of HTTP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lan_addr: Option<std::net::SocketAddr>,
+    #[serde(default = "default_true")]
+    pub lan_discovery: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advertise_name: Option<String>,
     pub proxy_addr: String,
     pub proxy_tls: bool,
     pub http_addr: String,
@@ -78,6 +86,8 @@ impl Default for WebConfigFile {
             remote_enabled: Some(false),
             http_only_addr: "127.0.0.1:8787".into(),
             lan_addr: None,
+            lan_discovery: true,
+            advertise_name: None,
             proxy_addr: "127.0.0.1:8788".into(),
             proxy_tls: false,
             http_addr: "0.0.0.0:80".into(),
@@ -104,7 +114,8 @@ impl WebConfigFile {
     }
 
     pub fn is_proxy_enabled(&self) -> bool {
-        self.proxy_enabled.unwrap_or(self.mode == WebMode::ReverseProxy)
+        self.proxy_enabled
+            .unwrap_or(self.mode == WebMode::ReverseProxy)
     }
 
     pub fn is_remote_enabled(&self) -> bool {
@@ -153,20 +164,51 @@ impl WebConfigFile {
         let proxy = self.is_proxy_enabled();
         let remote = self.is_remote_enabled();
 
-        if let Some(addr) = self.lan_addr.filter(|_| local) {
-            args.extend(["--https-addr".into(), addr.to_string(), "--self-signed".into()]);
+        let append_discovery = |args: &mut Vec<String>| {
+            if !self.lan_discovery {
+                args.push("--no-lan-discovery".into());
+            }
+            if let Some(name) = self
+                .advertise_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                args.push("--advertise-name".into());
+                args.push(name.to_string());
+            }
+        };
+
+        if let Some(addr) = self.lan_addr.filter(|_| local && !proxy && !remote) {
+            args.extend([
+                "--https-addr".into(),
+                addr.to_string(),
+                "--self-signed".into(),
+            ]);
+            append_discovery(&mut args);
             return args;
         }
         if local && !proxy && !remote {
             args.push("--http-only".into());
             args.push(self.http_only_addr.clone());
         } else {
-            if local {
+            if let Some(addr) = self.lan_addr.filter(|_| local && !remote) {
+                args.extend([
+                    "--remote-enabled".into(),
+                    "--https-addr".into(),
+                    addr.to_string(),
+                    "--self-signed".into(),
+                ]);
+            } else if local {
                 args.push("--local-http".into());
                 args.push(self.http_only_addr.clone());
             }
             if proxy {
-                let flag = if self.proxy_tls { "--proxy-https" } else { "--proxy-http" };
+                let flag = if self.proxy_tls {
+                    "--proxy-https"
+                } else {
+                    "--proxy-http"
+                };
                 args.push(flag.into());
                 args.push(self.proxy_addr.clone());
                 if self.proxy_protocol {
@@ -196,7 +238,11 @@ impl WebConfigFile {
             if self.no_http_redirect {
                 args.push("--no-http-redirect".into());
             }
-            if let Some(dir) = self.acme_directory.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(dir) = self
+                .acme_directory
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 args.push("--acme-dir".into());
                 args.push(dir.trim().to_string());
             } else if self.acme_production {
@@ -204,7 +250,11 @@ impl WebConfigFile {
             } else {
                 args.push("--acme-staging".into());
             }
-            if let Some(ca) = self.acme_ca_cert.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(ca) = self
+                .acme_ca_cert
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 args.push("--acme-ca-cert".into());
                 args.push(ca.trim().to_string());
             }
@@ -230,13 +280,13 @@ impl WebConfigFile {
                 args.push("--self-signed".into());
             }
         }
+        append_discovery(&mut args);
         args
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.is_local_enabled() && self.lan_addr.is_some() &&
-            (self.is_remote_enabled() || self.is_proxy_enabled()) {
-            return Err("Turn off LAN access before configuring Proxy or Remote.".into());
+        if self.is_local_enabled() && self.lan_addr.is_some() && self.is_remote_enabled() {
+            return Err("LAN HTTPS and Remote Internet HTTPS both use the direct HTTPS listener. Disable one or switch Local to 127.0.0.1 HTTP.".into());
         }
         self.http_only_addr
             .parse::<std::net::SocketAddr>()
@@ -288,6 +338,9 @@ pub struct CertSlotStatus {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebStatusFile {
+    /// Immutable settings consumed by this managed launch, independent of later saved edits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_config: Option<WebConfigFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution: Option<crate::api::ExecutionRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,6 +406,29 @@ pub fn read_live_status(store_dir: &Path) -> WebStatusFile {
     status
 }
 
+/// Detect when `<store_dir>/web/status.json` still says `running: true` on disk
+/// for an exited PID or a replaced Backmux execution (`#84` stale status check).
+pub fn detect_stale_status(store_dir: &Path) -> Option<String> {
+    let raw: WebStatusFile = std::fs::read(status_path(store_dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
+    if !raw.running {
+        return None;
+    }
+    let pid = raw.pid.unwrap_or(0);
+    if !raw.pid.is_some_and(pid_alive) {
+        return Some(format!(
+            "Stale status file on disk from exited PID {pid} (ignored; server is stopped)."
+        ));
+    }
+    if raw.execution.is_some() && !super::service::is_current(store_dir, &raw).unwrap_or(false) {
+        return Some(format!(
+            "Stale status file on disk from previous execution PID {pid} (ignored; no matching active listener is published)."
+        ));
+    }
+    None
+}
+
 pub(super) fn published_status(store_dir: &Path) -> WebStatusFile {
     let path = status_path(store_dir);
     let mut st: WebStatusFile = std::fs::read(&path)
@@ -386,11 +462,7 @@ impl StatusTracker {
     }
 
     pub fn snapshot(&self) -> WebStatusFile {
-        let mut st = self
-            .inner
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let mut st = self.inner.read().unwrap_or_else(|p| p.into_inner()).clone();
         let now = now_unix();
         for slot in [&mut st.ip_cert, &mut st.fqdn_cert] {
             if let Some(exp) = slot.not_after_unix {
@@ -427,6 +499,33 @@ impl StatusTracker {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn stale_status_rejects_dead_pid_and_unmatched_managed_execution() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut status = WebStatusFile {
+            running: true,
+            pid: Some(u32::MAX),
+            ..Default::default()
+        };
+        let tracker = StatusTracker::new(dir.path(), status.clone());
+        tracker.update(|_| {});
+        assert!(!read_live_status(dir.path()).running);
+        assert!(detect_stale_status(dir.path())
+            .unwrap()
+            .contains("exited PID"));
+        status.pid = Some(std::process::id());
+        status.execution = Some(crate::api::ExecutionRef {
+            process: crate::api::ProcessRef::try_from("1".repeat(12)).unwrap(),
+            store: crate::api::StoreRef::try_from("2".repeat(16)).unwrap(),
+            id: crate::api::ExecutionId::try_from("3".repeat(32)).unwrap(),
+        });
+        tracker.update(|s| *s = status);
+        assert!(!read_live_status(dir.path()).running);
+        assert!(detect_stale_status(dir.path())
+            .unwrap()
+            .contains("previous execution"));
+    }
 
     #[test]
     fn persists_private_config_and_status_without_secrets() {

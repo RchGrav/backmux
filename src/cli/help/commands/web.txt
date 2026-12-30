@@ -1,4 +1,4 @@
-usage: backmux web [open|link|token|password|ca-export|oauth|passkey|status]
+usage: backmux web [open|link|pair|token|password|ca-export|oauth|passkey|status]
        backmux web [start|stop|restart] | [options]
        backmux todo web [subcommand] [options]
 
@@ -19,18 +19,31 @@ TODO AND CHAT
   This leaves other machines, delivery inboxes, recordings and agent context
   unchanged. Deletion cannot be undone.
 
-LAN ACCESS
-  In the Server panel, turn on Local > LAN access. Set the IP and port
-  separately. Press s to start and set a password when prompted. Use the
-  displayed HTTPS address. The browser must trust the Backmux LAN CA.
-  For an existing Remote listener, choose Certificate > LAN to skip ACME
-  and its HTTP port. Press R to apply changes to a running server.
+LAN ACCESS & PAIRING
+  In the Server panel, Guided view offers This computer, Local network,
+  and Internet, while Advanced exposes independent listeners, addresses,
+  ports, proxy, TLS, and LAN discovery over the same configuration.
+  Choose Local network > Pair device (p) to advertise the server on the
+  LAN and generate a private 7-word one-time SPAKE2+ phrase.
+  On another machine with Backmux installed, open Server and choose Connect
+  to host. Leave Host URL empty for discovery, or enter https://<ip>:<port>.
+  Enter the phrase privately; the installed helper verifies the TLS key via SPAKE2+ to
+  open an authenticated local loopback browser session without copying key
+  files. Choose a remembered host to reconnect. The local relay runs as a
+  managed backmux-pair service. Stop its process record to end the relay.
+  The CLI equivalent is backmux web pair [--url https://<ip>:<port>], with
+  a hidden phrase prompt. A browser that already trusts the LAN CA can open
+  https://<ip>:<port>/pair directly.
 
 SUBCOMMANDS
   open [--board|--terminal] [--no-start]
                               Open browser via one-time link (or print OSC 52)
   link [--board|--terminal] [--no-start]
                               Print a fresh 5-minute single-use sign-in link
+  pair [--url <https://...>] [--reconnect [<device_id>]]
+       [list | revoke <device_id> | invite]
+                              Pair a LAN device via 7-word SPAKE2+ phrase and
+                              open an authenticated local loopback relay
   token [--viewer]            Print operator (or --viewer) token + copy OSC 52
   password [--status|--clear] Set, inspect, or clear SPAKE2+ login password
   ca-export [-o <path>]       Export local LAN Root CA PEM certificate
@@ -63,7 +76,9 @@ ACME & TLS OPTIONS
   --no-ip-cert                Disable IP certificate issuance and renewal
   --tls-cert <pem>            Use a manual TLS certificate chain
   --tls-key <pem>             Use a manual TLS private key
-  --self-signed               Generate a self-signed certificate for testing
+  --self-signed               Issue a server certificate from the LAN Root CA
+  --no-lan-discovery          Disable local UDP service discovery
+  --advertise-name <name>     Friendly name shown during LAN discovery
 
 PROXY & PROJECT OPTIONS
   --proxy-protocol            Parse HAProxy PROXY protocol v1/v2 headers

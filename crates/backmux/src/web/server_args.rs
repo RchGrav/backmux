@@ -26,6 +26,8 @@ pub struct ServerConfig {
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
     pub self_signed: bool,
+    pub lan_discovery: bool,
+    pub advertise_name: Option<String>,
     pub proxy_protocol: bool,
     pub trusted_proxies: Vec<IpAddr>,
     pub project_root: Option<PathBuf>,
@@ -60,6 +62,8 @@ impl Default for ServerConfig {
             tls_cert: None,
             tls_key: None,
             self_signed: false,
+            lan_discovery: true,
+            advertise_name: None,
             proxy_protocol: false,
             trusted_proxies: Vec::new(),
             project_root: None,
@@ -155,6 +159,8 @@ pub fn parse_args(args: &[String]) -> Result<ServerConfig, String> {
             "--tls-cert" => cfg.tls_cert = Some(PathBuf::from(next(&mut i)?)),
             "--tls-key" => cfg.tls_key = Some(PathBuf::from(next(&mut i)?)),
             "--self-signed" => cfg.self_signed = true,
+            "--no-lan-discovery" => cfg.lan_discovery = false,
+            "--advertise-name" => cfg.advertise_name = Some(next(&mut i)?),
             "--proxy-protocol" => cfg.proxy_protocol = true,
             "--trusted-proxy" => {
                 cfg.trusted_proxies.push(

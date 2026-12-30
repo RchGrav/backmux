@@ -25,16 +25,20 @@ use tokio::sync::{watch, Notify};
 use tokio_rustls::TlsAcceptor;
 
 pub fn run_cli(args: &[String], store_dir: PathBuf) -> Result<i32, String> {
-    let cfg = super::service::configuration(&store_dir, args)?;
+    let (cfg, launch_config) = super::service::configuration(&store_dir, args)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("Failed to start Tokio runtime: {e}"))?;
-    rt.block_on(run_server(cfg, store_dir))?;
+    rt.block_on(run_server(cfg, store_dir, launch_config))?;
     Ok(0)
 }
 
-pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), String> {
+pub async fn run_server(
+    cfg: ServerConfig,
+    store_dir: PathBuf,
+    launch_config: Option<super::state::WebConfigFile>,
+) -> Result<(), String> {
     ensure_ring_provider();
     let auth_cfg_snapshot = WebAuthConfig::load(&store_dir);
     validate_bind_policy(&cfg, &auth_cfg_snapshot)?;
@@ -78,8 +82,11 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         });
     }
 
-    let has_multi_proxy = cfg.local_http.is_some() || cfg.proxy_http.is_some() || cfg.proxy_https.is_some();
-    let tls_active = cfg.proxy_https.is_some() || cfg.remote_enabled || (cfg.http_only.is_none() && !has_multi_proxy);
+    let has_multi_proxy =
+        cfg.local_http.is_some() || cfg.proxy_http.is_some() || cfg.proxy_https.is_some();
+    let tls_active = cfg.proxy_https.is_some()
+        || cfg.remote_enabled
+        || (cfg.http_only.is_none() && !has_multi_proxy);
     let listener_is_loopback = if let Some(plain) = cfg.http_only {
         is_loopback_ip(plain.ip()) && !cfg.proxy_protocol && cfg.trusted_proxies.is_empty()
     } else if has_multi_proxy && !cfg.remote_enabled {
@@ -110,6 +117,7 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     let tracker = StatusTracker::new(
         &store_dir,
         WebStatusFile {
+            launch_config,
             execution: cfg.execution.clone(),
             version: Some(env!("CARGO_PKG_VERSION").to_string()),
             exe_path: startup_fp.map(|fp| fp.path.display().to_string()),
@@ -124,11 +132,20 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             public_ip: cfg.public_ip.map(|ip| ip.to_string()),
             acme_production: cfg.acme_directory == LetsEncrypt::Production.url(),
             acme_directory: cfg.acme_directory.clone(),
-            operator_token_path: auth.operator_token_path.as_ref().map(|p| p.display().to_string()),
-            viewer_token_path: auth.viewer_token_path.as_ref().map(|p| p.display().to_string()),
+            operator_token_path: auth
+                .operator_token_path
+                .as_ref()
+                .map(|p| p.display().to_string()),
+            viewer_token_path: auth
+                .viewer_token_path
+                .as_ref()
+                .map(|p| p.display().to_string()),
             ip_cert: CertSlotStatus {
                 enabled: tls_active && !cfg.no_ip_cert && cfg.public_ip.is_some(),
-                subjects: cfg.public_ip.map(|ip| vec![ip.to_string()]).unwrap_or_default(),
+                subjects: cfg
+                    .public_ip
+                    .map(|ip| vec![ip.to_string()])
+                    .unwrap_or_default(),
                 ..Default::default()
             },
             fqdn_cert: CertSlotStatus {
@@ -175,20 +192,28 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     let app = build_app_router(state);
     #[cfg(feature = "ai")]
     if let Some(proj) = crate::project::Project::resolve(&project_root_for_rep) {
-        let jpath = store_dir.join("tasks").join(format!("{}.sqlite", proj.scope));
-        bg_tasks.push(crate::api::tasks::issues::todo::auto_replicate::spawn_replication_actor(
-            store_dir.clone(),
-            jpath,
-            proj.root,
-            shutdown_rx.clone(),
-        ));
+        let jpath = store_dir
+            .join("tasks")
+            .join(format!("{}.sqlite", proj.scope));
+        bg_tasks.push(
+            crate::api::tasks::issues::todo::auto_replicate::spawn_replication_actor(
+                store_dir.clone(),
+                jpath,
+                proj.root,
+                shutdown_rx.clone(),
+            ),
+        );
     }
 
     if let Some(plain_addr) = cfg.http_only {
         let listener = bind_listener_with_diag("--http-only", plain_addr).await?;
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
         let host = if bound.ip().is_unspecified() {
-            if bound.is_ipv6() { "[::1]".into() } else { "127.0.0.1".into() }
+            if bound.is_ipv6() {
+                "[::1]".into()
+            } else {
+                "127.0.0.1".into()
+            }
         } else if bound.is_ipv6() {
             format!("[{}]", bound.ip())
         } else {
@@ -201,9 +226,16 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             st.public_url = cfg.domains.first().map(|d| format!("https://{d}"));
         });
         write_status_file(cfg.status_file.as_deref(), Some(bound), None, false);
-        eprintln!("backmux web: listening on http://{bound} (--http-only / TLS terminated upstream)");
+        eprintln!(
+            "backmux web: listening on http://{bound} (--http-only / TLS terminated upstream)"
+        );
         if cfg.open_browser {
-            launch_browser_with_code(&auth, "http", bound, cfg.domains.first().map(String::as_str));
+            launch_browser_with_code(
+                &auth,
+                "http",
+                bound,
+                cfg.domains.first().map(String::as_str),
+            );
         }
         let res = serve_plain_loop(listener, app, loop_gate, shutdown_rx).await;
         tracker.update(|st| st.running = false);
@@ -226,7 +258,8 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         };
         tracker.update(|st| {
             // Don't announce readiness until all requested listeners are bound.
-            st.running = !cfg.remote_enabled && cfg.proxy_http.is_none() && cfg.proxy_https.is_none();
+            st.running =
+                !cfg.remote_enabled && cfg.proxy_http.is_none() && cfg.proxy_https.is_none();
             st.http_addr = Some(bound.to_string());
             st.local_http_addr = Some(bound.to_string());
             st.local_url = Some(format!("http://{bound}"));
@@ -237,7 +270,9 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             let res = serve_plain_loop(local_listener, app, local_gate, shutdown_rx).await;
             tracker.update(|st| st.running = false);
             let _ = shutdown_tx.send(true);
-            for h in bg_tasks { let _ = h.await; }
+            for h in bg_tasks {
+                let _ = h.await;
+            }
             return res;
         }
         let local_app = app.clone();
@@ -262,13 +297,17 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         if !cfg.remote_enabled && cfg.proxy_https.is_none() {
             tracker.update(|st| {
                 st.running = true;
-                if st.local_url.is_none() { st.local_url = Some(format!("http://{bound}")); }
+                if st.local_url.is_none() {
+                    st.local_url = Some(format!("http://{bound}"));
+                }
             });
             write_status_file(cfg.status_file.as_deref(), Some(bound), None, false);
             let res = serve_plain_loop(proxy_listener, app, proxy_gate, shutdown_rx).await;
             tracker.update(|st| st.running = false);
             let _ = shutdown_tx.send(true);
-            for h in bg_tasks { let _ = h.await; }
+            for h in bg_tasks {
+                let _ = h.await;
+            }
             return res;
         }
         let proxy_app = app.clone();
@@ -286,8 +325,10 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     };
     let manual_tls = match (&cfg.tls_cert, &cfg.tls_key) {
         (Some(crt), Some(key)) => {
-            let cert_pem = std::fs::read(crt).map_err(|e| format!("Failed to read {}: {e}", crt.display()))?;
-            let key_pem = std::fs::read(key).map_err(|e| format!("Failed to read {}: {e}", key.display()))?;
+            let cert_pem =
+                std::fs::read(crt).map_err(|e| format!("Failed to read {}: {e}", crt.display()))?;
+            let key_pem =
+                std::fs::read(key).map_err(|e| format!("Failed to read {}: {e}", key.display()))?;
             let loaded = load_certified_key_from_pem(&cert_pem, &key_pem)?;
             if !loaded.dns_names.is_empty() {
                 resolver.set_fqdn_certs(&loaded.dns_names, Arc::clone(&loaded.key));
@@ -300,12 +341,18 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             true
         }
         (None, None) if cfg.self_signed => {
-            let mut sans = vec!["127.0.0.1".to_string(), "::1".to_string(), "localhost".to_string()];
+            let mut sans = vec![
+                "127.0.0.1".to_string(),
+                "::1".to_string(),
+                "localhost".to_string(),
+            ];
             if let Some(ip) = cfg.public_ip {
                 sans.push(ip.to_string());
             }
             for addr in [Some(tls_bind), cfg.proxy_https].into_iter().flatten() {
-                if !addr.ip().is_unspecified() { sans.push(addr.ip().to_string()); }
+                if !addr.ip().is_unspecified() {
+                    sans.push(addr.ip().to_string());
+                }
             }
             sans.extend(cfg.domains.clone());
             let (cert_pem, key_pem) = issue_lan_server_pem(&store_dir, &sans)?;
@@ -331,7 +378,9 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         let bound = listener.local_addr().map_err(|e| e.to_string())?;
         tracker.update(|st| st.proxy_https_addr = Some(bound.to_string()));
         Some(listener)
-    } else { None };
+    } else {
+        None
+    };
 
     let mut http_bound = None;
     if !manual_tls {
@@ -360,7 +409,10 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
 
         let acme_cfg = AcmeConfig {
             directory_url: cfg.acme_directory.clone(),
-            cache_dir: cfg.acme_cache_dir.clone().unwrap_or_else(|| store_dir.join("web").join("acme")),
+            cache_dir: cfg
+                .acme_cache_dir
+                .clone()
+                .unwrap_or_else(|| store_dir.join("web").join("acme")),
             contact_email: cfg.acme_email.clone(),
             ca_cert_pem: cfg.acme_ca_cert.clone(),
             public_ip: cfg.public_ip,
@@ -374,12 +426,18 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             tls_provenance.set(TlsProvenance::VerifiedAcmeOrManual);
         }
         if cached_ip.is_none() && cfg.domains.is_empty() {
-            let mut sans = vec!["127.0.0.1".to_string(), "::1".to_string(), "localhost".to_string()];
+            let mut sans = vec![
+                "127.0.0.1".to_string(),
+                "::1".to_string(),
+                "localhost".to_string(),
+            ];
             if let Some(ip) = cfg.public_ip {
                 sans.push(ip.to_string());
             }
             if let Ok((cert_pem, key_pem)) = issue_lan_server_pem(&store_dir, &sans) {
-                if let Ok(loaded) = load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes()) {
+                if let Ok(loaded) =
+                    load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes())
+                {
                     resolver.set_ip_fallback(Some(Arc::clone(&loaded.key)));
                 }
             }
@@ -396,7 +454,11 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
             tracker.update_cert("fqdn", |s| {
                 s.enabled = true;
                 s.not_after_unix = Some(c.not_after_unix);
-                s.subjects = if c.dns_names.is_empty() { cfg.domains.clone() } else { c.dns_names.clone() };
+                s.subjects = if c.dns_names.is_empty() {
+                    cfg.domains.clone()
+                } else {
+                    c.dns_names.clone()
+                };
                 s.last_result = Some("cached".into());
             });
         }
@@ -413,7 +475,11 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     }
 
     let local_host = if https_bound.ip().is_unspecified() {
-        if https_bound.is_ipv6() { "[::1]".into() } else { "127.0.0.1".into() }
+        if https_bound.is_ipv6() {
+            "[::1]".into()
+        } else {
+            "127.0.0.1".into()
+        }
     } else if https_bound.is_ipv6() {
         format!("[{}]", https_bound.ip())
     } else {
@@ -423,10 +489,26 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
         st.running = true;
         st.http_addr = http_bound.map(|a| a.to_string());
         st.https_addr = Some(https_bound.to_string());
-        st.local_url.get_or_insert_with(|| format!("https://{local_host}:{}", https_bound.port()));
+        st.local_url
+            .get_or_insert_with(|| format!("https://{local_host}:{}", https_bound.port()));
         st.public_url = super::listeners::public_url(&cfg, https_bound.port());
     });
-    write_status_file(cfg.status_file.as_deref(), http_bound, Some(https_bound), true);
+    write_status_file(
+        cfg.status_file.as_deref(),
+        http_bound,
+        Some(https_bound),
+        true,
+    );
+    if cfg.lan_discovery {
+        if let Some(h) = super::discovery::spawn_discovery_responder(
+            store_dir.clone(),
+            cfg.advertise_name.clone(),
+            https_bound,
+            shutdown_rx.clone(),
+        ) {
+            bg_tasks.push(h);
+        }
+    }
     eprintln!("backmux web: listening on https://{https_bound}");
     if cfg.open_browser {
         let host = cfg
@@ -441,9 +523,15 @@ pub async fn run_server(cfg: ServerConfig, store_dir: PathBuf) -> Result<(), Str
     let tls_cfg = build_server_config(resolver);
     let acceptor = TlsAcceptor::from(tls_cfg);
     let res = serve_tls_endpoints(
-        https_listener, proxy_tls, cfg.remote_enabled && cfg.proxy_http.is_some(),
-        acceptor, app, loop_gate, shutdown_rx,
-    ).await;
+        https_listener,
+        proxy_tls,
+        cfg.remote_enabled && cfg.proxy_http.is_some(),
+        acceptor,
+        app,
+        loop_gate,
+        shutdown_rx,
+    )
+    .await;
     tracker.update(|st| st.running = false);
     let _ = shutdown_tx.send(true);
     for h in bg_tasks {

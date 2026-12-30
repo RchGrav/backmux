@@ -10,7 +10,10 @@ pub fn cmd_password(args: &[String], store_dir: &Path) -> Result<i32, String> {
         Some("--status") => {
             let cfg = WebAuthConfig::load(store_dir);
             if let Some(v) = cfg.spake2 {
-                println!("password=configured pbkdf2_iters={} updated_unix={}", v.pbkdf2_iters, v.updated_unix);
+                println!(
+                    "password=configured pbkdf2_iters={} updated_unix={}",
+                    v.pbkdf2_iters, v.updated_unix
+                );
             } else {
                 println!("password=unset");
             }
@@ -24,7 +27,9 @@ pub fn cmd_password(args: &[String], store_dir: &Path) -> Result<i32, String> {
             return Ok(0);
         }
         Some(other) => {
-            return Err(format!("Unknown web password option '{other}'. Use --status or --clear."));
+            return Err(format!(
+                "Unknown web password option '{other}'. Use --status or --clear."
+            ));
         }
         None => {}
     }
@@ -51,7 +56,7 @@ pub fn cmd_password(args: &[String], store_dir: &Path) -> Result<i32, String> {
 }
 
 #[cfg(unix)]
-fn read_hidden_line(prompt: &str) -> Result<Zeroizing<String>, String> {
+pub(super) fn read_hidden_line(prompt: &str) -> Result<Zeroizing<String>, String> {
     let mut stderr = std::io::stderr();
     let _ = write!(stderr, "{prompt}");
     let _ = stderr.flush();
@@ -72,15 +77,22 @@ fn read_hidden_line(prompt: &str) -> Result<Zeroizing<String>, String> {
     }
     let _ = writeln!(stderr);
     res.map_err(|e| format!("Failed to read password: {e}"))?;
-    Ok(Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string()))
+    Ok(Zeroizing::new(
+        line.trim_end_matches(['\r', '\n']).to_string(),
+    ))
 }
 
 #[cfg(not(unix))]
-fn read_hidden_line(prompt: &str) -> Result<Zeroizing<String>, String> {
+pub(super) fn read_hidden_line(prompt: &str) -> Result<Zeroizing<String>, String> {
     let _ = write!(std::io::stderr(), "{prompt}");
     let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
-    Ok(Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string()))
+    std::io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    Ok(Zeroizing::new(
+        line.trim_end_matches(['\r', '\n']).to_string(),
+    ))
 }
 
 pub fn cmd_ca_export(args: &[String], store_dir: &Path) -> Result<i32, String> {
@@ -137,7 +149,9 @@ pub fn cmd_oauth(args: &[String], store_dir: &Path) -> Result<i32, String> {
             while i < args.len() {
                 let flag = args[i].as_str();
                 i += 1;
-                let val = args.get(i).ok_or_else(|| format!("Provide a value for {flag}."))?;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| format!("Provide a value for {flag}."))?;
                 match flag {
                     "--issuer" => cfg.oidc.issuer = val.clone(),
                     "--client-id" => cfg.oidc.client_id = val.clone(),
@@ -160,13 +174,18 @@ pub fn cmd_oauth(args: &[String], store_dir: &Path) -> Result<i32, String> {
                 i += 1;
             }
             if !cfg.oidc_configured() {
-                return Err("Provide --issuer, --client-id, and at least one --allow-sub or --allow-email.".into());
+                return Err(
+                    "Provide --issuer, --client-id, and at least one --allow-sub or --allow-email."
+                        .into(),
+                );
             }
             cfg.save(store_dir)?;
             println!("Saved OIDC configuration for issuer {}.", cfg.oidc.issuer);
             Ok(0)
         }
-        other => Err(format!("Unknown oauth subcommand '{other}'. Use set, status, or clear.")),
+        other => Err(format!(
+            "Unknown oauth subcommand '{other}'. Use set, status, or clear."
+        )),
     }
 }
 
@@ -176,12 +195,17 @@ pub fn cmd_passkey(args: &[String], store_dir: &Path) -> Result<i32, String> {
             let cfg = WebAuthConfig::load(store_dir);
             println!("fido2_mode={}", cfg.fido2_mode.as_str());
             for c in cfg.webauthn_creds {
-                println!("{} label={:?} alg={} sign_count={}", c.id_b64url, c.label, c.cose_alg, c.sign_count);
+                println!(
+                    "{} label={:?} alg={} sign_count={}",
+                    c.id_b64url, c.label, c.cose_alg, c.sign_count
+                );
             }
             Ok(0)
         }
         "remove" => {
-            let id = args.get(1).ok_or("Provide a passkey credential ID to remove.")?;
+            let id = args
+                .get(1)
+                .ok_or("Provide a passkey credential ID to remove.")?;
             let mut cfg = WebAuthConfig::load(store_dir);
             let before = cfg.webauthn_creds.len();
             cfg.webauthn_creds.retain(|c| c.id_b64url != *id);
@@ -198,12 +222,18 @@ pub fn cmd_passkey(args: &[String], store_dir: &Path) -> Result<i32, String> {
             cfg.fido2_mode = match raw.as_str() {
                 "optional" => Fido2Mode::Optional,
                 "required-2fa" => Fido2Mode::RequiredWithOauth,
-                other => return Err(format!("Unknown passkey mode '{other}'. Use optional or required-2fa.")),
+                other => {
+                    return Err(format!(
+                        "Unknown passkey mode '{other}'. Use optional or required-2fa."
+                    ))
+                }
             };
             cfg.save(store_dir)?;
             println!("fido2_mode={}", cfg.fido2_mode.as_str());
             Ok(0)
         }
-        other => Err(format!("Unknown passkey subcommand '{other}'. Use list, remove, or mode.")),
+        other => Err(format!(
+            "Unknown passkey subcommand '{other}'. Use list, remove, or mode."
+        )),
     }
 }
