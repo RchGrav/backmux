@@ -226,10 +226,30 @@ Each of the nine zones has its own settings for Slide and speed.
 The logarithmic slider has its midpoint at the default speed of 100%.
 The setting also affects zoom, chat movement and the agent pointer.
 
+EFFECTS
+
+Ctrl-Space e opens Effects for the whole full-screen console in builds
+with effects. Use Up/Down or j/k to select a row. Use Left/Right or h/l
+to cycle choices, then press Enter to apply. Click an arrow to cycle
+and the value to apply. Esc, q or a click outside closes the dialog.
+
+Weather sets snow, rain, thunderstorm, thaw or local conditions.
+Enter applies the choice. Clear stops precipitation and leaves existing
+snow, water and ice in the world. Use - or + for 20% to 500% intensity.
+Drag settled snow with the secondary button to roll, lift and stack
+snowballs. Programs that request the mouse keep their buttons.
+
+Press d to drain water without changing the weather. Choose Open under
+Drainage to keep the outlet open. Water flow, Auto-level, Soil and
+Inhabitants store preferences that require the updated weather engine.
+Drag Animation speed to set the shared motion preference.
+Press v to hide or show the running world, w to open Local weather or
+x to reset the world and remove accumulated snow, water and ice.
+
 Recording effects
 
-Ctrl-Space e opens Effects. To record a scene for replay, start the
-console with BACKMUX_BEHAVIOR_SIDECAR=/private/path/demo.pinot.
+To record weather for replay, start the console with
+BACKMUX_BEHAVIOR_SIDECAR=/private/path/demo.pinot.
 Backmux writes demo.fbeh beside the recording. Protect this file like
 terminal output because it can contain displayed text.
 Set the variable to 1 for a live follower without writing a file.

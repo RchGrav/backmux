@@ -161,6 +161,8 @@ test_compositor_config_and_transient_fx_rule() {
 
 test_compositor_multipane_without_fx_vs_with_fx() {
   local b="$BACKMUX_TEST_BIN" clean_th6 fx_th6
+  # Keep the compositor and this test's path assertions in the same isolated store.
+  local -x XDG_STATE_HOME="$HOME/.local/state"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" config set fx on >/dev/null || return 1
 
@@ -174,8 +176,10 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" send comp-clean -k C-Space -k Enter || return 1
   sleep 0.3
   "$b" send comp-clean -k C-Space e || return 1
+  "$b" wait comp-clean --regex 'Weather.*Clear' --timeout 5000 || return 1
+  "$b" send comp-clean --keys 'Down Right Right Right Right' || return 1
   "$b" wait comp-clean --match Blizzard --timeout 5000 || return 1
-  "$b" send comp-clean -k b || return 1
+  "$b" send comp-clean -k Enter || return 1
   "$b" wait comp-clean --regex '([⠁⠂⠄⠈⠐⠠⡀⢀].*){4}' --timeout 5000 || return 1
 
   # Scroll right pane (30 lines) and left pane (30 lines)
@@ -198,8 +202,10 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-fx --match '≡' --timeout 8000 >/dev/null || { "$b" screenshot comp-fx >&2; return 1; }
   "$b" send comp-fx -k C-Space e || return 1
+  "$b" wait comp-fx --regex 'Weather.*Clear' --timeout 5000 || return 1
+  "$b" send comp-fx --keys 'Down Right Right Right Right' || return 1
   "$b" wait comp-fx --match Blizzard --timeout 5000 || return 1
-  "$b" send comp-fx -k b || return 1
+  "$b" send comp-fx -k Enter || return 1
   "$b" wait comp-fx --regex '([⠁⠂⠄⠈⠐⠠⡀⢀].*){4}' --timeout 5000 || return 1
   "$b" send comp-fx 'echo FX-OVERLAY-ACTIVE' -k Enter || return 1
   "$b" wait comp-fx --match 'FX-OVERLAY-ACTIVE' --timeout 5000 >/dev/null || return 1

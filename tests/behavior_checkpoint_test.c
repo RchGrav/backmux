@@ -112,23 +112,19 @@ static void run(const char *path, float wind, Frame cut) {
     bm_present_drop(sink);
 }
 
-static void living_type(const char *path, int start_ms, bool early_edit, bool snow) {
+static void weather_source(const char *path, int start_ms, bool early_edit, bool windy) {
     const size_t first = 10 * COLS + (early_edit ? 20 : 15);
     for (size_t i = 0; i < COUNT; ++i) base[i].ch = ' ';
     for (size_t i = 0; i < 15; ++i) base[first + i].ch = 'A' + i;
     void *sink = NULL;
     present(&sink);
-    struct bm_scene_input input = {.percent = 100};
-    if (snow) {
-        input.snow = true;
-        input.severity = 3;
-        input.celsius = -1.5f;
-        input.wind = 0.85f;
-    }
+    struct bm_scene_input input = {
+        .percent = 100, .snow = true, .severity = 3, .celsius = -1.5f,
+        .wind = windy ? 0.85f : 0.f, .inhabitants = true,
+    };
     for (int ms = 0; ms <= 192; ms += 16) {
         input.now = ms;
-        input.living = ms == 0;
-        /* The active plan has seen both glyphs. A late recorder sees only Z. */
+        /* The weather world has seen both glyphs. A late recorder sees only Z. */
         if (early_edit && ms == 96) base[10 * COLS + 24].ch = 'Z';
         assert(bm_scene_prepare(sink, &input, ROWS, COLS, base, chrome, backmux_marks));
         if (ms == start_ms) {
@@ -158,7 +154,7 @@ static void living_type(const char *path, int start_ms, bool early_edit, bool sn
         changed += live[i].ch != base[i].ch;
         differences += memcmp(&live[i], &replay[i], sizeof live[i]) != 0;
     }
-    fprintf(stderr, "Living Type %d -> 192 ms (%s): seek %d, %zu changed glyphs, %zu mismatches\n",
+    fprintf(stderr, "Weather %d -> 192 ms (%s): seek %d, %zu changed glyphs, %zu mismatches\n",
             start_ms, path, sought, changed, differences);
     assert(sought && differences == 0);
     assert(changed > 15);
@@ -268,11 +264,11 @@ int backmux_cli_main(int argc, char **argv) {
     protection_case(300, true);
     protection_case(30, false);
     protection_case(300, false);
-    living_type("living-start.pinot", 0, false, false);
-    living_type("living-mid.pinot", 192, false, false);
-    living_type("living-edit-start.pinot", 0, true, false);
-    living_type("living-edit-mid.pinot", 192, true, false);
-    living_type("living-snow-start.pinot", 0, true, true);
-    living_type("living-snow-mid.pinot", 192, true, true);
+    weather_source("weather-start.pinot", 0, false, false);
+    weather_source("weather-mid.pinot", 192, false, false);
+    weather_source("weather-edit-start.pinot", 0, true, false);
+    weather_source("weather-edit-mid.pinot", 192, true, false);
+    weather_source("weather-wind-start.pinot", 0, true, true);
+    weather_source("weather-wind-mid.pinot", 192, true, true);
     return 0;
 }

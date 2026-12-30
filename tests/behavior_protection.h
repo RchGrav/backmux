@@ -46,7 +46,7 @@ static void protection_case(uint16_t rows, bool indexed) {
             else if (k) assert(delta.generation == delta.base);
         }
         input.now = k * 16;
-        input.living = k == 0;
+        input.snow = true;
         assert(bm_scene_prepare(sink, &input, rows, COLS, c->frame, c->chrome, backmux_marks));
         struct bm_scene_copies stats;
         assert(bm_scene_copy_stats(sink, &stats));

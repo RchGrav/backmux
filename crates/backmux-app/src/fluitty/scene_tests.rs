@@ -9,7 +9,7 @@ unsafe extern "C" fn marks(_: u32) -> *const u32 {
     std::ptr::null()
 }
 
-fn request() -> Input {
+pub(super) fn request() -> Input {
     Input {
         now: 0,
         wind: 0.,
@@ -30,7 +30,11 @@ fn request() -> Input {
         percent: 100,
         severity: 0,
         snow: true,
-        living: false,
+        reserved: 0,
+        water_flow: 0,
+        drainage: 0,
+        inhabitants: true,
+        drain_open: false,
         clear: false,
         hidden: false,
     }
@@ -103,28 +107,32 @@ fn reversing_a_front_preserves_stock_and_sleeps_until_source_changes() {
 }
 
 #[test]
-fn live_type_returns_after_edit_and_resize() {
+fn weather_preserves_edited_foreground_and_wide_pair_on_resize() {
     let (mut s, mut raw) = fixture();
     let mut q = request();
-    q.snow = false;
-    q.living = true;
+    q.severity = 3;
     s.advance(&q).unwrap();
-    assert!(!s.engine.all_active_leases().is_empty());
     raw[255].ch = 66;
+    raw[256].ch = '界' as u32;
+    raw[256].width = 2;
+    raw[257].ch = 0;
+    raw[257].width = 0;
     s.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
-    q.living = false;
     for frame in 1..=110 {
         q.now = frame * 16;
         s.advance(&q).unwrap();
     }
-    assert!(s.engine.all_active_leases().is_empty());
-    assert_eq!(s.due, None);
-    assert_eq!(s.source.cells[255].glyph, GlyphRef::Scalar('B'));
-    q.living = true;
-    s.advance(&q).unwrap();
-    s.sync(15, 32, &raw, &[false; 480], marks, &[]).unwrap();
-    assert!(s.engine.all_active_leases().is_empty());
+    assert!(s.engine.environment_stock().airborne_flakes > 0);
+    for (rows, cols) in [(12, 40), (15, 32)] {
+        s.sync(rows, cols, &raw, &[false; 480], marks, &[]).unwrap();
+        assert!(s.engine.all_active_leases().is_empty());
+        assert_eq!(s.source.cells[255].glyph, GlyphRef::Scalar('B'));
+        assert_eq!(s.source.cells[256].glyph, GlyphRef::Scalar('界'));
+        assert_eq!(s.source.cells[256].width, 2);
+        assert_eq!(s.source.cells[257].width, 0);
+    }
 }
+
 #[test]
 fn explicit_visual_capture_keeps_the_clean_source_and_ui_intact() {
     let (mut scene, raw) = fixture();
@@ -418,3 +426,6 @@ fn revisions_isolate_adjacent_panes_and_retire_moved_geometry() {
     assert_eq!(s.source.cells[19].glyph, GlyphRef::Blank);
     assert_eq!(s.views.len(), 1);
 }
+
+#[path = "scene_tests/effects_menu.rs"]
+mod effects_menu;

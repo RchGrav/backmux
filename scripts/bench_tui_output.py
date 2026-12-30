@@ -114,23 +114,9 @@ def run(binary, args, home):
         for role in ("broker", "outer"):
             holders.append(os.pidfd_open(pids[role]))
         sample["effect"] = args.effect
-        if args.handoff:
-            bm("send", "benchhost", "-k", "C-Space", "e")
-            bm("wait", "benchhost", "--match", "Living Type", "--timeout", "3000")
-            start = time.monotonic_ns()
-            bm("send", "benchhost", "-k", "l")
-            bm("wait", "benchhost", "--regex", "^[" + "".join(map(chr, range(0x2801, 0x2900))) + "]", "--timeout", "2000")
-            sample["first_dot_ms"] = (time.monotonic_ns() - start) / 1e6
-            snapshot = bm("screenshot", "benchhost", "--text")
-            if "BM-producer-ready" in snapshot:
-                raise RuntimeError(f"source text visible on first sample {snapshot[:320]!r}")
-            bm("wait", "benchhost", "--match", "BM-producer-ready", "--timeout", "3000")
-            sample["handoff_ms"] = (time.monotonic_ns() - start) / 1e6
-            print(json.dumps(sample), flush=True)
-            return
         if args.effect != "off":
             bm("send", "benchhost", "-k", "C-Space", "e")
-            bm("wait", "benchhost", "--match", "Living Type", "--timeout", "3000")
+            bm("wait", "benchhost", "--regex", "Weather.*Clear", "--timeout", "3000")
             bm("send", "benchhost", "-k", "b" if args.effect == "blizzard" else "s")
             bm("wait", "benchhost", "--regex", "[⠂⠄⡀⠈⠐⠠⢀].*[⠂⠄⡀⠈⠐⠠⢀].*[⠂⠄⡀⠈⠐⠠⢀].*[⠂⠄⡀⠈⠐⠠⢀]", "--timeout", "5000")
         if args.idle:
@@ -143,7 +129,7 @@ def run(binary, args, home):
             time.sleep(2)  # exclude the initial 1.6 second front
             if args.end_front:
                 bm("send", "benchhost", "-k", "C-Space", "e")
-                bm("wait", "benchhost", "--match", "End precipitation", "--timeout", "3000")
+                bm("wait", "benchhost", "--match", "Reset world", "--timeout", "3000")
                 bm("send", "benchhost", "-k", "o")
                 sample["end_precipitation"] = True
         profiler = None
@@ -232,13 +218,10 @@ def main():
     p.add_argument("--workers", type=int, choices=range(1, 17))
     p.add_argument("--uncapped", action="store_true")
     p.add_argument("--pointer", action="store_true", help="time 5 clicks/s through the CLI to the PTY")
-    p.add_argument("--handoff", action="store_true", help="measure Living Type release via the outer PTY")
     p.add_argument("--end-front", action="store_true", help="end precipitation before measuring the tail")
     args = p.parse_args()
     if args.end_front and (not args.idle or args.effect == "off"):
         p.error("--end-front needs an idle storm")
-    if args.handoff and (args.pointer or args.idle or args.effect != "off"):
-        p.error("--handoff runs alone")
     if args.pointer and (args.idle or args.cols <= 10 or args.rows <= 8):
         p.error("pointer requires active output and at least 11x9")
     if args.focus_out and not args.idle:

@@ -376,7 +376,12 @@ int mux_command(struct mux *m, unsigned char key) {
             mux_notice(m, "Effects require a full-screen console with FluiTTY effects enabled.");
             return 0;
         }
-        if (!m->scene.percent) m->scene.percent = 100;
+        if (!m->scene.percent) {
+            m->scene.percent = 100;
+            m->scene.inhabitants = true;
+        }
+        m->scene.row = 0;
+        m->speed_drag = false;
         mux_open_floater(m, FL_SCENE);
         m->dirty = true;
         return 0;

@@ -4,73 +4,203 @@
 #include "backmux/app.h"
 #include <math.h>
 
-enum { MANUAL_OFF, MANUAL_LIGHT, MANUAL_SNOW, MANUAL_HEAVY, MANUAL_BLIZZARD, RAIN, THAW, LOCAL, STORM };
-static const char *const choices[] = {
-    "End precipitation", "Flurries", "Snow", "Heavy snow", "Blizzard", "Rain", "Thaw", "Local weather", "Thunderstorm", "Snowman",
-    "Living Type", "Hide effects", "Clear scene"
-};
-static const char keys[] = "ofshbrtwdmlvx";
-enum { HEIGHT = 16, WIDTH = 33 };
+enum { MANUAL_OFF, MANUAL_LIGHT, MANUAL_SNOW, MANUAL_HEAVY, MANUAL_BLIZZARD,
+       RAIN, STORM, THAW, LOCAL, MODE_COUNT };
+enum { VISIBILITY, CONDITIONS, INTENSITY, FLOW, DRAINAGE, OUTLET, INHABITANTS,
+       SPEED, WEATHER, RESET, ROW_COUNT };
 
-static int left(const struct mux *m) { return (m->tcols - WIDTH) / 2; }
-static int top(const struct mux *m) { return (m->arows - HEIGHT) / 2; }
+static const char *const labels[ROW_COUNT] = {
+    "Effects", "Weather", "Intensity", "Water flow", "Drainage", "Drain water (d)",
+    "Inhabitants", "Animation speed", "Local weather (w)", "Reset world (x)"
+};
+static const char *const modes[MODE_COUNT] = {
+    "Clear", "Flurries", "Snow", "Heavy snow", "Blizzard", "Rain", "Thunderstorm", "Thaw", "Local weather"
+};
+static const char *const flows[BM_FLOW_COUNT] = {"Across panes", "Per pane", "Porous"};
+static const char *const drains[BM_DRAIN_COUNT] = {"Auto-level", "Soil", "Manual", "Open"};
+
+struct scene_box { int x, y, w, h, first, value, end; };
+
+static struct scene_box layout(const struct mux *m) {
+    int w = m->tcols < 58 ? m->tcols : 58;
+    int h = m->arows >= ROW_COUNT + 5 ? ROW_COUNT + 5 : ROW_COUNT + 2;
+    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2;
+    int label = w >= 50 ? 23 : 20;
+    return (struct scene_box){x, y, w, h, y + (h > ROW_COUNT + 2 ? 2 : 1),
+                              x + label, (w - label - 9) & ~1};
+}
+
+static const char *hint(const struct mux *m) {
+    const struct mux_scene *s = &m->scene;
+    switch (s->row) {
+    case VISIBILITY: return "Enter or v hides or shows the running scene.";
+    case CONDITIONS:
+        if (s->choice == LOCAL && !m->weather.monitoring)
+            return "Set a location first. Enter or w opens Local weather.";
+        if (s->choice >= MANUAL_LIGHT && s->choice <= MANUAL_BLIZZARD)
+            return "Secondary drag rolls snowballs. Lift and stack them.";
+        return "Enter applies. Clear stops new precipitation.";
+    case INTENSITY: return "Use - or + to adjust precipitation from 20% to 500%.";
+    case FLOW: return "Flow changes require the updated weather engine.";
+    case DRAINAGE: return "Open drains now. Auto-level and Soil need an update.";
+    case OUTLET: return "Enter or d drains pooled water and keeps the weather.";
+    case INHABITANTS: return "Wildlife requires the updated weather engine.";
+    case SPEED: return "Drag the slider or use Left and Right to set speed.";
+    case WEATHER: return "Enter or w opens the report, location and alerts.";
+    default: return "Enter or x clears weather, snow, ice and water.";
+    }
+}
+
+static const char *weather_status(const struct mux_weather *f) {
+    static const char *const status[] = {
+        "Clock only", "Loading weather", "Weather unavailable",
+        "NWS observation", "NWS forecast", "Expired NWS report"
+    };
+    if (f->details.count) return f->details.alert;
+    return f->monitoring ? status[f->sky.source] : status[0];
+}
 
 void mux_scene_draw(struct mux *m) {
-    int x = left(m), y = top(m);
-    if (m->tcols < WIDTH || m->arows < HEIGHT) {
+    struct scene_box b = layout(m);
+    const struct mux_scene *s = &m->scene;
+    if (b.w < 46 || b.h > m->arows) {
         m->fl = FL_NONE;
-        mux_notice(m, "Effects need 33 columns and 16 rows.");
+        mux_notice(m, "Opening Effects requires 46 columns and 12 rows.");
         return;
     }
-    mux_draw_frame(m, y, x, HEIGHT, WIDTH, "Effects", "Esc Close");
-    for (int i = 0; i < 13; i++) {
-        char label[48];
-        const char *text = (keys[i] == 'v' && m->scene.hidden) ? "Show effects" : choices[i];
-        snprintf(label, sizeof(label), "%c   %s", keys[i], text);
-        if (i == m->scene.mode) mux_put(m, y + i + 1, x + 2, 1, "●", &ST_KEY);
-        mux_put(m, y + i + 1, x + 4, WIDTH - 6, label, &ST_HEAD);
+    mux_draw_frame(m, b.y, b.x, b.h, b.w, "Effects", "Up/Down  Left/Right  Enter  Esc Close");
+    char intensity[12];
+    snprintf(intensity, sizeof(intensity), "%d%%", s->percent);
+    const char *values[ROW_COUNT] = {
+        s->hidden ? "Hidden" : "On", modes[s->row == CONDITIONS ? s->choice : s->mode],
+        intensity, flows[s->water_flow], drains[s->drainage], "Drain now", s->inhabitants ? "On" : "Off",
+        NULL, weather_status(&m->weather), "Reset"
+    };
+    for (int i = 0; i < ROW_COUNT; ++i) {
+        bool selected = i == s->row;
+        int y = b.first + i;
+        if (selected) comp_fill(m->comp, y, b.x + 1, b.w - 2, &ST_SEL);
+        mux_put(m, y, b.x + 2, b.value - b.x - 3, labels[i], selected ? &ST_SEL : &ST_BOX);
+        if (i == SPEED) {
+            mux_speed_track(m, b.value, y, b.end, selected);
+            continue;
+        }
+        const struct comp_style *style = selected ? &ST_SEL : &ST_KEY;
+        int right = b.x + b.w - 3;
+        if (i <= DRAINAGE || i == INHABITANTS) {
+            mux_put(m, y, b.value, 1, "<", style);
+            mux_put(m, y, right, 1, ">", style);
+        }
+        mux_put(m, y, b.value + 2, right - b.value - 3, values[i], style);
     }
-    char value[40];
-    snprintf(value, sizeof(value), "−    Snowfall %3d%%    +", m->scene.percent);
-    mux_put(m, y + 14, x + 4, WIDTH - 6, value, &ST_KEY);
+    if (b.h > ROW_COUNT + 2)
+        mux_put(m, b.y + b.h - 2, b.x + 2, b.w - 4, hint(m), &ST_BOX_DIM);
+}
+
+/* Browse weather without starting an intermediate rain or snow front. */
+static void select_row(struct mux_scene *s, int row) {
+    if (s->row == row) return;
+    s->row = row;
+    s->choice = s->mode;
+}
+
+static void cycle(struct mux *m, int dir) {
+    struct mux_scene *s = &m->scene;
+    switch (s->row) {
+    case VISIBILITY: s->hidden = !s->hidden; break;
+    case CONDITIONS: s->choice = (s->choice + dir + MODE_COUNT) % MODE_COUNT; break;
+    case INTENSITY:
+        if ((dir < 0 && s->percent > 20) || (dir > 0 && s->percent < 500))
+            s->percent += dir * 20;
+        break;
+    case FLOW: s->water_flow = (s->water_flow + dir + BM_FLOW_COUNT) % BM_FLOW_COUNT; break;
+    case DRAINAGE: s->drainage = (s->drainage + dir + BM_DRAIN_COUNT) % BM_DRAIN_COUNT; break;
+    case INHABITANTS: s->inhabitants = !s->inhabitants; break;
+    case SPEED: mux_speed_step(m, dir); break;
+    }
+}
+
+static void activate(struct mux *m) {
+    struct mux_scene *s = &m->scene;
+    switch (s->row) {
+    case VISIBILITY: case FLOW: case DRAINAGE: case INHABITANTS: cycle(m, 1); return;
+    case CONDITIONS:
+        if (s->choice == LOCAL && !m->weather.monitoring) {
+            mux_weather_open(m);
+            return;
+        }
+        s->mode = s->choice;
+        break;
+    case OUTLET: s->drain_open = true; break;
+    case WEATHER: mux_weather_open(m); return;
+    case RESET:
+        if (s->behavior_attached && m->presenter) bm_scene_behavior_detach(m->presenter);
+        *s = (struct mux_scene){.percent = 100, .inhabitants = true, .session_speed = s->session_speed, .clear = true};
+        break;
+    }
+    m->fl = FL_NONE;
 }
 
 void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n) {
     int key = n == 1 ? seq[0] : 0;
-    if (n == 3 && seq[0] == 27 && seq[1] == '[')
-        key = seq[2] == 'D' ? '-' : seq[2] == 'C' ? '+' : 0;
+    if (n == 3 && seq[0] == 27 && (seq[1] == '[' || seq[1] == 'O') && seq[2] >= 'A' && seq[2] <= 'D')
+        key = "kjlh"[seq[2] - 'A'];
+    struct mux_scene *s = &m->scene;
     m->dirty = true;
-    if (key == '-' || key == '+' || key == '=') {
-        int v = m->scene.percent + (key == '-' ? -20 : 20);
-        m->scene.percent = v < 20 ? 20 : v > 500 ? 500 : v;
-        return;
-    }
-    const char *choice = key ? strchr(keys, key) : NULL;
-    if (choice) {
-        int i = (int)(choice - keys);
-        if (i == LOCAL && !m->weather.monitoring) {
-            mux_notice(m, "Set a weather location first.");
-        } else if (i <= STORM) m->scene.mode = i;
-        else if (key == 'm') m->scene.snowman = true;
-        else if (key == 'l') m->scene.living = true;
-        else if (key == 'v') m->scene.hidden = !m->scene.hidden;
-        else {
-            if (m->scene.behavior_attached && m->presenter) bm_scene_behavior_detach(m->presenter);
-            m->scene.mode = MANUAL_OFF, m->scene.clear = true, m->scene.grabbed = false, m->scene.hidden = false, m->scene.behavior_attached = false;
+    switch (key) {
+    case 27: case 'q': m->fl = FL_NONE; m->speed_drag = false; break;
+    case 'j': case 'k': select_row(s, (s->row + (key == 'j' ? 1 : -1) + ROW_COUNT) % ROW_COUNT); break;
+    case 'h': case 'l': cycle(m, key == 'h' ? -1 : 1); break;
+    case '-': case '+': case '=': select_row(s, INTENSITY); cycle(m, key == '-' ? -1 : 1); break;
+    case '\n': case '\r': activate(m); break;
+    case 'w': mux_weather_open(m); break;
+    case 'v': s->hidden = !s->hidden; break;
+    case 'd': select_row(s, OUTLET); activate(m); break;
+    case 'x': select_row(s, RESET); activate(m); break;
+#ifdef BACKMUX_TESTING
+    /* The SnowRef art regression uses this fixture. Users build snowballs by dragging. */
+    case 'm': s->snowman = true; m->fl = FL_NONE; break;
+#endif
+    default: {
+        static const char quick[MODE_COUNT] = {
+            [MANUAL_OFF] = 'o', [MANUAL_LIGHT] = 'f', [MANUAL_SNOW] = 's',
+            [MANUAL_BLIZZARD] = 'b', [RAIN] = 'r', [THAW] = 't'
+        };
+        for (int i = 0; key && i < MODE_COUNT; ++i) {
+            if (key == quick[i]) {
+                s->mode = i;
+                m->fl = FL_NONE;
+                break;
+            }
         }
-    } else if (key != 27 && key != 'q' && key != '\r') return;
-    m->fl = FL_NONE;
+    }
+    }
 }
 
-void mux_scene_mouse(struct mux *m, int col, int row) {
-    int x = col - left(m), y = row - top(m);
-    unsigned char key = 27;
-    if (x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT) {
-        if (y >= 1 && y <= 13) key = keys[y - 1];
-        else if (y == 14) key = x < WIDTH / 2 ? '-' : '+';
-        else return;
+void mux_scene_mouse(struct mux *m, int b, int col, int row, bool release) {
+    struct scene_box box = layout(m);
+    if (box.w < 46 || box.h > m->arows) return;
+    if (m->speed_drag) {
+        mux_speed_drag(m, col - box.value, box.end, release);
+        return;
     }
-    mux_scene_key(m, &key, 1);
+    if (release || (b & 99)) return;
+    m->dirty = true;
+    if (col < box.x || col >= box.x + box.w || row < box.y || row >= box.y + box.h) {
+        m->fl = FL_NONE;
+        return;
+    }
+    int i = row - box.first;
+    if (i < 0 || i >= ROW_COUNT) return;
+    select_row(&m->scene, i);
+    if (i == SPEED) {
+        if (col >= box.value && col <= box.value + box.end)
+            mux_speed_drag(m, col - box.value, box.end, false);
+    } else if ((i <= DRAINAGE || i == INHABITANTS) && col >= box.value - 1 && col <= box.value + 1) cycle(m, -1);
+    else if ((i <= DRAINAGE || i == INHABITANTS) && col >= box.x + box.w - 4) cycle(m, 1);
+    else if (i == INTENSITY) cycle(m, col < box.value ? -1 : 1);
+    else if (i == CONDITIONS && col < box.value) cycle(m, 1);
+    else activate(m);
 }
 
 void mux_scene_prepare(struct mux *m) {
@@ -97,15 +227,17 @@ void mux_scene_prepare(struct mux *m) {
         .sky = {sky->arc, sky->daylight, storm ? 1.f : sky->cloud, sky->latitude, sky->sidereal, sky->moon},
         .views = c->views, .view_count = c->transient ? 0 : c->view_count,
         .borders = c->roles,
-        .snowman = m->scene.snowman, .living = m->scene.living, .clear = m->scene.clear,
+        .snowman = m->scene.snowman, .clear = m->scene.clear,
+        .water_flow = m->scene.water_flow, .drainage = m->scene.drainage,
+        .inhabitants = m->scene.inhabitants, .drain_open = m->scene.drain_open || m->scene.drainage == BM_DRAIN_OPEN,
         .hidden = m->scene.hidden,
     };
-    m->scene.living = m->scene.clear = m->scene.snowman = false;
+    m->scene.drain_open = m->scene.clear = m->scene.snowman = false;
     if (c->rows <= 0 || c->cols <= 0 || c->rows > UINT16_MAX || c->cols > UINT16_MAX) return;
     struct bm_protection_delta delta;
     if (input.clear) comp_protection_reset(c);
     else if (input.view_count && (c->protection_slots || input.local || input.snow ||
-             input.rain > 0 || input.living || input.snowman) && comp_protection_publish(c, &delta))
+             input.rain > 0 || input.snowman) && comp_protection_publish(c, &delta))
         input.protection = &delta;
     if (!bm_scene_prepare(m->presenter, &input, c->rows, c->cols, c->frame, c->chrome, backmux_marks)) {
         m->scene.mode = MANUAL_OFF;

@@ -302,7 +302,7 @@ fn role_only_edits_damage_both_cursor_positions_and_retain_color_origin() {
     assert_eq!(g.cells[0].semantic.0, SemanticFlags::TEXT_GLYPH);
     assert_eq!(g.cells[0].bg.provenance, ColorProvenance::Default);
     assert_eq!(g.cells[1].fg.provenance, ColorProvenance::Indexed(42));
-    assert_eq!(g.cells[1].fg.rgb, [1, 2, 3]);
+    assert_eq!(g.cells[1].fg.rgb, [0, 215, 135]); // index 42 overrides the cached RGB
     assert_eq!(
         g.cells[1].semantic.0,
         SemanticFlags::TEXT_GLYPH | SemanticFlags::CURSOR | SemanticFlags::EXPLICIT_BLACK_BG

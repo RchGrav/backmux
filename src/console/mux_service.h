@@ -3,6 +3,13 @@
 
 struct mux;
 struct comp_want;
+struct mux_scene {
+    int mode, percent, row, choice;
+    uint8_t water_flow, drainage;
+    bool inhabitants, drain_open, clear, snowman, grabbed, hidden;
+    bool behavior_attached, session_speed;
+};
+
 struct mux_weather {
     char location[64], draft[64];
     size_t location_cursor;
@@ -31,7 +38,10 @@ struct mux_behavior_player *mux_play_open_behavior(const char *log_dir, const ch
 void mux_play_close_behavior(struct mux_behavior_player *player);
 void mux_scene_draw(struct mux *m);
 void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n);
-void mux_scene_mouse(struct mux *m, int col, int row);
+void mux_scene_mouse(struct mux *m, int b, int col, int row, bool release);
+void mux_speed_track(struct mux *m, int x, int y, int end, bool selected);
+void mux_speed_step(struct mux *m, int dir);
+void mux_speed_drag(struct mux *m, int pos, int end, bool release);
 void mux_speed_draw(struct mux *m);
 void mux_speed_key(struct mux *m, const unsigned char *seq, size_t n);
 void mux_speed_mouse(struct mux *m, int b, int col, int row, bool release);

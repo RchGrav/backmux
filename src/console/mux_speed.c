@@ -14,7 +14,7 @@ void mux_motion_load(struct mux *m) {
     const char *home = backmux_console_home();
     char v[64];
     int speed = preference(zone, home, "fx-speed", v, sizeof(v)) ? backmux_fx_percent(v, true) : 0;
-    g_motion_percent = speed ? speed : 100;
+    if (!m->scene.session_speed) g_motion_percent = speed ? speed : 100;
     g_slide = !preference(zone, home, "slide", v, sizeof(v)) || !strcmp(v, "on");
 }
 
@@ -50,7 +50,12 @@ static void change_speed(struct mux *m, int percent, bool save) {
     if (save) {
         char v[16];
         snprintf(v, sizeof(v), "%d", percent);
-        mux_motion_save(m, "fx-speed", v);
+        m->scene.session_speed = m->fl == FL_SCENE;
+        if (m->scene.session_speed) {
+            const char *home = backmux_console_home();
+            if (!home || backmux_settings_put(home, "fx-speed", v) != 0)
+                mux_notice(m, "Could not save the animation speed.");
+        } else mux_motion_save(m, "fx-speed", v);
     }
     m->dirty = true;
 }
@@ -64,17 +69,30 @@ void mux_speed_draw(struct mux *m) {
         return;
     }
     mux_draw_frame(m, y, x, 5, w, "Animation speed", "Esc Close");
-    int knob = speed_position(g_motion_percent, w - 11);
-    for (int j = 0; j <= w - 11; j++)
-        mux_put(m, y + 2, x + 2 + j, 1, j == knob ? "●" : j < knob ? "━" : "─", &ST_KEY);
+    mux_speed_track(m, x + 2, y + 2, w - 11, false);
+}
+
+void mux_speed_track(struct mux *m, int x, int y, int end, bool selected) {
+    int knob = speed_position(g_motion_percent, end);
+    for (int j = 0; j <= end; j++)
+        mux_put(m, y, x + j, 1, j == knob ? "●" : j < knob ? "━" : "─", selected ? &ST_SEL : &ST_KEY);
     char value[16];
     snprintf(value, sizeof(value), "%3d%%", g_motion_percent);
-    mux_put(m, y + 2, x + w - 6, 4, value, &ST_HEAD);
+    mux_put(m, y, x + end + 3, 4, value, selected ? &ST_SEL : &ST_HEAD);
+}
+
+void mux_speed_step(struct mux *m, int dir) {
+    change_speed(m, next_speed(g_motion_percent, dir), true);
+}
+
+void mux_speed_drag(struct mux *m, int pos, int end, bool release) {
+    m->speed_drag = !release;
+    change_speed(m, speed_at(pos, end), release);
 }
 
 void mux_speed_key(struct mux *m, const unsigned char *seq, size_t n) {
     if (n == 3 && seq[0] == 27 && seq[1] == '[' && (seq[2] == 'D' || seq[2] == 'C'))
-        change_speed(m, next_speed(g_motion_percent, seq[2] == 'D' ? -1 : 1), true);
+        mux_speed_step(m, seq[2] == 'D' ? -1 : 1);
     else if (n == 1 && (seq[0] == 27 || seq[0] == 'q' || seq[0] == '\r'))
         m->fl = FL_NONE;
     m->dirty = true;
@@ -84,8 +102,7 @@ void mux_speed_mouse(struct mux *m, int b, int col, int row, bool release) {
     int w = width(m), x = (m->tcols - w) / 2, y = (m->arows - 5) / 2;
     if (!m->speed_drag && (release || (b & 99))) return;
     if (m->speed_drag || (row == y + 2 && col >= x + 2 && col <= x + w - 9)) {
-        m->speed_drag = !release;
-        change_speed(m, speed_at(col - x - 2, w - 11), release);
+        mux_speed_drag(m, col - x - 2, w - 11, release);
     } else if (col < x || col >= x + w || row < y || row >= y + 5) {
         m->fl = FL_NONE;
         m->dirty = true;

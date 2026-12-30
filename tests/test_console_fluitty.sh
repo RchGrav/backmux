@@ -19,11 +19,14 @@ see FLUITTY_GLYPHS
 # BM-127. Take a single display sample after the shell signals five seconds
 # of live output. The figure must extend above the old four-row cone.
 send -k C-Space e
-see Snowman
+# Hidden m loads the SnowRef art fixture. It has no row in Effects.
+see 'Weather.*Clear'
 send -k m
 send -k C-Space e
-see Blizzard
-send -k b
+see 'Weather.*Clear'
+send --keys 'Down Right Right Right Right'
+see 'Weather.*Blizzard'
+send -k Enter
 send --text 'sleep 5 && echo WEATHER-READY' -k Enter
 "$bm" wait source --regex '^WEATHER-READY' --timeout 9000
 see '^WEATHER-READY'
@@ -78,11 +81,11 @@ see '^GRAB_READY'
 send --mouse press,70,27,3 --mouse release,70,29,3
 see '^GRAB_RELEASED'
 send -k C-Space e
-see 'Clear scene'
+see 'Reset world'
 send -k x
 send -k C-Space e
-see 'Living Type'
-send --keys 'Right Right'
+see 'Weather.*Clear'
+send --keys 'Down Down Right Right'
 see '140%'
 send -k b
 # Require Braille away from the bottom bar and map, without polling.
@@ -93,27 +96,34 @@ send --text 'echo SOURCE_OK' -k Enter
 clean() { python3 -c 'import sys; sys.exit(any("⠁" <= c <= "⣿" for c in sys.stdin.read()))'; }
 "$bm" screenshot source | clean
 send -k C-Space e
-see 'Clear scene'
+see 'Reset world'
 send --mouse click,1,1
 send -k C-Space e
-see 'End precipitation'
+see 'Weather.*Blizzard'
 send -k o
 send -k C-Space e
-see Snowman
+# Hidden m loads the SnowRef art fixture. It has no row in Effects.
+see 'Weather.*Clear'
 send -k m
 send --mouse press,70,27,3 --mouse drag,63,22,3 --mouse release,61,21,3
 send -k C-Space e
-see Thunderstorm
-send -k d
+see 'Weather.*Clear'
+send --keys 'Down Left Left Left'
+see 'Weather.*Thunderstorm'
+send -k Enter
 send --text "echo STORM_READY" -k Enter
 see STORM_READY
 "$bm" screenshot source | clean
 send -k C-Space e
-see Rain
-send -k r
+see 'Weather.*Thunderstorm'
+send --keys 'Down Left'
+see 'Weather.*Rain'
+send -k Enter
 send -k C-Space e
-see Thaw
-send -k t
+see 'Weather.*Rain'
+send --keys 'Down Right Right'
+see 'Weather.*Thaw'
+send -k Enter
 send -k C-Space e
 see 'Local weather'
 send -k x
@@ -121,13 +131,15 @@ send --text 'echo AFTER_CLEAR' -k Enter
 see AFTER_CLEAR
 "$bm" screenshot host | sed '$d' | clean
 send -k C-Space e
-see 'Living Type'
-send -k l
+see 'Weather.*Clear'
+send --keys 'Down Right Right'
+see 'Weather.*Snow'
+send -k Enter
 send --text 'echo IN_FLIGHT' -k Enter
 see IN_FLIGHT
 "$bm" wait source --match IN_FLIGHT --timeout 4000
 "$bm" resize host 80 24
 send -k C-Space e
-see Blizzard
+see 'Weather.*Snow'
 send -k Escape
 echo "FluiTTY console OK"

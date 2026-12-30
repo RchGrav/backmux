@@ -8,27 +8,7 @@ unsafe extern "C" fn marks(_: u32) -> *const u32 {
 fn base_input(now: i64) -> Input {
     Input {
         now,
-        wind: 0.,
-        celsius: f32::NAN,
-        rain: 0.,
-        snowman: false,
-        bar: false,
-        names: false,
-        local: false,
-        thunder: false,
-        air: 0,
-        sky: [0.; 6],
-        views: std::ptr::null(),
-        view_count: 0,
-        display: std::ptr::null(),
-        borders: std::ptr::null(),
-        protection: std::ptr::null(),
-        percent: 100,
-        severity: 0,
-        snow: true,
-        living: false,
-        clear: false,
-        hidden: false,
+        ..super::tests::request()
     }
 }
 
@@ -65,10 +45,7 @@ fn t1_600ms_timeline_never_accelerates_under_30_60_144_or_uncapped_plus_pointer_
     let run_rate = |step_ms: i64, uncapped: bool, same_ms_flood: usize| -> u64 {
         let (mut scene, _raw) = make_scene(uncapped);
         let mut inp = base_input(0);
-        inp.snow = false;
-        inp.living = true;
         scene.advance(&inp).unwrap();
-        inp.living = false;
         let mut now = 0i64;
         while now < 600 {
             now = (now + step_ms).min(600);
@@ -182,7 +159,7 @@ fn e5_end_precipitation_hide_effects_and_clear_scene_have_distinct_semantics() {
     let stock_before_end = sink.scene.as_ref().unwrap().engine.snowman_count();
     assert!(stock_before_end > 0);
 
-    // 1. Ctrl-Space e o ("End precipitation"): stop emission, keep natural settling & stock.
+    // 1. Ctrl-Space e o ("Clear"): stop emission, keep natural settling & stock.
     inp.snow = false;
     inp.now = 1616;
     sink.scene.as_mut().unwrap().advance(&inp).unwrap();
@@ -190,10 +167,10 @@ fn e5_end_precipitation_hide_effects_and_clear_scene_have_distinct_semantics() {
     assert_eq!(
         sink.scene.as_ref().unwrap().engine.snowman_count(),
         stock_before_end,
-        "End precipitation must preserve accumulated stock"
+        "Clear weather must preserve accumulated stock"
     );
 
-    // 2. Ctrl-Space e v ("Hide effects"): immediately hides FX without wiping stock.
+    // 2. Ctrl-Space e v ("Hidden"): immediately hides FX without wiping stock.
     inp.hidden = true;
     inp.now = 1632;
     sink.scene.as_mut().unwrap().advance(&inp).unwrap();
@@ -226,7 +203,7 @@ fn e5_end_precipitation_hide_effects_and_clear_scene_have_distinct_semantics() {
         "hiding effects must NOT wipe physical stock"
     );
 
-    // 3. Toggle Ctrl-Space e v back ("Show effects"): intact stock immediately returns.
+    // 3. Toggle Ctrl-Space e v back ("On"): intact stock immediately returns.
     inp.hidden = false;
     inp.now = 1664;
     sink.scene.as_mut().unwrap().advance(&inp).unwrap();
@@ -240,14 +217,14 @@ fn e5_end_precipitation_hide_effects_and_clear_scene_have_distinct_semantics() {
         stock_before_end
     );
 
-    // 4. Ctrl-Space e x ("Clear scene"): drops the scene cleanly.
+    // 4. Ctrl-Space e x ("Reset world"): drops the scene cleanly.
     inp.clear = true;
     inp.now = 1680;
     let h: *mut c_void = std::ptr::from_mut(&mut sink).cast();
     assert!(unsafe {
         bm_scene_prepare(h, &inp, 12, 40, raw.as_ptr(), [false; 480].as_ptr(), marks)
     });
-    assert!(sink.scene.is_none(), "Clear scene must destroy the scene");
+    assert!(sink.scene.is_none(), "Reset world must destroy the scene");
 }
 
 #[test]

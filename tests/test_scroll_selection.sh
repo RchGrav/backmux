@@ -38,13 +38,16 @@ effects=${1:-off}
 see 'bash-'
 if [[ $effects == on ]]; then
     send -k C-Space e
-    see 'Thunderstorm'
-    send --keys 'Right Right'
+    see 'Weather.*Clear'
+    send --keys 'Down Down Right Right'
     see '140%'
-    send -k d
+    send --keys 'Up Left Left Left'
+    see 'Weather.*Thunderstorm'
+    send -k Enter
     see 'bash-'
     send -k C-Space e
-    see '● +d +Thunderstorm'
+    see 'Weather.*Thunderstorm'
+    see 'Intensity.*140%'
     send -k Escape
     see 'bash-'
 fi

@@ -66,13 +66,16 @@ pool both runs per profile, 48 observations. CLI startup is included.
 
 ## Clock, support index and worker checks
 
-* Run --handoff alone and again with --uncapped. The live test waits for a
-  Braille-led row, checks that the source marker disappeared, then waits
+* Historical measurement before #228 retired the non-weather plan and
+  the Linux benchmark's `--handoff` option. The current 600 ms timeline
+  test uses snow at the same presentation rates. The original probe ran
+  with and without `--uncapped`. It waited for a
+  Braille-led row, checked that the source marker disappeared, then waited
   for the restored text. An early probe allowed a dot anywhere and could
   match unrelated chrome. Baseline Auto paced/uncapped measured 612.66/40.95 ms.
   Final Auto paced 612.17/613.42 ms, uncapped 614.41/612.84 ms.
   The 600 ms plan was advancing by at least 16 ms **per redraw**.
-  The controlled 1 ms clock regression returns at 608 ms in both modes.
+  The original controlled 1 ms clock regression returned at 608 ms in both modes.
   Live includes CLI overhead. Uncapping no longer advances simulation ahead
   of time. Scene-lab uses fixed 16 ms steps independently of wall time.
 * D4 control in fluitty-host-adapter/tests/support_batch.rs uses 50,000

@@ -126,7 +126,7 @@ impl Scene {
         // separately. Replaying the preceding frame must not see the next report.
         let applied_ns = self.engine.world().primary_clock().sim_time_ns();
         let sim_ns = applied_ns.saturating_add(elapsed_ms * 1_000_000);
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "EnvironmentValue": {
                 "applied_ns": applied_ns,
                 "report": next,
@@ -137,9 +137,15 @@ impl Scene {
                 "liquid_flux": liquid_flux,
                 "storm_pulse": false,
             }
-        })
-        .to_string();
-        self.record_global(sim_ns, payload);
+        });
+        // 7d4856a1 understands drain_open. Preserve the other #227
+        // choices in the nested report for readers with the new schema.
+        let report = &mut payload["EnvironmentValue"]["report"];
+        let (water_flow, drainage, inhabitants) = self.weather_settings;
+        report["water_flow"] = water_flow.into();
+        report["drainage"] = drainage.into();
+        report["inhabitants"] = inhabitants.into();
+        self.record_global(sim_ns, payload.to_string());
     }
 
     pub(super) fn record_global(&mut self, sim_ns: u64, payload: String) {

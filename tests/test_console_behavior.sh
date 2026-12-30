@@ -20,8 +20,10 @@ see '≡'
 send --text 'echo PLAYBACK_SENTINEL' -k Enter
 see '^PLAYBACK_SENTINEL'
 send -k C-Space e
-see Blizzard
-send -k b
+see 'Weather.*Clear'
+send --keys 'Down Right Right Right Right'
+see 'Weather.*Blizzard'
+send -k Enter
 see '[⠂⠄⡀⠈⠐⠠⢀].*[⠂⠄⡀⠈⠐⠠⢀].*[⠂⠄⡀⠈⠐⠠⢀]'
 # Start the quiet interval AFTER the first rendered effects. Otherwise source
 # idle can already have elapsed before the engine even attached. Ensure the
@@ -37,7 +39,7 @@ test -s "$root/scene.fbeh"
 "$bm" screenshot host --text >"$root/live"
 if grep -F 'effects follower' "$root/live"; then exit 1; fi
 send -k C-Space e
-see 'Clear scene'
+see 'Reset world'
 send -k x
 send --text 'echo CLEARED' -k Enter
 see '^CLEARED'

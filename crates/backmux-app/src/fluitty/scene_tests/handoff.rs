@@ -1,23 +1,20 @@
 use super::*;
 
 #[test]
-fn living_type_spends_only_elapsed_time() {
+fn weather_fade_spends_only_elapsed_time() {
     let (mut scene, _) = fixture();
     let mut input = request();
-    input.snow = false;
-    input.living = true;
-    scene.advance(&input).unwrap();
-    input.living = false;
-    for ms in 0..=700 {
+    for ms in 0..=1600 {
         input.now = ms;
         scene.advance(&input).unwrap();
-        if scene.engine.all_active_leases().is_empty() {
-            eprintln!("Living Type handoff at {ms} ms");
-            assert!((590..=640).contains(&ms));
-            return;
+        let rate = scene.engine.environment_report().precip_rate_scale;
+        if ms < 1600 {
+            assert!(rate < 1.);
+        } else {
+            assert_eq!(rate, 1.);
         }
+        assert!(scene.engine.world().sim_time_ns() <= ms as u64 * 1_000_000);
     }
-    panic!("Living Type lease still active after 700 ms");
 }
 
 #[test]
@@ -69,12 +66,11 @@ fn composed_ansi_restores_latest_edit_once_on_resize_with_original_colors() {
     raw[255].ch = 'Q' as u32;
     assert!(emit(&mut sink, &raw, 12, 40, std::ptr::null()).contains('Q'));
     let mut q = request();
-    q.snow = false;
-    q.living = true;
     let s = sink.scene.as_mut().unwrap();
     s.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
     s.advance(&q).unwrap();
-    assert!(!s.engine.all_active_leases().is_empty());
+    assert_eq!(s.due, Some(16));
+    assert!(s.engine.all_active_leases().is_empty());
     emit(&mut sink, &raw, 12, 40, raw.as_ptr());
     let prev = raw.clone();
     raw[255].ch = 'Z' as u32;
