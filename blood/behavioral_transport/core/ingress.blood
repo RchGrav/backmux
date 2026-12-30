@@ -336,6 +336,17 @@ pub fn InputSequencer.admit_recorded(mut seq: InputSequencer, move recorded: Com
     seq.admit(move adjusted)?
 }
 
+/// Marks a non-input stream record sequence (`StreamStart`, `Progress`, `Checkpoint`) sharing
+/// the same `(stream_epoch, sequence)` space as seen and advances `contiguous_seq` without
+/// enqueuing a simulation input.
+pub fn InputSequencer.acknowledge_control_sequence(mut seq: InputSequencer, sequence: u64) {
+    if sequence == 0 || sequence <= seq.contiguous_seq {
+        return
+    }
+    let _ = seq.seen_sequences.insert(sequence)
+    advance_contiguous_watermark(mut seq)
+}
+
 /// Applies due contiguous inputs for the current boundary `committed_tick` in committed `sequence`
 /// order, transitioning phase from `PreBoundaryInputs` to `PostBoundaryInputs` and appending
 /// committed events into `out`.

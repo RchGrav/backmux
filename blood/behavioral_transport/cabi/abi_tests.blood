@@ -37,4 +37,9 @@ test "exported C ABI entry points compute exact beat, 24h phase, boundaries, and
     let cp_digest: u64 = 0
     assert bt.cabi.c_sidecar_checkpoint_selftest(0xB720_2026, mut sc_bytes, mut cp_digest) == bt.cabi.STATUS_OK
     assert sc_bytes > 0 && cp_digest != 0
+
+    let d4min: u64 = 0
+    let chits: u64 = 0
+    assert bt.cabi.c_seek_reverse_selftest(0xB730_2026, mut d4min, mut chits) == bt.cabi.STATUS_OK
+    assert d4min != 0 && chits >= 1
 }

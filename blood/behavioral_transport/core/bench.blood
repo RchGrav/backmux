@@ -87,3 +87,46 @@ pub fn bench_bt2_sidecar_roundtrip(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+pub fn bench_bt3_seek_reverse_cached(mut b: std.perf.Bencher) -> u64 {
+    let sim = BehavioralSim.new(1, 1, RATE_240_HZ, DEFAULT_WORLD_SPEC, 0xB730_0001u64)
+    let cp = sim.capture_checkpoint()
+    let recs: Vec<BehaviorRecord> = [
+        .StreamStart(StreamStartRecord {
+            key: RecordKey { session_id: 1, stream_epoch: 1, sequence: 1 }
+            timeline_id: 1
+            origin_ns: 0
+            semantics_version: ENGINE_SEMANTICS_VERSION
+            package_digests: []
+            world: DEFAULT_WORLD_SPEC
+            arithmetic: DEFAULT_ARITHMETIC_POLICY
+            sim_rate: RATE_240_HZ
+            beat_ns: BEAT_NS
+            rng_algorithm: .Blake3SplitMix64V1
+            rng_root_seed: 0xB730_0001u64
+        }),
+        .Checkpoint(CheckpointRecord {
+            key: RecordKey { session_id: 1, stream_epoch: 1, sequence: 2 }
+            cut_beat_pos: BeatPosition { beat: 0, offset_ns: 0 }
+            snapshot: cp
+        }),
+    ]
+    let term = TerminalArchive.new(80, 24)
+    let .Ok(eng) = (try SeekEngine.from_records(recs, term, PosU64(4))) else { return 0 }
+    let acc: u64 = 0
+    while b.step() {
+        let .Ok((s1, _, _)) = (try eng.seek_to_ns(20_000_000, true)) else { return acc }
+        let .Ok((s0, _, _)) = (try eng.seek_to_ns(0, true)) else { return acc }
+        acc = acc.wrapping_add(s1.state_digest_u64).wrapping_add(s0.state_digest_u64)
+    }
+    acc
+}
+
+pub fn bench_bt3_rest_poll_zero_work(mut b: std.perf.Bencher) -> u64 {
+    let sim = BehavioralSim.new(1, 1, RATE_240_HZ, DEFAULT_WORLD_SPEC, 1)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(rest_scheduled_work_units(sim))
+    }
+    acc
+}

@@ -184,3 +184,78 @@ pub fn c_sidecar_checkpoint_selftest(
     out_final_digest = sim.simulation_digest_u64()
     STATUS_OK
 }
+
+/// Exercises BT3 reconnect/seek/reverse across an irreversible step and 4-minute (`3,840`-beat)
+/// boundary over the C11 ABI, outputting the 4-minute cut digest and verified cache hit count.
+@export("bt_seek_reverse_selftest")
+pub fn c_seek_reverse_selftest(
+    seed: u64,
+    mut out_4min_digest: u64,
+    mut out_cache_hits: u64,
+) -> i32 {
+    let rate = bt.RATE_240_HZ
+    let world = bt.DEFAULT_WORLD_SPEC
+    let term = bt.TerminalArchive.new(80, 24)
+    let _ = term.push_output(0, std.bytes.of_str("init\n"), "init", 4, 0)
+    let sim = bt.BehavioralSim.new(1, 1, rate, world, seed)
+    sim.acknowledge_control_sequence(1)
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(2), rate)
+    let records: Vec<bt.BehaviorRecord> = [
+        .StreamStart(bt.StreamStartRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 1 }
+            timeline_id: 1
+            origin_ns: 0
+            semantics_version: bt.ENGINE_SEMANTICS_VERSION
+            package_digests: []
+            world
+            arithmetic: bt.DEFAULT_ARITHMETIC_POLICY
+            sim_rate: rate
+            beat_ns: bt.BEAT_NS
+            rng_algorithm: .Blake3SplitMix64V1
+            rng_root_seed: seed
+        }),
+    ]
+    let .Ok(e2) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(e3) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 1400, vy_milli: -200 })) else { return STATUS_ERR_OVERFLOW }
+    let .Ok(e4) = (try stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })) else { return STATUS_ERR_OVERFLOW }
+    let inputs: Vec<bt.StampedInput> = [e2, e3, e4]
+    for i in 0..inputs.len() {
+        let inp = inputs[i]
+        let .Ok(_) = (try sim.admit_input(inp.clone())) else { return STATUS_ERR_OVERFLOW }
+        records.push(.ActiveInput(bt.ActiveInputRecord {
+            key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: inp.sequence }
+            beat_pos: inp.beat_pos
+            arrival_ns: inp.arrival_ns
+            declared_unit: inp.declared_unit
+            target_id: inp.target_id
+            first_eligible_tick: inp.first_eligible_tick
+            effective_tick: inp.first_eligible_tick
+            boundary_phase: .PreBoundaryInputs
+            source_revision: inp.source_revision
+            atomic_group: inp.atomic_group
+            payload_ref_id: 0
+            payload: inp.payload
+        }))
+    }
+    let .Ok(_) = (try sim.advance_ns(100_000_000, true)) else { return STATUS_ERR_OVERFLOW }
+    sim.acknowledge_control_sequence(5)
+    let cut_100 = sim.capture_checkpoint()
+    records.push(.Checkpoint(bt.CheckpointRecord {
+        key: bt.RecordKey { session_id: 1, stream_epoch: 1, sequence: 5 }
+        cut_beat_pos: bt.beat_divmod(100_000_000)
+        snapshot: cut_100.clone()
+    }))
+    let .Ok(_) = (try sim.advance_ns(bt.WINDOW_4MIN_NS - 100_000_000, true)) else { return STATUS_ERR_OVERFLOW }
+    let cut_4min = sim.capture_checkpoint()
+
+    let .Ok(eng) = (try bt.SeekEngine.from_records(records, term, bt.PosU64(4))) else { return STATUS_ERR_VECTOR_MISMATCH }
+    let .Ok((s_4min, _, _)) = (try eng.seek_to_ns(bt.WINDOW_4MIN_NS, true)) else { return STATUS_ERR_VECTOR_MISMATCH }
+    let .Ok((s_100, _, _)) = (try eng.seek_to_ns(100_000_000, true)) else { return STATUS_ERR_VECTOR_MISMATCH }
+    let .Ok((s_100_hit, _, tel)) = (try eng.seek_to_ns(100_000_000, true)) else { return STATUS_ERR_VECTOR_MISMATCH }
+    if s_4min.state_digest != cut_4min.state_digest || s_100.state_digest != cut_100.state_digest || s_100_hit.state_digest != cut_100.state_digest {
+        return STATUS_ERR_VECTOR_MISMATCH
+    }
+    out_4min_digest = s_4min.state_digest_u64
+    out_cache_hits = tel.cache_hits
+    STATUS_OK
+}

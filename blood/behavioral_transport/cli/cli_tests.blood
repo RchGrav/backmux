@@ -56,6 +56,33 @@ test "CLI --verify-vectors and --bench run hermetically inside MemFs and Stdio.C
         assert bcode == 0
         let bout_text = std.sys.Stdio.Capture.stdout_text()?
         let bdecoded = std.json.decode<bt_cli.CliBenchOutput>(bout_text.trim())?
-        assert bdecoded.ok && bdecoded.phase_heap_allocs_delta == 0
+        assert bdecoded.ok && bdecoded.phase_heap_allocs_delta == 0 && bdecoded.rest_poll_heap_allocs_delta == 0
+
+        // Verify --replay-trace <input.jsonl> --dump-cuts <cuts.json> end-to-end including reverse seek!
+        let trace_jsonl = """
+{"kind":"stream_start","session_id":1,"stream_epoch":1,"sequence":1,"accepted_ns":0,"target_id":0,"source_revision":0,"atomic_group":0,"action":"","vx_milli":0,"vy_milli":0,"col_milli":0,"row_milli":0,"view_id":0,"cols":80,"rows":24,"arg":0,"settle_boundary":false,"rng_root_seed":42,"rate_p":240,"rate_q":1}
+{"kind":"input","session_id":1,"stream_epoch":1,"sequence":2,"accepted_ns":0,"target_id":1,"source_revision":1,"atomic_group":1,"action":"support_removed","vx_milli":0,"vy_milli":0,"col_milli":0,"row_milli":0,"view_id":0,"cols":0,"rows":0,"arg":0,"settle_boundary":false,"rng_root_seed":0,"rate_p":0,"rate_q":0}
+{"kind":"input","session_id":1,"stream_epoch":1,"sequence":3,"accepted_ns":0,"target_id":1,"source_revision":1,"atomic_group":1,"action":"impulse","vx_milli":1200,"vy_milli":-200,"col_milli":0,"row_milli":0,"view_id":0,"cols":0,"rows":0,"arg":0,"settle_boundary":false,"rng_root_seed":0,"rate_p":0,"rate_q":0}
+{"kind":"input","session_id":1,"stream_epoch":1,"sequence":4,"accepted_ns":0,"target_id":1,"source_revision":1,"atomic_group":1,"action":"release","vx_milli":0,"vy_milli":0,"col_milli":0,"row_milli":0,"view_id":0,"cols":0,"rows":0,"arg":0,"settle_boundary":false,"rng_root_seed":0,"rate_p":0,"rate_q":0}
+{"kind":"checkpoint","session_id":1,"stream_epoch":1,"sequence":5,"accepted_ns":100000000,"target_id":0,"source_revision":0,"atomic_group":0,"action":"","vx_milli":0,"vy_milli":0,"col_milli":0,"row_milli":0,"view_id":0,"cols":0,"rows":0,"arg":0,"settle_boundary":true,"rng_root_seed":0,"rate_p":0,"rate_q":0}
+{"kind":"cut","session_id":1,"stream_epoch":1,"sequence":0,"accepted_ns":100000000,"target_id":0,"source_revision":0,"atomic_group":0,"action":"","vx_milli":0,"vy_milli":0,"col_milli":0,"row_milli":0,"view_id":0,"cols":0,"rows":0,"arg":0,"settle_boundary":true,"rng_root_seed":0,"rate_p":0,"rate_q":0}
+{"kind":"cut","session_id":1,"stream_epoch":1,"sequence":0,"accepted_ns":600000000,"target_id":0,"source_revision":0,"atomic_group":0,"action":"","vx_milli":0,"vy_milli":0,"col_milli":0,"row_milli":0,"view_id":0,"cols":0,"rows":0,"arg":0,"settle_boundary":true,"rng_root_seed":0,"rate_p":0,"rate_q":0}
+{"kind":"seek","session_id":1,"stream_epoch":1,"sequence":0,"accepted_ns":100000000,"target_id":0,"source_revision":0,"atomic_group":0,"action":"","vx_milli":0,"vy_milli":0,"col_milli":0,"row_milli":0,"view_id":0,"cols":0,"rows":0,"arg":0,"settle_boundary":true,"rng_root_seed":0,"rate_p":0,"rate_q":0}
+"""
+        std.sys.write_text("/trace.jsonl", trace_jsonl)?
+        std.sys.Stdio.Capture.clear_stdout()
+        let tcode = bt_cli.dispatch_args(["--replay-trace", "/trace.jsonl", "--dump-cuts", "/cuts.json"])
+        assert tcode == 0
+        let cuts_text = std.sys.Fs.read_text("/cuts.json")?
+        let cuts_doc = std.json.decode<bt.TraceCutsReport>(cuts_text.trim())?
+        assert cuts_doc.ok && cuts_doc.cuts.len() == 3
+        // Verify physics actually executed (3 applied inputs, 1 woken sleeping-stock derived impulse, non-zero motion)!
+        assert cuts_doc.cuts[0].applied_input_count == 3
+        assert cuts_doc.cuts[0].derived_impulse_count == 1
+        assert cuts_doc.cuts[0].primary_pos_x_subcell > 0
+        // Reverse seek back to 100 ms matches uninterrupted 100 ms cut identically!
+        assert cuts_doc.cuts[0].state_digest_hex == cuts_doc.cuts[2].state_digest_hex
+        assert cuts_doc.cuts[0].state_digest_u64 == cuts_doc.cuts[2].state_digest_u64
+        assert cuts_doc.cuts[1].cut_ns == 600_000_000 && cuts_doc.cuts[1].committed_tick == 144
     }
 }

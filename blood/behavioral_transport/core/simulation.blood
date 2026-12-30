@@ -246,6 +246,13 @@ pub fn BehavioralSim.admit_recorded(mut sim: BehavioralSim, move item: Committed
     sim.sequencer.admit_recorded(move item)?
 }
 
+/// Marks a non-input record (`StreamStart`, `Progress`, `Checkpoint`) in the shared stream
+/// sequence space as seen so subsequent contiguous `ActiveInput` records advance cleanly.
+@inline
+pub fn BehavioralSim.acknowledge_control_sequence(mut sim: BehavioralSim, sequence: u64) {
+    sim.sequencer.acknowledge_control_sequence(sequence)
+}
+
 priv fn find_or_insert_pointer_tracker(
     mut trackers: Vec<PointerTrackerState>,
     view_id: u32,

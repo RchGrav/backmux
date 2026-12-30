@@ -1,0 +1,318 @@
+/// Independent terminal & behavioral stream advancement, exact presentation cut selection,
+/// lag diagnostics with withheld dependent visuals, display-only jitter/clock-offset pacing,
+/// and bounded presentation work coalescing (`TIMING.md` §T3).
+namespace bt
+
+/// Inclusive missing behavioral sequence range `[start_seq, end_seq]`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct SeqRange {
+    pub start_seq: u64
+    pub end_seq: u64
+}
+
+/// Explicit lag and withheld-visuals diagnostics when behavior trails the live terminal.
+/// Live terminal input and display ALWAYS stay responsive (`terminal_responsive == true`).
+@derive(Eq, Show)
+pub struct LagDiagnostics {
+    pub terminal_time_ns: u64
+    pub behavior_covered_ns: u64
+    pub exact_cut_ns: u64
+    pub lag_ns: u64
+    pub missing_ranges: Vec<SeqRange>
+    pub dependent_visuals_withheld: bool
+    pub recovery_cut_ns: Option<u64>
+    pub terminal_responsive: bool
+}
+
+/// Coordinates independent advancement of the terminal stream and behavioral stream (`TIMING.md` §T3).
+/// Computes the latest exact source time covered by BOTH contiguous behavioral input (including
+/// known silent intervals carried by `Progress` records) AND all referenced terminal revisions.
+pub struct SyncCoordinator {
+    priv terminal_latest_ns: u64
+    priv terminal_latest_rev: u64
+    priv terminal_rev_times: Vec<(u64, u64)>
+    priv behavior_contiguous_ns: u64
+    priv behavior_contiguous_seq: u64
+    priv required_terminal_rev: u64
+    priv missing_ranges: Vec<SeqRange>
+    priv last_compatible_cut_ns: u64
+    priv lag_threshold_ns: u64
+    pub terminal_events_applied_while_lagging: u64
+    pub recoveries_completed: u64
+}
+
+/// Creates a `SyncCoordinator` with `lag_threshold_ns` controlling when dependent visuals are withheld.
+pub fn SyncCoordinator.new(lag_threshold_ns: u64) -> SyncCoordinator {
+    SyncCoordinator {
+        terminal_latest_ns: 0
+        terminal_latest_rev: 0
+        terminal_rev_times: []
+        behavior_contiguous_ns: 0
+        behavior_contiguous_seq: 0
+        required_terminal_rev: 0
+        missing_ranges: []
+        last_compatible_cut_ns: 0
+        lag_threshold_ns
+        terminal_events_applied_while_lagging: 0
+        recoveries_completed: 0
+    }
+}
+
+@inline
+pub fn SyncCoordinator.terminal_latest_ns(sc: view SyncCoordinator) -> u64 { sc.terminal_latest_ns }
+
+@inline
+pub fn SyncCoordinator.terminal_latest_rev(sc: view SyncCoordinator) -> u64 { sc.terminal_latest_rev }
+
+@inline
+pub fn SyncCoordinator.behavior_contiguous_ns(sc: view SyncCoordinator) -> u64 { sc.behavior_contiguous_ns }
+
+@inline
+pub fn SyncCoordinator.behavior_contiguous_seq(sc: view SyncCoordinator) -> u64 { sc.behavior_contiguous_seq }
+
+/// Advances the terminal stream independently. NEVER blocked by behavioral lag or gaps!
+pub fn SyncCoordinator.advance_terminal(mut sc: SyncCoordinator, revision: u64, source_ns: u64) {
+    if revision > sc.terminal_latest_rev {
+        sc.terminal_latest_rev = revision
+    }
+    if source_ns > sc.terminal_latest_ns {
+        sc.terminal_latest_ns = source_ns
+    }
+    sc.terminal_rev_times.push((revision, source_ns))
+    if sc.missing_ranges.len() > 0 || sc.terminal_latest_ns > sc.behavior_contiguous_ns + sc.lag_threshold_ns {
+        sc.terminal_events_applied_while_lagging += 1
+    }
+    recompute_compatible_cut(mut sc)
+}
+
+/// Advances contiguous behavioral coverage (from contiguous `ActiveInput`, `Progress` silent-interval
+/// coverage, or recovered `Checkpoint` + suffix). Missing ranges (`missing`) remain unresolved!
+pub fn SyncCoordinator.update_behavior_coverage(
+    mut sc: SyncCoordinator,
+    contiguous_seq: u64,
+    covered_ns: u64,
+    required_terminal_rev: u64,
+    missing: [SeqRange],
+) {
+    let was_degraded = sc.missing_ranges.len() > 0
+        || (sc.terminal_latest_ns > sc.behavior_contiguous_ns + sc.lag_threshold_ns)
+    if contiguous_seq >= sc.behavior_contiguous_seq {
+        sc.behavior_contiguous_seq = contiguous_seq
+    }
+    if covered_ns > sc.behavior_contiguous_ns {
+        sc.behavior_contiguous_ns = covered_ns
+    }
+    if required_terminal_rev > sc.required_terminal_rev {
+        sc.required_terminal_rev = required_terminal_rev
+    }
+    sc.missing_ranges = missing.to_vec()
+    recompute_compatible_cut(mut sc)
+    let is_degraded = sc.missing_ranges.len() > 0
+        || (sc.terminal_latest_ns > sc.behavior_contiguous_ns + sc.lag_threshold_ns)
+    if was_degraded && !is_degraded {
+        sc.recoveries_completed += 1
+    }
+}
+
+priv fn recompute_compatible_cut(mut sc: SyncCoordinator) {
+    // Exact presentation requires all referenced terminal revisions to be present!
+    if sc.terminal_latest_rev < sc.required_terminal_rev {
+        return
+    }
+    // Latest source time covered by BOTH contiguous behavior (including known silent intervals)
+    // and available terminal stream!
+    let candidate = if sc.behavior_contiguous_ns <= sc.terminal_latest_ns {
+        sc.behavior_contiguous_ns
+    } else {
+        sc.terminal_latest_ns
+    }
+    if candidate > sc.last_compatible_cut_ns {
+        sc.last_compatible_cut_ns = candidate
+    }
+}
+
+/// Returns the latest exact source time covered by contiguous behavioral input AND all
+/// referenced terminal revisions.
+@inline
+pub fn SyncCoordinator.exact_presentation_cut_ns(sc: view SyncCoordinator) -> u64 {
+    sc.last_compatible_cut_ns
+}
+
+/// Computes explicit live lag diagnostics:
+/// - `terminal_responsive` is ALWAYS `true` (terminal never stalls waiting on behavior).
+/// - `dependent_visuals_withheld` is `true` when behavior lags beyond `lag_threshold_ns`,
+///   has missing sequence ranges, or references a terminal revision not yet arrived.
+pub fn SyncCoordinator.diagnostics(sc: view SyncCoordinator) -> LagDiagnostics {
+    let lag = if sc.terminal_latest_ns > sc.behavior_contiguous_ns {
+        sc.terminal_latest_ns - sc.behavior_contiguous_ns
+    } else {
+        0
+    }
+    let missing_term = sc.terminal_latest_rev < sc.required_terminal_rev
+    let withheld = lag > sc.lag_threshold_ns || sc.missing_ranges.len() > 0 || missing_term
+    let recovery: Option<u64> = if withheld { .Some(sc.last_compatible_cut_ns) } else { .None }
+    LagDiagnostics {
+        terminal_time_ns: sc.terminal_latest_ns
+        behavior_covered_ns: sc.behavior_contiguous_ns
+        exact_cut_ns: sc.last_compatible_cut_ns
+        lag_ns: lag
+        missing_ranges: sc.missing_ranges.clone()
+        dependent_visuals_withheld: withheld
+        recovery_cut_ns: recovery
+        terminal_responsive: true
+    }
+}
+
+/// Display-only jitter buffer and clock-offset estimator (`TIMING.md` §T3).
+/// Strictly separated from deterministic simulation state: adjusts presentation pacing ONLY
+/// and tracks `source_to_view_lag_ns` and `clock_uncertainty_ns` independently.
+@derive(Eq, Show)
+pub struct DisplayPacingEstimator {
+    priv min_jitter_buffer_ns: u64
+    priv max_jitter_buffer_ns: u64
+    priv sample_count: u64
+    priv last_source_ns: u64
+    priv last_arrival_ns: u64
+    pub estimated_offset_ns: i64
+    pub clock_uncertainty_ns: u64
+    pub jitter_ewma_ns: u64
+    pub jitter_buffer_ns: u64
+    pub source_to_view_lag_ns: u64
+}
+
+pub fn DisplayPacingEstimator.new(min_jitter_ns: u64, max_jitter_ns: u64) -> DisplayPacingEstimator {
+    let clamped_max = if max_jitter_ns < min_jitter_ns { min_jitter_ns } else { max_jitter_ns }
+    DisplayPacingEstimator {
+        min_jitter_buffer_ns: min_jitter_ns
+        max_jitter_buffer_ns: clamped_max
+        sample_count: 0
+        last_source_ns: 0
+        last_arrival_ns: 0
+        estimated_offset_ns: 0
+        clock_uncertainty_ns: 0
+        jitter_ewma_ns: 0
+        jitter_buffer_ns: min_jitter_ns
+        source_to_view_lag_ns: min_jitter_ns
+    }
+}
+
+/// Observes a packet's `(source_ns, local_arrival_ns, rtt_ns)` to update display-only clock
+/// offset, uncertainty (`rtt / 2`), and EWMA jitter buffer delay.
+pub fn DisplayPacingEstimator.observe_packet(
+    mut est: DisplayPacingEstimator,
+    source_ns: u64,
+    local_arrival_ns: u64,
+    rtt_ns: u64,
+) {
+    let sample_offset = local_arrival_ns.to_i64() - source_ns.to_i64()
+    if est.sample_count == 0 {
+        est.estimated_offset_ns = sample_offset
+        est.clock_uncertainty_ns = rtt_ns / 2
+        est.jitter_ewma_ns = 0
+    } else {
+        // Integer EWMA (7/8 old + 1/8 new) for stable display clock offset.
+        est.estimated_offset_ns = (est.estimated_offset_ns * 7 + sample_offset) / 8
+        let half_rtt = rtt_ns / 2
+        est.clock_uncertainty_ns = (est.clock_uncertainty_ns * 3 + half_rtt) / 4
+        let d_src = if source_ns >= est.last_source_ns { source_ns - est.last_source_ns } else { est.last_source_ns - source_ns }
+        let d_arr = if local_arrival_ns >= est.last_arrival_ns { local_arrival_ns - est.last_arrival_ns } else { est.last_arrival_ns - local_arrival_ns }
+        let inst_jitter = if d_arr >= d_src { d_arr - d_src } else { d_src - d_arr }
+        est.jitter_ewma_ns = (est.jitter_ewma_ns * 7 + inst_jitter) / 8
+    }
+    est.last_source_ns = source_ns
+    est.last_arrival_ns = local_arrival_ns
+    est.sample_count += 1
+    // Target jitter buffer = clamp(2 * jitter_ewma, min, max).
+    let target_buf = est.jitter_ewma_ns * 2
+    est.jitter_buffer_ns = if target_buf < est.min_jitter_buffer_ns {
+        est.min_jitter_buffer_ns
+    } else if target_buf > est.max_jitter_buffer_ns {
+        est.max_jitter_buffer_ns
+    } else {
+        target_buf
+    }
+    est.source_to_view_lag_ns = est.jitter_buffer_ns + est.clock_uncertainty_ns
+}
+
+/// Computes the display-only local presentation timestamp for `source_ns`.
+/// Never feeds back into simulation timestamps, phase accumulation, or digests.
+@inline
+pub fn DisplayPacingEstimator.display_target_local_ns(est: view DisplayPacingEstimator, source_ns: u64) -> i64 {
+    source_ns.to_i64() + est.estimated_offset_ns + est.jitter_buffer_ns.to_i64()
+}
+
+/// Pending viewer presentation work item (local projection only).
+@derive(Copy, Eq, Show)
+pub struct PresentationJob {
+    pub cut_ns: u64
+    pub committed_tick: u64
+    pub state_digest_u64: u64
+    pub viewport_cols: u32
+    pub viewport_rows: u32
+}
+
+/// Bounded presentation queue that coalesces superseded render jobs under pressure so the
+/// viewer never falls behind rendering stale intermediate frames (`TIMING.md` §T3).
+pub struct PresentationQueue {
+    priv cap: u64
+    priv jobs: Vec<PresentationJob>
+    pub submitted_count: u64
+    pub coalesced_count: u64
+    pub presented_count: u64
+}
+
+pub fn PresentationQueue.new(max_queued: PosU64) -> PresentationQueue {
+    let cap: u64 = max_queued
+    PresentationQueue {
+        cap
+        jobs: Vec.with_capacity(cap)
+        submitted_count: 0
+        coalesced_count: 0
+        presented_count: 0
+    }
+}
+
+@inline
+pub fn PresentationQueue.len(q: view PresentationQueue) -> u64 { q.jobs.len() }
+
+/// Submits a presentation job. When at capacity (or superseded by a newer `cut_ns`), coalesces
+/// older superseded presentation work rather than dropping committed simulation state.
+pub fn PresentationQueue.submit(mut q: PresentationQueue, job: PresentationJob) {
+    q.submitted_count += 1
+    if q.jobs.len() > 0 {
+        let last = q.jobs[q.jobs.len() - 1]
+        if job.cut_ns >= last.cut_ns && q.jobs.len() >= q.cap {
+            // Coalesce superseded work by replacing the oldest/latest superseded slot!
+            q.jobs[q.jobs.len() - 1] = job
+            q.coalesced_count += 1
+            return
+        }
+    }
+    if q.jobs.len() >= q.cap {
+        // Evict oldest superseded presentation frame.
+        let next: Vec<PresentationJob> = Vec.with_capacity(q.cap)
+        for i in 1..q.jobs.len() {
+            next.push(q.jobs[i])
+        }
+        next.push(job)
+        q.jobs = next
+        q.coalesced_count += 1
+    } else {
+        q.jobs.push(job)
+    }
+}
+
+/// Drains and returns the latest presentation job, coalescing all earlier queued jobs.
+pub fn PresentationQueue.pop_latest_coalesced(mut q: PresentationQueue) -> Option<PresentationJob> {
+    if q.jobs.len() == 0 {
+        return .None
+    }
+    let count = q.jobs.len()
+    let latest = q.jobs[count - 1]
+    if count > 1 {
+        q.coalesced_count += count - 1
+    }
+    q.jobs.clear()
+    q.presented_count += 1
+    .Some(latest)
+}

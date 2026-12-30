@@ -45,6 +45,12 @@ int main(int argc, char **argv) {
     assert(rc == 0 && blood_last_trap_code() == 0);
     assert(sc_bytes > 0ULL && cp_digest != 0ULL);
 
+    uint64_t d4min = 0ULL;
+    uint64_t chits = 0ULL;
+    rc = bt_seek_reverse_selftest(0xB7302026ULL, &d4min, &chits);
+    assert(rc == 0 && blood_last_trap_code() == 0);
+    assert(d4min != 0ULL && chits >= 1ULL);
+
     if (argc >= 2) {
         FILE *fp = fopen(argv[1], "rb");
         assert(fp != NULL);

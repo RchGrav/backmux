@@ -1,0 +1,397 @@
+/// Keyframe checkpoint index, forward/random seek reconstruction, reverse replay across
+/// irreversible operations with bounded recent-window cache, and zero-recurring-work-at-rest
+/// verification (`TIMING.md` §T3).
+namespace bt
+
+/// Compact keyframe index entry enabling O(log N) binary-search checkpoint lookup.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct KeyframeEntry {
+    pub cut_ns: u64
+    pub sequence: u64
+    pub committed_tick: u64
+    pub boundary_phase: BoundaryPhase
+    pub required_terminal_rev: u64
+    pub record_index: u64
+    pub encoded_size_bytes: u64
+}
+
+/// Terminal state reconstructed at a seek cut's required revision (`TIMING.md` §T3).
+@derive(Copy, Eq, Show)
+pub struct TerminalCutState {
+    pub revision: u64
+    pub cols: u32
+    pub rows: u32
+    pub record_count_up_to_rev: u64
+}
+
+/// Measured cost telemetry recorded on every seek/reverse operation so checkpoint spacing
+/// decisions are grounded in measured size, restore time, repair traffic, and replay work.
+@derive(Eq, Show)
+pub struct SeekTelemetry {
+    pub target_ns: u64
+    pub checkpoint_cut_ns: u64
+    pub checkpoint_size_bytes: u64
+    pub restore_time_ns: u64
+    pub repair_traffic_bytes: u64
+    pub replayed_inputs: u64
+    pub replayed_ticks: u64
+    pub used_cache: bool
+    pub cache_hits: u64
+    pub cache_misses: u64
+    pub scheduled_work_at_rest: u64
+}
+
+priv struct CachedCut {
+    pub target_ns: u64
+    pub settle_boundary: bool
+    pub snapshot: CheckpointSnapshot
+    pub terminal_state: TerminalCutState
+}
+
+/// Seek and reverse-replay engine backed by a `StreamStart` anchor, ordered behavioral records,
+/// a `KeyframeIndex`, a `TerminalArchive`, and a bounded recent-window snapshot cache.
+pub struct SeekEngine {
+    pub stream_start: StreamStartRecord
+    priv records: Vec<BehaviorRecord>
+    pub keyframes: Vec<KeyframeEntry>
+    priv terminal: TerminalArchive
+    priv cache_cap: u64
+    priv cache: Vec<CachedCut>
+    pub total_cache_hits: u64
+    pub total_cache_misses: u64
+}
+
+/// Builds a `SeekEngine` and constructs its sorted `KeyframeIndex` from canonical records.
+pub fn SeekEngine.from_records(
+    records: [BehaviorRecord],
+    terminal: view TerminalArchive,
+    max_cached_cuts: PosU64,
+) -> SeekEngine fails { Error } {
+    // Locate StreamStart record.
+    let start_opt: Option<StreamStartRecord> = .None
+    for i in 0..records.len() {
+        if records[i] is .StreamStart(ss) {
+            start_opt = .Some(ss.clone())
+            break
+        }
+    }
+    let .Some(stream_start) = start_opt else {
+        fail Error.IncompatibleStream { message: "SeekEngine requires a StreamStart record" }
+    }
+    let keyframes: Vec<KeyframeEntry> = []
+    for i in 0..records.len() {
+        if records[i] is .Checkpoint(cp) {
+            // Measure exact serialized checkpoint size for spacing telemetry.
+            let b = std.bytes.Bytes.with_capacity(256)
+            encode_snapshot(mut b, cp.snapshot)
+            keyframes.push(KeyframeEntry {
+                cut_ns: cp.snapshot.cut_ns
+                sequence: cp.key.sequence
+                committed_tick: cp.snapshot.committed_tick
+                boundary_phase: cp.snapshot.boundary_phase
+                required_terminal_rev: cp.snapshot.required_terminal_rev
+                record_index: i
+                encoded_size_bytes: b.len()
+            })
+        }
+    }
+    keyframes.sort_by { a, b =>
+        if a.cut_ns < b.cut_ns {
+            .Less
+        } else if a.cut_ns > b.cut_ns {
+            .Greater
+        } else if a.sequence < b.sequence {
+            .Less
+        } else if a.sequence > b.sequence {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
+    let cap: u64 = max_cached_cuts
+    SeekEngine {
+        stream_start
+        records: records.to_vec()
+        keyframes
+        terminal: TerminalArchive {
+            records: terminal.records.clone()
+            total_pty_bytes: terminal.total_pty_bytes
+            current_cols: terminal.current_cols
+            current_rows: terminal.current_rows
+            latest_revision: terminal.latest_revision
+            latest_ns: terminal.latest_ns
+        }
+        cache_cap: cap
+        cache: Vec.with_capacity(cap)
+        total_cache_hits: 0
+        total_cache_misses: 0
+    }
+}
+
+@inline
+pub fn SeekEngine.cache_len(eng: view SeekEngine) -> u64 { eng.cache.len() }
+
+/// Binary-searches `keyframes` for the latest compatible checkpoint with `cut_ns <= target_ns`.
+/// When `cut_ns == target_ns` and `!settle_boundary`, skips `PostBoundaryInputs` checkpoints
+/// (since `PreBoundaryInputs` cannot be rewound from `PostBoundaryInputs` at the same tick!).
+pub fn SeekEngine.locate_checkpoint(
+    eng: view SeekEngine,
+    target_ns: u64,
+    settle_boundary: bool,
+) -> Option<KeyframeEntry> {
+    if eng.keyframes.len() == 0 {
+        return .None
+    }
+    let lo: u64 = 0
+    let hi: u64 = eng.keyframes.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if eng.keyframes[mid].cut_ns <= target_ns {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0 {
+        return .None
+    }
+    // Walk backward from `lo - 1` to ensure phase compatibility at exact `cut_ns == target_ns`.
+    let idx = lo
+    while idx > 0 {
+        idx -= 1
+        let kf = eng.keyframes[idx]
+        if kf.cut_ns < target_ns {
+            return .Some(kf)
+        }
+        if kf.cut_ns == target_ns {
+            if settle_boundary || (kf.boundary_phase is .PreBoundaryInputs) {
+                return .Some(kf)
+            }
+        }
+    }
+    .None
+}
+
+/// Reconstructs terminal state at `required_rev` (or `target_ns` if higher) from `TerminalArchive`.
+pub fn reconstruct_terminal_at_cut(
+    term: view TerminalArchive,
+    required_rev: u64,
+    target_ns: u64,
+) -> TerminalCutState {
+    let cols = if term.records.len() > 0 { term.records[0].cols } else { term.current_cols }
+    let rows = if term.records.len() > 0 { term.records[0].rows } else { term.current_rows }
+    let rev: u64 = 0
+    let count: u64 = 0
+    for i in 0..term.records.len() {
+        let r = term.records[i]
+        if r.revision <= required_rev || r.elapsed_ns <= target_ns {
+            cols = r.cols
+            rows = r.rows
+            if r.revision > rev {
+                rev = r.revision
+            }
+            count += 1
+        }
+    }
+    TerminalCutState {
+        revision: rev
+        cols
+        rows
+        record_count_up_to_rev: count
+    }
+}
+
+priv fn cache_insert(
+    mut eng: SeekEngine,
+    target_ns: u64,
+    settle_boundary: bool,
+    snap: CheckpointSnapshot,
+    term_state: TerminalCutState,
+) {
+    // Update existing entry if present.
+    for i in 0..eng.cache.len() {
+        if eng.cache[i].target_ns == target_ns && eng.cache[i].settle_boundary == settle_boundary {
+            eng.cache[i] = CachedCut {
+                target_ns
+                settle_boundary
+                snapshot: snap.clone()
+                terminal_state: term_state
+            }
+            return
+        }
+    }
+    if eng.cache.len() >= eng.cache_cap {
+        // Evict oldest entry (bounded FIFO/ring cache).
+        let kept: Vec<CachedCut> = Vec.with_capacity(eng.cache_cap)
+        for i in 1..eng.cache.len() {
+            kept.push(CachedCut {
+                target_ns: eng.cache[i].target_ns
+                settle_boundary: eng.cache[i].settle_boundary
+                snapshot: eng.cache[i].snapshot.clone()
+                terminal_state: eng.cache[i].terminal_state
+            })
+        }
+        eng.cache = kept
+    }
+    eng.cache.push(CachedCut {
+        target_ns
+        settle_boundary
+        snapshot: snap.clone()
+        terminal_state: term_state
+    })
+}
+
+/// Seeks (forward, random, or reverse across irreversible operations!) to `target_ns`:
+/// 1. Checks bounded recent-window cache first (`cache_hits += 1`).
+/// 2. On miss, binary-searches `KeyframeIndex` for highest compatible checkpoint `<= target_ns`
+///    (or starts from `StreamStart` anchor `t = 0`), reconstructs terminal state at the cut,
+///    restores `BehavioralSim`, and replays the exact ordered suffix up to `target_ns`.
+/// 3. Measures and returns `SeekTelemetry` (checkpoint size, restore time, replay work).
+pub fn SeekEngine.seek_to_ns(
+    mut eng: SeekEngine,
+    target_ns: u64,
+    settle_boundary: bool,
+) -> (CheckpointSnapshot, TerminalCutState, SeekTelemetry) fails { Error } {
+    for i in 0..eng.cache.len() {
+        if eng.cache[i].target_ns == target_ns && eng.cache[i].settle_boundary == settle_boundary {
+            eng.total_cache_hits += 1
+            let snap = eng.cache[i].snapshot.clone()
+            let tstate = eng.cache[i].terminal_state
+            return (
+                snap,
+                tstate,
+                SeekTelemetry {
+                    target_ns
+                    checkpoint_cut_ns: target_ns
+                    checkpoint_size_bytes: 0
+                    restore_time_ns: 0
+                    repair_traffic_bytes: 0
+                    replayed_inputs: 0
+                    replayed_ticks: 0
+                    used_cache: true
+                    cache_hits: eng.total_cache_hits
+                    cache_misses: eng.total_cache_misses
+                    scheduled_work_at_rest: 0
+                },
+            )
+        }
+    }
+
+    eng.total_cache_misses += 1
+    let t_start = std.perf.now_ns()
+
+    let cp_opt = eng.locate_checkpoint(target_ns, settle_boundary)
+    let sim = match cp_opt {
+        .Some(kf) => match eng.records[kf.record_index] {
+            .Checkpoint(cr) => BehavioralSim.restore_checkpoint(cr.snapshot)?
+            _ => fail Error.CheckpointNotFound { target_ns }
+        }
+        .None => {
+            let fresh = BehavioralSim.new(
+                eng.stream_start.key.session_id,
+                eng.stream_start.key.stream_epoch,
+                eng.stream_start.sim_rate,
+                eng.stream_start.world,
+                eng.stream_start.rng_root_seed,
+            )
+            fresh.acknowledge_control_sequence(eng.stream_start.key.sequence)
+            fresh
+        }
+    }
+    let cp_cut_ns = match cp_opt { .Some(kf) => kf.cut_ns, .None => 0 }
+    let cp_size = match cp_opt { .Some(kf) => kf.encoded_size_bytes, .None => 0 }
+    let base_seq = sim.sequencer.contiguous_sequence()
+
+    // Admit ordered suffix inputs strictly after `base_seq` whose accepted time <= target_ns,
+    // and acknowledge interleaved non-input stream sequences (`StreamStart`, `Progress`, `Checkpoint`)
+    // at or before `target_ns` so contiguous sequence watermarks match uninterrupted playback!
+    let replayed_inputs: u64 = 0
+    for i in 0..eng.records.len() {
+        let rec = eng.records[i]
+        let rk = rec.key()
+        if rk.stream_epoch != eng.stream_start.key.stream_epoch || rk.sequence <= base_seq {
+            continue
+        }
+        match rec {
+            .ActiveInput(inp) => {
+                let acc_ns = beat_to_ns(inp.beat_pos)?
+                if acc_ns <= target_ns {
+                    let stamped = StampedInput {
+                        stream_epoch: inp.key.stream_epoch
+                        sequence: inp.key.sequence
+                        accepted_ns: acc_ns
+                        arrival_ns: inp.arrival_ns
+                        declared_unit: inp.declared_unit
+                        beat_pos: inp.beat_pos
+                        first_eligible_tick: inp.first_eligible_tick
+                        target_id: inp.target_id
+                        source_revision: inp.source_revision
+                        atomic_group: inp.atomic_group
+                        payload: inp.payload
+                    }
+                    let committed = CommittedInput {
+                        input: move stamped
+                        effective_tick: inp.effective_tick
+                        delayed: inp.effective_tick > inp.first_eligible_tick
+                    }
+                    if sim.admit_recorded(move committed)? {
+                        replayed_inputs += 1
+                    }
+                }
+            }
+            .StreamStart(_) | .Progress(_) | .Checkpoint(_) => {
+                let r_ns = beat_to_ns(rec.beat_pos())?
+                if r_ns <= target_ns {
+                    sim.acknowledge_control_sequence(rk.sequence)
+                }
+            }
+        }
+    }
+
+    let delta_ns = if target_ns > sim.clock.elapsed_ns() {
+        target_ns - sim.clock.elapsed_ns()
+    } else {
+        0
+    }
+    let replayed_ticks = sim.advance_ns(delta_ns, settle_boundary)?
+    let final_snap = sim.capture_checkpoint()
+    let term_state = reconstruct_terminal_at_cut(eng.terminal, final_snap.required_terminal_rev, target_ns)
+    cache_insert(mut eng, target_ns, settle_boundary, final_snap, term_state)
+    let t_end = std.perf.now_ns()
+    let restore_dt = if t_end > t_start { t_end - t_start } else { 0 }
+
+    (
+        final_snap,
+        term_state,
+        SeekTelemetry {
+            target_ns
+            checkpoint_cut_ns: cp_cut_ns
+            checkpoint_size_bytes: cp_size
+            restore_time_ns: restore_dt
+            repair_traffic_bytes: 0
+            replayed_inputs
+            replayed_ticks
+            used_cache: false
+            cache_hits: eng.total_cache_hits
+            cache_misses: eng.total_cache_misses
+            scheduled_work_at_rest: if sim.is_at_rest() { 0 } else { 1 }
+        },
+    )
+}
+
+/// Zero-allocation resting poll (`TIMING.md` §T3): when `sim.is_at_rest()` is true, schedules
+/// **0 recurring work**; on the next event, elapsed time is computed directly from `anchor_ns`.
+@inline
+pub fn rest_scheduled_work_units(sim: view BehavioralSim) -> u64 {
+    if sim.is_at_rest() { 0 } else { 1 }
+}
+
+/// Computes elapsed time directly from `anchor_ns` when waking from rest (`0` intermediate ticks
+/// scheduled while idle).
+@inline
+pub fn wake_elapsed_from_anchor(anchor_ns: u64, next_event_ns: u64) -> u64 fails { Error } {
+    if next_event_ns < anchor_ns {
+        fail Error.NonMonotonic { previous_ns: anchor_ns, attempted_ns: next_event_ns }
+    }
+    next_event_ns - anchor_ns
+}
