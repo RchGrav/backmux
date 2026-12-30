@@ -310,7 +310,7 @@ int mux_play_search_fd(struct mux *m) {
         int fd = mux_play_async_fd(&p->async);
         if (fd >= 0) return fd;
     }
-    return mux_scroll_loader_fd(m);
+    return -1; /* Scrollback has its own watch slot. */
 }
 
 static void find(struct mux *m, int row, int col) {

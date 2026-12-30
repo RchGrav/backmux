@@ -4,8 +4,8 @@
 struct backmux_cell;
 struct bm_live_rows;
 /* Pane owns the handle until free. Cell buffers are borrowed for one call.
- * Push copies cols cells into a bounded ring buffer and reports whether the
- * row was accepted. Count prepares the layout for cols before draw.
+ * Push stores a row without default trailing padding. Count returns the
+ * captured row count. Drawing clips or pads at the requested width.
  * Evicted reports total oldest lines evicted so callers can reconcile offsets.
  * Draw writes up to rows*cols cells and returns the number of rows filled. */
 struct bm_live_rows *bm_live_rows_new(void);
@@ -18,7 +18,8 @@ struct bm_live_rows *bm_live_rows_new(void);
 void bm_live_rows_append(struct bm_live_rows *resident, struct bm_live_rows *staged);
 uint64_t bm_live_rows_reconcile(const struct bm_live_rows *resident, struct bm_live_rows *replacement,
                                 uint64_t anchor, bool *matched);
-/* Snapshot shares immutable lines on the compositor thread. Free it like a ring. */
+/* A snapshot shares immutable lines and may transfer to a worker.
+ * Only one thread owns each ring handle. Free it like a ring. */
 struct bm_live_rows *bm_live_rows_snapshot(const struct bm_live_rows *rows);
 /* Match at most limit archived rows to the ring prefix. The synchronous
  * callback lends height*cols cells at scroll offset up until its next call

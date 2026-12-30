@@ -1,6 +1,6 @@
 //! Reconcile a completed primary repaint without ever rewrapping painted cells.
 use super::{Line, LiveRows};
-use std::rc::Rc;
+use std::sync::Arc;
 
 const PROBE: usize = 96;
 
@@ -138,7 +138,7 @@ pub unsafe extern "C" fn bm_live_rows_reconcile(
                 equal += 1;
             }
             replacement.bytes = replacement.bytes - new.allocated() + old.allocated();
-            *new = Rc::clone(old);
+            *new = Arc::clone(old);
         }
     }
     *matched = prefix.is_some()
@@ -152,7 +152,7 @@ pub unsafe extern "C" fn bm_live_rows_reconcile(
         replacement.evicted_total = resident.evicted_total;
         for line in resident.lines.range(..offset).rev() {
             replacement.bytes += line.allocated();
-            replacement.lines.push_front(Rc::clone(line));
+            replacement.lines.push_front(Arc::clone(line));
         }
     }
     replacement.trim();
@@ -224,12 +224,12 @@ mod tests {
             "second",
             "third",
         ]);
-        Rc::get_mut(&mut new.lines[1]).unwrap().styles[0].1.attrs = 1;
+        Arc::get_mut(&mut new.lines[1]).unwrap().styles[0].1.attrs = 1;
         assert_eq!(reconcile(&old, &mut new, 3), (4, true));
         assert_eq!(new.lines.len(), 6);
-        assert!(Rc::ptr_eq(&old.lines[0], &new.lines[0]));
-        assert!(Rc::ptr_eq(&old.lines[1], &new.lines[1]));
-        assert!(!Rc::ptr_eq(&old.lines[2], &new.lines[2]));
+        assert!(Arc::ptr_eq(&old.lines[0], &new.lines[0]));
+        assert!(Arc::ptr_eq(&old.lines[1], &new.lines[1]));
+        assert!(!Arc::ptr_eq(&old.lines[2], &new.lines[2]));
         assert_eq!(new.lines[2].styles[0].1.attrs, 1);
         let mut again = rows(&[
             "long transcript heading",
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(reconcile(&before, &mut after, 1), (2, true));
         assert_eq!(after.lines.len(), 4);
         for i in 0..3 {
-            assert!(Rc::ptr_eq(&before.lines[i], &after.lines[i + 1]));
+            assert!(Arc::ptr_eq(&before.lines[i], &after.lines[i + 1]));
         }
     }
 
@@ -288,7 +288,7 @@ mod tests {
         let mut new = rows(&[&current, "message", "reply"]);
         assert_eq!(reconcile(&old, &mut new, 1), (1, true));
         assert_eq!(new.lines.len(), 5);
-        assert!(Rc::ptr_eq(&old.lines[1], &new.lines[1]));
+        assert!(Arc::ptr_eq(&old.lines[1], &new.lines[1]));
     }
 
     #[test]
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(new.lines.len(), 482);
         assert_eq!(new.lines[1].glyphs.len(), 80);
         for i in 2..482 {
-            assert!(Rc::ptr_eq(&old.lines[i], &new.lines[i]));
+            assert!(Arc::ptr_eq(&old.lines[i], &new.lines[i]));
         }
     }
 
@@ -323,11 +323,11 @@ mod tests {
     fn append_moves_only_staged_rows_and_accounts_for_staged_overflow() {
         let mut old = rows(&["old"]);
         let mut delta = rows(&["appended"]);
-        let first = Rc::clone(&old.lines[0]);
-        let second = Rc::clone(&delta.lines[0]);
+        let first = Arc::clone(&old.lines[0]);
+        let second = Arc::clone(&delta.lines[0]);
         unsafe { bm_live_rows_append(&mut old, &mut delta) };
-        assert!(Rc::ptr_eq(&old.lines[0], &first));
-        assert!(Rc::ptr_eq(&old.lines[1], &second));
+        assert!(Arc::ptr_eq(&old.lines[0], &first));
+        assert!(Arc::ptr_eq(&old.lines[1], &second));
         assert!(delta.lines.is_empty() && delta.bytes == 0);
         for _ in 0..MAX_LIVE_LINES + 2 {
             push(&mut delta, "row");

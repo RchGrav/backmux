@@ -3,6 +3,12 @@
 #include "mux_play_async.h"
 #include <assert.h>
 #include <poll.h>
+#include <dirent.h>
+#include <inttypes.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <mach/mach.h>
+#endif
 
 static void failed_loader(const char *path, int caller) {
     struct mux *m = calloc(1, sizeof(*m));
@@ -15,11 +21,10 @@ static void failed_loader(const char *path, int caller) {
     backmux_event_watch_init(&s->wait.watch);
     s->cache = mux_scroll_cache_new();
     assert(s->cache);
-    s->cache->loader = th_play_loader_new();
-    assert(s->cache->loader);
-    s->cache->loading = true;
-    s->cache->load_gen = th_play_loader_open(s->cache->loader, path, 0);
-    assert(s->cache->load_gen);
+    s->rows = 3;
+    s->cols = 12;
+    snprintf(s->cache->pinot_path, sizeof(s->cache->pinot_path), "%s", path);
+    assert(mux_scroll_cache_start(m, s));
     struct pollfd fd = {.fd = mux_scroll_loader_fd(m), .events = POLLIN};
     assert(fd.fd >= 0 && poll(&fd, 1, 5000) == 1 && (fd.revents & POLLIN));
     if (caller == 0) mux_scroll_growth(m);
@@ -208,8 +213,12 @@ static void repeated_archive_tail(void) {
     feed(m, &p, "\033[?1002h\033[?1006h\033[?2026hA\r\nA\r\nA\r\nA\r\nA\r\nA\r\nA\r\nA\r\nA\033[?2026l");
     assert(p.live_rows && bm_live_rows_count(p.live_rows, p.cols) == 6);
     p.scroll_cache = mux_scroll_cache_new();
-    assert(p.scroll_cache && th_play_open("repeated.pinot", &p.scroll_cache->moves.play) == TH_OK);
+    assert(p.scroll_cache);
+    strcpy(p.scroll_cache->pinot_path, "repeated.pinot");
     mux_scroll_enter(m, 1);
+    struct pollfd fd = {.fd = mux_scroll_loader_fd(m), .events = POLLIN};
+    assert(fd.fd >= 0 && poll(&fd, 1, 5000) == 1 && (fd.revents & POLLIN));
+    mux_scroll_growth(m);
     assert(m->scroll && m->scroll->archive_count == 5);
     assert(m->scroll->prefix == 1 && m->scroll->spatial_max == 7);
     assert(mux_scroll_key(m, (const unsigned char *)"\033[H", 3));
@@ -250,7 +259,7 @@ static void archive_seam(void) {
     s->rows = p.rows;
     s->cols = p.cols;
     s->cache = mux_scroll_cache_new();
-    assert(s->cache && th_state_create(&s->view, p.cols, p.rows) == TH_OK);
+    assert(s->cache);
     backmux_event_watch_init(&s->wait.watch);
     assert(mux_scroll_refresh(s) && s->spatial_max == 4);
     s->ready = true;
@@ -259,10 +268,8 @@ static void archive_seam(void) {
     assert(mux_scroll_mouse(m, 0, 3, 2, false));
     assert(s->sp_anchor == 6);
     /* Publish a real cold loader result while the pointer is down. */
-    s->cache->loader = th_play_loader_new();
-    assert(s->cache->loader);
-    s->cache->loading = true;
-    s->cache->load_gen = th_play_loader_open(s->cache->loader, "capture.pinot", 0);
+    strcpy(s->cache->pinot_path, "capture.pinot");
+    assert(mux_scroll_cache_start(m, s));
     struct pollfd fd = {.fd = mux_scroll_loader_fd(m), .events = POLLIN};
     assert(fd.fd >= 0 && poll(&fd, 1, 5000) == 1 && (fd.revents & POLLIN));
     feed(m, &p, "\033[?2026h");
@@ -305,6 +312,9 @@ static void archive_seam(void) {
     p.scroll_cache = NULL;
     feed(m, &fresh, "\033[?1002h\033[?1006hR08\r\nR09\r\nR10\r\nR11");
     mux_scroll_enter(m, 1);
+    fd = (struct pollfd){.fd = mux_scroll_loader_fd(m), .events = POLLIN};
+    assert(fd.fd >= 0 && poll(&fd, 1, 5000) == 1 && (fd.revents & POLLIN));
+    mux_scroll_growth(m);
     assert(m->scroll && !m->scroll->terminal_owned);
     expect_rows(m, 7);
     for (int i = 0; i < 32; i++) {
@@ -326,12 +336,21 @@ static void archive_seam(void) {
     puts("PASS: mouse primary, async archive handoff, uncommitted rows, OSC 52 copy and anchored ED3");
 }
 
+#include "scroll_async_test.h"
+#include "scroll_cancel_io_test.h"
+#include "scroll_copy_async_test.h"
+
 int backmux_cli_main(int argc, char **argv) {
+    if (argc == 1 || !strcmp(argv[1], "cancel")) cancel_io();
+    if (argc == 1 || !strcmp(argv[1], "async")) async_history();
+    if (argc == 1 || !strcmp(argv[1], "copy")) async_copy_history(false);
+    if (argc == 1 || !strcmp(argv[1], "chunks")) async_copy_history(true);
     if (argc == 1 || !strcmp(argv[1], "sync")) synchronized_history();
     if (argc == 1 || !strcmp(argv[1], "seam")) archive_seam();
     if (argc == 1 || !strcmp(argv[1], "repeat")) repeated_archive_tail();
     if (argc == 1 || !strcmp(argv[1], "history")) terminal_history();
     if (argc == 1 || !strcmp(argv[1], "loader")) loader_failures();
     if (argc == 1 || !strcmp(argv[1], "ring")) ring_navigation();
+    th_scroll_drain();
     return 0;
 }

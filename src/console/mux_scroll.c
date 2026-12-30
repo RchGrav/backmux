@@ -24,10 +24,18 @@ static void scroll_by(struct mux *m, int n) {
     /* The bounded live ring shifts on eviction, even when its count stays
      * fixed. Reconcile before applying the step. Archive reflow stays lazy. */
     if (s->terminal_owned || (n > 0 && (uint64_t)n >= s->spatial_up)) (void)mux_scroll_refresh(s);
+    if (s->copy) return;
     if (n < 0) {
         uint64_t step = (uint64_t)(-n);
-        s->spatial_up = s->spatial_up + step > s->spatial_max ? s->spatial_max : s->spatial_up + step;
+        uint64_t target = (s->wanted_up ? s->wanted_up : s->spatial_up) + step;
+        s->spatial_up = target > s->spatial_max ? s->spatial_max : target;
+        if (!s->archive_ready && target + (uint64_t)s->rows * 2 >= s->spatial_max) {
+            if (!s->archive_requested) (void)mux_scroll_cache_start(m, s);
+            if (s->cache && s->cache->loading && target > s->spatial_max) s->wanted_up = target;
+        }
     } else if (n > 0) {
+        s->initial_home = false;
+        s->wanted_up = 0;
         if ((uint64_t)n >= s->spatial_up) {
             if (!s->sp_sel) {
                 mux_scroll_leave(m);
@@ -45,7 +53,6 @@ void mux_scroll_leave(struct mux *m) {
     if (!s) return;
     mux_th_wait_close(&s->wait, NULL);
     mux_scroll_cache_park(m, s);
-    th_state_destroy(s->view);
     free(s->frame.cells);
     s->replaced_during_drag = false;
     mux_scroll_end_drag(s);
@@ -54,23 +61,17 @@ void mux_scroll_leave(struct mux *m) {
     m->dirty = true;
 }
 
-static bool wait_initial_beat(struct mux_scroll *s) {
-    bool linked = s->cache && s->cache->src.link != NULL;
-    bool unsupported = s->cache && s->cache->moves.unsupported;
-    return mux_th_wait_begin(&s->wait, &s->pending, s->pane->ended, linked, unsupported);
-}
-
 static void start_scrolling(struct mux *m) {
     struct mux_scroll *s = m->scroll;
-    if (!mux_scroll_refresh(s)) {
-        if (s->pending.deadline || wait_initial_beat(s)) return;
-        mux_scroll_leave(m);
-        mux_notice(m, "No recorded text. Try prefix , for playback.");
-        return;
-    }
-    if (s->spatial_max == 0) {
-        if (!s->terminal_owned && (s->pending.deadline || wait_initial_beat(s))) return;
-        /* No scrollback history yet in this application: leave display unchanged. */
+    if (!mux_scroll_refresh(s) || !s->spatial_max) {
+        if (!s->pane->ended && s->cache && !s->cache->link && !s->wait.waited_beat && m->store) {
+            /* A first PTY beat may not yet have been committed. Register
+             * the watch before the retry, never scan directories on blit. */
+            s->wait.watching = backmux_event_watch_add_dir_updates(&s->wait.watch, s->cache->pinot_path);
+            if (!s->wait.watching)
+                s->wait.watching = backmux_event_watch_add_dir_create(&s->wait.watch, m->store->log_dir);
+            if (mux_th_wait_begin(&s->wait, &s->pending, false, false, false)) return;
+        }
         mux_scroll_leave(m);
         return;
     }
@@ -87,81 +88,79 @@ static void start_scrolling(struct mux *m) {
     }
     if (s->initial_home) {
         s->spatial_up = s->spatial_max;
+        s->initial_home = false;
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
     } else scroll_by(m, s->initial_step);
 }
 
-/* The reader, or the stream to the pane's machine connecting. */
-static void opened(struct mux *m) {
-    struct mux_scroll *s = m->scroll;
-    struct mux_scroll_cache *c = s->cache;
-    if ((!c || (!c->r && !c->moves.play)) && (s->pending.deadline || wait_initial_beat(s))) return;
-    if (!c || (!c->r && !c->moves.play)) {
-        mux_scroll_leave(m);
-        mux_notice(m, "Cannot open recording. Check Records.");
-        return;
-    }
-    start_scrolling(m);
-}
-
-/* A fresh archive may already include the provisional repaint. Leave its
- * completion queued until the same generation is visible in the pane.
- * Mask its readable fd as well so the event loop sleeps until release. */
+/* Provisional DEC 2026 rows must not enter the visible document. A
+ * pinned selection can still request pages from its published generation. */
 static bool defer_loader(const struct mux_scroll *s) {
-    return s && (s->archive_only || s->replaced_during_drag ||
-                 backmux_screen_sync_active(s->pane->scr));
+    return s->cache->loading && backmux_screen_sync_active(s->pane->scr);
 }
 
 int mux_scroll_loader_fd(const struct mux *m) {
-    const struct mux_scroll_cache *c = m && m->scroll ? m->scroll->cache : NULL;
-    if (!c || !c->loader || (!c->loading && !c->reloading) || defer_loader(m->scroll)) return -1;
-    return th_play_loader_fd(c->loader);
-}
-
-static int take_loader(struct mux_scroll_cache *c, bool *was_initial) {
-    if (!c || !c->loader || (!c->loading && !c->reloading)) return 0;
-    th_play *play = NULL;
-    th_status status = TH_OK;
-    uint64_t gen = 0;
-    if (th_play_loader_take(c->loader, &play, &status, &gen) != 1) return 0;
-    if (gen != c->load_gen) {
-        if (play) th_play_close(play);
-        return 0;
-    }
-    *was_initial = c->loading;
-    c->loading = c->reloading = false;
-    if (status == TH_OK && play) {
-        if (c->moves.play) th_play_close(c->moves.play);
-        c->moves.play = play;
-        return 1;
-    }
-    if (play) th_play_close(play);
-    return -1;
+    const struct mux_scroll *s = m ? m->scroll : NULL;
+    if (!s || !s->cache || !s->cache->worker || !s->archive_requested || defer_loader(s)) return -1;
+    return th_scroll_fd(s->cache->worker);
 }
 
 static void poll_loader(struct mux *m) {
+    if (mux_scroll_loader_fd(m) < 0) return;
     struct mux_scroll *s = m->scroll;
-    struct mux_scroll_cache *c = s ? s->cache : NULL;
-    if (defer_loader(s)) return;
-    bool was_initial = false;
-    int got = take_loader(c, &was_initial);
-    if (got == 0) return;
-    if (got > 0) {
-        s->archive_changed = true;
-        if (s->ready) {
-            /* Account for output/evictions before handing off to the archive. */
-            (void)mux_scroll_refresh(s);
-            s->live_dirty = true;
+    struct mux_scroll_cache *c = s->cache;
+    bool layout = c->loading;
+    th_scroll_info before = c->info;
+    int result = th_scroll_take(c->worker, &c->info);
+    if (!result) return;
+    c->loading = false;
+    if (result < 0) {
+        c->failed = true;
+        if (s->initial_home && s->ready) s->spatial_up = s->spatial_max;
+        s->wanted_up = 0;
+        s->initial_home = false;
+        if (!s->ready) start_scrolling(m);
+        else if (s->copy) mux_scroll_end_drag(s);
+        m->dirty = true;
+        return;
+    }
+    if (!layout && c->info.count > before.count) {
+        /* Unseen lines have provisional height one. A newly measured
+         * continuation moves only coordinates below the known head. */
+        uint64_t extra = c->info.count - before.count;
+        uint64_t split = before.head_rows;
+        if (c->info.head_rows > split + extra) split = c->info.head_rows - extra;
+        if (s->spatial_max - s->spatial_up < split) s->spatial_up += extra;
+        if (s->drawn && s->spatial_max - s->drawn_spatial_up < split) s->drawn_spatial_up += extra;
+        s->archive_count += extra;
+        s->prefix += extra;
+        s->spatial_max += extra;
+        if (s->sp_sel) {
+            if (s->sp_anchor >= split) s->sp_anchor += extra;
+            if (s->frozen_top >= split) s->frozen_top += extra;
+            if (s->copy) mux_copy_spatial_rebase(s, split, extra);
+        }
+    }
+    if (layout) {
+        s->archive_changed = s->archive_ready = true;
+        if (!s->ready) {
+            start_scrolling(m);
             m->dirty = true;
             return;
         }
-        opened(m);
-        m->dirty = true;
-    } else if (was_initial && !s->terminal_owned) {
-        mux_scroll_leave(m);
-        mux_notice(m, "No recorded text. Try prefix , for playback.");
+        (void)mux_scroll_refresh(s);
+        if (s->initial_home) s->spatial_up = s->spatial_max;
+        else if (s->wanted_up) s->spatial_up = s->wanted_up < s->spatial_max ? s->wanted_up : s->spatial_max;
+        s->wanted_up = 0;
+        s->initial_home = false;
+        s->live_dirty = true;
     }
+    if (s->copy) {
+        mux_copy_spatial(m, s);
+        if (!s->copy && !s->spatial_up) mux_scroll_leave(m);
+    }
+    m->dirty = true;
 }
 
 /* rows_up < 0 is a page. */
@@ -207,58 +206,14 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
         return;
     }
     s->cache = c;
-    mux_th_wait_arm(&s->wait, m, p);
-    if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
-
-    bool was_init = false;
-    if (!defer_loader(s)) (void)take_loader(c, &was_init);
-    if (c->moves.play && s->view) {
-        opened(m);
-        m->dirty = true;
-        return;
-    }
-    if (live_count > 0) {
+    if (live_count) {
         s->terminal_owned = true;
         start_scrolling(m);
-        s = m->scroll;
-        if (!s) return;
-        if (!p->machine[0] && s->view) {
-            if (c->loading) {
-                poll_loader(m);
-                s = m->scroll;
-                if (!s) return;
-            } else if (!c->moves.play) {
-                if (!c->r) {
-                    struct mux_history_pending tmp = {0};
-                    c->r = mux_th_open(m, p, &c->src, &tmp);
-                }
-                if (!c->src.link && c->r) (void)mux_scroll_cache_start(m, p, c);
-            }
-        }
-        m->dirty = true;
-        return;
+    } else {
+        /* Freeze the committed grid before any delayed read or new output. */
+        (void)backmux_screen_snapshot(p->scr, &s->frame);
+        if (!mux_scroll_cache_start(m, s)) mux_scroll_leave(m);
     }
-    if (c->loading && s->view) {
-        poll_loader(m);
-        s = m->scroll;
-        if (!s) return;
-        m->dirty = true;
-        return;
-    }
-    if (s->view) {
-        if (!c->r) c->r = mux_th_open(m, p, &c->src, &s->pending);
-        if (!s->pending.connecting) {
-            if (!c->src.link && c->r) {
-                if (mux_scroll_cache_start(m, p, c)) {
-                    m->dirty = true;
-                    return;
-                }
-            } else {
-                mux_th_moves(m, p, &c->src, &c->moves);
-            }
-        }
-    }
-    opened(m);
     m->dirty = true;
 }
 
@@ -302,7 +257,7 @@ bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release) {
     s->select_col = c;
     if (release) {
         mux_copy_spatial(m, s);
-        if (!s->spatial_up) {
+        if (!s->copy && !s->spatial_up) {
             mux_scroll_leave(m);
             return true;
         }
@@ -367,7 +322,12 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         s->initial_home = true;
     } else if (seq_is(k, n, "\x1b[H") || seq_is(k, n, "\x1bOH") || seq_is(k, n, "\x1b[1~")) {
         if (s->terminal_owned) (void)mux_scroll_refresh(s);
-        s->spatial_up = s->spatial_max;
+        if (!s->archive_ready) {
+            s->initial_home = true;
+            if (!s->archive_requested) (void)mux_scroll_cache_start(m, s);
+            if (!s->cache || !s->cache->loading) s->initial_home = false;
+        }
+        if (!s->initial_home) s->spatial_up = s->spatial_max;
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
     } else if ((n == 1 && (k[0] == 0x1b || k[0] == 'q' || k[0] == 0x03)) || seq_is(k, n, "\x1b[F") || seq_is(k, n, "\x1bOF") || seq_is(k, n, "\x1b[4~")) {
@@ -400,33 +360,21 @@ bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up) {
 int mux_scroll_watch_fd(const struct mux *m) {
     const struct mux_scroll *s = m ? m->scroll : NULL;
     if (!s) return -1;
-    if (s->cache && (s->cache->loading || s->cache->reloading) && s->cache->loader)
-        return mux_scroll_loader_fd(m);
-    return s->pending.deadline && !s->pending.connecting && s->wait.watching ? s->wait.watch.watch_fd : -1;
+    if (s->pending.deadline && s->wait.watching) return s->wait.watch.watch_fd;
+    return mux_scroll_loader_fd(m);
 }
 
 static void scroll_retry_local(struct mux *m, struct mux_scroll *s) {
-    struct mux_scroll_cache *c = s->cache;
-    if (!c) return;
-    if (!c->r && s->view) {
-        struct mux_history_pending tmp = {0};
-        c->r = mux_th_open(m, s->pane, &c->src, &tmp);
-    }
-    if (!c->moves.play && s->view) mux_th_moves(m, s->pane, &c->src, &c->moves);
-    if (mux_scroll_refresh(s) && s->spatial_max > 0) start_scrolling(m);
+    mux_th_wait_close(&s->wait, &s->pending);
+    mux_scroll_cache_layout(s, true);
+    m->dirty = true;
 }
 
 void mux_scroll_growth(struct mux *m) {
     struct mux_scroll *s = m ? m->scroll : NULL;
     if (!s) return;
-    if (s->cache && (s->cache->loading || s->cache->reloading)) {
-        poll_loader(m);
-        s = m->scroll;
-        if (!s || !s->ready) return;
-    }
-    if (!s->pending.deadline || s->pending.connecting) return;
-    mux_th_wait_rearm(&s->wait);
-    scroll_retry_local(m, s);
+    if (s->pending.deadline) scroll_retry_local(m, s);
+    else poll_loader(m);
 }
 
 /* Also lets go of the scrollback of a pane that was closed. */
@@ -443,30 +391,10 @@ int64_t mux_scroll_due(struct mux *m) {
         vp_due = mux_viewport_due(m);
     }
     if (!m->scroll) return vp_due;
-    if (!m->scroll->ready && m->scroll->cache && m->scroll->cache->loading) return vp_due;
-    if (m->scroll->pending.deadline && !m->scroll->pending.connecting) {
-        struct mux_scroll *s = m->scroll;
-        scroll_retry_local(m, s);
-        s = m->scroll;
-        if (!s || !s->pending.deadline) return 0;
-        if (m->now < s->pending.deadline && !s->pane->ended)
-            return mux_th_local_due(&s->pending, &s->wait.watch, m->now);
-        mux_th_wait_close(&s->wait, &s->pending);
-        opened(m);
-        return 0;
-    }
     if (m->scroll->pending.deadline) {
-        struct mux_scroll_cache *c = m->scroll->cache;
-        if (c && mux_th_waiting(&m->scroll->pending, &c->src, c->r, m->now)) return 10;
-        if (c && !c->r) { /* the stream is up, or failed */
-            c->r = mux_th_open(m, m->scroll->pane, &c->src, &m->scroll->pending);
-            if (!c->moves.play && !m->scroll->pending.connecting)
-                mux_th_moves(m, m->scroll->pane, &c->src, &c->moves);
-            opened(m);
-            return m->scroll && m->scroll->pending.deadline ? 10 : 0;
-        }
-        if (m->scroll->ready) (void)mux_scroll_refresh(m->scroll);
-        else start_scrolling(m);
+        if (m->now < m->scroll->pending.deadline && !m->scroll->pane->ended)
+            return m->scroll->pending.deadline - m->now;
+        scroll_retry_local(m, m->scroll);
         return 0;
     }
     if (!m->scroll || !m->scroll->shown_ms) return -1;
@@ -501,6 +429,13 @@ static void draw_bar(struct mux *m, const struct mux_scroll *s, const struct pan
     }
 }
 
+static bool retain(struct mux *m, const struct mux_scroll *s, const struct pane *p) {
+    const struct backmux_snapshot *last = s->frame.cells ? &s->frame : &s->frozen;
+    if (!last->cells) return false;
+    comp_blit(m->comp, last, p->row, p->col, p->rows, p->cols);
+    return true;
+}
+
 bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     struct mux_scroll *s = m->scroll;
     if (!s || s->pane != p) return false;
@@ -508,8 +443,9 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     if (!s->ready && s->terminal_owned) start_scrolling(m);
     poll_loader(m);
     s = m->scroll;
-    if (!s || s->pane != p || !s->ready) return false;
-    /* Each intermediate width would reflow the entire recording. */
+    if (!s || s->pane != p) return false;
+    if (!s->ready || s->copy) return retain(m, s, p);
+    /* Submit only the final drag geometry. */
     if (m->adj_drag > 0 && s->drawn && s->frame.cells) {
         comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);
         return true;
@@ -523,11 +459,16 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
         s->rows = p->rows;
         (void)mux_scroll_refresh(s);
         if (home) s->spatial_up = s->spatial_max;
+        if (s->archive_requested) {
+            s->initial_home = home;
+            s->resizing = true;
+            mux_scroll_cache_layout(s, false);
+        }
     }
     if (s->terminal_owned || s->archive_changed) (void)mux_scroll_refresh(s);
     if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
         s->drawn = false;
-        if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return false;
+        if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return retain(m, s, p);
         s->live_dirty = false;
         s->drawn_spatial_up = s->spatial_up;
         s->drawn = true;

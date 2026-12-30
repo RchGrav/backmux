@@ -60,21 +60,40 @@ static void cell_to(const th_cell *c, struct backmux_cell *out) {
     color_to(&c->style.bg, false, out);
 }
 
+/* Worker rendering borrows an existing page and preserves row-zero
+ * continuation, which is outside the row metadata of this page. */
+bool backmux_recording_cells(const th_state *s, bool continued, uint32_t rows, uint32_t cols, void *out) {
+    uint32_t w, h;
+    uint8_t buf;
+    if (!rows || !cols || th_state_get_dims(s, &w, &h) != TH_OK ||
+        th_state_get_active_buffer(s, &buf) != TH_OK) return false;
+    struct backmux_cell *cells = out;
+    const struct backmux_cell blank = {.width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
+    for (uint32_t r = 0; r < rows; r++) {
+        struct backmux_cell *dst = cells + (size_t)r * cols;
+        for (uint32_t c = 0; c < cols; c++) {
+            th_cell cell;
+            if (r < h && c < w && th_state_get_cell(s, buf, r, c, &cell) == TH_OK) cell_to(&cell, &dst[c]);
+            else dst[c] = blank;
+        }
+        if (w > cols && dst[cols - 1].width == 2) dst[cols - 1] = blank;
+        th_row_meta meta;
+        if (r) continued = r < h && th_state_get_row_meta(s, buf, r - 1, &meta) == TH_OK &&
+                           meta.ending == TH_ROW_SOFT_WRAP;
+        if (continued) dst[0].flags |= BACKMUX_CELL_WRAPPED;
+    }
+    return true;
+}
+
 bool backmux_recording_snapshot(const th_state *s, struct backmux_snapshot *out) {
     uint32_t cols = 0, rows = 0;
     uint8_t buf = 0;
     if (th_state_get_dims(s, &cols, &rows) != TH_OK || th_state_get_active_buffer(s, &buf) != TH_OK || !cols || !rows || cols > BACKMUX_TERM_MAX_DIM || rows > BACKMUX_TERM_MAX_DIM) return false;
     struct backmux_cell *cells = calloc((size_t)rows * cols, sizeof(*cells));
     if (!cells) return false;
-    for (uint32_t r = 0; r < rows; r++)
-        for (uint32_t c = 0; c < cols; c++) {
-            th_cell cell;
-            if (th_state_get_cell(s, buf, r, c, &cell) == TH_OK) cell_to(&cell, &cells[(size_t)r * cols + c]);
-        }
-    for (uint32_t r = 1; r < rows; r++) {
-        th_row_meta meta;
-        if (th_state_get_row_meta(s, buf, r - 1, &meta) == TH_OK && meta.ending == TH_ROW_SOFT_WRAP)
-            cells[(size_t)r * cols].flags |= BACKMUX_CELL_WRAPPED;
+    if (!backmux_recording_cells(s, false, rows, cols, cells)) {
+        free(cells);
+        return false;
     }
     free(out->cells);
     memset(out, 0, sizeof(*out));

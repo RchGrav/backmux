@@ -7,29 +7,6 @@ static struct bm_live_rows *history(const struct mux_scroll *s) {
     return s->sp_sel || s->selected_rows ? s->selected_rows : s->pane->live_rows;
 }
 
-struct archive_probe {
-    struct mux_scroll *scroll;
-    struct backmux_snapshot page;
-};
-
-static const struct backmux_cell *archive_page(void *ctx, uint64_t up) {
-    struct archive_probe *probe = ctx;
-    struct mux_scroll *s = probe->scroll;
-    backmux_snapshot_free(&probe->page);
-    if (th_play_scrollback_view(s->cache->moves.play, up, s->rows, s->cols, s->view) != TH_OK ||
-        !backmux_recording_snapshot(s->view, &probe->page) ||
-        probe->page.cols != s->cols || probe->page.rows != s->rows) return NULL;
-    return probe->page.cells;
-}
-
-static uint64_t archive_prefix(struct mux_scroll *s, uint64_t count, uint64_t live) {
-    if (!count || !live) return count;
-    struct archive_probe probe = {.scroll = s};
-    uint64_t overlap = bm_live_rows_overlap(history(s), count, s->rows, s->cols, &probe, archive_page);
-    backmux_snapshot_free(&probe.page);
-    return count - overlap;
-}
-
 bool mux_scroll_refresh(struct mux_scroll *s) {
     bool resized = s->cols != s->end_cols || s->rows != s->end_rows;
     if (s->sp_sel && !s->archive_changed) return true;
@@ -37,26 +14,26 @@ bool mux_scroll_refresh(struct mux_scroll *s) {
     struct bm_live_rows *ring = s->archive_only ? NULL : history(s);
     uint64_t live = ring ? bm_live_rows_count(ring, s->cols) : 0;
     uint64_t evicted = bm_live_rows_evicted(ring);
-    uint64_t lost = evicted - s->live_evicted;
+    uint64_t lost = evicted > s->live_evicted ? evicted - s->live_evicted : 0;
     uint64_t previous = s->spatial_max - s->prefix;
     uint64_t added = live + lost > previous ? live + lost - previous : 0;
     uint64_t prefix = s->prefix + lost;
-    bool archive = c && c->moves.play && s->view;
-    if (!archive && !live) return false;
-    /* Once aligned, the archive boundary advances only on ring eviction.
-     * Avoid filesystem work and re-indexing on every blit and wheel step. */
-    if (archive && (resized || s->archive_changed || !s->ready ||
-                    (!s->archive_only && (!live || prefix + s->archive_start > s->archive_count)))) {
-        if (!s->archive_only && !backmux_screen_sync_active(s->pane->scr)) mux_scroll_cache_refresh(c);
-        uint64_t count;
-        if (th_play_scrollback_size(c->moves.play, s->rows, s->cols, &count) == TH_OK) {
-            if (!live && !s->archive_only && count > s->archive_count) added = count - s->archive_count;
-            s->archive_count = count;
-            uint64_t end = archive_prefix(s, count, live);
-            if (!s->archive_only)
-                s->archive_start = s->pane->history_cleared && end > evicted ? end - evicted : 0;
-            prefix = end > s->archive_start ? end - s->archive_start : 0;
-        } else if (!live) return false;
+    if (!s->archive_ready && !live) return false;
+    if (s->archive_changed) {
+        uint64_t count = c->info.count, end = count - c->info.overlap;
+        if (evicted > c->evicted) end += evicted - c->evicted;
+        if (end > count) end = count;
+        if (!live && s->ready && !s->archive_only && !resized && !s->resizing && s->archive_ready && s->archive_count && count > s->archive_count)
+            added = count - s->archive_count;
+        s->resizing = false;
+        s->archive_count = count;
+        if (!s->archive_only)
+            s->archive_start = s->pane->history_cleared && end > evicted ? end - evicted : 0;
+        prefix = end > s->archive_start ? end - s->archive_start : 0;
+    } else if (s->archive_ready && !c->loading && !s->archive_only && lost &&
+               prefix + s->archive_start + (uint64_t)s->rows >= s->archive_count &&
+               !backmux_screen_sync_active(s->pane->scr)) {
+        mux_scroll_cache_layout(s, true);
     }
     if (prefix + s->archive_start > s->archive_count)
         prefix = s->archive_count > s->archive_start ? s->archive_count - s->archive_start : 0;
@@ -80,7 +57,7 @@ bool mux_scroll_refresh(struct mux_scroll *s) {
 
 static bool mixed(const struct mux_scroll *s) {
     return s && s->ready && !s->archive_only && s->spatial_up < (uint64_t)s->rows &&
-           (s->terminal_owned || (s->cache && s->cache->moves.play && th_play_scrollback_terminal(s->cache->moves.play)));
+           (s->terminal_owned || (s->archive_ready && s->cache->info.terminal));
 }
 
 struct feed {
@@ -262,6 +239,14 @@ void mux_scroll_update_live(struct mux_scroll *s) {
  * exact cells for both the highlight and the clipboard. */
 void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame, int row, int col) {
     if (s->sp_sel) mux_scroll_end_drag(s);
+    if (frame == &s->frame && frame->cells && !s->drawn && s->drawn_spatial_up <= s->spatial_max &&
+        frame->rows == s->rows && frame->cols == s->cols) {
+        /* The pointer pressed the retained page, even on a pending jump. */
+        s->spatial_up = s->drawn_spatial_up;
+        s->drawn = true;
+        s->wanted_up = 0;
+        s->initial_home = false;
+    }
     if (!s->archive_only && frame == &s->frame) {
         if (s->pane->live_rows) s->selected_rows = bm_live_rows_snapshot(s->pane->live_rows);
         (void)backmux_screen_snapshot(s->pane->scr, &s->selected_grid);
@@ -279,6 +264,7 @@ void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame,
 }
 
 void mux_scroll_end_drag(struct mux_scroll *s) {
+    mux_copy_spatial_cancel(s);
     if (s->replaced_during_drag) replace_view(s, UINT64_MAX, false);
     s->replaced_during_drag = false;
     backmux_snapshot_free(&s->frozen);
@@ -289,6 +275,7 @@ void mux_scroll_end_drag(struct mux_scroll *s) {
 }
 
 bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapshot *out) {
+    s->page_pending = false;
     if (s->frozen.cells && top == s->frozen_top) {
         size_t n = (size_t)s->cols * s->rows * sizeof(*out->cells);
         struct backmux_cell *cells = malloc(n);
@@ -304,24 +291,30 @@ bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapsho
     bool pinned = s->archive_only && !s->selected_rows;
     if (top < s->prefix || pinned) {
         uint64_t up = s->archive_count - s->archive_start - top;
-        if (!s->cache || !s->cache->moves.play ||
-            th_play_scrollback_view(s->cache->moves.play, up, s->rows, s->cols, s->view) != TH_OK ||
-            !backmux_recording_snapshot(s->view, out)) return false;
-        if (out->rows != s->rows || out->cols != s->cols) {
-            struct backmux_snapshot src = *out;
-            out->cells = malloc((size_t)s->rows * s->cols * sizeof(*out->cells));
-            if (out->cells) copy_live_rows(out->cells, s->rows, s->cols, 0, &src);
-            backmux_snapshot_free(&src);
-            if (!out->cells) return false;
-            out->rows = s->rows;
-            out->cols = s->cols;
+        if (!s->archive_ready || s->cache->loading) {
+            s->page_pending = s->cache && s->cache->loading;
+            return false;
         }
+        if (s->cache->info.cols != (uint32_t)s->cols || s->cache->info.rows != (uint32_t)s->rows)
+            return false;
+        bool reuse = out->cells && out->cols == s->cols && out->rows == s->rows;
+        struct backmux_cell *cells = reuse ? out->cells : malloc((size_t)s->cols * s->rows * sizeof(*cells));
+        if (!cells) return false;
+        if (!th_scroll_page(s->cache->worker, up, cells)) {
+            if (!reuse) free(cells);
+            s->page_pending = th_scroll_fd(s->cache->worker) >= 0;
+            return false;
+        }
+        if (!reuse) backmux_snapshot_free(out);
+        *out = (struct backmux_snapshot){.rows = s->rows, .cols = s->cols, .cells = cells};
         n = s->prefix - top < (uint64_t)s->rows ? (int)(s->prefix - top) : s->rows;
     } else {
-        backmux_snapshot_free(out);
-        *out = (struct backmux_snapshot){.rows = s->rows, .cols = s->cols,
-            .cells = calloc((size_t)s->rows * s->cols, sizeof(*out->cells))};
-        if (!out->cells) return false;
+        if (!out->cells || out->rows != s->rows || out->cols != s->cols) {
+            struct backmux_cell *cells = calloc((size_t)s->rows * s->cols, sizeof(*cells));
+            if (!cells) return false;
+            backmux_snapshot_free(out);
+            *out = (struct backmux_snapshot){.rows = s->rows, .cols = s->cols, .cells = cells};
+        }
     }
     if (!pinned && n < s->rows) {
         if (history(s) && top + n < s->spatial_max)
@@ -333,9 +326,9 @@ bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapsho
             if (s->sp_sel) live = s->selected_grid.cells ? &s->selected_grid : &s->frozen;
             else if (backmux_screen_snapshot(s->pane->scr, &current) != 0) return false;
             if (live->cells && !live->modes.alt_screen && (s->terminal_owned ||
-                (s->cache && s->cache->moves.play && th_play_scrollback_terminal(s->cache->moves.play)))) {
+                (s->archive_ready && s->cache->info.terminal))) {
                 copy_live_rows(out->cells, s->rows, s->cols, n, live);
-                if (n && (s->sp_sel ? s->selected_wrap : backmux_screen_row_continues(s->pane->scr, 0)))
+                if (s->sp_sel ? s->selected_wrap : backmux_screen_row_continues(s->pane->scr, 0))
                     out->cells[(size_t)n * s->cols].flags |= BACKMUX_CELL_WRAPPED;
             }
             backmux_snapshot_free(&current);
@@ -345,8 +338,11 @@ bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapsho
     uint64_t from = top > s->frozen_top ? top : s->frozen_top;
     uint64_t end = (top < s->frozen_top ? top : s->frozen_top) + s->rows;
     if (from < end) {
-        memcpy(out->cells + (from - top) * s->cols, s->frozen.cells + (from - s->frozen_top) * s->cols,
+        struct backmux_cell *first = out->cells + (from - top) * s->cols;
+        uint8_t continued = first->flags & BACKMUX_CELL_WRAPPED;
+        memcpy(first, s->frozen.cells + (from - s->frozen_top) * s->cols,
                (end - from) * s->cols * sizeof(*out->cells));
+        if (from == s->frozen_top) first->flags |= continued;
     }
     return true;
 }

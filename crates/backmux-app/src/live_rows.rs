@@ -3,7 +3,7 @@
 //! The child can replace history via ED3.
 use crate::cell::BackmuxCell as Cell;
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::sync::Arc;
 
 mod overlap;
 mod reconcile;
@@ -22,35 +22,36 @@ struct Line {
 
 impl Line {
     fn from_cells(cells: &[Cell]) -> Self {
+        // Most PTY rows have a long run of default trailing blanks. Omit
+        // that run before allocating storage or collecting style changes.
+        let end = cells
+            .iter()
+            .rposition(|cell| {
+                cell.ch != 0
+                    || cell.width == 0
+                    || cell.flags & 2 == 0
+                    || cell.attrs != 0
+                    || cell.link != 0
+            })
+            .map_or(0, |i| i + 1);
         let mut line = Self {
             wrapped: cells.first().is_some_and(|c| c.flags & WRAPPED != 0),
-            ..Self::default()
+            glyphs: Vec::with_capacity(end),
+            styles: Vec::with_capacity(usize::from(end > 0)),
+            end,
         };
-        line.append(cells);
-        line
-    }
-    fn append(&mut self, cells: &[Cell]) {
-        for &cell in cells {
-            let i = self.glyphs.len();
-            self.glyphs.push(cell.ch);
+        for (i, &cell) in cells[..end].iter().enumerate() {
+            line.glyphs.push(cell.ch);
             let style = Cell {
                 ch: 0,
                 flags: cell.flags & !WRAPPED,
                 ..cell
             };
-            if self.styles.last().map(|&(_, s)| s) != Some(style) {
-                self.styles.push((i, style));
-            }
-            if cell.ch != 0
-                || cell.width == 0
-                || cell.flags & 2 == 0
-                || cell.attrs != 0
-                || cell.link != 0
-            {
-                self.end = i + 1;
+            if line.styles.last().map(|&(_, s)| s) != Some(style) {
+                line.styles.push((i, style));
             }
         }
-        self.glyphs.truncate(self.end);
+        line
     }
     fn allocated(&self) -> usize {
         self.glyphs.capacity() * 4 + self.styles.capacity() * std::mem::size_of::<(usize, Cell)>()
@@ -90,7 +91,7 @@ impl Line {
 
 #[derive(Clone, Default)]
 pub struct LiveRows {
-    lines: VecDeque<Rc<Line>>,
+    lines: VecDeque<Arc<Line>>,
     bytes: usize,
     evicted_total: u64,
 }
@@ -99,7 +100,7 @@ impl LiveRows {
     fn push(&mut self, cells: &[Cell]) -> bool {
         let line = Line::from_cells(cells);
         self.bytes += line.allocated();
-        self.lines.push_back(Rc::new(line));
+        self.lines.push_back(Arc::new(line));
         self.trim();
         true
     }
@@ -231,7 +232,10 @@ mod tests {
             unsafe { bm_live_rows_draw(&history, 0, 2, 2, narrow.as_mut_ptr()) },
             2
         );
-        assert_eq!((narrow[0].ch, narrow[1].ch, narrow[1].width), ('X' as u32, 0, 1));
+        assert_eq!(
+            (narrow[0].ch, narrow[1].ch, narrow[1].width),
+            ('X' as u32, 0, 1)
+        );
         assert_eq!((narrow[2].ch, narrow[3].ch), ('Y' as u32, 'Z' as u32));
         assert_ne!(narrow[2].flags & WRAPPED, 0);
         // Wider viewport pads trailing cells with default blanks.
@@ -244,7 +248,10 @@ mod tests {
             (wide[0].ch, wide[1].ch, wide[2].ch, wide[3].ch, wide[4].ch),
             ('X' as u32, '界' as u32, 0, 0, 0)
         );
-        assert_eq!((wide[5].ch, wide[6].ch, wide[7].ch), ('Y' as u32, 'Z' as u32, 0));
+        assert_eq!(
+            (wide[5].ch, wide[6].ch, wide[7].ch),
+            ('Y' as u32, 'Z' as u32, 0)
+        );
         assert_ne!(wide[5].flags & WRAPPED, 0);
     }
 
@@ -270,8 +277,14 @@ mod tests {
         assert_eq!(history.evicted_total, 50);
         // Oldest kept line is L00050; newest is L32817.
         let mut first = [Cell::default(); 6];
-        assert_eq!(unsafe { bm_live_rows_draw(&history, 0, 1, 6, first.as_mut_ptr()) }, 1);
-        let first_str: String = first.iter().map(|c| char::from_u32(c.ch).unwrap_or(' ')).collect();
+        assert_eq!(
+            unsafe { bm_live_rows_draw(&history, 0, 1, 6, first.as_mut_ptr()) },
+            1
+        );
+        let first_str: String = first
+            .iter()
+            .map(|c| char::from_u32(c.ch).unwrap_or(' '))
+            .collect();
         assert_eq!(first_str, "L00050");
 
         // Now push wide rows until the byte budget triggers eviction below MAX_LIVE_LINES.
