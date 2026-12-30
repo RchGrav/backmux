@@ -513,16 +513,15 @@ static int process_attach_input(struct broker *b, struct attach_client *c, const
     return process_framed(b, c);
 }
 
-/* Send changed cells from the shell display. */
+static int emit_chat(void *context, const void *bytes, size_t len) {
+    struct attach_client *c = context;
+    return backmux_console_emit_output(c->output, c->split_output || c->pane_v2,
+                                       BACKMUX_OUTPUT_TERMINAL, bytes, len);
+}
+
 static int send_frame(struct broker *b, struct attach_client *c, int64_t now) {
-    char *buf = NULL;
-    size_t len = 0, cap = 0;
-    int rc = 0;
     b->frame_ms = now;
-    if (chat_render(b->chat, now, &buf, &len, &cap) == 0 && len > 0)
-        rc = backmux_console_emit_output(c->output, c->split_output || c->pane_v2, BACKMUX_OUTPUT_TERMINAL, buf, len);
-    free(buf);
-    return rc;
+    return chat_render(b->chat, now, c, emit_chat);
 }
 
 /* Only the first pipe client receives output logged before it attached. */

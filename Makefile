@@ -25,7 +25,10 @@ VERSION_CPPFLAG := -DBACKMUX_BUILD_VERSION=\"$(VERSION)\"
 # All profiles (default, size, sanitizer) keep separate object, dependency,
 # generated-source, and linked-binary trees so switching never requires clean.
 OBJ_SUFFIX ?= $(if $(filter 1,$(SAN)),-san)
-PROFILE_DIR := $(if $(filter 1,$(RELEASE_SIZE)),/profiles/size)
+# Keep the selected archive and linked executable in the same profile.
+# This also handles switching back to a cached archive older than the last link.
+CARGO_PROFILE ?= $(if $(filter 1,$(RELEASE_SIZE))$(filter install release,$(MAKECMDGOALS)),release,dev-fast)
+PROFILE_DIR := $(if $(filter 1,$(RELEASE_SIZE)),/profiles/size$(if $(filter-out release,$(CARGO_PROFILE)),/$(CARGO_PROFILE)),$(if $(filter-out dev-fast,$(CARGO_PROFILE)),/profiles/$(CARGO_PROFILE)))
 OBJ := obj$(OBJ_SUFFIX)$(PROFILE_DIR)
 TEST_OBJ := obj-test$(OBJ_SUFFIX)$(PROFILE_DIR)
 GEN := gen$(OBJ_SUFFIX)$(PROFILE_DIR)
@@ -60,7 +63,6 @@ TH_FEAT_CARGOFLAGS := --no-default-features --features log-filter$(if $(filter 1
 APP_FEAT_CARGOFLAGS := --no-default-features --features $(if $(BM_APP_FEATS),$(subst $(BM_SPACE),$(BM_COMMA),$(BM_APP_FEATS)),api-core)
 CORE_FEAT_CARGOFLAGS := $(APP_FEAT_CARGOFLAGS)
 
-CARGO_PROFILE ?= $(if $(filter 1,$(RELEASE_SIZE)),release,dev-fast)
 CARGO_PROFILE_DIR := $(if $(filter dev,$(CARGO_PROFILE)),debug,$(CARGO_PROFILE))
 TH_TARGET_DIR ?= $(if $(filter 1,$(RELEASE_SIZE)),target/release-size,target)$(BM_FEAT_SUFFIX)
 ifeq ($(RELEASE_SIZE),1)
@@ -307,6 +309,9 @@ backmux backmux-dynamic backmux-test backmux-shim viewer-demo: %: $(OBJ)/bin/% F
 		cp -p "$<" "$$file" && mv -f "$$file" "$@"; \
 	fi
 
+.PHONY: release
+release: backmux
+
 install: backmux
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 backmux "$(DESTDIR)$(BINDIR)/backmux"
@@ -350,7 +355,7 @@ $(STREAM_PROBE): $(TH_SRCS) crates/libth/examples/stream_probe.rs
 th6_text: $(TH6_TEXT)
 stream_probe: $(STREAM_PROBE)
 
-UNIT_C_TESTS := history-test shim-oauth-test home-test screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test
+UNIT_C_TESTS := history-test shim-oauth-test home-test screen-test marks-test lines-test crt-frame-test folder-browser-test viewer-test
 TEST_BUILD_DEPS := $(if $(filter 1,$(BACKMUX_SKIP_BUILD)),,backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE))
 
 test-rust-unit:
@@ -377,8 +382,8 @@ cases = [
     ("test_run_latency", ["bash", "tests/test_run_latency.sh"], {"BACKMUX_TEST_BIN": bm}),
     ("test_export_crt", ["bash", "tests/test_export_crt.sh"], {"BACKMUX_TEST_BIN": bm}),
     ("test_export_options", ["bash", "tests/test_export_options.sh"], {"BACKMUX_TEST_BIN": bm}),
-    ("test_console_fx", ["bash", "tests/test_console_fx.sh"], {"BACKMUX_TEST_BIN": bm}),
-    ("test_console_fx_zones", ["bash", "tests/test_console_fx_zones.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_console_fluitty", ["bash", "tests/test_console_fluitty.sh"], {"BACKMUX_TEST_BIN": bm}),
+    ("test_fluitty_s2", ["bash", "tests/test_fluitty_s2.sh"], {"BACKMUX_TEST_BIN": bm}),
     ("test_console_weather", ["bash", "tests/test_console_weather.sh"], {"BACKMUX_TEST_BIN": bm}),
     ("test_last_alt", ["bash", "tests/test_last_alt.sh"], {"BACKMUX_TEST_BIN": bm}),
     ("test_console_capture", ["bash", "tests/test_console_capture.sh"], {"BACKMUX_TEST_BIN": bm}),
@@ -446,7 +451,7 @@ test: test-unit test-backmux test-scripts
 
 # The screen layer without the renderer and the recording frame.
 SCREEN_TEST_SRCS := src/screen/screen.c src/screen/snapshot_text.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/screen/snapshot_format.c
-screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/console/mux_utf8.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
+screen-test: tests/screen_test.c tests/legacy_compose_reference.h $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/console/mux_utf8.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
 	@mkdir -p $(TEST_OBJ)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/screen-test tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/term/line.c $(VTERM_OBJS) -lpthread
 	@./$(TEST_OBJ)/screen-test
@@ -466,12 +471,12 @@ folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c sr
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/folder-browser-test $(filter %.c,$^)
 	@./$(TEST_OBJ)/folder-browser-test
 
-FX_SRCS := $(wildcard src/console/fx*.c)
-FX_SCREEN := $(TEST_OBJ)/screen/render.o $(TEST_OBJ)/screen/render_png.o $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SCREEN_TEST_SRCS)) $(VTERM_OBJS)
-fx-test: tests/fx_test.c tests/fx_water_test.c tests/fx_layers_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
-	@mkdir -p $(TEST_OBJ)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o $(TEST_OBJ)/fx-test tests/fx_test.c tests/fx_water_test.c tests/fx_layers_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
-	@./$(TEST_OBJ)/fx-test
+# The weather and FluiTTY unit suites already run under test-rust-unit.
+# Keep the focused target available independently and exercise the clean host.
+fx-test:
+	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app --lib fluitty
+	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app --lib --no-default-features --features api-core fluitty
+	@$(CARGO_ENV) $(CARGO) test --locked -p backmux --lib weather
 
 $(TEST_OBJ)/history-sync.o: src/runtime/shim_apply.c
 	@mkdir -p $(dir $@)

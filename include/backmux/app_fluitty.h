@@ -20,6 +20,8 @@ struct bm_paint {
     uint32_t *indices;
     uint16_t *tags;
     size_t count, capacity;
+    /* Final value of each indexed draw, valid until the next frame. */
+    struct backmux_cell *values;
 };
 struct bm_source {
     uint64_t id, generation, base;
@@ -52,7 +54,9 @@ void bm_display_program_grab(void *session, uint32_t pointer, const struct bm_pi
 void bm_present_drop(void *session);
 int bm_present_frame(void **session, const struct backmux_cell *cells, const struct backmux_cell *previous,
                      const bool *chrome, const uint8_t *roles, const uint16_t geometry[4], const uint8_t modes[10], const char *title, size_t title_len,
-                     const uint32_t *(*marks)(uint32_t), int (*write_all)(int, const void *, size_t), const struct bm_display *display);
+                     const uint32_t *(*marks)(uint32_t), int (*write_all)(void *, const void *, size_t),
+                     /* Context and previous are borrowed synchronously. Assume only on inline entry. */
+                     void *context, bool assume, const struct bm_display *display);
 
 /* Same owner as bm_present_frame. Borrow the source before overlays.
  * Capture accepts only a writable copy for explicit visual recording. */

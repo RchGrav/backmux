@@ -8,6 +8,7 @@
  * underlying program. */
 
 #include "chat_impl.h"
+#include "backmux/app.h"
 
 /* ---- small helpers ---------------------------------------------------------- */
 
@@ -291,12 +292,14 @@ void chat_screen_changed(struct chat *c) {
     c->screen_dirty = true;
 }
 
-int chat_render(struct chat *c, int64_t now, char **buf, size_t *len, size_t *cap) {
-    struct backmux_snapshot snap;
+int chat_render(struct chat *c, int64_t now, void *context, comp_writer emit) {
+    uint64_t id;
     c->now = now;
     if (!c->attached) return 0;
-    if (backmux_screen_snapshot(c->host.screen, &snap) != 0) return -1;
-    comp_begin(c->comp, &snap);
+    const struct backmux_snapshot *snap = backmux_screen_view(c->host.screen, &id);
+    if (!snap) return -1;
+    comp_begin(c->comp, snap);
+    comp_bind_screen(c->comp, c->host.screen, id, snap);
     if (c->visible) {
         chat_move_step(c, now);
         chat_draw_window(c);
@@ -307,7 +310,7 @@ int chat_render(struct chat *c, int64_t now, char **buf, size_t *len, size_t *ca
 
     struct comp_want want;
     memset(&want, 0, sizeof(want));
-    want.mouse = snap.modes.mouse;
+    want.mouse = snap->modes.mouse;
     /* While the window is up its title bar and corner must be draggable:
      * presses, releases and drags are reported even if the program wants
      * none of them (those outside the window are then simply dropped). */
@@ -320,23 +323,22 @@ int chat_render(struct chat *c, int64_t now, char **buf, size_t *len, size_t *ca
         want.cursor_row = c->cur_row < 0 ? 0 : c->cur_row;
         want.cursor_col = c->cur_col;
     } else {
-        want.app_cursor_keys = snap.modes.app_cursor_keys;
-        want.app_keypad = snap.modes.app_keypad;
-        want.bracketed_paste = snap.modes.bracketed_paste;
-        want.focus_report = snap.modes.focus_report;
-        want.cursor_row = snap.cursor_row;
-        want.cursor_col = snap.cursor_col;
+        want.app_cursor_keys = snap->modes.app_cursor_keys;
+        want.app_keypad = snap->modes.app_keypad;
+        want.bracketed_paste = snap->modes.bracketed_paste;
+        want.focus_report = snap->modes.focus_report;
+        want.cursor_row = snap->cursor_row;
+        want.cursor_col = snap->cursor_col;
         /* The shell's cursor, unless the window (or the terminal's edge) hides it. */
-        want.cursor_visible = snap.modes.cursor_visible && snap.cursor_row < c->trows && snap.cursor_col < c->tcols &&
-                              !(c->visible && chat_inside(c, snap.cursor_row, snap.cursor_col)) &&
-                              !(c->badge_col >= 0 && snap.cursor_row == 0 && snap.cursor_col >= c->badge_col);
+        want.cursor_visible = snap->modes.cursor_visible && snap->cursor_row < c->trows && snap->cursor_col < c->tcols &&
+                              !(c->visible && chat_inside(c, snap->cursor_row, snap->cursor_col)) &&
+                              !(c->badge_col >= 0 && snap->cursor_row == 0 && snap->cursor_col >= c->badge_col);
     }
     want.cursor_style = backmux_screen_cursor_style(c->host.screen);
     want.title = backmux_screen_title(c->host.screen);
     want.bell = backmux_screen_take_bells(c->host.screen) > 0;
-    backmux_snapshot_free(&snap);
     c->dirty = c->screen_dirty = false;
-    return comp_flush(c->comp, &want, buf, len, cap);
+    return comp_present_to(c->comp, &c->presenter, &want, context, emit);
 }
 
 /* ---- life ----------------------------------------------------------------------------------------- */
@@ -368,6 +370,7 @@ void chat_free(struct chat *c) {
         if (c->out[i].pid && c->out[i].fd >= 0) close(c->out[i].fd);
     bm_chat_cache_close(c->cache);
     bm_chat_free(c->selection);
+    bm_present_drop(c->presenter);
     comp_free(c->comp);
     free(c->input);
     free(c);

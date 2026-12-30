@@ -103,11 +103,20 @@ impl Desktop {
             let paint = unsafe { display.paint.as_ref() }?;
             if paint.capacity != f.raw.len()
                 || paint.count > f.raw.len()
+                || paint.values.is_null()
                 || paint.tags.is_null()
                 || paint.indices.is_null()
             {
                 return None;
             }
+            // Only draw commands populate this sparse plane. PTY cells and
+            // immutable history images are bound separately, never sampled
+            // from the flattened capture buffer for live widget updates.
+            let commands = Frame {
+                raw: unsafe { std::slice::from_raw_parts(paint.values, paint.capacity) },
+                ..*f
+            };
+            let f = &commands;
             let tags = unsafe { std::slice::from_raw_parts(paint.tags, f.raw.len()) };
             let indices = unsafe { std::slice::from_raw_parts(paint.indices, paint.count) };
             // Editing a name with Info hidden, or a one-row pane, can
@@ -307,6 +316,11 @@ impl Desktop {
             stack,
         )
         .ok()?;
+        if matches!(key, Key::Widget(..)) {
+            self.graph
+                .set_layer_policy(layer.surface(), true, false)
+                .ok()?;
+        }
         self.layers.insert(
             key,
             Entry {

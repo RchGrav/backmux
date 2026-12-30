@@ -5,7 +5,7 @@ thread_local! {
     pub(super) static WIRE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub(super) unsafe extern "C" fn record_bytes(_: i32, ptr: *const c_void, n: usize) -> i32 {
+pub(super) unsafe extern "C" fn record_bytes(_: *mut c_void, ptr: *const c_void, n: usize) -> i32 {
     // SAFETY: the presenter lends n bytes to the callback.
     WIRE.with_borrow_mut(|v| {
         v.extend_from_slice(unsafe { std::slice::from_raw_parts(ptr.cast(), n) })
@@ -91,7 +91,16 @@ fn cluster_churn_cannot_reuse_stale_handles() {
 
 #[test]
 fn cold_refresh_keeps_receipts_and_resize_rejects_stale_receipts() {
-    unsafe extern "C" fn accept(_: i32, _: *const c_void, _: usize) -> i32 {
+    check_receipts(false);
+}
+
+#[test]
+fn reconnect_reuses_session_without_stale_receipts() {
+    check_receipts(true);
+}
+
+fn check_receipts(reconnect: bool) {
+    unsafe extern "C" fn accept(_: *mut c_void, _: *const c_void, _: usize) -> i32 {
         0
     }
     let raw = [BackmuxCell {
@@ -100,9 +109,19 @@ fn cold_refresh_keeps_receipts_and_resize_rejects_stale_receipts() {
     }; 12];
     let mut handle = std::ptr::null_mut();
     let mut first = std::ptr::null_mut::<c_void>();
-    for (epoch, rev, rows, cols, valid) in
+    let frames = if reconnect {
+        [(1, 1, 2, 6, false), (2, 1, 2, 6, false), (3, 1, 3, 4, true)]
+    } else {
         [(1, 1, 2, 6, false), (1, 2, 2, 6, false), (2, 1, 3, 4, true)]
-    {
+    };
+    for (epoch, rev, rows, cols, valid) in frames {
+        if reconnect && epoch == 2 {
+            // A reconnect changes the endpoint even at unchanged geometry.
+            // SAFETY: the first successful call created this exclusive sink.
+            let sink = unsafe { &mut *first.cast::<Sink>() };
+            sink.presenter.invalidate_endpoint(epoch);
+            sink.revision = 0;
+        }
         let previous = if valid {
             raw.as_ptr()
         } else {
@@ -123,6 +142,8 @@ fn cold_refresh_keeps_receipts_and_resize_rejects_stale_receipts() {
                 0,
                 marks,
                 accept,
+                std::ptr::null_mut(),
+                false,
                 std::ptr::null(),
             )
         };
@@ -180,10 +201,10 @@ fn identical_cells_changing_ownership_move_between_layers() {
 
 #[test]
 fn failed_write_does_not_advance_display() {
-    unsafe extern "C" fn reject(_: i32, _: *const c_void, _: usize) -> i32 {
+    unsafe extern "C" fn reject(_: *mut c_void, _: *const c_void, _: usize) -> i32 {
         -1
     }
-    unsafe extern "C" fn accept(_: i32, _: *const c_void, _: usize) -> i32 {
+    unsafe extern "C" fn accept(_: *mut c_void, _: *const c_void, _: usize) -> i32 {
         0
     }
     let raw = [BackmuxCell {
@@ -209,6 +230,8 @@ fn failed_write_does_not_advance_display() {
                 0,
                 marks,
                 reject,
+                std::ptr::null_mut(),
+                false,
                 std::ptr::null(),
             ),
             -1
@@ -235,6 +258,8 @@ fn failed_write_does_not_advance_display() {
                 0,
                 marks,
                 accept,
+                std::ptr::null_mut(),
+                false,
                 std::ptr::null(),
             ),
             0

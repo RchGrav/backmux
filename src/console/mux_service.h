@@ -30,5 +30,6 @@ void mux_weather_key(struct mux *m, const unsigned char *seq, size_t n);
 void mux_weather_mouse(struct mux *m, int col, int row);
 void mux_motion_tick(struct mux *m);
 void mux_motion_cancel(struct mux *m);
+int mux_present_plain(struct mux *m, const struct comp_want *want);
 int mux_present(struct mux *m, const struct comp_want *want);
 void mux_finish_frame(struct mux *m, struct comp_want *want);

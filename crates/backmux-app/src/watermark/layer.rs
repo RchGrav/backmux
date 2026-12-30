@@ -113,13 +113,13 @@ impl Logo {
             } else {
                 cell.bg
             };
-            if let Some(log) = paint.as_deref_mut() {
-                log.mark(index, 100);
-            }
             cell.ch = 0x2800 + u32::from(bits);
             cell.flags &= !(BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_FG_INDEXED);
             for (i, c) in bg.iter().enumerate() {
                 cell.fg[i] = ((u16::from(*c) * 4 + u16::from(theme.fg[i]) + 2) / 5) as u8;
+            }
+            if let Some(log) = paint.as_deref_mut() {
+                log.mark(index, 100, *cell);
             }
         }
     }

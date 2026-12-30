@@ -71,9 +71,16 @@ int comp_text(struct compositor *c, int row, int col, int max_cols, const char *
 /* One codepoint of UTF-8 (malformed bytes read as U+FFFD, one at a time);
  * returns the bytes it took. len must be at least 1. */
 size_t comp_utf8_next(const char *s, size_t len, uint32_t *cp);
+/* Zero on complete synchronous acceptance. Bytes and context are borrowed. */
+typedef int (*comp_writer)(void *, const void *, size_t);
+void comp_bind_screen(struct compositor *, struct backmux_screen *, uint64_t, const struct backmux_snapshot *);
+int comp_present_to(struct compositor *, void **, const struct comp_want *, void *, comp_writer);
+#ifdef BACKMUX_TESTING
 /* End the frame: append to *buf the bytes that take the terminal from what
  * it shows to this frame. -1 on allocation failure. */
 int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, size_t *len, size_t *cap);
+
+#endif
 
 /* ---- chat.c: the chat window, its conversations, the terminal's input ----- */
 
@@ -133,7 +140,7 @@ void chat_poll_done(struct chat *c, const struct pollfd *pfds, int n, int64_t no
 void chat_screen_changed(struct chat *c);
 bool chat_wants_frame(const struct chat *c);
 /* Compose a frame for the attached terminal; bytes are appended to *buf. */
-int chat_render(struct chat *c, int64_t now, char **buf, size_t *len, size_t *cap);
+int chat_render(struct chat *c, int64_t now, void *context, comp_writer emit);
 
 /* ---- hosted by the compositor ---------------------------------------------
  * The compositor composes the panes into comp, then chat draws its window

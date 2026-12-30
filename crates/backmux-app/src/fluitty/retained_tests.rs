@@ -62,6 +62,7 @@ fn view_span_frame_label_and_moving_help_share_committed_geometry() {
             tags: tags.as_mut_ptr(),
             count: 9,
             capacity: 32,
+            values: image.as_mut_ptr(),
         };
         let display = Display {
             sources: src,
@@ -297,11 +298,13 @@ fn cold_refresh_clipping_and_stale_spans_never_drop_or_clear_a_frame() {
     };
     let mut tags = [0; 8];
     let mut indices = [0; 8];
+    let mut values = [blank; 8];
     let mut paint = Paint {
         indices: indices.as_mut_ptr(),
         tags: tags.as_mut_ptr(),
         count: 0,
         capacity: 8,
+        values: values.as_mut_ptr(),
     };
     let mut handle = std::ptr::null_mut();
     let submit = |handle: &mut *mut c_void,
@@ -341,6 +344,8 @@ fn cold_refresh_clipping_and_stale_spans_never_drop_or_clear_a_frame() {
                     0,
                     marks,
                     record_bytes,
+                    std::ptr::null_mut(),
+                    false,
                     &display,
                 )
             },

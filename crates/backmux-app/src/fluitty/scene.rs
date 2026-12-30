@@ -9,6 +9,7 @@ use fluitty_effects::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverit
 use fluitty_host_adapter::HostEngineSession;
 pub(super) use surfaces::View;
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub(super) struct Input {
     now: i64,
@@ -36,6 +37,7 @@ pub(super) struct Input {
 pub(super) struct Scene {
     pub engine: HostEngineSession,
     source: Grid,
+    pending: surfaces::Pending,
     views: Vec<View>,
     ink: Vec<usize>,
     dirty: Vec<usize>,
@@ -101,6 +103,7 @@ impl Scene {
                 scheduler: Some(scheduler),
                 ..Grid::default()
             },
+            pending: Default::default(),
             views: Vec::new(),
             ink: Vec::new(),
             dirty: Vec::new(),
@@ -171,20 +174,17 @@ impl Scene {
             self.last = now;
         }
         static UNCAPPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let uncapped =
-            *UNCAPPED.get_or_init(|| std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1"));
+        let uncapped = *UNCAPPED
+            .get_or_init(|| std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1"));
         let next = environment::between(self.start, self.target, now - self.onset);
         if self.environment && self.current != next {
             self.engine.apply_environment_report(&next);
         }
         self.current = next;
         // Limit suspended-client debt. Ordinary late frames retain elapsed time.
-        let raw_elapsed = (now - self.last).clamp(0, 250);
-        let elapsed = if uncapped {
-            raw_elapsed.max(16)
-        } else {
-            raw_elapsed
-        };
+        // Uncapping removes the presentation cap only. Multiple renders
+        // within one clock tick cannot spend future simulation time.
+        let elapsed = (now - self.last).clamp(0, 250);
         if elapsed > 0 {
             self.engine.step_ns(elapsed as u64 * 1_000_000);
         }
@@ -198,7 +198,7 @@ impl Scene {
         // request a train of catch-up repaints after a suspended terminal.
         self.due = wake.map(|ms| {
             if uncapped {
-                return now;
+                return now.saturating_add(1);
             }
             let period = ms.max(1);
             let prior = self.due.unwrap_or(now);
@@ -288,6 +288,17 @@ unsafe extern "C" fn bm_scene_prepare(
                 &mut scene.dirty,
             )?;
         }
+        // Hold only owned metadata until the current retained revision is
+        // committed. Chrome drawn after this point cannot become a ledge.
+        if !views.is_empty() && !input.display.is_null() {
+            scene.pending.queue(
+                input,
+                views,
+                unsafe { std::slice::from_raw_parts(mask, len) },
+                borders,
+            );
+            return Some(());
+        }
         scene.sync_views(
             views,
             rows,
@@ -296,6 +307,7 @@ unsafe extern "C" fn bm_scene_prepare(
             unsafe { std::slice::from_raw_parts(mask, len) },
             marks,
             borders,
+            None,
         )?;
         scene.advance(input)
     };

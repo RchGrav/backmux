@@ -36,6 +36,7 @@ struct compositor {
 
 static inline void comp_mark(struct compositor *c, size_t i) {
     if (!c->paint.tags[i]) c->paint.indices[c->paint.count++] = (uint32_t)i;
+    c->paint.values[i] = c->frame[i];
     c->paint.tags[i] = c->layer ? c->layer : BM_LABEL;
 }
 

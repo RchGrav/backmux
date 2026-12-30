@@ -44,19 +44,17 @@ void mux_go_alt(struct mux *m) {
     for (int i = 0; i < MUX_SLOTS && !f; i++) f = m->base[i];
     if (f) {
         struct comp_want want = {0};
-        struct backmux_snapshot snap;
+        uint64_t id;
+        const struct backmux_snapshot *snap = backmux_screen_view(f->scr, &id);
         comp_begin(m->comp, NULL);
-        if (backmux_screen_snapshot(f->scr, &snap) == 0) {
-            comp_blit(m->comp, &snap, 0, 0, snap.rows, snap.cols);
-            want.cursor_row = snap.cursor_row;
-            want.cursor_col = snap.cursor_col;
-            want.cursor_visible = snap.modes.cursor_visible;
-            backmux_snapshot_free(&snap);
+        if (snap) {
+            comp_blit(m->comp, snap, 0, 0, snap->rows, snap->cols);
+            comp_bind_screen(m->comp, f->scr, id, snap);
+            want.cursor_row = snap->cursor_row;
+            want.cursor_col = snap->cursor_col;
+            want.cursor_visible = snap->modes.cursor_visible;
         }
-        char *buf = NULL;
-        size_t len = 0, cap = 0;
-        if (comp_flush(m->comp, &want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);
-        free(buf);
+        if (mux_present_plain(m, &want) != 0) m->output_failed = true;
     }
     backmux_console_leave_inline();
     comp_invalidate(m->comp);

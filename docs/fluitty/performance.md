@@ -49,7 +49,7 @@ The first two account for 58.5% of A samples. Inspection found `mux_draw.c` requ
 
 ```sh
 mkdir -p /tmp/bm94
-cc -std=c11 -Wall -Wextra -Werror -O2 -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include -Icrates/backmux/include tests/render_output_probe.c obj/screen/{screen,snapshot_text,screen_hooks,marks,links,snapshot_format}.o obj/console/compose.o obj/vterm/*.o -lpthread -o /tmp/bm94/probe
+cc -std=c11 -Wall -Wextra -Werror -O2 -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include -Icrates/backmux/include tests/render_output_probe.c obj/screen/{screen,snapshot_text,screen_hooks,marks,links,snapshot_format}.o -DBACKMUX_TESTING src/console/compose.c obj/vterm/*.o -lpthread -o /tmp/bm94/probe
 for v in reference candidate; do
   "$perf" record -q -F 997 -e cpu-clock:u -o /tmp/bm94/$v.data -- /tmp/bm94/probe $v >/tmp/bm94/$v.ansi
 done
