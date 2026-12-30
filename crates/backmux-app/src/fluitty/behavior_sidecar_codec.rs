@@ -1,5 +1,9 @@
 //! Beat-grouped, delta-coded binary codec for Backmux's `<id>.fbeh` behavioral sidecar
 //! and live multiplexed channel (`TIMING.md` §T2, `#189`).
+//!
+//! Wire-identical to `fluitty_scene_api::behavior_codec` (`FBEH v1`): sequence-ordered beat
+//! frames with lossless signed zigzag varints for `beat_delta`, `seq_delta`, and `offset_delta`
+//! (never clamping negative deltas when offset order differs from committed sequence order).
 use super::{OrderedSidecarRecord, SidecarKey, SidecarRecord, SIDECAR_MAGIC, SIDECAR_VERSION};
 use std::collections::{BTreeMap, HashMap};
 
@@ -26,16 +30,19 @@ pub fn encode_sidecar_chunk(
     let mut next_pid = 1u32;
 
     for (beat, mut list) in by_beat {
-        list.sort_by_key(|r| (r.offset_ns, r.key.sequence));
+        list.sort_by_key(|r| r.key.sequence);
         let mut frame = Vec::new();
-        put_varint(&mut frame, beat.saturating_sub(last_beat));
+        let beat_delta = (beat as i128 - last_beat as i128) as i64;
+        put_svarint(&mut frame, beat_delta);
         last_beat = beat;
         put_varint(&mut frame, list.len() as u64);
         let mut prev_off = 0u64;
         for r in list {
-            put_varint(&mut frame, r.key.sequence.saturating_sub(last_seq));
+            let seq_delta = (r.key.sequence as i128 - last_seq as i128) as i64;
+            put_svarint(&mut frame, seq_delta);
             last_seq = r.key.sequence;
-            put_varint(&mut frame, r.offset_ns.saturating_sub(prev_off));
+            let off_delta = (r.offset_ns as i128 - prev_off as i128) as i64;
+            put_svarint(&mut frame, off_delta);
             prev_off = r.offset_ns;
             frame.push(r.record.tag());
             let raw = r.record.to_json_bytes()?;
@@ -60,7 +67,7 @@ pub fn encode_sidecar_chunk(
     Ok(out)
 }
 
-/// Decode one or more concatenated sidecar chunks/packets into deduplicated ordered records.
+/// Decode one or more concatenated `FBEH v1` chunks/packets into deduplicated ordered records.
 pub fn decode_sidecar_chunks(bytes: &[u8]) -> Result<Vec<OrderedSidecarRecord>, String> {
     let mut map: BTreeMap<SidecarKey, OrderedSidecarRecord> = BTreeMap::new();
     let mut pos = 0usize;
@@ -91,12 +98,12 @@ pub fn decode_sidecar_chunks(bytes: &[u8]) -> Result<Vec<OrderedSidecarRecord>, 
             }
             pos += flen + 4;
             let mut fp = 0usize;
-            last_beat = last_beat.saturating_add(get_varint(frame, &mut fp)?);
+            last_beat = apply_signed_delta(last_beat, get_svarint(frame, &mut fp)?)?;
             let count = get_varint(frame, &mut fp)? as usize;
             let mut prev_off = 0u64;
             for _ in 0..count {
-                last_seq = last_seq.saturating_add(get_varint(frame, &mut fp)?);
-                let offset_ns = prev_off.saturating_add(get_varint(frame, &mut fp)?);
+                last_seq = apply_signed_delta(last_seq, get_svarint(frame, &mut fp)?)?;
+                let offset_ns = apply_signed_delta(prev_off, get_svarint(frame, &mut fp)?)?;
                 prev_off = offset_ns;
                 if fp + 2 > frame.len() {
                     return Err("truncated sidecar record header".into());
@@ -168,6 +175,21 @@ fn get_varint(data: &[u8], pos: &mut usize) -> Result<u64, String> {
             return Err("varint overflow".into());
         }
     }
+}
+
+fn put_svarint(out: &mut Vec<u8>, v: i64) {
+    let zz = ((v << 1) ^ (v >> 63)) as u64;
+    put_varint(out, zz);
+}
+
+fn get_svarint(data: &[u8], pos: &mut usize) -> Result<i64, String> {
+    let zz = get_varint(data, pos)?;
+    Ok(((zz >> 1) as i64) ^ -((zz & 1) as i64))
+}
+
+fn apply_signed_delta(base: u64, delta: i64) -> Result<u64, String> {
+    let next = (base as i128) + (delta as i128);
+    u64::try_from(next).map_err(|_| "negative signed delta underflow".to_string())
 }
 
 fn crc32_ieee(bytes: &[u8]) -> u32 {

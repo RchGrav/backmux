@@ -246,3 +246,68 @@ fn e5_end_precipitation_hide_effects_and_clear_scene_have_distinct_semantics() {
     });
     assert!(sink.scene.is_none(), "Clear scene must destroy the scene");
 }
+
+#[test]
+fn t2_scene_opt_in_sidecar_is_zero_bytes_when_detached_and_writes_fbeh_when_attached() {
+    let dir = std::env::temp_dir().join(format!(
+        "backmux-scene-fbeh-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pinot_dir = dir.join("live.pinot");
+
+    // 1. Default Scene is Detached: advancing weather & environment writes 0 behavioral bytes.
+    let (mut scene, _raw) = make_scene(false);
+    let mut inp = base_input(0);
+    inp.severity = 2;
+    inp.wind = 0.5;
+    scene.advance(&inp).unwrap();
+    inp.now = 16;
+    scene.advance(&inp).unwrap();
+    assert_eq!(scene.sidecar.bytes_written(), 0);
+    assert!(!behavior_sidecar::sidecar_path_for_pinot(&pinot_dir).exists());
+
+    // 2. Attach opt-in sidecar: writes StreamStart + accepted EnvironmentValue records to .fbeh!
+    let start_pkt = scene
+        .attach_behavior_sidecar(Some(&pinot_dir), 321, 1, 2)
+        .unwrap();
+    assert!(start_pkt.is_some());
+    inp.now = 32;
+    inp.wind = 0.8;
+    scene.advance(&inp).unwrap();
+    inp.now = 48;
+    scene.advance(&inp).unwrap();
+    let bytes_attached = scene.sidecar.bytes_written();
+    assert!(bytes_attached > 0);
+    let fbeh_path = behavior_sidecar::sidecar_path_for_pinot(&pinot_dir);
+    assert!(fbeh_path.exists());
+    let decoded =
+        behavior_sidecar::decode_sidecar_chunks(&std::fs::read(&fbeh_path).unwrap()).unwrap();
+    assert!(
+        decoded.len() >= 2,
+        "expected StreamStart + at least one EnvironmentValue record, got {}",
+        decoded.len()
+    );
+    assert!(matches!(
+        decoded[0].record,
+        behavior_sidecar::SidecarRecord::StreamStart {
+            session_id: 321,
+            ..
+        }
+    ));
+
+    // 3. Detach: subsequent advances write 0 additional behavioral bytes.
+    scene.detach_behavior_sidecar();
+    let before = std::fs::metadata(&fbeh_path).unwrap().len();
+    inp.now = 64;
+    inp.wind = 0.1;
+    scene.advance(&inp).unwrap();
+    assert_eq!(std::fs::metadata(&fbeh_path).unwrap().len(), before);
+    assert_eq!(scene.sidecar.bytes_written(), 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

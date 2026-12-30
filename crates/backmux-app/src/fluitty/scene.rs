@@ -3,6 +3,8 @@
 use super::*;
 #[path = "environment.rs"]
 mod environment;
+#[path = "scene_behavior.rs"]
+mod scene_behavior;
 #[path = "surfaces.rs"]
 mod surfaces;
 use fluitty_effects::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverity};
@@ -55,7 +57,6 @@ pub(super) struct Scene {
     uncapped: bool,
     pub(super) hidden: bool,
     pub(super) visibility_changed: bool,
-    #[allow(dead_code)]
     pub(super) sidecar: behavior_sidecar::SidecarRecorder,
 }
 
@@ -194,6 +195,7 @@ impl Scene {
         let next = environment::between(self.start, self.target, now - self.onset);
         if self.environment && self.current != next {
             self.engine.apply_environment_report(&next);
+            self.record_env_update(&next, input.severity, input.rain);
         }
         self.current = next;
         // T1 (#188): advance strictly by true elapsed monotonic time across all
@@ -373,18 +375,20 @@ unsafe extern "C" fn bm_scene_pointer(
     }
     let stamp = engine.world().primary_clock().sim_time_ns() / 1_000_000
         + now.saturating_sub(scene.last).clamp(0, 250) as u64;
-    engine.handle_pointer_event_timed(
-        phase != PointerPhase::Move,
-        phase,
-        col as f32,
-        row as f32,
-        stamp,
-    );
+    let is_secondary = phase != PointerPhase::Move;
+    engine.handle_pointer_event_timed(is_secondary, phase, col as f32, row as f32, stamp);
+    scene.record_pointer_input(stamp, phase, is_secondary, col, row);
     if phase == PointerPhase::Move {
         return false;
     }
-    if phase == PointerPhase::Down && !scene.environment && engine.held_body().is_none() {
-        engine.handle_pointer_event_timed(true, PointerPhase::Up, col as f32, row as f32, stamp);
+    if phase == PointerPhase::Down && !scene.environment && scene.engine.held_body().is_none() {
+        scene.engine.handle_pointer_event_timed(
+            true,
+            PointerPhase::Up,
+            col as f32,
+            row as f32,
+            stamp,
+        );
         return false;
     }
     true
