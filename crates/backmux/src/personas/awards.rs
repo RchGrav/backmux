@@ -2,8 +2,10 @@
 //! and first-class persona consolidation (#133 + Addendum 2).
 use super::lottery::{consolidate_heat, transfer_heat_carry};
 use super::store::PersonaStore;
-use super::{now_ms, AwardKind, PersonaAccount, PersonaStatus, MAX_ACCOMPLISHMENT_CHARS, REENTRY_COST};
-use rusqlite::params;
+use super::{
+    now_ms, AwardKind, PersonaAccount, PersonaStatus, MAX_ACCOMPLISHMENT_CHARS, REENTRY_COST,
+};
+use rusqlite::{params, OptionalExtension};
 
 fn valid_seedable_award_alias(raw: &str) -> bool {
     if raw.is_empty() || raw.len() > 31 {
@@ -40,6 +42,42 @@ pub fn award_verified_coins(
     actor_persona_id: Option<&str>,
     human: bool,
     allow_bonus_duplicate: bool,
+) -> Result<(PersonaAccount, i64), String> {
+    award_verified_coins_with_key(
+        store,
+        recipient_selector,
+        coins,
+        kind,
+        project_id,
+        project_label,
+        issue_id,
+        accomplishment_raw,
+        actor_id,
+        actor_persona_id,
+        human,
+        allow_bonus_duplicate,
+        None,
+    )
+}
+
+/// A replay with the same idempotency key and award payload returns its original
+/// receipt without minting again. Conflicting payloads and duplicate non-bonus
+/// issue awards without a key are rejected.
+#[allow(clippy::too_many_arguments)]
+pub fn award_verified_coins_with_key(
+    store: &PersonaStore,
+    recipient_selector: &str,
+    coins: u64,
+    kind: AwardKind,
+    project_id: &str,
+    project_label: &str,
+    issue_id: Option<i64>,
+    accomplishment_raw: &str,
+    actor_id: &str,
+    actor_persona_id: Option<&str>,
+    human: bool,
+    allow_bonus_duplicate: bool,
+    idempotency_key: Option<&str>,
 ) -> Result<(PersonaAccount, i64), String> {
     if coins == 0 || coins > 10_000 {
         return Err("Coin award must be between 1 and 10000.".into());
@@ -119,22 +157,65 @@ pub fn award_verified_coins(
                 }
             }
         }
-        // Prevent double-minting TicketCompletion for the same (project_id, issue_id).
-        if !allow_bonus_duplicate && kind == AwardKind::TicketCompletion {
+        // Idempotency check: replayed `idempotency_key` returns existing receipt without double-awarding.
+        let clean_idem = idempotency_key.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(ikey) = clean_idem {
+            let meta_tag = format!("{{\"idempotency_key\":{}}}", serde_json::json!(ikey));
+            let receipt = store.db.query_row(
+                "SELECT e.seq, e.project_id, e.issue_id, e.amount, a.award_kind, a.summary
+                 FROM persona_events e JOIN persona_accomplishments a ON a.event_seq=e.seq
+                 WHERE e.persona_id=?1 AND e.payload_json=?2 LIMIT 1",
+                params![recipient.persona_id, meta_tag],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<i64>>(2)?, r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?, r.get::<_, String>(5)?)),
+            ).optional().map_err(|e| e.to_string())?;
+            if let Some((seq, project, issue, amount, award_kind, accomplishment)) = receipt {
+                if project.as_deref() != Some(project_id) || issue != issue_id
+                    || amount != coins as i64 || award_kind != kind.as_str()
+                    || accomplishment != summary
+                {
+                    return Err("idempotency_conflict: award key already belongs to a different award.".into());
+                }
+                return Ok((recipient, seq));
+            }
+        }
+        // Prevent double-minting TicketCompletion for the same (project_id, issue_id),
+        // and prevent duplicate replay of identical non-bonus awards on the same issue + persona + kind.
+        if !allow_bonus_duplicate {
             if let Some(iid) = issue_id {
-                let exists: i64 = store
-                    .db
-                    .query_row(
-                        "SELECT COUNT(*) FROM persona_accomplishments
-                         WHERE project_id=?1 AND issue_id=?2 AND award_kind='ticket_completion'",
-                        params![project_id, iid],
-                        |r| r.get(0),
-                    )
-                    .map_err(|e| e.to_string())?;
-                if exists > 0 {
-                    return Err(format!(
-                        "Ticket #{iid} already minted a TicketCompletion award in this project."
-                    ));
+                if kind == AwardKind::TicketCompletion {
+                    let exists: i64 = store
+                        .db
+                        .query_row(
+                            "SELECT COUNT(*) FROM persona_accomplishments
+                             WHERE project_id=?1 AND issue_id=?2 AND award_kind='ticket_completion'",
+                            params![project_id, iid],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if exists > 0 {
+                        return Err(format!(
+                            "Ticket #{iid} already minted a TicketCompletion award in this project."
+                        ));
+                    }
+                } else {
+                    let dup: i64 = store
+                        .db
+                        .query_row(
+                            "SELECT COUNT(*) FROM persona_accomplishments
+                             WHERE project_id=?1 AND issue_id=?2 AND persona_id=?3 AND award_kind=?4 AND summary=?5",
+                            params![project_id, iid, recipient.persona_id, kind.as_str(), summary],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if dup > 0 {
+                        return Err(format!(
+                            "Duplicate replay blocked: persona '{}' already received this {} award on ticket #{iid}.",
+                            recipient.display_name,
+                            kind.as_str()
+                        ));
+                    }
                 }
             }
         }
@@ -189,6 +270,8 @@ pub fn award_verified_coins(
             AwardKind::InvestigationOrIntegrity => "IntegrityInvestigationAward",
             _ => "TicketCoinAward",
         };
+        let meta_json = clean_idem
+            .map(|ikey| format!("{{\"idempotency_key\":{}}}", serde_json::json!(ikey)));
         let seq = store.append_event(
             ev_kind,
             &recipient.persona_id,
@@ -199,7 +282,7 @@ pub fn award_verified_coins(
             0,
             actor_id,
             Some(&summary),
-            None,
+            meta_json.as_deref(),
         )?;
         store
             .db

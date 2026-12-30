@@ -28,15 +28,85 @@ pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
         };
         let input = value("input_tokens", "inputTokens");
         let output = value("output_tokens", "outputTokens");
-        let total =
-            value("total_tokens", "totalTokens").or_else(|| Some(input?.saturating_add(output?)));
-        let limits = update
+        let cached = value("cached_tokens", "cachedTokens")
+            .or_else(|| value("cache_read_input_tokens", "cacheReadInputTokens"));
+        let reasoning = value("reasoning_tokens", "reasoningTokens");
+        let reported_total = value("total_tokens", "totalTokens");
+        let total = burn::effective_cumulative_total(input, output, reported_total);
+        let lim_obj = update
             .get("rateLimits")
             .or_else(|| update.get("rate_limits"))
             .or_else(|| kind.starts_with("rate_limit").then_some(update))
-            .filter(|v| v.is_object())
-            .map(Value::to_string);
+            .filter(|v| v.is_object());
+        let limits = lim_obj.map(Value::to_string);
         let j = open(path, false)?;
+        let session_matches =
+            j.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM todo_runs WHERE run=?1 AND session=?2)",
+                params![run, event["params"]["sessionId"].as_str()],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap_or(false);
+        if !session_matches {
+            continue;
+        }
+        {
+            let sdir = path.parent().and_then(|p| p.parent());
+            let rem_pct = lim_obj.and_then(|l| {
+                l.get("remaining_pct")
+                    .or_else(|| l.get("remainingPct"))
+                    .or_else(|| l.get("remaining_percent"))
+                    .and_then(Value::as_f64)
+            });
+            let rem_units = lim_obj.and_then(|l| l["remaining"].as_i64());
+            let lim_units = lim_obj.and_then(|l| {
+                l.get("limit")
+                    .or_else(|| l.get("quota_limit"))
+                    .and_then(Value::as_i64)
+            });
+            let reset_ms = lim_obj.and_then(|l| {
+                l.get("reset_at_ms")
+                    .or_else(|| l.get("resetAtMs"))
+                    .and_then(Value::as_i64)
+            });
+            burn::ingest_observation(
+                &j,
+                sdir,
+                &burn::UsageObservation {
+                    run: Some(run),
+                    session_id: event["params"]["sessionId"].as_str().map(str::to_string),
+                    counter_id: update["counterId"]
+                        .as_str()
+                        .or_else(|| update["counter_id"].as_str())
+                        .map(str::to_string),
+                    provider: update["provider"].as_str().map(str::to_string),
+                    model: update["model"]
+                        .as_str()
+                        .or_else(|| update["modelId"].as_str())
+                        .map(str::to_string),
+                    model_version: update["modelVersion"]
+                        .as_str()
+                        .or_else(|| update["model_version"].as_str())
+                        .map(str::to_string),
+                    reasoning_effort: update["reasoningEffort"]
+                        .as_str()
+                        .or_else(|| update["reasoning_effort"].as_str())
+                        .map(str::to_string),
+                    input_tokens: input,
+                    output_tokens: output,
+                    cached_tokens: cached,
+                    reasoning_tokens: reasoning,
+                    total_tokens: reported_total,
+                    context_used: update["used"].as_i64(),
+                    context_size: update["size"].as_i64(),
+                    remaining_pct: rem_pct,
+                    remaining_units: rem_units,
+                    limit_units: lim_units,
+                    reset_at_ms: reset_ms,
+                    ..Default::default()
+                },
+            )?;
+        }
         if let Some(ref lim_str) = limits {
             if let Ok(lim_val) = serde_json::from_str::<Value>(lim_str) {
                 let remaining = lim_val["remaining"].as_i64();
@@ -45,9 +115,8 @@ pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
                     _ => None,
                 };
                 if remaining.is_some() || ctx_headroom.is_some() {
-                    if let Ok(agent_name) = j
-                        .db
-                        .query_row("SELECT agent FROM todo_runs WHERE run=?", [run], |r| {
+                    if let Ok(agent_name) =
+                        j.db.query_row("SELECT agent FROM todo_runs WHERE run=?", [run], |r| {
                             r.get::<_, String>(0)
                         })
                     {
@@ -157,6 +226,33 @@ impl Journal {
         }
         data["harness_stats"] = telemetry::summarize(self).unwrap_or_else(|_| json!([]));
         data["pool_quota"] = pool::pool_summary(self).unwrap_or_else(|_| json!([]));
+        if let Ok(burn_rep) = burn_rollup::compute_burn_report(self, &[], None, None) {
+            let has_burn_data = burn_rep["billed_usage"]["total_tokens"]
+                .as_i64()
+                .unwrap_or(0)
+                > 0
+                || burn_rep["quota_pools"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+                || burn_rep["context_occupancy"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+                || burn_rep["reporter_coverage"]["active_runs_total"]
+                    .as_i64()
+                    .unwrap_or(0)
+                    > 0;
+            data["burn"] = if has_burn_data {
+                burn_rep
+            } else {
+                json!({
+                    "window_sec": burn_rollup::DEFAULT_WINDOW_SEC,
+                    "billed_usage": { "team_tokens_per_min": 0.0, "total_tokens": 0 },
+                    "quota_pools": [],
+                    "context_occupancy": [],
+                    "reporter_coverage": { "active_runs_total": 0, "active_runs_reporting": 0, "coverage_complete": true }
+                })
+            };
+        }
         let limits:Option<String>=self.db.query_row("SELECT limits FROM todo_usage u JOIN todo_runs r USING(run) WHERE r.owner=(SELECT owner FROM todo_settings) AND limits IS NOT NULL ORDER BY changed_ms DESC,run DESC LIMIT 1",[],|r|r.get(0)).optional().map_err(failure)?;
         data["rate_limits"] = limits
             .and_then(|s| serde_json::from_str(&s).ok())

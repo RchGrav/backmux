@@ -75,4 +75,18 @@ Track project issues
   related <id> <other>      Link two related issues.
   block|unblock <id> <other>    Require or remove a prerequisite.
 
-  See docs/todo.md for states, adapter settings and skill deployment.
+Performance and capacity
+
+  backmux api todo.burn '{"window_sec":300}'
+                            Read rolling tokens/min and shared quota windows.
+  backmux api todo.performance '{"by":"model"}'
+                            Compare observed outcomes and missing data.
+  backmux api todo.route '{"issue_id":1}'
+                            Inspect provider/model selection and rationale.
+  backmux agents economy    Inspect issuance, balances, sinks and prices.
+
+  Usage is unknown until reported. Provider quota, context occupancy and
+  token totals use separate units. Native providers may need an external
+  reporter using todo.observe_usage. Use api help for each method's schema.
+
+  See docs/todo.md for states, routing, usage and skill deployment.

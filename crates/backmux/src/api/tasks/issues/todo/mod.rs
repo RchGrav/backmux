@@ -1,23 +1,49 @@
 //! One project journal for manual issue work and supervised ACP attempts.
 mod activity;
 mod assets;
+pub(crate) mod attribution;
+mod attribution_family;
+mod attribution_hooks;
+mod attribution_queries;
 pub(crate) mod auto_replicate;
+pub(crate) mod burn;
+mod burn_ingest;
+mod burn_rollup;
 mod cluster;
+mod perf_api;
 mod pool;
 mod queue;
+mod quota_pools;
 mod replay;
 mod replicate;
 mod replicate_apply;
 #[cfg(test)]
 mod replicate_tests;
 mod review_lane;
+pub(crate) mod routing;
+mod routing_demands;
 mod skills;
 mod snapshot;
 pub(crate) mod state_norm;
 mod supervisor;
 pub(crate) mod supervisor_gate;
+pub(crate) mod supervisor_identity;
 mod sync;
 mod telemetry;
+#[cfg(test)]
+mod tests_attribution_edges;
+#[cfg(test)]
+mod tests_issue_186_and_tracks;
+#[cfg(test)]
+mod tests_p1_p3_and_186;
+#[cfg(test)]
+mod tests_p2_counter_edges;
+#[cfg(test)]
+mod tests_p2_p3_burn_routing;
+#[cfg(test)]
+mod tests_p3_routing;
+#[cfg(test)]
+mod tests_routing_selection;
 mod tickets;
 mod tracker;
 mod views;
@@ -62,7 +88,7 @@ CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
 
-const TODO_SCHEMA_VERSION: i64 = 1;
+const TODO_SCHEMA_VERSION: i64 = 2;
 
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
@@ -70,7 +96,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
         let ready: bool = j
             .db
             .query_row(
-                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_cluster_meta') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_assignee_history') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_tickets') WHERE name='supervisor_id') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_sync_meta') WHERE name='project_id')",
+                "SELECT (SELECT user_version FROM pragma_user_version)=?1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_issue_events_origin') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_cluster_meta') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_assignee_history') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_attempts') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_attempts') WHERE name='track') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_counter_state') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_ticket_routing') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_tickets') WHERE name='supervisor_id') AND EXISTS(SELECT 1 FROM pragma_table_info('todo_sync_meta') WHERE name='project_id')",
                 [TODO_SCHEMA_VERSION],
                 |r| r.get(0),
             )
@@ -86,6 +112,9 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     j.db.execute_batch(TABLES).map_err(failure)?;
     j.db.execute_batch(pool::SCHEMA).map_err(failure)?;
     j.db.execute_batch(telemetry::SCHEMA).map_err(failure)?;
+    attribution::ensure_schema(&j)?;
+    j.db.execute_batch(burn::SCHEMA).map_err(failure)?;
+    j.db.execute_batch(routing::SCHEMA).map_err(failure)?;
     replicate::ensure_schema(&j)?;
     cluster::ensure_schema(&j)?;
     if j.is_persistent() {
@@ -93,6 +122,16 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
             .map_err(failure)?;
     }
     Ok(j)
+}
+fn project_for(r: &Runner<'_>, project_arg: Option<&str>) -> Result<Project> {
+    if project_arg
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some()
+    {
+        return r.resolve_project_for(project_arg);
+    }
+    project(r)
 }
 fn project(r: &Runner<'_>) -> Result<Project> {
     r.config
@@ -130,6 +169,54 @@ pub(in crate::api) fn verify_supervisor_award_authority(
     supervisor_gate::verify_supervisor_award_authority(&j, issue_id, actor)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(in crate::api) fn record_award_in_todo_journal(
+    path: &Path,
+    tx_key: &str,
+    issue_id: i64,
+    persona_id: &str,
+    persona_name: Option<&str>,
+    coins: u64,
+    award_kind: &str,
+    reason: &str,
+    supervisor_id: Option<&str>,
+    event_seq: Option<i64>,
+) -> Result<bool> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let j = open(path, false)?;
+    j.transaction(|| {
+        attribution::link_coin_award_idempotent(
+            &j,
+            tx_key,
+            issue_id,
+            persona_id,
+            persona_name,
+            coins,
+            award_kind,
+            reason,
+            supervisor_id,
+            event_seq,
+        )
+    })
+}
+
+pub(in crate::api) fn open_bounty_summary(path: &Path) -> Result<(i64, i64)> {
+    if !path.is_file() {
+        return Ok((0, 0));
+    }
+    let j = open(path, false)?;
+    j.db.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(COALESCE(t.coin_bounty, CASE lower(i.priority) WHEN 'low' THEN 5 WHEN 'high' THEN 20 WHEN 'critical' THEN 30 ELSE 10 END)), 0)
+         FROM issues i JOIN todo_tickets t ON i.id = t.issue
+         WHERE lower(i.state) NOT IN ('done','closed','duplicate','cancelled','canceled')",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .map_err(failure)
+}
+
 /// Ensure a registered project's isolated Todo SQLite journal (`<store>/tasks/<scope>.sqlite`)
 /// opens cleanly with the current Todo schema and persisted `project_id`.
 pub(in crate::api) fn ensure_project_journal(store_dir: &Path, proj: &Project) -> Result<()> {
@@ -155,6 +242,16 @@ impl Runner<'_> {
         if let Some(mask) = self.masker {
             mask_json_value(&mut args, mask);
         }
+        if let Some(raw_sup) = args["supervisor"].as_str().map(str::to_owned) {
+            let norm = supervisor_identity::normalize_supervisor_selector(
+                &self.config.store_dir,
+                self.local_processes(""),
+                &raw_sup,
+            );
+            args["supervisor"] = json!(norm);
+        }
+        // Registry resolution reads ticket counts, so resolve before locking a journal.
+        let proj = project_for(self, x["project"].as_str()).ok();
         let j = open(path, relay.is_none())?;
         let (actor, human) = if let Some(run) = relay {
             let execution: String =
@@ -188,7 +285,6 @@ impl Runner<'_> {
             (actor, human)
         };
         if relay.is_none() && self.operation.is_none_or(|op| op.admit_effect(name)) {
-            let proj = project(self).ok();
             drop(j);
             let mut res = cluster::route_todo_mutation(
                 &self.config.store_dir,
@@ -221,7 +317,6 @@ impl Runner<'_> {
             let _ = cluster::refresh_hash_chain(&j);
             Ok(out)
         })?;
-        let proj = project(self).ok();
         supervisor_gate::maybe_award_on_done(
             &self.config.store_dir,
             proj.as_ref(),
@@ -247,17 +342,15 @@ impl Runner<'_> {
             return serde_json::from_str(&text).map_err(|_| invalid("Invalid stored JSON."));
         }
         let p = project(self)?;
-        Ok(
-            workflow::load_tracker(&p.root, &workflow::cwd(self, &p))
-                .unwrap_or_default(),
-        )
+        Ok(workflow::load_tracker(&p.root, &workflow::cwd(self, &p)).unwrap_or_default())
     }
-    pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
+    pub(crate) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
         if let Ok(workspace) = std::env::var("BACKMUX_TODO_WORKSPACE") {
             return supervisor::forward(&workspace, name, x);
         }
         let action = name.strip_prefix("todo.").unwrap_or_default();
-        let path = self.task_path()?;
+        let proj_sel = x["project"].as_str();
+        let path = self.task_path_for(proj_sel)?;
         let mut data = match action {
             "list" => {
                 let j = open(&path, false)?;
@@ -300,9 +393,23 @@ impl Runner<'_> {
                 j.dashboard(x, &path, &self.tracker(&j)?)?
             }
             "runs" => open(&path, false)?.runs(x)?,
+            "attribute" => perf_api::handle_attribute(self, &path, x)?,
+            "performance" => perf_api::handle_performance(
+                self,
+                &path,
+                project_for(self, proj_sel).ok().as_ref(),
+                x,
+            )?,
+            "observe_usage" => perf_api::handle_observe_usage(self, &path, x)?,
+            "burn" => {
+                perf_api::handle_burn(self, &path, project_for(self, proj_sel).ok().as_ref(), x)?
+            }
+            "route" => {
+                perf_api::handle_route(self, &path, project_for(self, proj_sel).ok().as_ref(), x)?
+            }
             "replay" => replay::resolve(self, &open(&path, false)?, x)?,
             "export" => {
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 let j = open(&path, false)?;
                 sync::export(self, &j, &p, x)?
             }
@@ -316,38 +423,34 @@ impl Runner<'_> {
                     ));
                 }
                 if self.operation.is_some_and(|op| !op.admit_effect(name)) {
-                    return Err(Reply::fail(
-                        "cancelled",
-                        "Ticket import cancelled.",
-                        name,
-                    ));
+                    return Err(Reply::fail("cancelled", "Ticket import cancelled.", name));
                 }
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 let j = open(&path, true)?;
                 sync::import(&j, &p, x)?
             }
             "sync" => {
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 replicate::dispatch(self, &path, &p, x)?
             }
             "master" => {
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 cluster::master_dispatch(self, &path, &p, x)?
             }
             "checkout" => {
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 cluster::checkout_dispatch(self, &path, &p, x)?
             }
             "unlock" => {
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 cluster::unlock_dispatch(self, &path, &p, x)?
             }
             "cluster_rpc" => {
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 cluster::cluster_rpc_dispatch(self, &path, &p, x)?
             }
             "preview" => {
-                let p = project(self)?;
+                let p = project_for(self, proj_sel)?;
                 if x["workflow"].as_str().is_some_and(|s| {
                     s != "builtin" && (!s.starts_with("WORKFLOW") || s.contains('/'))
                 }) && !self.issue_reviewer(&self.participant()?)

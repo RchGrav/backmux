@@ -226,6 +226,7 @@ fn universal_47_harness_and_shell_hosted_launch_reincarnates_injects_env_and_ren
 
     let res = runner
         .prepare_persona_launch_plan(&mut plan)
+        .expect("persona preparation must succeed")
         .expect("shell-hosted codex launch must pre-claim/reincarnate regal_fleet");
     assert!(res.reincarnated);
     assert_eq!(res.account.persona_id, "ag_111111111111");

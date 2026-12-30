@@ -88,7 +88,54 @@ impl Journal {
             row["issue_identifier"] = json!(format!("BM-{}", row["id"]));
             row["session_id"] = row["session"].clone();
             row["steps"] = json!(events);
-            row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
+            let run_num = row["run"].as_i64().unwrap();
+            row["tokens"] = self.usage(run_num)?;
+            if let Ok(Some((
+                pid,
+                prov,
+                rmod,
+                mver,
+                eff,
+                fam,
+                comp,
+                rat,
+                esc,
+                ov,
+            ))) = self
+                .db
+                .query_row(
+                    "SELECT persona_id,provider,resolved_model,model_version,reasoning_effort,
+                            task_family,complexity,selection_rationale,escalated_from,operator_override
+                     FROM todo_attempts WHERE run=?1 LIMIT 1",
+                    [run_num],
+                    |r| {
+                        Ok((
+                            r.get::<_, Option<String>>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, Option<String>>(6)?,
+                            r.get::<_, Option<String>>(7)?,
+                            r.get::<_, Option<String>>(8)?,
+                            r.get::<_, i64>(9)? != 0,
+                        ))
+                    },
+                )
+                .optional()
+            {
+                row["persona_id"] = json!(pid);
+                row["provider"] = json!(prov);
+                row["resolved_model"] = json!(rmod);
+                row["model_version"] = json!(mver);
+                row["reasoning_effort"] = json!(eff);
+                row["task_family"] = json!(fam);
+                row["complexity"] = json!(comp);
+                row["selection_rationale"] = json!(rat);
+                row["escalated_from"] = json!(esc);
+                row["operator_override"] = json!(ov);
+            }
         }
         Ok(page(rows, x, "run", "runs"))
     }

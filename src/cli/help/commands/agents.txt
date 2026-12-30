@@ -1,21 +1,52 @@
-backmux agents - Persistent agent personas, coin ledger, autonomy perks, and accomplishments
+usage: backmux agents <action> [<args>...]
 
-Usage
-  backmux agents leaderboard [--all|--active] [--by lifetime|balance] [--limit N] [--json]
-  backmux agents dossier [<name|persona_id>] [--self] [--brief] [--search "<keywords>"] [--json]
-  backmux agents note-self "<short lesson>"
-  backmux agents transfer <to_persona> <coins> [--memo "<reason>"]
-  backmux agents gift <to_persona> <coins> [--memo "<reason>"]
-  backmux agents consolidate <from_persona> --into <to_persona>
-  backmux agents rename <new_name>              (alias: backmux rename --self <new_name>, 15 coins)
-  backmux agents color [--self] <color>         (10 coins; 0..255 or cyan|gold|emerald|coral|violet|amber|crimson|sky)
-  backmux agents workspace [--self]             (20 coins once; persistent private <store>/workspaces/<persona_id>/)
-  backmux agents claim-ticket <issue_id>        (15 coins; claim an open, unassigned, unblocked Todo ticket)
-  backmux agents team <team_name> [--emblem E]  (30 coins to establish a team; 10 coins to join or set emblem)
-  backmux agents propose-independent <slug> --title "<title>" [--scratch] [--note "..."]  (50 coins; --scratch 25 coins)
-  backmux agents award <to> --coins N --accomplishment "<1-line>" [--kind completion|integrity|supervision] [--issue ID]
+Persistent agent personas, coin ledger, autonomy perks, and accomplishments
 
-Notes
-  - Balances, lifetime earnings, teams, and Supervisor accomplishments are global across projects and sync via `backmux todo sync`.
-  - Notes to Future Self (`note-self`) are strictly isolated per canonical project_id and never leak across projects.
-  - Reincarnation costs 10 spendable coins per equal-seat draw with bounded heat/skip decay (`+10` winner, `-5` skipped).
+Inspect personas
+  leaderboard [--all|--active] [--by lifetime|balance] [--limit <n>]
+  dossier [<id_or_name>] [--self] [--brief] [--search <keywords>]
+  economy [-C|--project <dir|name>]
+  performance [--by persona|model|track|assignment] [--persona <id_or_name>]
+              [--family <family>] [--role implementer|reviewer|supervisor]
+              [--track <track>] [--language <language>] [--issue <id>]
+              [--min-samples <n>] [-C|--project <dir|name>]
+
+  Add --json to these reports. Economy shows issuance, balances, sinks and
+  current reward prices. It preserves historical awards and does not set
+  coin/token exchange rates or change prices. Performance shows sample sizes
+  and missing observations; insufficient evidence leaves winners undetermined.
+
+Choose a returning persona
+  resurrect --persona <id_or_name> [--run <process_id>] [--issue <id>]
+            [--thread <thread_id>] [-C|--project <dir|name>] [--json]
+
+  A positional <id_or_name> is also accepted. An operator or bound ticket
+  supervisor can select a persona; supervisors supply --issue. Conflicting
+  live leases are rejected. Restoration preserves history and lifetime coins.
+  Funded reentry costs 10 spendable coins. Explicit selection can also restore
+  an unfunded persona. Unselected launches retain the weighted lottery:
+  one seat per eligible persona, with odds adjusted by heat and skipped draws.
+
+Maintain history and coins
+  note-self <short lesson>
+  transfer <to_persona> <coins> [--memo <reason>]   (alias: gift)
+  consolidate <from_persona> --into <to_persona>
+  award <to> --coins <n> --accomplishment <one-line>
+        [--kind completion|integrity|supervision] [--issue <id>]
+
+  Balances, lifetime earnings, teams and accomplishments are global across
+  projects and sync via backmux todo sync. Notes to Future Self are isolated
+  per canonical project ID. Replaying a ticket award does not award twice.
+
+Spend coins on autonomy perks
+  rename <new_name>                  15 coins; alias: rename --self <new_name>
+  color [--self] <color>             10 coins; 0..255 or a named color
+  workspace [--self]                 20 coins once; private persistent folder
+  claim-ticket <issue_id>            15 coins; open, unassigned, unblocked Todo
+  team <team_name> [--emblem <text>]  30 coins to establish; 10 to join/emblem
+  propose-independent <slug> --title <title> [--scratch] [--note <text>]
+                                    50 coins; --scratch costs 25 coins
+
+  Colors: cyan, gold, emerald, coral, violet, amber, crimson, sky.
+  Workspaces live at <store>/workspaces/<persona_id>/.
+  See docs/todo.md for attribution, provider usage and routing.

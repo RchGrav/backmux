@@ -16,7 +16,10 @@ fn wait_for_worker(panel: &mut TodoPanel) {
     };
     let rc = unsafe { libc::poll(&mut pfd, 1, 5000) };
     assert_eq!(rc, 1, "expected wake pipe readiness on TodoPanel worker");
-    assert!(panel.on_ready(0), "expected on_ready to apply worker result");
+    assert!(
+        panel.on_ready(0),
+        "expected on_ready to apply worker result"
+    );
 }
 
 fn setup_store_and_project() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
@@ -217,7 +220,10 @@ fn store_logs_and_runs_writes_do_not_wake_todo_panel() {
         })
         .collect();
     let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, 50) };
-    assert_eq!(rc, 0, "store/logs and store/runs writes must not wake TodoPanel");
+    assert_eq!(
+        rc, 0,
+        "store/logs and store/runs writes must not wake TodoPanel"
+    );
     assert!(!panel.on_ready(0));
 }
 
@@ -284,7 +290,10 @@ fn ro_db_coordinates_sqlite_lock_with_concurrent_writers_without_sqlite_busy() {
     }
     stop.store(true, Ordering::Release);
     let reads = reader.join().unwrap();
-    assert!(reads >= 20, "expected >=20 concurrent RoDb reads, got {reads}");
+    assert!(
+        reads >= 20,
+        "expected >=20 concurrent RoDb reads, got {reads}"
+    );
 }
 
 #[test]
@@ -428,7 +437,7 @@ fn schema_user_version_fast_path_preserves_event_origin_columns() {
     let uv: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(uv, 1);
+    assert_eq!(uv, 2);
 
     let missing_origin: i64 = conn
         .query_row(
@@ -440,9 +449,42 @@ fn schema_user_version_fast_path_preserves_event_origin_columns() {
     assert_eq!(missing_origin, 0);
 
     let total_events: i64 = conn
-        .query_row("SELECT count(*) FROM issue_events WHERE issue=?", [id], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT count(*) FROM issue_events WHERE issue=?",
+            [id],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(total_events, 2);
+}
+
+#[test]
+fn usage_summary_keeps_every_token_count_at_supported_detail_widths() {
+    let (_dir, store, proj) = setup_store_and_project();
+    let mut panel = TodoPanel::new(store, Some(proj));
+    panel.status = json!({"burn":{"window_sec":300,"billed_usage":{
+        "team_tokens_per_min":1200.0,"total_tokens":6000,
+        "input_tokens":4000,"output_tokens":2000,"cached_tokens":1234,
+        "reasoning_tokens":567
+    }}});
+    for width in [44, 64, 83] {
+        let mut lines = Vec::new();
+        panel.append_usage_detail(&mut lines, 1, width);
+        let summary = lines
+            .iter()
+            .skip(1)
+            .take_while(|(line, _, _)| line.starts_with("  "));
+        let mut text = String::new();
+        for (line, _, _) in summary {
+            assert!(unicode_width::UnicodeWidthStr::width(line.as_str()) <= width);
+            text.push_str(line);
+            text.push(' ');
+        }
+        for expected in ["1200.0", "6000", "4000", "2000", "1234", "567"] {
+            assert!(
+                text.contains(expected),
+                "missing {expected} at width {width}: {text}"
+            );
+        }
+    }
 }

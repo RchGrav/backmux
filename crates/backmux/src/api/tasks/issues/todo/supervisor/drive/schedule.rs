@@ -207,9 +207,7 @@ impl Schedule {
         let is_agent_review = state == "agent review";
         let is_supervisor_review = state == "supervisor review";
         let is_review = is_agent_review || is_supervisor_review;
-        if is_agent_review
-            && review_lane::escalate_if_flagged(&j, id, &flow.review, c.actor)?
-        {
+        if is_agent_review && review_lane::escalate_if_flagged(&j, id, &flow.review, c.actor)? {
             self.waiting.remove(&id);
             return Ok(None);
         }
@@ -219,9 +217,7 @@ impl Schedule {
         } else {
             None
         };
-        if is_agent_review
-            && escalate_if_no_reviewer(&j, id, flow, exclude.as_deref(), c.actor)?
-        {
+        if is_agent_review && escalate_if_no_reviewer(&j, id, flow, exclude.as_deref(), c.actor)? {
             self.waiting.remove(&id);
             return Ok(None);
         }
@@ -263,9 +259,12 @@ impl Schedule {
             } else {
                 pool::HarnessRole::Worker
             };
-            let Some(entry) = pool::select_entry_with_hosts(
+            let sdir = c.path.parent().and_then(|p| p.parent());
+            let Some(routed) = routing::select_for_assignment(
                 &flow.pool,
                 &j,
+                sdir,
+                id,
                 wanted_role,
                 &active_counts,
                 &host_counts,
@@ -273,6 +272,7 @@ impl Schedule {
                 exclude.as_deref(),
                 remaining_subtasks,
                 flow.review.require_distinct_reviewer,
+                None,
             ) else {
                 if let Some(r) = retry {
                     r.defer(&flow.limits);
@@ -283,10 +283,21 @@ impl Schedule {
                 }
                 return Ok(None);
             };
+            let entry = &routed.chosen_entry;
             let chosen_host = entry.host.clone().or_else(|| host.clone());
             let mut a = c.args.clone();
             a["agent_name"] = json!(entry.name);
             a["runner"] = json!("native");
+            a["provider"] = json!(routed.provider);
+            a["target_model"] = json!(routed.target_model);
+            a["reasoning_effort"] = json!(routed.reasoning_effort);
+            a["quota_pool"] = json!(routed.quota_pool);
+            a["persona_id"] = json!(routed.persona_id.or(routed.persona_name));
+            a["task_family"] = json!(routed.demands.task_family);
+            a["complexity"] = json!(routed.demands.complexity);
+            a["selection_rationale"] = json!(routed.rationale);
+            a["escalated_from"] = json!(routed.demands.escalated_from);
+            a["operator_override"] = json!(routed.operator_override);
             if let Some(h) = &entry.harness {
                 a["harness"] = json!(h);
             } else {
@@ -469,10 +480,14 @@ mod tests {
             .unwrap()["issue"]["id"]
             .as_i64()
             .unwrap();
-        assert!(
-            escalate_if_no_reviewer(&j, worker_id, &worker_pool_flow, Some("worker-only"), &actor)
-                .unwrap()
-        );
+        assert!(escalate_if_no_reviewer(
+            &j,
+            worker_id,
+            &worker_pool_flow,
+            Some("worker-only"),
+            &actor
+        )
+        .unwrap());
         assert_eq!(j.summary(worker_id).unwrap()["state"], "Human Review");
     }
 

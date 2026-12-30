@@ -345,6 +345,102 @@ Todo timestamps use Unix milliseconds. The ACP recorder converts its own
 event times to Unix nanoseconds for libth. Match the execution and session
 before comparing timestamps. A supervisor event can occur between frames.
 
+### Persona continuity, usage and routing
+
+A persona is a persistent identity, separate from its harness, provider and
+model. `backmux agents dossier <id_or_name>` shows its accomplishments and
+project-scoped notes. Supervisor bindings accept a Backmux process ID or its
+recorded display name; authorization resolves that identity before comparing
+it with the caller. Completion awards deduplicate by project, ticket, persona
+and award kind. Replaying the same award does not mint another copy.
+
+Use the performance report to inspect observations before choosing a model:
+
+```sh
+backmux agents performance --by model --family implementation --json
+backmux agents performance --by persona --persona amber_sentinel --json
+backmux api todo.performance '{"by":"assignment","issue_id":203}'
+backmux agents economy --json
+```
+
+`todo.attribute` records an attempt's persona, role, provider, resolved model,
+reasoning effort, task family, complexity, timestamps, review findings, rework
+and outcome. Use `attempt_id` to update the same attempt, or a stable
+`external_key` when importing it. Actual reported model changes retain model
+intervals. Implementer and reviewer contributions remain separate. Performance
+reports show sample sizes and missing observations; insufficient evidence
+leaves a winner undetermined. A requested model is not evidence of which model
+actually ran. Provide resolved model/version information from the harness or
+provider response, and leave unavailable fields unknown.
+
+The economy report reads global issuance, circulating balances, spending,
+transfers, existing reward prices and affordability; open bounty totals are
+scoped to the selected project. Historical awards and lifetime earnings remain
+intact. It neither establishes an exchange rate between coins, tokens and
+provider percentages nor changes prices automatically.
+
+An operator or bound ticket supervisor can choose a returning persona with
+`backmux agents resurrect --persona <id_or_name> --run <process_id>
+--issue <ticket_id>` (the positional persona form is also accepted).
+A conflicting live lease is rejected. The existing weighted lottery remains
+available for launches without an explicit persona selection. Reentry spends
+10 coins when funded; an explicit selection can restore an unfunded persona
+without making its balance negative. Restoration preserves accomplishments,
+project notes and lifetime earnings. Local `process.launch` calls accept an
+authorized `BACKMUX_PERSONA_ID` with ticket context and reject invalid or busy
+selections before launch. Remote native launches through SSH still bypass
+persona reservation; their environment alone does not prove a restored lease.
+
+`todo.status` includes a rolling `burn` report, also available through
+`todo.burn`, MCP and the Todo usage detail view:
+
+```sh
+backmux api todo.burn '{"window_sec":300}'
+backmux api todo.route '{"issue_id":203}'
+```
+
+Token rates sum observed increments over one common wall-time window, including
+completed runs that contributed during that window. Reports group by run,
+persona, provider, model and supervisor. Input, output, cached and reasoning
+counts remain separate; cached/reasoning subsets are not added twice to a
+reported total. Provider quota windows and their reset times are separate from
+token totals and context occupancy. Agents using the same account window must
+share a `quota_pool`; their remaining capacity is counted once. Percentage-point
+burn requires successive observations within the same reset epoch; one sample
+only establishes a remaining budget. A reset deadline passing leaves capacity
+unknown until another observation arrives. Sample ages, missing reporters and
+unmeasured initial or completion-only observations expose coverage limits.
+
+Collection depends on reported evidence. ACP usage notifications feed the
+collector; native runners can import `.backmux-quota.json` when a run completes.
+External reporters can send cumulative counters and quota samples through
+`todo.observe_usage`. Use a stable `counter_key`, or `session_id` plus
+`counter_id`, across reconnects and host changes. Independent counters need
+distinct IDs. Preserve the original `ts_ms` when replaying a sample so a retry
+does not become a new observation. Mark a known zero start with `has_start_baseline`, a genuine reset
+with `explicit_reset`, and completion-only reporting with `completion_only`.
+Without a baseline, the first cumulative reading is unmeasured prior work.
+Backmux does not discover every native provider's live usage automatically.
+Zero totals or empty tables do not establish zero spend or a working telemetry
+pipeline.
+
+Configure the workflow `pool` with each entry's `harness`, `provider`, `model`,
+`reasoning_effort`, `cost_tier`, `quota_pool`, roles and concurrency limits.
+Use installed, authenticated harnesses and models available to those accounts.
+Routing favors economical settings for routine work and higher effort for
+architecture, concurrency and difficult reviews; failures and rework can
+escalate the next attempt. Depleted or rapidly burning shared quota pools can
+shift eligible work to another configured provider, including OpenAI/Codex.
+Unknown capacity is not an unlimited quota. Inspect `todo.route` for the
+selected candidate, task demands and rationale before applying an override.
+
+`todo.route` accepts `override_agent`, `override_provider`, `override_model`,
+`override_reasoning_effort` and `override_persona`. Without `apply`, these are
+preview-only. A human operator or the bound supervisor may persist them with
+`apply: true`, or remove them with `clear_override: true`. Explicit selections
+constrain routing; an exhausted or otherwise ineligible selection can leave no
+candidate. Check the recorded outcome and resolved model after execution.
+
 ### Updating the bundled skills
 
 The binary embeds the original seven source skill documents and

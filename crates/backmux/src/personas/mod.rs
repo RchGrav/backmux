@@ -6,6 +6,10 @@ pub mod briefing;
 #[cfg(feature = "ai")]
 pub mod cli;
 #[cfg(feature = "ai")]
+pub(crate) mod cli_extra;
+#[cfg(feature = "ai")]
+pub mod economy;
+#[cfg(feature = "ai")]
 pub mod help_read;
 #[cfg(feature = "ai")]
 pub mod launch_claim;
@@ -14,6 +18,8 @@ pub mod leases;
 pub mod lottery;
 #[cfg(feature = "ai")]
 mod notes;
+#[cfg(feature = "ai")]
+pub(crate) mod perk_dispatch;
 #[cfg(feature = "ai")]
 pub mod perks;
 #[cfg(feature = "ai")]

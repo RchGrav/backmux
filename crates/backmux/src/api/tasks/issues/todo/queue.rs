@@ -99,12 +99,31 @@ impl Journal {
         if let Some(target) = x["review_target"].as_str() {
             plan["review_target"] = json!(target);
         }
+        for key in [
+            "persona_id",
+            "provider",
+            "target_model",
+            "reasoning_effort",
+            "quota_pool",
+            "selection_rationale",
+            "escalated_from",
+            "task_family",
+            "complexity",
+        ] {
+            if let Some(s) = x[key].as_str() {
+                plan[key] = json!(s);
+            }
+        }
+        if let Some(ov) = x["operator_override"].as_bool() {
+            plan["operator_override"] = json!(ov);
+        }
         let agent = if let Some(name) = x["agent_name"].as_str() {
             if let Some(s) = x["harness"].as_str() {
                 plan["harness"] = json!(s);
                 if matches!(s, "codex" | "codex-acp") && plan["runner"] != "native" {
                     if let Some(config) = &flow.acp.codex_config {
-                        plan["command"] = json!(["@backmux-symphony-codex", json!(config).to_string()]);
+                        plan["command"] =
+                            json!(["@backmux-symphony-codex", json!(config).to_string()]);
                     }
                 }
             }
@@ -145,9 +164,47 @@ impl Journal {
         } else {
             last["task"].clone()
         };
+        let started_ts = now();
         self.db.execute("INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,workspace,prompt,task)
- VALUES(?,?,?,?,?,?,'running',?,?,?,?)",params![id,rev,ctx.owner,role,agent,attempt,now(),workspace.to_str(),"",task.as_str()]).map_err(failure)?;
+ VALUES(?,?,?,?,?,?,'running',?,?,?,?)",params![id,rev,ctx.owner,role,agent,attempt,started_ts,workspace.to_str(),"",task.as_str()]).map_err(failure)?;
         let run = self.db.last_insert_rowid();
+        let _ = attribution::upsert_attempt(
+            self,
+            ctx.path.parent().and_then(|p| p.parent()),
+            &attribution::AttemptRecordInput {
+                issue: id,
+                run: Some(run),
+                persona_selector: x["persona_id"].as_str().map(str::to_string),
+                role: Some(role.clone()),
+                harness: Some(agent.to_string()),
+                provider: x["provider"].as_str().map(str::to_string),
+                resolved_model: None,
+                model_version: None,
+                reasoning_effort: x["reasoning_effort"].as_str().map(str::to_string),
+                task_family: x["task_family"].as_str().map(str::to_string),
+                complexity: x["complexity"].as_str().map(str::to_string),
+                started_ms: Some(started_ts),
+                retries: Some(attempt),
+                selection_rationale: x["selection_rationale"].as_str().map(str::to_string),
+                escalated_from: x["escalated_from"].as_str().map(str::to_string),
+                operator_override: x["operator_override"].as_bool(),
+                ..Default::default()
+            },
+        );
+        burn::seed_run_baseline(
+            self,
+            run,
+            id,
+            started_ts,
+            &burn::UsageObservation {
+                persona_id: x["persona_id"].as_str().map(str::to_string),
+                harness: Some(agent.to_string()),
+                provider: x["provider"].as_str().map(str::to_string),
+                quota_pool: x["quota_pool"].as_str().map(str::to_string),
+                // Configured target is not evidence of the model that actually ran.
+                ..Default::default()
+            },
+        );
         if let Some(host) = x["host"].as_str() {
             self.db
                 .execute("INSERT INTO todo_hosts VALUES(?,?)", params![run, host])
@@ -184,12 +241,31 @@ impl Journal {
             detail["reason"] = json!(output.chars().take(512).collect::<String>());
         }
         self.run_event(run, actor, "todo.result", detail);
+        let fin_ts = now();
         self.db
             .execute(
                 "UPDATE todo_runs SET status=?,output=?,finished_ms=?,due_ms=? WHERE run=?",
-                params![status, output, now(), due, run],
+                params![status, output, fin_ts, due, run],
             )
             .map_err(failure)?;
+        let att_outcome = if matches!(status, "failed" | "retry") {
+            Some("failed")
+        } else {
+            None
+        };
+        let _ = self.db.execute(
+            "UPDATE todo_attempts
+             SET finished_ms=COALESCE(finished_ms, ?1),
+                 outcome=CASE WHEN ?2 IS NOT NULL AND outcome='in_progress' THEN ?2 ELSE outcome END
+             WHERE run=?3",
+            params![fin_ts, att_outcome, run],
+        );
+        let _ = self.db.execute(
+            "UPDATE todo_attempt_models SET ended_ms=?1
+             WHERE attempt_id IN (SELECT attempt_id FROM todo_attempts WHERE run=?2)
+               AND ended_ms IS NULL",
+            params![fin_ts, run],
+        );
         Ok(())
     }
 }

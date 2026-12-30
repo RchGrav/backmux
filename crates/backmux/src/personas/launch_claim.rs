@@ -66,8 +66,18 @@ fn shell_script_invokes_harness(script: &str, trailing_args: &[String]) -> bool 
         while let Some(w) = words.next() {
             if matches!(
                 w,
-                "if" | "then" | "elif" | "else" | "fi" | "do" | "done" | "exec" | "env"
-                    | "command" | "nohup" | "true" | "false"
+                "if" | "then"
+                    | "elif"
+                    | "else"
+                    | "fi"
+                    | "do"
+                    | "done"
+                    | "exec"
+                    | "env"
+                    | "command"
+                    | "nohup"
+                    | "true"
+                    | "false"
             ) || w.contains('=')
             {
                 continue;
@@ -100,10 +110,7 @@ fn shell_script_invokes_harness(script: &str, trailing_args: &[String]) -> bool 
 /// directly, via explicit env markers (`BACKMUX_HARNESS`, `BACKMUX_PERSONA_LAUNCH`,
 /// `BACKMUX_HARNESS_THREAD_ID`, `BACKMUX_REGISTRY_ID`), or via a shell `-c` wrapper
 /// (without triggering on plain interactive `/bin/zsh` shells!).
-pub fn detect_persona_harness_launch(
-    argv: &[String],
-    env: &BTreeMap<String, String>,
-) -> bool {
+pub fn detect_persona_harness_launch(argv: &[String], env: &BTreeMap<String, String>) -> bool {
     let inline_env = extract_inline_env_from_argv(argv);
     let get_env = |k: &str| env.get(k).or_else(|| inline_env.get(k));
 
@@ -203,6 +210,16 @@ pub fn preclaim_persona_for_launch(
             if let Some(tid) = harness_thread_id.map(str::trim).filter(|s| !s.is_empty()) {
                 if let Some(existing_pid) = store.lookup_lease_by_thread(tid)? {
                     if let Some(acct) = store.get_by_id(&existing_pid)? {
+                        if let Some(exp) = explicit_persona.map(str::trim).filter(|s| !s.is_empty()) {
+                            let selected = store.resolve(exp)?
+                                .ok_or_else(|| format!("Unknown persona '{exp}'."))?;
+                            if selected.persona_id != acct.persona_id {
+                                return Err(format!(
+                                    "one_persona_per_thread: harness_thread_id '{tid}' is already leased to '{}'",
+                                    acct.persona_id
+                                ));
+                            }
+                        }
                         let snap = acct.clone();
                         store.bind_active_lease_with_pid(
                             &prov_run_id,
@@ -222,25 +239,91 @@ pub fn preclaim_persona_for_launch(
                 }
             }
             if let Some(exp) = explicit_persona.map(str::trim).filter(|s| !s.is_empty()) {
-                if let Some(acct) = store.resolve(exp)? {
-                    if acct.consolidated_into.is_none() {
-                        let snap = acct.clone();
-                        store.bind_active_lease_with_pid(
-                            &prov_run_id,
-                            &acct.persona_id,
-                            node_id,
-                            harness_thread_id,
-                            holder_pid,
-                        )?;
-                        return Ok((
-                            store.get_by_id(&acct.persona_id)?.unwrap(),
-                            false,
-                            false,
-                            vec![snap],
-                            Vec::new(),
-                        ));
-                    }
+                let acct = store
+                    .resolve(exp)?
+                    .ok_or_else(|| format!("Unknown persona '{exp}'."))?;
+                if let Some(ref into) = acct.consolidated_into {
+                    return Err(format!(
+                        "Persona '{}' is consolidated into '{into}'; select '{into}' instead.",
+                        acct.persona_id
+                    ));
                 }
+                store.verify_no_conflicting_lease(
+                    &acct.persona_id,
+                    &prov_run_id,
+                    harness_thread_id,
+                )?;
+                let snap = acct.clone();
+                let mut seqs = Vec::new();
+                let had_history = acct.reincarnations > 0
+                    || acct.lifetime_earned_coins > 0
+                    || acct.completed_tickets > 0;
+                if acct.status != super::PersonaStatus::Active && had_history {
+                    let debit = if acct.coin_balance >= REENTRY_COST {
+                        REENTRY_COST
+                    } else {
+                        0
+                    };
+                    let next_bal = acct.coin_balance.saturating_sub(debit);
+                    let next_reinc = acct.reincarnations.saturating_add(1);
+                    let next_heat = acct.recency_heat.saturating_add(10);
+                    let next_seq: i64 = store
+                        .db
+                        .query_row(
+                            "SELECT COALESCE(MAX(seq),0)+1 FROM persona_events",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(1);
+                    store
+                        .db
+                        .execute(
+                            "UPDATE personas
+                             SET coin_balance=?1, reincarnations=?2, recency_heat=?3,
+                                 skip_streak=0, last_selected_seq=?4, status='active', updated_ms=?5
+                             WHERE persona_id=?6",
+                            params![
+                                next_bal as i64,
+                                next_reinc as i64,
+                                next_heat as i64,
+                                next_seq,
+                                now_ms(),
+                                acct.persona_id
+                            ],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let ev_kind = if debit > 0 {
+                        "SupervisorResurrectionDebit"
+                    } else {
+                        "SupervisorChosenResurrection"
+                    };
+                    seqs.push(store.append_event(
+                        ev_kind,
+                        &acct.persona_id,
+                        None,
+                        None,
+                        None,
+                        -(debit as i64),
+                        10,
+                        node_id,
+                        Some("supervisor_chosen"),
+                        None,
+                    )?);
+                }
+                store.bind_active_lease_with_pid(
+                    &prov_run_id,
+                    &acct.persona_id,
+                    node_id,
+                    harness_thread_id,
+                    holder_pid,
+                )?;
+                return Ok((
+                    store.get_by_id(&acct.persona_id)?.unwrap(),
+                    had_history,
+                    false,
+                    vec![snap],
+                    seqs,
+                ));
             }
             let all = store.list_all()?;
             let next_seq: i64 = store

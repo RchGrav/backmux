@@ -2,13 +2,15 @@
 mod actions;
 mod data;
 mod input;
+#[cfg(test)]
+mod multiproject_tests;
 mod pointer;
 mod projects;
 mod proposals;
 mod render;
+mod render_detail;
+mod render_usage;
 mod ro_db;
-#[cfg(test)]
-mod multiproject_tests;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -98,10 +100,19 @@ impl DetailSubTab {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EditorMode {
     None,
-    Feedback { issue_id: i64, action: String, revision: i64, is_fix: bool },
-    NewIssue { field: usize }, // 0=title, 1=note, 2=blockedBy, 3=priority, 4=dest
+    Feedback {
+        issue_id: i64,
+        action: String,
+        revision: i64,
+        is_fix: bool,
+    },
+    NewIssue {
+        field: usize,
+    }, // 0=title, 1=note, 2=blockedBy, 3=priority, 4=dest
     Search,
-    ReplaySearch { target: String },
+    ReplaySearch {
+        target: String,
+    },
     ProjectSwitcher {
         selected: usize,
         adding: bool,
@@ -465,7 +476,10 @@ impl TodoPanel {
             return;
         }
         if let Some(cwd) = active_cwd {
-            if !cwd.as_os_str().is_empty() && cwd != self.project_root.as_path() && self.issues.is_empty() {
+            if !cwd.as_os_str().is_empty()
+                && cwd != self.project_root.as_path()
+                && self.issues.is_empty()
+            {
                 self.project_root = cwd.to_path_buf();
                 self.integration_branch = Project::integration_branch(&self.project_root)
                     .ok()

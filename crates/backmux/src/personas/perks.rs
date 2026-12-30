@@ -13,7 +13,9 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-pub use super::awards::{award_verified_coins, consolidate_persona, transfer_coins};
+pub use super::awards::{
+    award_verified_coins, award_verified_coins_with_key, consolidate_persona, transfer_coins,
+};
 pub use super::perks_extra::{
     debit_preferred_ticket_claim, existing_personal_workspace, finalize_persona_launch,
     is_default_harness_launch_name, personal_workspace_dir, preclaim_persona_for_launch,
@@ -271,7 +273,11 @@ pub fn propose_independent_project(
         if p.coin_balance < cost {
             return Err(format!(
                 "Independent {} costs {} coins; '{}' has {}.",
-                if scratch { "scratch creation" } else { "project" },
+                if scratch {
+                    "scratch creation"
+                } else {
+                    "project"
+                },
                 cost,
                 p.display_name,
                 p.coin_balance
@@ -300,7 +306,12 @@ pub fn propose_independent_project(
             0,
             actor_id,
             Some(&format!("independent:{clean_slug}:{clean_title}")),
-            None,
+            Some(
+                &json!({
+                    "perk": if scratch { "scratch_creation" } else { "independent_project" }
+                })
+                .to_string(),
+            ),
         )?;
         Ok(store.get_by_id(&p.persona_id)?.unwrap())
     })?;
@@ -376,6 +387,19 @@ pub fn claim_or_reincarnate_on_launch_with_pid(
     deterministic_seed: Option<u64>,
 ) -> Result<(PersonaAccount, bool), String> {
     let store = PersonaStore::open(store_dir, true)?;
+    if let Some(exp) = explicit_persona.map(str::trim).filter(|s| !s.is_empty()) {
+        let (updated, reinc, _) = store.resurrect_chosen_persona(
+            store_dir,
+            exp,
+            run_id,
+            node_id,
+            harness_thread_id,
+            pid,
+            true,
+            node_id,
+        )?;
+        return Ok((updated, reinc));
+    }
     store.transaction(|| {
         // Reclaim dead-PID / exited-record leases before inspecting thread locks or eligibility.
         let _ = store.reclaim_stale_leases(store_dir, node_id);
@@ -387,20 +411,6 @@ pub fn claim_or_reincarnate_on_launch_with_pid(
                         &acct.persona_id,
                         node_id,
                         Some(tid),
-                        pid,
-                    )?;
-                    return Ok((store.get_by_id(&acct.persona_id)?.unwrap(), false));
-                }
-            }
-        }
-        if let Some(exp) = explicit_persona.map(str::trim).filter(|s| !s.is_empty()) {
-            if let Some(acct) = store.resolve(exp)? {
-                if acct.consolidated_into.is_none() {
-                    store.bind_active_lease_with_pid(
-                        run_id,
-                        &acct.persona_id,
-                        node_id,
-                        harness_thread_id,
                         pid,
                     )?;
                     return Ok((store.get_by_id(&acct.persona_id)?.unwrap(), false));

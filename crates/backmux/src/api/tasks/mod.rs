@@ -1,8 +1,8 @@
 //! The host supplies both project membership and the participant. Action
 //! arguments can name a task but can never assign work to another caller.
 mod activity;
-pub(crate) mod issues;
 mod evidence;
+pub(crate) mod issues;
 mod receipts;
 pub(super) use receipts::{finish, Binding};
 mod store;
@@ -13,6 +13,71 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 impl Runner<'_> {
+    pub(in crate::api) fn resolve_project_for(
+        &self,
+        project_arg: Option<&str>,
+    ) -> Result<Project, Reply> {
+        let invalid = || {
+            Reply::fail(
+                "invalid_project",
+                "Cannot identify the caller's project and store.",
+                "task",
+            )
+        };
+        let default_cwd = self
+            .config
+            .caller
+            .cwd
+            .clone()
+            .or_else(|| std::env::current_dir().ok());
+        if let Some(sel) = project_arg.map(str::trim).filter(|s| !s.is_empty()) {
+            let root = if self.config.caller.operator || self.config.caller.local_account {
+                crate::api::projects::resolve_cli_project(
+                    &self.config.store_dir,
+                    default_cwd.as_deref(),
+                    sel,
+                )
+            } else {
+                crate::api::projects::resolve_registered_project_strict(
+                    &self.config.store_dir,
+                    default_cwd.as_deref(),
+                    sel,
+                )
+                .map(|p| p.root)
+            }
+            .map_err(|msg| Reply::fail("invalid_project", &msg, "todo"))?;
+            return Project::resolve(&root).ok_or_else(invalid);
+        }
+        let cwd = default_cwd.ok_or_else(invalid)?;
+        Project::resolve(&cwd).ok_or_else(invalid)
+    }
+
+    pub(in crate::api) fn task_path_for(
+        &self,
+        project_arg: Option<&str>,
+    ) -> Result<PathBuf, Reply> {
+        if project_arg
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+        {
+            return self.task_path();
+        }
+        if !self.config.store_dir.is_absolute() {
+            return Err(Reply::fail(
+                "invalid_project",
+                "Cannot identify the caller's project and store.",
+                "task",
+            ));
+        }
+        let project = self.resolve_project_for(project_arg)?;
+        Ok(self
+            .config
+            .store_dir
+            .join("tasks")
+            .join(format!("{}.sqlite", project.scope)))
+    }
+
     pub(in crate::api) fn task_path(&self) -> Result<PathBuf, Reply> {
         let invalid = || {
             Reply::fail(
@@ -31,7 +96,9 @@ impl Runner<'_> {
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .ok_or_else(invalid)?;
-        if let Some(journal)=issues::todo::workspace::journal(&self.config.store_dir.join("tasks"), &cwd){
+        if let Some(journal) =
+            issues::todo::workspace::journal(&self.config.store_dir.join("tasks"), &cwd)
+        {
             return Ok(journal);
         }
         let project = Project::resolve(&cwd).ok_or_else(invalid)?;

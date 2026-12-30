@@ -27,6 +27,9 @@ pub(crate) fn parse_agents_cli(args: &[String]) -> Result<Request, String> {
         "claim-ticket" | "claim" => parse_claim_ticket(words),
         "team" => parse_team(words),
         "award" => parse_award(words),
+        "economy" | "econ" => super::cli_extra::parse_economy(words),
+        "resurrect" => super::cli_extra::parse_resurrect(words),
+        "performance" | "perf" => super::cli_extra::parse_performance(words),
         "propose-independent" => parse_independent(words),
         other => Err(format!(
             "Unknown agents subcommand '{other}'. Run 'backmux help agents' for usage."
@@ -44,7 +47,9 @@ pub(crate) fn parse_leaderboard<'a>(
             "--active" => params["active"] = json!(true),
             "--json" => {}
             "--by" => {
-                let v = words.next().ok_or("Provide 'lifetime' or 'balance' for --by.")?;
+                let v = words
+                    .next()
+                    .ok_or("Provide 'lifetime' or 'balance' for --by.")?;
                 if !matches!(v, "lifetime" | "balance") {
                     return Err("Use --by lifetime or --by balance.".into());
                 }
@@ -76,7 +81,12 @@ pub(crate) fn parse_dossier<'a>(
                 let v = words.next().ok_or("Provide keywords for --search.")?;
                 params["search"] = json!(v);
             }
-            other if other.starts_with('-') => return Err(format!("Unknown dossier option '{other}'.")),
+            "--project" | "-C" => {
+                params["project"] = json!(words.next().ok_or("Provide project for --project.")?);
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown dossier option '{other}'."))
+            }
             target => {
                 if params.get("target").is_some() {
                     return Err("Specify target persona only once.".into());
@@ -105,12 +115,16 @@ fn parse_transfer<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Reques
                 params["from"] = json!(v);
             }
             "--json" => {}
-            other if other.starts_with('-') => return Err(format!("Unknown transfer option '{other}'.")),
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown transfer option '{other}'."))
+            }
             arg => pos.push(arg),
         }
     }
     if pos.len() != 2 {
-        return Err("Usage: backmux agents transfer <to_persona> <coins> [--memo \"<reason>\"]".into());
+        return Err(
+            "Usage: backmux agents transfer <to_persona> <coins> [--memo \"<reason>\"]".into(),
+        );
     }
     let amount: u64 = pos[1]
         .parse()
@@ -132,7 +146,9 @@ fn parse_consolidate<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Req
                 params["into"] = json!(v);
             }
             "--json" => {}
-            other if other.starts_with('-') => return Err(format!("Unknown consolidate option '{other}'.")),
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown consolidate option '{other}'."))
+            }
             from => {
                 if params.get("from").is_some() {
                     return Err("Specify source persona only once.".into());
@@ -159,7 +175,9 @@ fn parse_rename<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request,
             "--persona" => {
                 target = Some(words.next().ok_or("Provide persona for --persona.")?);
             }
-            other if other.starts_with('-') => return Err(format!("Unknown rename option '{other}'.")),
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown rename option '{other}'."))
+            }
             name => {
                 if new_name.is_some() {
                     return Err("Provide only one new display name.".into());
@@ -188,7 +206,9 @@ fn parse_color<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, 
             "--persona" => {
                 target = Some(words.next().ok_or("Provide persona for --persona.")?);
             }
-            other if other.starts_with('-') => return Err(format!("Unknown color option '{other}'.")),
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown color option '{other}'."))
+            }
             c => {
                 if color.is_some() {
                     return Err("Provide only one color.".into());
@@ -285,7 +305,9 @@ fn parse_team<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, S
         }
     }
     if params.get("team").is_none() {
-        return Err("Usage: backmux agents team <team_name> [--emblem <emblem>] [--persona <p>]".into());
+        return Err(
+            "Usage: backmux agents team <team_name> [--emblem <emblem>] [--persona <p>]".into(),
+        );
     }
     Ok(Request {
         method: "persona.perk".into(),
@@ -315,8 +337,17 @@ pub(crate) fn parse_award<'a>(mut words: impl Iterator<Item = &'a str>) -> Resul
                 params["issue_id"] = json!(n);
             }
             "--bonus" => params["bonus"] = json!(true),
+            "--idempotency-key" => {
+                params["idempotency_key"] =
+                    json!(words.next().ok_or("Provide key for --idempotency-key.")?);
+            }
+            "--project" | "-C" => {
+                params["project"] = json!(words.next().ok_or("Provide project for --project.")?);
+            }
             "--json" => {}
-            other if other.starts_with('-') => return Err(format!("Unknown award option '{other}'.")),
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown award option '{other}'."))
+            }
             pos => {
                 if let Ok(n) = pos.parse::<i64>() {
                     if params.get("issue_id").is_none() {
@@ -332,7 +363,10 @@ pub(crate) fn parse_award<'a>(mut words: impl Iterator<Item = &'a str>) -> Resul
             }
         }
     }
-    if params.get("to").is_none() || params.get("coins").is_none() || params.get("accomplishment").is_none() {
+    if params.get("to").is_none()
+        || params.get("coins").is_none()
+        || params.get("accomplishment").is_none()
+    {
         return Err("Usage: backmux agents award <to_persona> --coins <n> --accomplishment \"<1-line>\" [--kind completion|integrity|supervision] [--issue <id>]".into());
     }
     Ok(Request {
@@ -347,10 +381,14 @@ pub(crate) fn parse_independent<'a>(
     let mut params = json!({ "perk": "independent_project" });
     while let Some(w) = words.next() {
         match w {
-            "--title" => params["title"] = json!(words.next().ok_or("Provide text for --title.")?),
+            "--title" => {
+                params["title"] = json!(words.next().ok_or("Provide text for --title.")?)
+            }
             "--note" => params["note"] = json!(words.next().ok_or("Provide text for --note.")?),
             "--scratch" => params["perk"] = json!("scratch_creation"),
-            "--persona" => params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?),
+            "--persona" => {
+                params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?)
+            }
             "--json" => {}
             other if other.starts_with('-') => return Err(format!("Unknown option '{other}'.")),
             slug => {
@@ -379,6 +417,9 @@ pub(crate) fn format_lines(result: &Value) -> Vec<String> {
             .to_string()];
     }
     let d = &result["data"];
+    if let Some(extra) = super::cli_extra::format_extra_lines(d) {
+        return extra;
+    }
     if d["brief"].as_bool() == Some(true) {
         if let Some(briefing) = d["briefing"].as_str() {
             return briefing.lines().map(str::to_string).collect();
