@@ -13,7 +13,7 @@ cargo test --locked -p backmux-app -p backmux
 ./backmux shell
 ```
 
-Press **Ctrl-Space e**. Choose **f** flurries, **s** snow, **h** heavy snow, **b** blizzard, **r** rain, **d** thunderstorm, or **w** local weather after setting a location in Weather. Reopen the menu to change snowfall with Left and Right. Use **o** to end precipitation, **m** to add a snowman, **t** to thaw, **l** to run Living Type, or **x** to clear the scene. Esc or clicking outside closes the menu. Controls address the display across panes and zones. They start off for each new console. In an ordinary shell use a right-button drag on settled snow to gather and release a ball. Mouse-aware programs retain their buttons. Pane animation speed stays on Ctrl-Space p.
+Press **Ctrl-Space e**. Choose **f** flurries, **s** snow, **h** heavy snow, **b** blizzard, **r** rain, **d** thunderstorm, or **w** local weather after setting a location in Weather. Reopen the menu to change snowfall with Left and Right. Use **o** to end precipitation, **m** to add a snowman, **t** to thaw, **l** to run Living Type, **v** to hide or show effects without clearing accumulated snow, or **x** to clear the scene. Esc or clicking outside closes the menu. Controls address the display across panes and zones. They start off for each new console. In an ordinary shell use a right-button drag on settled snow to gather and release a ball. Mouse-aware programs retain their buttons. Pane animation speed stays on Ctrl-Space p.
 
 ## Implemented path and boundaries
 

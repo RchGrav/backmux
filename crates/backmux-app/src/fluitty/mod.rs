@@ -3,6 +3,8 @@ mod cells;
 mod retained;
 pub(crate) use retained::Paint;
 #[cfg(feature = "fx")]
+pub mod behavior_sidecar;
+#[cfg(feature = "fx")]
 mod scene;
 #[cfg(not(feature = "fx"))]
 #[no_mangle]

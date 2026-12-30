@@ -55,6 +55,8 @@ pub(super) struct Scene {
     uncapped: bool,
     pub(super) hidden: bool,
     pub(super) visibility_changed: bool,
+    #[allow(dead_code)]
+    pub(super) sidecar: behavior_sidecar::SidecarRecorder,
 }
 
 impl Scene {
@@ -127,6 +129,13 @@ impl Scene {
             uncapped,
             hidden: false,
             visibility_changed: false,
+            sidecar: behavior_sidecar::SidecarRecorder::new(
+                behavior_sidecar::BehaviorAttachment::Detached,
+                None,
+                1,
+                1,
+                1,
+            ),
         })
     }
 
