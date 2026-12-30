@@ -242,6 +242,7 @@ static void dispatch_menu_action(struct mux *m, int act) {
             mux_notice(m, "Agent Launcher is not enabled in this build.");
         }
         break;
+    case BM_MENU_EFFECTS: (void)mux_command(m, 'e'); break;
     case BM_MENU_WEATHER: mux_weather_open(m); break;
     case BM_MENU_VAULT:   mux_notice(m, "Vault: run 'backmux vault' or use the CLI"); break;
     case BM_MENU_SERVER:

@@ -121,6 +121,11 @@ void mux_draw_bar(struct mux *m) {
     strcpy(b->full, " Info ");
     strcpy(b->brief, " i ");
 
+    bool fx_lit = m->fl == FL_SCENE || (!m->scene.hidden && m->scene.mode != 0);
+    ITEM(BM_BTN_EFFECTS, 0, 6, fx_lit ? &ST_BTN_ON : &ST_BTN_OFF, BA_EFFECTS, 0);
+    strcpy(b->full, " Effects ");
+    strcpy(b->brief, "FX");
+
     ITEM(BM_BTN_VAULT, 2, 3, &ST_BTN_OFF, BA_VAULT, 0);
     strcpy(b->full, " Vault ");
     strcpy(b->brief, "V");
@@ -149,7 +154,7 @@ void mux_draw_bar(struct mux *m) {
         *o = '\0';
     }
 
-    enum bm_weather_button_state weather = bm_weather_button(&m->weather.details, false, m->now);
+    enum bm_weather_button_state weather = bm_weather_button(&m->weather.details, !m->scene.hidden && m->scene.mode != 0, m->now);
     if (weather != BM_WX_HIDDEN || bm_bar_btn_visible(m->bar, BM_BTN_WEATHER)) {
         const struct bm_weather_details *d = &m->weather.details;
         static const struct comp_style red = {BACKMUX_ATTR_BOLD, 231, 124};
@@ -373,6 +378,11 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         }
         return;
     }
+    case BA_EFFECTS:
+        if (!bm_has_feature(BM_FEAT_FX)) return;
+        if (m->fl == FL_SCENE) m->fl = FL_NONE;
+        else (void)mux_command(m, 'e');
+        return;
     case BA_SERVER:
         if (bm_has_feature(BM_FEAT_WEB)) mux_web_toggle(m);
         return;

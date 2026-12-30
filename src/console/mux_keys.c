@@ -372,10 +372,11 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'x': /* leave the terminal: every pane lets go, every process keeps running */
         return 1;
     case 'e':
-        if (m->assumed || !bm_has_feature(BM_FEAT_FX)) {
+        if (!bm_has_feature(BM_FEAT_FX)) {
             mux_notice(m, "Effects require a full-screen console with FluiTTY effects enabled.");
             return 0;
         }
+        if (m->assumed) mux_go_alt(m);
         if (!m->scene.percent) {
             m->scene.percent = 100;
             m->scene.inhabitants = true;
