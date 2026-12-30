@@ -1080,6 +1080,7 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
      * newline itself for a program on pipes. */
     if (m->submit && program_write(b, b->ep.pty ? "\r" : "\n", 1) == 0 && foreground_agy(b)) {
         char *text = screen_text(b);
+        bm_agy_update(&b->agy_delivery, NULL);
         if (text) b->agy_delivery = bm_agy_submit(header, text);
         free(text);
     }
@@ -1099,12 +1100,14 @@ static void pump_msgs(struct broker *b, int64_t now) {
      * exists. If it still has none, give it up to 2 s before deciding. */
     const char *dir = b->store ? b->store->record_dir : NULL;
     char label[BACKMUX_AT_MACHINE_MAX] = "", sender_id[BACKMUX_AT_MACHINE_MAX] = "";
-    int found = oldest->has_claim ? backmux_broker_resolve_sender(dir, oldest->claim, label, sizeof(label), sender_id) : 0;
+    int found = 0;
     if (oldest->operator) {
         /* an operator has no record to look up: its name is its address */
         found = 1;
         snprintf(label, sizeof(label), "%.*s", (int)sizeof(label) - 1, oldest->claim);
         snprintf(sender_id, sizeof(sender_id), "%.*s", (int)sizeof(sender_id) - 1, oldest->claim);
+    } else if (oldest->has_claim) {
+        found = backmux_broker_resolve_sender(dir, oldest->claim, label, sizeof(label), sender_id);
     }
     if (found == -1 && now - oldest->start_ms < BROKER_MSG_SENDER_GRACE_MS) {
         if (b->sender_fd < 0 && (b->sender_fd = backmux_broker_sender_watch_fd(&b->sender_watch, dir)) >= 0)
