@@ -329,13 +329,18 @@ pub fn start_service(
 pub fn restart_service(store: &Path, project: Option<&Path>) -> Result<WebStatusFile, String> {
     super::upgrade_watch::maybe_wait_for_caller_exit();
     let live = read_live_status(store);
-    listeners::check(store, &WebConfigFile::load(store), &live)?;
+    let cfg = WebConfigFile::load(store);
+    listeners::check(store, &cfg, &live)?;
     if super::upgrade_watch::should_detach_self_restart(&live) {
         let exe = crate::executable::resolve_installed_self_exe()
             .map_err(|e| format!("Cannot resolve the Backmux executable. {e}"))?;
         let wait_pid = (live.pid != Some(std::process::id())).then(std::process::id);
         super::upgrade_watch::spawn_detached_web_restart(&exe, store, project, wait_pid)?;
         return Ok(live);
+    }
+    // Keep the old LAN listener available if Windows refuses the replacement.
+    if live.running && live.execution.is_some() && cfg.is_local_enabled() && cfg.lan_addr.is_some() {
+        super::windows::reconcile(store, &cfg)?;
     }
     stop_record(store)?;
     start_service(store, project, None)

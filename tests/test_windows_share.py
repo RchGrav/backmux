@@ -36,10 +36,16 @@ function MockGet-Item($path) {
     }
     return $obj
 }
-function MockNew-ItemProperty($Value) { $script:reg[$owner]=$Value }
+function MockNew-ItemProperty($Value) {
+    if ($journalFail) { throw 'cannot publish' }
+    $script:reg[$owner]=$Value
+}
 function MockRemove-ItemProperty { $script:reg.Remove($owner) }
 function MockGet-NetIPAddress { @{PrefixLength=24; InterfaceAlias='Private test'} }
-function MockGet-NetConnectionProfile { @{NetworkCategory='Private'} }
+function MockGet-NetConnectionProfile {
+    if ($wrongProfile) { return @{NetworkCategory='Public'} }
+    @{NetworkCategory='Private'}
+}
 function MockGet-NetFirewallProfile { @{Enabled='True'} }
 function MockGet-NetTCPConnection { if ($busy) { @{LocalAddress='0.0.0.0';LocalPort=$port} } }
 function MockNew-NetFirewallRule($Name,$Profile,$LocalAddress,$LocalPort,$RemoteAddress) {
@@ -52,10 +58,18 @@ function MockNew-NetFirewallHyperVRule($Name,$Profiles,$LocalPorts) {
 }
 function MockGet-NetFirewallRule { foreach ($k in $script:rules.Keys) { @{Name=$k;DisplayName=$k} } }
 function MockGet-NetFirewallHyperVRule { foreach ($k in $script:hv.Keys) { @{Name=$k;DisplayName=$k;VMCreatorId=$vm} } }
-function MockRemove-NetFirewallRule { end { foreach ($r in $input) { $script:rules.Remove($r.Name) } } }
+function MockRemove-NetFirewallRule {
+    end {
+        foreach ($r in $input) {
+            if ($r.Name -eq $rejectRemove) {throw 'rule removal denied'}
+            $script:rules.Remove($r.Name)
+        }
+    }
+}
 function MockRemove-NetFirewallHyperVRule { end { foreach ($r in $input) { $script:hv.Remove($r.Name) } } }
 function TestNetsh {
     $key="$($plan.host)/$($plan.port)"
+    if ($action -eq 'add' -and $rejectGuest -eq $plan.guest) { $script:LASTEXITCODE=1; return }
     if ($action -eq 'add') { $script:fw[$key]="$($plan.guest)/$($plan.port)" }
     else { $script:fw.Remove($key) }
     $script:LASTEXITCODE=0
@@ -72,7 +86,43 @@ $fail=$true
 Check ((Invoke-Fixture) -eq 13 -and $fw.Count -eq 1) 'rollback'
 $fail=$false
 Check ((Invoke-Fixture) -eq 0 -and $fw.Count -eq 2) 'NAT'
+$original=$reg[$owner]
+$priorId=($original | ConvertFrom-Json).id
+function Check-Previous {
+    Check ($reg[$owner] -eq $original -and $rules.Count -eq 2 -and $rules.ContainsKey($priorId)) 'original journal and rule'
+    Check ($fw.Count -eq 2 -and $fw['192.168.0.2/8443'] -eq '172.22.1.2/8443') 'original forward'
+}
+$port=9443
+$busy=$true
+Check ((Invoke-Fixture) -eq 11) 'replacement busy'
+Check-Previous
+$busy=$false
+$wrongProfile=$true
+Check ((Invoke-Fixture) -eq 12) 'profile change'
+Check-Previous
+$wrongProfile=$false
+$fail=$true
+Check ((Invoke-Fixture) -eq 13) 'replacement firewall failure'
+Check-Previous
+$fail=$false
+$rejectRemove=$priorId
+Check ((Invoke-Fixture) -eq 13) 'old rule retirement failure'
+Check-Previous
+$rejectRemove=$null
+$journalFail=$true
+Check ((Invoke-Fixture) -eq 13) 'new port journal failure'
+Check-Previous
+$port=8443
+Check ((Invoke-Fixture) -eq 13) 'reuse journal failure'
+Check-Previous
 $guest='172.22.2.4'
+Check ((Invoke-Fixture) -eq 13) 'guest migration journal failure'
+Check-Previous
+$journalFail=$false
+$rejectGuest=$guest
+Check ((Invoke-Fixture) -eq 13) 'guest migration add failure'
+Check-Previous
+$rejectGuest=$null
 Check ((Invoke-Fixture) -eq 0 -and $fw['192.168.0.2/8443'] -eq '172.22.2.4/8443') 'NAT restart'
 $port=9443
 Check ((Invoke-Fixture) -eq 0 -and !$fw.ContainsKey('192.168.0.2/8443')) 'port change'
@@ -84,6 +134,11 @@ Check ((Invoke-Fixture) -eq 11) 'existing foreign forward'
 $mirrored=$true
 $port=8443
 Check ((Invoke-Fixture) -eq 0 -and $hv.Count -eq 1 -and $rules.Count -eq 2) 'mirrored'
+$savedHv=$reg[$owner]
+$fail=$true
+$port=9443
+Check ((Invoke-Fixture) -eq 13 -and $reg[$owner] -eq $savedHv -and $hv.Count -eq 1 -and $rules.Count -eq 2) 'mirrored rollback'
+$fail=$false
 $remove=$true
 Check ((Invoke-Fixture) -eq 0 -and !$hv.Count -and $rules.Count -eq 1 -and $rules.user -eq 'user' -and $fw.Count -eq 2) 'disable'
 'Windows sharing fixture passed'

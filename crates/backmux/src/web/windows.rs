@@ -220,13 +220,31 @@ try {{
     powershell(&script).map(|_| ())
 }
 fn install(store: &Path, p: &Plan) -> Result<(), String> {
-    apply(store, Some(p))?;
-    if let Err(e) = write_atomic_private(
-        &path(store),
-        &serde_json::to_vec(p).map_err(|e| e.to_string())?,
-    ) {
-        apply(store, None)?;
-        return Err(e);
+    with_receipt(store, p, || apply(store, Some(p)))
+}
+
+fn with_receipt(
+    store: &Path,
+    p: &Plan,
+    commit: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    // A failed local write must never tear down a working Windows share.
+    // Keep the previous receipt available until Windows accepts the change.
+    let receipt = path(store);
+    let previous = match std::fs::read(&receipt) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let bytes = serde_json::to_vec(p).map_err(|e| e.to_string())?;
+    write_atomic_private(&receipt, &bytes)?;
+    if let Err(error) = commit() {
+        let rollback = match previous {
+            Some(bytes) => write_atomic_private(&receipt, &bytes),
+            None => std::fs::remove_file(&receipt).map_err(|e| e.to_string()),
+        };
+        rollback.map_err(|e| format!("{error} Cannot restore the saved Windows settings. {e}"))?;
+        return Err(error);
     }
     Ok(())
 }
@@ -234,9 +252,15 @@ pub(crate) fn enable(store: &Path, project: Option<&Path>, p: Plan) -> Result<()
     if preview(store)? != p {
         return Err("Network or listener changed. Preview sharing again.".into());
     }
+    let replacing = saved(store).is_some();
     install(store, &p)?;
     if !p.mirrored {
         if let Err(error) = super::service::restart_service(store, project) {
+            if replacing {
+                return Err(format!(
+                    "Windows sharing updated. Could not restart LAN HTTPS. {error}"
+                ));
+            }
             disable(store)?;
             return Err(format!(
                 "Windows sharing removed. Could not restart LAN HTTPS. {error}"
@@ -260,15 +284,7 @@ pub(super) fn reconcile(store: &Path, cfg: &WebConfigFile) -> Result<Option<Ipv4
         disable(store)?;
         return Ok(None);
     };
-    let new = match detect(addr) {
-        Ok(p) => p,
-        Err(e) => {
-            disable(store)?;
-            return Err(format!(
-                "Windows sharing removed after route check failed. {e}"
-            ));
-        }
-    };
+    let new = detect(addr)?;
     if new != old || !installed(store, &new)? {
         install(store, &new)?
     }
@@ -290,6 +306,24 @@ mod tests {
             guest.parse().unwrap(),
             addr.parse().unwrap(),
         )
+    }
+    #[test]
+    fn rejected_share_restores_the_exact_previous_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        let first = settings("nat", "172.22.1.2", "0.0.0.0:8443").unwrap();
+        let second = settings("nat", "172.22.2.4", "0.0.0.0:9443").unwrap();
+        let declined = || Err(failure(Some(10), b""));
+        assert!(with_receipt(store, &first, declined).is_err());
+        assert!(!path(store).exists());
+        with_receipt(store, &first, || Ok(())).unwrap();
+        let before = std::fs::read(path(store)).unwrap();
+        for code in [10, 11, 12, 13] {
+            assert!(with_receipt(store, &second, || Err(failure(Some(code), b""))).is_err());
+            assert_eq!(std::fs::read(path(store)).unwrap(), before);
+        }
+        with_receipt(store, &second, || Ok(())).unwrap();
+        assert_eq!(saved(store), Some(second));
     }
     #[test]
     fn approval_and_collision_are_actionable() {
