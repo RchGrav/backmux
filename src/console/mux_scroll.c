@@ -47,6 +47,7 @@ void mux_scroll_leave(struct mux *m) {
     mux_scroll_cache_park(m, s);
     th_state_destroy(s->view);
     free(s->frame.cells);
+    s->replaced_during_drag = false;
     mux_scroll_end_drag(s);
     free(s);
     m->scroll = NULL;
@@ -104,9 +105,17 @@ static void opened(struct mux *m) {
     start_scrolling(m);
 }
 
+/* A fresh archive may already include the provisional repaint. Leave its
+ * completion queued until the same generation is visible in the pane.
+ * Mask its readable fd as well so the event loop sleeps until release. */
+static bool defer_loader(const struct mux_scroll *s) {
+    return s && (s->archive_only || s->replaced_during_drag ||
+                 backmux_screen_sync_active(s->pane->scr));
+}
+
 int mux_scroll_loader_fd(const struct mux *m) {
     const struct mux_scroll_cache *c = m && m->scroll ? m->scroll->cache : NULL;
-    if (!c || !c->loader || (!c->loading && !c->reloading)) return -1;
+    if (!c || !c->loader || (!c->loading && !c->reloading) || defer_loader(m->scroll)) return -1;
     return th_play_loader_fd(c->loader);
 }
 
@@ -134,6 +143,7 @@ static int take_loader(struct mux_scroll_cache *c, bool *was_initial) {
 static void poll_loader(struct mux *m) {
     struct mux_scroll *s = m->scroll;
     struct mux_scroll_cache *c = s ? s->cache : NULL;
+    if (defer_loader(s)) return;
     bool was_initial = false;
     int got = take_loader(c, &was_initial);
     if (got == 0) return;
@@ -170,13 +180,21 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     struct backmux_screen_modes modes;
     backmux_screen_modes(p->scr, &modes);
     if (modes.alt_screen) return;
-    if (p->history_cleared && (!p->live_rows || !bm_live_rows_count(p->live_rows, p->cols))) return;
+    struct bm_live_rows *rows = m->copying.pane == p ? m->copying.rows : p->live_rows;
+    uint64_t live_count = rows ? bm_live_rows_count(rows, p->cols) : 0;
+    if (p->history_cleared && !live_count) return;
     /* Transfer the history view only when another pane requests it. */
     if (m->scroll) mux_scroll_leave(m);
     m->pn.keys = PANEL_NONE;
     struct mux_scroll *s = calloc(1, sizeof(*s));
     if (!s) return;
     s->pane = p;
+    if (m->copying.pane == p) {
+        s->selected_rows = m->copying.rows;
+        m->copying.rows = NULL;
+        s->replaced_during_drag = m->copying.replaced;
+        s->selected_wrap = m->copying.wraps && m->copying.wraps[0];
+    }
     s->cols = p->cols;
     s->rows = p->rows;
     backmux_event_watch_init(&s->wait.watch);
@@ -193,8 +211,7 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
 
     bool was_init = false;
-    (void)take_loader(c, &was_init);
-    uint64_t live_count = p->live_rows ? bm_live_rows_count(p->live_rows, s->cols) : 0;
+    if (!defer_loader(s)) (void)take_loader(c, &was_init);
     if (c->moves.play && s->view) {
         opened(m);
         m->dirty = true;
@@ -359,6 +376,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         mux_scroll_leave(m);
         return false; /* back to the live pane, and the key is the program's */
     }
+    if (m->scroll && m->scroll->ready && !m->scroll->spatial_max) mux_scroll_leave(m);
     return true;
 }
 
@@ -383,7 +401,7 @@ int mux_scroll_watch_fd(const struct mux *m) {
     const struct mux_scroll *s = m ? m->scroll : NULL;
     if (!s) return -1;
     if (s->cache && (s->cache->loading || s->cache->reloading) && s->cache->loader)
-        return th_play_loader_fd(s->cache->loader);
+        return mux_scroll_loader_fd(m);
     return s->pending.deadline && !s->pending.connecting && s->wait.watching ? s->wait.watch.watch_fd : -1;
 }
 
@@ -486,6 +504,8 @@ static void draw_bar(struct mux *m, const struct mux_scroll *s, const struct pan
 bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     struct mux_scroll *s = m->scroll;
     if (!s || s->pane != p) return false;
+    /* A held refill can supply the first rows before a cold load finishes. */
+    if (!s->ready && s->terminal_owned) start_scrolling(m);
     poll_loader(m);
     s = m->scroll;
     if (!s || s->pane != p || !s->ready) return false;
@@ -508,7 +528,7 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
         s->drawn = false;
         if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return false;
-        s->live_dirty = backmux_screen_sync_active(p->scr);
+        s->live_dirty = false;
         s->drawn_spatial_up = s->spatial_up;
         s->drawn = true;
     }

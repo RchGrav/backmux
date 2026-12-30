@@ -107,7 +107,7 @@ struct backmux_screen;
 struct backmux_screen *backmux_screen_new(int rows, int cols);
 void backmux_screen_free(struct backmux_screen *s);
 void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n);
-/* Per-pane DEC Mode 2026 (synchronized output) state. */
+/* True while a primary clear or DEC Mode 2026 holds the published frame. */
 bool backmux_screen_sync_active(const struct backmux_screen *s);
 /* Milliseconds until publication, or -1 when idle. At the 200 ms deadline
  * release the held frame and return 0 once. now_ms uses CLOCK_MONOTONIC. */
@@ -122,12 +122,11 @@ void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols);
 /* The address of the OSC 8 link a cell carries (src/screen/links.c); NULL
  * for 0 or an id this screen does not know. */
 const char *backmux_screen_link(const struct backmux_screen *s, unsigned id);
-/* Whether row continues the row above: text that ran past the right edge
- * and wrapped, rather than a line of its own. */
+/* Whether the published row wraps from its predecessor. */
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row);
-/* For a recorder. All hooks come while bytes are fed, in the order things
- * happen. pushline gets the top row of the primary screen as it scrolls
- * off. moverows reports vertical movement within column bounds. */
+/* VT callbacks run in input order. pushline gets the top row of the primary
+ * screen as it scrolls off. moverows reports vertical movement within
+ * column bounds. publish may also run on a deadline or explicit release. */
 struct backmux_screen_move {
     int rows, cols; /* the screen's size at this moment */
     bool alternate; /* the screen the rows moved on */
@@ -154,6 +153,9 @@ struct backmux_screen_hooks {
      * now. It comes for each write as the write happens, so a recorder
      * sees the changes in the program's order. */
     void (*cells)(void *ctx, const struct backmux_screen_change *change);
+    /* Synchronous after a held frame becomes visible. The screen owner
+     * publishes any staged rows itself if no hooks are currently installed. */
+    void (*publish)(void *ctx);
 };
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx);
 /* Cursor of the published snapshot, including the DEC 2026 latch. No cell copy.
@@ -162,6 +164,7 @@ bool backmux_screen_display_cursor(const struct backmux_screen *s, int *row, int
 /* Live parser position, even during a synchronized update. */
 void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col);
 void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3]);
+/* Modes of the published frame, including any outstanding hold. */
 void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *out);
 
 /* Bytes the terminal wants written to the PTY: replies to the program's

@@ -118,9 +118,7 @@ static int cursor_cb(VTermPos pos, VTermPos old, int visible, void *user) {
  * why the cells changed (erase, resize, reverse video, buffer switch). */
 static int clear_history_cb(void *user) {
     struct backmux_screen *s = user;
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(s, &modes);
-    if (!modes.alt_screen) s->hooks->clear_history(s->hooks_ctx);
+    if (!s->state->mode.alt_screen && !s->vt->parser.v.csi.leaderlen) s->hooks->clear_history(s->hooks_ctx);
     return 1;
 }
 
@@ -166,6 +164,10 @@ static void display_damage(struct backmux_screen *s, VTermRect rect) {
 static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     struct backmux_screen *s = user;
     s->pushed_rows = 0;
+    /* A broker screen without a history hook also needs to distinguish
+     * a viewport-only prelude from a refill that displaced primary rows. */
+    if (s->sync_ed3 && !s->state->mode.alt_screen && !dest.start_row && !dest.start_col &&
+        dest.end_col == s->state->cols && src.start_row > 0) s->sync_displaced = true;
     /* Only compose shifts of the same band in the same direction. A single
      * translation lets publication read each origin before overwriting it. */
     int delta = src.start_row - dest.start_row;
@@ -202,9 +204,7 @@ static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     move.more_wraps = s->state->displaced_more;
     move.left = dest.start_col;
     move.right = dest.end_col - 1;
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(s, &modes);
-    move.alternate = modes.alt_screen;
+    move.alternate = s->state->mode.alt_screen;
     return s->hooks->moverows(s->hooks_ctx, &move) ? 1 : 0;
 }
 
@@ -213,6 +213,7 @@ static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
 static int damage_cb(VTermRect rect, void *user) {
     display_damage(user, rect);
     struct backmux_screen *s = user;
+    s->paint_seen = true;
     int count = rect.end_col - rect.start_col;
     if (!s->hooks || !s->hooks->cells || count <= 0) return 0;
     if (count > s->pushcap) {
@@ -221,9 +222,7 @@ static int damage_cb(VTermRect rect, void *user) {
         s->pushrow = p;
         s->pushcap = count;
     }
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(s, &modes);
-    struct backmux_screen_change change = {.alternate = modes.alt_screen, .col = rect.start_col, .count = count, .cells = s->pushrow};
+    struct backmux_screen_change change = {.alternate = s->state->mode.alt_screen, .col = rect.start_col, .count = count, .cells = s->pushrow};
     vterm_get_size(s->vt, &change.rows, &change.cols);
     for (int row = rect.start_row; row < rect.end_row; row++) {
         for (int c = 0; c < count; c++) {
@@ -254,15 +253,16 @@ void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_scr
     s->hooks_callbacks.movecursor = hooks && hooks->cursor ? cursor_cb : NULL;
     s->hooks_callbacks.sb_clear = hooks && hooks->clear_history ? clear_history_cb : NULL;
     s->hooks_callbacks.sb_pushline = hooks && hooks->pushline ? pushline_cb : NULL;
-    s->hooks_callbacks.moverect = (s->surface_id || (hooks && (hooks->moverows || hooks->pushline))) ? moverect_cb : NULL;
-    s->hooks_callbacks.damage = (s->surface_id || (hooks && hooks->cells)) ? damage_cb : NULL;
+    bool observe = s->surface_id || s->sync_active;
+    s->hooks_callbacks.moverect = (observe || (hooks && (hooks->moverows || hooks->pushline))) ? moverect_cb : NULL;
+    s->hooks_callbacks.damage = (observe || (hooks && hooks->cells)) ? damage_cb : NULL;
     if (hooks && hooks->pushline) {
         s->pushed_rows = 0;
-        s->row_continues = backmux_screen_row_continues(s, 0);
+        s->row_continues = backmux_screen_live_continues(s, 0);
     }
     s->hooks = hooks;
     s->hooks_ctx = ctx;
-    vterm_screen_set_callbacks(s->vs, (hooks || s->surface_id) ? &s->hooks_callbacks : &backmux_screen_callbacks, s);
+    vterm_screen_set_callbacks(s->vs, (hooks || observe) ? &s->hooks_callbacks : &backmux_screen_callbacks, s);
 }
 
 /* The colours the terminal draws with: what a recording names as its theme. */
@@ -278,16 +278,12 @@ void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8
     }
 }
 
-/* DEC Mode 2026 (?2026h..l) per-pane snapshot latch. Only CSI ? <params> h/l
- * (with no extra intermediates or subparameters) and ESC c (RIS) drive state. */
-enum { SYNC_NORM = 0, SYNC_ESC, SYNC_CSI_START, SYNC_CSI_PARAMS, SYNC_CSI_IGNORE };
-
 uint64_t backmux_screen_pub_gen(const struct backmux_screen *s) {
     return s ? s->pub_gen : 0;
 }
 
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out) {
-    if (s && s->sync_active && s->sync_snap_valid) {
+    if (s && s->sync_active) {
         *out = s->sync_snap;
         size_t bytes = (size_t)out->rows * (size_t)out->cols * sizeof(*out->cells);
         out->cells = malloc(bytes);
@@ -299,23 +295,24 @@ int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snaps
 }
 
 void backmux_screen_clear_sync(struct backmux_screen *s) {
-    if (!s) return;
-    bool was_active = s->sync_active;
+    if (!s || !s->sync_active) return;
     backmux_snapshot_free(&s->sync_snap);
-    s->sync_active = false;
-    s->sync_snap_valid = false;
-    if (was_active) s->pub_gen++;
+    s->sync_active = s->sync_explicit = false;
+    s->sync_ed3 = s->sync_displaced = s->sync_prelude = false;
+    s->publish_pending = false;
+    s->pub_gen++;
+    backmux_screen_set_hooks(s, s->hooks, s->hooks_ctx);
+    if (s->hooks && s->hooks->publish) s->hooks->publish(s->hooks_ctx);
 }
 
 void backmux_screen_resize_sync(struct backmux_screen *s, int rows, int cols) {
-    if (!s || !s->sync_active || !s->sync_snap_valid) return;
+    if (!s || !s->sync_active) return;
     if (s->sync_snap.rows == rows && s->sync_snap.cols == cols) return;
     size_t count = (size_t)rows * (size_t)cols;
     struct backmux_cell *cells = calloc(count, sizeof(*cells));
-    if (!cells) {
-        backmux_screen_clear_sync(s);
-        return;
-    }
+    /* A failed resize can keep the previous geometry until publication.
+     * Never drop a latch here, outside the pane's feed or deadline hook. */
+    if (!cells) return;
     const struct backmux_cell blank = {
         .width = 1,
         .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT,
@@ -344,110 +341,129 @@ bool backmux_screen_sync_active(const struct backmux_screen *s) {
 
 int64_t backmux_screen_sync_due(struct backmux_screen *s, int64_t now_ms) {
     if (!s || !s->sync_active) return -1;
-    int64_t left = s->sync_since_ms + 200 - now_ms;
+    /* A real refill gets its explicit interval, measured from its opening
+     * sequence. A status-only redraw cannot postpone the prelude deadline. */
+    bool refill = s->sync_prelude && s->sync_explicit && s->sync_displaced;
+    int64_t left = (refill ? s->refill_since_ms : s->sync_since_ms) + 200 - now_ms;
     if (left > 0) return left;
     backmux_screen_clear_sync(s);
     return 0;
 }
 
 void backmux_screen_end_sync(struct backmux_screen *s) {
-    if (!s) return;
     backmux_screen_clear_sync(s);
-    s->sync_csi_state = SYNC_NORM;
-    s->sync_csi_num = 0;
-    s->sync_csi_has_2026 = false;
 }
 
-static void sync_begin(struct backmux_screen *s) {
-    if (s->sync_active) return;
+/* Flush only the visible prefix before latching a frame. Incomplete control
+ * sequences never publish by themselves, regardless of the read boundary. */
+static void publish_pending(struct backmux_screen *s) {
+    if (!s->sync_active && s->publish_pending) {
+        s->pub_gen++;
+        s->publish_pending = false;
+    }
+}
+
+static void sync_begin(struct backmux_screen *s, bool explicit_sync) {
+    if (s->sync_explicit || (s->sync_active && !explicit_sync)) return;
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return;
-    s->sync_since_ms = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-    backmux_snapshot_free(&s->sync_snap);
-    s->sync_snap_valid = backmux_screen_capture_live(s, &s->sync_snap) == 0;
-    s->sync_active = true;
+    if (!s->sync_active) {
+        if (backmux_screen_capture_live(s, &s->sync_snap) != 0) return;
+        publish_pending(s);
+        s->sync_top_continues = backmux_screen_live_continues(s, 0);
+        s->sync_cursor_style = backmux_screen_cursor_style(s);
+        s->sync_active = true;
+        backmux_screen_set_hooks(s, s->hooks, s->hooks_ctx);
+    }
+    /* Transferring a bare clear into DEC sync grants the explicit update
+     * its own deadline. Repeated status-only preludes cannot extend it. */
+    int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    if (s->sync_prelude) s->refill_since_ms = now;
+    else s->sync_since_ms = now;
+    s->sync_explicit = explicit_sync;
 }
 
-void backmux_screen_feed_synced(struct backmux_screen *s, const char *bytes, size_t n) {
-    size_t seg = 0, esc_at = 0;
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)bytes[i];
-        switch (s->sync_csi_state) {
-        case SYNC_NORM:
-            if (c == 0x1b) {
-                esc_at = i;
-                s->sync_csi_state = SYNC_ESC;
-            }
-            break;
-        case SYNC_ESC:
-            if (c == '[') {
-                s->sync_csi_state = SYNC_CSI_START;
-                s->sync_csi_num = 0;
-                s->sync_csi_has_2026 = false;
-            } else if (c == 'c') {
-                vterm_input_write(s->vt, bytes + seg, i + 1 - seg);
-                seg = i + 1;
-                backmux_screen_clear_sync(s);
-                s->pub_gen++;
-                s->sync_csi_state = SYNC_NORM;
-            } else if (c == 0x1b) {
-                esc_at = i;
-            } else {
-                s->sync_csi_state = SYNC_NORM;
-            }
-            break;
-        case SYNC_CSI_START:
-            if (c == '?') s->sync_csi_state = SYNC_CSI_PARAMS;
-            else if (c >= 0x40 && c <= 0x7e) s->sync_csi_state = SYNC_NORM;
-            else if (c == 0x1b) {
-                esc_at = i;
-                s->sync_csi_state = SYNC_ESC;
-            } else s->sync_csi_state = SYNC_CSI_IGNORE;
-            break;
-        case SYNC_CSI_PARAMS:
-            if (c >= '0' && c <= '9') {
-                if (s->sync_csi_num < 100000u) s->sync_csi_num = s->sync_csi_num * 10u + (unsigned)(c - '0');
-            } else if (c == ';') {
-                if (s->sync_csi_num == 2026u) s->sync_csi_has_2026 = true;
-                s->sync_csi_num = 0;
-            } else if (c == 'h' || c == 'l') {
-                bool is_2026 = s->sync_csi_has_2026 || s->sync_csi_num == 2026u;
-                s->sync_csi_state = SYNC_NORM;
-                s->sync_csi_num = 0;
-                s->sync_csi_has_2026 = false;
-                if (is_2026) {
-                    vterm_input_write(s->vt, bytes + seg, i + 1 - seg);
-                    /* Both set and reset consume the prefix here. A redundant
-                     * reset has no active latch for clear_sync to publish. */
-                    if (!s->sync_active && esc_at > seg) s->pub_gen++;
-                    seg = i + 1;
-                    if (c == 'h') sync_begin(s);
-                    else backmux_screen_clear_sync(s);
-                }
-            } else if (c >= 0x40 && c <= 0x7e) {
-                s->sync_csi_state = SYNC_NORM;
-            } else if (c == 0x1b) {
-                esc_at = i;
-                s->sync_csi_state = SYNC_ESC;
-            } else {
-                s->sync_csi_state = SYNC_CSI_IGNORE;
-            }
-            break;
-        case SYNC_CSI_IGNORE:
-            if (c >= 0x40 && c <= 0x7e) s->sync_csi_state = SYNC_NORM;
-            else if (c == 0x1b) {
-                esc_at = i;
-                s->sync_csi_state = SYNC_ESC;
-            }
-            break;
+/* Observe libvterm's parsed operations before they mutate the grid. Keep its
+ * own state callbacks and input bytes intact, including split CSI and UTF-8. */
+static struct backmux_screen *parser_screen(void *user) {
+    VTermState *state = user;
+    return vterm_screen_get_cbdata(state->vt->screen);
+}
+
+static int sync_text(const char *bytes, size_t len, void *user) {
+    struct backmux_screen *s = parser_screen(user);
+    s->paint_seen = false;
+    int n = s->parser->text(bytes, len, user);
+    s->publish_pending = true;
+    if (s->sync_active && !s->sync_explicit && !s->sync_ed3 && s->paint_seen)
+        backmux_screen_clear_sync(s);
+    return n;
+}
+
+static int sync_control(unsigned char control, void *user) {
+    struct backmux_screen *s = parser_screen(user);
+    s->publish_pending = true;
+    return s->parser->control(control, user);
+}
+
+static int sync_escape(const char *bytes, size_t len, void *user) {
+    struct backmux_screen *s = parser_screen(user);
+    int result = s->parser->escape(bytes, len, user);
+    s->publish_pending = true;
+    if (len == 1 && bytes[0] == 'c') backmux_screen_clear_sync(s);
+    return result;
+}
+
+static bool has_sync_mode(const long args[], int count) {
+    bool found = false;
+    for (int i = 0; i < count; i++) {
+        if (CSI_ARG_HAS_MORE(args[i])) return false;
+        if (args[i] == 2026) found = true;
+    }
+    return found;
+}
+
+static int sync_csi(const char *leader, const long args[], int count, const char *intermed, char cmd, void *user) {
+    struct backmux_screen *s = parser_screen(user);
+    bool mode = (cmd == 'h' || cmd == 'l') && leader && !strcmp(leader, "?") && !intermed &&
+                has_sync_mode(args, count);
+    if (mode && cmd == 'h') sync_begin(s, true);
+    if (!leader && !intermed && cmd == 'J' && count && !s->state->mode.alt_screen &&
+        (args[0] == 2 || args[0] == 3)) {
+        sync_begin(s, false);
+        if (s->sync_active && args[0] == 3) {
+            s->sync_ed3 = true;
+            s->sync_displaced = false;
         }
     }
-    if (seg < n) {
-        vterm_input_write(s->vt, bytes + seg, n - seg);
-        if (!s->sync_active && (s->sync_csi_state == SYNC_NORM || esc_at > seg)) s->pub_gen++;
+    int result = s->parser->csi(leader, args, count, intermed, cmd, user);
+    if (!mode || count > 1) s->publish_pending = true;
+    if (mode && cmd == 'l' && s->sync_explicit) {
+        /* Some primary applications draw only their last few lines and a
+         * status strip before the synchronized transcript refill. */
+        if (s->sync_ed3 && !s->sync_displaced) {
+            s->sync_explicit = false;
+            s->sync_prelude = true;
+        } else backmux_screen_clear_sync(s);
     }
+    return result;
 }
 
+void backmux_screen_init_sync(struct backmux_screen *s) {
+    s->parser = s->vt->parser.callbacks;
+    s->observer = *s->parser;
+    s->observer.text = sync_text;
+    s->observer.control = sync_control;
+    s->observer.escape = sync_escape;
+    s->observer.csi = sync_csi;
+    vterm_parser_set_callbacks(s->vt, &s->observer, s->state);
+}
+
+void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n) {
+    if (!s || !n) return;
+    vterm_input_write(s->vt, bytes, n);
+    publish_pending(s);
+}
 
 static void read_cells(const struct backmux_screen *s, struct backmux_snapshot *out) {
     int rows = out->rows, cols = out->cols;
@@ -458,7 +474,7 @@ static void read_cells(const struct backmux_screen *s, struct backmux_snapshot *
             if (vterm_screen_get_cell(s->vs, (VTermPos){.row = r, .col = c}, &vc))
                 backmux_screen_cell_of(s, &vc, &out->cells[(size_t)r * cols + c]);
         }
-        if (r > 0 && backmux_screen_row_continues(s, r))
+        if (r > 0 && backmux_screen_live_continues(s, r))
             out->cells[(size_t)r * cols].flags |= BACKMUX_CELL_WRAPPED;
     }
 }
@@ -471,7 +487,7 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
         backmux_screen_set_hooks(s, s->hooks, s->hooks_ctx);
     }
     *id = s->surface_id;
-    if (s->sync_active && s->sync_snap_valid) return &s->sync_snap;
+    if (s->sync_active) return &s->sync_snap;
     struct backmux_snapshot *v = &s->display;
     if (v->cells && s->display_gen == s->pub_gen) return v;
     struct backmux_snapshot next = {0};
@@ -513,7 +529,7 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
                     s->delta[r] = (struct backmux_row_damage){start, end};
                 }
             }
-            bool wrap = r > 0 && backmux_screen_row_continues(s, r);
+            bool wrap = r > 0 && backmux_screen_live_continues(s, r);
             if (wrap != !!(row->flags & BACKMUX_CELL_WRAPPED)) {
                 row->flags ^= BACKMUX_CELL_WRAPPED;
                 s->delta[r].first = 0;

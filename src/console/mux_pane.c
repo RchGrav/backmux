@@ -119,6 +119,7 @@ void mux_pane_free(struct pane *p) {
     mux_scroll_cache_free(p->scroll_cache);
     p->scroll_cache = NULL;
     bm_live_rows_free(p->live_rows);
+    bm_live_rows_free(p->staged_live_rows);
     backmux_screen_free(p->scr);
     free(p->out);
     free(p);
@@ -521,7 +522,7 @@ bool mux_pane_drain(struct mux *m, struct pane *p) {
             total += (size_t)k;
             size_dirty |= mux_pane_ingest(m, p, buf, (size_t)k);
         } else if (k == 0 || (errno != EAGAIN && errno != EINTR)) {
-            backmux_screen_end_sync(p->scr);
+            (void)mux_scroll_sync_due(m, p, INT64_MAX); /* EOF publishes any held rows and grid. */
             p->ended = true;
             break;
         } else {

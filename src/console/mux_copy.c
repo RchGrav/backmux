@@ -272,6 +272,7 @@ static bool copy_snap_range(struct mux_copy_buffer *b, const struct backmux_snap
 void mux_copy_cancel(struct mux *m) {
     if (!m) return;
     backmux_snapshot_free(&m->copying.snap);
+    bm_live_rows_free(m->copying.rows);
     free(m->copying.wraps);
     memset(&m->copying, 0, sizeof(m->copying));
 }
@@ -310,6 +311,9 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
         mux_copy_cancel(m);
         m->copying.pane = p;
         m->copying.snap = snap;
+        /* A wheel event may transfer the drag into history after a release
+         * of synchronized output. Keep both halves of the pressed frame. */
+        if (p->live_rows) m->copying.rows = bm_live_rows_snapshot(p->live_rows);
         m->copying.row = m->copying.end_row = (int)sr;
         m->copying.col = m->copying.end_col = resolve_grapheme_col(&m->copying.snap, (int)sr, (int)sc);
         m->copying.wraps = calloc(m->copying.snap.rows, 1);

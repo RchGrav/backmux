@@ -4,28 +4,35 @@
 #include "backmux/app_fluitty.h"
 
 static struct bm_live_rows *history(const struct mux_scroll *s) {
-    return s->sp_sel ? s->selected_rows : s->pane->live_rows;
+    return s->sp_sel || s->selected_rows ? s->selected_rows : s->pane->live_rows;
 }
 
-/* Probe one page ending at the last archived displacement. The difference
- * between the two row counts alone cannot distinguish older recorded lines
- * from new terminal rows that have not reached the next recording beat. */
+struct archive_probe {
+    struct mux_scroll *scroll;
+    struct backmux_snapshot page;
+};
+
+static const struct backmux_cell *archive_page(void *ctx, uint64_t up) {
+    struct archive_probe *probe = ctx;
+    struct mux_scroll *s = probe->scroll;
+    backmux_snapshot_free(&probe->page);
+    if (th_play_scrollback_view(s->cache->moves.play, up, s->rows, s->cols, s->view) != TH_OK ||
+        !backmux_recording_snapshot(s->view, &probe->page) ||
+        probe->page.cols != s->cols || probe->page.rows != s->rows) return NULL;
+    return probe->page.cells;
+}
+
 static uint64_t archive_prefix(struct mux_scroll *s, uint64_t count, uint64_t live) {
     if (!count || !live) return count;
-    struct backmux_snapshot page = {0};
-    int n = count < (uint64_t)s->rows ? (int)count : s->rows;
-    th_play *play = s->cache->moves.play;
-    if (th_play_scrollback_view(play, n, s->rows, s->cols, s->view) != TH_OK ||
-        !backmux_recording_snapshot(s->view, &page)) return 0;
-    uint64_t overlap = bm_live_rows_overlap(history(s), page.cells, n, page.cols, count);
-    backmux_snapshot_free(&page);
+    struct archive_probe probe = {.scroll = s};
+    uint64_t overlap = bm_live_rows_overlap(history(s), count, s->rows, s->cols, &probe, archive_page);
+    backmux_snapshot_free(&probe.page);
     return count - overlap;
 }
 
 bool mux_scroll_refresh(struct mux_scroll *s) {
     bool resized = s->cols != s->end_cols || s->rows != s->end_rows;
     if (s->sp_sel && !s->archive_changed) return true;
-    if (s->drawn && !resized && backmux_screen_sync_active(s->pane->scr)) return true;
     struct mux_scroll_cache *c = s->cache;
     struct bm_live_rows *ring = s->archive_only ? NULL : history(s);
     uint64_t live = ring ? bm_live_rows_count(ring, s->cols) : 0;
@@ -40,7 +47,7 @@ bool mux_scroll_refresh(struct mux_scroll *s) {
      * Avoid filesystem work and re-indexing on every blit and wheel step. */
     if (archive && (resized || s->archive_changed || !s->ready ||
                     (!s->archive_only && (!live || prefix + s->archive_start > s->archive_count)))) {
-        if (!s->archive_only) mux_scroll_cache_refresh(c);
+        if (!s->archive_only && !backmux_screen_sync_active(s->pane->scr)) mux_scroll_cache_refresh(c);
         uint64_t count;
         if (th_play_scrollback_size(c->moves.play, s->rows, s->cols, &count) == TH_OK) {
             if (!live && !s->archive_only && count > s->archive_count) added = count - s->archive_count;
@@ -83,11 +90,6 @@ struct feed {
     int left, right, lines;
 };
 
-static void clear_history(void *ctx);
-static void push_row(void *ctx, int cols, const struct backmux_cell *cells);
-static const struct backmux_screen_hooks watch = {.clear_history = clear_history};
-static const struct backmux_screen_hooks collect = {.clear_history = clear_history, .pushline = push_row};
-
 /* Retain the loaded beat and absolute top row. A drag finishes against its
  * pinned ring first, including any rows the recorder has not caught yet. */
 static void pin_archive(struct mux_scroll *s) {
@@ -99,24 +101,78 @@ static void pin_archive(struct mux_scroll *s) {
     s->drawn = false;
 }
 
+/* A replacement can shrink the ring or restart its eviction count. */
+static void replace_view(struct mux_scroll *s, uint64_t mapped, bool matched) {
+    struct pane *p = s->pane;
+    uint64_t live = bm_live_rows_count(p->live_rows, s->cols);
+    uint64_t top = s->spatial_max - s->spatial_up;
+    if (s->archive_count > s->archive_start && (!live || (!matched && top < s->prefix))) {
+        s->archive_only = true;
+        pin_archive(s);
+        return;
+    }
+    if (!matched) {
+        s->archive_start = s->archive_count;
+        s->prefix = 0;
+    }
+    s->live_evicted = bm_live_rows_evicted(p->live_rows);
+    s->terminal_owned = live > 0;
+    s->spatial_max = s->prefix + live;
+    if (mapped < live) s->spatial_up = live - mapped;
+    else if (top < s->prefix) s->spatial_up = s->spatial_max - top;
+    else if (s->spatial_up > s->spatial_max) s->spatial_up = s->spatial_max;
+    s->drawn = false;
+}
+
+/* The screen releases its latch synchronously on the compositor thread.
+ * Finish this generation before the parser can start another sync block
+ * in the same PTY read. */
+static void publish(void *ctx) {
+    struct feed *f = ctx;
+    struct pane *p = f->p;
+    struct mux_scroll *s = f->view;
+    struct bm_live_rows *next = p->staged_live_rows;
+    if (mixed(s)) s->live_dirty = true;
+    if (!next) return;
+    p->staged_live_rows = NULL;
+    if (!p->staged_clear) {
+        if (p->live_rows) {
+            bm_live_rows_append(p->live_rows, next);
+            bm_live_rows_free(next);
+        } else p->live_rows = next;
+        if (s && !s->archive_only && !s->sp_sel) s->terminal_owned = true;
+        return;
+    }
+    p->staged_clear = false;
+    uint64_t anchor = UINT64_MAX, mapped = UINT64_MAX;
+    bool matched = false;
+    if (s && s->ready && !s->sp_sel && !s->archive_only && s->spatial_up &&
+        s->spatial_up <= s->spatial_max - s->prefix)
+        anchor = s->spatial_max - s->prefix - s->spatial_up;
+    if (p->live_rows && bm_live_rows_count(next, 1))
+        mapped = bm_live_rows_reconcile(p->live_rows, next, anchor, &matched);
+    bm_live_rows_free(p->live_rows);
+    p->live_rows = next;
+    if (!matched) p->history_cleared = true;
+    if (f->m && f->m->copying.pane == p) f->m->copying.replaced = true;
+    if (!s || s->archive_only) return;
+    if (s->sp_sel) {
+        s->replaced_during_drag = true;
+        return;
+    }
+    replace_view(s, mapped, matched);
+    if (!s->spatial_max) {
+        mux_scroll_leave(f->m);
+        f->view = NULL;
+    }
+}
+
 static void clear_history(void *ctx) {
     struct feed *f = ctx;
-    struct mux_scroll *s = f->view;
-    if (s && !s->archive_only) {
-        if (s->archive_count > s->archive_start) {
-            s->archive_only = true;
-            if (!s->sp_sel) pin_archive(s);
-        } else {
-            mux_scroll_leave(f->m);
-            f->view = NULL;
-        }
-    }
-    bm_live_rows_free(f->p->live_rows);
-    f->p->live_rows = bm_live_rows_new();
-    f->p->history_cleared = true;
-    f->p->live_cols = 0;
-    /* The first new rows can be in the same read as ED3. */
-    backmux_screen_set_hooks(f->p->scr, &collect, f);
+    bm_live_rows_free(f->p->staged_live_rows);
+    f->p->staged_live_rows = bm_live_rows_new();
+    f->p->staged_clear = true;
+    if (!backmux_screen_sync_active(f->p->scr)) publish(f);
 }
 
 static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
@@ -132,30 +188,40 @@ static void push_row(void *ctx, int cols, const struct backmux_cell *cells) {
             if (f->lines < UINT16_MAX) f->lines++;
         }
     }
-    if (!f->p->live_cols) {
-        f->p->live_cols = cols;
-        if (!f->p->live_rows) f->p->live_rows = bm_live_rows_new();
+    struct pane *p = f->p;
+    bool held = backmux_screen_sync_active(p->scr);
+    struct bm_live_rows **rows = held ? &p->staged_live_rows : &p->live_rows;
+    if (!*rows) *rows = bm_live_rows_new();
+    if (!bm_live_rows_push(*rows, cols, cells)) return;
+    if (!held && f->view && !f->view->archive_only && !f->view->sp_sel)
+        f->view->terminal_owned = true;
+}
+
+static struct feed feed_for(struct mux *m, struct pane *p) {
+    return (struct feed){.m = m, .p = p, .view = m && mux_scroll_on(m, p) ? m->scroll : NULL};
+}
+
+int64_t mux_scroll_sync_due(struct mux *m, struct pane *p, int64_t now_ms) {
+    int64_t due = backmux_screen_sync_due(p->scr, now_ms);
+    if (!due) {
+        struct feed f = feed_for(m, p);
+        publish(&f);
     }
-    if (f->p->live_rows && !bm_live_rows_push(f->p->live_rows, cols, cells)) {
-        if (f->view && f->view->terminal_owned) {
-            mux_scroll_leave(f->m);
-            f->view = NULL;
-        }
-        bm_live_rows_free(f->p->live_rows);
-        f->p->live_rows = NULL;
-        f->p->live_cols = -1;
-    }
-    if (f->view && f->p->live_rows && !f->view->archive_only) f->view->terminal_owned = true;
+    return due;
 }
 
 void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t len) {
-    struct feed f = {.m = m, .p = p, .view = m && m->scroll && m->scroll->pane == p ? m->scroll : NULL};
-    backmux_screen_set_hooks(p->scr, p->live_cols >= 0 || mixed(f.view) ? &collect : &watch, &f);
+    static const struct backmux_screen_hooks collect = {
+        .clear_history = clear_history, .pushline = push_row, .publish = publish,
+    };
+    struct feed f = feed_for(m, p);
+    uint64_t before = backmux_screen_pub_gen(p->scr);
+    backmux_screen_set_hooks(p->scr, &collect, &f);
     backmux_screen_feed(p->scr, bytes, len);
     backmux_screen_set_hooks(p->scr, NULL, NULL);
     if (m && f.lines)
         bm_scene_scroll(m->presenter, p->col + f.left, p->col + f.right, p->row, p->row + p->rows, f.lines);
-    if (mixed(f.view)) f.view->live_dirty = true;
+    if (mixed(f.view) && before != backmux_screen_pub_gen(p->scr)) f.view->live_dirty = true;
 }
 
 static void copy_live_rows(struct backmux_cell *dst, int dst_rows, int dst_cols, int dst_off,
@@ -178,7 +244,6 @@ static void copy_live_rows(struct backmux_cell *dst, int dst_rows, int dst_cols,
 }
 
 void mux_scroll_update_live(struct mux_scroll *s) {
-    if (backmux_screen_sync_active(s->pane->scr)) return;
     s->live_dirty = false;
     if (!mixed(s)) return;
     struct backmux_snapshot live;
@@ -197,8 +262,11 @@ void mux_scroll_update_live(struct mux_scroll *s) {
  * exact cells for both the highlight and the clipboard. */
 void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame, int row, int col) {
     if (s->sp_sel) mux_scroll_end_drag(s);
-    if (s->pane->live_rows && !s->archive_only)
-        s->selected_rows = bm_live_rows_snapshot(s->pane->live_rows);
+    if (!s->archive_only && frame == &s->frame) {
+        if (s->pane->live_rows) s->selected_rows = bm_live_rows_snapshot(s->pane->live_rows);
+        (void)backmux_screen_snapshot(s->pane->scr, &s->selected_grid);
+        s->selected_wrap = backmux_screen_row_continues(s->pane->scr, 0);
+    }
     s->dragging = s->sp_sel = true;
     s->sp_col = col;
     s->frozen_top = s->spatial_max - s->spatial_up;
@@ -211,8 +279,10 @@ void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame,
 }
 
 void mux_scroll_end_drag(struct mux_scroll *s) {
-    if (s->archive_only && s->sp_sel) pin_archive(s);
+    if (s->replaced_during_drag) replace_view(s, UINT64_MAX, false);
+    s->replaced_during_drag = false;
     backmux_snapshot_free(&s->frozen);
+    backmux_snapshot_free(&s->selected_grid);
     bm_live_rows_free(s->selected_rows);
     s->selected_rows = NULL;
     s->dragging = s->sp_sel = s->drawn = false;
@@ -258,15 +328,17 @@ bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapsho
             n += bm_live_rows_draw(history(s), top + n - s->prefix, s->rows - n, s->cols,
                                    out->cells + (size_t)n * s->cols);
         if (n < s->rows) {
-            struct backmux_snapshot live;
-            if (backmux_screen_snapshot(s->pane->scr, &live) != 0) return false;
-            if (!live.modes.alt_screen && (s->terminal_owned ||
-                (s->cache && th_play_scrollback_terminal(s->cache->moves.play)))) {
-                copy_live_rows(out->cells, s->rows, s->cols, n, &live);
-                if (n && backmux_screen_row_continues(s->pane->scr, 0))
+            struct backmux_snapshot current = {0};
+            const struct backmux_snapshot *live = &current;
+            if (s->sp_sel) live = s->selected_grid.cells ? &s->selected_grid : &s->frozen;
+            else if (backmux_screen_snapshot(s->pane->scr, &current) != 0) return false;
+            if (live->cells && !live->modes.alt_screen && (s->terminal_owned ||
+                (s->cache && s->cache->moves.play && th_play_scrollback_terminal(s->cache->moves.play)))) {
+                copy_live_rows(out->cells, s->rows, s->cols, n, live);
+                if (n && (s->sp_sel ? s->selected_wrap : backmux_screen_row_continues(s->pane->scr, 0)))
                     out->cells[(size_t)n * s->cols].flags |= BACKMUX_CELL_WRAPPED;
             }
-            backmux_snapshot_free(&live);
+            backmux_snapshot_free(&current);
         }
     }
     if (!s->frozen.cells) return true;

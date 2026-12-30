@@ -302,13 +302,13 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
             wait->requested_zone = 0;
         }
     }
-    /* Release a stalled synchronized update even when no more PTY bytes
+    /* Release a held clear or stalled sync even when no more PTY bytes
      * arrive. Include hidden panes so the latch cannot outlive a layout. */
     int64_t sync_due = -1, sync_now = mux_mono_ms();
     for (int i = 0; i < MUX_SLOTS; i++) {
-        const struct pane *p = m->base[i];
+        struct pane *p = m->base[i];
         if (!p) continue;
-        int64_t due = backmux_screen_sync_due(p->scr, sync_now);
+        int64_t due = mux_scroll_sync_due(m, p, sync_now);
         if (due == 0 && p->visible) {
             m->dirty = true;
             hold = 0;

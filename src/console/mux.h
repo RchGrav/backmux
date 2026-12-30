@@ -50,10 +50,10 @@ struct pane {
     unsigned char *out;
     size_t out_start, out_end, out_cap;
     struct backmux_screen *scr;
-    struct bm_live_rows *live_rows;
+    struct bm_live_rows *live_rows, *staged_live_rows;
     struct mux_scroll_cache *scroll_cache;
     bool history_cleared; /* ED3 limits later archive access to post-clear evictions */
-    int live_cols; /* zero until a row scrolls off, negative on archive fallback */
+    bool staged_clear; /* ED3 supersedes earlier displacements in the same hold */
     int row, col, rows, cols; /* where its program is drawn, on its window */
     bool ended;
     char held[96];            /* opening bytes that may be a refusal */
@@ -183,7 +183,8 @@ struct mux {
     int nlay;
     struct pane *active;   /* the pane keys go to */
     struct mux_play *play; /* a pane showing its recording (mux_play.c); NULL when every pane is live */
-    struct { struct pane *pane; int row, col, end_row, end_col; struct backmux_snapshot snap; uint8_t *wraps; } copying;
+    struct { struct pane *pane; int row, col, end_row, end_col; struct backmux_snapshot snap;
+             struct bm_live_rows *rows; uint8_t *wraps; bool replaced; } copying;
     struct mux_scroll *scroll; /* a pane showing its scrollback (mux_scroll.c); NULL when none is */
     /* the pane being moved a place at a time, and the pane it last pushed
      * off its saved home: that one goes back when the mover moves on */
@@ -408,8 +409,7 @@ bool mux_play_moving(const struct mux *m);
  * wheel say whether they took the input; due is how long until its bar
  * hides, -1 when nothing is waiting, and drops the scrollback of a closed
  * pane. */
-struct mux_scroll;
-struct mux_scroll_cache;
+int64_t mux_scroll_sync_due(struct mux *m, struct pane *p, int64_t now_ms);
 void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t len);
 void mux_scroll_enter(struct mux *m, int rows_up);
 void mux_scroll_leave(struct mux *m);

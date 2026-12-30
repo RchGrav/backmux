@@ -5,11 +5,14 @@ use crate::cell::BackmuxCell as Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+mod overlap;
+mod reconcile;
+
 const WRAPPED: u8 = 0x10;
 const MAX_LIVE_LINES: usize = 32_768;
 const MAX_LIVE_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct Line {
     glyphs: Vec<u32>,
     styles: Vec<(usize, Cell)>,
@@ -97,6 +100,11 @@ impl LiveRows {
         let line = Line::from_cells(cells);
         self.bytes += line.allocated();
         self.lines.push_back(Rc::new(line));
+        self.trim();
+        true
+    }
+
+    fn trim(&mut self) {
         while self.lines.len() > MAX_LIVE_LINES
             || (self.bytes > MAX_LIVE_BYTES && self.lines.len() > 1)
         {
@@ -105,7 +113,20 @@ impl LiveRows {
                 self.evicted_total += 1;
             }
         }
-        true
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_live_rows_append(resident: &mut LiveRows, staged: &mut LiveRows) {
+    if staged.evicted_total != 0 {
+        // The staged burst alone overflowed. Every earlier resident line
+        // must have been displaced before the first staged eviction.
+        staged.evicted_total += resident.evicted_total + resident.lines.len() as u64;
+        *resident = std::mem::take(staged);
+    } else {
+        resident.lines.append(&mut staged.lines);
+        resident.bytes += std::mem::take(&mut staged.bytes);
+        resident.trim();
     }
 }
 
@@ -118,42 +139,6 @@ pub extern "C" fn bm_live_rows_new() -> *mut LiveRows {
 #[no_mangle]
 pub unsafe extern "C" fn bm_live_rows_snapshot(rows: &LiveRows) -> *mut LiveRows {
     Box::into_raw(Box::new(rows.clone()))
-}
-
-// The archive can lag by an entire burst. Find its last displaced row
-// in the ring, checking the preceding rows to disambiguate repeated text.
-// Compare glyphs at display width, ignoring differences in palette encoding.
-#[no_mangle]
-pub unsafe extern "C" fn bm_live_rows_overlap(
-    rows: &LiveRows,
-    cells: *const Cell,
-    height: i32,
-    cols: i32,
-    limit: u64,
-) -> u64 {
-    if height <= 0 || cols <= 0 || cells.is_null() {
-        return 0;
-    }
-    let n = (height as usize) * (cols as usize);
-    let page = unsafe { std::slice::from_raw_parts(cells, n) };
-    let max = rows.lines.len().min(limit as usize);
-    for end in (1..=max).rev() {
-        let mut matches = true;
-        for (i, row) in page.rchunks_exact(cols as usize).take(end).enumerate() {
-            let line = &rows.lines[end - i - 1];
-            if !row.iter().enumerate().all(|(x, cell)| {
-                let ch = line.glyphs.get(x).copied().unwrap_or(0);
-                cell.ch == ch || matches!((cell.ch, ch), (0, 32) | (32, 0))
-            }) {
-                matches = false;
-                break;
-            }
-        }
-        if matches {
-            return end as u64;
-        }
-    }
-    0
 }
 
 #[no_mangle]

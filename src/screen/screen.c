@@ -16,7 +16,7 @@ static const char sync_unknown[] = "\033[?2026;0$y", sync_off[] = "\033[?2026;2$
 static void screen_output_cb(const char *s, size_t len, void *user) {
     struct backmux_screen *scr = user;
     if (len == sizeof(sync_unknown) - 1 && !memcmp(s, sync_unknown, len))
-        s = scr->sync_active ? sync_on : sync_off;
+        s = scr->sync_explicit ? sync_on : sync_off;
     if (scr->out_len + len > scr->out_cap) {
         size_t cap = scr->out_cap ? scr->out_cap : 1024;
         while (cap < scr->out_len + len) cap *= 2;
@@ -37,6 +37,7 @@ static int screen_bell_cb(void *user) {
 
 static int screen_settermprop_cb(VTermProp prop, VTermValue *val, void *user) {
     struct backmux_screen *scr = user;
+    if (scr->live) scr->publish_pending = true;
     if (prop == VTERM_PROP_CURSORSHAPE && scr->live) scr->cursor_shape = val->number;
     if (prop == VTERM_PROP_CURSORBLINK) scr->cursor_blink = val->boolean;
     if (prop != VTERM_PROP_TITLE) return 1;
@@ -97,6 +98,7 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
     s->live = true;
     backmux_screen_init_selection(s);
     backmux_screen_init_links(s);
+    backmux_screen_init_sync(s);
     /* Keep bright white distinct from normal white in the ANSI palette. */
     static const uint8_t palette[16][3] = {
         {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},
@@ -114,7 +116,7 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
 
 void backmux_screen_free(struct backmux_screen *s) {
     if (!s) return;
-    backmux_screen_end_sync(s);
+    backmux_snapshot_free(&s->sync_snap);
     vterm_free(s->vt);
     free(s->out);
     free(s->clip);
@@ -127,10 +129,6 @@ void backmux_screen_free(struct backmux_screen *s) {
     free(s);
 }
 
-void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n) {
-    if (s && n > 0) backmux_screen_feed_synced(s, bytes, n);
-}
-
 void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
     if (!s) return;
     int r = clamp_dim(rows, SCREEN_LIMIT), c = clamp_dim(cols, SCREEN_LIMIT);
@@ -140,17 +138,24 @@ void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
     vterm_set_size(s->vt, r, c);
 }
 
-bool backmux_screen_row_continues(const struct backmux_screen *s, int row) {
+bool backmux_screen_live_continues(const struct backmux_screen *s, int row) {
     if (!s || !s->state || row < 0 || row >= SCREEN_LIMIT || row >= s->state->rows) return false;
     const VTermLineInfo *info = vterm_state_get_lineinfo(s->state, row);
     return info && info->continuation;
+}
+
+bool backmux_screen_row_continues(const struct backmux_screen *s, int row) {
+    if (!s || !s->sync_active) return backmux_screen_live_continues(s, row);
+    if (row < 0 || row >= s->sync_snap.rows) return false;
+    if (!row) return s->sync_top_continues;
+    return (s->sync_snap.cells[(size_t)row * s->sync_snap.cols].flags & BACKMUX_CELL_WRAPPED) != 0;
 }
 
 void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols) {
     vterm_get_size(s->vt, rows, cols);
 }
 
-void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *m) {
+static void live_modes(const struct backmux_screen *s, struct backmux_screen_modes *m) {
     const VTermState *st = s->state;
     memset(m, 0, sizeof(*m));
     m->cursor_visible = st->mode.cursor_visible;
@@ -163,6 +168,11 @@ void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_
     else if (st->mouse_flags & MOUSE_WANT_DRAG) m->mouse = BACKMUX_MOUSE_DRAG;
     else if (st->mouse_flags & MOUSE_WANT_CLICK) m->mouse = BACKMUX_MOUSE_CLICK;
     m->mouse_sgr = st->mouse_protocol == MOUSE_SGR;
+}
+
+void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *m) {
+    if (s->sync_active) *m = s->sync_snap.modes;
+    else live_modes(s, m);
 }
 
 size_t backmux_screen_take_output(struct backmux_screen *s, char *buf, size_t cap) {
@@ -179,10 +189,11 @@ void backmux_screen_discard_output(struct backmux_screen *s) {
 }
 
 const char *backmux_screen_title(const struct backmux_screen *s) {
-    return s->title;
+    return s->sync_active ? s->sync_snap.title : s->title;
 }
 
 int backmux_screen_cursor_style(const struct backmux_screen *s) {
+    if (s->sync_active) return s->sync_cursor_style;
     if (s->cursor_shape < VTERM_PROP_CURSORSHAPE_BLOCK || s->cursor_shape > VTERM_PROP_CURSORSHAPE_BAR_LEFT) return 0;
     /* DECSCUSR: 1/2 block, 3/4 underline, 5/6 bar; odd blinks. */
     return (s->cursor_shape - 1) * 2 + (s->cursor_blink ? 1 : 2);
@@ -365,14 +376,14 @@ int backmux_live_header(const struct backmux_screen *s, struct backmux_snapshot 
     vterm_state_get_cursorpos(s->state, &cur);
     out->cursor_row = (uint16_t)(cur.row < 0 ? 0 : cur.row);
     out->cursor_col = (uint16_t)(cur.col < 0 ? 0 : (cur.col >= cols ? cols - 1 : cur.col));
-    backmux_screen_modes(s, &out->modes);
+    live_modes(s, &out->modes);
     return 0;
 }
 
 bool backmux_screen_display_cursor(const struct backmux_screen *s, int *row, int *col, bool *visible) {
     struct backmux_snapshot live;
     const struct backmux_snapshot *view = &live;
-    if (s && s->sync_active && s->sync_snap_valid)
+    if (s && s->sync_active)
         view = &s->sync_snap;
     else if (backmux_live_header(s, &live) != 0)
         return false;

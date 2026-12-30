@@ -28,6 +28,8 @@ struct mux_scroll {
     uint64_t archive_count, archive_start, prefix;
     bool archive_changed, archive_only;
     struct bm_live_rows *selected_rows;
+    struct backmux_snapshot selected_grid;
+    bool selected_wrap, replaced_during_drag;
     uint64_t live_evicted; /* bm_live_rows_evicted seen at last refresh */
     bool live_dirty;
     th_state *view;
