@@ -66,3 +66,10 @@ The Gate 1 follow-up to `e00a1216` advances the same Todo journal version assert
 from 4 to 5 for indexed delivery acceptance and one-time duplicate-credit repair.
 It adds reopen, invalidation, stale-delivery, migration, and native API regressions
 without removing prior behavior assertions.
+
+The next Gate 1 follow-up advances the version assertion from 5 to 6 for the causal
+revocation index. Its index-only upgrade explicitly skips the earlier credit
+migration. The prior test that allowed Done after a coin-superseded causal failure
+now requires rejection, followed by successful repaired-revision acceptance with
+unchanged credit; this fixes the newly reported ordering bug rather than removing
+an acceptance check.

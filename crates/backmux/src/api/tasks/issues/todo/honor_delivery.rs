@@ -97,17 +97,23 @@ fn latest_query() -> String {
     )
 }
 
-fn revision_query(passing: bool) -> String {
-    let (predicate, index) = if passing {
-        ("h.score>=3", "todo_honor_pass")
-    } else {
-        ("h.score<3", "todo_honor_failure")
-    };
-    // SQLite otherwise prefers the legacy score-range index and sorts the entire
-    // attempt. These partial indexes directly seek the requested delivery in order.
-    format!("SELECT {COLUMNS} FROM todo_honor_reviews h INDEXED BY {index} JOIN todo_honor_outbox o ON o.uid=h.review_uid
+fn revision_query() -> String {
+    // The legacy score-range index sorts the entire attempt. This partial index
+    // directly seeks the requested delivery in canonical review order.
+    format!("SELECT {COLUMNS} FROM todo_honor_reviews h INDEXED BY todo_honor_pass JOIN todo_honor_outbox o ON o.uid=h.review_uid
         WHERE h.issue=?1 AND h.attempt_epoch=?2 AND h.target_root_id=?3 AND h.submission_rev=?4
-        AND {predicate} AND {TRUSTED} ORDER BY h.ts_ms,h.origin_store_id,h.origin_seq,h.review_uid LIMIT 1")
+        AND h.score>=3 AND {TRUSTED} ORDER BY h.ts_ms,h.origin_store_id,h.origin_seq,h.review_uid LIMIT 1")
+}
+
+fn revocation_query() -> String {
+    // Revocation is an artifact fact, not a coin-award winner. The expression
+    // index excludes noncausal failures and changes atomically with repaired rows.
+    format!("SELECT h.payload FROM todo_honor_reviews h INDEXED BY todo_honor_revocation
+        JOIN todo_honor_outbox o ON o.uid=h.review_uid WHERE h.score<3
+        AND json_extract(h.payload,'$.invalidates_review_uid') IS NOT NULL
+        AND json_extract(h.payload,'$.invalidates_review_uid')=?1 AND h.issue=?2
+        AND h.attempt_epoch=?3 AND h.target_root_id=?4 AND h.submission_rev=?5 AND h.origin_ticket_id=?6
+        AND json_extract(h.payload,'$.invalidation_authority') IN ('operator','supervisor') AND {TRUSTED}")
 }
 
 /// Each probe uses a ticket/epoch/root index. Consolidation only visits the root's
@@ -154,39 +160,55 @@ pub(super) fn pass(
     {
         return Err(required("The current delivery does not match the latest authenticated review. Review the current revision before Done."));
     }
-    let mut winners: [Option<Evidence>; 2] = [None, None];
-    for (slot, passing) in [true, false].into_iter().enumerate() {
-        let sql = revision_query(passing);
-        let mut q = j.db.prepare(&sql).map_err(failure)?;
-        for root in &roots {
-            if let Some(row) = q
-                .query_row(params![id, epoch, root, latest.revision], evidence)
-                .optional()
-                .map_err(failure)?
-            {
-                if winners[slot]
-                    .as_ref()
-                    .is_none_or(|prior| row.order < prior.order)
-                {
-                    winners[slot] = Some(row);
-                }
+    let mut pass: Option<Evidence> = None;
+    let sql = revision_query();
+    let mut q = j.db.prepare(&sql).map_err(failure)?;
+    for root in &roots {
+        if let Some(row) = q
+            .query_row(params![id, epoch, root, latest.revision], evidence)
+            .optional()
+            .map_err(failure)?
+        {
+            if pass.as_ref().is_none_or(|prior| row.order < prior.order) {
+                pass = Some(row);
             }
         }
     }
-    let [pass, failure] = winners;
     let pass = pass.ok_or_else(|| {
         required(
             "The current delivery has no passing review. Review the repaired revision before Done.",
         )
     })?;
-    if failure.is_some_and(|failed| {
-        failed.payload["invalidates_review_uid"].as_str() == Some(pass.order.3.as_str())
-            && matches!(
-                failed.payload["invalidation_authority"].as_str(),
-                Some("operator" | "supervisor")
+    let sql = revocation_query();
+    let mut q = j.db.prepare(&sql).map_err(failure)?;
+    for root in &roots {
+        let candidates = q
+            .query_map(
+                params![
+                    pass.order.3,
+                    id,
+                    epoch,
+                    root,
+                    pass.revision,
+                    pass.payload["origin_ticket_id"].as_str()
+                ],
+                |r| r.get::<_, String>(0),
             )
-    }) {
-        return Err(required("The passing review was invalidated by an authenticated defect finding. Review the repaired revision before Done."));
+            .map_err(failure)?;
+        for candidate in candidates {
+            let payload: Value = serde_json::from_str(&candidate.map_err(failure)?)
+                .map_err(|_| invalid("Invalid stored review."))?;
+            // Delivered legacy evidence may predate the canonical supervisor check.
+            // Use the ledger's validator even before an inline review is ingested.
+            if personas
+                .invalidation_authority(&payload, payload["score"].as_i64().unwrap_or(5))
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                return Err(required("The passing review was invalidated by an authenticated defect finding. Review the repaired revision before Done."));
+            }
+        }
     }
     Ok(pass.payload)
 }

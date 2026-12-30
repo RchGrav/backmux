@@ -155,8 +155,9 @@ mod tests {
             .db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         credit(&upgraded, "after-upgrade", issue, 10, "formal_review");
+        upgraded.db.pragma_update(None, "user_version", 5).unwrap();
         drop(upgraded);
         let ledger = PersonaStore::open(&store, false).unwrap();
         ledger
@@ -178,7 +179,7 @@ mod tests {
             .unwrap();
         assert!(
             retained,
-            "a ready schema must not rerun the historical credit migration"
+            "the index-only 5→6 upgrade must not rerun the historical credit migration"
         );
     }
 }

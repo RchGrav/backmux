@@ -264,6 +264,7 @@ fn escaped_defects_are_causal_idempotent_and_out_of_order_safe() {
         let mut failed = review("regression", 2, "same-sha", 200);
         failed["invalidates_review_uid"] = json!("accepted");
         failed["invalidation_authority"] = json!("supervisor");
+        failed["reviewer_id"] = json!("supervisor");
         if reverse {
             apply(&store, &failed);
             apply(&store, &pass);
@@ -295,8 +296,8 @@ fn escaped_defects_are_causal_idempotent_and_out_of_order_safe() {
                 .unwrap()
                 .unwrap()
                 .escaped_defects,
-            0,
-            "superseded passing review cannot retain causal defect attribution"
+            1,
+            "another positive winner cannot erase an exact causal defect attribution"
         );
     }
 }

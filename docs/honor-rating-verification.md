@@ -108,3 +108,56 @@ unbound bundles are not incorrectly forced to match the enclosing project's HEAD
 Logs: `/tmp/honor-edge-{before,after}.log`, `/tmp/honor-rework-{clippy,workspace,
 build,native,interactive}.log`. Fresh terminal captures:
 `/tmp/backmux-honor-rework-e2e/`.
+
+## Causal revocation follow-up to `68db9ac1`
+
+The repeated-failure native case reproduced a remaining ordering bug: score 4,
+noncausal score 2, then causal score 1 targeting that pass still allowed Done.
+The earlier failed observation was the coin winner and incorrectly hid the later
+revocation. Causal revocations now remain independent of coin canonicalization;
+lookup is indexed by the referenced review UID with exact delivery and authority
+checks. A failed observation earns only its original deduplicated penalty, while
+any authenticated causal revocation can block acceptance and record an escaped
+defect. A new reviewed repair can be accepted without another positive award.
+
+The previous `a_superseded_failed_candidate_cannot_invalidate_the_canonical_pass`
+Done-success assertion encoded the defect. The user explicitly requires its
+replacement: later authenticated causal revocation denies Done; a repaired
+revision with score 3 permits Done and preserves coins 8 and one evaluated ticket.
+Unsigned/pending/rejected peer facts remain unable to revoke a trusted pass.
+
+The existing escaped-defect test also changes its final expectation from zero
+to one: an earlier positive coin/artifact winner cannot erase the exact causal
+fact against a different formal review UID. Its supervisor fixture now identifies
+the bound supervisor as the invalidating reviewer, matching production authority
+validation. Other assertions remain in place; new tests cover both referenced
+UIDs, all six arrival orders, signed import, consolidation, and migration.
+
+Todo and ledger also share the same canonical supervisor-authority validator.
+Malformed delivered legacy supervisor rows remain audit evidence but cannot
+revoke acceptance; valid consolidated supervisor aliases and pending local
+reviews retain their authority. Queries decode only exact scoped causal matches
+and stop at the first valid revocation. The Todo 5→6 index upgrade does not rerun
+the prior credit-history repair; the ledger backfills causal facts once.
+
+Instrumentation holds the requested delivery constant: latest/pass/revocation
+probes take 37/39/28 SQLite VM steps at both 100 and 10,000 unrelated history rows
+(104 total), with zero full scans or sorts. With a real causal match and 100 versus
+10,000 noncausal failures on that same ticket, the revocation probe takes exactly
+42 steps in both fixtures. A separate ledger test confirms bounded indexed
+reference work as unrelated causal facts grow from 100 to 10,000.
+
+Final verification passed: 57 focused Honor tests; strict workspace Clippy;
+`cargo test --locked --workspace` with 1,031 passing tests and five existing
+ignored (635 Backmux, 146 app, 43 libth unit tests plus integration suites);
+`make -j16 backmux backmux-test`; and all four native review-edge cases
+(reopen, direct invalidation, stale revision, repeated failure). Native Honor
+CLI/API, retained executions, free naming/returns, verified experience, 80×24
+help, and scoped two-attempt interactive Todo checks also pass. `make lint`
+completed in 0.56 seconds; `git diff --check` passes. Protected files and libth
+remain unchanged. No push or installation was performed.
+
+Logs: `/tmp/honor-causal-{before,after,focused,clippy,workspace,build,native,
+interactive,lint}.log`. Terminal captures: `/tmp/backmux-honor-causal-e2e/`.
+The parent binary fails only the new repeated-failure native case; the new
+binary passes all four cases.

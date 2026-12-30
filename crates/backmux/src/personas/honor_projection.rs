@@ -84,6 +84,7 @@ impl PersonaStore {
         }
         self.db.execute("INSERT INTO persona_review_candidates VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
             params![uid,ticket,target,epoch,revision,score,note,ts,origin,seq,reviewer,supervisor,p["project_id"].as_str(),json]).map_err(|e| e.to_string())?;
+        self.refresh_inserted_review_revocations(p, &target, ticket, epoch, revision)?;
         let slot = if score >= 3 {
             "score>=3"
         } else {
@@ -167,7 +168,6 @@ impl PersonaStore {
         if let Some(project) = old_project {
             self.refresh_honor_project(&target, &project)?;
         }
-        self.refresh_honor_invalidations(&target, ticket, epoch)?;
         self.qualify_canonical_review(&winner)?;
         self.refresh_honor_accomplishments(&target, ticket, epoch)?;
         self.reconcile_ticket_completions(&target, ticket, epoch)?;

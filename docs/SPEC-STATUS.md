@@ -203,8 +203,11 @@ review revision keys, and accepted completion events keep Total Coins, evaluated
 tickets, completed tickets, and Rating separate. Rework and concurrent reviews
 cannot create repeated passing credit, including across operator reopen. Evaluated
 tickets count distinct canonical ticket IDs; acceptance needs an un-invalidated
-passing review for the current delivery. Bound supervisors and assigned independent
-reviewers are checked against historical implementation identities.
+passing review for the current delivery. Authenticated causal revocations are
+indexed by the referenced review UID independently of failed coin-credit winners;
+an earlier noncausal observation cannot hide a later revocation. Bound supervisors
+and assigned independent reviewers are checked against historical implementation
+identities.
 
 Free returns use Rating-weighted worker selection. Upper tiers return on explicit
 assignments; experience requires qualifying work in a returned session. Operator

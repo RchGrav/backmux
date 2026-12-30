@@ -63,7 +63,13 @@ def exercise(case):
             assert account()["completed_tickets"] == 1
             assert account()["last_review_score"] == 4
         else:
-            if case == "invalidation":
+            if case == "repeated-failure":
+                review(2, "submission-a")
+                review(1, "submission-a", invalidates_review_uid=first["review_uid"])
+                repeated = account()
+                assert (repeated["total_coins"], repeated["evaluated_tickets"]) == (8, 1), repeated
+                assert repeated["mark_counts"][:3] == [0, 0, 1], repeated
+            elif case == "invalidation":
                 review(2, "submission-a", invalidates_review_uid=first["review_uid"])
             else:
                 review(2, "submission-b")
@@ -71,18 +77,19 @@ def exercise(case):
             assert "passing_review_required" in json.dumps(denied), denied
             assert account()["completed_tickets"] == 0
             # A new reviewed repair can authorize acceptance without another award.
-            review(4, "submission-b")
+            repaired_score = 3 if case == "repeated-failure" else 4
+            review(repaired_score, "submission-b")
             api("todo.update", id=issue, action="state", state="Done")
             repaired = account()
             assert (repaired["total_coins"], repaired["evaluated_tickets"],
                     repaired["completed_tickets"]) == (8, 1, 1), repaired
-            assert repaired["last_review_score"] == 4, repaired
+            assert repaired["last_review_score"] == repaired_score, repaired
         print("PASS:", case)
 
 
 def main():
     failures = []
-    for case in ("reopen", "invalidation", "stale-revision"):
+    for case in ("reopen", "invalidation", "stale-revision", "repeated-failure"):
         try:
             exercise(case)
         except AssertionError as error:

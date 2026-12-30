@@ -183,26 +183,28 @@ fn unsigned_or_rejected_peer_invalidation_cannot_override_authentic_evidence() {
 }
 
 #[test]
-fn a_superseded_failed_candidate_cannot_invalidate_the_canonical_pass() {
+fn a_coin_deduplicated_causal_failure_still_revokes_the_pass() {
     let (_tmp, store, mut host) = fixture();
     let id = ticket(&mut host);
-    review(&mut host, id, 2, "same-delivery");
-    let pass = review(&mut host, id, 4, "same-delivery");
+    let pass = review(&mut host, id, 4, "same-buggy");
+    review(&mut host, id, 2, "same-buggy");
     let failure = call(
         &mut host,
         "todo.review",
-        json!({"id":id,"review_score":2,
-        "submission_rev":"same-delivery","invalidates_review_uid":pass["review_uid"],
-        "note":"Later duplicate failure cannot change the canonical round"}),
+        json!({"id":id,"review_score":1,
+        "submission_rev":"same-buggy","invalidates_review_uid":pass["review_uid"],
+        "note":"Confirmed causal regression despite an earlier noncausal mark"}),
     );
     assert_eq!(failure["status"], "ok", "{failure}");
-    let j = open(&journal_path(&store), false).unwrap();
-    assert_eq!(
-        honor_review::require_pass(&j, id, &json!({}), true)
-            .unwrap()
-            .unwrap(),
-        pass
-    );
+    // Replaces the incorrect assertion that losing a coin slot erased causal evidence.
+    denied(&done(&mut host, id));
+    review(&mut host, id, 3, "repaired");
+    assert_eq!(done(&mut host, id)["status"], "ok");
+    let p = PersonaStore::open_readonly(&store).unwrap().unwrap();
+    let counts:(i64,i64,i64)=p.db.query_row(
+        "SELECT total_coins,evaluated_tickets,completed_tickets FROM personas WHERE persona_id='ag_123456789abc'",
+        [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(counts, (8, 1, 1));
 }
 
 fn git(root: &Path, args: &[&str]) -> String {

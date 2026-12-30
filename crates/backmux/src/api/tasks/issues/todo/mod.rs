@@ -23,6 +23,8 @@ mod honor_delivery;
 mod honor_migration;
 mod honor_recovery;
 mod honor_review;
+#[cfg(test)]
+mod honor_revocation_tests;
 mod honor_store;
 #[cfg(test)]
 mod honor_tests;
@@ -104,7 +106,7 @@ CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
 
-const TODO_SCHEMA_VERSION: i64 = 5;
+const TODO_SCHEMA_VERSION: i64 = 6;
 
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
@@ -122,6 +124,9 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
             return Ok(j);
         }
     }
+    let previous_version: i64 =
+        j.db.pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(failure)?;
     j.db.execute_batch(SCHEMA).map_err(failure)?;
     j.db.execute_batch(tickets::SCHEMA).map_err(failure)?;
     supervisor_gate::ensure_schema(&j)?;
@@ -136,7 +141,9 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     replicate::ensure_schema(&j)?;
     cluster::ensure_schema(&j)?;
     j.db.execute_batch(honor_store::SCHEMA).map_err(failure)?;
-    honor_migration::repair_legacy_credit(&j)?;
+    if previous_version < 5 {
+        honor_migration::repair_legacy_credit(&j)?;
+    }
     if j.is_persistent() {
         j.db.pragma_update(None, "user_version", TODO_SCHEMA_VERSION)
             .map_err(failure)?;

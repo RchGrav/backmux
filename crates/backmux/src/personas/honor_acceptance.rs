@@ -1,7 +1,6 @@
 //! Artifact acceptance is independent of the once-per-ticket positive coin credit.
 use crate::personas::store::PersonaStore;
 use rusqlite::{params, OptionalExtension};
-use serde_json::Value;
 
 impl PersonaStore {
     pub(crate) fn honor_review_accepted(&self, uid: &str) -> Result<bool, String> {
@@ -16,16 +15,7 @@ impl PersonaStore {
         if accepted != uid {
             return Ok(false);
         }
-        let failed:Option<String>=self.db.query_row("SELECT payload_json FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3 AND submission_rev=?4 AND score<3",params![root,ticket,epoch,revision],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
-        let invalidated = failed
-            .map(|raw| {
-                serde_json::from_str::<Value>(&raw)
-                    .map(|p| p["invalidates_review_uid"].as_str() == Some(uid))
-            })
-            .transpose()
-            .map_err(|e| e.to_string())?
-            .unwrap_or(false);
-        Ok(!invalidated)
+        Ok(self.honor_review_revocation(uid)?.is_none())
     }
 
     pub(crate) fn revoke_honor_event_return(&self, uid: &str) -> Result<(), String> {

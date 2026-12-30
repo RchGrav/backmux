@@ -18,8 +18,10 @@ CREATE INDEX IF NOT EXISTS todo_honor_delivery ON todo_honor_reviews
  (issue,attempt_epoch,target_root_id,ts_ms,origin_store_id,origin_seq,review_uid);
 CREATE INDEX IF NOT EXISTS todo_honor_pass ON todo_honor_reviews
  (issue,attempt_epoch,target_root_id,submission_rev,ts_ms,origin_store_id,origin_seq,review_uid) WHERE score>=3;
-CREATE INDEX IF NOT EXISTS todo_honor_failure ON todo_honor_reviews
- (issue,attempt_epoch,target_root_id,submission_rev,ts_ms,origin_store_id,origin_seq,review_uid) WHERE score<3;
+DROP INDEX IF EXISTS todo_honor_failure;
+CREATE INDEX IF NOT EXISTS todo_honor_revocation ON todo_honor_reviews
+ (json_extract(payload,'$.invalidates_review_uid'),issue,attempt_epoch,target_root_id,submission_rev,origin_ticket_id)
+ WHERE score<3 AND json_extract(payload,'$.invalidates_review_uid') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS todo_delivery_workspace ON todo_runs(issue,role,run);
 CREATE INDEX IF NOT EXISTS todo_honor_positive_credit ON todo_attempt_coins(tx_key) WHERE award_kind='formal_review' AND coins>0;
 CREATE TABLE IF NOT EXISTS todo_honor_telemetry(review_uid TEXT PRIMARY KEY, telemetry_id INTEGER NOT NULL);

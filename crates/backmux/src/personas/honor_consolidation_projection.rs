@@ -135,6 +135,7 @@ impl PersonaStore {
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
+        self.db.execute("UPDATE persona_honor_revocation_facts SET target_root_id=?2 WHERE target_root_id=?1",params![from,into]).map_err(|e|e.to_string())?;
         self.db
             .execute(
                 "UPDATE persona_honor_invalidations SET target_root_id=?2 WHERE target_root_id=?1",
