@@ -1,25 +1,33 @@
-# Spatial reflow mode
+# Logical reflow
 
-[Dispatch and decisions](README.md) · [Progressive search contract](https://github.com/RchGrav/backmux/blob/81c2d08a5edd50d6fcb64ad28559f74aa698624a/docs/search/progressive-v1/README.md)
+[Dispatch and decisions](README.md) · [Progressive search contract](https://github.com/RchGrav/backmux/blob/81c2d08a5edd50d6fcb64ad28559f74aa698624a/docs/search/progressive-v1/README.md) · [Terminology](../../glossary.md#logical-reflow)
 
-**Spatial reflow is a selectable mode.** Enable it for all windows, by profile, or on demand. With the global setting Off, profiles and on-demand activation still work. New panes using this mode attach zoomed to establish their fixed frame size.
+**Logical reflow** keeps the application's grid fixed and wraps logical text to fit the pane. The header and chat box stay pinned and clip on the right. Apply the same treatment when the logical text must be recovered from a spatial recording.
 
-## R6 · Select the mode and establish the fixed frame on zoomed attach
+## R6 · Select Logical reflow and the fixed grid size
 
-| Control | Behavior |
+Keep activation and sizing independent. Use the [glossary labels](../../glossary.md#logical-reflow) consistently in Settings, profiles, help and the web interface.
+
+| Logical reflow | Behavior |
 |---|---|
-| All windows | Apply spatial reflow across windows. |
-| Off | Leave ordinary pane sizing and presentation in place unless the profile or user enables spatial reflow. |
-| Profile | Save the choice with the profile. Apply it when attaching a pane with that profile. |
-| On demand | Let the user activate spatial reflow for the selected pane without editing the profile or global setting. |
+| All windows | Enable the mode across windows. |
+| Off | Preserve ordinary pane sizing unless a profile or on-demand choice enables the mode. |
+| Profile | Enable the mode for panes opened with the selected profile. |
+| On demand | Activate the mode for the selected pane without changing global or profile settings. |
 
-Resolve the mode before sizing a new pane. When active, **attach in zoom mode first**. Measure the usable terminal content area in columns and rows after accounting for chrome. Use that geometry as the new session’s fixed frame from its first layout. The application and recorder must never see a temporary split-sized grid followed by a zoom resize.
+| Fixed grid size | How to choose columns × rows |
+|---|---|
+| Auto | Use statistics to identify the most common large usable grid. With no observations, use Zoomed size. |
+| Zoomed size | Ask the layout engine for the usable content dimensions the pane would have in zoom, using current terminal dimensions and accounting for bars and borders. This is a read-only calculation. |
+| Custom | Use the explicit Columns and Rows entered in Settings. |
 
-When the user unzooms, project that same frame into the pane using R4 and R5. Later splits, layout changes, zooms and viewer font changes affect the view only. Preserve the fixed frame on reattach and reuse it across viewers. A deliberate change to the session resolution establishes a new frame size.
+**Auto statistics.** Persist counts of observed column and row pairs. Measure available space independently of the fixed grid selected for an application. This keeps the choice from reinforcing itself. A split, a pane redraw and a new application in an existing pane do not represent new window-size observations.
 
-For an existing running pane enabled on demand, use its current grid as the starting frame. Historical playback uses the recorded dimensions at the playhead. Keep the original terminal state and history intact. R1–R3 provide motion and history information independent of whether the viewer selects reflow.
+**Proposed sampling rule.** For each viewing terminal connection, count the largest settled Zoomed size observed during that connection, measured by cell area. Replace that observation if the window grows. Count each connection once. Choose the most frequent pair, breaking ties by larger area and then most recent observation. This favors recurring large layouts over a single unusually large window. Show the selected dimensions and the contributing counts in Settings.
 
-**Verify** all four entry paths. Launch a new pane from a narrow split with a profile that enables reflow while the global setting is Off. Inspect the first PTY size and first recorded geometry. Both must equal the zoomed content area. Unzoom, drag the divider, zoom again and reattach from a differently sized viewer. Verify no incidental PTY resize or recording geometry change. Compare with an ordinary pane under Off, enable that pane on demand and verify other panes retain their mode. Repeat with All windows across multiple windows.
+**Lifecycle.** Resolve the grid before launching the program. Set the initial PTY and first recorded grid to those dimensions. The pane opens directly in its requested layout. Project into its actual content area using R4 and R5. Splits, divider moves, zoom, font changes and new Auto observations affect presentation or future launches. The active grid remains stable until the user explicitly resizes it. Reattachment and on-demand activation on an existing process reuse its current grid. Historical playback takes its source dimensions from the recording at the playhead.
+
+**Verify** each activation path and sizing choice. With observed peaks of 200 × 60 three times, 160 × 72 twice and 252 × 70 once, Auto chooses 200 × 60. If the current layout would provide 211 × 64 in zoom and Custom is 180 × 55, those two choices return their respective values even from a 75 × 22 split. These numbers are examples. Check the first PTY dimensions and first recorded geometry, unchanged focus and zoom state, a cold start, persistence across restart and a later change in the winning size. Existing applications keep their dimensions.
 
 ### Projection while enabled
 
@@ -55,7 +63,7 @@ Map the displayed pointer back to the correct source row and column. In playback
 
 ## R4 · Project one session at independent viewer widths
 
-With spatial reflow enabled, let C be the fixed source width and W the available pane width in cells after layout and font selection. By default show source columns [0, min(C, W)) for every header and chat row. Keep each row at its original height and fill any unused space to the right when W exceeds C. The right side of either band never wraps into the pane. Clip wide glyphs at whole-grapheme boundaries.
+With Logical reflow enabled, let C be the fixed grid width and W the available pane width in cells after layout and font selection. By default show source columns [0, min(C, W)) for every header and chat row. Keep each row at its original height and fill any unused space to the right when W exceeds C. The right side of either band never wraps into the pane. Clip wide glyphs at whole-grapheme boundaries.
 
 Use the **full** conversation width as input to R5 before any clipping. Arrange the wrapped result between the pinned bands. At the live edge, anchor the newest output directly above the chat box. Make older wrapped lines available by scrolling. While reading history, preserve the selected occurrence and grapheme across width changes and background discovery.
 
@@ -73,7 +81,7 @@ Apply the mode to live views and historical playback, including existing recordi
 
 ### Primary acceptance case
 
-Enable spatial reflow and feed only the `input` of [spatial-reflow.json](spatial-reflow.json) as spatial frames. Rows are right-padded with blank cells to the source width. Coordinates are zero-based. Each inverse span is [row, start, end) with an exclusive end column. The fixture supplies neither logical records nor region or wrap labels. Keep `expected` solely in the test harness. Compare text after trimming right-side padding only.
+Enable Logical reflow and feed only the `input` of [spatial-reflow.json](spatial-reflow.json) as spatial frames. Rows are right-padded with blank cells to the source width. Coordinates are zero-based. Each inverse span is [row, start, end) with an exclusive end column. The fixture supplies neither logical records nor region or wrap labels. Keep `expected` solely in the test harness. Compare text after trimming right-side padding only.
 
 At 250,000 µs the header and chat have both changed. In the sample narrower view, their right-side Help and Send controls disappear from view. The four-cell-indented body contains **address belongs** on one displayed line. “address” came from source row 6, column 192, and “belongs” from row 7, column 4. Both retain their original styles. This catches right-side loss, independently wrapping each physical row, and lost indentation.
 

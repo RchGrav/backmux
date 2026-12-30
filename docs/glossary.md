@@ -203,6 +203,22 @@ removal can stop a target found running on that later check.
 Use **select** for making a pane the active one, never "go to it": that is not a technical term and does not say what happens ("focus" is a programmer's word). In the Record Manager, Enter on a running terminal is **attach**; on a terminal that is already a pane here it is **select its pane**. Use
 **move** for relocating a pane, and **swap** for exchanging two panes. Use **show** for bringing a window into view from the Window Panel.
 
+## Logical reflow
+
+Proposed terminology for [R4–R6](proposals/backmux-next/REGIONS.md). Dimensions in this section use columns × rows.
+
+| Term | Meaning and usage |
+| --- | --- |
+| **Logical reflow** | Mode that wraps logical text to the available pane width while the application keeps a fixed grid. Spatial regions retain their positions and clip at the right edge. Use **Logical reflow** as the setting label. |
+| **logical line** | A line of text before display wrapping. It can span multiple recorded rows. Its indentation and hard line ending belong to the text. |
+| **display row** | One row occupied by the projected text at the current pane width. Changing the width can change the number of display rows in a logical line. |
+| **spatial region** | Content positioned by cell coordinates, such as an agent's header or chat box. A spatial recording can also contain a recoverable logical conversation. |
+| **fixed grid size** | Columns and rows assigned to the application's PTY and retained across changes in pane geometry. Use **Fixed grid size** for the sizing control. |
+| **pane content size** | Columns and rows currently available for displaying the program inside the pane, after layout and interface elements are accounted for. |
+| **Auto** | Choose the most common large grid size from observed usable dimensions. Keep columns and rows together as an observed pair. |
+| **Zoomed size** | Use the pane content size the layout would yield in zoom. Calculating it leaves the visible layout and focus unchanged. |
+| **Custom** | Use the column and row counts entered in Settings. |
+
 ## Messaging and storage
 
 | Term | Meaning and usage | Implementation evidence |
