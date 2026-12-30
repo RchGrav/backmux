@@ -216,3 +216,6 @@ See the [wire and replay contract](fluitty/integration.md#behavioral-recording-a
 Local tests leave #198 physical Mac LAN pairing and #202 public tunnel
 and real ChatGPT workspace acceptance outstanding. The Windows, provider
 and remote campaign caveats above still apply.
+
+The [Stage 2 verification report](unified-stage2-verification.md) records
+the merge commits, local test results, size exceptions and build warnings.
