@@ -207,16 +207,6 @@ static int help_col(const struct mux *m, int which) {
     return f->x + f->w - right - (int)strlen(help_label(which));
 }
 
-static const char zoom_off[] = "Zoom off";
-
-/* Use the same title cells for drawing and hit testing. */
-static int zoom_off_col(const struct mux *m, int which) {
-    if (which != PANEL_WINDOWS || !mux_is_zoomed(m)) return -1;
-    const struct float_win *f = &m->pn.f[which];
-    int x = help_col(m, which) - (int)sizeof(zoom_off);
-    return x >= f->x + 14 ? x : -1;
-}
-
 static bool on_help(const struct mux *m, int which, int row, int col) {
     if (!help_label(which) || row != m->pn.f[which].y) return false;
     int c = help_col(m, which);
@@ -251,14 +241,6 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
         m->pn.held = which;
         m->pn.temp[which] = false; /* a click pins it */
         give_keys(m, which);
-        int x = zoom_off_col(m, which);
-        if ((b & 3) == 0 && x >= 0 && row == m->pn.f[which].y &&
-            col >= x && col < x + (int)strlen(zoom_off)) {
-            m->pn.held = PANEL_NONE;
-            mux_zoom_exit(m);
-            m->dirty = m->advertise = true;
-            return true;
-        }
         if (on_help(m, which, row, col)) {
             mux_help_open(m); /* the panel's keys, now that it has the keyboard */
             m->pn.held = PANEL_NONE;
@@ -294,10 +276,7 @@ static void draw_one(struct mux *m, int which) {
     char title[48];
     if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Window Panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
     else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Terminal zones" : "Zoom bar");
-    int x = zoom_off_col(m, which);
-    if (x >= 0 && x - f->x < 24) snprintf(title, sizeof(title), "Window Panel");
     float_draw_title(f, m->comp, title, m->pn.keys == which);
-    if (x >= 0) mux_put(m, f->y, x, (int)strlen(zoom_off), zoom_off, &ST_BTN_ON);
     const char *help = help_label(which);
     if (help)
         comp_text(m->comp, f->y, help_col(m, which), (int)strlen(help), help, strlen(help), float_title_style(m->pn.keys == which));

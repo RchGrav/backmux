@@ -74,9 +74,10 @@ No agent may violate, weaken, or silently override these invariants without expl
 
 ### Messaging regression verification (#219 / #220)
 
-Local real-PTY fixtures verify agy mid-turn delivery with task/swarm strips, footer variants,
-empty composer padding, and burst submissions. Drafts, mixed human queues, and stale queue
-previews do not trigger Alt+M; the Rust tests also enforce the two-second submission window.
+Local real-PTY fixtures verify agy mid-turn delivery with Braille spinners, task/swarm
+strips, goal footers, narrow previews, empty composer padding and burst submissions.
+A new matching preview triggers Alt+M for the entire queue, including user entries.
+Drafts and stale previews keep normal timing. Rust tests enforce the two-second window.
 CSI-u and modifyOtherKeys plain Enter release the typing hold immediately. Shift+Enter
 retains a draft; key releases and Alt shortcuts neither create nor refresh the hold.
 Operator senders bypass process-record lookup, and replacing pending agy delivery state

@@ -65,8 +65,8 @@ they go to it.
    bar that shows the view's size with a space on each side, such as
    ` 2x2 `. It is five characters wide, where the button was six.
 4. In the Window Panel, drag the top center handle to move the view or a
-   corner handle to resize it. While zoomed, click **Zoom off** on the title
-   bar to restore the view and its handles.
+   corner handle to resize it. Double-click a pane to zoom or unzoom it.
+   The same action is available in the pane’s right-click menu.
 
 ## 5. The Window Panel
 

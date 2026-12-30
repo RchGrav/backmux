@@ -12,7 +12,12 @@ tty.setraw(0)
 mode = sys.argv[1]
 def draw(s):
     os.write(1, ("\x1b[2J\x1b[H" + s).encode())
-draw("READY")
+bar = "─" * (47 if mode == "narrow" else 79)
+if mode == "live":
+    draw("READY\r\n▸ My next task (alt+m to send immediately)\r\n⣟ Running command...\r\n"
+         + bar + "\r\n>\r\n" + bar + "\r\nGoal active (/goal pause)\r\nesc to cancel")
+else:
+    draw("READY")
 data = b""
 end_marker = b"] \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80" if mode == "draft" else b"\r"
 while not data.endswith(end_marker):
@@ -30,15 +35,28 @@ if mode == "burst":
 if mode == "idle":
     draw("ACCEPTED\r\n> " + text)
 else:
-    earlier = "▸ My next task\r\n" if mode in ("mixed", "mixed-swarm") else ""
+    earlier = "▸ My next task\r\n" if mode in ("mixed", "mixed-swarm", "live") else ""
     if mode == "burst":
         earlier = "▸ " + prior[:42] + "...\r\n"
     row = "▸ " + text[:42] + "... (alt+m to send immediately)"
-    bar = "─" * 79
+    if mode == "live":
+        row = "▸ " + text[:42] + "… (alt+m to send immediately)\r\n⠿ Reading file..."
+    if mode == "narrow":
+        row = "▸ " + text[:22] + "... (alt+m to sen…\r\n\r\n⣟ Running command..."
+    if mode == "header-clipped":
+        row = "▸ " + text[:22] + "…\r\n⠋ Reading file..."
+    if mode == "transcript":
+        row += "\r\nUnrelated response text\r\n⠿ Reading file..."
     composer = "> human draft" if mode == "composer-draft" else ">"
     if mode == "padding":
         composer = "\r\n" + composer + "\r\n\r\n"
     footer = "esc to cancel" if mode == "footer" else "Press up to edit queued messages"
+    if mode == "live":
+        footer = ("● Swarm(worker) Done · 95 posts · alt+s board · alt+x dismiss\r\n"
+                  + bar + "\r\nGoal active (/goal pause)\r\n"
+                  "esc to cancel                         auto · Gemini Carbon · high")
+    if mode == "narrow":
+        footer = "Goal paused (/goal resume)\r\n← for agents\r\n? for shortcuts       auto · high"
     frame = ("ACCEPTED\r\n" + earlier + row + "\r\n" + bar + "\r\n" + composer +
              "\r\n" + bar + "\r\n  " + footer)
     if mode in ("swarm", "mixed-swarm", "composer-draft"):
@@ -87,7 +105,8 @@ os.read(0, 1)
 binary = Path(os.getenv("BACKMUX_TEST_BIN", "./backmux-test")).resolve()
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp)
-    env = dict(HOME=tmp, XDG_STATE_HOME=str(home / ".local/state"),
+    (home / "run").mkdir(mode=0o700)
+    env = dict(HOME=tmp, XDG_RUNTIME_DIR=str(home / "run"), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_CONFIG_HOME=str(home / ".config"), TERM="xterm-256color",
                BACKMUX_TEST_SYSTEM_STATE_DIR=str(home / "system"),
                PATH=os.environ["PATH"])
@@ -103,13 +122,20 @@ with tempfile.TemporaryDirectory() as tmp:
     def expect(text):
         cli("wait", target, "--match", text, "--timeout", "4000")
 
+    def finish(process):
+        cli("end", process)
+        # Wait for the holder to finish its screen snapshot before deleting the store.
+        cli("wait", process, "--exit", "--timeout", "4000")
+
     cli("config", "set", "wizard", "skipped")
     modes = ("busy", "idle", "mixed", "draft", "swarm", "task", "padding",
-             "footer", "composer-draft", "mixed-swarm", "stale", "burst")
+             "footer", "composer-draft", "mixed-swarm", "stale", "burst",
+             "live", "narrow", "header-clipped", "transcript")
     for program, mode in [("agy", mode) for mode in modes] + [("other", "busy")]:
         script = home / program
         script.write_text(receiver)
-        target = cli("detach", "--size", "80", "24", "--",
+        cols = "48" if mode == "narrow" else "80"
+        target = cli("detach", "--size", cols, "24", "--",
                      sys.executable, str(script), mode).strip()
         try:
             expect("READY")
@@ -119,17 +145,17 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect("FIRST ACCEPTED")
                 cli("msg", target, "PROBE TWO")
             expect("ACCEPTED")
-            steer = program == "agy" and mode in ("busy", "swarm", "task", "padding", "footer", "burst")
+            steer = program == "agy" and mode in (
+                "busy", "swarm", "task", "padding", "footer", "burst", "mixed",
+                "mixed-swarm", "live", "narrow", "header-clipped",
+            )
             if steer:
                 expect("STEERED")
             # The screen match orders this sentinel after the broker redraw.
             cli("send", target, "!")
             expect("RESULT 1b6d21 END" if steer else "RESULT 21 END")
         finally:
-            cli("end", target)
-            subprocess.run([binary, "wait", target, "--exit", "--timeout", "4000"],
-                           cwd=home, env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=8)
+            finish(target)
     script = home / "agy"
     script.write_text(typing_receiver)
     submissions = (b"\x1b[13u", b"\x1b[13;1u", b"\x1b[13;1:1u",
@@ -167,6 +193,6 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not queued.exists(), (key, "message must not wait for 180s hold")
         finally:
             if view:
-                cli("end", view)
-            cli("end", target)
+                finish(view)
+            finish(target)
 print("Antigravity terminal message delivery passed")

@@ -423,7 +423,8 @@ test_windows_panel_cursor_keeps_names() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   dir=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" screenshot term --image "$dir/maps.png" --scale 1 --no-footer || return 1
+  # The diagnostic cursor ring can cover a sampled cell in the selected subquad.
+  "$BACKMUX_TEST_BIN" screenshot term --image "$dir/maps.png" --scale 1 --no-footer --no-cursor-ring || return 1
   "$BACKMUX_TEST_BIN" screenshot term --json >"$dir/maps.json" || return 1
   python3 - "$dir/maps.png" "$dir/maps.json" <<'PY' || return 1
 import json, struct, sys, zlib
@@ -469,14 +470,15 @@ drag_window_handle() {
   [ "$got" = "$5" ] || { echo "drag from $1,$2 gave x y width height $got, expected $5" >&2; "$BACKMUX_TEST_BIN" screenshot term --ruler >&2; return 1; }
 }
 
-test_window_panel_zoom_off() {
-  local c r
+test_window_panel_double_click_zoom() {
+  local c r zoom
   four_panes || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  wait_zoom 1 && wait_screen term 'Zoom off' || return 1
-  read -r c r < <(screen_pos_last term 'Zoom off') || return 1
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$r" || return 1
-  wait_zoom 0 && wait_gone term 'Zoom off' && wait_screen term 'Window Panel' || return 1
+  for zoom in 1 0; do
+    read -r c r < <(screen_pos_last term 'va') || return 1
+    "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$r" --mouse "click,$c,$r" || return 1
+    wait_zoom "$zoom" && wait_screen term 'Window Panel' || return 1
+    ! out_has 'Zoom off' "$BACKMUX_TEST_BIN" screenshot term || return 1
+  done
   drag_window_handle 1 0 8 3 '1 1 1 1' || return 1
   out_has '██━███━██' "$BACKMUX_TEST_BIN" screenshot term || return 1
   "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
@@ -561,7 +563,7 @@ test_view_worker_stack() {
 register_view_size_tests() {
   run_test "A visible home has priority over a clipped neighbor when panes expand" test_view_clipped_home
   run_test "A full-height lead shares the window with five or six evenly stacked workers" test_view_worker_stack
-  run_test "Zoom off restores the Window Panel handles without closing it" test_window_panel_zoom_off
+  run_test "Double-click toggles zoom without a title button and restores drag handles" test_window_panel_double_click_zoom
   run_test "Window Panel moves from the center and resizes from every corner" test_windows_panel_handles
   run_test "Zoom animates without intermediate PTY resizes, cancels cleanly mid-flight, and commits once on settle" test_motion_zoom
   run_test "Resizing the terminal keeps the zoomed pane visible and receiving input" test_zoomed_terminal_resize

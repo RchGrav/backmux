@@ -21,13 +21,14 @@ fn footer(row: &str) -> bool {
         || [
             EDIT,
             "? for shortcuts",
-            "esc to interrupt",
-            "Esc to interrupt",
-            "esc to cancel",
-            "Esc to cancel",
+            "esc to ",
+            "Esc to ",
+            "Goal ",
+            "← for agents",
         ]
         .iter()
         .any(|hint| row.starts_with(hint))
+        || row.contains("(/goal")
         || task_strip(row)
 }
 
@@ -53,60 +54,88 @@ fn task_strip(row: &str) -> bool {
         })
 }
 
-fn queue(screen: &str) -> Option<Vec<&str>> {
-    // Only known status/footer rows may follow the active composer. Do not
-    // search arbitrary output for an old queue preview or a quoted screen.
-    let rows: Vec<_> = screen.lines().map(str::trim).collect();
-    let mut bottom = rows.iter().rposition(|row| !footer(row))?;
-    if !divider(rows[bottom]) {
+fn unclipped(row: &str) -> Option<&str> {
+    row.strip_suffix("...").or_else(|| row.strip_suffix('…'))
+}
+
+// The newest row carries the shortcut. On narrow screens agy can elide
+// the end of the shortcut or truncate the preview before it even begins.
+fn newest_preview(row: &str) -> Option<&str> {
+    if let Some(text) = row.strip_suffix(SEND) {
+        return Some(text);
+    }
+    let clipped = unclipped(row)?;
+    if let Some(i) = clipped.rfind(" (") {
+        if SEND.starts_with(&clipped[i..]) {
+            return Some(&clipped[..i]);
+        }
+    }
+    Some(row)
+}
+
+fn transient(row: &str) -> bool {
+    row.is_empty()
+        || row
+            .strip_prefix(|c| ('\u{2800}'..='\u{28ff}').contains(&c))
+            .is_some_and(|s| s.starts_with(' '))
+}
+
+fn queue(screen: &str) -> Option<impl Iterator<Item = &str>> {
+    // Walk only the active UI from the bottom. A task strip may have its
+    // own divider, but arbitrary output or a nonempty draft stops the scan.
+    let mut rows = screen.lines().rev().map(str::trim);
+    if !divider(rows.find(|row| !footer(row))?) {
         return None;
     }
     loop {
-        let top = rows[..bottom].iter().rposition(|row| divider(row))?;
-        let inside = &rows[top + 1..bottom];
-        if inside.iter().any(|row| row.starts_with('>')) {
-            // Padding is harmless, but every other composer row is a draft,
-            // including one that happens to resemble a status or footer.
-            let mut content = inside.iter().filter(|row| !row.is_empty());
-            if content.next().copied() != Some(">") || content.next().is_some() {
+        let mut prompt = false;
+        let mut status = false;
+        loop {
+            let row = rows.next()?;
+            if divider(row) {
+                break;
+            }
+            if row.is_empty() {
+                continue;
+            }
+            if row == ">" && !prompt && !status {
+                prompt = true;
+            } else if !prompt && !row.starts_with('>') && footer(row) {
+                status = true;
+            } else {
                 return None;
             }
-            let mut previews = rows[..top].iter().rev();
-            let newest = previews.next()?.strip_prefix(ITEM)?.strip_suffix(SEND)?;
-            let mut items = vec![newest];
-            items.extend(previews.map_while(|row| row.strip_prefix(ITEM)));
-            return Some(items);
         }
-        // A task strip may have its own divider below the composer. Only
-        // cross that extra boundary when all intervening rows are known UI.
-        if !inside.iter().all(|row| footer(row)) {
-            return None;
+        if prompt {
+            break;
         }
-        bottom = top;
     }
+    let newest = newest_preview(rows.find(|row| !transient(row))?.strip_prefix(ITEM)?)?;
+    Some(std::iter::once(newest).chain(rows.map_while(|row| row.strip_prefix(ITEM))))
 }
 
 impl Delivery {
     fn new(header: &str, screen: &str) -> Self {
         Self {
             header: header.to_owned(),
-            prior: queue(screen).map_or(0, |items| items.len()),
+            prior: queue(screen).map_or(0, Iterator::count),
             submitted: Instant::now(),
         }
     }
 
     fn matches(&self, screen: &str) -> bool {
-        let Some(items) = queue(screen) else {
+        let Some(mut items) = queue(screen) else {
             return false;
         };
-        if items.len() <= self.prior || !items.iter().all(|s| s.starts_with("[msg from ")) {
-            return false;
-        }
-        let newest = items[0];
-        newest.starts_with(&self.header)
-            || newest.strip_suffix("...").is_some_and(|prefix| {
-                prefix.len() > "[msg from ".len() && self.header.starts_with(prefix)
-            })
+        // Newest first. A matched preview must still have at least the
+        // entire pre-submission queue behind it, even on a batched redraw.
+        let found = items.any(|text| {
+            text.starts_with(&self.header)
+                || unclipped(text).is_some_and(|prefix| {
+                    prefix.len() > "[msg from ".len() && self.header.starts_with(prefix)
+                })
+        });
+        found && items.take(self.prior).count() == self.prior
     }
 }
 
@@ -157,7 +186,7 @@ mod tests {
         assert!(next.matches(&frame(&format!(
             "▸ [msg from first to wing...]\n▸ {HEADER}update"
         ))));
-        assert!(!next.matches(&frame(&format!("▸ Later task\n▸ {HEADER}update"))));
+        assert!(next.matches(&frame(&format!("▸ Later task\n▸ {HEADER}update"))));
     }
 
     #[test]
@@ -214,7 +243,69 @@ mod tests {
         let detached = active.replace("\n────────\n>", "\nUnrelated output\n────────\n>");
         assert!(!delivery.matches(&detached));
         let mixed = frame(&format!("▸ Human task\n▸ {HEADER}update"));
-        assert!(!delivery.matches(&format!("{mixed}● Swarm(worker) Done · 1 task\n────────")));
+        assert!(delivery.matches(&format!("{mixed}● Swarm(worker) Done · 1 task\n────────")));
+    }
+
+    #[test]
+    fn live_turn_has_a_spinner_before_the_composer_and_goal_below_it() {
+        let header =
+            "[msg from amber_sentinel to square_earth; reply: backmux msg amber_sentinel] ";
+        let prior = frame("▸ My next task");
+        let delivery = Delivery::new(header, &prior);
+        let screen = format!(
+            "▸ My next task\n▸ [msg from amber_sentinel to square_earth...{SEND}\n\
+             ⠿ Reading file...\n────────\n>\n────────\n\
+             ● Swarm(worker) Done · 95 posts · alt+s board · alt+x dismiss\n────────\n\
+             Goal active (/goal pause)\nesc to cancel                  auto · Gemini Carbon · high"
+        );
+        assert!(delivery.matches(&screen));
+        for status in [
+            "⣟ Running command...",
+            "⣿ Waiting",
+            "",
+            "  \n⠋ Reading...\n",
+        ] {
+            let paused = screen
+                .replace("⠿ Reading file...", status)
+                .replace(
+                    "Goal active (/goal pause)",
+                    "Goal paused (/goal resume)\n← for agents",
+                )
+                .replace("esc to cancel", "? for shortcuts");
+            assert!(delivery.matches(&paused));
+        }
+        for output in [
+            "⠿Transcript",
+            "● Some tool",
+            "○ Unknown",
+            "ordinary history",
+        ] {
+            assert!(!delivery.matches(&screen.replace("⠿ Reading file...", output)));
+        }
+    }
+
+    #[test]
+    fn only_new_items_can_match_even_when_the_queue_is_mixed_or_clipped() {
+        let old = frame("▸ [msg from ariel to wing…");
+        let delivery = Delivery::new(HEADER, &old);
+        assert!(!delivery.matches(&frame("▸ [msg from ariel to wing…\n▸ New human task")));
+        assert!(delivery.matches(&frame(
+            "▸ Old\n▸ [msg from ariel to wing…\n▸ New human task"
+        )));
+        for preview in [
+            "[msg from ariel to wing…",
+            "[msg from ariel to wing...",
+            "[msg from ariel… (alt+m to sen...",
+            "[msg from ariel... (alt+m to send immedi…",
+        ] {
+            let narrow = frame(&format!("▸ Prior\n▸ {preview}")).replace(SEND, "");
+            assert!(delivery.matches(&narrow), "{preview}");
+            assert!(!delivery.matches(&narrow.replace("ariel", "other")));
+        }
+        for invalid in ["[msg from …", "[msg from ariel", "[msg from ariel… (other…"] {
+            assert!(!Delivery::new(HEADER, "")
+                .matches(&frame(&format!("▸ {invalid}")).replace(SEND, "")));
+        }
     }
 
     #[test]

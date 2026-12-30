@@ -398,7 +398,7 @@ pane border to leave room for the window handles.
   without resizing it. The smallest window has a top edge of `██━███━██`.
 - Drag either block at any corner to resize the window in subquad steps.
   The opposite corner stays fixed. The window stays within the zone.
-  Zoom hides all five handles. Click **Zoom off** on the Window Panel title bar to restore the window and its handles.
+  Zoom hides all five handles.
 - A process dragged onto a subquad moves there. A process already there trades
   places with it.
 - A pane dragged by its top border onto another pane trades places
