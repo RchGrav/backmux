@@ -140,6 +140,9 @@ pub(super) fn configuration(store: &Path, args: &[String]) -> Result<ServerConfi
     let cfg = WebConfigFile::load(store);
     listeners::check(store, &cfg, &WebStatusFile::default())?;
     let mut server = parse_args(&cfg.to_cli_args(None))?;
+    if let Some(desktop) = super::windows::reconcile(store, &cfg)? {
+        server.lan_desktop = Some(desktop);
+    }
     server.execution = Some(record.execution.ok_or("Missing web execution identity.")?);
     Ok(server)
 }
@@ -292,7 +295,9 @@ pub fn start_service(
     let execution = launch(&mut host, project)?;
     let id = execution.process.id();
     refresh_log_symlink(&web, id);
-    let deadline = Instant::now() + Duration::from_secs(8);
+    // A saved Windows share may require interactive consent for a changed route.
+    let timeout = if super::windows::saved(store).is_some() { 120 } else { 8 };
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     loop {
         watcher.drain();
         let status = published_status(store);
@@ -332,11 +337,17 @@ pub fn restart_service(store: &Path, project: Option<&Path>) -> Result<WebStatus
         super::upgrade_watch::spawn_detached_web_restart(&exe, store, project, wait_pid)?;
         return Ok(live);
     }
-    stop_service(store)?;
+    stop_record(store)?;
     start_service(store, project, None)
 }
 
 pub fn stop_service(store: &Path) -> Result<WebStatusFile, String> {
+    let status = stop_record(store)?;
+    super::windows::disable(store)?;
+    Ok(status)
+}
+
+fn stop_record(store: &Path) -> Result<WebStatusFile, String> {
     let current = published_status(store);
     // A native start can have a process record before it has a listener.
     // A running listener must match its launch exactly. A stopped or absent

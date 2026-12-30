@@ -96,6 +96,7 @@ impl WebPanel {
     pub fn render(&mut self, rows: usize, cols: usize) -> RenderedWeb {
         self.last_rows = rows.max(1);
         self.last_cols = cols.max(1);
+        if let Some(offset) = self.setup.guide { return self.render_guide(rows, cols, offset); }
         let w = cols.max(20);
         let mut out = RenderedWeb {
             title: "Server — Web & ACME".into(),
@@ -146,9 +147,9 @@ impl WebPanel {
             );
         } else {
             let btns = if self.status.running {
-                " [s] Stop  [R] Restart  [o] Open  [n] Renew  [r] Refresh"
+                " [s] Stop  [R] Restart  [o] Open  [n] Renew  [r] Refresh  [i] Access"
             } else {
-                " [s] Start  [o] Open  [?] Help  [r] Refresh"
+                " [s] Start  [o] Open  [?] Help  [r] Refresh  [i] Access"
             };
             push(&mut out, 2, clip(btns, w), ROLE_KEY);
         }

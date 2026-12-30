@@ -66,6 +66,8 @@ pub struct WebConfigFile {
     pub acme_email: Option<String>,
     pub proxy_protocol: bool,
     pub trusted_proxies: Vec<String>,
+    pub tls_cert: Option<String>,
+    pub tls_key: Option<String>,
     pub self_signed: bool,
 }
 
@@ -93,6 +95,8 @@ impl Default for WebConfigFile {
             acme_email: None,
             proxy_protocol: false,
             trusted_proxies: Vec::new(),
+            tls_cert: None,
+            tls_key: None,
             self_signed: false,
         }
     }
@@ -226,7 +230,13 @@ impl WebConfigFile {
             if self.no_ip_cert {
                 args.push("--no-ip-cert".into());
             }
-            if self.self_signed {
+            if let Some(crt) = &self.tls_cert {
+                args.extend(["--tls-cert".into(), crt.clone()]);
+            }
+            if let Some(key) = &self.tls_key {
+                args.extend(["--tls-key".into(), key.clone()]);
+            }
+            if self.tls_cert.is_none() && self.tls_key.is_none() && self.self_signed {
                 args.push("--self-signed".into());
             }
         }
@@ -280,6 +290,8 @@ pub struct CertSlotStatus {
     pub remaining_secs: Option<u64>,
     pub ari_window_start_unix: Option<i64>,
     pub ari_window_end_unix: Option<i64>,
+    pub last_error: Option<String>,
+    pub next_check_unix: Option<i64>,
     pub last_result: Option<String>,
     pub last_attempt_unix: Option<i64>,
 }
@@ -401,13 +413,12 @@ impl StatusTracker {
     }
 
     pub fn update(&self, f: impl FnOnce(&mut WebStatusFile)) {
-        let snap = {
-            let mut guard = self.inner.write().unwrap_or_else(|p| p.into_inner());
-            f(&mut guard);
-            guard.updated_unix = now_unix();
-            guard.clone()
-        };
-        if let Ok(bytes) = serde_json::to_vec_pretty(&snap) {
+        // Keep publication ordered. Otherwise one slot can rename its older
+        // snapshot over a newer renewal result from the other slot.
+        let mut guard = self.inner.write().unwrap_or_else(|p| p.into_inner());
+        f(&mut guard);
+        guard.updated_unix = now_unix();
+        if let Ok(bytes) = serde_json::to_vec_pretty(&*guard) {
             let _ = write_atomic_private(&self.path, &bytes);
         }
     }

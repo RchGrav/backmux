@@ -74,6 +74,11 @@ PY
     exit 1
 }
 "$BM" screenshot webhost > "$tmp/panel80.txt"
+"$BM" send webhost "i"
+"$BM" wait webhost --match 'Windows / WSL' --timeout 5000 >/dev/null
+"$BM" screenshot webhost --image "$tmp/access80.png"
+"$BM" send webhost -k Escape
+"$BM" wait webhost --match 'Server — Web & ACME' --timeout 5000 >/dev/null
 grep -q 'Stopped' "$tmp/panel80.txt"
 "$BM" send webhost "3" >/dev/null
 "$BM" wait webhost --match 'panel.test' --timeout 5000 >/dev/null || {
@@ -128,6 +133,13 @@ edit_address 1 Local 127.0.0.1 127.0.0.2 "$PORT"
 "$BM" screenshot webhost > "$tmp/panel120.txt"
 grep -q 'Running (PID' "$tmp/panel120.txt"
 grep -q 'operator.token' "$tmp/panel120.txt"
+
+"$BM" send webhost "i"
+"$BM" wait webhost --match 'HTTP-01' --timeout 5000 >/dev/null
+"$BM" screenshot webhost --ruler > "$tmp/access120.txt"
+grep -q 'public TCP 80' "$tmp/access120.txt"
+"$BM" send webhost -k Escape
+"$BM" wait webhost --match 'operator.token' --timeout 5000 >/dev/null
 
 # 4. Verify web.open (launch:false) never returns operator token or exchange code.
 open_out="$("$BM" api web.open '{"start":false,"launch":false}')"

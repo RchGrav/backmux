@@ -91,6 +91,15 @@ pub fn help_card_for(field: Field) -> HelpCard {
                 "ACME uses an additional HTTP listener for certificate validation, normally on port 80.",
             ],
         },
+        Field::ValidationPort | Field::PublicPort => HelpCard {
+            title: "Router mappings",
+            body: &["Forward public TCP 80 to Validation port for HTTP-01. Keep it reachable for renewal.",
+                    "Forward Public HTTPS to HTTPS port. Clear Public HTTPS to use the same port."],
+        },
+        Field::CertPath | Field::KeyPath => HelpCard {
+            title: "Manual certificate",
+            body: &["Enter absolute paths to the PEM chain and private key. Clear both fields to resume automatic certificates. Renew manual files yourself and restart."],
+        },
         Field::RemoteEnabled | Field::Listen | Field::HttpsPort => HelpCard {
             title: "Remote HTTPS",
             body: &[
@@ -114,14 +123,14 @@ pub fn help_card_for(field: Field) -> HelpCard {
                 "Configures automatic TLS certificates issued for your domain names or public IP address.",
                 "",
                 "What it does",
-                "• Staging tests issuance without rate limits; Production issues browser-trusted certificates.",
+                "• Staging certificates are for tests. Use production for browser trust.",
                 "• Domains receive FQDN certificates; Public IP requests a short-lived IP certificate when enabled.",
                 "",
                 "How it behaves",
                 "• Changes apply when the Remote HTTPS listener is enabled and the server restarts.",
                 "",
                 "Security caveat",
-                "Verify port 80 is reachable for HTTP-01 challenges before switching to Production.",
+                "Press i for Access. Check public TCP 80 separately from the HTTPS service port.",
             ],
         },
         Field::NoHttpRedirect => HelpCard {

@@ -115,6 +115,7 @@ class AcmeServer:
         self.authz = {}
         self.challs = {}
         self.certs = {}
+        self.registrations = 0
         self.recorded_orders = []
         self.ari_renew_now = False
         self.issued_serials = {"ip": [], "dns": []}
@@ -183,6 +184,8 @@ class AcmeServer:
             def do_POST(self):
                 b = self.base_url()
                 if self.path == "/new-acct":
+                    with parent.lock:
+                        parent.registrations += 1
                     self.read_jws_payload()
                     return self.send_json(201, {"status": "valid"}, {"Location": f"{b}/acct/1"})
                 if self.path == "/new-order":
@@ -225,6 +228,9 @@ class AcmeServer:
                     self.read_jws_payload()
                     cid = self.path.split("/")[-1]
                     ch = parent.challs[cid]
+                    if getattr(parent, "block_validation", False):
+                        return self.send_json(400, {"type": "urn:ietf:params:acme:error:connection",
+                                                    "detail": "Public listener blocked"})
                     # Verify HTTP-01 challenge live against `backmux web`'s HTTP listener!
                     url = f"http://127.0.0.1:{parent.http01_port}/.well-known/acme-challenge/{ch['token']}"
                     with urllib.request.urlopen(url, timeout=5) as resp:
@@ -249,7 +255,10 @@ class AcmeServer:
                     with parent.lock:
                         order = parent.orders[oid]
                         is_ip = any(i["type"] == "ip" for i in order["identifiers"])
-                        leaf = sign_leaf(parent.ca_key, parent.ca_cert, csr_der, hours=160 if is_ip else 2160)
+                        hours = 160 if is_ip else 2160
+                        if getattr(parent, "expired", False):
+                            hours = -1 / 60  # inside the two-minute backdate, already expired
+                        leaf = sign_leaf(parent.ca_key, parent.ca_cert, csr_der, hours=hours)
                         parent.issued_serials["ip" if is_ip else "dns"].append(leaf.serial_number)
                         pem = leaf.public_bytes(serialization.Encoding.PEM) + parent.ca_cert.public_bytes(serialization.Encoding.PEM)
                         parent.certs[oid] = pem

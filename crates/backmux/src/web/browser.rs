@@ -68,7 +68,7 @@ pub(crate) fn open_browser_url(url: &str) -> Result<(), String> {
         .map_err(|e| format!("{bin}: {e}"))
 }
 
-fn open_wsl_url(url: &str) -> Result<(), String> {
+pub(super) fn interop_sockets() -> Vec<PathBuf> {
     let mut sockets: Vec<PathBuf> = Vec::new();
     if let Some(cur) = std::env::var_os("WSL_INTEROP").map(PathBuf::from) {
         sockets.push(cur);
@@ -93,6 +93,11 @@ fn open_wsl_url(url: &str) -> Result<(), String> {
             }
         }
     }
+    sockets
+}
+
+fn open_wsl_url(url: &str) -> Result<(), String> {
+    let sockets = interop_sockets();
     let ps = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
     for sock in sockets {
         let mut child = match Command::new(ps)

@@ -27,10 +27,11 @@ pub(crate) fn check(
         return Err("Enable a listener before starting the server.".into());
     }
     let args = parse_args(&cfg.to_cli_args(None))?;
+    super::access::preflight(cfg, &args)?;
     validate_bind_policy(&args, &WebAuthConfig::load(dir))?;
     let direct = cfg.is_remote_enabled() || (cfg.is_local_enabled() && cfg.lan_addr.is_some());
     let http =
-        ((direct || args.proxy_https.is_some()) && !args.self_signed).then_some(args.http_addr);
+        ((direct || args.proxy_https.is_some()) && !args.self_signed && args.tls_cert.is_none()).then_some(args.http_addr);
     let https = direct.then_some(args.https_addr);
     let mut sockets = Vec::new();
     let mut requested = Vec::<SocketAddr>::new();
@@ -83,12 +84,18 @@ pub(crate) fn check(
         socket.set_reuseaddr(true).map_err(|e| e.to_string())?;
         socket.bind(addr).map_err(|e| match e.kind() {
             ErrorKind::PermissionDenied if Some(addr) == http => format!(
-                "ACME needs HTTP port {}. Permission denied. For LAN, set Remote > Certificate to LAN.",
+                "HTTP-01 listener {} denied. Set Validation port to 8080 and forward public TCP 80 there. LAN access skips validation.",
                 addr.port()
             ),
             ErrorKind::PermissionDenied => format!(
                 "Permission denied on port {}. Try an available high port such as 8443.",
                 addr.port()
+            ),
+            ErrorKind::AddrInUse if Some(addr) == http => format!(
+                "HTTP-01 listener {addr} is already in use. Forward public TCP 80 to a free Validation port."
+            ),
+            ErrorKind::AddrInUse if Some(addr) == https => format!(
+                "HTTPS service {addr} is already in use. Change HTTPS port and update the public mapping."
             ),
             ErrorKind::AddrInUse => {
                 format!("Port {} is already in use on {}.", addr.port(), addr.ip())

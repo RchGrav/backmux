@@ -66,6 +66,7 @@ impl WebPanel {
 
     pub fn handle_key(&mut self, key: &[u8]) -> WebAction {
         if self.setup.fd().is_some() && !matches!(key,b"q" | b"\x1b") { return WebAction::None; }
+        if self.setup.guide.is_some() { return self.guide_key(key); }
         if self.editing == Some(Field::Password) { return self.password_key(key); }
         if let Some(field) = self.editing {
             return self.handle_edit_key(field, key);
@@ -97,6 +98,7 @@ impl WebPanel {
                 }
                 WebAction::Redraw
             }
+            b"i" => self.show_guide(),
             b"1" => self.switch_page(Page::Local),
             b"2" => self.switch_page(Page::Proxy),
             b"3" => self.switch_page(Page::Remote),
@@ -164,6 +166,9 @@ impl WebPanel {
                 self.config.remote_enabled = Some(!self.config.is_remote_enabled());
                 self.save_config(true)
             }
+            Field::Certificate if self.config.tls_cert.is_some() || self.config.tls_key.is_some() => {
+                self.report("Clear both PEM paths in Advanced to change certificate mode.")
+            }
             Field::Certificate => {
                 self.config.self_signed = !self.config.self_signed;
                 self.save_config(false)
@@ -182,7 +187,7 @@ impl WebPanel {
             }
             _ if field.is_text() => {
                 self.notice = None;
-                self.setup.replace = field.is_endpoint();
+                self.setup.replace = field.is_endpoint() || matches!(field, Field::PublicPort | Field::ValidationPort);
                 self.edit_buf = self.field_value(field);
                 self.edit_cursor = self.edit_buf.len();
                 self.editing = Some(field);
@@ -208,6 +213,7 @@ impl WebPanel {
                 self.editing = None;
                 self.edit_buf.clear();
                 match field {
+                    Field::ValidationPort | Field::PublicPort | Field::CertPath | Field::KeyPath => return self.save_access(field, raw),
                     Field::Domains => {
                         self.config.domains = raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
                     }
@@ -233,6 +239,7 @@ impl WebPanel {
             return WebAction::None;
         }
         if self.setup.fd().is_some() { return WebAction::None; }
+        if self.setup.guide.is_some() { return WebAction::None; }
         if self.editing.is_some() { self.cancel_edit(); }
         let r = row as usize;
         if r == 1 {
@@ -264,6 +271,8 @@ impl WebPanel {
             }
         }
         if r == 2 && !self.help_mode {
+            let access_col = if self.status.running { 56 } else { 43 };
+            if col >= access_col { return self.show_guide(); }
             if self.status.running {
                 if col < 11 { return self.toggle_service(); }
                 if col < 24 { return self.restart_service(); }

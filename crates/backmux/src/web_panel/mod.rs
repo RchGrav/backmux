@@ -2,6 +2,7 @@
 //! Proxy, Remote, and Advanced pages plus non-modal `?` help cards.
 pub mod help_cards;
 mod input;
+mod guide;
 mod edit;
 mod setup;
 mod render;
@@ -96,6 +97,8 @@ impl Page {
                 Field::AcmeEmail,
                 Field::NoIpCert,
                 Field::NoHttpRedirect,
+                Field::ValidationPort,
+                Field::PublicPort,
             ],
             Self::Advanced => Field::ADVANCED,
         }
@@ -127,6 +130,10 @@ pub enum Field {
     AcmeEmail,
     NoIpCert,
     NoHttpRedirect,
+    ValidationPort,
+    PublicPort,
+    CertPath,
+    KeyPath,
 }
 
 impl Field {
@@ -152,10 +159,18 @@ impl Field {
         Self::AcmeEmail,
         Self::NoIpCert,
         Self::NoHttpRedirect,
+        Self::ValidationPort,
+        Self::PublicPort,
+        Self::CertPath,
+        Self::KeyPath,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::ValidationPort => "Validation port",
+            Self::PublicPort => "Public HTTPS",
+            Self::CertPath => "PEM chain",
+            Self::KeyPath => "PEM key path",
             Self::Mode => "Modes",
             Self::Password => "Web password",
             Self::Lan => "LAN access",
@@ -195,6 +210,7 @@ impl Field {
             Self::LocalAddr | Self::LocalPort | Self::ProxyPort | Self::HttpsPort
                 | Self::ProxyAddr
                 | Self::Listen
+                | Self::ValidationPort | Self::PublicPort | Self::CertPath | Self::KeyPath
                 | Self::Domains
                 | Self::PublicIp
                 | Self::AcmeEmail
@@ -213,6 +229,7 @@ impl Field {
         matches!(
             self,
             Self::Listen | Self::HttpsPort | Self::Certificate
+                | Self::ValidationPort | Self::PublicPort | Self::CertPath | Self::KeyPath
                 | Self::Domains
                 | Self::PublicIp
                 | Self::AcmeEnv
@@ -338,6 +355,8 @@ impl WebPanel {
     }
 
     pub fn hide(&mut self) {
+        self.setup.guide = None;
+        self.setup.preview = None;
         self.cancel_edit();
         self.open = false;
         self.editing = None;
@@ -359,6 +378,7 @@ impl WebPanel {
         if self.open {
             self.setup.addresses = crate::web::lan_ca::local_interface_ips(true);
             let auth = WebAuthConfig::load(&self.store_dir);
+            self.setup.oidc = auth.oidc_configured();
             self.auth_configured = auth.has_any_auth();
             self.setup.password_set = auth.spake2.is_some();
             let snap = manage::read_status_snapshot(&self.store_dir, self.project_root.as_deref());
@@ -393,6 +413,11 @@ impl WebPanel {
             Field::ProxyProtocol => onoff(self.config.proxy_protocol),
             Field::ProxyTls => onoff(self.config.proxy_tls),
             Field::RemoteEnabled => onoff(self.config.is_remote_enabled()),
+            Field::ValidationPort => self.config.http_addr.parse::<std::net::SocketAddr>().map(|a| a.port().to_string()).unwrap_or_default(),
+            Field::PublicPort => self.config.external_https_port.map(|p|p.to_string()).unwrap_or_default(),
+            Field::CertPath => self.config.tls_cert.clone().unwrap_or_default(),
+            Field::KeyPath => self.config.tls_key.clone().unwrap_or_default(),
+            Field::Certificate if self.config.tls_cert.is_some() || self.config.tls_key.is_some() => "Manual PEM (Advanced)".into(),
             Field::Certificate => if self.config.self_signed {
                 "LAN only (HTTPS)".into()
             } else {

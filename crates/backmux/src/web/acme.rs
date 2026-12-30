@@ -291,7 +291,7 @@ async fn issue_order(
         challenge
             .set_ready()
             .await
-            .map_err(|e| format!("ACME challenge set_ready failed: {e}"))?;
+            .map_err(|e| format!("HTTP-01 challenge failed. Check public TCP 80. {e}"))?;
     }
 
     let policy = RetryPolicy::new()
@@ -301,10 +301,10 @@ async fn issue_order(
     let status = order
         .poll_ready(&policy)
         .await
-        .map_err(|e| format!("ACME order polling failed: {e}"))?;
+        .map_err(|e| format!("HTTP-01 validation failed. Check DNS and public TCP 80. {e}"))?;
     drop(guards);
     if status != OrderStatus::Ready {
-        return Err(format!("ACME order did not become ready (status: {status:?})."));
+        return Err(format!("HTTP-01 validation failed. Check DNS and public TCP 80 (status: {status:?})."));
     }
 
     let key_pem = order
@@ -384,6 +384,8 @@ pub fn spawn_acme_loops(
     tracker: Arc<StatusTracker>,
     shutdown: watch::Receiver<bool>,
 ) -> Vec<tokio::task::JoinHandle<()>> {
+    // Concurrent DNS and IP orders share one registration and one account file.
+    let registration = Arc::new(tokio::sync::OnceCell::new());
     let mut handles = Vec::new();
     if !cfg.disable_ip_cert {
         if let Some(ip) = cfg.public_ip {
@@ -394,6 +396,7 @@ pub fn spawn_acme_loops(
             handles.push(tokio::spawn(run_loop(
                 "ip",
                 cfg_ip,
+                Arc::clone(&registration),
                 vec![Identifier::Ip(ip)],
                 Some(SHORTLIVED_PROFILE),
                 IP_RENEW_BEFORE,
@@ -416,6 +419,7 @@ pub fn spawn_acme_loops(
         handles.push(tokio::spawn(run_loop(
             "fqdn",
             cfg,
+            registration,
             ids,
             None,
             FQDN_RENEW_BEFORE,
@@ -435,6 +439,7 @@ pub fn spawn_acme_loops(
 async fn run_loop(
     slot: &'static str,
     cfg: AcmeConfig,
+    registration: Arc<tokio::sync::OnceCell<Account>>,
     identifiers: Vec<Identifier>,
     profile: Option<&'static str>,
     renew_before: Duration,
@@ -454,9 +459,9 @@ async fn run_loop(
             break;
         }
         if account.is_none() {
-            match load_or_create_account(&cfg).await {
+            match registration.get_or_try_init(|| load_or_create_account(&cfg)).await {
                 Ok(acc) => {
-                    account = Some(acc);
+                    account = Some(acc.clone());
                     backoff = BACKOFF_INITIAL;
                 }
                 Err(e) => {
@@ -464,6 +469,8 @@ async fn run_loop(
                     tracker.update_cert(slot, |s| {
                         s.last_attempt_unix = Some(super::state::now_unix());
                         s.last_result = Some(format!("account error: {e}"));
+                        s.last_error = s.last_result.clone();
+                        s.next_check_unix = Some(super::state::now_unix() + backoff.as_secs() as i64);
                     });
                     let (cont, woken) = wait_or_shutdown(backoff, &renew_notify, &mut shutdown).await;
                     if !cont {
@@ -479,6 +486,9 @@ async fn run_loop(
         if !force_renew {
             let wait = next_sleep_for_cert(acc, slot, current.as_ref(), renew_before, check_interval, &tracker).await;
             if !wait.is_zero() {
+                tracker.update_cert(slot, |s| {
+                    s.next_check_unix = Some(super::state::now_unix() + wait.as_secs() as i64);
+                });
                 let (cont, woken) = wait_or_shutdown(wait, &renew_notify, &mut shutdown).await;
                 if !cont {
                     break;
@@ -490,27 +500,30 @@ async fn run_loop(
             }
         }
         force_renew = false;
+        tracker.update_cert(slot, |s| {
+            s.next_check_unix = None;
+            s.last_attempt_unix = Some(super::state::now_unix());
+            s.last_result = Some(if current.is_some() { "renewing" } else { "issuing" }.into());
+        });
         let replaces = current.as_ref().and_then(|c| c.cert_id.as_ref());
         match issue_order(acc, &identifiers, profile, replaces, &tokens, cfg.challenge_poll_timeout).await {
             Ok((cert_pem, key_pem)) => {
-                let (crt_path, key_path) = slot_paths(&cfg, slot);
-                if let Err(e) = write_atomic_private(&crt_path, cert_pem.as_bytes())
-                    .and_then(|()| write_atomic_private(&key_path, key_pem.as_bytes()))
-                {
-                    eprintln!("backmux web: failed to persist {slot} certificate: {e}");
-                }
-                match load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes()) {
+                let parsed = load_certified_key_from_pem(cert_pem.as_bytes(), key_pem.as_bytes())
+                    .and_then(|cert| super::access::verify_order(cert, slot, &cfg));
+                match parsed {
                     Ok(loaded) => {
+                        let (crt_path, key_path) = slot_paths(&cfg, slot);
+                        let cache_error = write_atomic_private(&crt_path, cert_pem.as_bytes())
+                            .and_then(|()| write_atomic_private(&key_path, key_pem.as_bytes())).err();
+                        if let Some(e) = &cache_error {
+                            eprintln!("backmux web: failed to persist {slot} certificate: {e}");
+                        }
                         let subjects = if slot == "ip" {
                             resolver.set_ip_fallback(Some(Arc::clone(&loaded.key)));
                             eprintln!("backmux web: installed shortlived IP certificate (expires in {}h)", loaded.remaining_validity(SystemTime::now()).as_secs() / 3600);
                             loaded.ip_addrs.iter().map(ToString::to_string).collect()
                         } else {
-                            let names = if loaded.dns_names.is_empty() {
-                                cfg.domains.clone()
-                            } else {
-                                loaded.dns_names.clone()
-                            };
+                            let names = loaded.dns_names.clone();
                             resolver.set_fqdn_certs(&names, Arc::clone(&loaded.key));
                             eprintln!("backmux web: installed FQDN certificate for {} (expires in {}d)", names.join(", "), loaded.remaining_validity(SystemTime::now()).as_secs() / 86_400);
                             names
@@ -523,6 +536,9 @@ async fn run_loop(
                             s.subjects = subjects;
                             s.not_after_unix = Some(loaded.not_after_unix);
                             s.last_attempt_unix = Some(super::state::now_unix());
+                            s.ari_window_start_unix = None;
+                            s.ari_window_end_unix = None;
+                            s.last_error = cache_error;
                             s.last_result = Some("ok".into());
                         });
                         current = Some(loaded);
@@ -530,12 +546,11 @@ async fn run_loop(
                     }
                     Err(e) => {
                         eprintln!("backmux web: issued {slot} certificate failed to parse: {e}");
-                        if let Some(cell) = &cfg.tls_provenance {
-                            cell.set(super::auth_config::TlsProvenance::VerifiedAcmeOrManual);
-                        }
                         tracker.update_cert(slot, |s| {
                             s.last_attempt_unix = Some(super::state::now_unix());
                             s.last_result = Some(format!("parse error: {e}"));
+                            s.last_error = s.last_result.clone();
+                            s.next_check_unix = Some(super::state::now_unix() + backoff.as_secs() as i64);
                         });
                         let (cont, woken) = wait_or_shutdown(backoff, &renew_notify, &mut shutdown).await;
                         if !cont {
@@ -555,6 +570,8 @@ async fn run_loop(
                 tracker.update_cert(slot, |s| {
                     s.last_attempt_unix = Some(super::state::now_unix());
                     s.last_result = Some(e.clone());
+                    s.last_error = s.last_result.clone();
+                    s.next_check_unix = Some(super::state::now_unix() + backoff.as_secs() as i64);
                 });
                 let (cont, woken) = wait_or_shutdown(backoff, &renew_notify, &mut shutdown).await;
                 if !cont {

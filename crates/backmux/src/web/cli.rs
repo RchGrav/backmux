@@ -116,6 +116,9 @@ fn cmd_status(store_dir: &Path) -> Result<i32, String> {
         auth_cfg.webauthn_creds.len(),
         auth_cfg.fido2_mode.as_str()
     );
+    if st.running {
+        super::access::print_status(&st, auth_cfg.oidc_configured());
+    }
     if let Some(fp) = ca_fingerprint_sha256(store_dir) {
         println!("lan_ca_sha256={fp}");
     }

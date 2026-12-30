@@ -31,6 +31,8 @@ pub mod server_args;
 pub use server_args as server_config;
 pub mod server_loops;
 mod service;
+pub(crate) mod access;
+pub(crate) mod windows;
 pub mod sessions;
 pub mod spake2p;
 mod spake2p_field;

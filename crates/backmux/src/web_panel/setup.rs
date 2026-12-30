@@ -12,7 +12,16 @@ use std::os::unix::net::UnixStream;
 use tokio::sync::oneshot;
 use zeroize::{Zeroize, Zeroizing};
 
-type Outcome = Result<String, String>;
+pub(super) enum Completion {
+    Message(String),
+    Preview(crate::web::windows::Plan),
+}
+impl From<&str> for Completion {
+    fn from(s: &str) -> Self {
+        Self::Message(s.into())
+    }
+}
+type Outcome = Result<Completion, String>;
 
 struct Job {
     ready: UnixStream,
@@ -29,6 +38,9 @@ impl Drop for Job {
 #[derive(Default)]
 pub(super) struct Setup {
     job: Option<Job>,
+    pub(super) preview: Option<crate::web::windows::Plan>,
+    pub(super) guide: Option<usize>,
+    pub(super) oidc: bool,
     pub(super) failure: Option<String>,
     pub(super) password_set: bool,
     pub(super) replace: bool,
@@ -57,7 +69,7 @@ impl WebPanel {
         WebAction::Notice(message)
     }
 
-    fn run_job(
+    pub(super) fn run_job(
         &mut self,
         message: &str,
         work: impl FnOnce() -> Outcome + Send + 'static,
@@ -98,7 +110,11 @@ impl WebPanel {
         self.setup.job = None;
         self.refresh();
         match result {
-            Ok(message) => self.notice = Some(message),
+            Ok(Completion::Message(message)) => self.notice = Some(message),
+            Ok(Completion::Preview(plan)) => {
+                self.setup.preview = Some(plan);
+                self.notice = None;
+            }
             Err(reason) => {
                 self.setup.failure = Some(reason);
                 self.notice = None;
