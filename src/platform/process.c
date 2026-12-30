@@ -47,10 +47,6 @@ int backmux_proc_fd_target(pid_t pid, int fd, char *out, size_t n) {
     (void)pid; (void)fd; (void)out; (void)n;
     return -1;
 }
-int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long, void *), void *ctx, bool *denied) {
-    (void)pid; (void)cb; (void)ctx; (void)denied;
-    return 0;
-}
 int backmux_scan_listening_sockets(const unsigned long long *inodes, size_t count,
                                 int (*cb)(const char *, void *), void *ctx) {
     (void)inodes; (void)count; (void)cb; (void)ctx;

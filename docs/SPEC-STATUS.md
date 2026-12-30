@@ -78,3 +78,16 @@ retains a draft; key releases and Alt shortcuts neither create nor refresh the h
 Operator senders bypass process-record lookup, and replacing pending agy delivery state
 releases the previous allocation. Evidence: `tests/test_agy_messages.py` (25 scenarios),
 `pty_typing` (7 tests), `agy` (4 tests), and `pty_msg` (9 tests).
+
+### Shared managed app-server sender attribution (#221)
+
+Commands executed by a shared managed Codex app-server use verified Unix socket
+clients for message attribution, even when the daemon descends from the first
+pane that launched it. Ordinary direct-child commands retain nearest-pane
+attribution; inherited identity variables, working directories, and session groups
+do not override that rule. Missing peer evidence refuses shared-daemon delivery.
+Linux uses socket diagnostics; macOS uses libproc socket ownership and peer handles.
+The detached-sibling regression reproduces the original refusal on the base binary
+and passes with the fix, including stale launcher/recipe identity overrides and
+rejected direct-child/unrelated sender claims. The sender group passes all eight
+tests on macOS with zero skips, including the focused C policy and socket tests.

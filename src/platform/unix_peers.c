@@ -2,8 +2,8 @@
  * sockets. backmux msg uses it to find the pane a command runs for when the
  * command is not a pane's descendant: a program shared by several panes (an
  * agent's app server) runs commands for each of them, and the panes'
- * programs are connected to it (runtime/msg_sender.c). Linux sock_diag;
- * elsewhere it reports that it cannot see them. */
+ * programs are connected to it (runtime/msg_sender.c). Linux sock_diag or
+ * macOS libproc socket handles; unsupported platforms fail explicitly. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/platform.h"
@@ -73,6 +73,116 @@ int backmux_for_each_pid(int (*cb)(pid_t pid, void *ctx), void *ctx) {
     closedir(d);
     return rc;
 }
+#elif defined(__APPLE__)
+/* libproc exposes stable opaque socket handles, including the connected
+ * endpoint's handle. Unlike fd numbers, these match across processes. */
+static int mac_socket_error(bool *denied) {
+    if (errno == EACCES || errno == EPERM) {
+        if (denied) *denied = true;
+        return 0;
+    }
+    if (errno == ESRCH || errno == ENOENT || errno == EBADF) return 0;
+    if (!errno) errno = EIO;
+    return -1;
+}
+
+static int mac_sockets(pid_t pid, int (*cb)(const struct socket_info *, void *), void *ctx,
+                       bool *denied) {
+    if (pid <= 0) { errno = EINVAL; return -1; }
+    errno = 0;
+    int bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (bytes <= 0) return bytes == 0 && errno == 0 ? 0 : mac_socket_error(denied);
+    /* Allow normal churn between the size query and snapshot. A full buffer
+     * is an incomplete snapshot, not grounds to silently trust partial data. */
+    size_t capacity = (size_t)bytes + 64 * sizeof(struct proc_fdinfo);
+    if (capacity > INT_MAX) { errno = EOVERFLOW; return -1; }
+    struct proc_fdinfo *fds = malloc(capacity);
+    if (!fds) return -1;
+    errno = 0;
+    bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, (int)capacity);
+    int rc = 0;
+    if (bytes <= 0) {
+        rc = bytes == 0 && errno == 0 ? 0 : mac_socket_error(denied);
+    } else if ((size_t)bytes >= capacity || bytes % sizeof(*fds)) {
+        errno = EOVERFLOW;
+        rc = -1;
+    } else {
+        for (size_t i = 0; i < (size_t)bytes / sizeof(*fds) && rc == 0; i++) {
+            if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+            struct socket_fdinfo info = {0};
+            errno = 0;
+            int got = proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info));
+            if (got != sizeof(info)) {
+                rc = mac_socket_error(denied);
+                continue;
+            }
+            if (info.psi.soi_so && cb(&info.psi, ctx)) rc = -1;
+        }
+    }
+    int saved = errno;
+    free(fds);
+    errno = saved;
+    return rc;
+}
+
+struct mac_inode_walk {
+    int (*cb)(unsigned long long, void *);
+    void *ctx;
+};
+static int mac_inode(const struct socket_info *info, void *ctx) {
+    struct mac_inode_walk *walk = ctx;
+    return walk->cb(info->soi_so, walk->ctx);
+}
+int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long, void *), void *ctx, bool *denied) {
+    struct mac_inode_walk walk = {cb, ctx};
+    return mac_sockets(pid, mac_inode, &walk, denied);
+}
+
+int backmux_for_each_pid(int (*cb)(pid_t pid, void *ctx), void *ctx) {
+    errno = 0;
+    int bytes = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+    if (bytes <= 0) { if (!errno) errno = EIO; return -1; }
+    size_t capacity = (size_t)bytes + 64 * sizeof(pid_t);
+    if (capacity > INT_MAX) { errno = EOVERFLOW; return -1; }
+    pid_t *pids = malloc(capacity);
+    if (!pids) return -1;
+    errno = 0;
+    bytes = proc_listpids(PROC_ALL_PIDS, 0, pids, (int)capacity);
+    int rc = 0;
+    if (bytes <= 0 || (size_t)bytes >= capacity || bytes % sizeof(*pids)) {
+        if (bytes > 0) errno = EOVERFLOW;
+        else if (!errno) errno = EIO;
+        rc = -1;
+    } else {
+        for (size_t i = 0; i < (size_t)bytes / sizeof(*pids) && rc == 0; i++)
+            if (pids[i] > 0) rc = cb(pids[i], ctx);
+    }
+    int saved = errno;
+    free(pids);
+    errno = saved;
+    return rc;
+}
+
+struct mac_peer_walk {
+    int (*cb)(unsigned long long, unsigned long long, void *);
+    void *ctx;
+};
+static int mac_peer(const struct socket_info *info, void *ctx) {
+    struct mac_peer_walk *walk = ctx;
+    if (info->soi_family != AF_UNIX || info->soi_kind != SOCKINFO_UN) return 0;
+    uint64_t peer = info->soi_proto.pri_un.unsi_conn_so;
+    return peer ? walk->cb(info->soi_so, peer, walk->ctx) : 0;
+}
+static int mac_pid_peers(pid_t pid, void *ctx) {
+    /* Protected/other-user processes are not visible. A peer edge is emitted
+     * only from readable kernel state, never inferred from a name or path. */
+    return mac_sockets(pid, mac_peer, ctx, NULL);
+}
+int backmux_unix_socket_peers(int (*cb)(unsigned long long, unsigned long long, void *), void *ctx) {
+    struct mac_peer_walk walk = {cb, ctx};
+    return backmux_for_each_pid(mac_pid_peers, &walk);
+}
+
 #else
 int backmux_for_each_pid(int (*cb)(pid_t, void *), void *ctx) {
     (void)cb; (void)ctx;

@@ -4,10 +4,10 @@
  * its ancestors. BACKMUX_ID is not proof of that: a program that several
  * panes share (an agent's app server started from the first of them) passes
  * the first pane's BACKMUX_ID to the commands it runs for all of them. So
- * BACKMUX_ID (or --as) is a claim that is checked, not taken: the pane the
- * command runs in wins; outside every pane, the panes whose programs are connected over a Unix socket to one
- * of its ancestors are the ones it may run for: one is the sender; several,
- * and the command names its pane with --as. */
+ * BACKMUX_ID (or --as) is a claim that is checked, not taken. Ordinary
+ * descendants belong to their nearest pane. A shared managed app-server
+ * instead belongs to its verified socket clients, even when it descends
+ * from one pane: one client is the sender; several require --as. */
 #include "backmux/config.h"
 #include "backmux/app.h"
 #include "backmux/types.h"
@@ -16,6 +16,7 @@
 #include "backmux/store.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
+#include "msg_sender_policy.h"
 
 #define ANCESTRY_MAX 64
 
@@ -113,6 +114,30 @@ static int pane_of(const struct pane_rec *panes, size_t n, pid_t pid) {
         pid = ppid;
     }
     return -1;
+}
+
+/* A managed Codex server can be a descendant of the first terminal that
+ * started it while executing commands for several independent terminals.
+ * Stop at the nearest recorded process: an ordinary child inside a nested
+ * pane must not inherit a more distant server's shared-client semantics. */
+static pid_t shared_daemon_before_pane(const struct pane_rec *panes, size_t n) {
+    pid_t pid = getpid();
+    for (int step = 0; step < ANCESTRY_MAX && pid > 1; step++) {
+        for (size_t i = 0; i < n; i++)
+            if (panes[i].pid == pid || panes[i].broker == pid) return 0;
+        char **argv = NULL;
+        int argc = 0;
+        if (backmux_proc_argv(pid, &argv, &argc) == 0) {
+            bool shared = sender_shared_daemon_argv(argc, argv);
+            backmux_free_argv_alloc(argv, argc);
+            if (shared) return pid;
+        }
+        pid_t parent;
+        char name[32];
+        if (backmux_proc_parent_and_name(pid, &parent, name, sizeof(name)) != 0) break;
+        pid = parent;
+    }
+    return 0;
 }
 
 static bool pid_in_ancestors(const struct sender_scan *s, pid_t pid) {
@@ -213,7 +238,12 @@ static int add_peer(unsigned long long inode, unsigned long long peer, void *ctx
     return ino_has(&s->mine, inode) ? ino_add(&s->peers, peer) : 0;
 }
 
-static int is_peer(unsigned long long inode, void *ctx) { return ino_has(ctx, inode) ? 1 : 0; }
+struct peer_check { const struct ino_set *peers; bool found; };
+static int is_peer(unsigned long long inode, void *ctx) {
+    struct peer_check *check = ctx;
+    if (ino_has(check->peers, inode)) check->found = true;
+    return check->found ? 1 : 0;
+}
 
 static int mark_peer_pane(pid_t pid, void *ctx) {
     struct sender_scan *s = ctx;
@@ -221,7 +251,9 @@ static int mark_peer_pane(pid_t pid, void *ctx) {
         if (s->ancestors[i] == pid) return 0;
     int at = pane_of(s->panes, s->npanes, pid); /* first: most processes are in no pane */
     if (at < 0 || s->found[at]) return 0;
-    if (backmux_proc_socket_inodes(pid, is_peer, &s->peers, NULL) != 0) s->found[at] = true; /* is_peer stopped it */
+    struct peer_check check = {&s->peers, false};
+    (void)backmux_proc_socket_inodes(pid, is_peer, &check, NULL);
+    if (check.found) s->found[at] = true; /* An I/O error is not peer evidence. */
     return 0;
 }
 
@@ -284,7 +316,8 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
     memcpy(s, &head, sizeof(head));
     int rc = 0;
     int here = pane_of(s->panes, s->npanes, getpid());
-    if (here >= 0) {
+    pid_t shared = shared_daemon_before_pane(s->panes, s->npanes);
+    if (here >= 0 && !shared) {
         if (as && !names_pane(&s->panes[here], as)) { /* --as must name this pane */
             fprintf(stderr, "backmux: message not sent: this command runs in %s, not %s\n", s->panes[here].name, as);
             rc = -1;
@@ -295,21 +328,29 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
     }
     /* A person or an outside command with no pane claim must not inherit
      * an identity from a socket peer, including a connected terminal. */
-    if (!as && !(claim && *claim)) goto out;
+    if (!shared && !as && !(claim && *claim)) goto out;
     bool traced = true;
-    list_ancestors(s, embedded);
-    for (int i = 0; i < s->nancestors; i++)
-        if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, NULL) != 0) traced = false;
+    if (shared) s->ancestors[s->nancestors++] = shared;
+    else list_ancestors(s, embedded);
+    for (int i = 0; i < s->nancestors; i++) {
+        bool denied = false;
+        if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, &denied) != 0 || denied) traced = false;
+    }
     if (traced && s->mine.n && backmux_unix_socket_peers(add_peer, s) != 0) traced = false;
     if (traced && s->peers.n && backmux_for_each_pid(mark_peer_pane, s) < 0) traced = false;
     if (!traced) memset(s->found, 0, s->npanes * sizeof(bool)); /* a partial list would mislead */
     int count = 0, last = -1;
     for (size_t i = 0; i < s->npanes; i++)
         if (s->found[i]) count++, last = (int)i;
+    if (shared && (!traced || count == 0)) {
+        fputs("backmux: message not sent: cannot identify a connected pane for the shared managed app-server\n", stderr);
+        rc = -1;
+        goto out;
+    }
     char names[512];
     list_names(s, names, sizeof(names));
-    /* Not traced (not Linux, or the list could not be read): --as names
-     * any running pane, and without it BACKMUX_ID stands. */
+    /* Outside a managed daemon, retain the legacy fallback when peer tracing
+     * is unavailable: --as names a running pane, otherwise BACKMUX_ID stands. */
     int pick = as ? named(s, as, !traced) : -1;
     if (as && pick == -2) {
         fprintf(stderr, "backmux: message not sent: --as %s names more than one process\n", as);

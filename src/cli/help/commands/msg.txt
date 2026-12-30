@@ -88,11 +88,15 @@ again, for up to an hour; later messages to that machine wait behind it.
 SENDER AND DELIVERY
 The nearest running Backmux process in the parent chain is the sender,
 even if a shell clears BACKMUX_ID or inherits an old ID.
+Commands executed by a shared managed Codex app-server are attributed to
+its connected panes instead of the pane that started the server. One
+verified connected pane is selected automatically; several require --as.
+If its socket peers cannot be verified, the message is refused.
 Outside every pane, a command with BACKMUX_ID, run by a
 program that the programs in several panes connect to (such as an agent's
 app server), is sent from the one connected pane; when more than one is
 connected, msg refuses, lists them, and --as <pane> names the sender. On
-Linux only; elsewhere, or when the connections cannot be read, --as names
+Linux and macOS; elsewhere, or when the connections cannot be read, --as names
 any running pane. Otherwise BACKMUX_ID or BACKMUX_NAME names the sender.
 Outside managed processes, the first send creates an inbox and prints its
 name on stderr. Replies use the command in the header.

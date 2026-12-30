@@ -41,7 +41,6 @@ serve() {
 
 test_msg_sender_shared_program() {
   unix_sockets_only || return $?
-  [ -d /proc/self/fd ] || { skip "no /proc"; return; }
   command -v python3 >/dev/null || { skip "no python3"; return; }
   local adir
   adir=$(actor_dir) || return 1
@@ -86,7 +85,6 @@ test_msg_sender_shared_program() {
 # Inside a pane, the pane is the sender, whatever BACKMUX_ID says, and
 # --as must name it.
 test_msg_sender_inside_a_pane() {
-  [ -d /proc/self/fd ] || { skip "no /proc"; return; }
   "$BACKMUX_TEST_BIN" -dt --name rcv2 -- sh -c 'echo ready; while IFS= read -r line; do echo "GOT $line"; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait rcv2 --match ready --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --name inner -- /bin/sh >/dev/null || return 1
@@ -160,7 +158,26 @@ os.write(1, b"DONE\r\n")
   "$BACKMUX_TEST_BIN" end bp_recv bp_sender >/dev/null 2>&1 || true
 }
 
+test_msg_sender_siblings() {
+  as_user env BACKMUX_TEST_BIN="$BACKMUX_TEST_REAL_BIN" python3 - <"$(dirname "${BASH_SOURCE[0]}")/test_msg_sender_siblings.py"
+}
+
+test_msg_sender_policy() {
+  local root out
+  root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || return 1
+  out=$(actor_dir) || return 1
+  as_user cc -std=c11 -Wall -Wextra -Werror "$root/tests/msg_sender_policy_test.c" -o "$out/sender-policy" || return 1
+  as_user "$out/sender-policy" || return 1
+  if [ "$(uname -s)" = Darwin ]; then
+    as_user cc -std=c11 -Wall -Wextra -Werror -I"$root/include" \
+      "$root/tests/unix_peers_test.c" "$root/src/platform/unix_peers.c" -o "$out/unix-peers" || return 1
+    as_user "$out/unix-peers" || return 1
+  fi
+}
+
 register_msg_sender_tests() {
+  run_test "msg: shared daemon recognition and socket ownership" test_msg_sender_policy
+  run_test "msg: managed app server verifies sibling pane socket ownership" test_msg_sender_siblings
   run_test "Antigravity sends queued Backmux messages during the current turn" test_agy_messages
   run_test "Terminal delivery IDs remain unique after collisions and restarts" test_msg_terminal_delivery_ids
   run_test "msg: from a program several panes share, the sender is the one connected pane, or --as among several" test_msg_sender_shared_program

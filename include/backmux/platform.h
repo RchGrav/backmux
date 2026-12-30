@@ -80,14 +80,16 @@ int backmux_signal_session(pid_t sid, pid_t skip_pgid, int sig, int *eperm_out);
  * getpid() and ignoring ESRCH). Returns the number of processes signaled. */
 int backmux_kill_session_remaining(pid_t sid);
 
-/* cb(inode, ctx) for each socket inode pid holds open; nonzero cb aborts with
- * rc -1. *denied is set when the fd table is unreadable (another user's). */
+/* cb(inode, ctx) for each socket pid holds open: Linux inode or macOS opaque
+ * socket handle, matching backmux_unix_socket_peers. Nonzero cb aborts with
+ * rc -1. *denied is set for permission failures; other read errors return -1. */
 int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long inode, void *ctx), void *ctx,
                             bool *denied);
 
-/* cb(inode, peer, ctx) for each connected Unix socket the kernel reports
- * (Linux sock_diag). rc -1: the list is incomplete or cannot be read (not
- * Linux: ENOSYS), or cb returned nonzero. */
+/* cb(inode, peer, ctx) for connected Unix sockets: Linux sock_diag or macOS
+ * libproc handles from readable processes (protected/other-user fd tables
+ * are skipped). rc -1: read/truncation error, unsupported platform (ENOSYS),
+ * or nonzero cb. Only observed kernel peer edges are emitted. */
 int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long long peer, void *ctx), void *ctx);
 
 /* A web address in the person's browser (platform/open_url.c): on WSL
@@ -98,9 +100,9 @@ int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long 
 bool backmux_url_openable(const char *url);
 int backmux_open_url(const char *url);
 
-/* cb(pid, ctx) for every process in /proc (Linux; none elsewhere, where
- * no Unix socket peers are seen either); nonzero cb stops the walk and is
- * returned. rc -1: /proc was unreadable. */
+/* cb(pid, ctx) for each PID in the kernel snapshot (/proc on Linux, libproc
+ * on macOS); nonzero cb stops the walk and is returned. rc -1 on read error
+ * or truncation. Unsupported platforms have no PID entries. */
 int backmux_for_each_pid(int (*cb)(pid_t pid, void *ctx), void *ctx);
 
 /* Scan the kernel's socket tables (tcp/tcp6 LISTEN, bound unconnected
