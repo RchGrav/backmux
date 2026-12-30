@@ -2,7 +2,7 @@
 //! forward/reverse seek, and 4-minute (`3,840`-beat) native/browser clock parity tests.
 use super::*;
 use crate::fluitty::behavior_sidecar::{
-    BehaviorAttachment, SidecarRecorder, WireSourceRevision, SIDECAR_SEMANTICS_VERSION,
+    BehaviorAttachment, SidecarRecorder, WireClock, WireSourceRevision,
 };
 use backmux::th::pinot::chunks::{read_chunks, ChunkWriter};
 use backmux::th::pinot::holder::HolderCore;
@@ -32,17 +32,7 @@ fn t3_pinot_live_sync_lag_reconnect_gap_repair_and_reverse_seek_across_4min_boun
 
     rec.record(
         0,
-        SidecarRecord::StreamStart {
-            session_id: 99,
-            timeline_id: 1,
-            stream_epoch: 1,
-            semantics_version: SIDECAR_SEMANTICS_VERSION,
-            package_digests: BTreeMap::new(),
-            asset_digests: BTreeMap::new(),
-            cols: 48,
-            rows: 12,
-            rng_seed: 0x7300_0001,
-        },
+        SidecarRecord::stream_start_default(99, 1, 1, 48, 12, 0x7300_0001, BTreeMap::new()),
     );
     pkts.push(rec.flush().unwrap().unwrap());
 
@@ -58,6 +48,8 @@ fn t3_pinot_live_sync_lag_reconnect_gap_repair_and_reverse_seek_across_4min_boun
             cut_sequence: 2,
             pre_boundary_input: false,
             source_refs: vec![],
+            clock_phase: WireClock::default(),
+            rng_state: BTreeMap::new(),
             simulation_digest: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
                 .into(),
             payload_bytes: vec![1, 2, 3],
@@ -71,7 +63,10 @@ fn t3_pinot_live_sync_lag_reconnect_gap_repair_and_reverse_seek_across_4min_boun
             sequence: 3,
             beat: 2,
             offset_ns: 0,
+            precision: "Nanoseconds".into(),
+            target_json: "\"Global\"".into(),
             effective_step: 30,
+            phase_remainder: "0".into(),
             payload_json: r#"{"PlanTransaction":{"target_tick":30,"commands":[]}}"#.into(),
             source_revision: Some(WireSourceRevision {
                 pane_id: 1,
@@ -193,4 +188,107 @@ fn t3_pinot_live_sync_lag_reconnect_gap_repair_and_reverse_seek_across_4min_boun
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t3_backmux_sync_ooo_progress_bounded_repair_epoch_isolation_and_host_session_replay() {
+    use fluitty_scene_api::{PerformancePolicy, ViewProfile, WorldConfig};
+
+    let mk_prog = |epoch: u64, seq: u64, ns: u64| OrderedSidecarRecord {
+        key: SidecarKey {
+            session_id: 55,
+            stream_epoch: epoch,
+            sequence: seq,
+        },
+        beat: ns / SIDECAR_BEAT_NS,
+        offset_ns: ns % SIDECAR_BEAT_NS,
+        record: SidecarRecord::Progress {
+            last_contiguous_seq: seq,
+            committed_ns: ns,
+            required_sources: vec![],
+        },
+    };
+
+    let mut s1 = LiveBehaviorSync::new(55, 1, 16, 4);
+    s1.advance_terminal_ns(3_000_000);
+    assert!(s1.ingest_record(mk_prog(1, 1, 1_000_000)));
+    assert!(s1.ingest_record(mk_prog(1, 3, 3_000_000)));
+    assert_eq!(s1.contiguous_behavior_ns(), 1_000_000);
+    assert!(matches!(
+        s1.sync_status(),
+        LiveSyncStatus::GapDetected {
+            stream_epoch: 1,
+            missing_start: 2,
+            missing_end: 2,
+            ..
+        }
+    ));
+    assert!(s1.ingest_record(mk_prog(1, 2, 2_000_000)));
+    assert_eq!(s1.contiguous_behavior_ns(), 3_000_000);
+    assert_eq!(
+        s1.sync_status(),
+        LiveSyncStatus::Synced {
+            presentable_ns: 3_000_000
+        }
+    );
+
+    let mut s2 = LiveBehaviorSync::new(55, 1, 16, 4);
+    for seq in 1..=16u64 {
+        assert!(s2.ingest_record(mk_prog(1, seq, seq * 1_000_000)));
+    }
+    assert_eq!(s2.consume_contiguous_through(16_000_000), 16);
+    assert_eq!(s2.pending_len(), 0);
+    assert!(s2.ingest_record(mk_prog(1, 17, 17_000_000)));
+
+    let mut s3 = LiveBehaviorSync::new(55, 1, 16, 4);
+    assert!(s3.ingest_record(mk_prog(1, 1, 1_000_000)));
+    assert!(s3.ingest_record(mk_prog(2, 2, 2_000_000)));
+    assert_eq!(s3.missing_ranges(), vec![(1, 1)]);
+    assert!(!s3.ingest_record(mk_prog(1, 2, 2_000_000)));
+
+    let mut rec = SidecarRecorder::new(BehaviorAttachment::Attached, None, 55, 1, 3);
+    rec.record(
+        0,
+        SidecarRecord::stream_start_default(55, 1, 1, 40, 12, 0x55, BTreeMap::new()),
+    );
+    rec.record(
+        0,
+        SidecarRecord::ActiveInput {
+            sequence: 2,
+            beat: 0,
+            offset_ns: 0,
+            precision: "Nanoseconds".into(),
+            target_json: "\"Global\"".into(),
+            effective_step: 0,
+            phase_remainder: "0".into(),
+            payload_json: r#"{"EnvironmentValue":{"ambient_c":-4.0,"wind_x":0.6,"precip_rate_scale":1.0,"severity_code":3,"liquid_flux":0.0,"storm_pulse":false}}"#.into(),
+            source_revision: None,
+            atomic_group: None,
+        },
+    );
+    let pkt = rec.flush().unwrap().unwrap();
+    assert_eq!(rec.drain_packet().as_ref(), Some(&pkt));
+
+    let mut follower = HostEngineSession::new(
+        1,
+        ViewProfile {
+            rows: 12,
+            cols: 40,
+            ..Default::default()
+        },
+        WorldConfig {
+            world_seed: 0x55,
+            policy: PerformancePolicy::Auto,
+            ..Default::default()
+        },
+    )
+    .expect("follower session");
+    let mut live_sync = LiveBehaviorSync::new(55, 1, 64, 4);
+    assert_eq!(live_sync.ingest_packet(&pkt).unwrap(), 2);
+    let (events, ticks) = live_sync
+        .apply_contiguous_to_session(&mut follower, 64_000_000)
+        .unwrap();
+    assert_eq!(events, 1);
+    assert!(ticks > 0);
+    assert_eq!(live_sync.pending_len(), 0);
 }

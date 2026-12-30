@@ -86,3 +86,12 @@ bool bm_scene_pointer(void *session, uint8_t phase, int col, int row, int64_t no
 void bm_scene_scroll(void *session, int left, int right, int top, int bottom, int lines);
 int64_t bm_scene_due(const void *session, int64_t now);
 void bm_scene_capture(const void *session, struct backmux_cell *copy, size_t len);
+/* Opt-in sparse behavioral sidecar (<stem>.fbeh) + live multiplexed FBEH v1 packet bridge.
+ * Default state is Detached (0 behavioral bytes). pinot_path_utf8 is borrowed for this call
+ * only (NULL selects in-memory live multiplexed packet queueing without touching disk).
+ * bm_scene_behavior_drain_packet copies the oldest queued FBEH v1 packet into dst (up to
+ * dst_cap bytes) and returns the packet byte length, or 0 when no packet is queued. */
+bool bm_scene_behavior_attach(void *session, const char *pinot_path_utf8,
+                              uint64_t session_id, uint64_t stream_epoch, uint16_t channel_id);
+void bm_scene_behavior_detach(void *session);
+size_t bm_scene_behavior_drain_packet(void *session, uint8_t *dst, size_t dst_cap);

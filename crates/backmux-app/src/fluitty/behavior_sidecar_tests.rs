@@ -59,17 +59,7 @@ fn record_session(
     pkgs.insert("snow-pack".into(), SAMPLE_DIGEST_HEX.into());
     sidecar.record(
         0,
-        SidecarRecord::StreamStart {
-            session_id: 77,
-            timeline_id: 1,
-            stream_epoch: 1,
-            semantics_version: SIDECAR_SEMANTICS_VERSION,
-            package_digests: pkgs,
-            asset_digests: BTreeMap::new(),
-            cols: 48,
-            rows: 12,
-            rng_seed: 0x5EED_0001,
-        },
+        SidecarRecord::stream_start_default(77, 1, 1, 48, 12, 0x5EED_0001, pkgs),
     );
 
     let script: &[(u64, &[u8])] = &[
@@ -93,7 +83,10 @@ fn record_session(
                 sequence: seq,
                 beat: ev_ns / SIDECAR_BEAT_NS,
                 offset_ns: ev_ns % SIDECAR_BEAT_NS,
+                precision: "Nanoseconds".into(),
+                target_json: "\"Global\"".into(),
                 effective_step: (idx as u64 + 1) * 15,
+                phase_remainder: "0".into(),
                 payload_json: format!(
                     r#"{{"PointerPath":{{"coord_space":"TerminalCell","source_id":1,"view_id":1,"precision":"Nanoseconds","waypoints":[{{"offset_ns":{},"col":{},"row":5.0,"button":2,"is_secondary":true,"phase":"Down"}}]}}}}"#,
                     ev_ns % SIDECAR_BEAT_NS,
@@ -237,17 +230,7 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
     pkgs.insert("pkg-a".into(), SAMPLE_DIGEST_HEX.into());
     rec.record(
         0,
-        SidecarRecord::StreamStart {
-            session_id: 88,
-            timeline_id: 1,
-            stream_epoch: 1,
-            semantics_version: 1,
-            package_digests: pkgs,
-            asset_digests: BTreeMap::new(),
-            cols: 80,
-            rows: 24,
-            rng_seed: 0x7200_00C2,
-        },
+        SidecarRecord::stream_start_default(88, 1, 1, 80, 24, 0x7200_00C2, pkgs),
     );
     rec.record(
         1_000_000,
@@ -255,7 +238,10 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
             sequence: 2,
             beat: 0,
             offset_ns: 1_000_000,
+            precision: "Nanoseconds".into(),
+            target_json: "\"Global\"".into(),
             effective_step: 1,
+            phase_remainder: "0".into(),
             payload_json: r#"{"PointerPath":{"coord_space":"TerminalCell","source_id":1,"view_id":1,"precision":"Nanoseconds","waypoints":[{"offset_ns":1000000,"col":12.0,"row":8.0,"button":2,"is_secondary":true,"phase":"Down"}]}}"#.into(),
             source_revision: None,
             atomic_group: None,
@@ -277,6 +263,8 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
             cut_sequence: 3,
             pre_boundary_input: false,
             source_refs: vec![],
+            clock_phase: WireClock::default(),
+            rng_state: BTreeMap::new(),
             simulation_digest: SAMPLE_DIGEST_HEX.into(),
             payload_bytes: vec![9, 8, 7],
         },
@@ -308,8 +296,10 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
             }],
         }
     );
-    let fluitty_cp = br#"{"kind":"Checkpoint","cut_ns":62500000,"cut_tick":15,"cut_sequence":4,"boundary_phase":"PreBoundaryInput","source_refs":[],"clock_phase":{"rate_num":240,"rate_den":1,"paused":false,"total_steps":15,"elapsed_sim_ns":62500000,"remainder":"0"},"rng_state":{},"simulation_digest":[170,17,187,34,204,51,221,68,238,85,255,102,0,17,34,51,68,85,102,119,136,153,170,187,204,221,238,255,0,17,34,51],"snapshot_payload":[1,2,3]}"#;
+    let fluitty_cp = br#"{"kind":"Checkpoint","cut_ns":62500000,"cut_tick":15,"cut_sequence":4,"boundary_phase":"PreBoundaryInput","source_refs":[],"clock_phase":{"rate_num":480,"rate_den":1,"paused":true,"total_steps":99,"elapsed_sim_ns":62500000,"remainder":"123456789"},"rng_state":{"gust:7":[1,2,3,4]},"simulation_digest":[170,17,187,34,204,51,221,68,238,85,255,102,0,17,34,51,68,85,102,119,136,153,170,187,204,221,238,255,0,17,34,51],"snapshot_payload":[1,2,3]}"#;
     let cp = SidecarRecord::from_json_bytes(fluitty_cp).expect("decode FluiTTY Checkpoint");
+    let mut expected_rng = BTreeMap::new();
+    expected_rng.insert("gust:7".into(), [1, 2, 3, 4]);
     assert_eq!(
         cp,
         SidecarRecord::Checkpoint {
@@ -318,10 +308,36 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
             cut_sequence: 4,
             pre_boundary_input: true,
             source_refs: vec![],
+            clock_phase: WireClock {
+                rate_num: 480,
+                rate_den: 1,
+                paused: true,
+                total_steps: 99,
+                elapsed_sim_ns: 62_500_000,
+                remainder: "123456789".into(),
+            },
+            rng_state: expected_rng,
             simulation_digest: SAMPLE_DIGEST_HEX.into(),
             payload_bytes: vec![1, 2, 3],
         }
     );
+    // Gate 1 c1423: re-encoding nondefault 480 Hz / non-zero remainder / rng_state MUST be lossless!
+    let cp_reencoded = cp.to_json_bytes().expect("re-encode Checkpoint");
+    assert_eq!(
+        SidecarRecord::from_json_bytes(&cp_reencoded).expect("roundtrip Checkpoint"),
+        cp
+    );
+
+    // Nondefault 480 Hz StreamStart + nondefault ActiveInput (Microseconds, Node target, remainder).
+    let nondefault_start = br#"{"kind":"StreamStart","session_id":77,"timeline_id":9,"stream_epoch":2,"engine_semantics_version":1,"package_digests":[{"name":"p","schema_version":3,"digest":[170,17,187,34,204,51,221,68,238,85,255,102,0,17,34,51,68,85,102,119,136,153,170,187,204,221,238,255,0,17,34,51]}],"asset_digests":[{"asset_id":"svg-1","kind":"SvgGeometry","version":4,"digest":[170,17,187,34,204,51,221,68,238,85,255,102,0,17,34,51,68,85,102,119,136,153,170,187,204,221,238,255,0,17,34,51]}],"world_dims":{"cols":120,"rows":40,"playable_bounds":{"row_start":1,"row_end":39,"col_start":2,"col_end":118},"cell_px_w":10,"cell_px_h":20,"units":"custom-px"},"arithmetic_policy":{"float_format":"f64","rounding_mode":"rne","fma_contraction":true,"int_overflow":"wrap","transcendentals":"poly","worker_merge_order":"id"},"time_domains":[{"domain_id":0,"name":"primary","clock":{"rate_num":480,"rate_den":1,"paused":false,"total_steps":12,"elapsed_sim_ns":25000000,"remainder":"987654321"}}],"rng_algorithm":"custom-rng","rng_seed":999,"rng_streams":{"s:1":[5,6,7,8]}}"#;
+    let st = SidecarRecord::from_json_bytes(nondefault_start).expect("decode 480Hz StreamStart");
+    let st_rt = SidecarRecord::from_json_bytes(&st.to_json_bytes().unwrap()).unwrap();
+    assert_eq!(st_rt, st);
+    let nondefault_inp = br#"{"kind":"ActiveInput","sequence":5,"beat":1,"offset_ns":500,"precision":"Microseconds","target":{"Node":{"instance":7,"node":3}},"effective_step":44,"phase_remainder":"555666777","payload":{"Impulse":{"center":[1.0,2.0,0.0],"radius":3.0,"impulse":[4.0,5.0,0.0],"material":2}},"source_revision":null,"atomic_group":42}"#;
+    let inp =
+        SidecarRecord::from_json_bytes(nondefault_inp).expect("decode nondefault ActiveInput");
+    let inp_rt = SidecarRecord::from_json_bytes(&inp.to_json_bytes().unwrap()).unwrap();
+    assert_eq!(inp_rt, inp);
 
     // Golden cross-decoder binary chunk emitted directly by FluiTTY (`encode_sidecar_bytes`)
     // covering ALL 4 `FBEH v1` record kinds (StreamStart, ActiveInput@1ms, Progress@0ms,

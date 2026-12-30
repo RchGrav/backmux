@@ -299,6 +299,14 @@ fn t2_scene_opt_in_sidecar_is_zero_bytes_when_detached_and_writes_fbeh_when_atta
             ..
         }
     ));
+    // Verify live MultiplexPacket queue retains flushed packets (never discarded!)
+    // and can be drained cleanly into LiveBehaviorSync.
+    let mut drained = 0usize;
+    while let Some(pkt) = scene.drain_behavior_packet() {
+        assert!(!pkt.body.is_empty());
+        drained += 1;
+    }
+    assert!(drained >= 2, "expected >= 2 queued live FBEH v1 packets");
 
     // 3. Detach: subsequent advances write 0 additional behavioral bytes.
     scene.detach_behavior_sidecar();

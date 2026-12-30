@@ -1,6 +1,9 @@
-//! Unified `FBEH v1` JSON wire encoder/decoder matching `fluitty_scene_api::BehaviorRecord`
-//! (`#[serde(tag = "kind")]`) byte-for-byte across all 4 record kinds (`TIMING.md` §T2).
-use super::{SidecarRecord, WireSourceRevision};
+//! Lossless `FBEH v1` JSON wire encoder/decoder matching `fluitty_scene_api::BehaviorRecord`
+//! (`#[serde(tag = "kind")]`) across all 4 record kinds (`TIMING.md` §T2, `#189 c1423`).
+use super::{
+    SidecarRecord, WireArithmeticPolicy, WireAssetDigest, WireClock, WirePackageDigest,
+    WireSourceRevision, WireTimeDomain, WireWorldDims,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -45,6 +48,36 @@ fn parse_digest_field(v: Option<&Value>) -> String {
     }
 }
 
+fn parse_u128_str(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => "0".into(),
+    }
+}
+
+fn parse_rng_map(v: Option<&Value>) -> BTreeMap<String, [u64; 4]> {
+    let mut out = BTreeMap::new();
+    let Some(map) = v.and_then(Value::as_object) else {
+        return out;
+    };
+    for (k, val) in map {
+        if let Some(arr) = val.as_array() {
+            if arr.len() == 4 {
+                let mut words = [0u64; 4];
+                if arr
+                    .iter()
+                    .enumerate()
+                    .all(|(i, x)| x.as_u64().map(|n| words[i] = n).is_some())
+                {
+                    out.insert(k.clone(), words);
+                }
+            }
+        }
+    }
+    out
+}
+
 impl WireSourceRevision {
     pub(super) fn to_json(self) -> Value {
         json!({
@@ -71,6 +104,126 @@ impl WireSourceRevision {
     }
 }
 
+impl WireClock {
+    fn to_json(&self) -> Value {
+        json!({
+            "rate_num": self.rate_num,
+            "rate_den": self.rate_den,
+            "paused": self.paused,
+            "total_steps": self.total_steps,
+            "elapsed_sim_ns": self.elapsed_sim_ns,
+            "remainder": self.remainder,
+        })
+    }
+
+    fn from_json(v: Option<&Value>) -> Self {
+        let Some(o) = v.and_then(Value::as_object) else {
+            return Self::default();
+        };
+        Self {
+            rate_num: o.get("rate_num").and_then(Value::as_u64).unwrap_or(240),
+            rate_den: o.get("rate_den").and_then(Value::as_u64).unwrap_or(1),
+            paused: o.get("paused").and_then(Value::as_bool).unwrap_or(false),
+            total_steps: o.get("total_steps").and_then(Value::as_u64).unwrap_or(0),
+            elapsed_sim_ns: o.get("elapsed_sim_ns").and_then(Value::as_u64).unwrap_or(0),
+            remainder: parse_u128_str(o.get("remainder")),
+        }
+    }
+}
+
+impl WireWorldDims {
+    fn to_json(&self) -> Value {
+        json!({
+            "cols": self.cols,
+            "rows": self.rows,
+            "playable_bounds": {
+                "row_start": self.row_start,
+                "row_end": self.row_end,
+                "col_start": self.col_start,
+                "col_end": self.col_end,
+            },
+            "cell_px_w": self.cell_px_w,
+            "cell_px_h": self.cell_px_h,
+            "units": self.units,
+        })
+    }
+
+    fn from_json(v: Option<&Value>) -> Result<Self, String> {
+        let d = v
+            .and_then(Value::as_object)
+            .ok_or_else(|| "missing world_dims".to_string())?;
+        let cols = d
+            .get("cols")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing world_dims.cols".to_string())? as u16;
+        let rows = d
+            .get("rows")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing world_dims.rows".to_string())? as u16;
+        let pb = d.get("playable_bounds").and_then(Value::as_object);
+        Ok(Self {
+            cols,
+            rows,
+            row_start: pb
+                .and_then(|p| p.get("row_start").and_then(Value::as_u64))
+                .unwrap_or(0) as u16,
+            row_end: pb
+                .and_then(|p| p.get("row_end").and_then(Value::as_u64))
+                .unwrap_or(u64::from(rows)) as u16,
+            col_start: pb
+                .and_then(|p| p.get("col_start").and_then(Value::as_u64))
+                .unwrap_or(0) as u16,
+            col_end: pb
+                .and_then(|p| p.get("col_end").and_then(Value::as_u64))
+                .unwrap_or(u64::from(cols)) as u16,
+            cell_px_w: d.get("cell_px_w").and_then(Value::as_u64).unwrap_or(8) as u16,
+            cell_px_h: d.get("cell_px_h").and_then(Value::as_u64).unwrap_or(16) as u16,
+            units: d
+                .get("units")
+                .and_then(Value::as_str)
+                .unwrap_or("terminal-cells-and-2x4-subpixels")
+                .to_string(),
+        })
+    }
+}
+
+impl WireArithmeticPolicy {
+    fn to_json(&self) -> Value {
+        json!({
+            "float_format": self.float_format,
+            "rounding_mode": self.rounding_mode,
+            "fma_contraction": self.fma_contraction,
+            "int_overflow": self.int_overflow,
+            "transcendentals": self.transcendentals,
+            "worker_merge_order": self.worker_merge_order,
+        })
+    }
+
+    fn from_json(v: Option<&Value>) -> Self {
+        let def = Self::default();
+        let Some(o) = v.and_then(Value::as_object) else {
+            return def;
+        };
+        let s = |k: &str, d: String| {
+            o.get(k)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or(d)
+        };
+        Self {
+            float_format: s("float_format", def.float_format),
+            rounding_mode: s("rounding_mode", def.rounding_mode),
+            fma_contraction: o
+                .get("fma_contraction")
+                .and_then(Value::as_bool)
+                .unwrap_or(def.fma_contraction),
+            int_overflow: s("int_overflow", def.int_overflow),
+            transcendentals: s("transcendentals", def.transcendentals),
+            worker_merge_order: s("worker_merge_order", def.worker_merge_order),
+        }
+    }
+}
+
 impl SidecarRecord {
     pub(crate) fn to_json_bytes(&self) -> Result<Vec<u8>, String> {
         let v = match self {
@@ -81,28 +234,41 @@ impl SidecarRecord {
                 semantics_version,
                 package_digests,
                 asset_digests,
-                cols,
-                rows,
+                world_dims,
+                arithmetic_policy,
+                time_domains,
+                rng_algorithm,
                 rng_seed,
+                rng_streams,
             } => {
                 let pkgs: Vec<Value> = package_digests
                     .iter()
-                    .map(|(name, hex)| {
+                    .map(|p| {
                         json!({
-                            "name": name,
-                            "schema_version": 1,
-                            "digest": hex_to_bytes32(hex).to_vec(),
+                            "name": p.name,
+                            "schema_version": p.schema_version,
+                            "digest": hex_to_bytes32(&p.digest_hex).to_vec(),
                         })
                     })
                     .collect();
                 let assets: Vec<Value> = asset_digests
                     .iter()
-                    .map(|(id, hex)| {
+                    .map(|a| {
                         json!({
-                            "asset_id": id,
-                            "kind": "FontGlyphCoverage",
-                            "version": 1,
-                            "digest": hex_to_bytes32(hex).to_vec(),
+                            "asset_id": a.asset_id,
+                            "kind": a.kind,
+                            "version": a.version,
+                            "digest": hex_to_bytes32(&a.digest_hex).to_vec(),
+                        })
+                    })
+                    .collect();
+                let domains: Vec<Value> = time_domains
+                    .iter()
+                    .map(|td| {
+                        json!({
+                            "domain_id": td.domain_id,
+                            "name": td.name,
+                            "clock": td.clock.to_json(),
                         })
                     })
                     .collect();
@@ -114,57 +280,39 @@ impl SidecarRecord {
                     "engine_semantics_version": semantics_version,
                     "package_digests": pkgs,
                     "asset_digests": assets,
-                    "world_dims": {
-                        "cols": cols,
-                        "rows": rows,
-                        "playable_bounds": {
-                            "row_start": 0, "row_end": rows, "col_start": 0, "col_end": cols
-                        },
-                        "cell_px_w": 8,
-                        "cell_px_h": 16,
-                        "units": "terminal-cells-and-2x4-subpixels",
-                    },
-                    "arithmetic_policy": {
-                        "float_format": "ieee754-binary32-binary64",
-                        "rounding_mode": "round-ties-to-even",
-                        "fma_contraction": false,
-                        "int_overflow": "checked-u128-time-saturating-counters",
-                        "transcendentals": "canonical-libm-or-fixed-poly",
-                        "worker_merge_order": "canonical-id-sorted",
-                    },
-                    "time_domains": [{
-                        "domain_id": 0,
-                        "name": "primary",
-                        "clock": {
-                            "rate_num": 240, "rate_den": 1, "paused": false,
-                            "total_steps": 0, "elapsed_sim_ns": 0, "remainder": "0"
-                        }
-                    }],
-                    "rng_algorithm": "xoshiro256ss-splitmix64-v1",
+                    "world_dims": world_dims.to_json(),
+                    "arithmetic_policy": arithmetic_policy.to_json(),
+                    "time_domains": domains,
+                    "rng_algorithm": rng_algorithm,
                     "rng_seed": rng_seed,
-                    "rng_streams": {},
+                    "rng_streams": rng_streams,
                 })
             }
             Self::ActiveInput {
                 sequence,
                 beat,
                 offset_ns,
+                precision,
+                target_json,
                 effective_step,
+                phase_remainder,
                 payload_json,
                 source_revision,
                 atomic_group,
             } => {
                 let payload: Value = serde_json::from_str(payload_json)
                     .unwrap_or_else(|_| Value::String(payload_json.clone()));
+                let target: Value = serde_json::from_str(target_json)
+                    .unwrap_or_else(|_| Value::String(target_json.clone()));
                 json!({
                     "kind": "ActiveInput",
                     "sequence": sequence,
                     "beat": beat,
                     "offset_ns": offset_ns,
-                    "precision": "Nanoseconds",
-                    "target": "Global",
+                    "precision": precision,
+                    "target": target,
                     "effective_step": effective_step,
-                    "phase_remainder": "0",
+                    "phase_remainder": phase_remainder,
                     "payload": payload,
                     "source_revision": source_revision.map(WireSourceRevision::to_json),
                     "atomic_group": atomic_group,
@@ -190,6 +338,8 @@ impl SidecarRecord {
                 cut_sequence,
                 pre_boundary_input,
                 source_refs,
+                clock_phase,
+                rng_state,
                 simulation_digest,
                 payload_bytes,
             } => json!({
@@ -197,17 +347,18 @@ impl SidecarRecord {
                 "cut_ns": cut_ns,
                 "cut_tick": cut_tick,
                 "cut_sequence": cut_sequence,
-                "boundary_phase": if *pre_boundary_input { "PreBoundaryInput" } else { "PostBoundaryInput" },
+                "boundary_phase": if *pre_boundary_input {
+                    "PreBoundaryInput"
+                } else {
+                    "PostBoundaryInput"
+                },
                 "source_refs": source_refs
                     .iter()
                     .copied()
                     .map(WireSourceRevision::to_json)
                     .collect::<Vec<_>>(),
-                "clock_phase": {
-                    "rate_num": 240, "rate_den": 1, "paused": false,
-                    "total_steps": cut_tick, "elapsed_sim_ns": cut_ns, "remainder": "0"
-                },
-                "rng_state": {},
+                "clock_phase": clock_phase.to_json(),
+                "rng_state": rng_state,
                 "simulation_digest": hex_to_bytes32(simulation_digest).to_vec(),
                 "snapshot_payload": payload_bytes,
             }),
@@ -231,33 +382,64 @@ impl SidecarRecord {
         };
         match kind {
             "StreamStart" => {
-                let mut package_digests = BTreeMap::new();
-                if let Some(arr) = obj.get("package_digests").and_then(Value::as_array) {
-                    for p in arr {
-                        if let Some(name) = p.get("name").and_then(Value::as_str) {
-                            package_digests
-                                .insert(name.to_string(), parse_digest_field(p.get("digest")));
-                        }
-                    }
-                }
-                let mut asset_digests = BTreeMap::new();
-                if let Some(arr) = obj.get("asset_digests").and_then(Value::as_array) {
-                    for a in arr {
-                        if let Some(id) = a.get("asset_id").and_then(Value::as_str) {
-                            asset_digests
-                                .insert(id.to_string(), parse_digest_field(a.get("digest")));
-                        }
-                    }
-                }
-                let dims = obj.get("world_dims").and_then(Value::as_object);
-                let cols = dims
-                    .and_then(|d| d.get("cols").and_then(Value::as_u64))
-                    .ok_or_else(|| "missing world_dims.cols".to_string())?
-                    as u16;
-                let rows = dims
-                    .and_then(|d| d.get("rows").and_then(Value::as_u64))
-                    .ok_or_else(|| "missing world_dims.rows".to_string())?
-                    as u16;
+                let package_digests = obj
+                    .get("package_digests")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|p| {
+                                Some(WirePackageDigest {
+                                    name: p.get("name")?.as_str()?.to_string(),
+                                    schema_version: p
+                                        .get("schema_version")
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or(1)
+                                        as u32,
+                                    digest_hex: parse_digest_field(p.get("digest")),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let asset_digests = obj
+                    .get("asset_digests")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|a| {
+                                Some(WireAssetDigest {
+                                    asset_id: a.get("asset_id")?.as_str()?.to_string(),
+                                    kind: a
+                                        .get("kind")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("Custom")
+                                        .to_string(),
+                                    version: a.get("version").and_then(Value::as_u64).unwrap_or(1)
+                                        as u32,
+                                    digest_hex: parse_digest_field(a.get("digest")),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let time_domains = obj
+                    .get("time_domains")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|td| WireTimeDomain {
+                                domain_id: td.get("domain_id").and_then(Value::as_u64).unwrap_or(0)
+                                    as u32,
+                                name: td
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("primary")
+                                    .to_string(),
+                                clock: WireClock::from_json(td.get("clock")),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 Ok(Self::StreamStart {
                     session_id: req_u64("session_id")?,
                     timeline_id: req_u64("timeline_id")?,
@@ -265,16 +447,35 @@ impl SidecarRecord {
                     semantics_version: req_u64("engine_semantics_version")? as u32,
                     package_digests,
                     asset_digests,
-                    cols,
-                    rows,
+                    world_dims: WireWorldDims::from_json(obj.get("world_dims"))?,
+                    arithmetic_policy: WireArithmeticPolicy::from_json(
+                        obj.get("arithmetic_policy"),
+                    ),
+                    time_domains,
+                    rng_algorithm: obj
+                        .get("rng_algorithm")
+                        .and_then(Value::as_str)
+                        .unwrap_or("xoshiro256ss-splitmix64-v1")
+                        .to_string(),
                     rng_seed: req_u64("rng_seed")?,
+                    rng_streams: parse_rng_map(obj.get("rng_streams")),
                 })
             }
             "ActiveInput" => Ok(Self::ActiveInput {
                 sequence: req_u64("sequence")?,
                 beat: req_u64("beat")?,
                 offset_ns: req_u64("offset_ns")?,
+                precision: obj
+                    .get("precision")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Nanoseconds")
+                    .to_string(),
+                target_json: obj
+                    .get("target")
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "\"Global\"".into()),
                 effective_step: req_u64("effective_step")?,
+                phase_remainder: parse_u128_str(obj.get("phase_remainder")),
                 payload_json: obj
                     .get("payload")
                     .map(|p| p.to_string())
@@ -306,6 +507,8 @@ impl SidecarRecord {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(WireSourceRevision::from_json).collect())
                     .unwrap_or_default(),
+                clock_phase: WireClock::from_json(obj.get("clock_phase")),
+                rng_state: parse_rng_map(obj.get("rng_state")),
                 simulation_digest: parse_digest_field(obj.get("simulation_digest")),
                 payload_bytes: obj
                     .get("snapshot_payload")

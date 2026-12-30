@@ -54,7 +54,7 @@ void mux_scene_key(struct mux *m, const unsigned char *seq, size_t n) {
         else if (key == 'm') m->scene.snowman = true;
         else if (key == 'l') m->scene.living = true;
         else if (key == 'v') m->scene.hidden = !m->scene.hidden;
-        else m->scene.mode = MANUAL_OFF, m->scene.clear = true, m->scene.grabbed = false, m->scene.hidden = false;
+        else m->scene.mode = MANUAL_OFF, m->scene.clear = true, m->scene.grabbed = false, m->scene.hidden = false, m->scene.behavior_attached = false;
     } else if (key != 27 && key != 'q' && key != '\r') return;
     m->fl = FL_NONE;
 }
@@ -101,6 +101,16 @@ void mux_scene_prepare(struct mux *m) {
     if (c->rows <= 0 || c->cols <= 0 || c->rows > UINT16_MAX || c->cols > UINT16_MAX) return;
     if (!bm_scene_prepare(m->presenter, &input, c->rows, c->cols, c->frame, c->chrome, backmux_marks)) {
         m->scene.mode = MANUAL_OFF;
+        m->scene.behavior_attached = false;
         mux_notice(m, "FluiTTY could not prepare this scene.");
+        return;
+    }
+    if (!m->scene.behavior_attached) {
+        const char *sidecar = getenv("BACKMUX_BEHAVIOR_SIDECAR");
+        if (sidecar && sidecar[0] != '\0') {
+            const char *path = strcmp(sidecar, "1") == 0 ? NULL : sidecar;
+            if (bm_scene_behavior_attach(m->presenter, path, (uint64_t)(m->now > 0 ? m->now : 1), 1, 1))
+                m->scene.behavior_attached = true;
+        }
     }
 }

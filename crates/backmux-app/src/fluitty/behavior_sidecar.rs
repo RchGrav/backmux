@@ -1,7 +1,7 @@
 //! Opt-in sparse behavioral sidecar (`<id>.fbeh`) and live multiplexed channel bridge for
 //! Backmux recordings (`TIMING.md` §T2, `#189`).
 //!
-//! Uses ONE byte-for-byte identical `FBEH v1` payload schema shared with `fluitty-scene-api`
+//! Uses ONE lossless `FBEH v1` payload schema shared byte-for-byte with `fluitty-scene-api`
 //! (`{"kind": "StreamStart" | "ActiveInput" | "Progress" | "Checkpoint", ...}`). Ordinary
 //! local effects run `BehaviorAttachment::Detached` and emit 0 behavioral bytes.
 #[path = "behavior_sidecar_codec.rs"]
@@ -9,7 +9,7 @@ mod codec;
 #[path = "behavior_sidecar_json.rs"]
 mod json_wire;
 pub use codec::{decode_sidecar_chunks, encode_sidecar_chunk};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ pub const SIDECAR_MAGIC: [u8; 4] = *b"FBEH";
 pub const SIDECAR_VERSION: u16 = 1;
 pub const SIDECAR_SEMANTICS_VERSION: u32 = 1;
 pub const SIDECAR_BEAT_NS: u64 = 62_500_000;
+const MAX_QUEUED_LIVE_PACKETS: usize = 64;
 
 /// Opt-in behavioral attachment policy for a Backmux recording/console session (`§T2`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,7 +50,108 @@ pub struct WireSourceRevision {
     pub output_seq: u64,
 }
 
-/// Unified `FBEH v1` record envelope matching `fluitty_scene_api::BehaviorRecord` byte-for-byte.
+/// Lossless `RationalPhaseClock` wire state matching `fluitty_scene_api::RationalPhaseClock`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WireClock {
+    pub rate_num: u64,
+    pub rate_den: u64,
+    pub paused: bool,
+    pub total_steps: u64,
+    pub elapsed_sim_ns: u64,
+    pub remainder: String,
+}
+
+impl Default for WireClock {
+    fn default() -> Self {
+        Self {
+            rate_num: 240,
+            rate_den: 1,
+            paused: false,
+            total_steps: 0,
+            elapsed_sim_ns: 0,
+            remainder: "0".into(),
+        }
+    }
+}
+
+/// Lossless `TimeDomainSpec` wire descriptor matching `fluitty_scene_api::TimeDomainSpec`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WireTimeDomain {
+    pub domain_id: u32,
+    pub name: String,
+    pub clock: WireClock,
+}
+
+/// Lossless `WorldDimensions` wire descriptor matching `fluitty_scene_api::WorldDimensions`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WireWorldDims {
+    pub cols: u16,
+    pub rows: u16,
+    pub row_start: u16,
+    pub row_end: u16,
+    pub col_start: u16,
+    pub col_end: u16,
+    pub cell_px_w: u16,
+    pub cell_px_h: u16,
+    pub units: String,
+}
+
+impl WireWorldDims {
+    pub fn terminal_default(cols: u16, rows: u16) -> Self {
+        Self {
+            cols,
+            rows,
+            row_start: 0,
+            row_end: rows,
+            col_start: 0,
+            col_end: cols,
+            cell_px_w: 8,
+            cell_px_h: 16,
+            units: "terminal-cells-and-2x4-subpixels".into(),
+        }
+    }
+}
+
+/// Lossless `ArithmeticPolicy` wire descriptor matching `fluitty_scene_api::ArithmeticPolicy`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WireArithmeticPolicy {
+    pub float_format: String,
+    pub rounding_mode: String,
+    pub fma_contraction: bool,
+    pub int_overflow: String,
+    pub transcendentals: String,
+    pub worker_merge_order: String,
+}
+
+impl Default for WireArithmeticPolicy {
+    fn default() -> Self {
+        Self {
+            float_format: "ieee754-binary32-binary64".into(),
+            rounding_mode: "round-ties-to-even".into(),
+            fma_contraction: false,
+            int_overflow: "checked-u128-time-saturating-counters".into(),
+            transcendentals: "canonical-libm-or-fixed-poly".into(),
+            worker_merge_order: "canonical-id-sorted".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WirePackageDigest {
+    pub name: String,
+    pub schema_version: u32,
+    pub digest_hex: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WireAssetDigest {
+    pub asset_id: String,
+    pub kind: String,
+    pub version: u32,
+    pub digest_hex: String,
+}
+
+/// Unified lossless `FBEH v1` record envelope matching `fluitty_scene_api::BehaviorRecord`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SidecarRecord {
     StreamStart {
@@ -57,17 +159,23 @@ pub enum SidecarRecord {
         timeline_id: u64,
         stream_epoch: u64,
         semantics_version: u32,
-        package_digests: BTreeMap<String, String>,
-        asset_digests: BTreeMap<String, String>,
-        cols: u16,
-        rows: u16,
+        package_digests: Vec<WirePackageDigest>,
+        asset_digests: Vec<WireAssetDigest>,
+        world_dims: WireWorldDims,
+        arithmetic_policy: WireArithmeticPolicy,
+        time_domains: Vec<WireTimeDomain>,
+        rng_algorithm: String,
         rng_seed: u64,
+        rng_streams: BTreeMap<String, [u64; 4]>,
     },
     ActiveInput {
         sequence: u64,
         beat: u64,
         offset_ns: u64,
+        precision: String,
+        target_json: String,
         effective_step: u64,
+        phase_remainder: String,
         payload_json: String,
         source_revision: Option<WireSourceRevision>,
         atomic_group: Option<u64>,
@@ -83,6 +191,8 @@ pub enum SidecarRecord {
         cut_sequence: u64,
         pre_boundary_input: bool,
         source_refs: Vec<WireSourceRevision>,
+        clock_phase: WireClock,
+        rng_state: BTreeMap<String, [u64; 4]>,
         simulation_digest: String,
         payload_bytes: Vec<u8>,
     },
@@ -95,6 +205,43 @@ impl SidecarRecord {
             Self::ActiveInput { .. } => 1,
             Self::Progress { .. } => 2,
             Self::Checkpoint { .. } => 3,
+        }
+    }
+
+    /// Convenience builder for a default 240 Hz `StreamStart` record.
+    pub fn stream_start_default(
+        session_id: u64,
+        timeline_id: u64,
+        stream_epoch: u64,
+        cols: u16,
+        rows: u16,
+        rng_seed: u64,
+        pkgs: BTreeMap<String, String>,
+    ) -> Self {
+        Self::StreamStart {
+            session_id,
+            timeline_id,
+            stream_epoch,
+            semantics_version: SIDECAR_SEMANTICS_VERSION,
+            package_digests: pkgs
+                .into_iter()
+                .map(|(name, digest_hex)| WirePackageDigest {
+                    name,
+                    schema_version: 1,
+                    digest_hex,
+                })
+                .collect(),
+            asset_digests: Vec::new(),
+            world_dims: WireWorldDims::terminal_default(cols, rows),
+            arithmetic_policy: WireArithmeticPolicy::default(),
+            time_domains: vec![WireTimeDomain {
+                domain_id: 0,
+                name: "primary".into(),
+                clock: WireClock::default(),
+            }],
+            rng_algorithm: "xoshiro256ss-splitmix64-v1".into(),
+            rng_seed,
+            rng_streams: BTreeMap::new(),
         }
     }
 }
@@ -149,7 +296,7 @@ pub fn sidecar_path_for_pinot(pinot_path: &Path) -> PathBuf {
     pinot_path.with_extension("fbeh")
 }
 
-/// Opt-in sidecar recorder attached to a recording archive path.
+/// Opt-in sidecar recorder attached to a recording archive path and live multiplexed packet queue.
 pub struct SidecarRecorder {
     mode: BehaviorAttachment,
     sidecar_path: Option<PathBuf>,
@@ -159,6 +306,7 @@ pub struct SidecarRecorder {
     next_seq: u64,
     bytes_written: u64,
     pending: Vec<OrderedSidecarRecord>,
+    queued_packets: VecDeque<MultiplexPacket>,
 }
 
 impl SidecarRecorder {
@@ -183,27 +331,30 @@ impl SidecarRecorder {
             next_seq: 1,
             bytes_written: 0,
             pending: Vec::new(),
+            queued_packets: VecDeque::new(),
         }
     }
 
     pub const fn is_attached(&self) -> bool {
         matches!(self.mode, BehaviorAttachment::Attached)
     }
-
     pub const fn session_id(&self) -> u64 {
         self.session_id
     }
-
     pub const fn stream_epoch(&self) -> u64 {
         self.stream_epoch
     }
-
     pub const fn next_sequence(&self) -> u64 {
         self.next_seq
     }
-
     pub fn bytes_written(&self) -> u64 {
         self.bytes_written
+    }
+    pub fn queued_packet_count(&self) -> usize {
+        self.queued_packets.len()
+    }
+    pub fn drain_packet(&mut self) -> Option<MultiplexPacket> {
+        self.queued_packets.pop_front()
     }
 
     pub fn record(&mut self, elapsed_ns: u64, record: SidecarRecord) -> Option<u64> {
@@ -227,8 +378,8 @@ impl SidecarRecorder {
         Some(seq)
     }
 
-    /// Flush buffered records to `<id>.fbeh` (and return an identical multiplexed packet).
-    /// Returns `Ok(None)` when detached, suppressed, or idle (0 behavioral bytes).
+    /// Flush buffered records to `<id>.fbeh`, enqueue the live `MultiplexPacket` (bounded),
+    /// and return a clone. Returns `Ok(None)` when detached, suppressed, or idle (0 bytes).
     pub fn flush(&mut self) -> Result<Option<MultiplexPacket>, String> {
         if self.mode != BehaviorAttachment::Attached || self.pending.is_empty() {
             self.pending.clear();
@@ -246,12 +397,17 @@ impl SidecarRecorder {
                 .map_err(|e| format!("write sidecar {}: {e}", path.display()))?;
         }
         self.bytes_written = self.bytes_written.saturating_add(bytes.len() as u64);
-        Ok(Some(MultiplexPacket {
+        let pkt = MultiplexPacket {
             channel_id: self.channel_id,
             session_id: self.session_id,
             stream_epoch: self.stream_epoch,
             body: bytes,
-        }))
+        };
+        if self.queued_packets.len() >= MAX_QUEUED_LIVE_PACKETS {
+            self.queued_packets.pop_front();
+        }
+        self.queued_packets.push_back(pkt.clone());
+        Ok(Some(pkt))
     }
 }
 
@@ -296,13 +452,13 @@ pub fn open_sidecar_for_playback(
             },
         );
     }
-    for (name, expected_digest) in pkgs {
-        if available_packages.get(name) != Some(expected_digest) {
+    for pkg in pkgs {
+        if available_packages.get(&pkg.name) != Some(&pkg.digest_hex) {
             return (
                 Vec::new(),
                 SidecarPlaybackStatus::MissingPackage {
-                    name: name.clone(),
-                    expected_digest: expected_digest.clone(),
+                    name: pkg.name.clone(),
+                    expected_digest: pkg.digest_hex.clone(),
                 },
             );
         }

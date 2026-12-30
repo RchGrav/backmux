@@ -1,8 +1,8 @@
-//! Opt-in `Scene` behavioral sidecar lifecycle & FFI attachment hooks (`TIMING.md` §T2, `#189`).
+//! Opt-in `Scene` behavioral sidecar lifecycle & FFI attachment hooks (`TIMING.md` §T2/§T3).
 use super::*;
 use crate::fluitty::behavior_sidecar::{
     BehaviorAttachment, MultiplexPacket, SidecarRecord, SidecarRecorder, WireSourceRevision,
-    SIDECAR_BEAT_NS, SIDECAR_SEMANTICS_VERSION,
+    SIDECAR_BEAT_NS,
 };
 use std::collections::BTreeMap;
 use std::ffi::CStr;
@@ -35,17 +35,15 @@ impl Scene {
         let sim_ns = self.engine.world().primary_clock().sim_time_ns();
         self.sidecar.record(
             sim_ns,
-            SidecarRecord::StreamStart {
+            SidecarRecord::stream_start_default(
                 session_id,
-                timeline_id: 1,
+                1,
                 stream_epoch,
-                semantics_version: SIDECAR_SEMANTICS_VERSION,
-                package_digests: BTreeMap::new(),
-                asset_digests: BTreeMap::new(),
                 cols,
                 rows,
-                rng_seed: self.engine.world().config().world_seed,
-            },
+                self.engine.world().config().world_seed,
+                BTreeMap::new(),
+            ),
         );
         self.sidecar.flush()
     }
@@ -59,6 +57,11 @@ impl Scene {
             self.sidecar.stream_epoch(),
             1,
         );
+    }
+
+    #[cfg(test)]
+    pub(super) fn drain_behavior_packet(&mut self) -> Option<MultiplexPacket> {
+        self.sidecar.drain_packet()
     }
 
     fn wire_revision(&self) -> WireSourceRevision {
@@ -101,12 +104,16 @@ impl Scene {
                 sequence: seq,
                 beat: sim_ns / SIDECAR_BEAT_NS,
                 offset_ns: sim_ns % SIDECAR_BEAT_NS,
+                precision: "Nanoseconds".into(),
+                target_json: "\"Global\"".into(),
                 effective_step: tick,
+                phase_remainder: "0".into(),
                 payload_json: payload,
                 source_revision: Some(rev),
                 atomic_group: None,
             },
         );
+        // Packet is retained in `self.sidecar`'s bounded live queue for `bm_scene_behavior_drain_packet`.
         let _ = self.sidecar.flush();
     }
 
@@ -138,6 +145,7 @@ impl Scene {
                 "view_id": 1,
                 "precision": "Milliseconds",
                 "waypoints": [{
+                    "seq": seq,
                     "offset_ns": offset_ns,
                     "col": col as f32,
                     "row": row as f32,
@@ -156,7 +164,10 @@ impl Scene {
                 sequence: seq,
                 beat,
                 offset_ns,
+                precision: "Milliseconds".into(),
+                target_json: "{\"View\":1}".into(),
                 effective_step: tick,
+                phase_remainder: "0".into(),
                 payload_json: payload,
                 source_revision: Some(rev),
                 atomic_group: None,
@@ -166,7 +177,7 @@ impl Scene {
     }
 }
 
-/// Opt-in C FFI hook to attach `<id>.fbeh` behavioral sidecar recording to an active scene.
+/// Opt-in C FFI hook declared in `include/backmux/app_fluitty.h`.
 #[no_mangle]
 unsafe extern "C" fn bm_scene_behavior_attach(
     handle: *mut c_void,
@@ -199,4 +210,26 @@ unsafe extern "C" fn bm_scene_behavior_detach(handle: *mut c_void) {
     {
         scene.detach_behavior_sidecar();
     }
+}
+
+/// Drain the oldest queued live `FBEH v1` multiplexed packet into caller-provided `dst`.
+#[no_mangle]
+unsafe extern "C" fn bm_scene_behavior_drain_packet(
+    handle: *mut c_void,
+    dst: *mut u8,
+    dst_cap: usize,
+) -> usize {
+    let Some(scene) = (unsafe { handle.cast::<Sink>().as_mut() }).and_then(|s| s.scene.as_mut())
+    else {
+        return 0;
+    };
+    let Some(pkt) = scene.sidecar.drain_packet() else {
+        return 0;
+    };
+    let len = pkt.body.len();
+    if !dst.is_null() && dst_cap > 0 {
+        let copy_len = len.min(dst_cap);
+        unsafe { std::ptr::copy_nonoverlapping(pkt.body.as_ptr(), dst, copy_len) };
+    }
+    len
 }
