@@ -1,5 +1,5 @@
 //! CLI parser and human-readable formatting for `backmux agents ...` and
-//! `backmux todo leaderboard|dossier|award|propose-independent` (#133).
+//! persistent persona inspection, notes, and operator governance.
 use crate::bmux::operations::Request;
 use serde_json::{json, Value};
 
@@ -19,18 +19,22 @@ pub(crate) fn parse_agents_cli(args: &[String]) -> Result<Request, String> {
                 params: json!({ "body": text }),
             })
         }
-        "transfer" | "gift" => parse_transfer(words),
         "consolidate" => parse_consolidate(words),
+        "set-role" | "retire" | "whammy" => parse_governance(sub, words),
         "rename" => parse_rename(words),
-        "color" => parse_color(words),
         "workspace" | "ws" => parse_workspace(words),
-        "claim-ticket" | "claim" => parse_claim_ticket(words),
-        "team" => parse_team(words),
-        "award" => parse_award(words),
-        "economy" | "econ" => super::cli_extra::parse_economy(words),
         "resurrect" => super::cli_extra::parse_resurrect(words),
         "performance" | "perf" => super::cli_extra::parse_performance(words),
-        "propose-independent" => parse_independent(words),
+        "transfer"
+        | "gift"
+        | "color"
+        | "claim-ticket"
+        | "claim"
+        | "team"
+        | "award"
+        | "economy"
+        | "econ"
+        | "propose-independent" => Ok(deprecated_request(sub)),
         other => Err(format!(
             "Unknown agents subcommand '{other}'. Run 'backmux help agents' for usage."
         )),
@@ -49,9 +53,9 @@ pub(crate) fn parse_leaderboard<'a>(
             "--by" => {
                 let v = words
                     .next()
-                    .ok_or("Provide 'lifetime' or 'balance' for --by.")?;
-                if !matches!(v, "lifetime" | "balance") {
-                    return Err("Use --by lifetime or --by balance.".into());
+                    .ok_or("Provide 'coins' or 'rating' for --by.")?;
+                if !matches!(v, "coins" | "rating") {
+                    return Err("Use --by coins or --by rating.".into());
                 }
                 params["by"] = json!(v);
             }
@@ -101,38 +105,42 @@ pub(crate) fn parse_dossier<'a>(
     })
 }
 
-fn parse_transfer<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
-    let mut params = json!({});
-    let mut pos: Vec<&str> = Vec::new();
-    while let Some(w) = words.next() {
-        match w {
-            "--memo" => {
-                let v = words.next().ok_or("Provide text for --memo.")?;
-                params["memo"] = json!(v);
-            }
-            "--from" => {
-                let v = words.next().ok_or("Provide persona for --from.")?;
-                params["from"] = json!(v);
-            }
+fn deprecated_request(sub: &str) -> Request {
+    let method = match sub {
+        "award" => "persona.award",
+        "transfer" | "gift" => "persona.transfer",
+        "economy" | "econ" => "persona.economy",
+        _ => "persona.perk",
+    };
+    Request {
+        method: method.into(),
+        params: json!({}),
+    }
+}
+
+fn parse_governance<'a>(
+    sub: &str,
+    mut words: impl Iterator<Item = &'a str>,
+) -> Result<Request, String> {
+    let target = words.next().ok_or("Provide a target persona.")?;
+    let mut params = json!({"target": target});
+    if sub == "set-role" {
+        params["role"] = json!(words
+            .next()
+            .ok_or("Provide worker, reviewer, or supervisor.")?);
+    }
+    while let Some(word) = words.next() {
+        match word {
             "--json" => {}
-            other if other.starts_with('-') => {
-                return Err(format!("Unknown transfer option '{other}'."))
+            "--restore" if sub == "retire" => params["retired"] = json!(false),
+            "--note" if sub == "whammy" => {
+                params["reason"] = json!(words.next().ok_or("Provide a reason.")?)
             }
-            arg => pos.push(arg),
+            other => return Err(format!("Unknown {sub} option '{other}'.")),
         }
     }
-    if pos.len() != 2 {
-        return Err(
-            "Usage: backmux agents transfer <to_persona> <coins> [--memo \"<reason>\"]".into(),
-        );
-    }
-    let amount: u64 = pos[1]
-        .parse()
-        .map_err(|_| "Coin amount must be a positive integer.")?;
-    params["to"] = json!(pos[0]);
-    params["amount"] = json!(amount);
     Ok(Request {
-        method: "persona.transfer".into(),
+        method: format!("persona.{}", sub.replace('-', "_")),
         params,
     })
 }
@@ -141,6 +149,9 @@ fn parse_consolidate<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Req
     let mut params = json!({});
     while let Some(w) = words.next() {
         match w {
+            "--role" => {
+                params["role"] = json!(words.next().ok_or("Provide a role for --role.")?);
+            }
             "--into" => {
                 let v = words.next().ok_or("Provide target persona for --into.")?;
                 params["into"] = json!(v);
@@ -187,49 +198,18 @@ fn parse_rename<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request,
         }
     }
     let name = new_name.ok_or("Usage: backmux agents rename <new_name>")?;
-    let mut params = json!({ "perk": "custom_name", "value": name });
+    let mut params = json!({ "name": name });
     if let Some(t) = target {
         params["target"] = json!(t);
     }
     Ok(Request {
-        method: "persona.perk".into(),
-        params,
-    })
-}
-
-fn parse_color<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
-    let mut target: Option<&str> = None;
-    let mut color: Option<&str> = None;
-    while let Some(w) = words.next() {
-        match w {
-            "--self" | "--json" => {}
-            "--persona" => {
-                target = Some(words.next().ok_or("Provide persona for --persona.")?);
-            }
-            other if other.starts_with('-') => {
-                return Err(format!("Unknown color option '{other}'."))
-            }
-            c => {
-                if color.is_some() {
-                    return Err("Provide only one color.".into());
-                }
-                color = Some(c);
-            }
-        }
-    }
-    let c = color.ok_or("Usage: backmux agents color [--self] <0..255|cyan|gold|emerald|coral|violet|amber|crimson|sky>")?;
-    let mut params = json!({ "perk": "custom_color", "value": c });
-    if let Some(t) = target {
-        params["target"] = json!(t);
-    }
-    Ok(Request {
-        method: "persona.perk".into(),
+        method: "persona.rename".into(),
         params,
     })
 }
 
 fn parse_workspace<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
-    let mut params = json!({ "perk": "personal_workspace" });
+    let mut params = json!({});
     while let Some(w) = words.next() {
         match w {
             "--self" | "--json" => {}
@@ -240,172 +220,34 @@ fn parse_workspace<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Reque
         }
     }
     Ok(Request {
-        method: "persona.perk".into(),
+        method: "persona.workspace".into(),
         params,
     })
 }
 
-fn parse_claim_ticket<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
-    let mut params = json!({ "perk": "preferred_ticket_claim" });
-    while let Some(w) = words.next() {
-        match w {
-            "--self" | "--json" => {}
-            "--persona" => {
-                params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?);
-            }
-            other if other.starts_with('-') => {
-                return Err(format!("Unknown claim-ticket option '{other}'."));
-            }
-            raw_id => {
-                if params.get("issue_id").is_some() {
-                    return Err("Specify <issue_id> only once.".into());
-                }
-                let clean = raw_id
-                    .strip_prefix("BM-")
-                    .or_else(|| raw_id.strip_prefix('#'))
-                    .unwrap_or(raw_id);
-                let id: i64 = clean
-                    .parse()
-                    .ok()
-                    .filter(|&n| n >= 1)
-                    .ok_or("Issue ID must be a positive integer.")?;
-                params["issue_id"] = json!(id);
-            }
-        }
-    }
-    if params.get("issue_id").is_none() {
-        return Err("Usage: backmux agents claim-ticket <issue_id> [--persona <p>]".into());
-    }
-    Ok(Request {
-        method: "persona.perk".into(),
-        params,
-    })
-}
-
-fn parse_team<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
-    let mut params = json!({ "perk": "team_emblem" });
-    while let Some(w) = words.next() {
-        match w {
-            "--self" | "--json" => {}
-            "--emblem" => {
-                params["emblem"] = json!(words.next().ok_or("Provide emblem for --emblem.")?);
-            }
-            "--persona" => {
-                params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?);
-            }
-            other if other.starts_with('-') => {
-                return Err(format!("Unknown team option '{other}'."));
-            }
-            tname => {
-                if params.get("team").is_some() {
-                    return Err("Specify <team_name> only once.".into());
-                }
-                params["team"] = json!(tname);
-            }
-        }
-    }
-    if params.get("team").is_none() {
-        return Err(
-            "Usage: backmux agents team <team_name> [--emblem <emblem>] [--persona <p>]".into(),
-        );
-    }
-    Ok(Request {
-        method: "persona.perk".into(),
-        params,
-    })
-}
-
-pub(crate) fn parse_award<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
-    let mut params = json!({});
-    while let Some(w) = words.next() {
-        match w {
-            "--to" => params["to"] = json!(words.next().ok_or("Provide recipient for --to.")?),
-            "--coins" => {
-                let v = words.next().ok_or("Provide coin count for --coins.")?;
-                let n: u64 = v.parse().map_err(|_| "Invalid --coins value.")?;
-                params["coins"] = json!(n);
-            }
-            "--kind" => params["kind"] = json!(words.next().ok_or("Provide kind for --kind.")?),
-            "--accomplishment" => {
-                params["accomplishment"] = json!(words
-                    .next()
-                    .ok_or("Provide 1-line summary for --accomplishment.")?);
-            }
-            "--issue" => {
-                let v = words.next().ok_or("Provide issue number for --issue.")?;
-                let n: i64 = v.parse().map_err(|_| "Invalid --issue value.")?;
-                params["issue_id"] = json!(n);
-            }
-            "--bonus" => params["bonus"] = json!(true),
-            "--idempotency-key" => {
-                params["idempotency_key"] =
-                    json!(words.next().ok_or("Provide key for --idempotency-key.")?);
-            }
-            "--project" | "-C" => {
-                params["project"] = json!(words.next().ok_or("Provide project for --project.")?);
-            }
-            "--json" => {}
-            other if other.starts_with('-') => {
-                return Err(format!("Unknown award option '{other}'."))
-            }
-            pos => {
-                if let Ok(n) = pos.parse::<i64>() {
-                    if params.get("issue_id").is_none() {
-                        params["issue_id"] = json!(n);
-                        continue;
-                    }
-                }
-                if params.get("to").is_none() {
-                    params["to"] = json!(pos);
-                } else {
-                    return Err(format!("Unexpected argument '{pos}'."));
-                }
-            }
-        }
-    }
-    if params.get("to").is_none()
-        || params.get("coins").is_none()
-        || params.get("accomplishment").is_none()
-    {
-        return Err("Usage: backmux agents award <to_persona> --coins <n> --accomplishment \"<1-line>\" [--kind completion|integrity|supervision] [--issue <id>]".into());
-    }
-    Ok(Request {
-        method: "persona.award".into(),
-        params,
-    })
+pub(crate) fn parse_award<'a>(_words: impl Iterator<Item = &'a str>) -> Result<Request, String> {
+    Ok(deprecated_request("award"))
 }
 
 pub(crate) fn parse_independent<'a>(
-    mut words: impl Iterator<Item = &'a str>,
+    _words: impl Iterator<Item = &'a str>,
 ) -> Result<Request, String> {
-    let mut params = json!({ "perk": "independent_project" });
-    while let Some(w) = words.next() {
-        match w {
-            "--title" => {
-                params["title"] = json!(words.next().ok_or("Provide text for --title.")?)
-            }
-            "--note" => params["note"] = json!(words.next().ok_or("Provide text for --note.")?),
-            "--scratch" => params["perk"] = json!("scratch_creation"),
-            "--persona" => {
-                params["target"] = json!(words.next().ok_or("Provide persona for --persona.")?)
-            }
-            "--json" => {}
-            other if other.starts_with('-') => return Err(format!("Unknown option '{other}'.")),
-            slug => {
-                if params.get("slug").is_some() {
-                    return Err("Specify slug only once.".into());
-                }
-                params["slug"] = json!(slug);
-            }
-        }
-    }
-    if params.get("slug").is_none() || params.get("title").is_none() {
-        return Err("Usage: backmux todo propose-independent <slug> --title \"<title>\" [--scratch] [--note \"...\"]".into());
-    }
-    Ok(Request {
-        method: "persona.perk".into(),
-        params,
-    })
+    Ok(deprecated_request("propose-independent"))
+}
+
+fn stats(p: &Value) -> String {
+    let score = p["last_review_score"]
+        .as_u64()
+        .map(|s| format!("{s}/5"))
+        .unwrap_or_else(|| "—".into());
+    let tickets = p["evaluated_tickets"].as_u64().unwrap_or(0);
+    let coins = p["total_coins"].as_i64().unwrap_or(0);
+    let rating = if tickets == 0 {
+        "—".into()
+    } else {
+        format!("{:.1}", coins as f64 / tickets as f64)
+    };
+    format!("Score: {score} · Tickets: {tickets} · Rating: {rating} · Total Coins: {coins}")
 }
 
 /// Format any `persona.*` API response into concise plain-text lines.
@@ -429,33 +271,19 @@ pub(crate) fn format_lines(result: &Value) -> Vec<String> {
         if rows.is_empty() {
             return vec!["No agent personas recorded yet.".into()];
         }
-        let mut out = vec![format!(
-            "{:<4} {:<18} {:<14} {:<15} {:>7} {:>7} {:>6} {:>6} {:>7}  {}",
-            "#", "NAME", "TEAM", "PERSONA_ID", "EARNED", "BAL", "GIFT+", "TKTS", "RET", "STATUS"
-        )];
-        for (i, p) in rows.iter().enumerate() {
-            let team_disp = match p["team_name"].as_str().filter(|s| !s.is_empty()) {
-                Some(t) => match p["team_emblem"].as_str().filter(|s| !s.is_empty()) {
-                    Some(e) => format!("{e} {t}"),
-                    None => t.to_string(),
-                },
-                None => "-".into(),
-            };
-            out.push(format!(
-                "{:<4} {:<18} {:<14} {:<15} {:>7} {:>7} {:>6} {:>6} {:>7}  {}",
-                i + 1,
-                p["display_name"].as_str().unwrap_or("?"),
-                team_disp,
-                p["persona_id"].as_str().unwrap_or("?"),
-                p["lifetime_earned_coins"].as_u64().unwrap_or(0),
-                p["coin_balance"].as_u64().unwrap_or(0),
-                p["gifted_coins_received"].as_u64().unwrap_or(0),
-                p["completed_tickets"].as_u64().unwrap_or(0),
-                p["reincarnations"].as_u64().unwrap_or(0),
-                p["status"].as_str().unwrap_or("?"),
-            ));
-        }
-        return out;
+        return rows
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                format!(
+                    "{}. {} ({}) · {}",
+                    i + 1,
+                    p["display_name"].as_str().unwrap_or("?"),
+                    p["persona_id"].as_str().unwrap_or("?"),
+                    stats(p)
+                )
+            })
+            .collect();
     }
     if let Some(matches) = d["search_matches"].as_array() {
         if matches.is_empty() {
@@ -475,36 +303,18 @@ pub(crate) fn format_lines(result: &Value) -> Vec<String> {
             .collect();
     }
     if let Some(p) = d.get("persona").filter(|v| v.is_object()) {
-        let team_part = match p["team_name"].as_str().filter(|s| !s.is_empty()) {
-            Some(t) => match p["team_emblem"].as_str().filter(|s| !s.is_empty()) {
-                Some(e) => format!("  Team: {e} {t}"),
-                None => format!("  Team: {t}"),
-            },
-            None => String::new(),
-        };
         let mut out = vec![
             format!(
-                "{} ({})  [{}]{}",
+                "{} ({})",
                 p["display_name"].as_str().unwrap_or("?"),
-                p["persona_id"].as_str().unwrap_or("?"),
-                p["status"].as_str().unwrap_or("?"),
-                team_part,
+                p["persona_id"].as_str().unwrap_or("?")
             ),
+            stats(p),
             format!(
-                "  Balance: {} coins · Lifetime earned: {} · Received: {} · Sent: {}",
-                p["coin_balance"].as_u64().unwrap_or(0),
-                p["lifetime_earned_coins"].as_u64().unwrap_or(0),
-                p["gifted_coins_received"].as_u64().unwrap_or(0),
-                p["gifted_coins_sent"].as_u64().unwrap_or(0),
-            ),
-            format!(
-                "  Tickets: {} · Commendations: {} · Reincarnations: {} · Projects: {} · Heat: {} · Skips: {}",
+                "Completed: {} · Verified returns: {} · Role: {}",
                 p["completed_tickets"].as_u64().unwrap_or(0),
-                p["supervisor_commendations"].as_u64().unwrap_or(0),
                 p["reincarnations"].as_u64().unwrap_or(0),
-                p["projects_count"].as_u64().unwrap_or(0),
-                p["recency_heat"].as_u64().unwrap_or(0),
-                p["skip_streak"].as_u64().unwrap_or(0),
+                p["role_tier"].as_str().unwrap_or("worker")
             ),
         ];
         if let Some(ws) = d["workspace_dir"].as_str() {
@@ -532,4 +342,70 @@ pub(crate) fn format_lines(result: &Value) -> Vec<String> {
         return out;
     }
     vec![serde_json::to_string_pretty(d).unwrap_or_default()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(words: &[&str]) -> Request {
+        parse_agents_cli(&words.iter().map(|v| v.to_string()).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn honor_commands_route_to_scoped_actions() {
+        let rename = parse(&["rename", "--self", "new_name"]);
+        assert_eq!(rename.method, "persona.rename");
+        assert_eq!(rename.params, json!({"name":"new_name"}));
+        assert_eq!(parse(&["workspace"]).method, "persona.workspace");
+        assert_eq!(
+            parse(&["set-role", "agent", "reviewer"]).params["role"],
+            "reviewer"
+        );
+        assert_eq!(
+            parse(&["retire", "agent", "--restore"]).params["retired"],
+            false
+        );
+        assert_eq!(
+            parse(&["whammy", "agent", "--note", "Regression"]).params["reason"],
+            "Regression"
+        );
+        assert_eq!(
+            parse(&["consolidate", "a", "--into", "b", "--role", "supervisor"]).params["role"],
+            "supervisor"
+        );
+    }
+
+    #[test]
+    fn retired_commands_only_reach_deprecation_handlers() {
+        for word in [
+            "award",
+            "transfer",
+            "gift",
+            "color",
+            "claim-ticket",
+            "team",
+            "propose-independent",
+            "economy",
+        ] {
+            let request = parse(&[word]);
+            assert!(matches!(
+                request.method.as_str(),
+                "persona.award" | "persona.transfer" | "persona.perk" | "persona.economy"
+            ));
+            assert_eq!(request.params, json!({}));
+        }
+    }
+
+    #[test]
+    fn signed_coins_and_unrated_are_not_rendered_as_balances() {
+        assert_eq!(
+            stats(&json!({})),
+            "Score: — · Tickets: 0 · Rating: — · Total Coins: 0"
+        );
+        assert_eq!(
+            stats(&json!({"last_review_score":1,"evaluated_tickets":1,"total_coins":-4})),
+            "Score: 1/5 · Tickets: 1 · Rating: -4.0 · Total Coins: -4"
+        );
+    }
 }

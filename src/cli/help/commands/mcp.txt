@@ -1,5 +1,6 @@
 usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control]
-       backmux mcp --todo [--project <dir|name>] [--role <role>] [--client <name>]
+       backmux mcp --todo [--project <dir|name>] [--role <role>]
+                        [--client <name>]
        backmux mcp tunnel [status|configure|start|stop|restart]
        backmux mcp add <name> [--tag <tag>]...
                        [--desc <text>] -- <cmd> [<args>...]
@@ -18,7 +19,8 @@ may lack the ID of the pane that sent the request.
 
 With --todo, backmux mcp serves a scoped project Todo and proposal review
 MCP server over stdio. Enable Todo HTTP in Server > MCP to expose /mcp/todo
-on the existing listener with separate MCP OAuth discovery. It exposes only Todo discovery, attachments, proposal
+on the existing listener with separate MCP OAuth discovery. It exposes only
+Todo discovery, attachments, proposal
 decisions, linked follow-ups, and supervisor usage, keeping terminal and
 process control out of reach. Pass --project <dir|name> for the initial
 registered project, and --role operator|worker|viewer to limit actions.

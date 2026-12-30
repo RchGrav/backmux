@@ -214,6 +214,12 @@ async function selectPersona(personaId) {
   }
 }
 
+function personaRating(p) {
+  return p.evaluated_tickets > 0 ? (p.total_coins / p.evaluated_tickets).toFixed(1) : "—";
+}
+function personaScore(p) {
+  return p.last_review_score == null ? "—" : `${p.last_review_score}/5`;
+}
 function renderCoinsList(tb, body) {
   const rows = (state.leaderboard || []).filter((p) => {
     if (!state.coinsActiveOnly) return true;
@@ -222,8 +228,8 @@ function renderCoinsList(tb, body) {
   });
   tb.innerHTML = `
     <select id="coins-sort" aria-label="Rank personas by">
-      <option value="lifetime" ${state.coinsSort !== "balance" ? "selected" : ""}>By lifetime earned</option>
-      <option value="balance" ${state.coinsSort === "balance" ? "selected" : ""}>By spendable balance</option>
+      <option value="coins" ${state.coinsSort !== "rating" ? "selected" : ""}>By Total Coins</option>
+      <option value="rating" ${state.coinsSort === "rating" ? "selected" : ""}>By Rating</option>
     </select>
     <label class="muted" style="font-size:12px"><input id="coins-active" type="checkbox" ${state.coinsActiveOnly ? "checked" : ""}> Active/eligible</label>
     <input id="coins-search" placeholder="Search accomplishments…" value="${esc(state.coinsSearch || "")}" style="flex:1;min-width:110px">`;
@@ -262,11 +268,11 @@ function renderCoinsList(tb, body) {
     return `<div class="row ${sel ? "selected" : ""}" data-persona="${esc(p.persona_id)}">
       <div class="row-top">
         <span class="row-id">#${idx + 1} ${esc(p.display_name || p.persona_id)}</span>
-        <span class="coin-pill mono">${esc(p.coin_balance ?? 0)} coins</span>
+        <span class="coin-pill mono">Total Coins: ${esc(p.total_coins ?? 0)}</span>
       </div>
       <div class="row-meta">
-        <span>earned ${esc(p.lifetime_earned_coins ?? 0)}</span>
-        <span>${esc(p.completed_tickets ?? 0)} tickets</span>
+        <span>Score: ${esc(personaScore(p))}</span><span>Rating: ${esc(personaRating(p))}</span>
+        <span>${esc(p.evaluated_tickets ?? 0)} tickets</span>
         <span>${esc(p.reincarnations ?? 0)} reinc</span>
         ${fmtPersonaBadge(p.status)}
       </div>
@@ -306,7 +312,7 @@ function renderCoinsDetail(root) {
   const fallback = (state.leaderboard || []).find((p) => p.persona_id === pid);
   const dos = (pid && state.dossierCache[pid]) || (fallback ? { persona: fallback, accomplishments: [], project_notes: [] } : null);
   if (!dos || !dos.persona) {
-    root.innerHTML = `<div class="muted">Select an agent persona to inspect coin balance, lifetime earnings, gifts, reincarnations, accomplishments, and project notes.</div>`;
+    root.innerHTML = `<div class="muted">Select an agent persona to inspect Score, Tickets, Rating, Total Coins, accomplishments, and project notes.</div>`;
     return;
   }
   const p = dos.persona;
@@ -318,17 +324,19 @@ function renderCoinsDetail(root) {
           <span class="row-id">${esc(p.persona_id)}</span>
           ${fmtPersonaBadge(p.status)}
         </div>
-        <span class="coin-pill mono">${esc(p.coin_balance ?? 0)} spendable · ${esc(p.lifetime_earned_coins ?? 0)} lifetime</span>
+        <span class="coin-pill mono">Total Coins: ${esc(p.total_coins ?? 0)}</span>
       </div>
-      <h2 class="detail-title">${esc(p.display_name || p.persona_id)}${p.is_custom_name ? ` <span class="muted mono" style="font-size:13px">(custom name)</span>` : ""}</h2>
+      <h2 class="detail-title">${esc(p.display_name || p.persona_id)}</h2>
     </div>
     <dl class="kv-grid">
-      <dt>Spendable balance</dt><dd class="mono">${esc(p.coin_balance ?? 0)} coins (re-entry draw: 10 coins)</dd>
-      <dt>Lifetime earned</dt><dd class="mono">${esc(p.lifetime_earned_coins ?? 0)} coins</dd>
-      <dt>Gifts received / sent</dt><dd class="mono">+${esc(p.gifted_coins_received ?? 0)} / -${esc(p.gifted_coins_sent ?? 0)} coins</dd>
-      <dt>Completed tickets</dt><dd class="mono">${esc(p.completed_tickets ?? 0)} tickets across ${esc(p.projects_count ?? 0)} project(s)</dd>
-      <dt>Supervisor commendations</dt><dd class="mono">${esc(p.supervisor_commendations ?? 0)}</dd>
-      <dt>Reincarnations</dt><dd class="mono">${esc(p.reincarnations ?? 0)} (recency heat: ${esc(p.recency_heat ?? 0)}, skip streak: ${esc(p.skip_streak ?? 0)})</dd>
+      <dt>Score</dt><dd class="mono">${esc(personaScore(p))}</dd>
+      <dt>Tickets</dt><dd class="mono">${esc(p.evaluated_tickets ?? 0)}</dd>
+      <dt>Rating</dt><dd class="mono">${esc(personaRating(p))}</dd>
+      <dt>Total Coins</dt><dd class="mono">${esc(p.total_coins ?? 0)}</dd>
+      <dt>Completed tickets</dt><dd class="mono">${esc(p.completed_tickets ?? 0)}</dd>
+      <dt>Verified returns</dt><dd class="mono">${esc(p.reincarnations ?? 0)}</dd>
+      <dt>Role</dt><dd>${esc(p.role_tier || "worker")}</dd>
+      <dt>Review integrity</dt><dd class="mono">${esc(p.reviews_completed ?? 0)} reviewed · ${esc(p.defects_caught ?? 0)} caught · ${esc(p.escaped_defects ?? 0)} escaped</dd>
     </dl>
     <h3>Verified Supervisor Accomplishments (${accs.length})</h3>
     ${accs.length ? accs.map((a) => `<div class="prose-block">
@@ -348,12 +356,12 @@ function appendOpsEconomyCard(root) {
   const box = document.createElement("div");
   box.id = "ops-economy-card";
   box.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">
-      <h3 style="margin:0">Agent Economy &amp; Leaderboard</h3>
+      <h3 style="margin:0">Agent Honor &amp; Accomplishments</h3>
       <button id="btn-jump-coins" type="button" class="btn btn-sm">Open Agents &amp; Coins</button>
     </div>
     ${rows.length ? `<div class="prose-block" style="margin-top:8px">${rows.map((p, i) => `<div class="row-top" style="padding:3px 0">
       <span class="mono">#${i + 1} ${esc(p.display_name || p.persona_id)}</span>
-      <span class="mono muted">${esc(p.coin_balance ?? 0)} bal · ${esc(p.lifetime_earned_coins ?? 0)} earned · ${esc(p.completed_tickets ?? 0)} tkts · ${esc(personaStatusLabel(p.status))}</span>
+      <span class="mono muted">Score: ${esc(personaScore(p))} · Tickets: ${esc(p.evaluated_tickets ?? 0)} · Rating: ${esc(personaRating(p))} · Total Coins: ${esc(p.total_coins ?? 0)} · ${esc(personaStatusLabel(p.status))}</span>
     </div>`).join("")}</div>` : `<div class="muted" style="margin-top:6px">No agent personas recorded yet.</div>`}`;
   root.appendChild(box);
   const btn = document.getElementById("btn-jump-coins");

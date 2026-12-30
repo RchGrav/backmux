@@ -71,6 +71,7 @@ impl Journal {
 
     pub(super) fn details(&self, id: i64, item: &mut Value) -> Result<()> {
         item["states"] = json!(STATES);
+        honor_recovery::details(self, id, item)?;
         let mut q = self
             .db
             .prepare(
@@ -105,11 +106,6 @@ impl Journal {
             .map_err(failure)?);
         let meta = supervisor_gate::ticket_meta(self, id)?;
         item["supervisor_id"] = json!(meta.supervisor_id);
-        let priority = item["issue"]["priority"].as_str().unwrap_or("normal");
-        item["coin_bounty"] = json!(meta
-            .coin_bounty
-            .unwrap_or_else(|| supervisor_gate::default_priority_bounty(priority)));
-        item["bounty_pool_remaining"] = json!(meta.bounty_pool_remaining);
         item["parent_issue"] = json!(meta.parent_issue);
         Ok(())
     }
@@ -165,20 +161,20 @@ impl Journal {
                 related_issue,
                 human,
             )?;
-            let (bounty, pool_rem) = supervisor_gate::allocate_bounty_on_create(
-                self,
-                priority,
-                x["coins"].as_i64(),
-                parent_issue.or(related_issue),
-                human,
-            )?;
+            if x.get("coins").is_some() {
+                return Err(Reply::fail(
+                    "deprecated_action",
+                    "Ticket bounties are retired. Record a formal review after implementation.",
+                    "todo.create",
+                ));
+            }
             self.db.execute("INSERT INTO issues(title,priority,state,revision,updated_ms) VALUES(?,?,'Todo',0,?)",
                 params![title,priority,time]).map_err(failure)?;
             let id = self.db.last_insert_rowid();
             self.db
                 .execute(
                     "INSERT INTO todo_tickets(issue,description,supervisor_id,coin_bounty,bounty_pool_remaining,parent_issue) VALUES(?,?,?,?,?,?)",
-                    params![id, x["note"].as_str(), sup_id, bounty, pool_rem, parent_issue],
+                    params![id, x["note"].as_str(), sup_id, Option::<i64>::None, Option::<i64>::None, parent_issue],
                 )
                 .map_err(failure)?;
             if x.get("labels").is_some() {
@@ -218,6 +214,17 @@ impl Journal {
             }
             id
         };
+        if !create {
+            match action {
+                "review" => return honor_review::record(self, x, actor, human),
+                "reopen" => return honor_review::reopen(self, id, actor, human),
+                "review-assign" => return honor_review::assign_reviewer(self, id, x, actor, human),
+                _ => {}
+            }
+            if x.get("review_score").is_some() {
+                honor_review::record(self, x, actor, human)?;
+            }
+        }
         let mut comment_id = None;
         match action {
             "create" | "state" => {
@@ -251,12 +258,28 @@ impl Journal {
                     actor,
                     human,
                 )?;
+                let completion = if state == "Done" {
+                    honor_review::require_pass(self, id, x, human)?
+                } else {
+                    None
+                };
                 self.db
                     .execute(
                         "UPDATE issues SET state=?,duplicate_of=NULL WHERE id=?",
                         params![state, id],
                     )
                     .map_err(failure)?;
+                if state == "Done" {
+                    self.db
+                        .execute(
+                            "UPDATE todo_review_assignments SET active=0 WHERE issue=?1",
+                            [id],
+                        )
+                        .map_err(failure)?;
+                }
+                if let Some(review) = completion {
+                    honor_review::complete(self, id, actor, review)?;
+                }
                 if !create {
                     telemetry::record_transition(self, id, &prev_state, state, actor, &note);
                 }
@@ -349,6 +372,14 @@ impl Journal {
             SELECT id,?2,?3,?4,?5,state,revision,?6,?7 FROM issues WHERE id=?1",
             params![id,time,actor.to_string(),task,action,note,x["related"].as_i64()]).map_err(failure)?;
         let event = self.db.last_insert_rowid();
+        if create {
+            self.db
+                .execute(
+                    "INSERT INTO todo_honor_origins VALUES(?1,?2)",
+                    params![id, format!("{}:{id}", replicate::local_store_id(self)?)],
+                )
+                .map_err(failure)?;
+        }
         if action == "comment" {
             self.db
                 .execute(

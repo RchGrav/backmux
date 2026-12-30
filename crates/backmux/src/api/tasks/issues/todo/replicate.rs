@@ -4,6 +4,8 @@
 //! to `issue_events`, deduplicates replayed deltas via a unique partial index,
 //! maps colliding offline `create` issue IDs via `todo_sync_issue_map`, and
 //! exchanges bounded JSON pages over `ssh ... backmux api todo.sync -`.
+#[path = "replicate_auth.rs"]
+pub(super) mod auth;
 use super::{failure, invalid, now, open, Journal, Result, Runner};
 use crate::project::Project;
 use crate::util::sys::build_ssh_command;
@@ -417,6 +419,7 @@ fn sync_one_peer(
                     project_id,
                 ),
             )?;
+            auth::authorize_pull(store_dir, &cursor_key, &page)?;
             if let Some(ps) = page["store_id"].as_str() {
                 peer_sid = Some(ps.to_owned());
             }
@@ -545,6 +548,8 @@ pub(super) fn dispatch(r: &Runner<'_>, path: &Path, project: &Project, x: &Value
             pull_delta(&j, since, limit, x["exclude_origin"].as_str())
         }
         "apply" => {
+            r.require_replication_authority("todo.sync")?;
+            auth::authorize(x, r.config.caller.authenticated_peer.is_none() || r.config.caller.operator)?;
             let j = open(path, true)?;
             let _ = super::auto_replicate::ensure_project_id(&j, &r.config.store_dir, Some(project));
             let out = apply_delta(&j, x)?;

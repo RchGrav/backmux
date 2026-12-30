@@ -10,7 +10,16 @@ pub fn is_step_up_action(action: &str, args: &serde_json::Value) -> bool {
     if action.starts_with("vault.") || action.starts_with("peer.") {
         return true;
     }
-    if matches!(action, "remote.approve" | "remote.revoke" | "remote.chmod" | "todo.master") {
+    if matches!(
+        action,
+        "remote.approve" | "remote.revoke" | "remote.chmod" | "todo.master"
+    ) {
+        return true;
+    }
+    if matches!(
+        action,
+        "persona.set_role" | "persona.retire" | "persona.consolidate" | "persona.whammy"
+    ) {
         return true;
     }
     if action == "todo.unlock" && args["force"].as_bool() == Some(true) {
@@ -35,11 +44,18 @@ pub fn is_step_up_action(action: &str, args: &serde_json::Value) -> bool {
 }
 
 /// True when an agent-originated caller is attempting to self-approve a Human Review gate.
-pub fn is_agent_approval_blocked(headers: &HeaderMap, action: &str, args: &serde_json::Value) -> bool {
+pub fn is_agent_approval_blocked(
+    headers: &HeaderMap,
+    action: &str,
+    args: &serde_json::Value,
+) -> bool {
     if !headers.contains_key(AGENT_HEADER) {
         return false;
     }
-    if action == "persona.award" {
+    if matches!(
+        action,
+        "persona.set_role" | "persona.retire" | "persona.consolidate" | "persona.whammy"
+    ) {
         return true;
     }
     if action == "issue.update" {
@@ -128,7 +144,10 @@ pub fn can_auto_bootstrap_loopback(
         return false;
     }
     if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-        if !matches!(site.trim().to_ascii_lowercase().as_str(), "none" | "same-origin") {
+        if !matches!(
+            site.trim().to_ascii_lowercase().as_str(),
+            "none" | "same-origin"
+        ) {
             return false;
         }
     }
@@ -154,4 +173,34 @@ pub fn check_same_origin(headers: &HeaderMap) -> bool {
         .or_else(|| origin.strip_prefix("http://"))
         .map(|rest| rest.split('/').next().unwrap_or(rest));
     origin_host.is_some_and(|oh| oh.eq_ignore_ascii_case(host.trim()))
+}
+
+#[cfg(test)]
+mod persona_tests {
+    use super::*;
+    use crate::web::auth::{action_allowed, Role};
+
+    #[test]
+    fn honor_governance_requires_operator_step_up_and_blocks_agent_headers() {
+        let mut agent = HeaderMap::new();
+        agent.insert(AGENT_HEADER, "test".parse().unwrap());
+        for action in [
+            "persona.set_role",
+            "persona.retire",
+            "persona.consolidate",
+            "persona.whammy",
+        ] {
+            assert!(action_allowed(Role::Operator, action));
+            assert!(!action_allowed(Role::Viewer, action));
+            assert!(is_step_up_action(action, &serde_json::json!({})));
+            assert!(is_agent_approval_blocked(
+                &agent,
+                action,
+                &serde_json::json!({})
+            ));
+        }
+        assert!(action_allowed(Role::Operator, "todo.review"));
+        assert!(!action_allowed(Role::Viewer, "todo.review"));
+        assert!(!action_allowed(Role::Operator, "persona.award"));
+    }
 }

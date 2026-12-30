@@ -79,7 +79,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control] | add <name> ... -- <cmd>... | ls | mode <name> <mode> | rm <name>"},
     {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
     {"todo", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux todo [<action> [<args>...]]"},
-    {"agents", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux agents <leaderboard|dossier|note-self|transfer|gift|consolidate|rename|color|award> [options]"},
+    {"agents", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux agents <leaderboard|dossier|note-self|rename|workspace|resurrect|set-role|retire|consolidate|whammy> [options]"},
     {"issue", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux issue [<action> [<args>...]]"},
     {"web", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux web [options]"},
     {"peer", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux peer [<subcommand> [options]]"},
@@ -331,6 +331,8 @@ static int show_page(const char *topic, bool full, size_t page) {
         }
     if (!strcasecmp(topic, "all") || !strcasecmp(topic, "index"))
         return backmux_help_print_view(full ? "index" : "topics", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
+    if (!strcasecmp(topic, "personas"))
+        return backmux_help_print_view("commands/agents", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcasecmp(topic, "agents")) topic = "tasks/index";
     if (!strcmp(topic, "tasks/index") || !strcmp(topic, "operator"))
         return backmux_help_print_view(topic, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
@@ -359,7 +361,7 @@ int backmux_show_help_for(const char *topic, bool full) {
 }
 
 int backmux_show_help(const char *topic) {
-    return backmux_show_help_for(topic, false);
+    return backmux_show_help_for(topic && !strcmp(topic, "agents") ? "personas" : topic, false);
 }
 
 /* Forward the query as data. Searching never executes a suggested command. */

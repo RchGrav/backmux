@@ -1,8 +1,8 @@
 //! Adversarial security, `Runner::participant()` end-to-end, lease lifecycle,
 //! and SQLite concurrency tests for `#46.1`, `#46.2`, `#46.3`, and `#46.7`.
-use super::perks::{award_verified_coins, claim_or_reincarnate_on_launch_with_pid};
+use super::perks::claim_or_reincarnate_on_launch_with_pid;
 use super::store::{read_only_help_card, PersonaStore};
-use super::{AwardKind, PersonaStatus};
+use super::PersonaStatus;
 use crate::api::launch::{LaunchMode, LaunchPlan};
 use crate::api::{Config, Host, ProcessObservation, ProcessRef, ProcessState, StoreRef};
 use serde_json::json;
@@ -101,21 +101,7 @@ fn adversarial_coin_theft_persona_hijack_and_arbitrary_minting_blocked() {
     store
         .create_persona("ag_333333333333", "supervisor_agent", "account:501")
         .unwrap();
-    award_verified_coins(
-        &store,
-        "ag_111111111111",
-        100,
-        AwardKind::TicketCompletion,
-        "git:test",
-        "Proj",
-        Some(1),
-        "Earned legit coins",
-        "account:501",
-        None,
-        true,
-        false,
-    )
-    .unwrap();
+    store.db.execute("UPDATE personas SET total_coins=26,evaluated_tickets=1 WHERE persona_id='ag_111111111111'", []).unwrap();
     store
         .bind_active_lease("aaaa11111111", "ag_111111111111", "local", None)
         .unwrap();
@@ -131,7 +117,7 @@ fn adversarial_coin_theft_persona_hijack_and_arbitrary_minting_blocked() {
     std::env::set_var("BACKMUX_PERSONA_ID", "ag_111111111111");
     let mut attacker = make_agent_host(&store_dir, &proj_dir, "bbbb22222222", "attacker_agent");
 
-    // 1. Transfer without --from must draw from attacker (0 coins -> fails), NEVER victim!
+    // 1. Legacy transfer is retired and cannot change either persona.
     let r = attacker
         .call(
             "persona.transfer",
@@ -141,7 +127,7 @@ fn adversarial_coin_theft_persona_hijack_and_arbitrary_minting_blocked() {
         .unwrap();
     assert_ne!(r.body["status"], "ok");
 
-    // 2. Transfer with --from victim must be forbidden.
+    // 2. Supplying --from does not revive retired transfer.
     let r = attacker
         .call(
             "persona.transfer",
@@ -149,7 +135,7 @@ fn adversarial_coin_theft_persona_hijack_and_arbitrary_minting_blocked() {
             Some(false),
         )
         .unwrap();
-    assert_eq!(r.body["error"]["code"], "forbidden");
+    assert_eq!(r.body["error"]["code"], "deprecated_action");
 
     // 3. Consolidate victim into attacker must be forbidden.
     let r = attacker
@@ -161,11 +147,11 @@ fn adversarial_coin_theft_persona_hijack_and_arbitrary_minting_blocked() {
         .unwrap();
     assert_eq!(r.body["error"]["code"], "forbidden");
 
-    // 4. Spend victim's coins via persona.perk target must be forbidden.
+    // 4. Free rename still cannot mutate another persona.
     let r = attacker
         .call(
-            "persona.perk",
-            json!({"perk": "custom_color", "target": "ag_111111111111", "value": "cyan"}),
+            "persona.rename",
+            json!({"target": "ag_111111111111", "name": "stolen_name"}),
             Some(false),
         )
         .unwrap();
@@ -191,37 +177,20 @@ fn adversarial_coin_theft_persona_hijack_and_arbitrary_minting_blocked() {
         .unwrap();
     assert_eq!(r.body["error"]["code"], "forbidden");
 
-    // 7. Arbitrary coin minting via persona.award without supervisor authority must be forbidden.
+    // 7. Arbitrary minting is retired, including calls from otherwise trusted clients.
     let r = attacker
         .call(
             "persona.award",
-            json!({"to": "ag_222222222222", "coins": 500, "accomplishment": "free money"}),
+            json!({"to":"ag_222222222222","coins":500,"accomplishment":"free money"}),
             Some(false),
         )
         .unwrap();
-    assert_eq!(r.body["error"]["code"], "forbidden");
-
-    // 8. Direct awards::award_verified_coins must block self-minting by run_id even when actor_persona_id=None!
+    assert_eq!(r.body["error"]["code"], "deprecated_action");
     let store = PersonaStore::open(&store_dir, false).unwrap();
-    assert!(award_verified_coins(
-        &store,
-        "ag_222222222222",
-        25,
-        AwardKind::TicketCompletion,
-        "git:test",
-        "Proj",
-        Some(99),
-        "self mint via run_id",
-        "process:0123456789abcdef:bbbb22222222",
-        None,
-        false,
-        false,
-    )
-    .is_err());
 
     // Victim's balance and state remain 100% untouched!
     let victim = store.get_by_id("ag_111111111111").unwrap().unwrap();
-    assert_eq!(victim.coin_balance, 100);
+    assert_eq!(victim.total_coins, 26);
     assert!(victim.consolidated_into.is_none());
     std::env::remove_var("BACKMUX_PERSONA_ID");
 }
@@ -277,13 +246,17 @@ fn participant_emits_real_persona_id_enabling_supervisor_auth_and_blocking_self_
             Some(false),
         )
         .unwrap();
-    assert!(
-        done_res.body["data"].get("coin_award").is_none(),
-        "self-certified coin farming MUST NOT mint coins"
+    assert_ne!(
+        done_res.body["status"], "ok",
+        "unreviewed assigned work must not close"
     );
     let store = PersonaStore::open_readonly(&store_dir).unwrap().unwrap();
     assert_eq!(
-        store.get_by_id("ag_222222222222").unwrap().unwrap().coin_balance,
+        store
+            .get_by_id("ag_222222222222")
+            .unwrap()
+            .unwrap()
+            .total_coins,
         0
     );
     drop(store);
@@ -320,16 +293,23 @@ fn participant_emits_real_persona_id_enabling_supervisor_auth_and_blocking_self_
     let approved = sup
         .call(
             "todo.update",
-            json!({"id": tid, "action": "state", "state": "Done", "accomplishment": "Verified clean patch."}),
+            json!({"id": tid, "action": "state", "state": "Done", "review_score":4, "submission_rev":"verified-sha", "note":"Verified clean patch and regression coverage."}),
             Some(false),
         )
         .unwrap();
-    assert_eq!(approved.body["status"], "ok", "supervisor lockout: {approved:?}");
-    assert_eq!(approved.body["data"]["coin_award"]["coins"], 20);
+    assert_eq!(
+        approved.body["status"], "ok",
+        "supervisor lockout: {approved:?}"
+    );
+    assert!(approved.body["data"].get("coin_award").is_none());
     let store = PersonaStore::open_readonly(&store_dir).unwrap().unwrap();
     assert_eq!(
-        store.get_by_id("ag_222222222222").unwrap().unwrap().coin_balance,
-        20
+        store
+            .get_by_id("ag_222222222222")
+            .unwrap()
+            .unwrap()
+            .total_coins,
+        10
     );
 }
 
@@ -353,21 +333,13 @@ fn lease_lifecycle_release_sibling_codex_thread_and_dead_pid_reclamation() {
     .unwrap();
     {
         let store = PersonaStore::open(store_dir, false).unwrap();
-        award_verified_coins(
-            &store,
-            &p1.persona_id,
-            20,
-            AwardKind::TicketCompletion,
-            "git:p",
-            "P",
-            Some(1),
-            "Completed task",
-            "account:501",
-            None,
-            true,
-            false,
-        )
-        .unwrap();
+        store
+            .db
+            .execute(
+                "UPDATE personas SET total_coins=20,evaluated_tickets=1 WHERE persona_id=?1",
+                [&p1.persona_id],
+            )
+            .unwrap();
     }
     let (p2, reinc2) = claim_or_reincarnate_on_launch_with_pid(
         store_dir,
@@ -386,9 +358,14 @@ fn lease_lifecycle_release_sibling_codex_thread_and_dead_pid_reclamation() {
     // Release FIRST sibling: persona MUST remain Active and thread lock MUST still hold!
     {
         let store = PersonaStore::open(store_dir, false).unwrap();
-        store.transaction(|| store.release_lease("111111111111")).unwrap();
+        store
+            .transaction(|| store.release_lease("111111111111"))
+            .unwrap();
         assert_eq!(
-            store.lookup_lease_by_thread("codex-thread-shared").unwrap().as_deref(),
+            store
+                .lookup_lease_by_thread("codex-thread-shared")
+                .unwrap()
+                .as_deref(),
             Some(p1.persona_id.as_str())
         );
         assert_eq!(
@@ -420,7 +397,10 @@ fn lease_lifecycle_release_sibling_codex_thread_and_dead_pid_reclamation() {
                 store.release_lease("333333333333")
             })
             .unwrap();
-        assert!(store.lookup_lease_by_thread("codex-thread-shared").unwrap().is_none());
+        assert!(store
+            .lookup_lease_by_thread("codex-thread-shared")
+            .unwrap()
+            .is_none());
         assert_eq!(
             store.get_by_id(&p1.persona_id).unwrap().unwrap().status,
             PersonaStatus::Eligible
@@ -428,7 +408,7 @@ fn lease_lifecycle_release_sibling_codex_thread_and_dead_pid_reclamation() {
     }
 
     // Bind persona with a dead PID (unallocated high PID -> ESRCH), then launch a new run:
-    // dead-PID reclamation MUST automatically free the lease and allow reincarnation (-10 coins)!
+    // dead-PID reclamation MUST automatically free the lease and allow a return without debiting coins!
     {
         let store = PersonaStore::open(store_dir, false).unwrap();
         store
@@ -454,15 +434,21 @@ fn lease_lifecycle_release_sibling_codex_thread_and_dead_pid_reclamation() {
         Some(7),
     )
     .unwrap();
-    assert!(did_reinc, "dead-PID lease should be reclaimed so persona can reincarnate");
+    assert!(
+        did_reinc,
+        "dead-PID lease should be reclaimed so persona can reincarnate"
+    );
     assert_eq!(reinc.persona_id, p1.persona_id);
-    assert_eq!(reinc.coin_balance, 10);
+    assert_eq!(reinc.total_coins, 20);
+    assert_eq!(reinc.reincarnations, 0);
 
-    // Release 555555555555 so p1 becomes Eligible (10 coins), then attempt a launch that FAILS
-    // inside `publish(...)`: balance MUST remain 10 and ZERO leases may be stranded!
+    // Release 555555555555 so p1 becomes Eligible, then attempt a launch that FAILS
+    // inside `publish(...)`: coins MUST remain unchanged and ZERO leases may be stranded!
     {
         let store = PersonaStore::open(store_dir, false).unwrap();
-        store.transaction(|| store.release_lease("555555555555")).unwrap();
+        store
+            .transaction(|| store.release_lease("555555555555"))
+            .unwrap();
         assert_eq!(
             store.get_by_id(&p1.persona_id).unwrap().unwrap().status,
             PersonaStatus::Eligible
@@ -471,10 +457,7 @@ fn lease_lifecycle_release_sibling_codex_thread_and_dead_pid_reclamation() {
     let proj_dir = tmp.path().join("proj_launch_fail");
     std::fs::create_dir_all(&proj_dir).unwrap();
     let mut host = make_human_host(store_dir, &proj_dir);
-    let plan = LaunchPlan::new(
-        LaunchMode::Pty,
-        vec!["codex".into(), "--help".into()],
-    );
+    let plan = LaunchPlan::new(LaunchMode::Pty, vec!["codex".into(), "--help".into()]);
     assert!(
         host.launch(plan).is_err(),
         "launch without worker should fail"
@@ -482,7 +465,7 @@ fn lease_lifecycle_release_sibling_codex_thread_and_dead_pid_reclamation() {
     let store = PersonaStore::open_readonly(store_dir).unwrap().unwrap();
     let after_fail = store.get_by_id(&p1.persona_id).unwrap().unwrap();
     assert_eq!(
-        after_fail.coin_balance, 10,
+        after_fail.total_coins, 20,
         "failed launch must NEVER debit reincarnation coins"
     );
     assert_eq!(
@@ -501,11 +484,17 @@ fn readonly_endpoints_create_zero_files_and_concurrent_readers_writers_never_hit
     std::fs::create_dir_all(&empty_store).unwrap();
     std::fs::create_dir_all(&proj_dir).unwrap();
     let mut host = make_human_host(&empty_store, &proj_dir);
-    let lb = host.call("persona.leaderboard", json!({}), Some(false)).unwrap();
+    let lb = host
+        .call("persona.leaderboard", json!({}), Some(false))
+        .unwrap();
     assert_eq!(lb.body["status"], "ok");
     assert_eq!(lb.body["data"]["leaderboard"], json!([]));
     let dos = host
-        .call("persona.dossier", json!({"search": "anything"}), Some(false))
+        .call(
+            "persona.dossier",
+            json!({"search": "anything"}),
+            Some(false),
+        )
         .unwrap();
     assert_eq!(dos.body["status"], "ok");
     assert!(
@@ -513,7 +502,7 @@ fn readonly_endpoints_create_zero_files_and_concurrent_readers_writers_never_hit
         "read-only leaderboard/dossier must NEVER create personas/ or ledger.sqlite.lock"
     );
 
-    // 2. Concurrent readers (`read_only_help_card`, `open_readonly`) + writers (`award`, `record_self_note`)
+    // 2. Concurrent readers (`read_only_help_card`, `open_readonly`) + writers (formal review projection, `record_self_note`)
     let tmp = TempDir::new().unwrap();
     let sdir = Arc::new(tmp.path().to_path_buf());
     {
@@ -535,21 +524,9 @@ fn readonly_endpoints_create_zero_files_and_concurrent_readers_writers_never_hit
             b.wait();
             for i in 0..25 {
                 let store = PersonaStore::open(&d, false).unwrap();
-                award_verified_coins(
-                    &store,
-                    "ag_777777777777",
-                    1,
-                    AwardKind::InvestigationOrIntegrity,
-                    "git:p",
-                    "P",
-                    None,
-                    &format!("writer {w} step {i}"),
-                    "account:501",
-                    None,
-                    true,
-                    true,
-                )
-                .expect("writer must never hit SQLITE_BUSY");
+                store.transaction(|| {
+                    store.apply_review_payload(&json!({"review_uid":format!("writer-{w}-{i}"),"origin_ticket_id":format!("test:{w}-{i}"),"target_root_id":"ag_777777777777","attempt_epoch":0,"submission_rev":"rev","score":4,"note":"Verified concurrent test event", "ts_ms":1000+w*25+i,"origin_store_id":"test","origin_seq":1+w*25+i,"project_id":"git:p"}))
+                }).expect("review writer must never hit SQLITE_BUSY");
                 store
                     .record_self_note("git:p", "ag_777777777777", &format!("note {w}:{i}"), "ag_777777777777")
                     .expect("self-note writer must never hit SQLITE_BUSY");
@@ -563,7 +540,10 @@ fn readonly_endpoints_create_zero_files_and_concurrent_readers_writers_never_hit
             b.wait();
             for _ in 0..40 {
                 let card = read_only_help_card(&d, Some("abcdef123456"), None, Some("git:p"));
-                assert!(card.is_some(), "read_only_help_card must succeed under concurrent writes");
+                assert!(
+                    card.is_some(),
+                    "read_only_help_card must succeed under concurrent writes"
+                );
                 let ro = PersonaStore::open_readonly(&d).unwrap().unwrap();
                 let rows = ro.leaderboard(false, false, false, 10).unwrap();
                 assert_eq!(rows.len(), 1);
@@ -575,7 +555,11 @@ fn readonly_endpoints_create_zero_files_and_concurrent_readers_writers_never_hit
     }
     let final_ro = PersonaStore::open_readonly(&sdir).unwrap().unwrap();
     assert_eq!(
-        final_ro.get_by_id("ag_777777777777").unwrap().unwrap().coin_balance,
-        50
+        final_ro
+            .get_by_id("ag_777777777777")
+            .unwrap()
+            .unwrap()
+            .total_coins,
+        500
     );
 }

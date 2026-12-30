@@ -1,6 +1,6 @@
-use crate::vault::Vault;
 use super::*;
 use crate::api::catalog;
+use crate::vault::Vault;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Cursor;
@@ -143,8 +143,26 @@ fn registry_examples_match_the_served_schemas() {
     fn check(schema: &Value) {
         for (k, value) in schema.as_object().unwrap() {
             match k.as_str() {
-                "type" | "required" | "dependentRequired" | "enum" | "minItems" | "maxItems" | "minLength"
-                | "maxLength" | "minimum" | "maximum" | "description" => {}
+                "type" | "required" | "dependentRequired" | "enum" | "minItems" | "maxItems"
+                | "minLength" | "maxLength" | "minimum" | "maximum" | "description" => {}
+                "pattern" => {
+                    assert_eq!(value, "^[a-z]{1,7}_[a-z]{1,7}$");
+                    for name in ["a_b", "abcdefg_hijklmn"] {
+                        assert!(catalog::valid(schema, &json!(name)), "{name}");
+                    }
+                    for name in [
+                        "abcdefgh_short",
+                        "short_abcdefgh",
+                        "Upper_name",
+                        "abc_123",
+                        "abc-def",
+                        "abc__def",
+                        "a_b\n",
+                        " a_b",
+                    ] {
+                        assert!(!catalog::valid(schema, &json!(name)), "{name}");
+                    }
+                }
                 "oneOf" | "anyOf" => value.as_array().unwrap().iter().for_each(check),
                 "properties" => value.as_object().unwrap().values().for_each(check),
                 "additionalProperties" if value == false => {}
@@ -202,7 +220,9 @@ fn todo_list_schema_has_no_duplicate_states() {
         .collect();
     let unique: std::collections::HashSet<&String> = states.iter().collect();
     assert_eq!(unique.len(), states.len(), "duplicate states in {states:?}");
-    assert!(!(unique.contains(&"cancelled".to_string()) && unique.contains(&"canceled".to_string())));
+    assert!(
+        !(unique.contains(&"cancelled".to_string()) && unique.contains(&"canceled".to_string()))
+    );
 }
 
 #[test]

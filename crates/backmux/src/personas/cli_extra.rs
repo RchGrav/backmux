@@ -1,26 +1,7 @@
-//! Extended CLI parsers & plain-text formatters for `backmux agents economy`,
+//! Extended CLI parsers & plain-text formatters for persona reports,
 //! `backmux agents resurrect`, and `backmux agents performance` (`#203`, `#205`).
 use crate::bmux::operations::Request;
 use serde_json::{json, Value};
-
-pub(crate) fn parse_economy<'a>(
-    mut words: impl Iterator<Item = &'a str>,
-) -> Result<Request, String> {
-    let mut params = json!({});
-    while let Some(w) = words.next() {
-        match w {
-            "--json" => {}
-            "--project" | "-C" => {
-                params["project"] = json!(words.next().ok_or("Provide project for --project.")?);
-            }
-            other => return Err(format!("Unknown economy option '{other}'.")),
-        }
-    }
-    Ok(Request {
-        method: "persona.economy".into(),
-        params,
-    })
-}
 
 pub(crate) fn parse_resurrect<'a>(
     mut words: impl Iterator<Item = &'a str>,
@@ -133,49 +114,6 @@ pub(crate) fn parse_performance<'a>(
 }
 
 pub(crate) fn format_extra_lines(d: &Value) -> Option<Vec<String>> {
-    if d.get("issuance").is_some() && d.get("balances").is_some() {
-        let iss = &d["issuance"];
-        let bal = &d["balances"];
-        let sinks = &d["spending_and_sinks"];
-        let mut out = vec![
-            format!(
-                "Agent Coin Macro-Economy · Minted: {} coins ({} awards, {} in 24h, {} in 7d)",
-                iss["total_minted_coins"].as_u64().unwrap_or(0),
-                iss["total_award_events"].as_u64().unwrap_or(0),
-                iss["minted_last_24h"].as_u64().unwrap_or(0),
-                iss["minted_last_7d"].as_u64().unwrap_or(0),
-            ),
-            format!(
-                "  Circulating supply: {} coins (active {}, eligible {}, retired {})",
-                bal["circulating_supply"].as_u64().unwrap_or(0),
-                bal["by_status"]["active"]["coins"].as_u64().unwrap_or(0),
-                bal["by_status"]["eligible"]["coins"].as_u64().unwrap_or(0),
-                bal["by_status"]["retired"]["coins"].as_u64().unwrap_or(0),
-            ),
-            format!(
-                "  Sinks: {} coins spent · Peer transfers: {} coins across {} gifts",
-                sinks["total_coins_sunk"].as_u64().unwrap_or(0),
-                sinks["voluntary_transfers"]["coins_transferred"]
-                    .as_u64()
-                    .unwrap_or(0),
-                sinks["voluntary_transfers"]["count"].as_u64().unwrap_or(0),
-            ),
-        ];
-        if let Some(sched) = d["prices_and_earning_opportunities"]["reward_prices"].as_array() {
-            out.push("  Reward prices & observed usage:".into());
-            for row in sched {
-                out.push(format!(
-                    "    {:<26} {:>3} coins  ({} purchases, {} spent, {} can afford)",
-                    row["reward"].as_str().unwrap_or("?"),
-                    row["price_coins"].as_u64().unwrap_or(0),
-                    row["purchases_observed"].as_u64().unwrap_or(0),
-                    row["coins_spent"].as_u64().unwrap_or(0),
-                    row["affordable_by_personas"].as_u64().unwrap_or(0),
-                ));
-            }
-        }
-        return Some(out);
-    }
     if d.get("by").is_some()
         && (d.get("task_families").is_some()
             || d.get("personas").is_some()

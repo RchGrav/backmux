@@ -2,6 +2,8 @@
 use super::{issues, operations::Request, providers::Result};
 use crate::agent_text::sanitize_agent_text;
 use serde_json::{json, Value};
+#[path = "todo_review.rs"]
+mod review;
 
 pub(super) fn parse(args: &[String]) -> Result<Request> {
     let mut words = args.iter().map(String::as_str);
@@ -13,6 +15,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
             .map_err(|_| format!("Expected a number, got {s}."))
     };
     match op {
+        "review" | "reopen" | "review-assign" => return review::parse(op, words),
         "bind-run" => {
             while let Some(k) = words.next() {
                 if k == "--persistent" {
@@ -82,6 +85,17 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                         .next()
                         .ok_or("Provide a 1-line summary for --accomplishment.")?;
                     params["accomplishment"] = json!(v);
+                } else if w == "--unscored" {
+                    params["unscored"] = json!(true);
+                } else if matches!(w, "--score" | "--submission-rev") {
+                    let value = iter.next().ok_or("Supply a review option value.")?;
+                    if w == "--score" {
+                        params["review_score"] = number(value)?;
+                    } else {
+                        params["submission_rev"] = json!(value);
+                    }
+                } else if w == "--note" {
+                    rest_words.push(iter.next().ok_or("Supply a review note.")?);
                 } else {
                     rest_words.push(w);
                 }

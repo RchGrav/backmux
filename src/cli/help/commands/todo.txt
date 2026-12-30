@@ -67,9 +67,19 @@ Track project issues
          [--supervisor <id>] [--labels <a,b>] [--parent <id>]
          [--related <id>] [--blockedBy <id>]
                             Defaults to Todo. Open prerequisites block dispatch.
+  review <id> --score <0..5> --note <summary>
+         [--submission-rev <commit-or-bundle>]
+                            Record an independent formal review.
+                            Uses the bound workspace commit when available.
+                            --invalidates-review <uid> links a confirmed defect.
+  review-assign <id> --reviewer <persona>
+                            Operator binds an independent reviewer.
+  reopen <id>               Operator starts a new attempt for accepted work.
   state <id> <state>        Quote multi-word states like "In Progress",
                             "Supervisor Review", or "Human Review".
                             A human moves reviewed work to Merging.
+                            Assigned work needs a passing review before Done.
+                            Human administrative updates may use --unscored.
   list [--state <state>] [--priority <level>] [--assignee <name>]
        [--query <words>] [--after <id>] [--limit <1..50>]
                             List open issues by default. Use --state all
@@ -98,7 +108,7 @@ Performance and capacity
                             Compare observed outcomes and missing data.
   backmux api todo.route '{"issue_id":1}'
                             Inspect provider/model selection and rationale.
-  backmux agents economy    Inspect issuance, balances, sinks and prices.
+  backmux agents leaderboard  Inspect verified reviews and accomplishments.
 
   Usage is unknown until reported. Provider quota, context occupancy and
   token totals use separate units. Native providers may need an external

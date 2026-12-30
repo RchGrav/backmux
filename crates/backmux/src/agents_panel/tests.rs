@@ -121,7 +121,10 @@ fn editing_profile_with_missing_provider_refuses_silent_direct_downgrade() {
     panel.handle_key(b"s", 24, None);
     assert!(matches!(panel.mode, AgentsMode::Form(_)));
     let stored = profiles::find_profile(dir.path(), "custom-coder").unwrap();
-    assert!(matches!(stored.connection, profiles::ConnectionMode::Proxy(_)));
+    assert!(matches!(
+        stored.connection,
+        profiles::ConnectionMode::Proxy(_)
+    ));
 }
 
 #[test]
@@ -161,7 +164,10 @@ fn in_panel_api_key_entry_masks_input_saves_vault_and_wraps_mechanism() {
         for row in &narrow.rows {
             let text: String = row.iter().map(|s| s.text.as_str()).collect();
             if text.contains("Connection:") || text.contains("Action:") {
-                assert!(text.chars().count() <= cols, "row overflow at {cols}: {text}");
+                assert!(
+                    text.chars().count() <= cols,
+                    "row overflow at {cols}: {text}"
+                );
             }
         }
     }
@@ -170,7 +176,11 @@ fn in_panel_api_key_entry_masks_input_saves_vault_and_wraps_mechanism() {
     let synthetic = "sk-demo-secret-value-0123456789-98765abc";
     assert_eq!(synthetic.len(), 40);
     panel.handle_key(b"k", 24, None);
-    panel.handle_key(format!("\x1b[200~{synthetic}\x1b[201~").as_bytes(), 24, None);
+    panel.handle_key(
+        format!("\x1b[200~{synthetic}\x1b[201~").as_bytes(),
+        24,
+        None,
+    );
     let during = panel.render(22, 80);
     let joined: String = during
         .rows
@@ -178,8 +188,14 @@ fn in_panel_api_key_entry_masks_input_saves_vault_and_wraps_mechanism() {
         .map(|r| r.iter().map(|s| s.text.as_str()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(!joined.contains(synthetic), "key leaked in render: {joined}");
-    assert!(!joined.contains("5abc"), "key tail leaked in render: {joined}");
+    assert!(
+        !joined.contains(synthetic),
+        "key leaked in render: {joined}"
+    );
+    assert!(
+        !joined.contains("5abc"),
+        "key tail leaked in render: {joined}"
+    );
     assert!(
         joined.contains(&"*".repeat(40)),
         "expected 40 masked stars: {joined}"
@@ -240,7 +256,10 @@ fn store_logs_and_runs_writes_trigger_zero_agents_panel_refreshes() {
             revents: 0,
         };
         let rc = unsafe { libc::poll(&mut pfd, 1, 50) };
-        assert_eq!(rc, 0, "store/logs and store/runs writes must not trigger watch_fd");
+        assert_eq!(
+            rc, 0,
+            "store/logs and store/runs writes must not trigger watch_fd"
+        );
     }
     assert!(!panel.on_watch_ready());
     assert_eq!(
@@ -339,7 +358,7 @@ fn agents_panel_drop_cleanly_joins_worker_thread() {
 }
 
 #[test]
-fn agents_panel_leaderboard_view_loads_off_thread_and_renders_retired_and_teams() {
+fn agents_panel_leaderboard_view_loads_off_thread_and_renders_honor_and_retired() {
     let dir = tempfile::tempdir().unwrap();
     // Empty store: toggling Leaderboard via 'l' must NOT create personas/ directory.
     let mut panel = AgentsPanel::new(dir.path().to_path_buf());
@@ -352,7 +371,7 @@ fn agents_panel_leaderboard_view_loads_off_thread_and_renders_retired_and_teams(
     assert!(panel.leaderboard_rows.is_empty());
     assert!(!dir.path().join("personas").exists());
 
-    // Seed an active/eligible veteran with a team + a retired 0-coin persona.
+    // Seed retained review aggregates and an unrated retired persona for rendering.
     {
         let store = crate::personas::store::PersonaStore::open(dir.path(), true).unwrap();
         let vet = store
@@ -361,29 +380,10 @@ fn agents_panel_leaderboard_view_loads_off_thread_and_renders_retired_and_teams(
         let _retired = store
             .create_persona("ag_222222222222", "retired_scout", "account:501")
             .unwrap();
-        crate::personas::perks::award_verified_coins(
-            &store,
-            &vet.persona_id,
-            55,
-            crate::personas::AwardKind::TicketCompletion,
-            "git:p1",
-            "Backmux",
-            Some(10),
-            "Eliminated redundant terminal rendering.",
-            "account:501",
-            None,
-            true,
-            false,
-        )
-        .unwrap();
-        crate::personas::perks::purchase_team_emblem(
-            &store,
-            &vet.persona_id,
-            "iron_guard",
-            Some("⚡"),
-            &vet.persona_id,
-        )
-        .unwrap();
+        store.db.execute(
+            "UPDATE personas SET total_coins=26, evaluated_tickets=1, completed_tickets=1, last_review_score=5, status='eligible' WHERE persona_id=?1",
+            [&vet.persona_id],
+        ).unwrap();
     }
 
     // Cycle back to Profiles with 'l', then back to Leaderboard with 'l' (and check 'v' cycle too).
@@ -401,21 +401,32 @@ fn agents_panel_leaderboard_view_loads_off_thread_and_renders_retired_and_teams(
         .map(|r| r.iter().map(|s| s.text.as_str()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(joined_wide.contains("PERSONA / TEAM"), "{joined_wide}");
-    assert!(joined_wide.contains("regal_fleet [⚡ iron_guard]"), "{joined_wide}");
+    assert!(
+        joined_wide.contains("SCORE / TICKETS / RATING / COINS"),
+        "{joined_wide}"
+    );
+    assert!(joined_wide.contains("regal_fleet"), "{joined_wide}");
+    assert!(joined_wide.contains("5/5 / 1 / 26.0 / 26"), "{joined_wide}");
+    assert!(!joined_wide.contains("TEAM"), "{joined_wide}");
     assert!(joined_wide.contains("retired_scout"), "{joined_wide}");
     assert!(joined_wide.contains("Eligible"), "{joined_wide}");
     assert!(joined_wide.contains("Retired"), "{joined_wide}");
     for r in &wide.rows {
         let line: String = r.iter().map(|s| s.text.as_str()).collect();
-        assert!(line.chars().count() <= 110, "wide leaderboard overflow: {line}");
+        assert!(
+            line.chars().count() <= 110,
+            "wide leaderboard overflow: {line}"
+        );
     }
 
     for cols in [80usize, 44] {
         let narrow = panel.render(20, cols);
         for r in &narrow.rows {
             let line: String = r.iter().map(|s| s.text.as_str()).collect();
-            assert!(line.chars().count() <= cols, "narrow leaderboard overflow at {cols}: {line}");
+            assert!(
+                line.chars().count() <= cols,
+                "narrow leaderboard overflow at {cols}: {line}"
+            );
         }
     }
 

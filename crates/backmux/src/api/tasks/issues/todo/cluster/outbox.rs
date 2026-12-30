@@ -66,6 +66,7 @@ pub(in crate::api::tasks::issues::todo) fn reconcile_outbox_with_master(
     )
     .map_err(|e| invalid(&e))?;
     let j = open(path, true)?;
+    replicate::auth::authorize_pull(store_dir, &meta.master_node_id, &val["delta"])?;
     let _ = replicate::apply_delta(&j, &val["delta"])?;
     apply_lease_snapshot(&j, &val["leases"])?;
     if let Some(fenced) = val["fenced_items"].as_array() {

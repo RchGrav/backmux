@@ -16,7 +16,10 @@ fn wait_for_worker(panel: &mut TodoPanel) {
     };
     let rc = unsafe { libc::poll(&mut pfd, 1, 5000) };
     assert_eq!(rc, 1, "expected wake pipe readiness on TodoPanel worker");
-    assert!(panel.on_ready(0), "expected on_ready to apply worker result");
+    assert!(
+        panel.on_ready(0),
+        "expected on_ready to apply worker result"
+    );
 }
 
 fn open_operator_host(store: &Path, proj: &Path) -> api::Host {
@@ -53,16 +56,28 @@ fn todo_panel_switch_project_retargets_live_and_isolates_tickets() {
     let mut host_a = open_operator_host(&store, &proj_a);
     let mut host_b = open_operator_host(&store, &proj_b);
     let r_a = host_a
-        .call("todo.create", json!({ "title": "Alpha task", "state": "Todo" }), None)
+        .call(
+            "todo.create",
+            json!({ "title": "Alpha task", "state": "Todo" }),
+            None,
+        )
         .unwrap();
     assert_eq!(r_a.body["status"], "ok");
     let id_a = r_a.body["data"]["issue"]["id"].as_i64().unwrap();
 
     let r_b1 = host_b
-        .call("todo.create", json!({ "title": "Beta task one", "state": "Todo" }), None)
+        .call(
+            "todo.create",
+            json!({ "title": "Beta task one", "state": "Todo" }),
+            None,
+        )
         .unwrap();
     let r_b2 = host_b
-        .call("todo.create", json!({ "title": "Beta task two", "state": "Todo" }), None)
+        .call(
+            "todo.create",
+            json!({ "title": "Beta task two", "state": "Todo" }),
+            None,
+        )
         .unwrap();
     assert_eq!(r_b1.body["status"], "ok");
     assert_eq!(r_b2.body["status"], "ok");
@@ -131,7 +146,7 @@ fn todo_panel_switch_project_retargets_live_and_isolates_tickets() {
 
 #[cfg(feature = "ai")]
 #[test]
-fn todo_panel_ops_tab_renders_agent_economy_leaderboard() {
+fn todo_panel_ops_tab_renders_persona_honor() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store");
     let proj = dir.path().join("gamma");
@@ -155,19 +170,10 @@ fn todo_panel_ops_tab_renders_agent_economy_leaderboard() {
         .as_str()
         .unwrap()
         .to_string();
-    let award = host
-        .call(
-            "persona.award",
-            json!({
-                "to": pid,
-                "coins": 25,
-                "kind": "completion",
-                "accomplishment": "Delivered multi-project Todo switching."
-            }),
-            None,
-        )
-        .unwrap();
-    assert_eq!(award.body["status"], "ok", "{}", award.body);
+    {
+        let ledger = crate::personas::store::PersonaStore::open(&store, true).unwrap();
+        ledger.db.execute("UPDATE personas SET total_coins=26,evaluated_tickets=1,last_review_score=5 WHERE persona_id=?1", [&pid]).unwrap();
+    }
 
     let mut panel = TodoPanel::new(store, Some(proj.clone()));
     panel.toggle(Some(&proj), None);
@@ -184,8 +190,9 @@ fn todo_panel_ops_tab_renders_agent_economy_leaderboard() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        rendered.contains("Agent Economy & Persona Leaderboard"),
+        rendered.contains("Agent Honor & Persona Leaderboard"),
         "{rendered}"
     );
-    assert!(rendered.contains("25"), "{rendered}");
+    assert!(rendered.contains("5/5"), "{rendered}");
+    assert!(rendered.contains("26.0"), "{rendered}");
 }

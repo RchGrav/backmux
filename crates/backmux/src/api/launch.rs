@@ -417,7 +417,7 @@ impl Runner<'_> {
             self.task_path_for(project.as_deref())
                 .ok()
                 .is_some_and(|path| {
-                    super::tasks::issues::todo::verify_supervisor_award_authority(
+                    super::tasks::issues::todo::verify_supervisor_return_authority(
                         &path, issue, &actor,
                     )
                     .is_ok()
@@ -453,9 +453,12 @@ impl Runner<'_> {
             .map(std::path::PathBuf::from)
             .or_else(|| self.config.caller.cwd.clone())
             .or_else(|| std::env::current_dir().ok());
-        let proj_id = proj_cwd
+        let project_note_ids = proj_cwd
             .as_deref()
-            .and_then(crate::personas::resolve_current_project_id_readonly);
+            .map(|cwd| {
+                crate::personas::resolve_project_note_ids_readonly(cwd, &self.config.store_dir)
+            })
+            .unwrap_or_default();
         let proj_label = proj_cwd
             .as_deref()
             .and_then(crate::project::Project::resolve)
@@ -466,13 +469,13 @@ impl Runner<'_> {
                     .map(str::to_string)
             });
 
-        let res = crate::personas::perks::preclaim_persona_for_launch(
+        let res = crate::personas::launch_claim::preclaim_persona_for_launch_with_note_ids(
             &self.config.store_dir,
             &node_id,
             meta.requested_name.as_deref(),
             meta.thread_id.as_deref(),
             meta.explicit_persona.as_deref(),
-            proj_id.as_deref(),
+            &project_note_ids,
             proj_label.as_deref(),
             None,
         );
@@ -502,21 +505,16 @@ impl Runner<'_> {
                 ws.to_string_lossy().into_owned(),
             );
         }
-        let should_rename = res.reincarnated
-            || plan
-                .name
-                .as_deref()
-                .is_none_or(crate::personas::perks::is_default_harness_launch_name);
-        if should_rename {
-            let resolved_name = crate::bmux::profiles::resolve_deterministic_launch_name(
-                &self.config.store_dir,
-                &res.account.display_name,
-            );
-            if plan.env.contains_key("BACKMUX_NAME") {
-                plan.env
-                    .insert("BACKMUX_NAME".into(), resolved_name.clone());
-            }
-            plan.name = Some(resolved_name);
+        if plan
+            .name
+            .as_deref()
+            .is_none_or(crate::personas::perks::is_default_harness_launch_name)
+        {
+            // A persona survives its executions. Retained process records still
+            // own their names, so only a fresh persona lends its name to a run.
+            // Existing personas let the core allocate a fresh process alias.
+            plan.name = res.created_new.then(|| res.account.display_name.clone());
+            plan.env.remove("BACKMUX_NAME");
         }
         Ok(Some(res))
     }

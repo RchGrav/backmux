@@ -230,6 +230,7 @@ pub(super) fn record_review_transition_attribution(
 
 /// Idempotently link a coin award and its reason onto `todo_attempt_coins`.
 /// Replaying the same `tx_key` is a strict no-op (`INSERT OR IGNORE`) and returns `false`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link_coin_award_idempotent(
     j: &Journal,

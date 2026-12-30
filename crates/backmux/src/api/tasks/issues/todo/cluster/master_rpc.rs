@@ -116,8 +116,22 @@ pub(in crate::api::tasks::issues::todo) fn cluster_rpc_dispatch(
     project: &Project,
     x: &Value,
 ) -> Result<Value> {
+    r.require_replication_authority("todo.cluster_rpc")?;
     let op = x["op"].as_str().unwrap_or("");
     let payload = &x["payload"];
+    if let Some(node) = &r.config.caller.authenticated_peer {
+        if matches!(op, "forward_mutation" | "reconcile_outbox") {
+            if payload["origin_node_id"].as_str() != Some(node) {
+                return Err(crate::api::Reply::fail("forbidden", "Forwarded origin must match the authenticated peer.", "todo.cluster_rpc"));
+            }
+            let requests: Vec<&Value> = if op == "reconcile_outbox" {
+                payload["items"].as_array().map(|items| items.iter().map(|i| &i["payload"]).collect()).unwrap_or_default()
+            } else { vec![payload] };
+            if !r.config.caller.operator && requests.iter().any(|p| p["human"] == true) {
+                return Err(crate::api::Reply::fail("forbidden", "Peer member cannot assert operator authority.", "todo.cluster_rpc"));
+            }
+        }
+    }
     let store = &r.config.store_dir;
     match op {
         "witness_renew" => {

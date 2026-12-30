@@ -145,7 +145,7 @@ impl Config {
     fn available(&self) -> impl Iterator<Item = &'static Value> + '_ {
         registry()
             .iter()
-            .filter(|a| self.allows(a["verb"].as_str().unwrap()))
+            .filter(|a| a["deprecated"] != true && self.allows(a["verb"].as_str().unwrap()))
     }
 
     /// Return the public action descriptions for this caller. Each schema

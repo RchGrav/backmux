@@ -44,8 +44,15 @@ impl Reader {
         for tag in tags.split(' ').filter(|tag| !tag.is_empty()) {
             match tag {
                 // A complete public reference still omits private instructions.
-                "managed" => return Some(!self.full
-                    && self.vars.iter().any(|(key, value)| key == "vault" && !value.is_empty())),
+                "managed" => {
+                    return Some(
+                        !self.full
+                            && self
+                                .vars
+                                .iter()
+                                .any(|(key, value)| key == "vault" && !value.is_empty()),
+                    )
+                }
                 "agent" => agent = Some(true),
                 "person" => agent = Some(false),
                 "inside" => inside = Some(true),
@@ -142,7 +149,7 @@ pub(super) fn todo_task_card(get: impl Fn(&str) -> Option<String>) -> Option<Str
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "previous".into());
         format!(
-            "Active Todo Supervisor Review: BM-{id} (target: {target})\n  Inspect:  backmux todo show {id}\n  Findings: backmux todo comment {id} \"<audit notes>\"\n  Verdict:  backmux todo state {id} Merging   (or Done / Rework)\n"
+            "Active Todo Supervisor Review: BM-{id} (target: {target})\n  Inspect:  backmux todo show {id}\n  Review:   backmux todo review {id} --score <0..5> --note \"<summary>\"\n  Verdict:  backmux todo state {id} Merging   (or Done / Rework)\n"
         )
     } else if role == "review" {
         let target = get("BACKMUX_TODO_REVIEW_TARGET")
@@ -150,7 +157,7 @@ pub(super) fn todo_task_card(get: impl Fn(&str) -> Option<String>) -> Option<Str
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "previous".into());
         format!(
-            "Active Todo Review: BM-{id} (target: {target})\n  Inspect:  backmux todo show {id}\n  Findings: backmux todo comment {id} \"<review notes>\"\n  Verdict:  backmux todo state {id} Merging   (or Rework)\n"
+            "Active Todo Review: BM-{id} (target: {target})\n  Inspect:  backmux todo show {id}\n  Review:   backmux todo review {id} --score <0..5> --note \"<summary>\"\n  Verdict:  backmux todo state {id} Merging   (or Rework)\n"
         )
     } else {
         format!(
@@ -295,6 +302,7 @@ mod platform {
             _ if count > 1 => "keys",
             "index" | "topics" => "all",
             "tasks/index" => "agents",
+            "commands/agents" => "personas",
             "overview" => "",
             "keys/interface-keyboard" => "interface-keys",
             _ => name.rsplit('/').next().unwrap_or_default(),
@@ -311,8 +319,8 @@ mod platform {
             }
             text.push_str(&render(lines, &reader, cols));
         }
+        let mut persona_prefix = String::new();
         if !reader.full
-            && reader.inside
             && (reader.agent || view.as_ref().is_some_and(|v| v._operator_role))
             && matches!(topic, "" | "agents" | "operator")
         {
@@ -335,17 +343,21 @@ mod platform {
                     .find(|(k, _)| k == "persona_id")
                     .map(|(_, v)| v.as_str())
                     .filter(|s| !s.is_empty());
-                let proj_id = std::env::current_dir()
-                    .ok()
-                    .and_then(|cwd| backmux::personas::resolve_current_project_id_readonly(&cwd));
-                if let Some(card) = backmux::personas::read_only_help_card(
+                let cwd = std::env::current_dir().ok();
+                if let Some(card) = backmux::personas::read_only_help_card_for_project(
                     std::path::Path::new(store_str),
                     run_id,
                     persona_id,
-                    proj_id.as_deref(),
+                    cwd.as_deref(),
                 ) {
                     let rendered = super::format_persona_help_card(&card);
-                    text = format!("{rendered}\n{text}");
+                    // The retained card supplies the identity greeting once.
+                    text = text
+                        .lines()
+                        .filter(|line| !line.starts_with("Hello, "))
+                        .map(|line| format!("{line}\n"))
+                        .collect();
+                    persona_prefix = rendered;
                 }
             }
         }
@@ -354,16 +366,10 @@ mod platform {
             && matches!(topic, "" | "agents" | "operator" | "todo")
         {
             if let Some(card) = super::todo_task_card(|k| std::env::var(k).ok()) {
-                if topic == "todo" {
-                    text = format!("{card}\n{text}");
-                } else {
-                    if !text.ends_with('\n') {
-                        text.push('\n');
-                    }
-                    text.push_str(&card);
-                }
+                persona_prefix.push_str(&card);
             }
         }
+        text = format!("{persona_prefix}{text}");
         let page = view.as_ref().map_or(1, |v| v.page.max(1));
         match super::pages::screen(&text, topic, reader.full, page) {
             Ok(text) => {
@@ -455,6 +461,7 @@ mod tests {
         .unwrap();
         assert!(rev_card.contains("Active Todo Review: BM-42 (target: claude)"));
         assert!(rev_card.contains("Merging"));
+        assert!(rev_card.contains("backmux todo review 42 --score <0..5>"));
         assert!(rev_card.lines().all(|l| l.width() <= 80));
     }
 
@@ -463,26 +470,12 @@ mod tests {
         let acct = backmux::personas::PersonaAccount {
             persona_id: "ag_111111111111".into(),
             display_name: "regal_fleet".into(),
-            is_custom_name: true,
-            custom_color: Some(51),
             status: backmux::personas::PersonaStatus::Active,
-            consolidated_into: None,
-            coin_balance: 47,
-            lifetime_earned_coins: 127,
-            gifted_coins_received: 10,
-            gifted_coins_sent: 0,
+            total_coins: 46,
+            evaluated_tickets: 3,
+            last_review_score: Some(4),
             reincarnations: 3,
-            projects_count: 4,
-            completed_tickets: 12,
-            supervisor_commendations: 3,
-            recency_heat: 10,
-            skip_streak: 0,
-            last_selected_seq: 5,
-            created_ms: 1,
-            updated_ms: 2,
-            has_personal_workspace: true,
-            team_name: Some("iron_guard".into()),
-            team_emblem: Some("★".into()),
+            ..Default::default()
         };
         let card = backmux::personas::HelpPersonaCard {
             account: acct,
@@ -510,11 +503,50 @@ mod tests {
             current_project_label: Some("Backmux".into()),
         };
         let rendered = format_persona_help_card(&card);
-        assert!(rendered.contains("Welcome back, regal_fleet."));
-        assert!(rendered.contains("47 coins (127 lifetime earned · 10 gifted)"));
-        assert!(rendered.contains("12 completed tickets · 3 commendations"));
-        assert!(rendered.contains("#7 on the leaderboard · Status: Active"));
+        assert!(rendered.starts_with("Hello, regal_fleet (ag_111111111111) · Practitioner"));
+        assert!(rendered.contains("Score: 4/5 · Tickets: 3 · Rating: 15.3 · Total Coins: 46"));
+        assert!(rendered.lines().all(|line| line.chars().count() < 80));
+        assert_eq!(rendered.lines().count(), 4);
+        assert!(!rendered.contains("leaderboard"));
+        let mut fresh = card.clone();
+        fresh.account.total_coins = 0;
+        fresh.account.evaluated_tickets = 0;
+        fresh.account.last_review_score = None;
+        assert!(format_persona_help_card(&fresh)
+            .contains("Score: — · Tickets: 0 · Rating: — · Total Coins: 0"));
         assert!(rendered.contains("Identified and eliminated redundant terminal rendering."));
         assert!(rendered.contains("Investigate damage propagation next."));
+    }
+    #[test]
+    fn compact_persona_and_active_todo_fit_first_80_by_24_help_page() {
+        use unicode_width::UnicodeWidthStr;
+        let card = backmux::personas::HelpPersonaCard {
+            account: backmux::personas::PersonaAccount {
+                persona_id: "ag_111111111111".into(),
+                display_name: "amber_sentinel".into(),
+                ..Default::default()
+            },
+            run_id: None,
+            leaderboard_rank: 0,
+            accomplishments: vec![],
+            project_notes: vec![],
+            current_project_label: None,
+        };
+        let identity = format_persona_help_card(&card);
+        let task = todo_task_card(|key| match key {
+            "BACKMUX_TODO_ID" => Some("225".into()),
+            _ => None,
+        })
+        .unwrap();
+        for prefix in [identity.clone(), format!("{identity}{task}")] {
+            let text = format!("{prefix}{}", "Help command reference\n".repeat(30));
+            let page = pages::screen(&text, "agents", false, 1).unwrap();
+            assert!(page.contains("Hello, amber_sentinel"));
+            assert!(page.contains("Score: — · Tickets: 0 · Rating: — · Total Coins: 0"));
+            if prefix.contains("Active Todo") {
+                assert!(page.contains("Active Todo Ticket: BM-225"));
+            }
+            assert!(page.lines().all(|line| line.width() <= 80));
+        }
     }
 }

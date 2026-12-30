@@ -29,6 +29,7 @@ PANES                                       save     Save a process for reuse
   manager  Manage sessions and recordings   config   Change your defaults
   export   Export recording or log          peer     Manage Ed25519 peer mesh
 AGENTS                                      remote   Configure remote machines
+  agents   Inspect persistent personas
   mcp      Serve commands to an agent       connect  Sign in to a new machine
   provider  Configure model providers       vault    Manage encrypted secrets
   todo     Review work and run agents       models   List provider models

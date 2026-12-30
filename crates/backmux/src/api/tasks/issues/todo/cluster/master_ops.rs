@@ -450,6 +450,7 @@ fn recover_from_peer(
     let peer_meta: ClusterMeta = serde_json::from_value(reply["meta"].clone())
         .map_err(|_| invalid("Invalid recovery cluster metadata from peer."))?;
     let j = open(path, true)?;
+    replicate::auth::authorize_pull(store_dir, peer, &reply["delta"])?;
     let _ = replicate::apply_delta(&j, &reply["delta"])?;
     apply_lease_snapshot(&j, &reply["leases"])?;
     let mut local_meta = load_or_init_meta(&j, store_dir, project)?;

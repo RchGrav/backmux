@@ -9,6 +9,7 @@ enum Part<'a> {
 
 enum Reason<'a> {
     Expected(&'static str),
+    Pattern(&'a str),
     Required(&'a str),
     Unknown(&'a Value),
     Choices(&'a [Value], bool),
@@ -51,6 +52,7 @@ impl<'a> Issue<'a> {
         }
         let detail = match self.reason {
             Reason::Expected(kind) => format!("must be {kind}"),
+            Reason::Pattern(pattern) => format!("must match {pattern}"),
             Reason::Required(key) => format!("requires {key}"),
             Reason::Unknown(fields) => {
                 let keys = fields
@@ -232,6 +234,18 @@ fn check<'a>(s: &'a Value, v: &Value) -> Check<'a> {
         }
         Some("string") => {
             let text = v.as_str().ok_or_else(|| expected("a string"))?;
+            if let Some(pattern) = s["pattern"].as_str() {
+                let matched = pattern == "^[a-z]{1,7}_[a-z]{1,7}$"
+                    && text.split_once('_').is_some_and(|(a, b)| {
+                        [a, b].into_iter().all(|word| {
+                            (1..=7).contains(&word.len())
+                                && word.bytes().all(|b| b.is_ascii_lowercase())
+                        })
+                    });
+                if !matched {
+                    return Err(Issue::new(Reason::Pattern(pattern)));
+                }
+            }
             if text.contains('\0') {
                 return Err(expected("a string without a null character"));
             }

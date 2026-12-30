@@ -16,6 +16,12 @@ pub(crate) mod burn;
 mod burn_ingest;
 mod burn_rollup;
 mod cluster;
+mod honor_accounting;
+mod honor_recovery;
+mod honor_review;
+mod honor_store;
+#[cfg(test)]
+mod honor_tests;
 mod perf_api;
 mod pool;
 mod queue;
@@ -94,7 +100,7 @@ CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
 
-const TODO_SCHEMA_VERSION: i64 = 3;
+const TODO_SCHEMA_VERSION: i64 = 4;
 
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
@@ -108,6 +114,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
             )
             .unwrap_or(false);
         if ready {
+            honor_store::reconcile(&j)?;
             return Ok(j);
         }
     }
@@ -124,10 +131,12 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     j.db.execute_batch(routing::SCHEMA).map_err(failure)?;
     replicate::ensure_schema(&j)?;
     cluster::ensure_schema(&j)?;
+    j.db.execute_batch(honor_store::SCHEMA).map_err(failure)?;
     if j.is_persistent() {
         j.db.pragma_update(None, "user_version", TODO_SCHEMA_VERSION)
             .map_err(failure)?;
     }
+    honor_store::reconcile(&j)?;
     Ok(j)
 }
 fn project_for(r: &Runner<'_>, project_arg: Option<&str>) -> Result<Project> {
@@ -167,61 +176,13 @@ fn lock(db: &Path) -> Result<std::fs::File> {
         .map_err(|_| Reply::fail("todo_busy", "Another supervisor owns this project.", "todo"))?;
     Ok(f)
 }
-pub(in crate::api) fn verify_supervisor_award_authority(
+pub(in crate::api) fn verify_supervisor_return_authority(
     path: &Path,
     issue_id: i64,
     actor: &Value,
 ) -> Result<()> {
     let j = open(path, false)?;
-    supervisor_gate::verify_supervisor_award_authority(&j, issue_id, actor)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::api) fn record_award_in_todo_journal(
-    path: &Path,
-    tx_key: &str,
-    issue_id: i64,
-    persona_id: &str,
-    persona_name: Option<&str>,
-    coins: u64,
-    award_kind: &str,
-    reason: &str,
-    supervisor_id: Option<&str>,
-    event_seq: Option<i64>,
-) -> Result<bool> {
-    if !path.is_file() {
-        return Ok(false);
-    }
-    let j = open(path, false)?;
-    j.transaction(|| {
-        attribution::link_coin_award_idempotent(
-            &j,
-            tx_key,
-            issue_id,
-            persona_id,
-            persona_name,
-            coins,
-            award_kind,
-            reason,
-            supervisor_id,
-            event_seq,
-        )
-    })
-}
-
-pub(in crate::api) fn open_bounty_summary(path: &Path) -> Result<(i64, i64)> {
-    if !path.is_file() {
-        return Ok((0, 0));
-    }
-    let j = open(path, false)?;
-    j.db.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(COALESCE(t.coin_bounty, CASE lower(i.priority) WHEN 'low' THEN 5 WHEN 'high' THEN 20 WHEN 'critical' THEN 30 ELSE 10 END)), 0)
-         FROM issues i JOIN todo_tickets t ON i.id = t.issue
-         WHERE lower(i.state) NOT IN ('done','closed','duplicate','cancelled','canceled')",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .map_err(failure)
+    supervisor_gate::verify_supervisor_return_authority(&j, issue_id, actor)
 }
 
 /// Ensure a registered project's isolated Todo SQLite journal (`<store>/tasks/<scope>.sqlite`)
@@ -260,6 +221,29 @@ impl Runner<'_> {
         // Registry resolution reads ticket counts, so resolve before locking a journal.
         let proj = project_for(self, x["project"].as_str()).ok();
         let j = open(path, relay.is_none())?;
+        if args.get("review_score").is_some() && args.get("submission_rev").is_none() {
+            let workspace: Option<String> = j.db.query_row(
+                "SELECT workspace FROM todo_runs WHERE issue=?1 AND workspace IS NOT NULL ORDER BY run DESC LIMIT 1",
+                [args["id"].as_i64()], |r| r.get(0)
+            ).optional().map_err(failure)?;
+            let root = workspace
+                .as_deref()
+                .map(Path::new)
+                .or_else(|| proj.as_ref().map(|p| p.root.as_path()));
+            if let Some(root) = root {
+                let output = std::process::Command::new("git")
+                    .args(["-C"])
+                    .arg(root)
+                    .args(["rev-parse", "--verify", "HEAD"])
+                    .output();
+                if let Ok(output) = output {
+                    if output.status.success() {
+                        args["submission_rev"] =
+                            json!(String::from_utf8_lossy(&output.stdout).trim());
+                    }
+                }
+            }
+        }
         let (actor, human) = if let Some(run) = relay {
             let execution: String =
                 j.db.query_row(
@@ -288,7 +272,7 @@ impl Runner<'_> {
             (worker_actor, false)
         } else {
             let actor = self.participant()?;
-            let human = self.issue_reviewer(&actor);
+            let human = crate::api::persona_api::is_persona_operator(self, &actor);
             (actor, human)
         };
         if relay.is_none() && self.operation.is_none_or(|op| op.admit_effect(name)) {
@@ -302,17 +286,9 @@ impl Runner<'_> {
                 &actor,
                 human,
             )?;
-            if let Ok(j2) = open(path, false) {
-                supervisor_gate::maybe_award_on_done(
-                    &self.config.store_dir,
-                    proj.as_ref(),
-                    &j2,
-                    &args,
-                    &actor,
-                    human,
-                    &mut res,
-                );
-            }
+            let j2 = open(path, false)?;
+            honor_store::reconcile(&j2)?;
+            res["ledger_pending"] = json!(honor_store::pending(&j2)?);
             auto_replicate::notify_local_commit();
             return Ok(res);
         }
@@ -324,15 +300,8 @@ impl Runner<'_> {
             let _ = cluster::refresh_hash_chain(&j);
             Ok(out)
         })?;
-        supervisor_gate::maybe_award_on_done(
-            &self.config.store_dir,
-            proj.as_ref(),
-            &j,
-            &args,
-            &actor,
-            human,
-            &mut out,
-        );
+        honor_store::reconcile(&j)?;
+        out["ledger_pending"] = json!(honor_store::pending(&j)?);
         auto_replicate::notify_local_commit();
         Ok(out)
     }
@@ -383,6 +352,11 @@ impl Runner<'_> {
                 })?
             }
             "create" | "update" => self.todo_mutation(&path, name, x, None)?,
+            "review" => {
+                let mut args = x.clone();
+                args["action"] = json!("review");
+                self.todo_mutation(&path, "todo.update", &args, None)?
+            }
             "show" => {
                 let j = open(&path, false)?;
                 let mut data = j.issue_show(x)?;

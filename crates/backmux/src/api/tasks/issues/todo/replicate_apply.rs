@@ -1,7 +1,7 @@
 //! Delta snapshot export (`pull_delta`) and idempotent replay (`apply_delta`)
 //! for cross-machine `todo.sync` replication (`BM-65`).
-use super::{failure, invalid, now, Journal, Result};
 use super::replicate::{local_store_id, MAX_LIMIT};
+use super::{failure, invalid, now, Journal, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -16,7 +16,15 @@ fn sanitize_actor(raw: &str) -> String {
     val.to_string()
 }
 
-type IssueRow = (String, String, String, Option<String>, i64, Option<i64>, i64);
+type IssueRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+    Option<i64>,
+    i64,
+);
 
 type TicketExtrasRow = (
     Option<String>,
@@ -39,9 +47,8 @@ fn issue_snapshot(j: &Journal, id: i64) -> Result<Option<Value>> {
     let Some((title, state, priority, assignee, revision, duplicate_of, updated_ms)) = row else {
         return Ok(None);
     };
-    let ticket_meta: Option<TicketExtrasRow> = j
-        .db
-        .query_row(
+    let ticket_meta: Option<TicketExtrasRow> =
+        j.db.query_row(
             "SELECT description, supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue
              FROM todo_tickets WHERE issue=?1",
             [id],
@@ -49,42 +56,39 @@ fn issue_snapshot(j: &Journal, id: i64) -> Result<Option<Value>> {
         )
         .optional()
         .map_err(failure)?;
-    let labels = j
-        .db
-        .prepare("SELECT label FROM issue_labels WHERE issue=?1 ORDER BY label")
-        .map_err(failure)?
-        .query_map([id], |r| r.get::<_, String>(0))
-        .map_err(failure)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(failure)?;
-    let deps = j
-        .db
-        .prepare("SELECT requires FROM issue_dependencies WHERE issue=?1 ORDER BY requires")
-        .map_err(failure)?
-        .query_map([id], |r| r.get::<_, i64>(0))
-        .map_err(failure)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(failure)?;
-    let attachments = j
-        .db
-        .prepare("SELECT url,title FROM todo_attachments WHERE issue=?1 ORDER BY url")
-        .map_err(failure)?
-        .query_map([id], |r| {
-            Ok(json!({"url": r.get::<_, String>(0)?, "title": r.get::<_, Option<String>>(1)?}))
-        })
-        .map_err(failure)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(failure)?;
-    let relations = j
-        .db
-        .prepare("SELECT rhs FROM todo_relations WHERE lhs=?1 ORDER BY rhs")
-        .map_err(failure)?
-        .query_map([id], |r| r.get::<_, i64>(0))
-        .map_err(failure)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(failure)?;
+    let labels =
+        j.db.prepare("SELECT label FROM issue_labels WHERE issue=?1 ORDER BY label")
+            .map_err(failure)?
+            .query_map([id], |r| r.get::<_, String>(0))
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?;
+    let deps =
+        j.db.prepare("SELECT requires FROM issue_dependencies WHERE issue=?1 ORDER BY requires")
+            .map_err(failure)?
+            .query_map([id], |r| r.get::<_, i64>(0))
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?;
+    let attachments =
+        j.db.prepare("SELECT url,title FROM todo_attachments WHERE issue=?1 ORDER BY url")
+            .map_err(failure)?
+            .query_map([id], |r| {
+                Ok(json!({"url": r.get::<_, String>(0)?, "title": r.get::<_, Option<String>>(1)?}))
+            })
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?;
+    let relations =
+        j.db.prepare("SELECT rhs FROM todo_relations WHERE lhs=?1 ORDER BY rhs")
+            .map_err(failure)?
+            .query_map([id], |r| r.get::<_, i64>(0))
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?;
     Ok(Some(json!({
         "id": id,
+        "origin_ticket_id": super::honor_store::origin(j,id)?,
         "title": title,
         "state": state,
         "priority": priority,
@@ -106,9 +110,8 @@ fn issue_snapshot(j: &Journal, id: i64) -> Result<Option<Value>> {
 }
 
 fn load_quota_rows(j: &Journal) -> Result<Vec<Value>> {
-    let mut q = j
-        .db
-        .prepare(
+    let mut q =
+        j.db.prepare(
             "SELECT harness,remaining,quota_limit,context_headroom,reset_at_ms,exhausted,updated_ms
              FROM todo_quota ORDER BY harness",
         )
@@ -140,9 +143,8 @@ pub(super) fn pull_delta(
 ) -> Result<Value> {
     let store_id = local_store_id(j)?;
     let lim = i64::from(limit.clamp(1, MAX_LIMIT));
-    let mut q = j
-        .db
-        .prepare(
+    let mut q =
+        j.db.prepare(
             "SELECT seq,issue,time_ms,actor,action,state,revision,note,related,
                     COALESCE(origin_store_id, ?1), COALESCE(origin_seq, seq)
              FROM issue_events
@@ -178,9 +180,8 @@ pub(super) fn pull_delta(
     for (seq, issue, time_ms, actor, action, state, revision, note, related, orig_sid, orig_seq) in
         raw_rows
     {
-        let comment: Option<Value> = j
-            .db
-            .query_row(
+        let comment: Option<Value> =
+            j.db.query_row(
                 "SELECT body,resolved,workpad,updated_ms FROM todo_comments WHERE id=?1",
                 [seq],
                 |r| {
@@ -250,9 +251,10 @@ fn resolve_or_create_issue(
         }
         return Ok(mapped);
     }
-    let existing: Option<i64> = j
-        .db
-        .query_row("SELECT id FROM issues WHERE id=?1", [origin_issue], |r| r.get(0))
+    let existing: Option<i64> =
+        j.db.query_row("SELECT id FROM issues WHERE id=?1", [origin_issue], |r| {
+            r.get(0)
+        })
         .optional()
         .map_err(failure)?;
     let same_origin = if existing.is_some() && action == "create" {
@@ -270,7 +272,8 @@ fn resolve_or_create_issue(
         insert_issue(j, Some(origin_issue), origin_store_id, s)?;
         origin_issue
     } else if action == "create" && !same_origin {
-        let s = snap.ok_or_else(|| invalid("Missing issue snapshot for colliding create event."))?;
+        let s =
+            snap.ok_or_else(|| invalid("Missing issue snapshot for colliding create event."))?;
         insert_issue(j, None, origin_store_id, s)?
     } else {
         if let Some(s) = snap {
@@ -286,7 +289,12 @@ fn resolve_or_create_issue(
     Ok(local_id)
 }
 
-fn insert_issue(j: &Journal, explicit_id: Option<i64>, origin_store_id: &str, s: &Value) -> Result<i64> {
+fn insert_issue(
+    j: &Journal,
+    explicit_id: Option<i64>,
+    origin_store_id: &str,
+    s: &Value,
+) -> Result<i64> {
     let title = s["title"].as_str().unwrap_or("Untitled");
     let state = s["state"].as_str().unwrap_or("Todo");
     let priority = s["priority"].as_str().unwrap_or("normal");
@@ -310,14 +318,20 @@ fn insert_issue(j: &Journal, explicit_id: Option<i64>, origin_store_id: &str, s:
         .map_err(failure)?;
         j.db.last_insert_rowid()
     };
+    if let Some(origin) = s["origin_ticket_id"].as_str() {
+        j.db.execute(
+            "INSERT OR IGNORE INTO todo_honor_origins VALUES(?1,?2)",
+            params![id, origin],
+        )
+        .map_err(failure)?;
+    }
     sync_issue_extras(j, id, origin_store_id, s)?;
     Ok(id)
 }
 
 fn upsert_issue_fields(j: &Journal, local_id: i64, origin_store_id: &str, s: &Value) -> Result<()> {
-    let cur: Option<(i64, i64)> = j
-        .db
-        .query_row(
+    let cur: Option<(i64, i64)> =
+        j.db.query_row(
             "SELECT revision, updated_ms FROM issues WHERE id=?1",
             [local_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -358,9 +372,9 @@ fn sync_issue_extras(j: &Journal, local_id: i64, origin_store_id: &str, s: &Valu
         let coin_bounty = s["coin_bounty"].as_i64();
         let pool_rem = s["bounty_pool_remaining"].as_i64();
         let parent_issue = match s["parent_issue"].as_i64() {
-            Some(orig_parent) => Some(
-                map_issue_id(j, origin_store_id, orig_parent)?.unwrap_or(orig_parent),
-            ),
+            Some(orig_parent) => {
+                Some(map_issue_id(j, origin_store_id, orig_parent)?.unwrap_or(orig_parent))
+            }
             None => None,
         };
         j.db.execute(
@@ -412,7 +426,10 @@ fn sync_issue_extras(j: &Journal, local_id: i64, origin_store_id: &str, s: &Valu
 /// Idempotently apply a replicated event batch and advance `todo_sync_cursors`.
 pub(super) fn apply_delta(j: &Journal, x: &Value) -> Result<Value> {
     let store_id = local_store_id(j)?;
-    let peer = x["peer"].as_str().filter(|s| !s.is_empty()).unwrap_or("peer");
+    let peer = x["peer"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("peer");
     let peer_store_id = x["peer_store_id"].as_str();
     let events = x["events"]
         .as_array()
@@ -484,6 +501,7 @@ pub(super) fn apply_delta(j: &Journal, x: &Value) -> Result<Value> {
             )
             .map_err(failure)?;
             let local_seq = j.db.last_insert_rowid();
+            super::honor_store::ingest(j, local_issue, action, ev["note"].as_str(), orig_sid, orig_seq)?;
             if let Some(c) = ev.get("comment_snapshot").filter(|v| v.is_object()) {
                 let resolved = c["resolved"].as_bool().unwrap_or(false);
                 let workpad = c["workpad"].as_bool().unwrap_or(false);
@@ -546,6 +564,7 @@ pub(super) fn apply_delta(j: &Journal, x: &Value) -> Result<Value> {
         .map_err(failure)?;
         Ok(())
     })?;
+    super::honor_store::reconcile(j)?;
     Ok(json!({
         "mode": "apply",
         "store_id": store_id,
@@ -556,4 +575,3 @@ pub(super) fn apply_delta(j: &Journal, x: &Value) -> Result<Value> {
         "cursor_seq": cursor_seq,
     }))
 }
-
