@@ -1,19 +1,20 @@
-# Logical reflow
+# Pane resizing and scroll regions
 
-[Dispatch and decisions](README.md) · [Progressive search contract](https://github.com/RchGrav/backmux/blob/81c2d08a5edd50d6fcb64ad28559f74aa698624a/docs/search/progressive-v1/README.md) · [Terminology](../../glossary.md#logical-reflow)
+[Dispatch and decisions](README.md) · [Progressive search contract](https://github.com/RchGrav/backmux/blob/81c2d08a5edd50d6fcb64ad28559f74aa698624a/docs/search/progressive-v1/README.md) · [Terminology](../../glossary.md#resize-mode)
 
-**Logical reflow** keeps the application's grid fixed and wraps logical text to fit the pane. The header and chat box stay pinned and clip on the right. Apply the same treatment when the logical text must be recovered from a spatial recording.
+## R6 · Select the resize mode and fixed grid size
 
-## R6 · Select Logical reflow and the fixed grid size
+Keep **Resize mode** and **Fixed grid size** as separate settings. Use the [glossary labels](../../glossary.md#resize-mode) in Settings, profiles, help and the web interface.
 
-Keep activation and sizing independent. Use the [glossary labels](../../glossary.md#logical-reflow) consistently in Settings, profiles, help and the web interface.
-
-| Logical reflow | Behavior |
+| Resize mode | When the pane changes size |
 |---|---|
-| All windows | Enable the mode across windows. |
-| Off | Preserve ordinary pane sizing unless a profile or on-demand choice enables the mode. |
-| Profile | Enable the mode for panes opened with the selected profile. |
-| On demand | Activate the mode for the selected pane without changing global or profile settings. |
+| Native | Use existing terminal sizing. The application can receive the new dimensions and redraw. |
+| Bottom-left pinning | Keep the original grid and align it at the lower left. Drag with the right mouse button to pan horizontally and vertically over the original cells. |
+| Behavioral resize | Keep the original grid. Pin the header and chat box to their respective edges and clip them on the right. Word-wrap the logical body with its indentation preserved. |
+
+Set a default for all windows, save a mode in a profile or select one on demand for a pane. Choose **Native** globally to leave fixed-grid behavior off while using either fixed-grid mode through a profile or on demand. A pane selection leaves the profile and global setting unchanged.
+
+**Fixed grid size** applies to Bottom-left pinning and Behavioral resize. Both use the same dimensions when switching between them on a running terminal. Logical reflow is the text operation inside Behavioral resize.
 
 | Fixed grid size | How to choose columns × rows |
 |---|---|
@@ -25,11 +26,11 @@ Keep activation and sizing independent. Use the [glossary labels](../../glossary
 
 **Proposed sampling rule.** For each viewing terminal connection, count the largest settled Zoomed size observed during that connection, measured by cell area. Replace that observation if the window grows. Count each connection once. Choose the most frequent pair, breaking ties by larger area and then most recent observation. This favors recurring large layouts over a single unusually large window. Show the selected dimensions and the contributing counts in Settings.
 
-**Lifecycle.** Resolve the grid before launching the program. Set the initial PTY and first recorded grid to those dimensions. The pane opens directly in its requested layout. Project into its actual content area using R4 and R5. Splits, divider moves, zoom, font changes and new Auto observations affect presentation or future launches. The active grid remains stable until the user explicitly resizes it. Reattachment and on-demand activation on an existing process reuse its current grid. Historical playback takes its source dimensions from the recording at the playhead.
+**Fixed-grid lifecycle.** Resolve the grid before launching the program. Set the initial PTY and first recorded grid to those dimensions. The pane opens directly in its requested layout. Project into its actual content area using R4. Behavioral resize uses R5 to recover logical text. Splits, divider moves, zoom, font changes and new Auto observations affect presentation or future launches. The active grid remains stable until the user explicitly resizes it. Reattachment and on-demand activation on an existing process reuse its current grid. Historical playback takes its source dimensions from the recording at the playhead.
 
-**Verify** each activation path and sizing choice. With observed peaks of 200 × 60 three times, 160 × 72 twice and 252 × 70 once, Auto chooses 200 × 60. If the current layout would provide 211 × 64 in zoom and Custom is 180 × 55, those two choices return their respective values even from a 75 × 22 split. These numbers are examples. Check the first PTY dimensions and first recorded geometry, unchanged focus and zoom state, a cold start, persistence across restart and a later change in the winning size. Existing applications keep their dimensions.
+**Verify** all three modes through global, profile and on-demand selection. Confirm Native preserves the existing resize path. Test each sizing choice under both fixed-grid modes. With observed peaks of 200 × 60 three times, 160 × 72 twice and 252 × 70 once, Auto chooses 200 × 60. If the current layout would provide 211 × 64 in zoom and Custom is 180 × 55, those two choices return their respective values even from a 75 × 22 split. These numbers are examples. Check the first PTY dimensions and first recorded geometry, unchanged focus and zoom state, a cold start, persistence across restart and a later change in the winning size. Existing applications keep their dimensions.
 
-### Projection while enabled
+### Behavioral resize
 
 **The main case is a spatial-only agent TUI.** A recording can consist entirely of screen cells while the conversation inside it behaves like flowing text. Detect that body from the recorded frames and give it the same indentation-aware wrapping as native logical output. A separate transcript, existing logical scrollback, an application hint or a companion stream is unnecessary.
 
@@ -61,17 +62,23 @@ Map the displayed pointer back to the correct source row and column. In playback
 
 **Verify** the [60 × 16 adjacent-region fixture](https://github.com/RchGrav/backmux/blob/f70c690ca5d185c844f1da9a0421614290fe00d4/tests/adjacent_regions.py). Start at L30 R30. Browse back three rows on the left, then the right, then forward on the left. Expect L27 R30, L27 R27, L30 R27. Repeat with stacked regions and inversion in native playback, live web history and exported HTML. Check rendered cells, copy, hit testing and playhead. Update the [disabled test expectation](https://github.com/RchGrav/backmux/blob/f70c690ca5d185c844f1da9a0421614290fe00d4/tests/check_html_scrollback.cjs#L77-L90) alongside working behavior.
 
-## R4 · Project one session at independent viewer widths
+## R4 · Project a fixed grid into each viewer’s pane
 
-With Logical reflow enabled, let C be the fixed grid width and W the available pane width in cells after layout and font selection. By default show source columns [0, min(C, W)) for every header and chat row. Keep each row at its original height and fill any unused space to the right when W exceeds C. The right side of either band never wraps into the pane. Clip wide glyphs at whole-grapheme boundaries.
+Let C × R be the fixed grid and W × H the available pane content size in cells after layout and font selection.
+
+**Bottom-left pinning.** Initially show source column 0 and start at source row `max(0, R − H)`. If the grid is shorter than the pane, align the last row with the bottom. Keep row and column positions intact. Dragging with the right mouse button moves the grid with the pointer. Clamp the visible source origin to columns `0…max(0, C − W)` and rows `0…max(0, R − H)`. Apply the pan offset to hit testing and selection. Each viewer owns its offset.
+
+**Verify** with overflow on both axes. The first view includes the bottom-left source cell. Pan to the top right and select the last cell of the first row. Pan back and compare the original view. Check the source geometry, recording and a second viewer stay unchanged. With the R5 fixture, panning reveals the original far-right cells on their original rows.
+
+**Behavioral resize.** By default show source columns [0, min(C, W)) for every header and chat row. Keep each row at its original height and fill any unused space to the right when W exceeds C. The right side of either band never wraps into the pane. Clip wide glyphs at whole-grapheme boundaries.
 
 Use the **full** conversation width as input to R5 before any clipping. Arrange the wrapped result between the pinned bands. At the live edge, anchor the newest output directly above the chat box. Make older wrapped lines available by scrolling. While reading history, preserve the selected occurrence and grapheme across width changes and background discovery.
 
-Share one source map across hit testing, cursor, selection, copy, search and replay. Retain the original frame at its source geometry. Split, font change and view-only zoom are per viewer. Only an explicit session resize changes the application's PTY. Reuse retained rows and line references. Measure incremental edits and width changes independently.
+**Both fixed-grid modes.** Share one source map across hit testing, cursor, selection, copy, search and replay. Retain the original frame at its source geometry. Split, font change and view-only zoom are per viewer. Only an explicit session resize changes the application's PTY. Reuse retained rows and line references. Measure incremental edits and width changes independently.
 
 ## R5 · Derive logical lines from spatial-only frames
 
-Apply the mode to live views and historical playback, including existing recordings that contain only spatial data.
+Apply logical reflow within Behavioral resize to live views and historical playback, including existing recordings that contain only spatial data.
 
 1. Use R1 and R2 to follow the text that moves together across successive frames. Compare resolved text and cell geometry at full width. Locate where the scrolling correspondence diverges from separately repainted header and chat rows. Use available margins and scroll operations as evidence. Handle full application redraws without those hints. Retain stable region identity through highlights, edits, repeated rows and direction reversals.
 2. Reconstruct logical runs as references to ordered source spans. Prefer recorded wrap boundaries where present. For application-wrapped rows, use evidence such as the preceding row's usable right edge, whether the next word could have fit, continuation alignment and repeated placements. Join supported continuations across the old right margin. Distinguish actual hard breaks, blank lines, list items and fixed-column structures. Keep genuine ambiguity local to the affected boundary. A long independent text run can still wrap in the narrower view.
@@ -81,7 +88,7 @@ Apply the mode to live views and historical playback, including existing recordi
 
 ### Primary acceptance case
 
-Enable Logical reflow and feed only the `input` of [spatial-reflow.json](spatial-reflow.json) as spatial frames. Rows are right-padded with blank cells to the source width. Coordinates are zero-based. Each inverse span is [row, start, end) with an exclusive end column. The fixture supplies neither logical records nor region or wrap labels. Keep `expected` solely in the test harness. Compare text after trimming right-side padding only.
+Select Behavioral resize and feed only the `input` of [spatial-reflow.json](spatial-reflow.json) as spatial frames. Rows are right-padded with blank cells to the source width. Coordinates are zero-based. Each inverse span is [row, start, end) with an exclusive end column. The fixture supplies neither logical records nor region or wrap labels. Keep `expected` solely in the test harness. Compare text after trimming right-side padding only.
 
 At 250,000 µs the header and chat have both changed. In the sample narrower view, their right-side Help and Send controls disappear from view. The four-cell-indented body contains **address belongs** on one displayed line. “address” came from source row 6, column 192, and “belongs” from row 7, column 4. Both retain their original styles. This catches right-side loss, independently wrapping each physical row, and lost indentation.
 
