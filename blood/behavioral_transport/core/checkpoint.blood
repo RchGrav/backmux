@@ -24,6 +24,7 @@ pub struct CheckpointSnapshot {
     pub constraints: Vec<ConstraintState>
     pub pending_work: Vec<PendingWorkItem>
     pub pending_inputs: Vec<StampedInput>
+    pub acked_control_seqs: Vec<u64>
     pub pointer_trackers: Vec<PointerTrackerState>
     pub state_digest: [u8; 32]
     pub state_digest_u64: u64
@@ -173,6 +174,7 @@ pub fn compute_snapshot_digest(
     constraints: [ConstraintState],
     pending_work: [PendingWorkItem],
     pending_inputs: [StampedInput],
+    acked_control_seqs: [u64],
     trackers: [PointerTrackerState],
 ) -> [u8; 32] {
     let b = std.bytes.Bytes.with_capacity(512)
@@ -290,6 +292,11 @@ pub fn compute_snapshot_digest(
         push_payload_canonical(mut b, inp.payload)
     }
 
+    b.push_u32_le(acked_control_seqs.len().to_u32())
+    for i in 0..acked_control_seqs.len() {
+        b.push_u64_le(acked_control_seqs[i])
+    }
+
     b.push_u32_le(trackers.len().to_u32())
     for i in 0..trackers.len() {
         let tr = trackers[i]
@@ -307,6 +314,7 @@ pub fn compute_snapshot_digest(
 /// Computes the 32-byte BLAKE3 simulation digest directly from a live `BehavioralSim`.
 pub fn BehavioralSim.simulation_digest(sim: view BehavioralSim) -> [u8; 32] {
     let pending = sim.sequencer.pending_snapshot()
+    let acked_ctrl = sim.sequencer.acked_control_sequences()
     compute_snapshot_digest(
         sim.session_id,
         sim.stream_epoch,
@@ -324,6 +332,7 @@ pub fn BehavioralSim.simulation_digest(sim: view BehavioralSim) -> [u8; 32] {
         sim.constraints,
         sim.pending_work,
         pending,
+        acked_ctrl,
         sim.pointer_trackers,
     )
 }
@@ -338,6 +347,7 @@ pub fn BehavioralSim.simulation_digest_u64(sim: view BehavioralSim) -> u64 {
 pub fn BehavioralSim.capture_checkpoint(sim: view BehavioralSim) -> CheckpointSnapshot {
     let phase_cp = sim.clock.checkpoint()
     let pending_inputs = sim.sequencer.pending_snapshot()
+    let acked_control_seqs = sim.sequencer.acked_control_sequences()
     let digest = compute_snapshot_digest(
         sim.session_id,
         sim.stream_epoch,
@@ -355,6 +365,7 @@ pub fn BehavioralSim.capture_checkpoint(sim: view BehavioralSim) -> CheckpointSn
         sim.constraints,
         sim.pending_work,
         pending_inputs,
+        acked_control_seqs,
         sim.pointer_trackers,
     )
     CheckpointSnapshot {
@@ -392,6 +403,7 @@ pub fn BehavioralSim.capture_checkpoint(sim: view BehavioralSim) -> CheckpointSn
         constraints: sim.constraints.clone()
         pending_work: sim.pending_work.clone()
         pending_inputs
+        acked_control_seqs
         pointer_trackers: sim.pointer_trackers.clone()
         state_digest: digest
         state_digest_u64: digest32_to_u64(digest)
@@ -417,6 +429,7 @@ pub fn BehavioralSim.restore_checkpoint(snap: view CheckpointSnapshot) -> Behavi
         snap.constraints,
         snap.pending_work,
         snap.pending_inputs,
+        snap.acked_control_seqs,
         snap.pointer_trackers,
     )
     if expected != snap.state_digest || digest32_to_u64(expected) != snap.state_digest_u64 {
@@ -424,12 +437,13 @@ pub fn BehavioralSim.restore_checkpoint(snap: view CheckpointSnapshot) -> Behavi
     }
     let clock = RationalPhaseClock.restore(snap.phase_clock)?
     let seq = InputSequencer.new(snap.stream_epoch, PosU64(4096))
-    seq.restore_from_cut(
+    seq.restore_from_cut_with_controls(
         snap.stream_epoch,
         snap.committed_tick,
         snap.boundary_phase,
         snap.last_contiguous_seq,
         snap.pending_inputs,
+        snap.acked_control_seqs,
     )
     BehavioralSim {
         session_id: snap.session_id
@@ -463,6 +477,8 @@ pub fn BehavioralSim.restore_checkpoint(snap: view CheckpointSnapshot) -> Behavi
         constraints: snap.constraints.clone()
         pending_work: snap.pending_work.clone()
         pointer_trackers: snap.pointer_trackers.clone()
+        integrated_ticks_total: 0
+        skipped_idle_ticks_total: 0
     }
 }
 
@@ -510,6 +526,9 @@ pub fn diff_snapshots(a: view CheckpointSnapshot, b: view CheckpointSnapshot) ->
     }
     if a.pending_inputs != b.pending_inputs {
         return .Some(StateDivergence { cut_ns: cut, tick, field_name: "pending_inputs", event_seq: seq, expected: "${a.pending_inputs.len()} pending", actual: "${b.pending_inputs.len()} pending" })
+    }
+    if a.acked_control_seqs != b.acked_control_seqs {
+        return .Some(StateDivergence { cut_ns: cut, tick, field_name: "acked_control_seqs", event_seq: seq, expected: "${a.acked_control_seqs}", actual: "${b.acked_control_seqs}" })
     }
     if a.pointer_trackers != b.pointer_trackers {
         return .Some(StateDivergence { cut_ns: cut, tick, field_name: "pointer_trackers", event_seq: seq, expected: "${a.pointer_trackers}", actual: "${b.pointer_trackers}" })

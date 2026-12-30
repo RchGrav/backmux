@@ -86,7 +86,14 @@ pub fn SyncCoordinator.advance_terminal(mut sc: SyncCoordinator, revision: u64, 
 }
 
 /// Advances contiguous behavioral coverage (from contiguous `ActiveInput`, `Progress` silent-interval
-/// coverage, or recovered `Checkpoint` + suffix). Missing ranges (`missing`) remain unresolved!
+/// coverage, or recovered `Checkpoint` + suffix).
+///
+/// Invariants enforced:
+/// - Stale updates (`contiguous_seq < behavior_contiguous_seq`) NEVER advance coverage horizons or
+///   the exact presentation cut (though any still-unresolved missing ranges above `behavior_contiguous_seq`
+///   are retained so dependent visuals remain withheld).
+/// - Unresolved `missing` ranges NEVER allow `exact_presentation_cut_ns` or `behavior_contiguous_ns`
+///   to advance past the last resolved contiguous horizon!
 pub fn SyncCoordinator.update_behavior_coverage(
     mut sc: SyncCoordinator,
     contiguous_seq: u64,
@@ -96,16 +103,42 @@ pub fn SyncCoordinator.update_behavior_coverage(
 ) {
     let was_degraded = sc.missing_ranges.len() > 0
         || (sc.terminal_latest_ns > sc.behavior_contiguous_ns + sc.lag_threshold_ns)
-    if contiguous_seq >= sc.behavior_contiguous_seq {
-        sc.behavior_contiguous_seq = contiguous_seq
+
+    // Filter out any stale missing ranges that are already covered by `behavior_contiguous_seq`.
+    let relevant_missing: Vec<SeqRange> = []
+    let eff_contig = if contiguous_seq > sc.behavior_contiguous_seq {
+        contiguous_seq
+    } else {
+        sc.behavior_contiguous_seq
     }
-    if covered_ns > sc.behavior_contiguous_ns {
-        sc.behavior_contiguous_ns = covered_ns
+    for i in 0..missing.len() {
+        let r = missing[i]
+        if r.end_seq > eff_contig {
+            let clamped_start = if r.start_seq <= eff_contig { eff_contig + 1 } else { r.start_seq }
+            relevant_missing.push(SeqRange { start_seq: clamped_start, end_seq: r.end_seq })
+        }
     }
+
+    if contiguous_seq < sc.behavior_contiguous_seq {
+        // Stale update: never advance `behavior_contiguous_ns`, `required_terminal_rev`, or `exact_cut`!
+        // Only record any newly reported unresolved gaps above our current contiguous watermark.
+        for i in 0..relevant_missing.len() {
+            if !sc.missing_ranges.contains(relevant_missing[i]) {
+                sc.missing_ranges.push(relevant_missing[i])
+            }
+        }
+        return
+    }
+
+    sc.behavior_contiguous_seq = contiguous_seq
+    sc.missing_ranges = relevant_missing
     if required_terminal_rev > sc.required_terminal_rev {
         sc.required_terminal_rev = required_terminal_rev
     }
-    sc.missing_ranges = missing.to_vec()
+    // Only advance `behavior_contiguous_ns` when there are NO unresolved missing ranges!
+    if sc.missing_ranges.len() == 0 && covered_ns > sc.behavior_contiguous_ns {
+        sc.behavior_contiguous_ns = covered_ns
+    }
     recompute_compatible_cut(mut sc)
     let is_degraded = sc.missing_ranges.len() > 0
         || (sc.terminal_latest_ns > sc.behavior_contiguous_ns + sc.lag_threshold_ns)
@@ -115,6 +148,10 @@ pub fn SyncCoordinator.update_behavior_coverage(
 }
 
 priv fn recompute_compatible_cut(mut sc: SyncCoordinator) {
+    // Exact presentation MUST NEVER advance across unresolved behavioral missing ranges!
+    if sc.missing_ranges.len() > 0 {
+        return
+    }
     // Exact presentation requires all referenced terminal revisions to be present!
     if sc.terminal_latest_rev < sc.required_terminal_rev {
         return

@@ -220,6 +220,11 @@ pub fn encode_snapshot(mut b: std.bytes.Bytes, s: view CheckpointSnapshot) {
         encode_payload(mut b, inp.payload)
     }
 
+    push_varint_u64(mut b, s.acked_control_seqs.len())
+    for i in 0..s.acked_control_seqs.len() {
+        push_varint_u64(mut b, s.acked_control_seqs[i])
+    }
+
     push_varint_u64(mut b, s.pointer_trackers.len())
     for i in 0..s.pointer_trackers.len() {
         let tr = s.pointer_trackers[i]
@@ -383,6 +388,12 @@ pub fn decode_snapshot(mut r: BinReader) -> CheckpointSnapshot fails { Error } {
         })
     }
 
+    let ac_len = read_varint_u64(mut r)?
+    let acked_control_seqs: Vec<u64> = Vec.with_capacity(ac_len)
+    for _ in 0..ac_len {
+        acked_control_seqs.push(read_varint_u64(mut r)?)
+    }
+
     let pt_len = read_varint_u64(mut r)?
     let pointer_trackers: Vec<PointerTrackerState> = Vec.with_capacity(pt_len)
     for _ in 0..pt_len {
@@ -428,6 +439,7 @@ pub fn decode_snapshot(mut r: BinReader) -> CheckpointSnapshot fails { Error } {
         constraints
         pending_work
         pending_inputs
+        acked_control_seqs
         pointer_trackers
         state_digest
         state_digest_u64: digest32_to_u64(state_digest)

@@ -131,8 +131,7 @@ pub fn ReconnectReceiver.admit_record(
         rx.duplicate_drops += 1
         return false
     }
-    let is_gap_head = k.sequence == rx.contiguous_seq + 1
-    if rx.buffered.len() >= rx.max_buffered && !is_gap_head {
+    if rx.buffered.len() >= rx.max_buffered {
         rx.explicit_gap_errors += 1
         fail Error.StreamGap {
             epoch: rx.stream_epoch
@@ -158,6 +157,28 @@ pub fn ReconnectReceiver.admit_record(
     }
     advance_rx_contiguous(mut rx)
     true
+}
+
+/// Explicitly drops uncommitted out-of-order tail records (`sequence > contiguous_seq`) to relieve
+/// backpressure when the bounded queue is full behind an unrecovered gap, rewinding `highest_seen_seq`
+/// to `contiguous_seq` so reconnect repair re-delivers them cleanly in order. Returns dropped count.
+pub fn ReconnectReceiver.drop_uncommitted_after_gap(mut rx: ReconnectReceiver) -> u64 {
+    let kept: Vec<BehaviorRecord> = []
+    let dropped: u64 = 0
+    let limit = rx.contiguous_seq
+    let taken = std.mem.take(mut rx.buffered)
+    for rec in move taken {
+        let s = rec.key().sequence
+        if s <= limit {
+            kept.push(move rec)
+        } else {
+            let _ = rx.seen.remove(s)
+            dropped += 1
+        }
+    }
+    rx.buffered = kept
+    rx.highest_seen_seq = rx.contiguous_seq
+    dropped
 }
 
 /// Decodes and admits one raw multiplexed wire frame (`BTWF`).

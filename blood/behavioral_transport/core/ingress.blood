@@ -421,6 +421,22 @@ pub fn InputSequencer.complete_step_integration(mut seq: InputSequencer) {
     seq.phase = .PreBoundaryInputs
 }
 
+/// Advances `committed_tick` in O(1) across `idle_steps` guaranteed-at-rest ticks with zero
+/// pending inputs, matching the exact tick/phase state of step-by-step idle integration.
+@inline
+pub fn InputSequencer.advance_idle_ticks(
+    mut seq: InputSequencer,
+    idle_steps: u64,
+    settle_final_boundary: bool,
+) {
+    if idle_steps > 0 {
+        seq.committed_tick += idle_steps
+        seq.phase = if settle_final_boundary { .PostBoundaryInputs } else { .PreBoundaryInputs }
+    } else if settle_final_boundary && (seq.phase is .PreBoundaryInputs) {
+        seq.phase = .PostBoundaryInputs
+    }
+}
+
 /// Resets the sequencer to a new `(stream_epoch, tick, phase, last_contiguous_seq)` on epoch
 /// cutover or checkpoint restore.
 pub fn InputSequencer.reset_at_cut(
@@ -447,6 +463,60 @@ pub fn InputSequencer.pending_snapshot(seq: view InputSequencer) -> Vec<StampedI
     out
 }
 
+/// Returns sorted non-contiguous control sequences (`> contiguous_seq` and not in `pending`)
+/// that have already been acknowledged via `acknowledge_control_sequence` and therefore affect
+/// future contiguous watermark advancement after checkpoint restore.
+pub fn InputSequencer.acked_control_sequences(seq: view InputSequencer) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let items = seq.seen_sequences.items_view()
+    for i in 0..items.len() {
+        let s = items[i]
+        if s <= seq.contiguous_seq {
+            continue
+        }
+        let in_pending = for j in 0..seq.pending.len() {
+            if seq.pending[j].sequence == s { break true }
+        } else {
+            false
+        }
+        if !in_pending {
+            out.push(s)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Restores sequencer cut state, pending inputs, AND non-contiguous acknowledged control sequences
+/// from a checkpoint snapshot so future gap-fill / watermark advancement is bit-for-bit identical.
+pub fn InputSequencer.restore_from_cut_with_controls(
+    mut seq: InputSequencer,
+    stream_epoch: u64,
+    committed_tick: u64,
+    phase: BoundaryPhase,
+    contiguous_seq: u64,
+    pending_items: [StampedInput],
+    acked_control_seqs: [u64],
+) {
+    seq.reset_at_cut(stream_epoch, committed_tick, phase, contiguous_seq)
+    for i in 0..acked_control_seqs.len() {
+        let cseq = acked_control_seqs[i]
+        if cseq > seq.contiguous_seq {
+            let _ = seq.seen_sequences.insert(cseq)
+        }
+    }
+    for i in 0..pending_items.len() {
+        let item = pending_items[i].clone()
+        let item_seq = item.sequence
+        let _ = seq.seen_sequences.insert(item_seq)
+        seq.pending.push(move item)
+    }
+    seq.pending.sort_by { a, b =>
+        if a.sequence < b.sequence { .Less } else if a.sequence > b.sequence { .Greater } else { .Equal }
+    }
+    advance_contiguous_watermark(mut seq)
+}
+
 /// Restores sequencer cut state AND pending inputs from a checkpoint snapshot.
 pub fn InputSequencer.restore_from_cut(
     mut seq: InputSequencer,
@@ -456,16 +526,12 @@ pub fn InputSequencer.restore_from_cut(
     contiguous_seq: u64,
     pending_items: [StampedInput],
 ) {
-    seq.reset_at_cut(stream_epoch, committed_tick, phase, contiguous_seq)
-    for i in 0..pending_items.len() {
-        let item = pending_items[i].clone()
-        let item_seq = item.sequence
-        let _ = seq.seen_sequences.insert(item_seq)
-        seq.pending.push(move item)
-    }
-    // Re-sort by sequence defensively and update contiguous watermark.
-    seq.pending.sort_by { a, b =>
-        if a.sequence < b.sequence { .Less } else if a.sequence > b.sequence { .Greater } else { .Equal }
-    }
-    advance_contiguous_watermark(mut seq)
+    seq.restore_from_cut_with_controls(
+        stream_epoch,
+        committed_tick,
+        phase,
+        contiguous_seq,
+        pending_items,
+        [],
+    )
 }

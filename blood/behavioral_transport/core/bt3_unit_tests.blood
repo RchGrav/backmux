@@ -143,6 +143,28 @@ test "BT3 independent stream sync, silent interval coverage, lag withholding, an
     assert !d3.dependent_visuals_withheld
     assert d3.exact_cut_ns == 350_000_000
     assert sc.recoveries_completed == recoveries_before + 1
+
+    // Regression: stale coverage (`seq < contiguous_seq`) AND unresolved gaps must NEVER advance exact_cut!
+    let sc2 = bt.SyncCoordinator.new(50_000_000)
+    sc2.advance_terminal(1, 100)
+    sc2.advance_terminal(2, 400)
+    sc2.update_behavior_coverage(2, 100, 1, [])
+    assert sc2.exact_presentation_cut_ns() == 100
+
+    // Stale seq 1 claiming 300 ns with missing seq 3 must NOT advance exact_cut from 100 -> 300!
+    sc2.update_behavior_coverage(1, 300, 1, [bt.SeqRange { start_seq: 3, end_seq: 3 }])
+    assert sc2.exact_presentation_cut_ns() == 100
+    assert sc2.diagnostics().dependent_visuals_withheld
+
+    // Even non-stale seq 2 claiming 300 ns while missing seq 3 must NOT advance exact_cut!
+    sc2.update_behavior_coverage(2, 300, 1, [bt.SeqRange { start_seq: 3, end_seq: 3 }])
+    assert sc2.exact_presentation_cut_ns() == 100
+    assert sc2.diagnostics().dependent_visuals_withheld
+
+    // Once seq 3 resolves the gap cleanly, exact_cut advances to 300!
+    sc2.update_behavior_coverage(3, 300, 2, [])
+    assert sc2.exact_presentation_cut_ns() == 300
+    assert !sc2.diagnostics().dependent_visuals_withheld
 }
 
 priv fn mk_test_input(seq: u64, t_ns: u64) -> bt.BehaviorRecord {
@@ -163,7 +185,27 @@ priv fn mk_test_input(seq: u64, t_ns: u64) -> bt.BehaviorRecord {
 }
 
 test "BT3 reconnect resume, dedup, missing-range repair, bounded queue gap, presentation coalescing, and display-only pacing" {
-    let rx = bt.ReconnectReceiver.new(30, 1, bt.PosU64(4))
+    // 1. Strict bounded queue cap enforcement (capacity = 1): NO gap-head or in-order bypass!
+    let rx_cap1 = bt.ReconnectReceiver.new(30, 1, bt.PosU64(1))
+    assert rx_cap1.admit_record(mk_test_input(2, 10_000_000))?
+    assert rx_cap1.buffered_len() == 1
+    // Receiving seq 1 while cap=1 is full MUST NOT push buffered_len to 2; must report StreamGap!
+    let cap1_gap = try rx_cap1.admit_record(mk_test_input(1, 0))
+    assert cap1_gap.is_err() && rx_cap1.buffered_len() == 1
+    // Explicit backpressure recovery drops stalled out-of-order tail and replays cleanly within cap=1!
+    assert rx_cap1.drop_uncommitted_after_gap() == 1 && rx_cap1.buffered_len() == 0
+    assert rx_cap1.admit_record(mk_test_input(1, 0))?
+    assert rx_cap1.buffered_len() == 1
+    // Successive in-order seq 2 without draining MUST ALSO respect cap=1!
+    let cap1_in_order = try rx_cap1.admit_record(mk_test_input(2, 10_000_000))
+    assert cap1_in_order.is_err() && rx_cap1.buffered_len() == 1
+    let drained1 = rx_cap1.drain_contiguous()
+    assert drained1.len() == 1 && rx_cap1.buffered_len() == 0
+    assert rx_cap1.admit_record(mk_test_input(2, 10_000_000))?
+    assert rx_cap1.drain_contiguous().len() == 1
+
+    // 2. Reorder + dedup + missing-range repair + overflow under cap = 5.
+    let rx = bt.ReconnectReceiver.new(30, 1, bt.PosU64(5))
 
     // Deliver seq 1, then seq 4 (gap [2..3]), then duplicate seq 4, then seq 3!
     assert rx.admit_record(mk_test_input(1, 0))?
@@ -180,16 +222,18 @@ test "BT3 reconnect resume, dedup, missing-range repair, bounded queue gap, pres
     assert d1.len() == 1 && d1[0].key().sequence == 1
     assert rx.buffered_len() == 2
 
-    // Fill bounded queue (cap = 4) with seq 5 & seq 6 -> seq 7 overflows with explicit Error.StreamGap!
+    // Fill to 4 buffered ([3, 4, 5, 6]); leave 1 slot for gap-fill seq 2, test cap=5 overflow on seq 8!
     assert rx.admit_record(mk_test_input(5, 40_000_000))?
     assert rx.admit_record(mk_test_input(6, 50_000_000))?
-    let ovf = try rx.admit_record(mk_test_input(7, 60_000_000))
-    assert ovf.is_err() && rx.explicit_gap_errors == 1
-
-    // Reconnect delivers missing seq 2 -> contiguous watermark jumps to 6 in canonical order [2,3,4,5,6]!
+    assert rx.buffered_len() == 4
+    // Reconnect delivers missing seq 2 (fits within cap = 5!) -> contiguous jumps to 6!
     let (wf2, _) = bt.encode_wire_frame(mk_test_input(2, 10_000_000))
     assert rx.admit_wire_frame(wf2.bytes)?
-    assert rx.contiguous_seq() == 6
+    assert rx.buffered_len() == 5 && rx.contiguous_seq() == 6
+    // Trying to admit seq 7 before draining overflows strict cap = 5 with explicit Error.StreamGap!
+    let ovf = try rx.admit_record(mk_test_input(7, 60_000_000))
+    assert ovf.is_err() && rx.explicit_gap_errors == 1 && rx.buffered_len() == 5
+
     let d2 = rx.drain_contiguous()
     assert d2.len() == 5
     for i in 0..5 {
@@ -337,11 +381,38 @@ priv fn poll_rest_hot_loop(sim: view bt.BehavioralSim, iterations: u64) -> u64 {
     work
 }
 
-test "BT3 zero recurring work at rest with @budget(0 allocs) and anchor-based wake" {
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn advance_at_rest_4min_zero_alloc(mut sim: bt.BehavioralSim) -> u64 fails { bt.Error } {
+    sim.advance_ns(bt.WINDOW_4MIN_NS, true)?
+}
+
+test "BT3 zero recurring work at rest with @budget(0 allocs), O(1) anchored advance_ns(4min) == 0 ticks, and wake" {
     let sim = bt.BehavioralSim.new(1, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
     assert sim.is_at_rest()
     let scheduled = poll_rest_hot_loop(sim, 10_000)
     assert scheduled == 0
+
+    // Advancing a full 4-minute window (57,600 ticks) at rest MUST integrate 0 ticks with 0 heap allocs!
+    let integrated = advance_at_rest_4min_zero_alloc(mut sim)?
+    assert integrated == 0
+    assert sim.integrated_ticks_total == 0
+    assert sim.skipped_idle_ticks_total == 57_600
+    assert sim.clock.elapsed_ns() == bt.WINDOW_4MIN_NS
+    assert sim.sequencer.committed_tick() == 57_600
+    assert sim.sequencer.phase() is .PostBoundaryInputs
+
+    // Waking on a new event right after 4 minutes computes elapsed time from anchor and runs physics cleanly!
     let woke_dt = bt.wake_elapsed_from_anchor(1_000_000_000, 10_500_000_000)?
     assert woke_dt == 9_500_000_000
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let e1 = stamper.stamp(bt.WINDOW_4MIN_NS, bt.WINDOW_4MIN_NS, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let e2 = stamper.stamp(bt.WINDOW_4MIN_NS, bt.WINDOW_4MIN_NS, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 1200, vy_milli: 0 })?
+    let e3 = stamper.stamp(bt.WINDOW_4MIN_NS, bt.WINDOW_4MIN_NS, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })?
+    let _ = sim.admit_input(move e1)?
+    let _ = sim.admit_input(move e2)?
+    let _ = sim.admit_input(move e3)?
+    assert !sim.is_at_rest()
+    let active_steps = sim.advance_ns(62_500_000, true)?
+    assert active_steps == 15 && sim.integrated_ticks_total == 15
+    assert sim.particles[0].pos_x_subcell > 0
 }

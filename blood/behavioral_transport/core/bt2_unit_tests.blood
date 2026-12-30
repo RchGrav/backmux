@@ -337,6 +337,45 @@ test "BT2 full checkpoint Pre/PostBoundaryInputs round-trip proves multi-tick tr
     assert bt.diff_snapshots(cp_post, mutated) is .Some(d) && d.field_name == "operator.fluid_cells"
 }
 
+test "BT2 checkpoint preserves noncontiguous control sequence acknowledgements across binary round-trip" {
+    let orig = bt.BehavioralSim.new(11, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 777)
+    // Out-of-order control acknowledgement for seq 2 while seq 1 is still missing!
+    orig.acknowledge_control_sequence(2)
+    assert orig.sequencer.contiguous_sequence() == 0
+
+    let cp = orig.capture_checkpoint()
+    assert cp.acked_control_seqs.len() == 1 && cp.acked_control_seqs[0] == 2
+
+    // Round-trip through zstd sidecar codec and restore.
+    let (bytes, _) = bt.encode_sidecar([
+        .Checkpoint(bt.CheckpointRecord {
+            key: bt.RecordKey { session_id: 11, stream_epoch: 1, sequence: 99 }
+            cut_beat_pos: bt.beat_divmod(cp.cut_ns)
+            snapshot: cp.clone()
+        }),
+    ], true)
+    let dec = bt.decode_sidecar(bytes)?
+    let restored = match dec[0] {
+        .Checkpoint(cr) => bt.BehavioralSim.restore_checkpoint(cr.snapshot)?
+        _ => fail bt.Error.CodecFault { at: 0, message: "expected checkpoint record" }
+    }
+
+    // Now deliver missing control seq 1 on BOTH original and restored: BOTH must advance to 2!
+    orig.acknowledge_control_sequence(1)
+    restored.acknowledge_control_sequence(1)
+    assert orig.sequencer.contiguous_sequence() == 2
+    assert restored.sequencer.contiguous_sequence() == 2
+    assert orig.simulation_digest() == restored.simulation_digest()
+    assert bt.diff_snapshots(orig.capture_checkpoint(), restored.capture_checkpoint()) is .None
+
+    // Mutating acked_control_seqs breaks checkpoint digest & is flagged by diff_snapshots!
+    let bad_cp = cp.clone()
+    bad_cp.acked_control_seqs.clear()
+    let bad_res = try bt.BehavioralSim.restore_checkpoint(bad_cp)
+    assert bad_res.is_err()
+    assert bt.diff_snapshots(cp, bad_cp) is .Some(d) && d.field_name == "acked_control_seqs"
+}
+
 test "BT2 keyed RNG worker-order independence, portable fixed trig, and canonical font/SVG digests" {
     // Worker A draws (domain=1, id=10) then (domain=2, id=20); Worker B draws in reverse order.
     let bank_a = bt.RngBank.new(0xABCD_EF01u64)
