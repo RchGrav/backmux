@@ -538,7 +538,9 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
 }
 
 void mux_render(struct mux *m) {
-    if (!m->sync_probed && isatty(STDOUT_FILENO) && (m->resident || mux_pane_here(m) > 1)) {
+    if (!m->sync_probed && isatty(STDOUT_FILENO) &&
+        (!m->assumed || m->resident || mux_pane_here(m) > 1 || m->fl != FL_NONE ||
+         (m->active && (mux_play_on(m, m->active) || mux_scroll_on(m, m->active))))) {
         m->sync_probed = true;
         (void)backmux_write_all(STDOUT_FILENO, "\033[?2026$p", 9);
     }

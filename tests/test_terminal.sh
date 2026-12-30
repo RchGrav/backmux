@@ -273,10 +273,10 @@ test_manager_click_selects_and_attaches() {
   "$BACKMUX_TEST_BIN" kill lk0 lkone lkterm >/dev/null 2>&1 || true
 }
 
-# The bar shows the recording's size, and a terminal too small for it
-# leaves it out.
+# The main bar keeps recording byte totals out of the passive footer; disk
+# usage belongs inside Record Manager.
 check_recording_size() {
-  "$BACKMUX_TEST_BIN" wait term --regex 'Saved [1-9][0-9]*[KMG]' --timeout 8000 >/dev/null || return 1
+  wait_gone term 'Saved ' || return 1
   "$BACKMUX_TEST_BIN" resize term 50 16 >/dev/null || return 1
   wait_gone term 'Saved ' || return 1
 }

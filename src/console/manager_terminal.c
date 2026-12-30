@@ -40,7 +40,9 @@ static int panel_loop(struct mux *m, struct backmux_event_watch *inventory, bool
     if (backmux_term_input_enter(STDIN_FILENO, BACKMUX_TERM_INPUT_RAW, &terminal) != 0) return -1;
     struct backmux_term_signals signals;
     backmux_term_signals_install(&signals, false);
-    static const char enter[] = "\033[?1049h", leave[] = "\033[?1002l\033[?1006l\033[?1004l\033[0 q\033[?25h\033[?1049l";
+    static const char enter[] = "\033[?1049h\033[?2026$p",
+                      leave[] = "\033[?2026l\033[?1002l\033[?1006l\033[?1004l\033[0 q\033[?25h\033[?1049l";
+    m->sync_probed = true;
     (void)backmux_write_all(STDOUT_FILENO, enter, sizeof(enter) - 1);
     int rc = 0;
     bool opening = true;

@@ -9,8 +9,8 @@ publish = false
 lab-fixtures = ["dep:fluitty-effects"]
 
 [dependencies]
-fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b", features = ["lab-fixtures"], optional = true }
-fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b", default-features = false }
+fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "5084a21846313ecf0c47ac3d0dc73e1ab11e02d8", features = ["lab-fixtures"], optional = true }
+fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "5084a21846313ecf0c47ac3d0dc73e1ab11e02d8", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -19,11 +19,11 @@ resvg = { version = "0.45.1", default-features = false }
 
 [dev-dependencies]
 png = "0.17.16"
-fluitty-core = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b" }
-fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b" }
-fluitty-render = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b" }
-fluitty-present = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b" }
-fluitty-scheduler = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b" }
+fluitty-core = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "5084a21846313ecf0c47ac3d0dc73e1ab11e02d8" }
+fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "5084a21846313ecf0c47ac3d0dc73e1ab11e02d8" }
+fluitty-render = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "5084a21846313ecf0c47ac3d0dc73e1ab11e02d8" }
+fluitty-present = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "5084a21846313ecf0c47ac3d0dc73e1ab11e02d8" }
+fluitty-scheduler = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "5084a21846313ecf0c47ac3d0dc73e1ab11e02d8" }
 
 [[test]]
 name = "e5_snow_decay_and_auto_cpu"

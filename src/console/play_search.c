@@ -81,7 +81,8 @@ static void rebuild_episodes(struct play_search *s) {
                                       : hits[i].at > hits[i - 1].at);
         if (take) s->episodes[s->episode_count++] = hits[i];
     }
-    if (s->episode_idx >= s->episode_count) s->episode_idx = 0;
+    if (s->landed && s->episode_count > 0) play_search_sync_at(s, s->hit.at);
+    else if (s->episode_idx >= s->episode_count) s->episode_idx = 0;
 }
 
 void play_search_sync_at(struct play_search *s, uint64_t at_ns) {
@@ -134,12 +135,18 @@ bool play_search_update(struct play_search *s) {
             return true;
         }
         play_search_sync_at(s, s->scope.center);
-        s->hit = s->episodes[s->episode_idx];
-        s->landed = true;
-        s->pending_seek = true;
-        s->want_auto_seek = false;
-        s->carry_ns = 0;
-        return true;
+        th_hit best = s->episodes[s->episode_idx];
+        bool closer = !s->landed ||
+                      abs_diff_u64(best.at, s->scope.center) < abs_diff_u64(s->hit.at, s->scope.center);
+        if (s->page.done) s->want_auto_seek = false;
+        if (closer) {
+            s->hit = best;
+            s->landed = true;
+            s->pending_seek = true;
+            s->carry_ns = 0;
+            return true;
+        }
+        return false;
     }
     if (s->page.done) {
         s->want_auto_seek = false;
@@ -319,6 +326,7 @@ uint64_t play_search_snap_time(struct play_search *s, uint64_t target_ns) {
     size_t idx = lo < n ? lo : n - 1;
     if (idx > 0 && abs_diff_u64(times[idx - 1], target_ns) <= abs_diff_u64(times[idx], target_ns))
         idx--;
+    s->scope.center = times[idx];
     play_search_sync_at(s, times[idx]);
     return times[idx];
 }

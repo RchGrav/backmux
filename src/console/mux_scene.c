@@ -119,7 +119,10 @@ static void cycle(struct mux *m, int dir) {
     struct mux_scene *s = &m->scene;
     switch (s->row) {
     case VISIBILITY: s->hidden = !s->hidden; break;
-    case CONDITIONS: s->choice = (s->choice + dir + MODE_COUNT) % MODE_COUNT; break;
+    case CONDITIONS:
+        s->choice = (s->choice + dir + MODE_COUNT) % MODE_COUNT;
+        if (s->choice != LOCAL || m->weather.monitoring) s->mode = s->choice;
+        break;
     case INTENSITY:
         if ((dir < 0 && s->percent > 20) || (dir > 0 && s->percent < 500))
             s->percent += dir * 20;

@@ -53,8 +53,13 @@ static bool take_frame(struct mux_play *pl) {
     int ask_rows = pl->pane->rows, ask_cols = pl->pane->cols;
     bool inset = pl->agent_view && play_agent_enabled(content_rows(pl->pane), pl->pane->cols);
     if (inset) play_agent_content_size(true, content_rows(pl->pane), pl->pane->cols, &ask_rows, &ask_cols);
-    if (!mux_play_async_ready(&pl->async, pl->moves.play, pl->at_ns, ask_rows, ask_cols)) return true;
-    const th_state *s = backmux_moves_state(&pl->moves, pl->at_ns, pl->at_ns < pl->through_ns,
+    uint64_t show_at = pl->at_ns;
+    if (!mux_play_async_ready(&pl->async, &pl->moves, pl->at_ns, ask_rows, ask_cols)) {
+        if (!pl->async.has_preview || !pl->moves.play) return true;
+        show_at = pl->async.preview_at;
+        pl->async.has_preview = false;
+    }
+    const th_state *s = backmux_moves_state(&pl->moves, show_at, show_at < pl->through_ns,
                                             ask_rows, ask_cols);
     if (!s) return false;
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
@@ -77,7 +82,7 @@ static bool take_frame(struct mux_play *pl) {
 static bool refresh_range(struct mux_play *pl, bool probe) {
     if (!pl->r) return false;
     if (pl->async.loader && !pl->src.link) {
-        if (probe) mux_play_async_refresh(&pl->async, pl->moves.play);
+        if (probe) mux_play_async_refresh(&pl->async, &pl->moves);
         if (th_reader_refresh(pl->r) != TH_OK) return false;
     } else if (!mux_th_refresh(&pl->src, pl->r, &pl->moves)) return false;
     if (!pl->run) (void)th_reader_run_count(pl->r, &pl->run);
@@ -251,11 +256,10 @@ static void toggle_play(struct mux *m, struct mux_play *pl) {
 
 static void shuttle_play(struct mux *m, struct mux_play *pl, int dir) {
     if (pl->vcr.mode != VCR_PLAYING) {
-        reset_scroll(pl);
         if (play_search_filtering(&pl->search) && play_search_frames(&pl->search, NULL) > 0)
             set_playhead(pl, play_search_start_play(&pl->search, pl->at_ns, dir));
-        else if (dir < 0 && pl->at_ns == pl->first_ns) set_playhead(pl, pl->bar_end_ns);
-        else if (dir > 0 && pl->at_ns == pl->through_ns) set_playhead(pl, pl->first_ns);
+        else if (dir < 0 && pl->at_ns == pl->first_ns) { reset_scroll(pl); set_playhead(pl, pl->bar_end_ns); }
+        else if (dir > 0 && pl->at_ns == pl->through_ns) { reset_scroll(pl); set_playhead(pl, pl->first_ns); }
     }
     vcr_shuttle(&pl->vcr, dir);
     pl->wall_ms = m->now;
@@ -340,7 +344,7 @@ void mux_play_find(struct mux *m) {
 static void show_search_hit(struct mux_play *pl) {
     int ask_r = content_rows(pl->pane), ask_c = pl->pane->cols;
     play_agent_content_size(pl->agent_view, ask_r, ask_c, &ask_r, &ask_c);
-    if (!mux_play_async_ready(&pl->async, pl->moves.play, pl->at_ns, ask_r, ask_c)) return;
+    if (!mux_play_async_ready(&pl->async, &pl->moves, pl->at_ns, ask_r, ask_c)) return;
     if (play_search_frame(&pl->search, pl->r, pl->moves.play, &pl->frame, &pl->cursor, ask_c, ask_r)) {
         pl->frame_cols = pl->pane->cols;
         pl->frame_rows = pl->pane->rows;
@@ -388,10 +392,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     if (n == 1 && play_jog_key(&pl->jog, k[0])) return true;
     if (n == 1 && k[0] == '?') {
         if (waiting) pl->start_at_first = false;
-        else {
-            if (pl->vcr.mode != VCR_PLAYING) reset_scroll(pl);
-            if (pl->at_ns == pl->first_ns) jump_to(pl, pl->bar_end_ns);
-        }
+        else if (pl->at_ns == pl->first_ns) jump_to(pl, pl->bar_end_ns);
         pl->vcr = (vcr_transport){VCR_PLAYING, -1, 8};
         pl->wall_ms = m->now;
         return true;
