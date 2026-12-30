@@ -19,6 +19,7 @@ struct compositor *comp_new(void) {
 
 void comp_free(struct compositor *c) {
     if (!c) return;
+    comp_protection_reset(c);
     free(c->exposed);
     free(c->paint.indices);
     free(c->paint.tags);
@@ -77,6 +78,7 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
         free(shown);
         return -1;
     }
+    comp_protection_reset(c);
     free(c->exposed);
     free(c->paint.indices);
     free(c->paint.tags);
@@ -147,7 +149,15 @@ void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
     c->overlay = c->reuse = false;
     c->view_count = c->edge_count = 0;
     c->layer = BM_LABEL;
-    while (c->paint.count) c->paint.tags[c->paint.indices[--c->paint.count]] = 0;
+    while (c->paint.count) {
+        size_t i = c->paint.indices[--c->paint.count];
+        c->paint.tags[i] = 0;
+        if (c->protection_slots) {
+            c->chrome[i] = false;
+            c->roles[i] = 0;
+            comp_protection_change(c, i);
+        }
+    }
     c->transient = base != NULL;
     memset(c->roles, 0, (size_t)c->rows * c->cols);
     memset(c->chrome, 0, (size_t)c->rows * c->cols * sizeof(*c->chrome));
@@ -198,9 +208,12 @@ void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int ro
                 cell.width = 1;
             }
             dst[fc] = cell;
-            if (c->overlay) comp_mark(c, (size_t)fr * c->cols + fc);
-            c->roles[(size_t)fr * c->cols + fc] = 0;
-            c->chrome[(size_t)fr * c->cols + fc] = c->overlay;
+            size_t i = (size_t)fr * c->cols + fc;
+            bool replaced = c->protection_slots && (c->chrome[i] || c->roles[i]);
+            c->roles[i] = 0;
+            c->chrome[i] = c->overlay;
+            if (c->overlay) comp_mark(c, i);
+            else if (replaced) comp_protection_change(c, i);
         }
     }
 }
@@ -354,3 +367,71 @@ void comp_sanitize_title(const char *in, char *out, size_t n) {
 #ifdef BACKMUX_TESTING
 #include "../../tests/legacy_compose_reference.h"
 #endif
+
+// Track net changes while the compositor already clears and draws each
+// journal entry. Repainting the original role cancels its pending removal.
+// Low bits hold a one-based index into the dense set, high bits the last
+// published chrome bit and role. At most one entry per display cell.
+enum { SLOT_BITS = 21, SLOT_MASK = (1u << SLOT_BITS) - 1 };
+_Static_assert(BACKMUX_TERM_MAX_DIM * BACKMUX_TERM_MAX_DIM <= SLOT_MASK, "protection slot overflow");
+
+static uint32_t protection_value(const struct compositor *c, size_t i) {
+    return ((uint32_t)c->roles[i] * 2 + c->chrome[i]) << SLOT_BITS;
+}
+
+void comp_protection_change(struct compositor *c, size_t i) {
+    uint32_t *slots = c->protection_slots, *changes = c->protection_changes;
+    uint32_t previous = slots[i] & ~SLOT_MASK;
+    uint32_t pos = slots[i] & SLOT_MASK;
+    if (previous != protection_value(c, i)) {
+        if (!pos) {
+            if (c->protection_count == c->protection_capacity) {
+                size_t cap = c->protection_capacity ? 2 * c->protection_capacity : 64;
+                if (cap > c->paint.capacity) cap = c->paint.capacity;
+                changes = realloc(changes, cap * sizeof(*changes));
+                if (!changes) {
+                    comp_protection_reset(c);
+                    return;
+                }
+                c->protection_changes = changes;
+                c->protection_capacity = cap;
+            }
+            changes[c->protection_count++] = (uint32_t)i;
+            slots[i] = previous | (uint32_t)c->protection_count;
+        }
+    } else if (pos) {
+        uint32_t last = changes[--c->protection_count];
+        changes[pos - 1] = last;
+        slots[last] = (slots[last] & ~SLOT_MASK) | pos;
+        slots[i] = previous;
+    }
+}
+
+void comp_protection_reset(struct compositor *c) {
+    free(c->protection_slots);
+    free(c->protection_changes);
+    c->protection_slots = c->protection_changes = NULL;
+    c->protection_count = c->protection_capacity = 0;
+}
+
+bool comp_protection_publish(struct compositor *c, struct bm_protection_delta *out) {
+    uint64_t base = c->protection_generation;
+    if (!c->protection_slots) {
+        size_t n = (size_t)c->rows * c->cols;
+        c->protection_slots = calloc(n, sizeof(uint32_t));
+        if (!c->protection_slots) return false;
+        base = 0;
+        for (size_t k = 0; k < c->paint.count; k++) {
+            size_t i = c->paint.indices[k];
+            c->protection_slots[i] = protection_value(c, i);
+        }
+    }
+    for (size_t k = 0; k < c->protection_count; k++) {
+        size_t i = c->protection_changes[k];
+        c->protection_slots[i] = protection_value(c, i);
+    }
+    if (!base || c->protection_count) c->protection_generation++;
+    *out = (struct bm_protection_delta){base, c->protection_generation, c->protection_changes, c->protection_count};
+    c->protection_count = 0;
+    return true;
+}

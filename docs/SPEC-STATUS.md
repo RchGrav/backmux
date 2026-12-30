@@ -219,3 +219,12 @@ and remote campaign caveats above still apply.
 
 The [Stage 2 verification report](unified-stage2-verification.md) records
 the merge commits, local test results, size exceptions and build warnings.
+
+### Retained protection follow-up (#226)
+
+**Verified locally on macOS.** The [pre-overlay journal](fluitty/integration.md#retained-scene-protection-226)
+updates the Rust-owned mask and roles by generation and cell index. Unchanged
+preparations on 30×100 and 300×100 grids copied 0 B of mask, roles and views,
+down from 6,000 B and 60,000 B of protection data. A new divider copied 2 B
+at either size. Native playback verification waits for live effects, a fresh
+source marker and the selected progress fill before sampling each seek.

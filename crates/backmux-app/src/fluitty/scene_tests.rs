@@ -26,6 +26,7 @@ fn request() -> Input {
         view_count: 0,
         display: std::ptr::null(),
         borders: std::ptr::null(),
+        protection: std::ptr::null(),
         percent: 100,
         severity: 0,
         snow: true,

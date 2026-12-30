@@ -512,11 +512,9 @@ impl Display {
         cols: u16,
         old: &[scene::View],
         views: &[scene::View],
-        ink: &mut Vec<usize>,
+        ink: Option<&mut Vec<usize>>,
         dirty: &mut Vec<usize>,
     ) -> Option<()> {
-        dirty.clear();
-        std::mem::swap(ink, dirty);
         if self.snapshot || views.is_empty() {
             dirty.clear();
             return Some(());
@@ -532,13 +530,22 @@ impl Display {
         if paint.indices.is_null() || paint.count > len {
             return None;
         }
-        for &index in unsafe { std::slice::from_raw_parts(paint.indices, paint.count) } {
-            if index as usize >= len {
-                return None;
+        // Hosts without explicit protection generations publish ownership
+        // through the sparse paint journal. Include removed ink as well.
+        if let Some(ink) = ink {
+            if dirty.is_empty() {
+                std::mem::swap(ink, dirty);
+            } else {
+                dirty.append(ink);
             }
-            ink.push(index as usize);
+            for &index in unsafe { std::slice::from_raw_parts(paint.indices, paint.count) } {
+                if index as usize >= len {
+                    return None;
+                }
+                ink.push(index as usize);
+            }
+            dirty.extend_from_slice(ink);
         }
-        dirty.extend_from_slice(ink);
         for ((src, prev), next) in sources.iter().zip(old).zip(views) {
             if prev.generation == next.generation {
                 continue;
@@ -569,8 +576,6 @@ impl Display {
                 }
             }
         }
-        dirty.sort_unstable();
-        dirty.dedup();
         Some(())
     }
 }

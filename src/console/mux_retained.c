@@ -51,6 +51,7 @@ void mux_begin_views(struct mux *m, struct pane **visible, int count) {
         c->paint.tags[i] = 0;
         c->chrome[i] = false;
         c->roles[i] = 0;
+        if (c->protection_slots) comp_protection_change(c, i);
         c->frame[i] = (struct backmux_cell){.ch = ' ', .width = 1,
                                            .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
         struct backmux_row_damage *d = &c->exposed[i / c->cols];
@@ -67,6 +68,7 @@ static void rail(struct mux *m, int row, int col) {
     if (m->comp->roles[index] == BM_DIVIDER) return;
     comp_put(m->comp, row, col, backmux_lines_piece(grid, col, row), &ST_SEP);
     m->comp->roles[index] = BM_DIVIDER;
+    if (m->comp->protection_slots) comp_protection_change(m->comp, index);
 }
 
 /* Shared edges take the heavier weight. Resolve the complete junction

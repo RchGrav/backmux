@@ -14,6 +14,13 @@ pub(in crate::fluitty) struct View {
 }
 
 impl View {
+    fn same_layout(self, other: Self) -> bool {
+        Self {
+            generation: other.generation,
+            ..self
+        } == other
+    }
+
     fn revision(self, epoch: u64) -> SourceRevision {
         SourceRevision {
             pane_id: self.id,
@@ -23,6 +30,29 @@ impl View {
             output_seq: self.generation,
         }
     }
+}
+
+// Source publication can change the generation of one pane without
+// changing any of its geometry or the other retained view descriptors.
+fn update_views(owned: &mut Vec<View>, views: &[View]) -> Option<usize> {
+    let mut bytes = 0;
+    owned.truncate(views.len());
+    for (old, &v) in owned.iter_mut().zip(views) {
+        if *old == v {
+            continue;
+        }
+        if old.same_layout(v) {
+            old.generation = v.generation;
+            bytes += std::mem::size_of::<u64>();
+        } else {
+            *old = v;
+            bytes += std::mem::size_of::<View>();
+        }
+    }
+    let added = &views[owned.len()..];
+    owned.try_reserve(added.len()).ok()?;
+    owned.extend_from_slice(added);
+    Some(bytes + std::mem::size_of_val(added))
 }
 
 impl Scene {
@@ -99,12 +129,11 @@ impl Scene {
         let resized = self.shape != (rows, cols);
         let layout = resized
             || self.views.len() != views.len()
-            || self.views.iter().zip(views).any(|(old, new)| {
-                View {
-                    generation: new.generation,
-                    ..*old
-                } != *new
-            });
+            || self
+                .views
+                .iter()
+                .zip(views)
+                .any(|(old, new)| !old.same_layout(*new));
         let rebuild = resized || self.source.clusters.len() > raw.len();
         if layout {
             self.layout_seq += 1;
@@ -239,9 +268,7 @@ impl Scene {
             });
         }
         if !stable {
-            self.views.clear();
-            self.views.try_reserve(views.len()).ok()?;
-            self.views.extend_from_slice(views);
+            update_views(&mut self.views, views)?;
         }
         if !dirty {
             return Some(edits);
@@ -278,28 +305,149 @@ impl Scene {
     }
 }
 
+#[repr(C)]
+pub(super) struct ProtectionDelta {
+    base: u64,
+    generation: u64,
+    indices: *const u32,
+    count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Copies {
+    mask_bytes: usize,
+    role_bytes: usize,
+    view_bytes: usize,
+    protection_visits: usize,
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_scene_copy_stats(handle: *const c_void, out: *mut Copies) -> bool {
+    // SAFETY: exclusive console thread, live sink and caller-owned destination.
+    let Some(scene) = (unsafe { handle.cast::<Sink>().as_ref() }).and_then(|s| s.scene.as_ref())
+    else {
+        return false;
+    };
+    if out.is_null() {
+        return false;
+    }
+    unsafe { out.write(scene.pending.copies) };
+    true
+}
+
 #[derive(Default)]
 pub(super) struct Pending {
     input: Option<Input>,
     views: Vec<View>,
     mask: Vec<bool>,
     borders: Vec<u8>,
+    shape: (u16, u16),
+    generation: Option<u64>,
+    copies: Copies,
 }
+
 impl Pending {
-    pub(super) fn queue(&mut self, input: &Input, views: &[View], mask: &[bool], borders: &[u8]) {
-        self.views.clear();
-        self.views.extend_from_slice(views);
-        self.mask.clear();
-        self.mask.extend_from_slice(mask);
-        self.borders.clear();
-        self.borders.extend_from_slice(borders);
+    pub(super) fn queued_for(&self, shape: (u16, u16)) -> bool {
+        self.input.is_some() && self.shape == shape
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.shape = (0, 0);
+        self.input = None;
+    }
+
+    fn update(&mut self, j: usize, mask: &[bool], borders: &[u8]) -> bool {
+        self.copies.protection_visits += 1;
+        let mut changed = false;
+        if self.mask[j] != mask[j] {
+            self.mask[j] = mask[j];
+            self.copies.mask_bytes += 1;
+            changed = true;
+        }
+        if j < borders.len() && self.borders[j] != borders[j] {
+            self.borders[j] = borders[j];
+            self.copies.role_bytes += 1;
+            changed = true;
+        }
+        changed
+    }
+
+    pub(super) unsafe fn queue(
+        &mut self,
+        input: &Input,
+        views: &[View],
+        shape: (u16, u16),
+        mask: &[bool],
+        borders: &[u8],
+        dirty: &mut Vec<usize>,
+    ) -> Option<()> {
+        self.copies = Copies::default();
+        // SAFETY: the host borrows both the descriptor and its index list
+        // for prepare only. The pending input below retains neither.
+        let delta = unsafe { input.protection.as_ref() };
+        let len = mask.len();
+        let cold = self.shape != shape
+            || self.borders.len() != borders.len()
+            || self.generation != delta.map(|d| d.base);
+        if let Some(d) = delta {
+            if d.generation == 0
+                || d.count > len
+                || (d.count > 0 && (d.indices.is_null() || d.generation == d.base))
+            {
+                return None;
+            }
+        }
+        if cold {
+            self.mask.clear();
+            self.mask.extend_from_slice(mask);
+            self.borders.clear();
+            self.borders.extend_from_slice(borders);
+            self.copies.mask_bytes = len;
+            self.copies.role_bytes = borders.len();
+            self.copies.protection_visits = len;
+        } else if let Some(d) = delta {
+            if d.count > 0 {
+                // SAFETY: d.count entries were validated above. Check each
+                // cell offset before indexing either protection plane.
+                for &index in unsafe { std::slice::from_raw_parts(d.indices, d.count) } {
+                    let j = index as usize;
+                    if j >= len {
+                        return None;
+                    }
+                    if self.update(j, mask, borders) {
+                        dirty.push(j);
+                    }
+                }
+            }
+        } else {
+            for &j in dirty.iter() {
+                if j < len {
+                    self.update(j, mask, borders);
+                }
+            }
+        }
+        // Resynchronizing a skipped publication must also reconsider old
+        // ownership, even if all program generations stayed unchanged.
+        if self.shape == shape && cold {
+            dirty.clear();
+            dirty.extend(0..len);
+        } else {
+            dirty.sort_unstable();
+            dirty.dedup();
+        }
+        self.shape = shape;
+        self.generation = delta.map(|d| d.generation);
+        self.copies.view_bytes = update_views(&mut self.views, views)?;
         self.input = Some(Input {
             views: std::ptr::null(),
             view_count: 0,
             display: std::ptr::null(),
             borders: std::ptr::null(),
+            protection: std::ptr::null(),
             ..*input
         });
+        Some(())
     }
 }
 
@@ -317,7 +465,7 @@ impl Scene {
         };
         let graph = &grid.desktop.as_ref()?.graph;
         let pending = std::mem::take(&mut self.pending);
-        if raw.len() != pending.mask.len() {
+        if pending.shape != (rows, cols) || raw.len() != pending.mask.len() {
             return None;
         }
         let result = self.commit_source(

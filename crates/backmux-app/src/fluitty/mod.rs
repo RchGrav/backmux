@@ -16,6 +16,12 @@ pub mod behavior_sync;
 mod scene;
 #[cfg(not(feature = "fx"))]
 #[no_mangle]
+extern "C" fn bm_scene_copy_stats(_: *const c_void, _: *mut c_void) -> bool {
+    false
+}
+
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
 extern "C" fn bm_scene_scroll(_: *mut c_void, _: i32, _: i32, _: i32, _: i32, _: i32) {}
 #[cfg(not(feature = "fx"))]
 #[no_mangle]

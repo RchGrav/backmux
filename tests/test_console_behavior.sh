@@ -13,6 +13,8 @@ see() { "$bm" wait host --regex "$1" --timeout 6000 || { "$bm" screenshot host -
 "$bm" config set wizard skipped
 "$bm" config set fx-location off
 "$bm" config set slide off
+# Both seeks are fractions of the complete pane run, including cold startup.
+started=$(python3 -c 'import time; print(time.monotonic_ns() // 1000000)')
 "$bm" detach --size 100 30 --name host -- "$bm" shell --name source /bin/sh
 see '≡'
 send --text 'echo PLAYBACK_SENTINEL' -k Enter
@@ -21,8 +23,16 @@ send -k C-Space e
 see Blizzard
 send -k b
 see '[⠂⠄⡀⠈⠐⠠⢀].*[⠂⠄⡀⠈⠐⠠⢀].*[⠂⠄⡀⠈⠐⠠⢀]'
-# Record a quiet stretch of terminal output with an evolving physical scene.
-"$bm" wait source --idle 2400 --timeout 6000
+# Start the quiet interval AFTER the first rendered effects. Otherwise source
+# idle can already have elapsed before the engine even attached. Ensure the
+# midpoint of the recording falls after this marker even under a cold build.
+send --text 'echo EFFECTS_ATTACHED' -k Enter
+"$bm" wait source --regex '^EFFECTS_ATTACHED' --timeout 10000
+see '^EFFECTS_ATTACHED'
+ready=$(python3 -c 'import time; print(time.monotonic_ns() // 1000000)')
+quiet=$((ready - started + 1200))
+if (( quiet < 2400 )); then quiet=2400; fi
+"$bm" wait source --idle "$quiet" --timeout "$((quiet + 6000))"
 test -s "$root/scene.fbeh"
 "$bm" screenshot host --text >"$root/live"
 if grep -F 'effects follower' "$root/live"; then exit 1; fi
@@ -38,7 +48,10 @@ see PAUSED
 # At 100 columns, seek spans columns 35–67. Read the row from the rendered bar.
 row=$("$bm" screenshot host --text | awk '/PAUSED/ { print NR-1; exit }')
 cut() {
-    send --mouse "click,$1,$row" --wait 120 --timeout 5000
+    send --mouse "click,$1,$row"
+    # Wait for the requested progress fill (33 cells over 32 intervals).
+    # A paused frame from the previous cut cannot satisfy this condition.
+    see "PAUSED[^█]*█{$(($1 - 35))}[^█]"
     "$bm" screenshot host --text >"$root/$2"
 }
 cut 52 first
@@ -46,7 +59,8 @@ cut 59 forward
 cut 52 reverse
 "$bm" screenshot source --text >"$root/program"
 # Removing the optional track must leave the original terminal recording usable.
-send -k Escape --wait 120 --timeout 5000
+send -k Escape
+see '^CLEARED'
 mv "$root/scene.fbeh" "$root/scene.saved"
 send -k C-Space -k ',' -k End
 see PAUSED

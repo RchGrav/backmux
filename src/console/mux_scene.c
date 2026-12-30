@@ -102,6 +102,11 @@ void mux_scene_prepare(struct mux *m) {
     };
     m->scene.living = m->scene.clear = m->scene.snowman = false;
     if (c->rows <= 0 || c->cols <= 0 || c->rows > UINT16_MAX || c->cols > UINT16_MAX) return;
+    struct bm_protection_delta delta;
+    if (input.clear) comp_protection_reset(c);
+    else if (input.view_count && (c->protection_slots || input.local || input.snow ||
+             input.rain > 0 || input.living || input.snowman) && comp_protection_publish(c, &delta))
+        input.protection = &delta;
     if (!bm_scene_prepare(m->presenter, &input, c->rows, c->cols, c->frame, c->chrome, backmux_marks)) {
         m->scene.mode = MANUAL_OFF;
         m->scene.behavior_attached = false;

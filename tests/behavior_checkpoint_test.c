@@ -243,6 +243,8 @@ static void retained_edit(void) {
     fprintf(stderr, "Retained source edit with both bars matched live follower and archive\n");
 }
 
+#include "behavior_protection.h"
+
 int backmux_cli_main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -262,6 +264,10 @@ int backmux_cli_main(int argc, char **argv) {
     fprintf(stderr, "Opposite winds differ in %zu cells at %d ms\n", differences, CUT);
     growth();
     retained_edit();
+    protection_case(30, true);
+    protection_case(300, true);
+    protection_case(30, false);
+    protection_case(300, false);
     living_type("living-start.pinot", 0, false, false);
     living_type("living-mid.pinot", 192, false, false);
     living_type("living-edit-start.pinot", 0, true, false);

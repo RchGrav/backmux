@@ -27,6 +27,37 @@ Press **Ctrl-Space e**. Choose **f** flurries, **s** snow, **h** heavy snow, **b
 * `fluitty/mod.rs` maps changed spans, marks, widths, colors, modes and protected chrome including opaque spaces. The active engine borrows the same output session by swapping it in for present_composed and restoring it before WriteAccepted. No parallel ANSI writer. Successful synchronous writes commit the shadow. No physical PresentationAck is fabricated. Resize resets the endpoint, resynchronizes geometry and cancels stale text leases. A plan error invalidates the baseline and drops the scene. Output failures propagate. S4 now uses the same HostOutputSession for inline attach, chat, Record Manager and layout restoration. See [the cutover report](s4.md).
 * Process capture remains upstream. GUI capture runs before decoration. Only explicit whole-display capture copies the completed scratch frame after successful presentation and applies compose_cells to that copy, retaining protected UI. The clean shadow and future slide sources stay separate. Capture costs a second composition. The enclosing terminal in a nested test sees all emitted bytes as ordinary child output.
 
+### Retained scene protection (#226)
+
+Before drawing selection, windows, the bottom bar and other overlays, the console
+publishes `bm_scene_input.protection`. The compositor tracks ownership changes
+as it clears and repaints cells. Restoring a cell's previous mask and role cancels
+the pending change. One 32-bit slot per display cell records the previous flags
+and the position in a reusable list of changed indices. The list grows with peak
+pending changes. These buffers are allocated on demand and released on resize,
+scene clear or compositor destruction.
+
+`bm_protection_delta` identifies the previous publication (`base`), the current
+nonzero `generation` and `count` flattened cell `indices`. The first base is zero.
+An unchanged generation carries no indices. Rust owns its mask, roles and view
+descriptors. A matching base updates only indexed bytes that changed. Initial
+attachment, a changed grid or role-plane size, or a missed generation requires a
+complete snapshot. A null delta uses the previous and current sparse pre-overlay
+paint journals. Callers using this path must index protected cells when painting.
+All pointers expire on return from `bm_scene_prepare`. Later UI writes affect
+terminal protection without creating physical ledges in the source.
+
+`bm_scene_copy_stats` returns counts for the last retained preparation, including
+view descriptor bytes and protection cells visited. These counts exclude terminal
+rendering and the compositor's own draw operations. The Linux review of
+`02755fcb` measured 6,000 B and 60,000 B copied on unchanged 30×100 and
+300×100 frames. On macOS the [C ABI test](../../tests/behavior_protection.h)
+measured 0 B for both planes and views at both sizes. A new divider copied
+one mask byte and one role byte. The indexed path visited zero then one cell.
+The fallback with a 100-cell name row visited 200 then 201 journal entries at
+both sizes. The test also checks removal, role-only changes, a superseding
+prepare, generation gaps, invalid offsets and the source under a late window.
+
 ## Behavioral recording and playback
 
 The default detached scene emits zero behavioral bytes. A console started with `BACKMUX_BEHAVIOR_SIDECAR=/private/path/demo.pinot` appends to `demo.fbeh` and uses that file for native replay. New files request mode 0600. The track contains glyphs from the displayed console, potentially spanning multiple programs. Protect it as terminal output. The value `1` selects in-memory following and native lookup of the selected pane's own recording. The terminal transport and its search, copy and selection data stay independent.

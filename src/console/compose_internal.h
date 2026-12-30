@@ -23,6 +23,10 @@ struct compositor {
     struct bm_perimeter edges[72];
     size_t edge_count;
     struct bm_paint paint;
+    /* Optional pre-overlay protection journal for an active retained scene. */
+    uint32_t *protection_slots, *protection_changes;
+    size_t protection_count, protection_capacity;
+    uint64_t protection_generation;
     uint16_t layer;
     size_t view_count;
     bool transient, reuse;
@@ -34,7 +38,12 @@ struct compositor {
     struct term_state term;
 };
 
+void comp_protection_change(struct compositor *c, size_t i);
+void comp_protection_reset(struct compositor *c);
+bool comp_protection_publish(struct compositor *c, struct bm_protection_delta *out);
+
 static inline void comp_mark(struct compositor *c, size_t i) {
+    if (!c->overlay && c->protection_slots) comp_protection_change(c, i);
     if (!c->paint.tags[i]) c->paint.indices[c->paint.count++] = (uint32_t)i;
     c->paint.values[i] = c->frame[i];
     c->paint.tags[i] = c->layer ? c->layer : BM_LABEL;

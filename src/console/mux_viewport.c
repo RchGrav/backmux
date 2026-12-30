@@ -207,6 +207,17 @@ void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snaps
             memset(comp->roles + offset, 0, hi - lo);
             memset(comp->chrome + offset, comp->overlay, (hi - lo) * sizeof(bool));
         }
+        /* Only earlier paint commands can be covered by a full viewport
+         * blit. Reconcile those indices without scanning the cleared rows. */
+        if (!comp->overlay && comp->protection_slots) {
+            for (size_t k = 0; k < comp->paint.count; ++k) {
+                size_t i = comp->paint.indices[k];
+                int y = i / c_cols, x = i % c_cols;
+                if (x >= lo && x < hi && y >= p->row && y < p->row + p->rows)
+                    comp_protection_change(comp, i);
+                if (!comp->protection_slots) break;
+            }
+        }
     }
     for (int r = 0; r < (int)vp.visible_rows; r++) {
         int fr = p->row + (int)vp.dst_y + r;

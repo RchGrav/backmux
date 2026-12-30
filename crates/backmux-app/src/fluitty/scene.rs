@@ -45,6 +45,7 @@ pub(super) struct Input {
     view_count: usize,
     display: *const retained::Display,
     borders: *const u8,
+    protection: *const surfaces::ProtectionDelta,
 }
 
 pub(super) struct Scene {
@@ -318,6 +319,11 @@ unsafe extern "C" fn bm_scene_prepare(
             // SAFETY: owned by the compositor for this synchronous call.
             unsafe { std::slice::from_raw_parts(input.views, input.view_count) }
         };
+        // If another prepare supersedes a queued frame before presentation,
+        // keep its small ownership delta until the graph actually commits.
+        if !scene.pending.queued_for((rows, cols)) {
+            scene.dirty.clear();
+        }
         // SAFETY: live source and paint arrays are borrowed from mux_scene_prepare.
         if let Some(display) = unsafe { input.display.as_ref() } {
             display.source_damage(
@@ -325,21 +331,26 @@ unsafe extern "C" fn bm_scene_prepare(
                 cols,
                 &scene.views,
                 views,
-                &mut scene.ink,
+                input.protection.is_null().then_some(&mut scene.ink),
                 &mut scene.dirty,
             )?;
         }
         // Hold only owned metadata until the current retained revision is
         // committed. Chrome drawn after this point cannot become a ledge.
         if !views.is_empty() && !input.display.is_null() {
-            scene.pending.queue(
-                input,
-                views,
-                unsafe { std::slice::from_raw_parts(mask, len) },
-                borders,
-            );
-            return Some(());
+            // SAFETY: the optional delta and indices expire with this call.
+            return unsafe {
+                scene.pending.queue(
+                    input,
+                    views,
+                    (rows, cols),
+                    std::slice::from_raw_parts(mask, len),
+                    borders,
+                    &mut scene.dirty,
+                )
+            };
         }
+        scene.pending.invalidate();
         scene.commit_source(
             input,
             views,

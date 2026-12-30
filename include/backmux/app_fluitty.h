@@ -68,6 +68,18 @@ struct bm_surface_view {
     int32_t row, col, rows, cols;
     bool alternate;
 };
+/* Changes in the pre-overlay mask and roles since base. Nonzero generations
+ * identify a complete snapshot. Indices are borrowed for prepare only. */
+struct bm_protection_delta {
+    uint64_t base, generation;
+    const uint32_t *indices;
+    size_t count;
+};
+struct bm_scene_copies {
+    size_t mask_bytes, role_bytes, view_bytes, protection_visits;
+};
+/* Last retained prepare, excluding the later terminal presentation. */
+bool bm_scene_copy_stats(const void *session, struct bm_scene_copies *out);
 struct bm_scene_input {
     int64_t now;
     float wind, celsius, rain;
@@ -81,6 +93,8 @@ struct bm_scene_input {
     size_t view_count;
     const struct bm_display *display;
     const uint8_t *borders; /* borrowed cols × (rows - bar) role mask or NULL */
+    /* NULL uses the previous and current pre-overlay paint journals. */
+    const struct bm_protection_delta *protection;
 };
 /* With display and nonempty views, prepare queues owned metadata.
  * Attach or drain behavior after bm_present_frame commits that source. */

@@ -84,6 +84,15 @@ assert [seed[:2] for seed in world['backmux_source'][1]] == [[1024, 'A']]
 edit, = (r['payload']['LayoutOrSupportChange'] for tag, r in retained
          if tag == 1 and 'LayoutOrSupportChange' in r['payload'])
 assert [seed[:2] for seed in edit['edits']] == [[1024, 'Z']]
+protection = list(records('protection.fbeh', 46))
+initial, = (r for tag, r in protection if tag == 3)
+world = json.loads(bytes(initial['snapshot_payload']))
+assert [seed[:2] for seed in world['backmux_source'][1]] == [[1024, 'T']]
+edits = [r['payload']['LayoutOrSupportChange']['edits'] for tag, r in protection
+         if tag == 1 and 'LayoutOrSupportChange' in r['payload']]
+assert [[seed[0] for seed in batch] for batch in edits] == [[1025], [1025], [1025]], edits
+assert edits[0][0][1] == '|' and edits[1][0][1] == '\0'
+assert edits[0][0][3] != edits[1][0][3] and edits[2][0][3] == 0
 tracks = {stem: checkpoints(stem + '.fbeh') for stem in ('left', 'right')}
 left, right = (track[4192] for track in tracks.values())
 for payload, _ in (left, right):
