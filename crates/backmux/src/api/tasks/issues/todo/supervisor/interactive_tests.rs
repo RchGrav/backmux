@@ -1,5 +1,6 @@
 //! Real scheduling and accounting integration without dispatching live messages.
 use super::*;
+use crate::api::tasks::issues::todo::attribution_queries;
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -62,7 +63,7 @@ fn scoped_claims_bind_two_attempts_to_one_persistent_agent_in_local_worktrees() 
         [j.summary(3).unwrap(), j.summary(4).unwrap()]
     };
     fs::write(repo.join("WORKFLOW.md"), format!(
-        "---\ntracker:\n  kind: backmux\n  include_ids: [1, 2, 3]\n  required_labels: [backmux-next]\nworkspace:\n  root: {}\n  strategy: git-worktree\n  integration_ref: dev\n  local_only: true\npool:\n  - name: persistent-astra\n    existing_agent: amber_sentinel\n    provider: openai\n    model: gpt-6-astra\n    reasoning_effort: high\n    max_concurrent: 8\n---\nImplement the selected task locally.\n",
+        "---\ntracker:\n  kind: backmux\n  include_ids: [1, 2, 3]\n  required_labels: [backmux-next]\nworkspace:\n  root: {}\n  strategy: git-worktree\n  integration_ref: dev\n  local_only: true\npool:\n  - name: codex-persistent\n    existing_agent: amber_sentinel\n    provider: openai\n    model: gpt-6-astra\n    reasoning_effort: high\n    max_concurrent: 8\n---\nImplement the selected task locally.\n",
         root.join("worktrees").display()
     )).unwrap();
     let args = json!({"tickets":[1,2,3,4],"labels":"!legacy"});
@@ -103,6 +104,21 @@ fn scoped_claims_bind_two_attempts_to_one_persistent_agent_in_local_worktrees() 
         assert_eq!(git(&claim.workspace, &["rev-parse", "HEAD"]), original_head);
         assert!(claim.workspace.join(".git").is_file());
         let j = open(&path, false).unwrap();
+        let claimed = attribution_queries::query_performance(
+            &j,
+            None,
+            None,
+            &json!({"by":"assignment","issue_id":id}),
+        )
+        .unwrap();
+        let assignment = &claimed["assignments"][0];
+        for field in ["provider", "resolved_model", "reasoning_effort"] {
+            assert_eq!(assignment["missing_observations"][field], 1, "{claimed}");
+        }
+        let targets = &assignment["attempts"][0]["metrics"];
+        assert_eq!(targets["target_provider"], "openai");
+        assert_eq!(targets["target_model"], "gpt-6-astra");
+        assert_eq!(targets["target_effort"], "high");
         let claimed_ms: i64 =
             j.db.query_row(
                 "SELECT started_ms FROM todo_runs WHERE run=?",
@@ -121,8 +137,7 @@ fn scoped_claims_bind_two_attempts_to_one_persistent_agent_in_local_worktrees() 
                 None,
                 &json!({
                     "id":id,"run":claim.run,"proc_id":"0123456789ab","persistent":true,
-                    "start_ns":start,"started_ms":start/1_000_000,"workspace":claim.workspace,"provider":"openai",
-                    "model":"gpt-6-astra","reasoning_effort":"high"
+                    "start_ns":start,"started_ms":start/1_000_000,"workspace":claim.workspace
                 }),
             )?;
             j.write_ticket(
@@ -192,6 +207,52 @@ fn scoped_claims_bind_two_attempts_to_one_persistent_agent_in_local_worktrees() 
             (format!("recording:0123456789ab@{start}..{end}"), start, end)
         );
         assert_eq!(j.summary(id).unwrap()["assignee"], "amber_sentinel");
+        let report = attribution_queries::query_performance(
+            &j,
+            None,
+            None,
+            &json!({"by":"assignment","issue_id":id}),
+        )
+        .unwrap();
+        for field in ["provider", "resolved_model", "reasoning_effort"] {
+            assert_eq!(
+                report["assignments"][0]["missing_observations"][field], 1,
+                "{report}"
+            );
+        }
+        // An explicit later runtime report fills observations, without rewriting routing intent.
+        j.transaction(|| {
+            binding::bind(
+                &j,
+                None,
+                &json!({"run":claim.run,
+            "provider":"google","model":"gemini-observed","reasoning_effort":"medium"}),
+            )
+        })
+        .unwrap();
+        j.transaction(|| {
+            binding::bind(
+                &j,
+                None,
+                &json!({"run":claim.run,
+            "input_tokens":id*100,"cache_read_tokens":id*10,"output_tokens":id*20}),
+            )
+        })
+        .unwrap();
+        let report = attribution_queries::query_performance(
+            &j,
+            None,
+            None,
+            &json!({"by":"assignment","issue_id":id}),
+        )
+        .unwrap();
+        let measured = &report["assignments"][0]["attempts"][0];
+        assert_eq!(measured["provider"], "google");
+        assert_eq!(measured["resolved_model"], "gemini-observed");
+        assert_eq!(measured["reasoning_effort"], "medium");
+        for field in ["target_provider", "target_model", "target_effort"] {
+            assert_eq!(measured["metrics"][field], targets[field]);
+        }
         runs.push(claim.run);
     }
     let j = open(&path, false).unwrap();

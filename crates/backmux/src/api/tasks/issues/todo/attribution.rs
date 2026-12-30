@@ -343,11 +343,8 @@ pub(super) fn upsert_attempt(
     let res_model = clean_opt(inp.resolved_model.as_deref());
     let mod_ver = clean_opt(inp.model_version.as_deref());
     let effort = clean_opt(inp.reasoning_effort.as_deref());
-    let provider = burn::infer_provider(
-        inp.provider.as_deref(),
-        harness.as_deref(),
-        res_model.as_deref(),
-    );
+    // A configured harness or model target cannot establish the actual provider.
+    let provider = clean_opt(inp.provider.as_deref()).map(|s| s.to_ascii_lowercase());
     let (auto_fam, auto_comp) = routing::classify_issue_family_and_complexity(j, inp.issue, role);
     let task_family =
         clean_opt(inp.task_family.as_deref()).or_else(|| existing_id.is_none().then_some(auto_fam));

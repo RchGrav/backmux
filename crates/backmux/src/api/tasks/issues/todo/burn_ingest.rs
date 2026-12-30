@@ -1,8 +1,8 @@
 //! Idempotent cumulative-counter epoch differencing & quota-pool ingestion
 //! engine (`P2` / `#204`).
 use super::burn::{
-    default_quota_pool, effective_cumulative_total, infer_provider, resolve_counter_key,
-    IngestReceipt, UsageObservation, MAX_QUOTA_SAMPLE_ROWS, MAX_TOKEN_INCREMENT_ROWS,
+    default_quota_pool, effective_cumulative_total, resolve_counter_key, IngestReceipt,
+    UsageObservation, MAX_QUOTA_SAMPLE_ROWS, MAX_TOKEN_INCREMENT_ROWS,
 };
 use super::*;
 
@@ -192,23 +192,21 @@ fn ingest_observation_inner(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| existing.as_ref().and_then(|e| e.model.clone()));
     let previous_provider = existing.as_ref().and_then(|e| e.provider.clone());
-    let provider = if obs.provider.is_some() || obs.model.is_some() {
-        infer_provider(
-            obs.provider.as_deref(),
-            harness.as_deref(),
-            model.as_deref(),
-        )
-    } else {
-        previous_provider
-            .clone()
-            .or_else(|| infer_provider(None, harness.as_deref(), model.as_deref()))
-    };
+    // Preserve reported identity across partial reports; never infer it from
+    // the configured harness or routing pool when only tokens were observed.
+    let provider = obs
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .or_else(|| previous_provider.clone());
     let quota_pool = obs
         .quota_pool
         .clone()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
-            (provider == previous_provider)
+            (previous_provider.is_none() || provider == previous_provider)
                 .then(|| existing.as_ref().and_then(|e| e.quota_pool.clone()))
                 .flatten()
         })

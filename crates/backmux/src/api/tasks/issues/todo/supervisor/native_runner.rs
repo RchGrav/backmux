@@ -364,9 +364,7 @@ pub(super) fn launch(live: &mut Live, c: &Context, wake: &Notification) -> Resul
     };
 
     let mut bind_args = json!({"id":live.claim.id,"run":live.claim.run,
-        "persona":live.claim.plan["persona_id"],"provider":live.claim.plan["provider"],
-        "reasoning_effort":live.claim.plan["reasoning_effort"],"harness":agent_name,
-        "persistent":false,"metrics":{"requested_model":live.claim.plan["target_model"]}});
+        "persona":live.claim.plan["persona_id"],"harness":agent_name,"persistent":false});
     if live.remote.is_none() {
         binding::prepare_measurements(c.path, &mut bind_args)?;
     }
@@ -449,19 +447,13 @@ fn ingest_quota_file(c: &Context, live: &Live) -> bool {
                 run: Some(live.claim.run),
                 issue: Some(live.claim.id),
                 harness: Some(agent.to_string()),
-                provider: val["provider"]
-                    .as_str()
-                    .or_else(|| live.claim.plan["provider"].as_str())
-                    .map(str::to_string),
+                provider: val["provider"].as_str().map(str::to_string),
                 model: val["model"]
                     .as_str()
                     .or_else(|| val["resolved_model"].as_str())
                     .map(str::to_string),
                 model_version: val["model_version"].as_str().map(str::to_string),
-                reasoning_effort: val["reasoning_effort"]
-                    .as_str()
-                    .or_else(|| live.claim.plan["reasoning_effort"].as_str())
-                    .map(str::to_string),
+                reasoning_effort: val["reasoning_effort"].as_str().map(str::to_string),
                 quota_pool: val["quota_pool"]
                     .as_str()
                     .or_else(|| live.claim.plan["quota_pool"].as_str())

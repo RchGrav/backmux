@@ -203,7 +203,12 @@ pub(super) fn seed_run_baseline(
     let persona_id = metadata.persona_id.as_deref();
     let harness = metadata.harness.as_deref();
     let model = metadata.model.as_deref();
-    let prov = infer_provider(metadata.provider.as_deref(), harness, model);
+    let prov = metadata
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
     let qpool = default_quota_pool(metadata.quota_pool.as_deref(), prov.as_deref(), harness);
     let _ = j.db.execute(
         "INSERT OR IGNORE INTO todo_counter_state(

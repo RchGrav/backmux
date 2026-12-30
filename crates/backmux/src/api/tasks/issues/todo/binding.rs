@@ -222,10 +222,13 @@ pub(super) fn bind(j: &Journal, store: Option<&Path>, x: &Value) -> Result<Value
             "handoff"
         }
     });
-    if !matches!(
-        status,
-        "running" | "handoff" | "failed" | "stopped" | "blocked" | "done"
-    ) {
+    // Metadata-only reports preserve supervisor-owned continuation/retry states.
+    if x.get("status").is_some()
+        && !matches!(
+            status,
+            "running" | "handoff" | "failed" | "stopped" | "blocked" | "done"
+        )
+    {
         return Err(invalid("Unsupported attempt status."));
     }
     if status == "running" && (end.is_some() || finished_ms.is_some()) {

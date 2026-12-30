@@ -34,7 +34,7 @@ while True:
             raise RuntimeError(str(reply))
         return reply["data"]
     api("todo.bind_run", run=run, input_tokens=ticket*100, cache_read_tokens=ticket*200,
-        output_tokens=ticket*30, provider="openai", model="fixture-native", reasoning_effort="high")
+        output_tokens=ticket*30)
     api("todo.update", id=ticket, action="state", state="Supervisor Review")
     print("ATTEMPT_DONE_%d" % ticket, flush=True)
 '''
@@ -91,7 +91,7 @@ agent:
   max_concurrent_agents: 1
   turn_timeout_ms: 20000
 pool:
-  - name: fixture-pool
+  - name: codex-pool
     existing_agent: persistent-fixture
     model: gpt-6-astra
     provider: openai
@@ -125,8 +125,31 @@ Complete {{{{ issue.identifier }}}} in the supplied workspace.
                 assert run["tokens"]["cache_read_tokens"] == ticket * 200, run
                 assert run["tokens"]["output_tokens"] == ticket * 30, run
                 assert Path(run["workspace"]).is_dir(), run
+                assert run["resolved_model"] is None, run
+                assert run["provider"] is None, run
+                assert run["reasoning_effort"] is None, run
+                targets = run["binding"]["metrics"]
+                assert targets["target_model"] == "gpt-6-astra", run
+                assert targets["target_provider"] == "openai", run
+                assert targets["target_effort"] == "high", run
+                report = api("todo.performance", by="assignment", issue_id=ticket)["assignments"][0]
+                assert report["missing_observations"]["resolved_model"] == 1, report
+                assert report["missing_observations"]["provider"] == 1, report
+                assert report["missing_observations"]["reasoning_effort"] == 1, report
+            # Later explicit runtime evidence may differ from the routed target.
+            observed = runs[0]
+            api("todo.bind_run", run=observed["run"], provider="google",
+                model="gemini-observed", reasoning_effort="medium")
+            api("todo.bind_run", run=observed["run"], input_tokens=observed["id"] * 100)
+            observed = api("todo.runs", id=observed["id"])["runs"][0]
+            assert observed["provider"] == "google", observed
+            assert observed["resolved_model"] == "gemini-observed", observed
+            assert observed["reasoning_effort"] == "medium", observed
+            assert observed["binding"]["metrics"]["target_model"] == "gpt-6-astra", observed
+            report = api("todo.performance", by="assignment", issue_id=observed["id"])["assignments"][0]
+            assert report["missing_observations"]["resolved_model"] == 0, report
             assert not api("todo.runs", id=legacy)["runs"]
-            print("PASS: two scoped attempts, one persistent process, isolated worktrees and usage, supervisor stop preserves process")
+            print("PASS: two scoped attempts, one persistent process, isolated worktrees and usage, targets distinct from observations, supervisor stop preserves process")
         finally:
             cli("todo", "stop", check=False)
             cli("stop", "fixture-supervisor", check=False)

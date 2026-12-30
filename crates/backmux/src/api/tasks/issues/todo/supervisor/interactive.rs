@@ -150,8 +150,7 @@ fn run(
             .unwrap_or(""),
     );
     let mut binding = json!({"id":claim.id,"run":claim.run,"proc_id":proc_id,
-        "workspace":claim.workspace,"persona":name,"provider":claim.plan["provider"],
-        "model":claim.plan["target_model"],"reasoning_effort":claim.plan["reasoning_effort"],
+        "workspace":claim.workspace,"persona":name,
         "start_ns":super::super::binding::now_ns(),"host":machine,"persistent":true});
     if !claim.plan["persona_id"].is_null() {
         binding["persona"] = claim.plan["persona_id"].clone();

@@ -383,3 +383,35 @@ fn reviewer_usage_update_does_not_replace_bound_worker_persona() {
         "ag_aaaa11112222"
     );
 }
+
+#[test]
+fn late_runtime_evidence_preserves_supervisor_status() {
+    let j = journal(1);
+    let bound = bind(
+        &j,
+        json!({"id":1,"proc_id":"012345abcdef",
+        "start_ns":1000000000_i64,"end_ns":2000000000_i64}),
+    );
+    let run = bound["run"].as_i64().unwrap();
+    for status in ["continuation", "retry", "interrupted"] {
+        j.db.execute(
+            "UPDATE todo_runs SET status=?1 WHERE run=?2",
+            params![status, run],
+        )
+        .unwrap();
+        bind(
+            &j,
+            json!({"run":run,"provider":"google","model":"gemini-observed",
+            "reasoning_effort":"medium"}),
+        );
+        let stored: String =
+            j.db.query_row("SELECT status FROM todo_runs WHERE run=?", [run], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, status);
+    }
+    assert!(j
+        .transaction(|| binding::bind(&j, None, &json!({"run":run,"status":"unsupported"})))
+        .is_err());
+}

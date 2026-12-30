@@ -308,3 +308,21 @@ fn explicit_zero_reset_supplies_a_baseline_for_later_components() {
     assert_eq!(receipt.counter_epoch, 2);
     assert_eq!(receipt.delta_total, 15);
 }
+
+#[test]
+fn provider_case_change_preserves_custom_quota_pool() {
+    let (_dir, j) = journal();
+    let mut first = counter(10_000, 100);
+    first.provider = Some("OpenAI".into());
+    first.quota_pool = Some("paid-account".into());
+    first.remaining_pct = Some(80.0);
+    observe(&j, first);
+    let mut second = counter(20_000, 200);
+    second.provider = Some("openai".into());
+    second.remaining_pct = Some(70.0);
+    observe(&j, second);
+    let pools = burn_rollup::compute_quota_pools(&j, &[], 20_000).unwrap();
+    assert_eq!(pools.len(), 1);
+    assert_eq!(pools[0].quota_pool, "paid-account");
+    assert_eq!(pools[0].remaining_pct, Some(70.0));
+}

@@ -140,6 +140,14 @@ agents use `existing_agent: name@peer` and an explicit remote workspace; these
 require a workflow without `local_only: true`. A remote existing agent does not
 turn local worktree provisioning into a remote clone operation.
 
+Routing intent is recorded in attempt metrics as `target_provider`,
+`target_model` and `target_effort`. It never populates the observed `provider`,
+`resolved_model` or `reasoning_effort`: those require reported runtime evidence.
+A tokens-only report leaves all three unknown, and performance reports count
+these missing observations. Later explicit reports can differ from the target
+without rewriting it. Harness names and configured quota pools do not establish
+runtime identity.
+
 Provider/model configuration is explicit; a model string does not install or
 authorize its harness. Pool routing applies the configured role, observed
 capacity, task complexity and quality-first rules. Helium is restricted to

@@ -124,3 +124,7 @@ supervisor preserved the agent. Regression tests cover local coupled worktrees,
 quality/quota routing, lease crash release, recovered baseline imports, review/
 coin attribution, and closed-interval replay. Full workspace tests and strict
 Clippy passed; CLI help was rendered at 80×24 and 120×40 through Backmux.
+Gate 1 exposed routed settings being counted as runtime observations. Regression
+coverage now checks tokens-only reports leave provider/model/effort unknown,
+retain separate target metrics, and accept later explicit runtime evidence.
+Historical rows without observation provenance are not automatically rewritten.

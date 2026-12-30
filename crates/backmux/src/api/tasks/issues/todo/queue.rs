@@ -184,10 +184,9 @@ impl Journal {
                 persona_selector: x["persona_id"].as_str().map(str::to_string),
                 role: Some(role.clone()),
                 harness: Some(agent.to_string()),
-                provider: x["provider"].as_str().map(str::to_string),
-                resolved_model: None,
-                model_version: None,
-                reasoning_effort: x["reasoning_effort"].as_str().map(str::to_string),
+                // Routing intent is not an observation of the running harness.
+                metrics: Some(json!({"target_provider":x["provider"],
+                    "target_model":x["target_model"],"target_effort":x["reasoning_effort"]})),
                 task_family: x["task_family"].as_str().map(str::to_string),
                 complexity: x["complexity"].as_str().map(str::to_string),
                 started_ms: Some(started_ts),
@@ -206,8 +205,11 @@ impl Journal {
             &burn::UsageObservation {
                 persona_id: x["persona_id"].as_str().map(str::to_string),
                 harness: Some(agent.to_string()),
-                provider: x["provider"].as_str().map(str::to_string),
-                quota_pool: x["quota_pool"].as_str().map(str::to_string),
+                quota_pool: burn::default_quota_pool(
+                    x["quota_pool"].as_str(),
+                    x["provider"].as_str(),
+                    Some(agent),
+                ),
                 // Configured target is not evidence of the model that actually ran.
                 ..Default::default()
             },
