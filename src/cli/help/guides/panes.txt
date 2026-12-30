@@ -245,6 +245,10 @@ to limit depth or Soil for gradual infiltration. Water flow can cross
 panes, stay within each pane or seep through glyphs. Use Inhabitants
 to toggle birds, aircraft and aquatic life.
 Drag Animation speed to set the shared motion preference.
+Smooth scrolling starts off. Turn it on to animate rows as they move
+inside a pane. Turning it off restores native text immediately.
+Selection and copying use the original text throughout.
+Reset world leaves this preference unchanged.
 Press v to hide or show the running world, w to open Local weather or
 x to reset the world and remove accumulated snow, water and ice.
 

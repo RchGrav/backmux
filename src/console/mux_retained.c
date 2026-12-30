@@ -4,6 +4,47 @@
 #include "mux.h"
 #include "compose_internal.h"
 
+/* Slots are overwritten in painter order. Only animate a translation of
+ * the same visible pane at the same geometry in consecutive frames. */
+static void motion(struct mux *m, const struct pane *p, uint64_t base, struct backmux_row_shift shift) {
+    struct compositor *c = m->comp;
+    if (!shift.offset || c->scroll_conflict || c->view_count >= c->previous_view_count ||
+        m->dry || m->zooming || m->assumed || c->transient || p->pan_up || p->pan_right ||
+        p->row < 0 || p->col < 0 || p->row + p->rows > c->rows || p->col + p->cols > c->cols) return;
+    const struct bm_surface_view *prev = &c->views[c->view_count];
+    if (!prev->id || prev->id != backmux_screen_surface_id(p->scr) ||
+        prev->row != p->row || prev->col != p->col || prev->rows != p->rows || prev->cols != p->cols ||
+        (base && prev->generation != base)) return;
+    if (c->scroll.id) {
+        c->scroll_conflict = true;
+        c->scroll.id = 0;
+        return;
+    }
+    c->scroll = (struct bm_scroll_motion){prev->id, base, p->row + shift.top, p->col,
+                                         p->row + shift.end, p->col + p->cols, shift.offset};
+}
+
+void mux_live_motion(struct mux *m, const struct pane *p, uint64_t base) {
+    struct compositor *c = m->comp;
+    const struct bm_source *prev = &c->sources[c->view_count];
+    if (c->wheel_return_id && !prev->height && prev->id == c->wheel_return_id) {
+        motion(m, p, 0, (struct backmux_row_shift){0, p->rows, -c->wheel_return_rows});
+    } else if (base && prev->height && prev->generation == base) {
+        motion(m, p, base, backmux_screen_row_shift(p->scr));
+    }
+}
+
+void mux_history_motion(struct mux *m, const struct pane *p, uint64_t from, uint64_t to) {
+    /* Opposite wheel ticks can cross live and reopen history before one
+     * presentation. The origin is still the last displayed history page. */
+    if (m->comp->wheel_return_id && m->comp->wheel_return_id == backmux_screen_surface_id(p->scr))
+        from = (uint64_t)m->comp->wheel_return_rows;
+    uint64_t distance = to > from ? to - from : from - to;
+    if (!distance || p->rows <= 0 || distance >= (uint64_t)p->rows) return;
+    int shift = to > from ? (int)distance : -(int)distance;
+    motion(m, p, 0, (struct backmux_row_shift){0, p->rows, shift});
+}
+
 void mux_snapshot_view(struct compositor *c, const struct pane *p, int64_t now) {
     if (!p) {
         comp_begin(c, NULL);
@@ -47,7 +88,7 @@ void mux_begin_views(struct mux *m, struct pane **visible, int count) {
     }
     c->overlay = false;
     c->reuse = true;
-    c->view_count = c->edge_count = 0;
+    comp_begin_views(c);
     c->layer = BM_LABEL;
     memset(c->exposed, 0, c->rows * sizeof(*c->exposed));
     while (c->paint.count) {

@@ -267,7 +267,7 @@ void recording_player_growth(struct recording_player *p) {
         th_reader_run_count(p->recording.reader, &runs) != TH_OK || p->run != runs) return;
     if (p->async.loader) {
         if (p->async.loading || !p->recording.moves.play) return;
-        mux_play_async_refresh(&p->async, p->recording.moves.play);
+        mux_play_async_refresh(&p->async, &p->recording.moves);
     } else backmux_moves_refresh(&p->recording.moves);
     if (th_play_select_run(p->recording.reader, p->recording.moves.play, p->run, &start, &end) == TH_OK)
         p->end = end;
@@ -343,14 +343,12 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
         if (key[0] == ',' || key[0] == '.') {
             int dir = key[0] == '.' ? 1 : -1;
             if (!recording_player_moving(p)) {
-                reset_scroll(p);
-                if (dir < 0 && p->at == low(p)) p->at = high(p);
-                else if (dir > 0 && p->at == high(p)) p->at = low(p);
+                if (dir < 0 && p->at == low(p)) { reset_scroll(p); p->at = high(p); }
+                else if (dir > 0 && p->at == high(p)) { reset_scroll(p); p->at = low(p); }
             }
             vcr_shuttle(&p->transport, dir);
         } else if (!p->ranging && key[0] == '?') {
-            if (!recording_player_moving(p)) reset_scroll(p);
-            if (p->at == p->start) p->at = p->end;
+            if (p->at == p->start) { reset_scroll(p); p->at = p->end; }
             p->transport = (vcr_transport){VCR_PLAYING, -1, 8};
         }
         else if (key[0] == '[' && p->run > 1) (void)select_run(p, p->run - 1, now);
@@ -408,11 +406,10 @@ bool recording_player_press(struct recording_player *p, int row, int col, int64_
     case PLAY_BAR_FORWARD: {
         int dir = play_bar_part_at(&p->hit, col) == PLAY_BAR_FORWARD ? 1 : -1;
         if (!recording_player_moving(p)) {
-            reset_scroll(p);
             if (!p->ranging && play_search_filtering(&p->search) && play_search_frames(&p->search, NULL) > 0)
                 p->at = play_search_start_play(&p->search, p->at, dir);
-            else if (dir < 0 && p->at == low(p)) p->at = high(p);
-            else if (dir > 0 && p->at == high(p)) p->at = low(p);
+            else if (dir < 0 && p->at == low(p)) { reset_scroll(p); p->at = high(p); }
+            else if (dir > 0 && p->at == high(p)) { reset_scroll(p); p->at = low(p); }
         }
         vcr_shuttle(&p->transport, dir);
         follow(p);
@@ -497,12 +494,20 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     th_cursor cursor = {0};
     int body = rows - 1, ask_r = body, ask_c = cols;
     play_agent_content_size(p->agent_view, body, cols, &ask_r, &ask_c);
-    if (mux_play_async_ready(&p->async, p->recording.moves.play, p->at, ask_r, ask_c)) {
+    if (mux_play_async_ready(&p->async, &p->recording.moves, p->at, ask_r, ask_c)) {
         (void)th_play_set_shift(p->recording.moves.play, p->transport.mode == VCR_PLAYING ? ilogb(p->transport.v) : 0);
         if (!play_search_frame(&p->search, p->recording.reader, p->recording.moves.play, &p->frame, &cursor, ask_c, ask_r) &&
             backmux_recording_frame(&p->recording, p->at, p->at < p->end, ask_c, ask_r, &p->frame, &cursor) != 0)
             return -1;
         p->cursor = cursor;
+    } else if (p->async.has_preview && p->recording.moves.play) {
+        uint64_t show_at = p->async.preview_at;
+        p->async.has_preview = false;
+        (void)th_play_set_shift(p->recording.moves.play, 0);
+        if (backmux_recording_frame(&p->recording, show_at, show_at < p->end, ask_c, ask_r, &p->frame, &cursor) == 0)
+            p->cursor = cursor;
+        else
+            cursor = p->cursor;
     } else {
         if (!p->frame.cells) return draw_loading(p, comp, rows, cols, now);
         cursor = p->cursor;

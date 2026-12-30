@@ -136,12 +136,11 @@ void play_search_draw(struct play_search *s, struct compositor *c, int y, int x,
                       int r_off, int c_off, uint64_t at, uint64_t end) {
     s->box_w = s->box_h = 0;
     if (!s->open || rows < 2 || cols < 16) return;
-    s->scope.center = at;
+    (void)at;
     if (s->worker && s->page.done && s->page.generation == s->generation &&
         (s->source_changed || s->scope.end != end)) {
         s->source_changed = false;
         s->scope.end = end;
-        s->scope.center = at;
         th_search_source(s->worker, s->scope);
         s->page.done = false;
         th_search_edit(s->worker, s->query, 0, NULL, 20, ++s->generation);

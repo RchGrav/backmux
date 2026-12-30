@@ -226,10 +226,12 @@ static void draw_content(struct mux *m, struct pane *p) {
         gen ^= vstate * 0x9e3779b97f4a7c15ULL;
     }
     if (c->view_count < sizeof(c->views) / sizeof(c->views[0])) {
-        struct bm_source *source = &c->sources[c->view_count];
-        *source = (struct bm_source){id, backmux_screen_pub_gen(p->scr), 0, p->row, p->col, p->rows, p->cols,
-                                     snap->rows, snap->cols, p->pan_up, p->pan_right, snap->modes.alt_screen, snap->cells, NULL};
-        source->damage = backmux_screen_delta(p->scr, &source->base);
+        uint64_t base = 0;
+        const struct backmux_row_damage *damage = backmux_screen_delta(p->scr, &base);
+        if (m->scene.smooth_scroll && snap->rows == p->rows && snap->cols == p->cols)
+            mux_live_motion(m, p, base);
+        c->sources[c->view_count] = (struct bm_source){id, backmux_screen_pub_gen(p->scr), base, p->row, p->col,
+            p->rows, p->cols, snap->rows, snap->cols, p->pan_up, p->pan_right, snap->modes.alt_screen, snap->cells, damage};
         c->views[c->view_count++] = (struct bm_surface_view){
             id, gen, p->row, p->col, p->rows, p->cols, snap->modes.alt_screen};
     } else c->transient = true;
@@ -325,6 +327,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     struct pane *moving = m->zooming < 0 ? m->glide : NULL;
     for (int k = 0; k < n; k++)
         if (vis[k] != moving) draw_content(m, vis[k]);
+    m->comp->wheel_return_id = 0;
     if (!m->dry || n) mux_draw_splits(m, m->part, m->nparts);
     if (n > 0 && !full && !m->dry && !m->edges.count) draw_empty(m);
     if (n == 0 && m->arows > 2 && !m->dry && !m->edges.count) { /* nothing in this part of the grid */
@@ -535,7 +538,9 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
 }
 
 void mux_render(struct mux *m) {
-    if (!m->sync_probed && isatty(STDOUT_FILENO) && (m->resident || mux_pane_here(m) > 1)) {
+    if (!m->sync_probed && isatty(STDOUT_FILENO) &&
+        (!m->assumed || m->resident || mux_pane_here(m) > 1 || m->fl != FL_NONE ||
+         (m->active && (mux_play_on(m, m->active) || mux_scroll_on(m, m->active))))) {
         m->sync_probed = true;
         (void)backmux_write_all(STDOUT_FILENO, "\033[?2026$p", 9);
     }

@@ -211,6 +211,33 @@ fn t2_detached_attached_suppressed_produce_identical_pinot_search_and_copy() {
     assert!(status_pkg.terminal_playback_continues());
 
     let sidecar_file = sidecar_path_for_pinot(&attached_pinot);
+    // A previous engine's frame still has valid FBEH framing and CRC.
+    // Reject it before replay, without disturbing native Pinot playback.
+    let mut old = file_recs[0].clone();
+    let SidecarRecord::StreamStart {
+        semantics_version, ..
+    } = &mut old.record
+    else {
+        panic!("expected stream header");
+    };
+    let previous = SIDECAR_SEMANTICS_VERSION - 1;
+    *semantics_version = previous;
+    let bytes = encode_sidecar_chunk(old.key.session_id, old.key.stream_epoch, &[old]).unwrap();
+    fs::write(&sidecar_file, bytes).unwrap();
+    let (records, status) = open_sidecar_for_playback(&attached_pinot, true, &pkgs);
+    assert!(records.is_empty() && status.terminal_playback_continues());
+    assert_eq!(
+        status,
+        SidecarPlaybackStatus::IncompatibleSemantics {
+            found: previous,
+            supported: SIDECAR_SEMANTICS_VERSION
+        }
+    );
+    assert_eq!(
+        extract_visible_text(&attached_pinot, 10),
+        (lines_att, cells_att)
+    );
+
     fs::remove_file(&sidecar_file).expect("remove .fbeh");
     let (_, status_missing) = open_sidecar_for_playback(&attached_pinot, true, &pkgs);
     assert_eq!(
@@ -337,6 +364,10 @@ fn t2_interleaved_seq_offset_and_fluitty_fbeh_v1_schema_cross_decode_all_four_ki
     // Nondefault 480 Hz StreamStart + nondefault ActiveInput (Microseconds, Node target, remainder).
     let nondefault_start = br#"{"kind":"StreamStart","session_id":77,"timeline_id":9,"stream_epoch":2,"engine_semantics_version":1,"package_digests":[{"name":"p","schema_version":3,"digest":[170,17,187,34,204,51,221,68,238,85,255,102,0,17,34,51,68,85,102,119,136,153,170,187,204,221,238,255,0,17,34,51]}],"asset_digests":[{"asset_id":"svg-1","kind":"SvgGeometry","version":4,"digest":[170,17,187,34,204,51,221,68,238,85,255,102,0,17,34,51,68,85,102,119,136,153,170,187,204,221,238,255,0,17,34,51]}],"world_dims":{"cols":120,"rows":40,"playable_bounds":{"row_start":1,"row_end":39,"col_start":2,"col_end":118},"cell_px_w":10,"cell_px_h":20,"units":"custom-px"},"arithmetic_policy":{"float_format":"f64","rounding_mode":"rne","fma_contraction":true,"int_overflow":"wrap","transcendentals":"poly","worker_merge_order":"id"},"time_domains":[{"domain_id":0,"name":"primary","clock":{"rate_num":480,"rate_den":1,"paused":false,"total_steps":12,"elapsed_sim_ns":25000000,"remainder":"987654321"}}],"rng_algorithm":"custom-rng","rng_seed":999,"rng_streams":{"s:1":[5,6,7,8]}}"#;
     let st = SidecarRecord::from_json_bytes(nondefault_start).expect("decode 480Hz StreamStart");
+    let mut malformed: serde_json::Value = serde_json::from_slice(nondefault_start).unwrap();
+    malformed["engine_semantics_version"] =
+        serde_json::json!((1_u64 << 32) + u64::from(SIDECAR_SEMANTICS_VERSION));
+    assert!(SidecarRecord::from_json_bytes(&serde_json::to_vec(&malformed).unwrap()).is_err());
     let st_rt = SidecarRecord::from_json_bytes(&st.to_json_bytes().unwrap()).unwrap();
     assert_eq!(st_rt, st);
     let nondefault_inp = br#"{"kind":"ActiveInput","sequence":5,"beat":1,"offset_ns":500,"precision":"Microseconds","target":{"Node":{"instance":7,"node":3}},"effective_step":44,"phase_remainder":"555666777","payload":{"Impulse":{"center":[1.0,2.0,0.0],"radius":3.0,"impulse":[4.0,5.0,0.0],"material":2}},"source_revision":null,"atomic_group":42}"#;

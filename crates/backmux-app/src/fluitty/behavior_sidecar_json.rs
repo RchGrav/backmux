@@ -470,7 +470,8 @@ impl SidecarRecord {
                     session_id: req_u64("session_id")?,
                     timeline_id: req_u64("timeline_id")?,
                     stream_epoch: req_u64("stream_epoch")?,
-                    semantics_version: req_u64("engine_semantics_version")? as u32,
+                    semantics_version: u32::try_from(req_u64("engine_semantics_version")?)
+                        .map_err(|_| "out-of-range engine semantics version")?,
                     package_digests,
                     asset_digests,
                     world_dims: WireWorldDims::from_json(obj.get("world_dims"))?,

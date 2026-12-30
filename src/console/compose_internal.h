@@ -29,6 +29,11 @@ struct compositor {
     uint64_t protection_generation;
     uint16_t layer;
     size_t view_count;
+    size_t previous_view_count;
+    struct bm_scroll_motion scroll;
+    bool scroll_conflict;
+    uint64_t wheel_return_id;
+    int wheel_return_rows;
     bool transient, reuse;
     struct backmux_row_damage *exposed;
     bool overlay;
@@ -55,6 +60,14 @@ struct pane;
 /* A NULL pane starts a full-screen raster. Otherwise bind just this
  * recorded region and retain every other live surface. */
 void mux_snapshot_view(struct compositor *c, const struct pane *p, int64_t now);
+void mux_live_motion(struct mux *m, const struct pane *p, uint64_t base);
+void mux_history_motion(struct mux *m, const struct pane *p, uint64_t from, uint64_t to);
+static inline void comp_begin_views(struct compositor *c) {
+    c->previous_view_count = c->transient || !c->shown_valid ? 0 : c->view_count;
+    c->view_count = c->edge_count = 0;
+    c->scroll.id = 0;
+    c->scroll_conflict = false;
+}
 void mux_begin_views(struct mux *m, struct pane **visible, int count);
 void mux_draw_splits(struct mux *m, const struct mux_part *parts, int count);
 void comp_sanitize_title(const char *in, char *out, size_t n);

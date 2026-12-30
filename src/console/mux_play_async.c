@@ -100,7 +100,7 @@ bool mux_play_async_open(struct mux_play_async *a, uint64_t run, uint64_t at) {
     uint64_t gen = th_play_loader_open_at(a->loader, a->pinot_path, run, at, a->rows);
     if (!gen) return false;
     a->loading = true;
-    a->reloading = a->seeking = false;
+    a->reloading = a->seeking = a->has_preview = false;
     a->target = at;
     a->up = 0;
     a->load_gen = gen;
@@ -120,7 +120,7 @@ static bool request(struct mux_play_async *a, th_play *play, uint64_t at,
     a->up = up;
     if (th_play_window_ready(play, at, rows, up)) {
         if (a->seeking) th_play_loader_cancel(a->loader);
-        a->seeking = false;
+        a->seeking = a->has_preview = false;
         return true;
     }
     a->load_gen = th_play_loader_seek(a->loader, play, at, rows, cols, up, false);
@@ -129,9 +129,9 @@ static bool request(struct mux_play_async *a, th_play *play, uint64_t at,
     return false;
 }
 
-bool mux_play_async_ready(struct mux_play_async *a, th_play *play, uint64_t at, int rows, int cols) {
-    uint64_t up = a->seeking && a->target == at ? a->up : 0;
-    return request(a, play, at, rows, cols, up);
+bool mux_play_async_ready(struct mux_play_async *a, const struct backmux_moves *moves, uint64_t at, int rows, int cols) {
+    uint64_t up = a->seeking ? a->up : moves->history_up;
+    return request(a, moves->play, at, (uint16_t)rows, (uint16_t)cols, up);
 }
 
 void mux_play_reset_scroll(struct mux_play_async *a, struct backmux_moves *moves) {
@@ -139,6 +139,7 @@ void mux_play_reset_scroll(struct mux_play_async *a, struct backmux_moves *moves
         th_play_loader_cancel(a->loader);
         a->seeking = false;
     }
+    a->up = 0;
     if (moves->history_up && moves->play) {
         bool changed;
         (void)th_play_wheel(moves->play, 0, 0, -INT32_MAX, &changed);
@@ -155,12 +156,15 @@ bool mux_play_async_scroll(struct mux_play_async *a, struct backmux_moves *moves
     bool changed = false;
     if (step > INT32_MAX) step = INT32_MAX;
     if (step < -INT32_MAX) step = -INT32_MAX;
-    return th_play_wheel(moves->play, 0, 0, (int)step, &changed) == TH_OK && changed;
+    if (th_play_wheel(moves->play, 0, 0, (int)step, &changed) != TH_OK || !changed) return false;
+    (void)th_play_scrollbar(moves->play, &moves->history_rows, &moves->history_up);
+    return true;
 }
 
-void mux_play_async_refresh(struct mux_play_async *a, th_play *play) {
-    if (!a->loader || !play || a->seeking || a->loading || a->reloading) return;
-    uint64_t gen = th_play_loader_seek(a->loader, play, a->target, a->rows, a->cols, 0, true);
+void mux_play_async_refresh(struct mux_play_async *a, const struct backmux_moves *moves) {
+    if (!a->loader || !moves || !moves->play || a->seeking || a->loading || a->reloading) return;
+    uint64_t up = a->seeking ? a->up : moves->history_up;
+    uint64_t gen = th_play_loader_seek(a->loader, moves->play, a->target, a->rows, a->cols, up, true);
     if (gen) {
         a->reloading = true;
         a->load_gen = gen;
@@ -172,13 +176,20 @@ int mux_play_async_poll(struct mux_play_async *a, struct backmux_moves *moves) {
     th_play *play = NULL;
     th_status status = TH_OK;
     uint64_t gen = 0;
-    if (th_play_loader_take(a->loader, &play, &status, &gen) != 1) return 0;
+    if (th_play_loader_take_any(a->loader, &play, &status, &gen) != 1) return 0;
     if (gen != a->load_gen) {
+        if (a->seeking && gen < a->load_gen && status == TH_OK && play) {
+            if (moves->play) th_play_close(moves->play);
+            moves->play = play;
+            a->preview_at = th_play_target_time(play);
+            a->has_preview = a->preview_at != 0;
+            return 3;
+        }
         if (play) th_play_close(play);
         return 0;
     }
     bool init = a->loading, seek = a->seeking;
-    a->loading = a->reloading = a->seeking = false;
+    a->loading = a->reloading = a->seeking = a->has_preview = false;
     if (status == TH_OK && play) {
         if (moves->play) th_play_close(moves->play);
         moves->play = play;

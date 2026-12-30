@@ -399,6 +399,7 @@ impl AtmosphereState {
 
                 if alpha >= 12 {
                     out.push(CellBgTint {
+                        optics: None,
                         row,
                         col,
                         rgb,

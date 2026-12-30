@@ -46,6 +46,7 @@ struct backmux_screen {
     struct backmux_row_damage *pending, *delta;
     bool repaint, incremental;
     int move_top, move_end, move_delta; /* source = destination + delta in this band */
+    struct backmux_row_shift published_shift;
     uint64_t pub_gen;            /* incremented when externally visible frame changes */
     const VTermParserCallbacks *parser;
     VTermParserCallbacks observer;

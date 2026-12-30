@@ -46,7 +46,7 @@ function packet(seq, ns, data, epoch = 1) {
   ])
 }
 
-const start = (epoch = 1) =>
+const start = (epoch = 1, semantics = 2) =>
   packet(
     1,
     0n,
@@ -55,7 +55,7 @@ const start = (epoch = 1) =>
       session_id: 'SESSION',
       stream_epoch: 'EPOCH',
       timeline_id: 'ORIGIN',
-      engine_semantics_version: 1,
+      engine_semantics_version: semantics,
       world_dims: { rows: 2, cols: 4 },
     },
     epoch,
@@ -172,6 +172,13 @@ test('optional sidecar handles disabled, absent and damaged packets without acce
     assert.equal(track.status, 'Corrupt')
     assert.equal(track.seek(0n), null)
   }
+})
+
+test('a valid FBEH envelope cannot activate incompatible engine checkpoints', () => {
+  const track = new BehaviorTrack()
+  track.ingest(Buffer.concat([start(1, 1), cp(2, 0n)]))
+  assert.equal(track.status, 'Corrupt')
+  assert.equal(track.seek(0n), null)
 })
 
 test('contiguous progress caps cuts across gaps, reconnects, duplicates and epochs', () => {

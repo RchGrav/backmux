@@ -4,7 +4,7 @@ This branch has a real console path and a limited set of effect controls. It doe
 
 ## Build and try
 
-Use a checkout with libth initialized and Git read access to the private RchGrav/FluiTTY repository. Cargo.lock pins FluiTTY revision `631d0bfa78b7103a271c5c1f5275305e023c5073`. No sibling checkout or experimental linker flags are needed. Private dependency access is an outstanding distribution issue for public source builds. Run in this worktree with a fresh test home or nested console.
+Use a checkout with libth initialized and Git read access to the private RchGrav/FluiTTY repository. Cargo.lock pins FluiTTY revision `6ac017f88a7c4612c7f542f4e38cc4286d6bbe3b`. No sibling checkout or experimental linker flags are needed. Private dependency access is an outstanding distribution issue for public source builds. Run in this worktree with a fresh test home or nested console.
 
 ```sh
 CARGO_NET_GIT_FETCH_WITH_CLI=true make -j16 backmux backmux-test
@@ -12,6 +12,10 @@ make screen-test
 tests/test_behavior_checkpoint.sh
 bash tests/test_console_fluitty.sh
 bash tests/test_console_effects.sh
+bash tests/test_console_world.sh
+bash tests/test_console_optics.sh
+bash tests/test_console_smooth.sh
+SCROLL_CACHE_CASE=motion bash tests/test_scroll_cache.sh
 tests/test_console_behavior.sh
 cargo test --locked -p backmux-app -p backmux
 ./backmux shell
@@ -19,15 +23,98 @@ cargo test --locked -p backmux-app -p backmux
 
 ## Session-wide Effects (#228)
 
-Press **Ctrl-Space e** for the [two-column Effects dialog](../effects.md#effects-controls). It controls one weather world for the console. The 58×15 dialog compacts to 46×12 without the contextual hint. Move with Up/Down or j/k, cycle with Left/Right or h/l, and press Enter to apply weather or toggle a setting. Click the arrows or the value, or drag the speed knob. Esc, q or a click outside closes it. Quick keys f, s, b, r, t and o select flurries, snow, blizzard, rain, thaw and Clear. Use the Weather row for Heavy snow, Thunderstorm or local conditions. Press w for the local report, v for visibility, d to drain or x to reset. Secondary drag rolls and lifts snowballs. Only the test binary has the m fixture for SnowRef artwork.
+Press **Ctrl-Space e** for the [two-column Effects dialog](../effects.md#effects-controls). It controls one weather world for the console. The 58×16 dialog compacts to 46×13 without its hint. At 12 available rows the list scrolls to reveal Reset world. Smooth scrolling is an off-by-default console preference. It animates pane-local row movement while the terminal and history retain native text. Move with Up/Down or j/k, cycle with Left/Right or h/l, and press Enter to apply weather or toggle a setting. Click the arrows or the value, or drag the speed knob. Esc, q or a click outside closes it. Quick keys f, s, b, r, t and o select flurries, snow, blizzard, rain, thaw and Clear. Use the Weather row for Heavy snow, Thunderstorm or local conditions. Press w for the local report, v for visibility, d to drain or x to reset. Secondary drag rolls and lifts snowballs. Only the test binary has the m fixture for SnowRef artwork.
 
-The [C ABI](../../include/backmux/app_fluitty.h) appends four fields to `bm_scene_input`. The former glyph-plan request byte is reserved and must be zero. Backmux imports its own weather package. The optional historical conformance suite uses lab fixtures only in test builds. The console starts with `water_flow` 0 (Across panes), `drainage` 0 (Auto-level), `inhabitants` true and `drain_open` false. Other flow values are 1 Per pane and 2 Porous. Drainage values 1, 2 and 3 select Soil, Manual and Open. Open keeps the outlet open. Drain water sends a one-shot `drain_open` request independently of that preference. The pinned engine has a level-triggered outlet, so a one-shot holds it open for one simulation second. The host retains a request across superseding prepares. Reset drops the world and detaches its current sidecar. Clear stops new precipitation with a 1.6 s fade and retains the world.
+The [C ABI](../../include/backmux/app_fluitty.h) uses the previously reserved byte in `bm_scene_input` for `smooth_scroll` and appends a by-value `bm_scroll_motion`. Rebuild both sides together and zero-initialize absent events. Backmux imports its own weather package. The optional historical conformance suite uses lab fixtures only in test builds. The console starts with `water_flow` 0 (Across panes), `drainage` 0 (Auto-level), `inhabitants` true and `drain_open` false. Other flow values are 1 Per pane and 2 Porous. Drainage values 1, 2 and 3 select Soil, Manual and Open. Open keeps the outlet open. Drain water sends a one-shot `drain_open` request independently of that preference. The pinned engine has a level-triggered outlet, so a one-shot holds it open for one simulation second. The host retains a request across superseding prepares. Reset drops the world and detaches its current sidecar. Clear stops new precipitation with a 1.6 s fade and retains the world.
 
 The [weather package](../../crates/backmux-weather/README.md) owns precipitation and lighting recipes, material colors, drainage settings, SVG artwork and animal steering rules. FluiTTY evaluates the material graph and the jointed populations. The console installs one package when a world first activates. A report updates coupled material inputs together. The separate `inhabitants` binding suspends or resumes the populations. The recorder stores all three choices and the effective outlet state under `EnvironmentValue.report`. Settings changes use the existing active input record without forcing a checkpoint. An unchanged report produces no new input. Checkpoints include the installed package, poses, individual traits and the host's protected blank barriers.
 
-The shared speed slider saves `fx-speed` and applies across the console until Ctrl-Space p changes a zone override. It controls UI motion. The simulation follows monotonic time. Default colors use the screenshot theme RGB channels (#16181d and #d8dadf) for compositing and retain their default ANSI provenance. Both the watermark and FluiTTY resolve indexed terminal colors with the shared palette in `cell.rs`, retaining indexed provenance for ANSI output. Palette indices 236 and 237 resolve to RGB grays 48 and 58. Explicit black remains protected.
+The shared speed slider saves `fx-speed` and applies across the console until Ctrl-Space p changes a zone override. It controls UI motion. The simulation follows monotonic time. Default colors use the screenshot theme RGB channels (#16181d and #d8dadf) for compositing and retain their default ANSI provenance. Both the watermark and FluiTTY resolve indexed terminal colors with the shared palette in `cell.rs`, retaining indexed provenance for ANSI output. Palette indices 236 and 237 resolve to RGB grays 48 and 58.
 
-The [engine tests](../../crates/backmux-app/src/fluitty/scene_tests/effects_menu.rs) exercise physical drainage under rain and forward/reverse playback across preference changes. The [console test](../../tests/test_console_effects.sh) captures every row in text and PNG at 80×24 and 100×30. Set `BACKMUX_EFFECTS_EVIDENCE` to retain the captures.
+The [engine tests](../../crates/backmux-app/src/fluitty/scene_tests/effects_menu.rs) exercise physical drainage under rain and forward/reverse playback across preference changes. The [console test](../../tests/test_console_effects.sh) captures every row in text and PNG at 80×24 and 100×30. Set `BACKMUX_EFFECTS_EVIDENCE` to retain the captures. The [Blizzard test](../../tests/test_console_fluitty.sh) uses the same directory for `snowman.png` and `snowman.txt`. On the 100×30 macOS fixture, dense coverage at `7619a8ff` erased both colored accents. At `5a3346ce`, the nose appeared on row 23, the scarf on row 24 and all 12 sampled torso cells remained white. The companion weather test checks the figure from tick 20 through tick 410.
+
+### Optical composition
+
+The host resolves default, indexed and explicit colors, reverse video and
+protected cells from the current terminal snapshot. The retained engine
+reads optical tags from individual material samples. Water uses transmission
+with background first, then foreground. The canopy attenuates both channels
+and a discharge illuminates both. No host rectangle approximates the water
+line or cloud boundary. When a sample disappears, the latest source wins.
+
+The default solver lifts eligible ink first, then dims the material when
+necessary. The [signed test](../../crates/backmux-weather/tests/snow_optics.rs)
+checks 8-bit endpoint colors using an independent OKLab calculation.
+The pre-optics gray-on-white case returned a signed difference of −0.765,
+which passed the old absolute-value test. Affected text now requires
+foreground L minus background L of at least 0.18. Intentional pure-black
+ink may stay dark if already legible. Dark gray and red do not qualify.
+Black pigment over explicitly black paper needs no correction on its own.
+Cloud attenuation and brightness changes precede contrast balancing.
+
+A lone flake cannot recolor a letter background. Dense material can reach
+behind letters and through gaps. As coverage increases the renderer moves
+from Braille through blocks to continuous color. It feathers contrast
+corrections across six columns and three rows within the material. The
+[retained comparison](../../crates/backmux-weather/tests/support/optical_layers.rs)
+moves and erases a letter and compares each frame with fresh composition.
+It also exercises five channel orders and all 16 saturation levels.
+See the [weather demonstrations](../../crates/backmux-weather/README.md#weather-over-terminal-colors)
+for the rising water, cloud, flash and nested console checks.
+
+### Display motion and terminal ownership
+
+A published VT translation carries the preceding generation and a signed
+row offset. The adapter negates the VT source delta, so negative moves the
+visible text up. The region uses display coordinates with exclusive bottom
+and right edges. Surface ID zero means no event. History uses base zero and
+the difference between two successfully displayed positions. A return to
+live by wheel uses the distance from the last displayed page.
+
+The console offers at most one unambiguous translation per frame. Opposing
+moves in a publication, simultaneous moves in two panes, changes of layout,
+a stale generation and jumps without surviving rows use native updates.
+The host owns the motion value until the retained commit. It never borrows
+a pane buffer between frames. The [movement tests](../../tests/scroll_motion_test.h)
+cover signed subregions, synchronized output, coalesced wheel events, a
+delayed viewport and an immediate reversal.
+
+On a valid move Backmux installs FluiTTY's `smooth_scroll_plan()` before
+publishing the new snapshot. The engine captures the previous glyphs using
+the host's 8×16 font. Both nodes receive the same half-open bounds. The
+signed offset and 400 ms duration belong to `scroll_motion`. Another move
+in the same region increments `scroll_capture.trigger_seq` before the new
+text arrives. Reversing direction preserves fractional coverage. A different
+region starts a fresh capture. Disabling the setting cancels the plan and
+restores the latest native cells. Reset world retains the preference.
+Neither the displayed dots nor the glyph leases enter copy or Pinot data.
+
+The [ANSI regression](../../tests/scroll_motion_render.h) parses the emitted
+bytes with a second terminal. It checks quarter, half and three-quarter
+positions in both directions, the fixed rows and neighboring pane, reversal,
+concurrent edits, cancellation and idle handoff. With `6ac017f8`, an early
+lease blanked the translating region before the first tick. A source edit
+at 200 ms restarted elapsed time, leaving the label center at 19.44 dots
+after 300 ms instead of 18.93. With a local FluiTTY candidate leasing only during
+projection, the centers were 20.93, 19.93 and 18.93 dots on the way up and
+the reverse on the way down, with or without the edit. The adjacent pane
+and fixed rows remained native. The replay test compares all 480 cells and
+the engine digest at seven cuts in both directions across a mid-scroll
+checkpoint, another source edit and cancellation.
+
+Set `BACKMUX_MOTION_DIR` to
+an existing directory for the motion case above, then run
+`python3 tests/weather_motion.py --frames "$BACKMUX_MOTION_DIR/smooth-scroll.json"`.
+The [live console test](../../tests/test_console_smooth.sh) opens Effects in
+an 80×24 session and compares both aligned frames with the source program.
+Set `BACKMUX_OPTICS_EVIDENCE` to save its screenshots.
+
+The [one-world regression](../../tests/test_console_world.sh) checks motion
+on both sides of a split as focus and the Window Panel change. It verifies
+the session, source epoch, contiguous sequences, CRCs and simulation cuts.
+The [wildlife sequences](../../crates/backmux-weather/README.md#watch-the-interactions)
+also compare retained presentation at one worker with fresh four-worker
+checkpoint replay through an octopus grip and release.
 
 ## Implemented path and boundaries
 
@@ -84,6 +171,13 @@ With a retained display and nonempty views, `bm_scene_prepare` queues owned meta
 
 ### FBEH v1 wire contract
 
+The outer packet version is independent of the engine semantics version.
+Backmux writes FluiTTY's `ENGINE_SEMANTICS_VERSION` (2 for the glyph-transform runtime) into `StreamStart`. The FBEH framing version remains 1.
+The native player validates it before restoring a world. The browser also
+checks compatibility before accepting streamed checkpoints. Incompatible
+behavior prevents effects replay and leaves native Pinot playback available.
+A historical FBEH packet can still be decoded for inspection.
+
 The file concatenates self-contained packets. Each starts with ASCII `FBEH`, little-endian u16 version 1, then unsigned varint session ID and stream epoch. Each beat frame has a varint length, frame bytes and a little-endian IEEE CRC32 over those bytes. Frame bytes begin with a signed beat delta and unsigned record count. Each record has signed sequence and nanosecond offset deltas, one-byte tag, one-byte dictionary mode and varint payload ID. Signed deltas use zigzag varints. Beat and sequence start at zero per packet, offset at zero per beat. Mode 0 defines a varint-length UTF-8 JSON object, mode 1 references a prior definition in the same packet. One beat spans 62,500,000 ns. Apply in sequence order.
 
 | Tag and JSON `kind` | Fields and meaning |
@@ -95,7 +189,7 @@ The file concatenates self-contained packets. Each starts with ASCII `FBEH`, lit
 
 The pinned FluiTTY `ProgressRecord` has no digest member. Its decoder accepts Backmux's extra field and drops it when serializing again. Backmux accepts that original three-field form without a digest comparison at progress. The checkpoint digest remains mandatory. The regression `host_progress_extension_is_optional_for_the_pinned_engine` exercises both decoders. The sparse source fields also belong to the Backmux host and must survive transport for faithful foreground replay.
 
-A source revision contains `pane_id`, `buffer_epoch`, `alt_screen`, `commit_seq` and `output_seq`. Within an epoch, a foreground edit advances the commit by one. `LayoutOrSupportChange` carries `cols`, `rows`, `playable_bounds`, `support_revision` (the new commit), `applied_ns`, changed `edits` and ordered semantic `ops`. Each edit uses the seed tuple `[row_major_index,base_scalar,width,semantic_flags,[r,g,b]]`. A NUL scalar clears the glyph. Replay feeds the operations and rebinds damaged cells with the host font. A scroll impulse instead carries `updraft` at the existing revision. The initial seed list omits blanks and protected chrome. Each entry in `backmux_barriers` is a sorted, nonoverlapping half-open range `[start,end]` of row-major indices occupied by solid chrome, including blank cells. Replay restores this geometry without recording UI labels.
+A source revision contains `pane_id`, `buffer_epoch`, `alt_screen`, `commit_seq` and `output_seq`. Within an epoch, a foreground edit advances the commit by one. `LayoutOrSupportChange` carries `cols`, `rows`, `playable_bounds`, `support_revision` (the new commit), `applied_ns`, changed `edits` and ordered semantic `ops`. Each edit uses the seed tuple `[row_major_index,base_scalar,width,semantic_flags,[r,g,b]]`. A NUL scalar clears the glyph. Replay feeds the operations and rebinds damaged cells with the host font. A scroll impulse instead carries `updraft` at the existing revision. A `scroll_motion` input at the existing revision precedes the post-scroll glyph edits. Its tuple is `[prior_instance_or_null,trigger_seq,band_or_null]`. The band is `[top,left,bottom,right,offset_rows]`. A null band cancels the instance. The initial seed list omits blanks and protected chrome. Each entry in `backmux_barriers` is a sorted, nonoverlapping half-open range `[start,end]` of row-major indices occupied by solid chrome, including blank cells. Replay restores this geometry without recording UI labels.
 
 Attach, explicit requests and structural changes such as layout, ground bounds and first weather activation capture full engine checkpoints. Progress can trigger another after 480 beats (30 seconds of simulation) since the previous checkpoint. Ordinary edits do not checkpoint. The live queue holds 64 packets. A full queue reports backpressure before committing another packet. The C drain hook returns the required size without popping on a short or null destination.
 
@@ -117,9 +211,9 @@ The browser opts in with `behavior=1`. `GET /api/terminal/{target}/behavior` req
 
 ### Regression measurements
 
-* The earlier Linux 100×30 blizzard probe reached 95,430,907 B after 32 single-cell edits. On macOS, `tests/test_behavior_checkpoint.sh` measured 14,499,601 B initially (previously 3,413,196 B before embedded artwork and populations) plus 32,893 B for those edits and progress. It checks one checkpoint, 32 one-cell changes and exact forward, reverse and continuation frames. All six blizzard runs (attach at 0 or 192 ms, with original text, with a 96 ms edit, or with that edit plus wind) reproduced all 3,000 cells at 192 ms, after an appended glyph change at 208 ms and again after reversing to 192 ms.
+* The earlier Linux 100×30 blizzard probe reached 95,430,907 B after 32 single-cell edits. On macOS, `tests/test_behavior_checkpoint.sh` measured 14,598,103 B initially (previously 3,413,196 B before embedded artwork and populations) plus 32,903 B for those edits and progress. It checks one checkpoint, 32 one-cell changes and exact forward, reverse and continuation frames. All six blizzard runs (attach at 0 or 192 ms, with original text, with a 96 ms edit, or with that edit plus wind) reproduced all 3,000 cells at 192 ms, after an appended glyph change at 208 ms and again after reversing to 192 ms.
 * At 4,192 ms the earlier Linux probe reported 5,783,201 to 49,165,064 B read and 280–306 to 2,068–2,098 ms as future history grew. The local framing test holds the cut fixed with 32 and 256 future chunks. Both cold reads total 12,936 B including 640 B of indexing and four selected chunks in a 12,296 B input buffer. A separate real-engine test with 1,194,247 and 12,548,233 B archives decodes 597,776 B in two chunks in both cases. Repeated requests, including after a future append, decode zero additional bytes. A 561 B tail from 75,498,822 B reads exactly 561 B. These are byte and chunk measurements on independent fixtures, without a new Linux latency measurement.
-* The earlier Linux browser probe downloaded 5,783,125 B then 49,164,988 B for the same 4,192 ms cut. On macOS the production Node client against two cold HTTP tracks (29,000,145 B and 246,524,678 B) requested three responses totaling 10,801 body bytes each. Measured sidecar reads were 14,504,451 B and 14,504,579 B. The extra 128 B checks the next header for a co-timed input. The frames match at tick 262. To reproduce, set `BACKMUX_BEHAVIOR_FIXTURES` to an existing private directory when running `tests/test_behavior_checkpoint.sh`, then run `node tests/behavior-scaling.js /path/to/left.fbeh` from `web/` with a built `backmux-test`.
+* The earlier Linux browser probe downloaded 5,783,125 B then 49,164,988 B for the same 4,192 ms cut. On macOS the production Node client against two cold HTTP tracks (29,197,139 B and 248,199,187 B) requested three responses totaling 10,783 body bytes each. Measured sidecar reads were 14,602,954 B and 14,603,082 B. The extra 128 B checks the next header for a co-timed input. The frames match at tick 262. To reproduce, set `BACKMUX_BEHAVIOR_FIXTURES` to an existing private directory when running `tests/test_behavior_checkpoint.sh`, then run `node tests/behavior-scaling.js /path/to/left.fbeh` from `web/` with a built `backmux-test`.
 
 ## Weather integration checks on macOS
 

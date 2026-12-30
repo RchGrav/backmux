@@ -29,6 +29,16 @@ fn push(mask: u32, condition: Gate, gain: f32, output: O) -> Rule {
 // release and regains its stroke before it can attempt another dive.
 fn outlet(p: &mut AgentPopulation, shallow: f32) {
     p.rules.extend([
+        // Coast through release, then right the body along the shorter arc.
+        // Correct roll independently of bank so a turn still leans naturally.
+        rule(
+            !CAUGHT,
+            vec![below(S::Dizziness, 0.5)],
+            S::RollError,
+            None,
+            -3.5,
+            O::Roll,
+        ),
         rule(CAUGHT, vec![], S::Dizziness, None, -0.8, O::Effort),
         rule(CAUGHT, vec![], S::Vorticity, None, 0.22, O::Bank),
         limited(rule(CAUGHT, vec![], S::Current, None, 2.1, O::X), -4.0, 4.0),
@@ -90,6 +100,7 @@ pub(crate) fn dolphin(p: &mut AgentPopulation) {
     const RUSH: u32 = 1 << 2;
     const AIR: u32 = 1 << 3;
     const BREATHE: u32 = 1 << 4;
+    const UNDER_ICE: u32 = 1 << 10;
     const SWIM: u32 = CRUISE | DIVE | RUSH | BREATHE;
     p.traits = [0.67, 0.08, 0.55, 0.86, 0.87, 0.57, 1.0, 0.76];
     p.spread = [0.16, 0.04, 0.22, 0.1, 0.12, 0.14, 0.1, 0.14];
@@ -101,7 +112,7 @@ pub(crate) fn dolphin(p: &mut AgentPopulation) {
     p.despawn_margin = Some(18.0);
     // Angular momentum falls away before the swimmer regains its bearings.
     p.angular_damping = 2.35;
-    p.dizziness_decay = 1.45;
+    p.dizziness_decay = 1.92;
     p.spawn_gates = vec![
         above(S::FluidDepth, 30.0),
         below(S::Crust, 0.349),
@@ -115,7 +126,9 @@ pub(crate) fn dolphin(p: &mut AgentPopulation) {
     oscillate(p, "near-flipper", [1.0, 0.0, 0.0], 0.22, 0.57, 0.7);
     oscillate(p, "far-flipper", [1.0, 0.0, 0.0], -0.22, 0.57, 0.7);
     let flipper = joint(p, "near-flipper");
-    patrol(p, SWIM, 1.08, 0.97, 0.66);
+    let tail = joint(p, "peduncle");
+    let far = joint(p, "far-flipper");
+    patrol(p, SWIM | UNDER_ICE, 1.08, 0.97, 0.66);
     p.rules.extend([
         rule(CRUISE, vec![], S::Constant, Some(PREF), -2.8, O::Y),
         rule(CRUISE, vec![], S::Surface, None, -7.6, O::Y),
@@ -184,7 +197,10 @@ pub(crate) fn dolphin(p: &mut AgentPopulation) {
         // the animal follows its launch velocity until gravity returns it.
         push(RUSH, below(S::Surface, 0.0), 8.2, O::Y),
         rule(RUSH, vec![], S::Constant, None, 1.15, O::Effort),
-        rule(RUSH | AIR, vec![], S::Constant, None, 0.85, O::Impulse),
+        // The harder the launch or landing, the higher the spray. Only
+        // speed in the direction of the crossing supplies extra energy.
+        limited(rule(RUSH, vec![], S::Vy, None, 1.4, O::Impulse), 0., 2.85),
+        limited(rule(AIR, vec![], S::Vy, None, -1.4, O::Impulse), 0., 2.85),
         change(RUSH, vec![above(S::Surface, 0.0)], 3),
         rule(AIR, vec![], S::Constant, None, -9.8, O::Y),
         rule(AIR, vec![], S::Constant, None, -0.7, O::Effort),
@@ -204,6 +220,37 @@ pub(crate) fn dolphin(p: &mut AgentPopulation) {
             O::Y,
         ),
     ]);
+    // An oxygen-seeking swimmer noses a solid lid with a gentle impulse.
+    // Rebound velocity, rather than a timer, starts the retreat.
+    const NOSE: u32 = 1 << 8;
+    const REBOUND: u32 = 1 << 9;
+    p.rules.extend([
+        change(
+            CRUISE,
+            vec![
+                above(S::Crust, 0.35),
+                above(S::Breath, 6.),
+                below(S::Surface, -0.15),
+            ],
+            8,
+        ),
+        rule(NOSE, vec![], S::Constant, None, 1.5, O::Y),
+        rule(NOSE, vec![], S::Constant, None, 0.77, O::Bank),
+        rule(NOSE, vec![], S::Constant, None, 1.05, O::Drag),
+        change(NOSE, vec![below(S::Vy, -0.13), above(S::Surface, -0.08)], 9),
+        change(NOSE, vec![below(S::Crust, 0.349)], 0),
+        rule(REBOUND, vec![], S::Constant, None, -2.2, O::Y),
+        rule(REBOUND, vec![], S::Constant, None, -0.91, O::Bank),
+        rule(REBOUND, vec![], S::Constant, None, 0.36, O::Effort),
+        change(REBOUND, vec![below(S::Surface, -0.42)], 10),
+        change(REBOUND, vec![below(S::Ledge, 0.1)], 10),
+        // Seek open water along the underside instead of hitting the same lid again.
+        rule(UNDER_ICE, vec![], S::Surface, None, -6., O::Y),
+        rule(UNDER_ICE, vec![], S::Vy, None, -2., O::Y),
+        rule(UNDER_ICE, vec![], S::Constant, None, -1.9, O::Y),
+        rule(UNDER_ICE, vec![], S::Constant, None, 1.2, O::Drag),
+        change(UNDER_ICE, vec![below(S::Crust, 0.349)], 0),
+    ]);
     // A large swimmer rolls with the local current. Flatten its stroke
     // while held and stop trying to turn once completely disoriented.
     p.rules.extend([
@@ -213,15 +260,62 @@ pub(crate) fn dolphin(p: &mut AgentPopulation) {
                 vec![below(S::Dizziness, 0.96)],
                 S::Vorticity,
                 None,
-                82.,
+                98.,
                 O::Spin,
             ),
-            -57.4,
-            57.4,
+            -69.,
+            69.,
         ),
+        // Counterbank against the current while the vortex rolls the body.
+        limited(
+            rule(CAUGHT, vec![], S::Vorticity, None, -2.8, O::Bank),
+            -1.6,
+            1.6,
+        ),
+        // Brace and beat hard on capture, then take a lopsided stroke.
+        rule(CAUGHT, vec![], S::Constant, Some(ENERGY), 1.3, O::Effort),
+        rule(CAUGHT, vec![], S::Dizziness, None, -0.9, O::Effort),
+        rule(CAUGHT, vec![], S::Current, None, 0.46, O::Joint(flipper)),
+        rule(CAUGHT, vec![], S::Current, None, -0.46, O::Joint(far)),
         rule(CAUGHT, vec![], S::Edge, None, -0.85, O::Force),
         rule(CAUGHT, vec![], S::Vy, None, -10.0, O::Y),
         rule(CAUGHT, vec![], S::Constant, None, 4.2, O::Drag),
+    ]);
+    // Bend the back against the floor, flop on the way down and
+    // splay the flippers each time the belly hits dry ground.
+    p.rules.extend([
+        limited(
+            rule(
+                LEAVE,
+                vec![below(S::FluidDepth, 0.1)],
+                S::Vy,
+                None,
+                0.53,
+                O::Bank,
+            ),
+            -0.65,
+            0.65,
+        ),
+        limited(
+            rule(
+                LEAVE,
+                vec![below(S::FluidDepth, 0.1)],
+                S::Vy,
+                None,
+                -0.45,
+                O::Joint(tail),
+            ),
+            -0.4,
+            0.4,
+        ),
+        rule(
+            LEAVE,
+            vec![below(S::FluidDepth, 0.1), below(S::Ledge, 0.075)],
+            S::Constant,
+            None,
+            0.88,
+            O::Joint(flipper),
+        ),
     ]);
     outlet(p, 15.0);
     // After a tumble, coast until steering returns. Residual circulation
@@ -243,6 +337,7 @@ pub(crate) fn dolphin(p: &mut AgentPopulation) {
             vec![below(S::Dizziness, 0.12), above(S::FluidDepth, 15.)],
             0,
         ),
+        rule(DAZED, vec![], S::Dizziness, None, 0.55, O::Joint(tail)),
         rule(DAZED, vec![], S::Dizziness, None, -0.8, O::Effort),
         rule(DAZED, vec![], S::Constant, None, 2.0, O::Drag),
     ]);
@@ -274,11 +369,18 @@ pub(crate) fn fish(p: &mut AgentPopulation) {
     oscillate(p, "gill-cover", lateral, 0.11, 1.22, -0.4);
     oscillate(p, "jaw", [0.0, 0.0, 1.0], 0.055, 1.22, 0.0);
     let dorsal = joint(p, "dorsal-fin");
-    patrol(p, SWIM, 1.16, 1.25, 0.22);
+    patrol(p, SWIM, 1.16, 0.91, 0.22);
     p.rules.extend([
-        rule(SCHOOL, vec![], S::Cohesion, Some(SOCIAL), 0.7, O::Force),
-        rule(SCHOOL, vec![], S::Alignment, Some(SOCIAL), 0.46, O::Force),
-        rule(SWIM, vec![], S::Separation, Some(CAUTION), 1.85, O::Force),
+        // Match the school's velocity without accelerating the entire school.
+        // Separation is a sum of inverse distances and needs a force limit.
+        rule(SCHOOL, vec![], S::Cohesion, Some(SOCIAL), 2.8, O::Force),
+        rule(SCHOOL, vec![], S::Alignment, Some(SOCIAL), 1.45, O::Force),
+        rule(SCHOOL, vec![], S::Velocity, Some(SOCIAL), -1.45, O::Force),
+        limited(
+            rule(SWIM, vec![], S::Separation, Some(CAUTION), 0.055, O::Force),
+            -0.36,
+            0.36,
+        ),
         rule(
             SCHOOL,
             vec![],
@@ -311,8 +413,32 @@ pub(crate) fn fish(p: &mut AgentPopulation) {
         change(SCHOOL, vec![gate(S::Target, 0.001, 0.58)], 2),
         change(FLEE, vec![above(S::Target, 0.84)], 0),
         change(FLEE, vec![below(S::Target, 0.0009)], 0),
-        rule(FLEE, vec![], S::Target, Some(CAUTION), -3.6, O::Force),
-        rule(FLEE, vec![], S::Constant, None, 0.92, O::Drag),
+        rule(FLEE, vec![], S::Target, Some(CAUTION), -4.5, O::Force),
+        limited(
+            rule(FLEE, vec![], S::Vy, Some(AGILITY), 0.84, O::Bank),
+            -0.51,
+            0.51,
+        ),
+        rule(FLEE, vec![], S::Constant, None, 1.72, O::Drag),
+        push(SWIM, below(S::Depth, 0.98), 3.5, O::Z),
+        push(SWIM, above(S::Depth, 1.48), -3.5, O::Z),
+        // Fish on either side of a closing snout peel away in depth.
+        rule(
+            FLEE,
+            vec![above(S::Vz, 0.)],
+            S::Constant,
+            Some(AGILITY),
+            0.79,
+            O::Z,
+        ),
+        rule(
+            FLEE,
+            vec![below(S::Vz, -0.0001)],
+            S::Constant,
+            Some(AGILITY),
+            -0.79,
+            O::Z,
+        ),
         rule(FLEE, vec![], S::Constant, None, 1.28, O::Effort),
         rule(FLEE, vec![], S::Constant, None, 0.19, O::Joint(dorsal)),
         rule(

@@ -12,14 +12,24 @@ change input routing, selection, clipboard text, scrollback or the pane recordin
   in pane coordinates. Scrollback anchors the range to history rows.
   Wheel events stay with a Backmux drag until release, even if the user
   lets go of Alt. The clipboard reads the selected cells, including wrapped text.
-- The compositor paints weather on a copy. After each persistent layer it
-  restores borders, the cursor and application reverse video. An application
+- The compositor paints weather on a copy. It protects borders and
+  the cursor. Reverse video determines which colors you see as ink and paper
+  before the compositor applies light and shade. An application
   can keep its own selection after release. Starting a Backmux selection
   in another pane must leave that appearance unchanged.
 - Backmux draws its selection from the source cells over weather and the
   watermark, before menus and dialogs. Only the selected range gets the
   copy highlight. A screenshot of the whole terminal includes these layers.
   A screenshot of the process shows the program screen.
+
+## Weather over text
+
+Water colors the background first, then the letters as they go underwater.
+Different application highlights remain distinguishable. Clouds dim both
+colors and lightning brightens them. A single flake crossing a letter leaves
+its background alone. Snow can settle between words and build up behind
+them. As weather clears, Backmux shows the latest program colors and text,
+including edits made while submerged.
 
 ## Effects controls
 
@@ -40,6 +50,7 @@ an uncommitted choice. Other settings change immediately.
 | Drain water (d) | Open the outlet temporarily while keeping the weather and drainage settings. Water leaves through the outlet over time. |
 | Inhabitants | Set the water and sky wildlife preference to On or Off. |
 | Animation speed | Drag the logarithmic slider or use Left/Right to save the shared 20–500% motion preference. Ctrl-Space p still edits the current zone override. |
+| Smooth scrolling | Toggle a console preference with Enter, Left/Right or a click. It starts off. On animates row movement within a pane. Off immediately restores the current native text. Reset world preserves this preference. |
 | Local weather (w) | Open the location, report and alerts. With monitoring off, selecting Local weather under Weather opens this dialog to set a location. |
 | Reset world (x) | Detach the behavior stream and remove accumulated snow, water and ice. Restore Clear, 100% intensity and default water and wildlife preferences. |
 

@@ -1,3 +1,5 @@
+#[path = "support/gap.rs"]
+mod gap;
 use backmux_weather::{EffectControls, EnvironmentReport, SnowSeverity};
 use fluitty_core::{hydro::UNIT, EngineWorld};
 use fluitty_host_adapter::HostEngineSession;
@@ -5,6 +7,7 @@ use fluitty_scene_api::{
     BoundaryCutPhase, CellRecord, ClusterTable, GlyphRef, LayoutRevision, SemanticFlags,
     SourceRevision, TerminalSnapshotView, ViewProfile,
 };
+use gap::without_cell_dots;
 
 const W: usize = 56;
 const H: usize = 19;
@@ -60,6 +63,29 @@ fn capture(s: &HostEngineSession, cells: &[CellRecord], title: &str) {
             base.iter().rposition(|c| c.glyph != GlyphRef::Blank),
         ) {
             for x in first..=last {
+                let dst = frame[row * W + x];
+                if base[x].glyph == GlyphRef::Blank && dst.glyph != GlyphRef::Blank {
+                    let mut mask = 0u32;
+                    for (k, bit) in [1, 8, 2, 16, 4, 32, 64, 128].into_iter().enumerate() {
+                        let px = (2 * x + k % 2) as u32;
+                        let py = (4 * row + k / 2) as u32;
+                        if s.canvas().view().pixel(px, py).unwrap()[3] >= 96 {
+                            mask |= bit;
+                        }
+                    }
+                    assert_ne!(mask, 0, "{title} ghost at {row},{x}");
+                    match dst.glyph {
+                        GlyphRef::Scalar(' ' | '▅' | '▆' | '▁') => {
+                            assert!(mask.count_ones() >= 4)
+                        }
+                        GlyphRef::Scalar(ch) => assert_eq!(ch as u32, 0x2800 + mask),
+                        _ => panic!("unexpected gap glyph"),
+                    }
+                    if mask.count_ones() == 1 {
+                        assert_eq!(dst.bg, without_cell_dots(s, cells, row, x));
+                    }
+                    continue;
+                }
                 assert_eq!(
                     frame[row * W + x].glyph,
                     base[x].glyph,

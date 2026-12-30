@@ -108,7 +108,11 @@ pub(crate) fn gull(p: &mut AgentPopulation) {
     p.jitter = [0.45, 0.22, 0.28];
     p.target_population = Some(FISH);
     p.contact_impulse = 0.32;
+    p.angular_damping = 4.8;
+    p.dizziness_decay = 2.4;
     wings(p, 2.75);
+    hunt(p);
+    hazards(p);
     pose(
         p,
         PERCH,
@@ -130,6 +134,8 @@ pub(crate) fn swallow(p: &mut AgentPopulation) {
     p.jitter = [0.72, 0.2, 0.61];
     p.target_population = Some(BIRD);
     wings(p, 4.7);
+    flock(p);
+    hazards(p);
     pose(
         p,
         PERCH,
@@ -170,7 +176,17 @@ fn wings(p: &mut AgentPopulation, hz: f32) {
             -0.4,
             1.9,
         ),
-        rule(AIR, vec![gate(S::Y, 0.55, FAR)], S::Y, None, -1.4, O::Y),
+        // Bank back into the available flying lanes before an updraft
+        // carries the flock out of sight on a close pass.
+        rule(AIR, vec![gate(S::Y, 0.51, FAR)], S::Y, None, -5.4, O::Y),
+        rule(
+            AIR,
+            vec![gate(S::Y, 0.44, FAR), gate(S::Vy, 0., FAR)],
+            S::Vy,
+            None,
+            -3.6,
+            O::Y,
+        ),
         bias(GLIDE, -1., O::Effort),
         bias(GLIDE, -0.26, O::Y),
         rule(CLIMB, vec![], S::Constant, Some(ENERGY), 1.28, O::Y),
@@ -189,52 +205,6 @@ fn wings(p: &mut AgentPopulation, hz: f32) {
             Some(CURIOSITY),
             1.3,
             O::Force,
-        ),
-        // A rested hunter commits, then has to regain height before trying again.
-        rule(
-            FREE,
-            vec![
-                gate(S::Target, 0.18, 2.1),
-                gate(S::Stamina, 0.53, FAR),
-                gate(S::Y, 0.18, FAR),
-                gate(S::Updraft, -FAR, 8.),
-            ],
-            S::Constant,
-            Some(CURIOSITY),
-            0.94,
-            O::Mode(2),
-        ),
-        rule(DIVE, vec![], S::Target, Some(CURIOSITY), 2.7, O::Force),
-        bias(DIVE, -0.86, O::Effort),
-        bias(DIVE, -0.52, head),
-        change(DIVE, vec![gate(S::Target, 0., 0.14)], 5),
-        change(DIVE, vec![gate(S::Target, 2.5, FAR)], 5),
-        change(
-            DIVE,
-            vec![gate(S::Surface, -FAR, 0.03), gate(S::FluidDepth, 0.1, FAR)],
-            5,
-        ),
-        change(DIVE, vec![gate(S::Updraft, 20., FAR)], 5),
-        limited(
-            rule(
-                DIVE,
-                vec![gate(S::Updraft, 20., FAR)],
-                S::Updraft,
-                None,
-                9.,
-                O::Spin,
-            ),
-            0.,
-            18.,
-        ),
-        bias(RECOVER, 0.66, O::Effort),
-        bias(RECOVER, 1.74, O::Y),
-        bias(RECOVER, 0.86, O::Bank),
-        bias(RECOVER, 0.56, head),
-        change(
-            RECOVER,
-            vec![gate(S::Vy, 0.26, FAR), gate(S::Y, 0.08, FAR)],
-            1,
         ),
         change(
             FREE,
@@ -272,6 +242,12 @@ fn wings(p: &mut AgentPopulation, hz: f32) {
         rule(EVADE, vec![], S::Constant, Some(AGILITY), 1.72, O::Y),
         bias(EVADE, 0.86, O::Effort),
         bias(EVADE, -0.74, O::Bank),
+    ]);
+}
+
+// Last matching mode wins. Alarm takes precedence over hunting or landing.
+fn hazards(p: &mut AgentPopulation) {
+    p.rules.extend([
         change(0, vec![gate(S::Flash, 0.1, FAR)], 4),
         change(
             0,
@@ -283,7 +259,114 @@ fn wings(p: &mut AgentPopulation, hz: f32) {
         ),
         change(0, vec![gate(S::Separation, 4.1, FAR)], 4),
     ]);
+}
 
+fn hunt(p: &mut AgentPopulation) {
+    let submerged = gate(S::Breath, 0.001, FAR);
+    let head = O::Joint(joint(p, "head"));
+    p.rules.extend([
+        // A rested hunter commits, then has to regain height before trying again.
+        rule(
+            FREE,
+            vec![
+                gate(S::Target, 0.18, 2.1),
+                gate(S::Ledge, 0.08, FAR),
+                gate(S::Dizziness, 0., 0.055),
+                gate(S::Stamina, 0.53, FAR),
+                gate(S::Y, 0.18, FAR),
+                gate(S::Updraft, -FAR, 8.),
+            ],
+            S::Constant,
+            Some(CURIOSITY),
+            0.94,
+            O::Mode(2),
+        ),
+        rule(DIVE, vec![], S::Target, Some(CURIOSITY), 2.7, O::Force),
+        // Lock on in depth before crossing the surface. Once committed,
+        // brake along the line of sight instead of flying past the school.
+        rule(DIVE | RECOVER, vec![], S::Vz, Some(AGILITY), -6.8, O::Z),
+        bias(DIVE, -0.86, O::Effort),
+        bias(DIVE, -0.52, head),
+        change(DIVE, vec![gate(S::Target, 0., 0.14)], 5),
+        change(DIVE, vec![gate(S::Target, 2.5, FAR)], 5),
+        change(
+            DIVE,
+            vec![gate(S::Surface, -FAR, 0.03), gate(S::FluidDepth, 0.1, FAR)],
+            5,
+        ),
+        change(DIVE, vec![gate(S::Updraft, 20., FAR)], 5),
+        limited(
+            // A gust catches the folded wings. Torque persists until the
+            // bird is disoriented enough to spill the lift and right itself.
+            rule(
+                DIVE | RECOVER,
+                vec![gate(S::Updraft, 20., FAR), gate(S::Dizziness, 0., 0.32)],
+                S::Updraft,
+                None,
+                9.,
+                O::Spin,
+            ),
+            0.,
+            105.,
+        ),
+        // Right the bird against its actual roll, independently of the
+        // bank angle used to steer toward the next approach.
+        rule(0, vec![], S::RollError, None, -2.5, O::Roll),
+        rule(
+            0,
+            vec![gate(S::Dizziness, 0., 0.21)],
+            S::RollError,
+            None,
+            -1.5,
+            O::Roll,
+        ),
+        // Fast entries throw a broader crest. A miss still disturbs the
+        // surface, then the gull brakes with both wings and clears the pool.
+        limited(
+            rule(
+                DIVE | RECOVER,
+                vec![gate(S::Vy, -FAR, 0.)],
+                S::Vy,
+                None,
+                -1.1,
+                O::Impulse,
+            ),
+            0.,
+            1.55,
+        ),
+        // The first powered upstroke breaks the surface a second time.
+        limited(
+            rule(RECOVER, vec![submerged], S::Vy, None, 5.6, O::Impulse),
+            0.,
+            1.9,
+        ),
+        rule(RECOVER, vec![submerged], S::Vy, None, -5., O::Y),
+        bias(RECOVER, 0.66, O::Effort),
+        rule(
+            RECOVER,
+            vec![gate(S::Y, -FAR, 0.42)],
+            S::Constant,
+            None,
+            1.74,
+            O::Y,
+        ),
+        bias(RECOVER, 0.86, O::Bank),
+        bias(RECOVER, 0.56, head),
+        change(
+            RECOVER,
+            vec![gate(S::Y, 0.39, FAR), gate(S::Dizziness, 0., 0.2)],
+            1,
+        ),
+        change(
+            RECOVER,
+            vec![
+                gate(S::Vy, 0.26, FAR),
+                gate(S::Y, 0.08, FAR),
+                gate(S::Dizziness, 0., 0.20),
+            ],
+            1,
+        ),
+    ]);
     pose(
         p,
         DIVE,
@@ -296,6 +379,60 @@ fn wings(p: &mut AgentPopulation, hz: f32) {
     );
     pose(p, RECOVER, &[("tail-near", 0.24), ("tail-far", -0.27)]);
 }
+// Swallows use their nearest gull as a hazard, never as prey. They
+// close ranks between turns, fan out around a threat and regain formation.
+fn flock(p: &mut AgentPopulation) {
+    p.rules.extend([
+        limited(
+            rule(FREE, vec![], S::Cohesion, Some(SOCIAL), 1.85, O::Force),
+            -1.6,
+            1.6,
+        ),
+        rule(FREE, vec![], S::Alignment, Some(SOCIAL), 1.3, O::Force),
+        rule(FREE, vec![], S::Velocity, Some(SOCIAL), -1.7, O::Force),
+        limited(
+            rule(FREE, vec![], S::Separation, Some(CAUTION), 0.12, O::Force),
+            -0.48,
+            0.48,
+        ),
+        rule(
+            FREE,
+            vec![gate(S::Target, 0.001, 0.77)],
+            S::Target,
+            Some(CAUTION),
+            -2.1,
+            O::Force,
+        ),
+        rule(AIR, vec![], S::Vx, Some(AGILITY), -0.54, O::Bank),
+        rule(CLIMB, vec![], S::Constant, Some(AGILITY), 0.34, O::Effort),
+        rule(
+            FREE,
+            vec![gate(S::X, 0.77, FAR)],
+            S::Vx,
+            Some(AGILITY),
+            -1.2,
+            O::Bank,
+        ),
+        rule(
+            FREE,
+            vec![gate(S::X, -FAR, -0.77)],
+            S::Vx,
+            Some(AGILITY),
+            -1.2,
+            O::Bank,
+        ),
+        change(FREE, vec![gate(S::Target, 0.001, 0.34)], 4),
+        rule(
+            EVADE,
+            vec![gate(S::Target, 0.001, 0.77)],
+            S::Target,
+            Some(AGILITY),
+            -4.2,
+            O::Force,
+        ),
+    ]);
+}
+
 pub(crate) fn aircraft(p: &mut AgentPopulation) {
     p.traits = [0.48, 0., 0., 0.94, 0.94, 0.15, 1., 0.2];
     p.spread = [0.12, 0., 0., 0.06, 0.06, 0.05, 0.1, 0.1];
@@ -304,6 +441,36 @@ pub(crate) fn aircraft(p: &mut AgentPopulation) {
     p.jitter = [0.12, 0.07, 0.3];
     flight(p, 0, 2.4);
     p.rules.extend([
+        // A tight near pass and a broad turn in the distance give the
+        // aircraft room to cross the foreground as it approaches.
+        rule(
+            0,
+            vec![gate(S::Depth, 0., 2.45), gate(S::X, 0.44, FAR)],
+            S::X,
+            None,
+            -4.,
+            O::X,
+        ),
+        rule(
+            0,
+            vec![gate(S::Depth, 0., 2.45), gate(S::X, -FAR, -0.44)],
+            S::X,
+            None,
+            -4.,
+            O::X,
+        ),
+        limited(
+            rule(
+                0,
+                vec![gate(S::Depth, 0., 2.45)],
+                S::X,
+                None,
+                -0.64,
+                O::Bank,
+            ),
+            -0.52,
+            0.52,
+        ),
         bias(0, 0.47, O::Drag),
         rule(0, vec![], S::Y, None, -0.91, O::Y),
         bias(0, 0.45, O::Y),

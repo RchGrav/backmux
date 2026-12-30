@@ -138,18 +138,18 @@ test_modal_shortcuts() {
   start_term reconnect "$second" 100 30 || return 1
   "$b" wait reconnect --match 'SHELL-9' --timeout 5000 || return 1
 
-  # Help names the destination layout, including after a saved preference changes.
+  # Help shows [-] when wide and [|] when tall, matching window/pane orientation controls.
   local x y
   "$b" resize term 202 85 || return 1
   "$b" send term -k C-Space --text '?' || return 1
-  "$b" wait term --match '[Tall]' --timeout 5000 || return 1
-  read -r x y < <(screen_pos term '[Tall]') || return 1
-  "$b" send term --mouse "click,$((x + 4)),$y" || return 1
-  "$b" wait term --match '[Wide]' --timeout 5000 || return 1
+  "$b" wait term --match '[-]' --timeout 5000 || return 1
+  read -r x y < <(screen_pos term '[-]') || return 1
+  "$b" send term --mouse "click,$((x + 2)),$y" || return 1
+  "$b" wait term --match '[|]' --timeout 5000 || return 1
   test "$("$b" config get help-layout)" = tall || return 1
-  read -r x y < <(screen_pos term '[Wide]') || return 1
+  read -r x y < <(screen_pos term '[|]') || return 1
   "$b" send term --mouse "click,$x,$y" || return 1
-  "$b" wait term --match '[Tall]' --timeout 5000 || return 1
+  "$b" wait term --match '[-]' --timeout 5000 || return 1
   test "$("$b" config get help-layout)" = wide || return 1
 }
 

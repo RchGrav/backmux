@@ -201,13 +201,6 @@ void mux_draw_bar(struct mux *m) {
             strcpy(b->brief, " \xe2\x97\x8f" "Scr ");
         }
     }
-    if (m->recording_bytes && bm_bar_btn_visible(m->bar, BM_BTN_RECORDS)) {
-        char size[24];
-        mux_human_bytes(m->recording_bytes, size, sizeof(size));
-        ITEM(BM_BTN_NONE, 2, 0, &ST_BAR_DIM, BA_NONE, 98);
-        snprintf(b->full, sizeof(b->full), "Saved %s", size);
-    }
-
     bool rec_open = m->fl == FL_MANAGER || (m->records_background && m->records_win.open);
     ITEM(BM_BTN_RECORDS, 2, 6, rec_open ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);
     b->brief_rank = 8;

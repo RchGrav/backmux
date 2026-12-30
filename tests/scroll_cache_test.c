@@ -340,6 +340,7 @@ static void archive_seam(void) {
 #include "scroll_prewarm_test.h"
 #include "scroll_cancel_io_test.h"
 #include "scroll_copy_async_test.h"
+#include "scroll_motion_test.h"
 
 int backmux_cli_main(int argc, char **argv) {
     if (argc == 1 || !strcmp(argv[1], "cancel")) cancel_io();
@@ -353,6 +354,7 @@ int backmux_cli_main(int argc, char **argv) {
     if (argc == 1 || !strcmp(argv[1], "history")) terminal_history();
     if (argc == 1 || !strcmp(argv[1], "loader")) loader_failures();
     if (argc == 1 || !strcmp(argv[1], "ring")) ring_navigation();
+    if (argc == 1 || !strcmp(argv[1], "motion")) scroll_motion();
     th_scroll_drain();
     return 0;
 }

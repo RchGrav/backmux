@@ -48,6 +48,8 @@ if [[ $effects == on ]]; then
     send -k C-Space e
     see 'Weather.*Thunderstorm'
     see 'Intensity.*140%'
+    send --keys 'Up Up Up Right'
+    see 'Smooth scrolling.*On'
     send -k Escape
     see 'bash-'
 fi
