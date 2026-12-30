@@ -282,3 +282,65 @@ test "verify.spec exhaustive model check proves BT3 reconnect/gap/seek/reverse i
         verify.breaks("terminal_stall_on_behavior_gap", m_stall, .{}),
     ])
 }
+
+test "verify.property: ReconnectReceiver never exceeds configured capacity cap under arbitrary arrivals" {
+    verify.property(seed: 0xB730_CA91, trials: 80) { mut t =>
+        let cap_u = t.uint_span(1, 6)
+        let .Some(cap) = bt.PosU64.check(cap_u) else { return false }
+        let rx = bt.ReconnectReceiver.new(7, 1, cap)
+        let steps = t.uint_span(5, 25)
+        for _ in 0..steps {
+            let op = t.uint_span(0, 3)
+            if op <= 1 {
+                let seq = t.uint_span(1, 10)
+                let rec = bt.BehaviorRecord.Progress(bt.ProgressRecord {
+                    key: bt.RecordKey { session_id: 7, stream_epoch: 1, sequence: seq }
+                    committed_beat_pos: bt.BeatPosition { beat: seq, offset_ns: 0 }
+                    last_contiguous_seq: seq
+                    committed_tick: seq * 15
+                    required_source_revisions: []
+                })
+                let _ = try rx.admit_record(move rec)
+            } else if op == 2 {
+                let _ = rx.drain_contiguous()
+            } else {
+                let _ = rx.drop_uncommitted_after_gap()
+            }
+            if rx.buffered_len() > cap_u {
+                return false
+            }
+        }
+        true
+    }
+}
+
+test "verify.property: SyncCoordinator never advances exact cut on stale or gapped updates and rest advance_ns integrates 0 idle ticks" {
+    verify.property(seed: 0xB730_57A1, trials: 60) { mut t =>
+        let sc = bt.SyncCoordinator.new(50_000_000)
+        sc.advance_terminal(10, 10_000_000_000)
+        let base_seq = t.uint_span(2, 10)
+        let base_ns = t.uint_span(1_000, 1_000_000)
+        sc.update_behavior_coverage(base_seq, base_ns, 1, [])
+        if sc.exact_presentation_cut_ns() != base_ns { return false }
+
+        // Stale update (`seq < base_seq`) with larger timestamp and/or missing range must NOT advance cut!
+        let stale_seq = t.uint_span(0, base_seq - 1)
+        let future_ns = base_ns + t.uint_span(1, 5_000_000)
+        sc.update_behavior_coverage(stale_seq, future_ns, 1, [bt.SeqRange { start_seq: base_seq + 1, end_seq: base_seq + 1 }])
+        if sc.exact_presentation_cut_ns() != base_ns { return false }
+
+        // Non-stale update with unresolved gap must ALSO not advance exact cut!
+        sc.update_behavior_coverage(base_seq, future_ns, 1, [bt.SeqRange { start_seq: base_seq + 1, end_seq: base_seq + 2 }])
+        if sc.exact_presentation_cut_ns() != base_ns || !sc.diagnostics().dependent_visuals_withheld { return false }
+
+        // At-rest simulation fast-forwards arbitrary intervals (even with a future pending input) in O(1) with 0 idle ticks!
+        let sim = bt.BehavioralSim.new(1, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+        let jump_ns = t.uint_span(bt.BEAT_NS, bt.WINDOW_4MIN_NS)
+        let future_ns2 = jump_ns + bt.BEAT_NS
+        let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+        let .Ok(ev) = (try stamper.stamp(future_ns2, future_ns2, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return false }
+        let .Ok(_) = (try sim.admit_input(move ev)) else { return false }
+        let .Ok(integrated) = (try sim.advance_ns(jump_ns, true)) else { return false }
+        integrated == 0 && sim.clock.elapsed_ns() == jump_ns
+    }
+}

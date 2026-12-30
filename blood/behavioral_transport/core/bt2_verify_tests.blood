@@ -125,6 +125,51 @@ test "verify.property: arbitrary checkpoint cut and binary round-trip preserves 
     }
 }
 
+test "verify.property: arbitrary noncontiguous control sequence acknowledgements survive checkpoint round-trip" {
+    verify.property(seed: 0xC721_0002, trials: 60) { mut t =>
+        let orig = bt.BehavioralSim.new(12, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, t.uint_span(1, 50_000))
+        let n = t.uint_span(3, 12)
+        // Acknowledge a random subset of sequences in [2..=n], leaving seq 1 (and maybe others) missing.
+        let missing: Vec<u64> = [1]
+        for s in 2..=n {
+            if t.bool() {
+                orig.acknowledge_control_sequence(s)
+            } else {
+                missing.push(s)
+            }
+        }
+        let cp = orig.capture_checkpoint()
+        let (bytes, _) = bt.encode_sidecar([
+            .Checkpoint(bt.CheckpointRecord {
+                key: bt.RecordKey { session_id: 12, stream_epoch: 1, sequence: 999 }
+                cut_beat_pos: bt.beat_divmod(cp.cut_ns)
+                snapshot: cp
+            }),
+        ], true)
+        let .Ok(dec) = (try bt.decode_sidecar(bytes)) else { return false }
+        let restored = match dec[0] {
+            .Checkpoint(cr) => {
+                let .Ok(rs) = (try bt.BehavioralSim.restore_checkpoint(cr.snapshot)) else { return false }
+                rs
+            }
+            _ => return false
+        }
+        // Deliver missing sequences one by one; watermark & digest must match after EVERY single delivery!
+        for i in 0..missing.len() {
+            let ms = missing[i]
+            orig.acknowledge_control_sequence(ms)
+            restored.acknowledge_control_sequence(ms)
+            if orig.sequencer.contiguous_sequence() != restored.sequencer.contiguous_sequence() {
+                return false
+            }
+            if orig.simulation_digest() != restored.simulation_digest() {
+                return false
+            }
+        }
+        orig.sequencer.contiguous_sequence() == n
+    }
+}
+
 /// Finite-state model checking of BT2 invariants:
 /// - Detached/Suppressed modes emit 0 behavioral bytes.
 /// - Terminal stream bytes are never polluted by behavioral records.

@@ -279,6 +279,23 @@ pub fn InputSequencer.first_missing_sequence(seq: view InputSequencer) -> Option
     }
 }
 
+/// Returns the earliest `first_eligible_tick` among currently contiguous pending inputs
+/// (`sequence <= contiguous_seq`), or `None` if no contiguous pending input exists.
+pub fn InputSequencer.next_contiguous_due_tick(seq: view InputSequencer) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..seq.pending.len() {
+        let item = seq.pending[i]
+        if item.sequence <= seq.contiguous_seq {
+            let t = item.first_eligible_tick
+            best = match best {
+                .Some(prev) => .Some(if t < prev { t } else { prev })
+                .None => .Some(t)
+            }
+        }
+    }
+    best
+}
+
 priv fn advance_contiguous_watermark(mut seq: InputSequencer) {
     loop (cur: u64 = seq.contiguous_seq) {
         let next = cur + 1

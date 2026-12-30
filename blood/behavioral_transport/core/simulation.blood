@@ -87,11 +87,8 @@ pub fn BehavioralSim.new(
     }
 }
 
-/// True when the simulation is completely at rest (`0` recurring work required until next event).
-pub fn BehavioralSim.is_at_rest(sim: view BehavioralSim) -> bool {
-    if sim.sequencer.pending_len() > 0 || sim.pending_work.len() > 0 {
-        return false
-    }
+/// True when all physical subsystems (weather, fluid, particles) are stationary and eternal.
+pub fn BehavioralSim.is_physics_at_rest(sim: view BehavioralSim) -> bool {
     if sim.operator.wind_milli != 0 || sim.operator.precip_rate_milli != 0 {
         return false
     }
@@ -108,6 +105,23 @@ pub fn BehavioralSim.is_at_rest(sim: view BehavioralSim) -> bool {
         }
     }
     true
+}
+
+/// True when the simulation is completely at rest (`0` recurring work required until next event).
+pub fn BehavioralSim.is_at_rest(sim: view BehavioralSim) -> bool {
+    sim.sequencer.pending_len() == 0 && sim.pending_work.len() == 0 && sim.is_physics_at_rest()
+}
+
+priv fn next_scheduled_event_tick(sim: view BehavioralSim) -> Option<u64> {
+    let best = sim.sequencer.next_contiguous_due_tick()
+    for i in 0..sim.pending_work.len() {
+        let dt = sim.pending_work[i].due_tick
+        best = match best {
+            .Some(prev) => .Some(if dt < prev { dt } else { prev })
+            .None => .Some(dt)
+        }
+    }
+    best
 }
 
 /// Records an external source stream revision dependency in canonical sorted `stream_id` order.
@@ -471,11 +485,29 @@ pub fn BehavioralSim.advance_ns(
     let integrated: u64 = 0
     let idx: u64 = 0
     while idx < step_info.steps_delta {
-        if sim.is_at_rest() {
+        if sim.is_physics_at_rest() {
             let rem = step_info.steps_delta - idx
-            sim.sequencer.advance_idle_ticks(rem, settle_final_boundary)
-            sim.skipped_idle_ticks_total += rem
-            return integrated
+            let cur_tick = sim.sequencer.committed_tick()
+            match next_scheduled_event_tick(sim) {
+                .None => {
+                    sim.sequencer.advance_idle_ticks(rem, settle_final_boundary)
+                    sim.skipped_idle_ticks_total += rem
+                    return integrated
+                }
+                .Some(next_tick) if next_tick > cur_tick => {
+                    let gap = next_tick - cur_tick
+                    let skip = if gap < rem { gap } else { rem }
+                    let hit_end = skip == rem
+                    sim.sequencer.advance_idle_ticks(skip, hit_end && settle_final_boundary)
+                    sim.skipped_idle_ticks_total += skip
+                    idx += skip
+                    if hit_end {
+                        return integrated
+                    }
+                    continue
+                }
+                _ => {}
+            }
         }
         if sim.sequencer.phase() is .PreBoundaryInputs {
             due.clear()
