@@ -7,7 +7,6 @@
 #include "mux_play_async.h"
 
 #define SCROLL_BAR_MS 1500 /* the bar hides this long after the last scroll */
-#define SCROLL_WHEEL_ROWS 3
 
 static const struct comp_style ST_THUMB = {0, 249, -1};
 /* A thumb that ends partway down a row: a lower block in reverse, so the
@@ -206,13 +205,14 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
         return;
     }
     s->cache = c;
-    if (live_count) {
-        s->terminal_owned = true;
+    mux_scroll_cache_adopt(s, live_count);
+    if (live_count || s->archive_ready) {
+        s->terminal_owned = live_count != 0;
         start_scrolling(m);
     } else {
         /* Freeze the committed grid before any delayed read or new output. */
         (void)backmux_screen_snapshot(p->scr, &s->frame);
-        if (!mux_scroll_cache_start(m, s)) mux_scroll_leave(m);
+        if (!s->archive_requested && !mux_scroll_cache_start(m, s)) mux_scroll_leave(m);
     }
     m->dirty = true;
 }

@@ -31,8 +31,8 @@
 #include "mux_panel.h"
 #include "mux_settings.h"
 #include "mux_viewport.h"
-#define MUX_PLAY_FRAME_MS 4  /* playback renders up to 250 Hz (240 Hz / 256 Hz sub-beats) */
-#define MUX_FRAME_MS 16      /* output is drawn at most this often */
+#include "motion.h"
+#define MUX_FRAME_MS MOTION_FRAME_MS
 #define MUX_LOOK_MS 250      /* fallback chat/inbox refresh without OS dir watches */
 #define MUX_STATS_MS 1000 /* how often the counts, the load and the panes' stats are read */
 #define MUX_BAR_ITEMS 40

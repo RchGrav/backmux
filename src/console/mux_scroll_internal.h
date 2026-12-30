@@ -4,6 +4,8 @@
 #include "backmux/app_live_rows.h"
 #include "th_rec.h"
 
+#define SCROLL_WHEEL_ROWS 3
+
 /* Local workers and idle links park between views. A linked worker owns
  * its stream from successful creation until asynchronous release. */
 struct mux_scroll_cache {
@@ -12,6 +14,8 @@ struct mux_scroll_cache {
     th_scroll_info info;
     char pinot_path[BACKMUX_PATH_MAX];
     uint64_t evicted;
+    int warm_rows, warm_cols;
+    uint64_t warm_live, warm_generation;
     bool loading, failed;
 };
 
@@ -23,7 +27,7 @@ struct mux_scroll {
     uint64_t drawn_spatial_up;
     /* Display order: archive[start..start+prefix], ring, primary screen. */
     uint64_t archive_count, archive_start, prefix;
-    bool archive_changed, archive_only, resizing;
+    bool archive_changed, archive_only, resizing, prewarming;
     struct bm_live_rows *selected_rows;
     struct backmux_snapshot selected_grid;
     bool selected_wrap, replaced_during_drag;
@@ -57,6 +61,7 @@ struct mux_scroll_cache *mux_scroll_cache_take(struct pane *p);
 void mux_scroll_cache_park(struct mux *m, struct mux_scroll *s);
 void mux_scroll_cache_free(struct mux_scroll_cache *c);
 void mux_scroll_cache_prewarm(const struct mux *m, struct pane *p);
+void mux_scroll_cache_adopt(struct mux_scroll *s, uint64_t live);
 bool mux_scroll_cache_start(const struct mux *m, struct mux_scroll *s);
 void mux_scroll_cache_layout(struct mux_scroll *s, bool refresh);
 

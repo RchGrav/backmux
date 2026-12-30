@@ -237,58 +237,46 @@ impl Desktop {
             ..Default::default()
         };
         let width = usize::from(rect.cols);
-        let count = usize::from(rect.rows) * width;
-        let at = |j: usize| {
-            let i = (rect.row as usize + j / width) * usize::from(f.cols)
-                + rect.col as usize
-                + j % width;
-            (f.raw[i], f.flags(i))
-        };
+        let row_start =
+            |r: usize| (rect.row as usize + r) * usize::from(f.cols) + rect.col as usize;
+        let at = |i: usize| (f.raw[i], f.flags(i));
         let mut table = ClusterTable::new();
-        if let Some(e) = self.layers.get_mut(&key) {
-            if e.size == size {
-                e.seen = self.revision;
-                e.layer.place(&mut self.graph, rect, stack, None).ok()?;
-                if !matches!(key, Key::Snapshot | Key::History(_)) {
-                    for (r, row) in e.content.chunks_exact_mut(width).enumerate() {
-                        let mut start = width;
-                        let mut end = 0;
-                        for (x, old) in row.iter_mut().enumerate() {
-                            let next = at(r * width + x);
-                            if *old != next {
-                                start = start.min(x);
-                                end = x + 1;
-                                *old = next;
-                            }
-                        }
-                        if end == 0 {
-                            continue;
-                        }
-                        self.scratch.clear();
-                        for (raw, flags) in &row[start..end] {
-                            self.scratch
-                                .push(source_cell(raw, f.marks, *flags, &mut table)?);
-                        }
-                        self.graph
-                            .publish_session_span(
-                                e.layer.session(),
-                                rev,
-                                r as u16,
-                                start as u16,
-                                &self.scratch,
-                                Some(&table),
-                            )
-                            .ok()?;
-                    }
-                    return Some(());
+        if let Some(e) = self.layers.get_mut(&key).filter(|e| e.size == size) {
+            e.seen = self.revision;
+            e.layer.place(&mut self.graph, rect, stack, None).ok()?;
+            for (r, row) in e.content.chunks_exact_mut(width).enumerate() {
+                let base = row_start(r);
+                // FluiTTY copies the backing row on each publication. Use
+                // one bounding span even when edits in a row are disjoint.
+                let changed = |&x: &usize| row[x] != at(base + x);
+                let Some(start) = (0..width).find(changed) else {
+                    continue;
+                };
+                let last = (start + 1..width).rfind(changed).unwrap_or(start);
+                self.scratch.clear();
+                for x in start..=last {
+                    let (raw, flags) = at(base + x);
+                    self.scratch
+                        .push(source_cell(&raw, f.marks, flags, &mut table)?);
                 }
-                if e.content.iter().enumerate().all(|(j, c)| *c == at(j)) {
-                    return Some(());
+                self.graph
+                    .publish_session_span(
+                        e.layer.session(),
+                        rev,
+                        r as u16,
+                        start as u16,
+                        &self.scratch,
+                        Some(&table),
+                    )
+                    .ok()?;
+                for (old, i) in row[start..=last].iter_mut().zip(base + start..) {
+                    *old = at(i);
                 }
+                e.revision = rev;
             }
+            return Some(());
         }
-        // Reuse the backing session when a region changes shape or when
-        // replacing an immutable history image. No other layer binds it.
+        // Reuse the private session when a region changes shape.
         let session = if let Some(old) = self.layers.remove(&key) {
             let session = old.layer.session();
             old.layer.detach(&mut self.graph).ok()?;
@@ -296,26 +284,27 @@ impl Desktop {
         } else {
             self.graph.alloc_session()
         };
-        let content = (0..count).map(at).collect::<Vec<_>>();
+        let mut content = Vec::with_capacity(usize::from(rect.rows) * width);
+        for r in 0..usize::from(rect.rows) {
+            let base = row_start(r);
+            content.extend((base..base + width).map(at));
+        }
         let cells = content
             .iter()
             .map(|(raw, flags)| source_cell(raw, f.marks, *flags, &mut table))
             .collect::<Option<Vec<_>>>()?;
         self.graph
             .publish_session_full(session, size.0, size.1, rev, cells, table);
-        let mode = if matches!(key, Key::Snapshot | Key::History(_)) {
-            RegionCaptureMode::Snapshot
-        } else {
-            RegionCaptureMode::Live
+        // A frozen region ignores subsequent span publications. A pinned
+        // view of the private image session also enables FluiTTY's contiguous
+        // row evaluator without binding the image to a live PTY.
+        let binding = match key {
+            Key::Snapshot | Key::History(_) => {
+                LayerBinding::View(ViewViewport::pinned(rect.cols, rect.rows))
+            }
+            _ => LayerBinding::Region(RegionCaptureMode::Live),
         };
-        let layer = RetainedLayer::attach(
-            &mut self.graph,
-            session,
-            LayerBinding::Region(mode),
-            rect,
-            stack,
-        )
-        .ok()?;
+        let layer = RetainedLayer::attach(&mut self.graph, session, binding, rect, stack).ok()?;
         if matches!(key, Key::Widget(..)) {
             self.graph
                 .set_layer_policy(layer.surface(), true, false)
@@ -334,3 +323,7 @@ impl Desktop {
         Some(())
     }
 }
+
+#[cfg(test)]
+#[path = "widget_tests.rs"]
+mod tests;

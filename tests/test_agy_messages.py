@@ -43,6 +43,9 @@ else:
         row = "▸ " + text[:42] + "… (alt+m to send immediately)\r\n⠿ Reading file..."
     if mode == "narrow":
         row = "▸ " + text[:22] + "... (alt+m to sen…\r\n\r\n⣟ Running command..."
+    if mode == "tip":
+        row += ("\r\n⣾ Running command...\r\n"
+                "└ Tip: Use /voice (or press f5) to record your prompt with your microphone.")
     if mode == "header-clipped":
         row = "▸ " + text[:22] + "…\r\n⠋ Reading file..."
     if mode == "transcript":
@@ -130,7 +133,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("config", "set", "wizard", "skipped")
     modes = ("busy", "idle", "mixed", "draft", "swarm", "task", "padding",
              "footer", "composer-draft", "mixed-swarm", "stale", "burst",
-             "live", "narrow", "header-clipped", "transcript")
+             "live", "tip", "narrow", "header-clipped", "transcript")
     for program, mode in [("agy", mode) for mode in modes] + [("other", "busy")]:
         script = home / program
         script.write_text(receiver)
@@ -147,7 +150,7 @@ with tempfile.TemporaryDirectory() as tmp:
             expect("ACCEPTED")
             steer = program == "agy" and mode in (
                 "busy", "swarm", "task", "padding", "footer", "burst", "mixed",
-                "mixed-swarm", "live", "narrow", "header-clipped",
+                "mixed-swarm", "live", "tip", "narrow", "header-clipped",
             )
             if steer:
                 expect("STEERED")

@@ -1,4 +1,54 @@
-# Output investigation • Backmux #94
+# Display scheduling and motion
+
+The presenter and its effects engine share a FluiTTY scheduler. The default
+pool width is the available CPU count clamped to 2–32, with a fallback of
+two. `BACKMUX_FLUITTY_WORKERS=1..32` overrides the width. One runs inline.
+`PerformancePolicy::Auto` lets small jobs stay inline even with more workers.
+Only `BACKMUX_UNCAPPED=1` switches the scheduler to `Uncapped` and bypasses
+the main console's output and motion delays. The host presenter's separate
+pacer stays uncapped because the console already schedules presentation.
+
+Pending output and active console motion now use a 4 ms interval (previously
+16 ms), matching playback. The broker coalesces pending chat redraws at 4 ms
+(previously 12 ms). Raw PTY delivery, recording and simulation time do not
+use these intervals. With no pending work the motion deadline remains -1,
+including in uncapped mode. Other deadlines and the fallback for missing
+filesystem watches still apply.
+
+At 100% speed, a full-height viewport glide takes 75 ms, pane edges take
+twice as long and floating windows use 90 ms. Higher speed shortens all of
+these durations. On a synthetic clock, [the timing test](../../tests/test_motion_timing.sh)
+counts 12 distinct intermediate rows for a 30-row cubic glide at 4 ms,
+up from 3 at 16 ms. This measures sampling opportunities. Actual frame
+delivery depends on rendering work and the terminal.
+
+## Native presentation at 200 × 60
+
+The [widget benchmark](../../crates/backmux-app/src/fluitty/widget_tests.rs)
+measures `bm_present_frame` from graph preparation through composition, ANSI
+generation and synchronous acceptance. Each run checks the resulting cells.
+These are medians of three dev-fast runs on a 28-core Mac with the default
+scheduler, 16 warmup frames and 128 measured frames per case. The baseline
+is 9829e19f. The updated build uses the hardware-scaled scheduler and retained
+image sessions. Times exclude C raster preparation, archive decoding and
+terminal I/O. Allocation counts cover the submitting thread.
+
+| Input | p50 µs before → after | p95 µs before → after | Allocation calls/frame | Allocated B/frame |
+| --- | ---: | ---: | ---: | ---: |
+| Dense slide | 1544.1 → 1330.3 | 1672.0 → 1778.2 | 143 → 263 | 1,995,487 → 583,975 |
+| 40 × 12 float drag | 180.0 → 167.9 | 188.1 → 185.0 | 36 → 36 | 6,465 → 6,465 |
+| Playback changing 80 cells | 1368.2 → 57.0 | 1521.3 → 62.5 | 142 → 14 | 1,995,391 → 12,006 |
+
+Allocations at least as large as a full Backmux cell plane fell from four
+to zero per slide and playback frame. Float drag stayed at zero. Dense
+slides still compare all cells and publish all 60 rows. FluiTTY copies
+individual rows on write, increasing small allocation counts. Dense slide
+p95 increased in this sample. This benchmark does not establish a display
+refresh rate.
+
+Run with `cargo test --locked --profile dev-fast -p backmux-app --lib measure_widget_frames -- --ignored --nocapture --test-threads=1`.
+
+## Historical output investigation • Backmux #94
 
 Two independent costs reproduced. On the release source C optimization for size cost about 2.8 percentage points of a core relative to O2. On dev the focused cursor lookup alone forced another conversion of 17,136 cells per ordinary live frame. Removing that copy reduced median client CPU by **29.1% relative** on the paired workload. These comparisons have different baselines. Do not add their deltas or extrapolate to idle, effects, all machines or an interactive workload.
 

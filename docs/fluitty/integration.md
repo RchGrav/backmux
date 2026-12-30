@@ -40,6 +40,13 @@ The [engine tests](../../crates/backmux-app/src/fluitty/scene_tests/effects_menu
 
 ### Retained scene protection (#226)
 
+Full-screen Record Manager playback and travel frames register an explicit
+snapshot. In-pane history registers its own private image alongside sibling
+PTY views. Same-size images retain their surface, publish changed row spans
+and keep their cursor in the presentation request. An empty live workspace
+still uses sparse painted regions. See [retained composition](retained-cutover.md)
+and [200 × 60 measurements](performance.md#native-presentation-at-200--60).
+
 Before drawing selection, windows, the bottom bar and other overlays, the console
 publishes `bm_scene_input.protection`. The compositor tracks ownership changes
 as it clears and repaints cells. Restoring a cell's previous mask and role cancels
