@@ -340,9 +340,11 @@ impl Runner<'_> {
 
     pub(super) fn launch(
         &self,
-        mut plan: LaunchPlan,
+        plan: LaunchPlan,
         policy: Option<String>,
     ) -> Result<LaunchReceipt, Reply> {
+        #[cfg(feature = "ai")]
+        let mut plan = plan;
         let mode = plan.mode;
         #[cfg(feature = "ai")]
         let reservation = if plan.validate().is_ok() {

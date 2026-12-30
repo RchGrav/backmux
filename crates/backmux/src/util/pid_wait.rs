@@ -111,7 +111,7 @@ fn wait_pid_event(_pid: i32, _deadline: Instant) -> PidWaitOutcome {
 
 /// Wait for an arbitrary Unix PID (need not be a direct child) to exit using
 /// kernel exit notifications (`pidfd_open`+`poll` on Linux, `EVFILT_PROC` on macOS).
-#[cfg(unix)]
+#[cfg(all(unix, feature = "web"))]
 pub(crate) fn wait_pid_exit(pid: u32, timeout: Duration) -> bool {
     if pid == 0 || pid > i32::MAX as u32 {
         return true;

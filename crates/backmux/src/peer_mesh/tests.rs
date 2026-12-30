@@ -2,23 +2,17 @@
 use super::handshake::{respond_handshake, InitiatorState};
 use super::identity::{verify_rotation_proof, NodeIdentity};
 use super::mux::{spawn_mux, MUX_QUEUE_CAP};
-use super::relay::{serve_incoming_mux, PortRelayHandle};
+use super::relay::serve_incoming_mux;
 use super::roster::{
-    ApprovedJoinCard, InviteBundle, PeerCapabilities, PeerRoster, TlsTrustPolicy, TrustedPeer,
+    PeerCapabilities, PeerRoster, TlsTrustPolicy, TrustedPeer,
 };
 use super::transport_ssh::{handle_ssh_exchange, read_lp_frame, sign_exchange_card, write_lp_frame};
-use super::transport_wss::{
-    claim_approved_join, connect_peer, connect_wss_mux, extract_der_spki_sha256, join_over_https,
-    PeerDialMode,
-};
-use super::{hex_encode, now_ms};
+use super::transport_wss::{connect_peer, PeerDialMode};
+use super::now_ms;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 fn make_peer_entry(id: &NodeIdentity, caps: PeerCapabilities) -> TrustedPeer {
     TrustedPeer {
@@ -153,6 +147,14 @@ fn ssh_exchange_card_round_trip() {
 #[cfg(feature = "web")]
 #[tokio::test]
 async fn real_tls_invite_tofu_mux_caps_and_oauth_callback_relay() {
+    use super::hex_encode;
+    use super::relay::PortRelayHandle;
+    use super::roster::{ApprovedJoinCard, InviteBundle};
+    use super::transport_wss::{claim_approved_join, connect_wss_mux, extract_der_spki_sha256, join_over_https};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::watch;
     use crate::web::api::{build_app_router, WebState};
     use crate::web::auth::AuthStore;
     use crate::web::auth_config::{TlsProvenance, TlsProvenanceCell};

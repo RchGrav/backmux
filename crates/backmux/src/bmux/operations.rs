@@ -10,13 +10,13 @@ type Result<T> = std::result::Result<T, String>;
 use crate::util::cancel::CancelPipe;
 use serde_json::{json, Value};
 
-#[cfg(feature = "ai")]
+#[cfg(any(feature = "ai", test))]
 pub(super) struct Options<'a> {
     values: std::collections::HashMap<&'a str, &'a str>,
     ids: Vec<&'a str>,
 }
 
-#[cfg(feature = "ai")]
+#[cfg(any(feature = "ai", test))]
 impl<'a> Options<'a> {
     pub(super) fn parse(
         args: &'a [String],
@@ -503,6 +503,8 @@ mod tests {
             parse("--tools --provider example").unwrap(),
             ("example".into(), true)
         );
+        let ids = vec!["sample".to_owned()];
+        assert_eq!(Options::parse(&ids, &[], &[], true).unwrap().ids, ["sample"]);
         for bad in [
             "--provider",
             "--sort --tools",

@@ -7,16 +7,21 @@ mod tests_wave10;
 
 use super::client::CordClient;
 use super::hooks::{build_masker_from_pairs, make_wake_pipe, BackmuxHolderHooks, MetaStampConfig};
-use super::wss_client::{run_wss_holder, WssHolderConfig, WsUrl};
+use super::wss_client::WsUrl;
+#[cfg(feature = "web")]
+use super::wss_client::{run_wss_holder, WssHolderConfig};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(feature = "web")]
+use std::time::Instant;
 use th::pinot::archive::PinotArchive;
 use th::pinot::holder::{run_holder, HolderConfig, HolderReady};
 use th::pinot::search_pinot::cat_archive;
-use th::pinot::spool::SpoolDir;
-use th::pinot::wire::{caps, DnEvent, WireFrame};
+use th::pinot::wire::caps;
+#[cfg(feature = "web")]
+use th::pinot::{spool::SpoolDir, wire::{DnEvent, WireFrame}};
 use th::pinot::Codec;
 
 static TEST_NOW_MS: AtomicI64 = AtomicI64::new(1000);
