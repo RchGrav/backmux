@@ -97,8 +97,9 @@ async fn dispatch_request(
                 if !caps.todo_sync {
                     Err("capability_denied: todo_sync not granted".into())
                 } else {
+                    let peer_node = handle.peer_node_id().to_string();
                     tokio::task::spawn_blocking(move || {
-                        run_local_api(&store_dir, project_root.as_deref(), &method, params)
+                        run_local_api(&store_dir, project_root.as_deref(), &method, params, &peer_node, caps.shell_control)
                     })
                     .await
                     .unwrap_or_else(|e| Err(format!("rpc worker failed: {e}")))
@@ -173,6 +174,8 @@ fn run_local_api(
     project_root: Option<&Path>,
     method: &str,
     mut params: Value,
+    peer_node: &str,
+    peer_operator: bool,
 ) -> Result<Value, String> {
     let override_cwd = params
         .as_object_mut()
@@ -191,7 +194,8 @@ fn run_local_api(
         control: false,
         ..crate::api::Config::default()
     };
-    cfg.caller.operator = true;
+    cfg.caller.authenticated_peer = Some(peer_node.to_owned());
+    cfg.caller.operator = peer_operator;
     cfg.caller.cwd = override_cwd
         .or(project_id_cwd)
         .or_else(|| project_root.map(Path::to_path_buf));
@@ -212,6 +216,8 @@ fn run_local_api(
     _project_root: Option<&Path>,
     _method: &str,
     _params: Value,
+    _peer_node: &str,
+    _peer_operator: bool,
 ) -> Result<Value, String> {
     Err("api-core is disabled in this build".into())
 }

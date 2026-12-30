@@ -64,10 +64,10 @@ No agent may violate, weaken, or silently override these invariants without expl
 | **7. Visual Styling (`DESIGN.md`, `mux_draw.c`, `mux.h`)** | **Contested / Under Review** | Heavy vs. light gray borders and colored foreground text titles render consistently. | Two unrequested visual overrides were bundled into feature commits: `e636b85c` removed green active dividers (`ST_SEP_FOCUS`) and wrote flat gray into `DESIGN.md`; `a7cd0e9d` stripped solid agent-colored header badges (`mux_agent_style`) in `mux_draw.c:175`. Tracked as sign-off proposal `#165` awaiting explicit user decision. |
 | **8. Universal Terminal Control (`--mux`) & CLI Help** (`src/runtime/mux_view.c`, `src/console/mux_control.c`, `src/cli/help/`) | **Verified Live** (`send --mux`) / **Partial** (help topics `#171`) | `backmux send <pane>` and `backmux send --mux` both support full universal control: keyboard chords/keys (`-k`/`--keys`), `--enter`, `--text`, `--paste`, `--stdin`, positional text, and `--mouse` with the animated cyan/amber pointer reticle (`#163`, [send.txt](../src/cli/help/commands/send.txt)). | `backmux help agents` collides between subcommand and panel topic (`#171`); `help assist` and `help custom-layouts` still need pass cleanup when Custom Layouts return. |
 | **9. Recording & Playback (`crates/libth`, `src/term/output*.c`)** | **Verified Live** (Pinot v8 + Frame Search + AI View) / **Partial** (VT) | Pinot v8 (`PNCH008`) recording, bidirectional playback, jog/IdleSkip, HTML/MP4 export, async I/O, relative parent-dir `.pinot.sock` bind (`#166`), direct frame-in-video search over the full-color Play screen with floating `Prev`/`Next` box, `1/8`-block match-only bar, and play/scrub gap-skipping (`#161`), plus Web `AI View` Agent TUI Debug & Control Inspector (`#162`, `6ba54b77`). | Still coupled to C `src/term/output.c` + `libvterm`; owned Rust VT tracked in `#168`. |
-| **10. Harness Intelligence, `.traj.zst`, Todo & MCP** (`crates/backmux/src/`) | **Verified Live** (Multi-Project Todo + Persona Coins + Sync) / **Partial** (`.traj.zst`, remote shim MCP) | Multi-project `backmux todo` registry & live switching across CLI (`-C`/`--project`, `todo projects`), TUI (`P`), and Web (`#project-switcher`) (`#159`); bidirectional cross-host `todo` + `persona.sync` replication (`#158`, `#160`); universal 47-harness + shell-hosted persistent Agent Persona & Coin Economy (reincarnation at `t = 0`, Welcome-Back briefing with global accomplishments & project-scoped diaries, 7 autonomy perks, Supervisor coin minting, CLI/TUI/Web Leaderboards & Dossiers, `#133`/`#160`); canonical `<name>@<peer>` `backmux msg` receipts (`#166`); and Monty scripting. | **Spec-only in `general-spec.md` §3:** `.traj.zst` continuous trajectory capture and `Ctrl-O` (`detail_toggle_key`) interception/filtered viewer are **not implemented**. Todo-only MCP and the supported OpenAI tunnel-client integration (`#201`/`#202`) have local transport and role coverage; real ChatGPT workspace and public HTTPS verification remain pending (see [Todo MCP](todo-mcp.md)). Remote SSH-pushed shim HTTP `/mcp` auto-provisioning (`#167`), `muxshell` 46-harness catalog & Monty `harness.py` (`#169`), mux-scoped shared virtual Git FS (`#170`), and splitting `crates/backmux` into domain crates remain open. |
+| **10. Harness Intelligence, `.traj.zst`, Todo & MCP** (`crates/backmux/src/`) | **Verified Live** (Multi-Project Todo + Honor Rating + Sync) / **Partial** (`.traj.zst`, remote shim MCP) | Multi-project `backmux todo` registry & live switching across CLI (`-C`/`--project`, `todo projects`), TUI (`P`), and Web (`#project-switcher`) (`#159`); bidirectional cross-host `todo` + `persona.sync` replication (`#158`, `#160`); universal 47-harness + shell-hosted persistent personas, free identity continuity (`^[a-z]{1,7}_[a-z]{1,7}$`), project-scoped notes, and CLI/TUI/Web dossiers (`#133`/`#160`, recognition replaced by `#225` below); canonical `<name>@<peer>` `backmux msg` receipts (`#166`); and Monty scripting. | **Spec-only in `general-spec.md` §3:** `.traj.zst` continuous trajectory capture and `Ctrl-O` (`detail_toggle_key`) interception/filtered viewer are **not implemented**. Todo-only MCP and the supported OpenAI tunnel-client integration (`#201`/`#202`) have local transport and role coverage; real ChatGPT workspace and public HTTPS verification remain pending (see [Todo MCP](todo-mcp.md)). Remote SSH-pushed shim HTTP `/mcp` auto-provisioning (`#167`), `muxshell` 46-harness catalog & Monty `harness.py` (`#169`), mux-scoped shared virtual Git FS (`#170`), and splitting `crates/backmux` into domain crates remain open. |
 | **11. FluiTTY engine, retained console and sizing (#174–#187, #191–#195, #218)** | **Verified Live** (S0–S4 presentation) / **Partial** (window management and native zoom policy) | The [retained console](fluitty/retained-cutover.md) shares a scheduler across the retained compositor, engine and output session. [S4](fluitty/s4.md) routes inline attach, chat, Record Manager and layout restoration through the same HostOutputSession. Accepted writes commit the terminal shadow. The engine supports glyph particles, textured fracture, deformable meshes, pointer fields and sparse snow updates. SizeAuthority and the browser ViewRegistry track presentation sizes. | C still orchestrates layout and chrome. Owned Rust VT (#168) remains open. Native unset `zoom-keep-resolution` uses settle-only `FitApplication` pending default-policy approval. FluiTTY builds require access to the pinned private revision or a populated Git cache. |
 | **11a. Behavioral recording and replay (`#189`, `#190`)** (FluiTTY `7d4856a1`) | **Verified Live** (local feature branch) | Detached effects emit 0 behavioral bytes. Set `BACKMUX_BEHAVIOR_SIDECAR=/path/to/<id>.pinot` to append to the sibling `.fbeh` file and replay it. The value `1` enables a live follower and looks up the pane’s own sidecar during playback. Native playback and the browser restore engine checkpoints and replay contiguous input through the requested cut. | Browser operators opt in with `behavior=1` in the query string. The 64 MiB bound applies per page or replay window. The [regressions](fluitty/integration.md#behavioral-recording-and-playback) verify full weather and source restoration at 192 ms after a 96 ms edit with and without wind, and 32 single-cell edits adding 32,906 B. At 4,192 ms the indexed browser path transferred 10,528 B for both 6.84 MB and 58.10 MB archives. Only live playback waits for appends. The transparent overlay skips rows with non-ASCII text because the web reader does not expose wide-cell continuation positions. |
-| **11b. Session-wide Effects (#228)** | **Verified Live** (macOS controls) / **Partial** (weather engine) | [Effects](effects.md#effects-controls) controls one weather world across the console. Clear stops precipitation, Hidden suppresses presentation, Drain water opens the outlet temporarily and Reset world drops accumulated material. The [console test](../tests/test_console_effects.sh) checks ten rows at 80×24 and 100×30. Indexed colors keep ANSI provenance while blending uses palette RGB. | [FluiTTY integration](fluitty/integration.md#session-wide-effects-228) carries water flow, drainage and inhabitant preferences to the host and opt-in report. The `7d4856a1` pin supports opening and closing the outlet. Flow policies, automatic leveling, soil and wildlife await #227. |
+| **11b. Session-wide Effects (#228)** | **Verified Live** (macOS & Linux controls) / **Partial** (weather engine) | [Effects](effects.md#effects-controls) controls one weather world across the console. Clear stops precipitation, Hidden suppresses presentation, Drain water opens the outlet temporarily and Reset world drops accumulated material. The [console test](../tests/test_console_effects.sh) checks ten rows at 80×24 and 100×30. Indexed colors keep ANSI provenance while blending uses palette RGB. | [FluiTTY integration](fluitty/integration.md#session-wide-effects-228) carries water flow, drainage and inhabitant preferences to the host and opt-in report. The `7d4856a1` pin supports opening and closing the outlet. Flow policies, automatic leveling, soil and wildlife await #227. |
 | **12. Build & CI Pipeline** (#196) | **Verified Live** (local profiles) | The Makefile defaults to `release` for install and release goals and `dev-fast` for ordinary builds. Separate object directories isolate the profiles. The fast gate no longer depends on the deleted `tests/fx_test.c`. | Local builds do not verify hosted branch protection or the release matrix. |
 | **13. Standard terminal presentation (#217, #223)** | **Verified Live** (native console) | Primary ED 3 replaces or clears live history. ED 2, damage, repaints, resize and alternate-screen transitions preserve it. The console publishes displaced rows and the viewport together across clear holds, DEC 2026 and short ED 3 redraws. Bare clears and stalled updates have 200 ms deadlines. Same-size invalidation preserves the presenter endpoint. [Screen tests](../tests/screen_hold_test.h) and [scroll and copy tests](../tests/scroll_sync_test.h) exercise fragmented updates and selection across publication. [Delayed reads](../tests/scroll_async_test.h) and [multi-page copy](../tests/scroll_copy_async_test.h) cover retained frames, background prefetch and OSC 52. [In-flight cancellation tests](../tests/scroll_cancel_io_test.h) check pane cache teardown during a blocked callback and a silent linked read, including descriptor and thread cleanup. The [3 KiB benchmark](pinotcord-spec.md#native-scrollback-and-retrieval) decodes two chunks with 16 or 32 available. | The scrollbar estimates one row per unvisited logical line until the worker measures wraps. Archive and live rows lack shared IDs. The join verifies the longest matching text across pages, bounded by the live ring (32,768 rows or 32 MiB of payload). Indistinguishable sequences can still have multiple possible offsets. Rollover reads changed payloads and checks prefix file metadata. |
 | **14. Server window and listener truth** (`#197`, `#84`, `#198`) | **Verified Live** (native Server controls, managed listeners, scoped web pairing) | Guided/Advanced share saved settings; host/port edits, full endpoints, pending changes, actual bound sockets and usable interface URLs, inline scrollable diagnostics, and transactional rollback to the active launch snapshot. Native mux checks cover compact and ordinary sizes; strict TLS, managed lifecycle and separate-device browser/WebSocket evidence are recorded in [the verification report](access-a1-a3-verification.md). | Closing Server can leave visible Todo unfocused; click Todo before its W shortcut (existing compositor defect, #197 Comment1268). External screen recording is outside Backmux control; phrase reveal is disabled inside recorded managed panes. Signed helper distribution is still a release prerequisite. |
@@ -110,7 +110,7 @@ under managed Codex and the hidden-client probe on `d10feedd` (supervisor report
 
 **Partial / installation evidence incomplete.** The P1–P3 implementation adds
 supervisor ID/name resolution, idempotent award attribution, explicit persona
-restoration alongside the weighted lottery, an economy report, attributed
+restoration alongside the weighted lottery, attributed
 attempt/model intervals, cumulative usage ingestion, rolling burn reports and
 provider-aware routing. See [Todo performance and capacity](todo.md#persona-continuity-usage-and-routing)
 for interfaces and collection limits. Code and isolated regression coverage do
@@ -124,7 +124,7 @@ with no active leases or reincarnations. `todo_runs`, `todo_usage` and
 `square_earth` supervisor bindings existed. These observations preserve the
 historical awards; they do not establish runtime token collection, actual
 model use or successful resurrection. Continue collecting real assignment and
-provider observations before setting exchange rates or changing reward prices.
+provider observations before claiming observed end-to-end provider accounting.
 A later read-only snapshot had 83 telemetry rows while all three usage/run/quota
 tables remained empty; the persona ledger fingerprints remained identical.
 Native provider usage still requires a reported source; it is not inferred
@@ -224,9 +224,49 @@ the merge commits, local test results, size exceptions and build warnings.
 
 ### Retained protection follow-up (#226)
 
-**Verified locally on macOS.** The [pre-overlay journal](fluitty/integration.md#retained-scene-protection-226)
+**Verified Live (macOS & Linux Gate 1 `4/5`).** The [pre-overlay journal](fluitty/integration.md#retained-scene-protection-226)
 updates the Rust-owned mask and roles by generation and cell index. Unchanged
 preparations on 30×100 and 300×100 grids copied 0 B of mask, roles and views,
 down from 6,000 B and 60,000 B of protection data. A new divider copied 2 B
 at either size. Native playback verification waits for live effects, a fresh
 source marker and the selected progress fill before sampling each seek.
+
+## Honor Rating and verified experience (`#225`)
+
+**Verified Live (macOS & Linux Gate 1 `4/5`).**
+[Verification and assertion migration](honor-rating-verification.md). Formal Todo
+reviews feed an idempotent ledger through a journal outbox. Canonical ticket IDs,
+review revision keys, and accepted completion events keep Total Coins, evaluated
+tickets, completed tickets, and Rating separate. Rework and concurrent reviews
+cannot create repeated passing credit, including across operator reopen. Evaluated
+tickets count distinct canonical ticket IDs; acceptance needs an un-invalidated
+passing review for the current delivery. Authenticated causal revocations are
+indexed by the referenced review UID independently of failed coin-credit winners;
+an earlier noncausal observation cannot hide a later revocation. Bound supervisors
+and assigned independent reviewers are checked against historical implementation
+identities.
+
+Free returns use Rating-weighted worker selection. Upper tiers return on explicit
+assignments; experience requires qualifying work in a returned session. Operator
+roles, retirement, consolidation, and Whammy events retain signed provenance.
+Sync v2 sends new events only to capable peers; legacy currency/perk events remain
+audit history. Old signing keys must remain enrolled to import previously unseen
+historical signatures after rotation; otherwise sync fails closed without moving
+its cursor. Remote Todo review evidence waits for matching authenticated persona
+ledger evidence rather than minting locally from imported journal JSON.
+
+Default help starts with name/experience and Score, Tickets, Rating, Total Coins.
+Read-only lookup uses matching case-insensitive indexes, no rank scan, no blocking
+ledger flock, and cached project identity rather than walking Git history. At 100
+and 10,000 unrelated rows, the measured help path takes 243 SQLite VM steps,
+zero full-scan steps, and nine statements in both fixtures (18 versus 22 page
+cache misses). Legacy project-scoped notes use retained Todo project identity.
+
+The old perk shop, colors, teams, paid claims, transfers, manual awards, and
+priority bounties are retired. Free names, workspaces, and notes remain. Replaced
+assertions are enumerated in the honor test-migration documents; historical
+installation evidence and remote-continuity caveats above remain unchanged.
+
+Native E2E also identified an existing launch limitation: raw `backmux run -dt
+codex` bypasses persona reservation. Profile/API `process.launch` uses the
+reservation path and is covered here; raw CLI adoption remains unimplemented.

@@ -119,11 +119,8 @@ impl RoDb {
             return;
         }
         self.vault_stamp = stamp;
-        self.masker = stamp.and_then(|_| {
-            Vault::open(&vault_path)
-                .ok()
-                .and_then(|v| v.masker().ok())
-        });
+        self.masker =
+            stamp.and_then(|_| Vault::open(&vault_path).ok().and_then(|v| v.masker().ok()));
     }
 
     fn apply_mask(&self, val: &mut Value) {
@@ -231,39 +228,10 @@ impl RoDb {
                 )
                 .optional()
                 .ok()??;
-            type TicketMetaRow = (
-                Option<String>,
-                Option<String>,
-                Option<i64>,
-                Option<i64>,
-                Option<i64>,
-            );
-            let (description, supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue): TicketMetaRow = conn
-                .query_row(
-                    "SELECT description, supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue
-                     FROM todo_tickets WHERE issue=?1",
-                    [id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-                )
-                .optional()
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| {
-                    let desc = conn
-                        .query_row(
-                            "SELECT description FROM todo_tickets WHERE issue=?1",
-                            [id],
-                            |r| r.get(0),
-                        )
-                        .optional()
-                        .ok()
-                        .flatten();
-                    (desc, None, None, None, None)
-                });
-            let priority_str = issue["priority"].as_str().unwrap_or("normal");
-            let effective_bounty = coin_bounty.unwrap_or_else(|| {
-                crate::api::tasks::issues::todo::supervisor_gate::default_priority_bounty(priority_str)
-            });
+            type TicketMetaRow = (Option<String>, Option<String>, Option<i64>);
+            let (description, supervisor_id, parent_issue): TicketMetaRow = conn
+                .query_row("SELECT description, supervisor_id, parent_issue FROM todo_tickets WHERE issue=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .optional().ok().flatten().unwrap_or_default();
 
             let mut ev_stmt = conn
                 .prepare(
@@ -294,7 +262,8 @@ impl RoDb {
                 })
                 .ok()?;
             for row in rows {
-                let (seq, time_ms, action, state, rev, note, actor, task, related, time_utc) = row.ok()?;
+                let (seq, time_ms, action, state, rev, note, actor, task, related, time_utc) =
+                    row.ok()?;
                 if action == "investigate" {
                     latest_investigate = note.clone();
                 } else if action == "propose" {
@@ -362,8 +331,6 @@ impl RoDb {
                 "issue": issue,
                 "description": description,
                 "supervisor_id": supervisor_id,
-                "coin_bounty": effective_bounty,
-                "bounty_pool_remaining": bounty_pool_remaining,
                 "parent_issue": parent_issue,
                 "events": events,
                 "latest": {
@@ -428,19 +395,22 @@ fn load_ticket_details(conn: &Connection, id: i64, show: &mut Value) -> rusqlite
         "SELECT c.id,c.body,c.resolved,c.workpad,c.updated_ms,e.actor
          FROM todo_comments c JOIN issue_events e ON e.seq=c.id WHERE c.issue=?1 ORDER BY c.id",
     )?;
-    show["comments"] = json!(comments.query_map([id], |r| Ok(json!({
-        "id": r.get::<_, i64>(0)?, "body": r.get::<_, String>(1)?,
-        "resolved": r.get::<_, bool>(2)?, "workpad": r.get::<_, bool>(3)?,
-        "updated_ms": r.get::<_, i64>(4)?,
-        "actor": serde_json::from_str::<Value>(&r.get::<_, String>(5)?)
-            .map_err(|_| rusqlite::Error::InvalidQuery)?,
-    })))?.collect::<rusqlite::Result<Vec<_>>>()?);
-    let mut attachments = conn.prepare(
-        "SELECT url,title FROM todo_attachments WHERE issue=?1 ORDER BY rowid",
-    )?;
-    show["attachments"] = json!(attachments.query_map([id], |r| Ok(json!({
-        "url": r.get::<_, String>(0)?, "title": r.get::<_, Option<String>>(1)?,
-    })))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    show["comments"] = json!(comments
+        .query_map([id], |r| Ok(json!({
+            "id": r.get::<_, i64>(0)?, "body": r.get::<_, String>(1)?,
+            "resolved": r.get::<_, bool>(2)?, "workpad": r.get::<_, bool>(3)?,
+            "updated_ms": r.get::<_, i64>(4)?,
+            "actor": serde_json::from_str::<Value>(&r.get::<_, String>(5)?)
+                .map_err(|_| rusqlite::Error::InvalidQuery)?,
+        })))?
+        .collect::<rusqlite::Result<Vec<_>>>()?);
+    let mut attachments =
+        conn.prepare("SELECT url,title FROM todo_attachments WHERE issue=?1 ORDER BY rowid")?;
+    show["attachments"] = json!(attachments
+        .query_map([id], |r| Ok(json!({
+            "url": r.get::<_, String>(0)?, "title": r.get::<_, Option<String>>(1)?,
+        })))?
+        .collect::<rusqlite::Result<Vec<_>>>()?);
     for (key, sql) in [
         ("related", "SELECT rhs FROM todo_relations WHERE lhs=?1 UNION SELECT lhs FROM todo_relations WHERE rhs=?1"),
         ("blocked_by", "SELECT requires FROM issue_dependencies WHERE issue=?1 ORDER BY requires"),

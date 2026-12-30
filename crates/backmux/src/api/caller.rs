@@ -7,6 +7,8 @@ use std::{
 #[derive(Debug, Clone, Default)]
 pub struct CallerScope {
     pub operator: bool,
+    /// Verified transport identity, never accepted from action parameters.
+    pub(crate) authenticated_peer: Option<String>,
     pub(crate) local_account: bool,
     #[cfg(feature = "ai")]
     pub(crate) reviewer_authorized: bool,
@@ -103,7 +105,9 @@ impl Runner<'_> {
             }
         }
         if let Some((id, name)) = &caller.actor_override {
-            let clean_name = self.masker.map_or_else(|| name.clone(), |m| m.mask_str(name));
+            let clean_name = self
+                .masker
+                .map_or_else(|| name.clone(), |m| m.mask_str(name));
             return Ok(json!({
                 "kind": "account",
                 "id": id,
@@ -119,5 +123,23 @@ impl Runner<'_> {
             .connection
             .get_or_init(|| format!("connection:{:032x}", rand::random::<u128>()));
         Ok(json!({"kind":"connection","id":id}))
+    }
+}
+
+#[cfg(feature = "ai")]
+impl Runner<'_> {
+    pub(crate) fn require_replication_authority(&self, action: &str) -> Result<(), Reply> {
+        if self.config.caller.authenticated_peer.is_some() {
+            return Ok(());
+        }
+        let actor = self.participant()?;
+        if super::persona_api::is_persona_operator(self, &actor) {
+            return Ok(());
+        }
+        Err(Reply::fail(
+            "forbidden",
+            "Replication ingress requires an authenticated peer or human operator.",
+            action,
+        ))
     }
 }

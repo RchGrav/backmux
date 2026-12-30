@@ -1,6 +1,6 @@
 //! Supervisor Review approval gate, schema migration, canonical supervisor binding,
-//! subtask inheritance, anti-splitting bounty pool, and structured escalation checks (#129).
-use super::{failure, invalid, Journal, Reply, Result};
+//! subtask inheritance and structured escalation checks (#129).
+use super::{failure, Journal, Reply, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 
@@ -14,16 +14,6 @@ const REQUIRED_ESCALATION_FIELDS: &[&str] = &[
     "supervisor recommendation",
     "independently verified evidence",
 ];
-
-/// Default coin bounty by priority when no human override is stored.
-pub(crate) fn default_priority_bounty(priority: &str) -> i64 {
-    match priority.trim().to_ascii_lowercase().as_str() {
-        "low" => 5,
-        "high" => 20,
-        "critical" | "urgent" => 30,
-        _ => 10,
-    }
-}
 
 fn has_column(j: &Journal, table: &str, col: &str) -> Result<bool> {
     let sql = format!("PRAGMA table_info({table})");
@@ -153,9 +143,9 @@ pub(super) fn enforce_assign(
     Ok(())
 }
 
-/// Verify that a non-human caller calling `persona.award --issue <id>` is the bound
+/// Verify that a non-human caller selecting a returning persona is the bound
 /// supervisor of `<id>` and has no conflict of interest as an assignee/implementer.
-pub(super) fn verify_supervisor_award_authority(
+pub(super) fn verify_supervisor_return_authority(
     j: &Journal,
     issue_id: i64,
     actor: &Value,
@@ -164,27 +154,27 @@ pub(super) fn verify_supervisor_award_authority(
         return Err(Reply::fail(
             "forbidden",
             &format!(
-                "Ticket #{issue_id} has no bound supervisor; only a human operator may mint coin awards for it."
+                "Ticket #{issue_id} has no bound supervisor; only a human operator may select a returning persona for it."
             ),
-            "persona.award",
+            "persona.reincarnate",
         ));
     };
     if !caller_matches_supervisor(&sup_id, actor) {
         return Err(Reply::fail(
             "forbidden",
             &format!(
-                "Only a human operator or ticket #{issue_id}'s bound supervisor ({sup_id}) may mint coin awards."
+                "Only a human operator or ticket #{issue_id}'s bound supervisor ({sup_id}) may select a returning persona."
             ),
-            "persona.award",
+            "persona.reincarnate",
         ));
     }
     if caller_matches_assignee(j, issue_id, actor) {
         return Err(Reply::fail(
-            "self_certified_minting_forbidden",
+            "supervisor_assignment_conflict",
             &format!(
-                "Supervisor {sup_id} cannot mint coins for ticket #{issue_id} where they were an assignee or implementer."
+                "Supervisor {sup_id} cannot select a returning persona for ticket #{issue_id} where they were an assignee or implementer."
             ),
-            "persona.award",
+            "persona.reincarnate",
         ));
     }
     Ok(())
@@ -202,141 +192,29 @@ pub(super) fn ticket_supervisor_id(j: &Journal, id: i64) -> Result<Option<String
     .map(|opt| opt.flatten().filter(|s| !s.trim().is_empty()))
 }
 
-/// Metadata persisted on `todo_tickets` for supervision and coin bounties.
+/// Metadata persisted on `todo_tickets` for supervision.
 #[derive(Default)]
 pub(super) struct TicketMeta {
     pub supervisor_id: Option<String>,
-    pub coin_bounty: Option<i64>,
-    pub bounty_pool_remaining: Option<i64>,
     pub parent_issue: Option<i64>,
 }
 
-/// Return supervision and bounty metadata for a ticket.
+/// Return supervision metadata for a ticket.
 pub(super) fn ticket_meta(j: &Journal, id: i64) -> Result<TicketMeta> {
     j.db.query_row(
-        "SELECT supervisor_id, coin_bounty, bounty_pool_remaining, parent_issue
+        "SELECT supervisor_id, parent_issue
          FROM todo_tickets WHERE issue=?1",
         [id],
         |r| {
             Ok(TicketMeta {
                 supervisor_id: r.get(0)?,
-                coin_bounty: r.get(1)?,
-                bounty_pool_remaining: r.get(2)?,
-                parent_issue: r.get(3)?,
+                parent_issue: r.get(1)?,
             })
         },
     )
     .optional()
     .map_err(failure)
     .map(Option::unwrap_or_default)
-}
-
-/// Automatically mint verified completion coins when a ticket transitions to `Done`
-/// with a non-empty `--accomplishment` summary and a resolved assignee persona.
-pub(super) fn maybe_award_on_done(
-    store_dir: &std::path::Path,
-    project: Option<&crate::project::Project>,
-    j: &Journal,
-    args: &Value,
-    actor: &Value,
-    human: bool,
-    out: &mut Value,
-) {
-    if store_dir.as_os_str().is_empty() || args["action"] != "state" {
-        return;
-    }
-    let Some(acc) = args["accomplishment"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-    else {
-        return;
-    };
-    if out["issue"]["state"].as_str() != Some("Done") {
-        return;
-    }
-    let Some(issue_id) = out["issue"]["id"].as_i64() else {
-        return;
-    };
-    let Some(assignee) = out["issue"]["assignee"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return;
-    };
-    let meta = ticket_meta(j, issue_id).unwrap_or_default();
-    // Non-human coin minting on Done requires being the ticket's bound supervisor
-    // (never unsupervised self-minting or worker collusion).
-    if !human {
-        let Some(ref sup_id) = meta.supervisor_id else {
-            return;
-        };
-        if !caller_matches_supervisor(sup_id, actor) || caller_matches_assignee(j, issue_id, actor)
-        {
-            return;
-        }
-    }
-    let priority = out["issue"]["priority"].as_str().unwrap_or("normal");
-    let coins = meta
-        .coin_bounty
-        .unwrap_or_else(|| default_priority_bounty(priority))
-        .max(0) as u64;
-    if coins == 0 {
-        return;
-    }
-    let award_res = {
-        let Ok(pstore) = crate::personas::store::PersonaStore::open(store_dir, true) else {
-            return;
-        };
-        let pid = project
-            .map(|p| super::auto_replicate::derive_project_id(&p.root))
-            .unwrap_or_else(|| "global".into());
-        let plabel = project
-            .and_then(|p| p.root.file_name().and_then(|s| s.to_str()))
-            .unwrap_or("Project");
-        let actor_id = actor["id"].as_str().unwrap_or("unknown");
-        let actor_pid = actor["persona_id"].as_str();
-        crate::personas::awards::award_verified_coins(
-            &pstore,
-            assignee,
-            coins,
-            crate::personas::AwardKind::TicketCompletion,
-            &pid,
-            plabel,
-            Some(issue_id),
-            acc,
-            actor_id,
-            actor_pid,
-            human,
-            false,
-        )
-        .ok()
-        .map(|(persona, seq)| {
-            let sid = pstore.local_store_id().unwrap_or_else(|_| "local".into());
-            (persona, seq, sid, actor_id.to_string())
-        })
-    };
-    if let Some((persona, seq, sid, actor_id)) = award_res {
-        let tx_key = format!("{sid}:{seq}");
-        let _ = super::attribution::link_coin_award_idempotent(
-            j,
-            &tx_key,
-            issue_id,
-            &persona.persona_id,
-            Some(&persona.display_name),
-            coins,
-            "ticket_completion",
-            acc,
-            Some(&actor_id),
-            Some(seq),
-        );
-        out["coin_award"] = serde_json::json!({
-            "persona_id": persona.persona_id,
-            "display_name": persona.display_name,
-            "coins": coins,
-            "event_seq": seq,
-        });
-    }
 }
 
 /// Inherit `supervisor_id` from an explicit `parent` or `related` ticket when not specified.
@@ -386,56 +264,6 @@ pub(super) fn resolve_inherited_supervisor(
         return Ok(Some(trimmed.to_string()));
     }
     Ok(inherited)
-}
-
-/// Compute initial `(coin_bounty, bounty_pool_remaining)` enforcing anti-splitting rules:
-/// - Workers cannot set custom `--coins` on tickets they create (only human operators can).
-/// - Agent-split subtasks draw from the parent's remaining bounty pool rather than inflating supply.
-pub(super) fn allocate_bounty_on_create(
-    j: &Journal,
-    priority: &str,
-    requested_coins: Option<i64>,
-    parent_issue: Option<i64>,
-    human: bool,
-) -> Result<(i64, i64)> {
-    if requested_coins.is_some() && !human {
-        return Err(Reply::fail(
-            "self_certified_minting_forbidden",
-            "Only a human operator may override coin_bounty on ticket creation.",
-            "todo",
-        ));
-    }
-    if let Some(coins) = requested_coins {
-        if !(0..=10_000).contains(&coins) {
-            return Err(invalid("coin_bounty must be between 0 and 10000."));
-        }
-        return Ok((coins, coins));
-    }
-    let default_bounty = default_priority_bounty(priority);
-    if !human {
-        if let Some(pid) = parent_issue {
-            let parent_rem: Option<i64> =
-                j.db.query_row(
-                    "SELECT COALESCE(bounty_pool_remaining, coin_bounty, 0)
-                     FROM todo_tickets WHERE issue=?1",
-                    [pid],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(failure)?;
-            if let Some(rem) = parent_rem {
-                let draw = default_bounty.min(rem.max(0));
-                let left = (rem - draw).max(0);
-                j.db.execute(
-                    "UPDATE todo_tickets SET bounty_pool_remaining=?1 WHERE issue=?2",
-                    params![left, pid],
-                )
-                .map_err(failure)?;
-                return Ok((draw, draw));
-            }
-        }
-    }
-    Ok((default_bounty, default_bounty))
 }
 
 fn has_structured_escalation(note: &str) -> Vec<&'static str> {

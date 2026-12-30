@@ -27,7 +27,7 @@ mod fill;
 mod fixed_id;
 mod float_mgr;
 mod float_shelf;
-#[cfg(all(not(test), feature = "api-core"))]
+#[cfg(feature = "api-core")]
 mod help;
 mod identity;
 #[cfg(feature = "ai")]

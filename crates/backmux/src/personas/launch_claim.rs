@@ -1,10 +1,10 @@
 //! Universal 47-harness launch detection and atomic pre-launch persona
 //! reservation/rollback across `Runner::publish` (#160 / #133).
-use super::briefing::{build_persona_card, write_launch_briefing_file};
+use super::briefing::{build_persona_card_with_note_ids, write_launch_briefing_file};
 use super::lottery::{select_reincarnation, select_reincarnation_with_rng};
-use super::perks_extra::{existing_personal_workspace, is_default_harness_launch_name};
+use super::perks_extra::existing_personal_workspace;
 use super::store::PersonaStore;
-use super::{new_persona_id, now_ms, PersonaAccount, REENTRY_COST};
+use super::{new_persona_id, PersonaAccount, PersonaRoleTier};
 use rusqlite::params;
 use std::collections::BTreeMap;
 use std::fs;
@@ -172,6 +172,46 @@ pub fn detect_persona_harness_launch(argv: &[String], env: &BTreeMap<String, Str
     false
 }
 
+/// Random identity digits map bijectively to lower-case letters, preserving entropy.
+fn fresh_identity(
+    store: &PersonaStore,
+    requested: Option<&str>,
+) -> Result<(String, String), String> {
+    for _ in 0..16 {
+        let id = new_persona_id();
+        let word = |hex: &str| {
+            hex.bytes()
+                .map(|b| {
+                    char::from(
+                        b'a' + if b.is_ascii_digit() {
+                            b - b'0'
+                        } else {
+                            b - b'a' + 10
+                        },
+                    )
+                })
+                .collect::<String>()
+        };
+        let generated = format!("{}_{}", word(&id[3..9]), word(&id[9..15]));
+        let requested = requested
+            .map(str::trim)
+            .filter(|s| super::perks::valid_custom_alias(s));
+        let name = if let Some(name) = requested {
+            if store.resolve(name)?.is_none() {
+                name.to_string()
+            } else {
+                generated
+            }
+        } else {
+            generated
+        };
+        if store.resolve(&name)?.is_none() && store.get_by_id(&id)?.is_none() {
+            return Ok((id, name));
+        }
+    }
+    Err("Cannot allocate a unique persona name".into())
+}
+
 /// Provisional launch-time persona reservation held across `Runner::publish`.
 pub struct PersonaLaunchReservation {
     pub account: PersonaAccount,
@@ -180,7 +220,6 @@ pub struct PersonaLaunchReservation {
     pub briefing_file: Option<PathBuf>,
     pub(crate) prov_run_id: String,
     pub(crate) node_id: String,
-    pub(crate) harness_thread_id: Option<String>,
     pub(crate) created_new: bool,
     pub(crate) had_personas_dir: bool,
     pub(crate) pre_draw_accounts: Vec<PersonaAccount>,
@@ -196,6 +235,33 @@ pub fn preclaim_persona_for_launch(
     harness_thread_id: Option<&str>,
     explicit_persona: Option<&str>,
     current_project_id: Option<&str>,
+    current_project_label: Option<&str>,
+    deterministic_seed: Option<u64>,
+) -> Result<PersonaLaunchReservation, String> {
+    preclaim_persona_for_launch_with_note_ids(
+        store_dir,
+        node_id,
+        requested_name,
+        harness_thread_id,
+        explicit_persona,
+        &current_project_id
+            .map(str::to_owned)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        current_project_label,
+        deterministic_seed,
+    )
+}
+
+/// Context-aware launch retains both stable and legacy notes for this checkout only.
+#[allow(clippy::too_many_arguments)]
+pub fn preclaim_persona_for_launch_with_note_ids(
+    store_dir: &Path,
+    node_id: &str,
+    requested_name: Option<&str>,
+    harness_thread_id: Option<&str>,
+    explicit_persona: Option<&str>,
+    project_note_ids: &[String],
     current_project_label: Option<&str>,
     deterministic_seed: Option<u64>,
 ) -> Result<PersonaLaunchReservation, String> {
@@ -254,61 +320,15 @@ pub fn preclaim_persona_for_launch(
                     harness_thread_id,
                 )?;
                 let snap = acct.clone();
-                let mut seqs = Vec::new();
-                let had_history = acct.reincarnations > 0
-                    || acct.lifetime_earned_coins > 0
-                    || acct.completed_tickets > 0;
-                if acct.status != super::PersonaStatus::Active && had_history {
-                    let debit = if acct.coin_balance >= REENTRY_COST {
-                        REENTRY_COST
-                    } else {
-                        0
-                    };
-                    let next_bal = acct.coin_balance.saturating_sub(debit);
-                    let next_reinc = acct.reincarnations.saturating_add(1);
-                    let next_heat = acct.recency_heat.saturating_add(10);
-                    let next_seq: i64 = store
-                        .db
-                        .query_row(
-                            "SELECT COALESCE(MAX(seq),0)+1 FROM persona_events",
-                            [],
-                            |r| r.get(0),
-                        )
-                        .unwrap_or(1);
-                    store
-                        .db
-                        .execute(
-                            "UPDATE personas
-                             SET coin_balance=?1, reincarnations=?2, recency_heat=?3,
-                                 skip_streak=0, last_selected_seq=?4, status='active', updated_ms=?5
-                             WHERE persona_id=?6",
-                            params![
-                                next_bal as i64,
-                                next_reinc as i64,
-                                next_heat as i64,
-                                next_seq,
-                                now_ms(),
-                                acct.persona_id
-                            ],
-                        )
-                        .map_err(|e| e.to_string())?;
-                    let ev_kind = if debit > 0 {
-                        "SupervisorResurrectionDebit"
-                    } else {
-                        "SupervisorChosenResurrection"
-                    };
-                    seqs.push(store.append_event(
-                        ev_kind,
-                        &acct.persona_id,
-                        None,
-                        None,
-                        None,
-                        -(debit as i64),
-                        10,
-                        node_id,
-                        Some("supervisor_chosen"),
-                        None,
-                    )?);
+                if acct.retired_by_operator {
+                    return Err("persona_retired: the operator retired this persona".into());
+                }
+                let had_history = acct.prev_session_end_ms.is_some() || acct.evaluated_tickets > 0;
+                if acct.status != super::PersonaStatus::Active && had_history
+                    && acct.role_tier == PersonaRoleTier::Worker
+                    && !super::lottery::has_return_rating(&acct)
+                {
+                    return Err("persona_not_eligible: select another idle persona".into());
                 }
                 store.bind_active_lease_with_pid(
                     &prov_run_id,
@@ -322,10 +342,13 @@ pub fn preclaim_persona_for_launch(
                     had_history,
                     false,
                     vec![snap],
-                    seqs,
+                    Vec::new(),
                 ));
             }
-            let all = store.list_all()?;
+            let all = store.idle_draw_candidates()?;
+            if all.len() > super::lottery::MAX_DRAW_CANDIDATES {
+                return Err("persona_pool_limit: too many idle worker candidates".into());
+            }
             let next_seq: i64 = store
                 .db
                 .query_row(
@@ -348,65 +371,10 @@ pub fn preclaim_persona_for_launch(
                 ),
             };
             if let Some(draw) = draw_opt {
-                let ts = now_ms();
-                let mut pre_snaps = Vec::with_capacity(draw.updated_accounts.len());
-                let mut seqs = Vec::with_capacity(draw.updated_accounts.len());
-                for p in &draw.updated_accounts {
-                    if let Some(orig) = all.iter().find(|a| a.persona_id == p.persona_id) {
-                        pre_snaps.push(orig.clone());
-                    }
-                    store
-                        .db
-                        .execute(
-                            "UPDATE personas
-                             SET coin_balance=?1, reincarnations=?2, recency_heat=?3, skip_streak=?4,
-                                 last_selected_seq=?5, status=?6, updated_ms=?7
-                             WHERE persona_id=?8",
-                            params![
-                                p.coin_balance as i64,
-                                p.reincarnations as i64,
-                                p.recency_heat as i64,
-                                p.skip_streak as i64,
-                                p.last_selected_seq as i64,
-                                p.status.as_db_str(),
-                                ts,
-                                p.persona_id
-                            ],
-                        )
-                        .map_err(|e| e.to_string())?;
-                    let seq = if p.persona_id == draw.winner_persona_id {
-                        store.append_event(
-                            "ProjectReentryDebit",
-                            &p.persona_id,
-                            None,
-                            None,
-                            None,
-                            -(REENTRY_COST as i64),
-                            10,
-                            node_id,
-                            Some(if draw.forced_by_ceiling {
-                                "skip_ceiling"
-                            } else {
-                                "weighted_draw"
-                            }),
-                            None,
-                        )?
-                    } else {
-                        store.append_event(
-                            "DrawSkipDecay",
-                            &p.persona_id,
-                            None,
-                            None,
-                            None,
-                            0,
-                            -5,
-                            node_id,
-                            None,
-                            None,
-                        )?
-                    };
-                    seqs.push(seq);
-                }
+                let original = all.iter().find(|a| a.persona_id == draw.winner_persona_id)
+                    .expect("draw winner exists").clone();
+                let pre_snaps = vec![original];
+                let seqs = Vec::new();
                 store.bind_active_lease_with_pid(
                     &prov_run_id,
                     &draw.winner_persona_id,
@@ -418,28 +386,7 @@ pub fn preclaim_persona_for_launch(
                 return Ok((winner, true, false, pre_snaps, seqs));
             }
 
-            let pid_str = new_persona_id();
-            let candidate_name = requested_name
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !is_default_harness_launch_name(s));
-            let dname = match candidate_name {
-                Some(n) => {
-                    let taken: i64 = store
-                        .db
-                        .query_row(
-                            "SELECT COUNT(*) FROM personas WHERE lower(display_name)=lower(?1) AND status!='consolidated'",
-                            [n],
-                            |r| r.get(0),
-                        )
-                        .unwrap_or(0);
-                    if taken == 0 {
-                        n.to_string()
-                    } else {
-                        format!("agent_{}", &pid_str[3..9])
-                    }
-                }
-                None => format!("agent_{}", &pid_str[3..9]),
-            };
+            let (pid_str,dname)=fresh_identity(&store,requested_name)?;
             let created = store.create_persona(&pid_str, &dname, node_id)?;
             let ev_seq: i64 = store
                 .db
@@ -461,11 +408,17 @@ pub fn preclaim_persona_for_launch(
             Ok((acct, false, true, Vec::new(), seqs))
         })?;
 
-    let card = build_persona_card(
+    if reincarnated {
+        store.transaction(|| store.mark_returned_session(&prov_run_id))?;
+    }
+    let account = store
+        .get_by_id(&account.persona_id)?
+        .ok_or("Missing reserved persona")?;
+    let card = build_persona_card_with_note_ids(
         &store,
         account.clone(),
         None,
-        current_project_id,
+        project_note_ids,
         current_project_label,
     );
     let briefing_file = write_launch_briefing_file(store_dir, &card, reincarnated).ok();
@@ -478,7 +431,6 @@ pub fn preclaim_persona_for_launch(
         briefing_file,
         prov_run_id,
         node_id: node_id.to_string(),
-        harness_thread_id: harness_thread_id.map(str::to_string),
         created_new,
         had_personas_dir,
         pre_draw_accounts,
@@ -494,22 +446,7 @@ pub fn finalize_persona_launch(
     real_pid: Option<i32>,
 ) -> Result<(), String> {
     let store = PersonaStore::open(store_dir, false)?;
-    store.transaction(|| {
-        store
-            .db
-            .execute(
-                "DELETE FROM persona_active_leases WHERE run_id=?1",
-                [&res.prov_run_id],
-            )
-            .map_err(|e| e.to_string())?;
-        store.bind_active_lease_with_pid(
-            real_run_id,
-            &res.account.persona_id,
-            &res.node_id,
-            res.harness_thread_id.as_deref(),
-            real_pid,
-        )
-    })
+    store.transaction(|| store.finalize_session_lease(&res.prov_run_id, real_run_id, real_pid))
 }
 
 /// Roll back every SQLite and filesystem side effect of `preclaim_persona_for_launch` when `publish()` fails.
@@ -521,6 +458,10 @@ pub fn rollback_persona_launch(store_dir: &Path, res: PersonaLaunchReservation) 
     }
     if let Ok(store) = PersonaStore::open(store_dir, false) {
         let _ = store.transaction(|| {
+            store.db.execute("DELETE FROM persona_sessions WHERE session_uid IN
+                (SELECT session_uid FROM persona_active_leases WHERE run_id=?1)
+                AND session_uid LIKE ?2",params![res.prov_run_id,format!("%:{}:%",res.prov_run_id)])
+                .map_err(|e|e.to_string())?;
             store
                 .db
                 .execute(
@@ -560,20 +501,10 @@ pub fn rollback_persona_launch(store_dir: &Path, res: PersonaLaunchReservation) 
                     store
                         .db
                         .execute(
-                            "UPDATE personas
-                             SET coin_balance=?1, reincarnations=?2, recency_heat=?3,
-                                 skip_streak=?4, last_selected_seq=?5, status=?6, updated_ms=?7
-                             WHERE persona_id=?8",
-                            params![
-                                orig.coin_balance as i64,
-                                orig.reincarnations as i64,
-                                orig.recency_heat as i64,
-                                orig.skip_streak as i64,
-                                orig.last_selected_seq as i64,
-                                st,
-                                orig.updated_ms,
-                                orig.persona_id
-                            ],
+                            "UPDATE personas SET status=?1, updated_ms=?2,
+                             current_session_start_ms=?3,is_returned_session=?4 WHERE persona_id=?5",
+                            params![st, orig.updated_ms,orig.current_session_start_ms,
+                                    orig.is_returned_session,orig.persona_id],
                         )
                         .map_err(|e| e.to_string())?;
                 }
@@ -585,3 +516,7 @@ pub fn rollback_persona_launch(store_dir: &Path, res: PersonaLaunchReservation) 
         let _ = fs::remove_dir_all(store_dir.join("personas"));
     }
 }
+
+#[cfg(test)]
+#[path = "launch_claim_tests.rs"]
+mod tests;

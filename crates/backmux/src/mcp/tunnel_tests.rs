@@ -158,7 +158,7 @@ fn private_stdio_proposal_attachment_decision_followup_and_tui_readback() {
             .map(|s| serde_json::from_str(s).unwrap())
             .collect();
         assert_eq!(replies.len(), 5);
-        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 12);
         assert!(replies[2]["result"]["structuredContent"]["data"]["text"]
             .as_str()
             .unwrap()

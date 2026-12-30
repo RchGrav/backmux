@@ -390,21 +390,17 @@ impl TodoPanel {
     ) {
         out.push((String::new(), ROLE_NORMAL, None));
         out.push((
-            "Agent Economy & Persona Leaderboard".into(),
+            "Agent Honor & Persona Leaderboard".into(),
             ROLE_ACCENT,
             None,
         ));
         if self.leaderboard.is_empty() {
-            out.push((
-                "No agent personas recorded yet.".into(),
-                ROLE_DIM,
-                None,
-            ));
+            out.push(("No agent personas recorded yet.".into(), ROLE_DIM, None));
             return;
         }
         out.push((
             clip(
-                "#   PERSONA            BAL  EARNED  TKTS  CMDS  REINC  STATUS",
+                "#   PERSONA            SCORE  TICKETS  RATING  COINS  STATUS",
                 width,
             ),
             ROLE_HUNK,
@@ -415,11 +411,17 @@ impl TodoPanel {
                 .as_str()
                 .or_else(|| row["persona_id"].as_str())
                 .unwrap_or("?");
-            let bal = row["coin_balance"].as_u64().unwrap_or(0);
-            let earned = row["lifetime_earned_coins"].as_u64().unwrap_or(0);
-            let tkts = row["completed_tickets"].as_u64().unwrap_or(0);
-            let cmds = row["supervisor_commendations"].as_u64().unwrap_or(0);
-            let reinc = row["reincarnations"].as_u64().unwrap_or(0);
+            let coins = row["total_coins"].as_i64().unwrap_or(0);
+            let tickets = row["evaluated_tickets"].as_u64().unwrap_or(0);
+            let score = row["last_review_score"]
+                .as_u64()
+                .map(|s| format!("{s}/5"))
+                .unwrap_or_else(|| "—".into());
+            let rating = if tickets == 0 {
+                "—".into()
+            } else {
+                format!("{:.1}", coins as f64 / tickets as f64)
+            };
             let status_str = if let Some(s) = row["status"].as_str() {
                 s
             } else if row["status"].get("consolidated_into").is_some() {
@@ -434,14 +436,13 @@ impl TodoPanel {
                 _ => ROLE_DIM,
             };
             let line = format!(
-                "{:<3} {:<17} {:>4}  {:>6}  {:>4}  {:>4}  {:>5}  {}",
+                "{:<3} {:<17} {:>5}  {:>7}  {:>6}  {:>5}  {}",
                 i + 1,
                 clip(name, 17),
-                bal,
-                earned,
-                tkts,
-                cmds,
-                reinc,
+                score,
+                tickets,
+                rating,
+                coins,
                 status_str
             );
             out.push((clip(&line, width), role, None));

@@ -253,8 +253,9 @@ pub(super) fn reusable_persona_context(
                 return json!({
                     "persona_id": acct.persona_id,
                     "display_name": acct.display_name,
-                    "coin_balance": acct.coin_balance,
-                    "lifetime_earned_coins": acct.lifetime_earned_coins,
+                    "total_coins": acct.total_coins,
+                    "evaluated_tickets": acct.evaluated_tickets,
+                    "last_review_score": acct.last_review_score,
                     "reincarnations": acct.reincarnations,
                     "global_accomplishments": accs,
                     "project_scoped_notes": notes,

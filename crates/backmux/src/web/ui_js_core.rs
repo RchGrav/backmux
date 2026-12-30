@@ -34,7 +34,7 @@ const state = {
   leaderboard: [],
   selectedPersonaId: null,
   dossierCache: {},
-  coinsSort: "lifetime",
+  coinsSort: "coins",
   coinsActiveOnly: false,
   coinsSearch: "",
   coinsSearchMatches: null,
@@ -227,7 +227,7 @@ async function refreshData(applyImmediately = true) {
       }),
       apiAction("persona.leaderboard", {
         all: true,
-        by: state.coinsSort || "lifetime",
+        by: state.coinsSort || "coins",
         limit: 100,
       }).catch(() => ({ data: { leaderboard: [] } })),
     ]);

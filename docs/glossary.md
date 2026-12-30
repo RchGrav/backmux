@@ -103,7 +103,7 @@ removal can stop a target found running on that later check.
 | **compatibility test** | An ACP adapter run in a disposable project. Offline tests simulate inference. Live tests can spend provider credit. | `crates/backmux/src/bmux/evaluation.rs` |
 | **inference gateway** | The broker service that routes an agent's model requests to a selected provider. | `crates/backmux/src/bmux/gateway/mod.rs` |
 | **Backmux agent** | A session managed through the Backmux agent interface. The agent has its own name. “Agent via Codex” identifies the harness providing it. A terminal running Codex directly shows “Codex”. Settings and launch requests use the exact registry ID, such as `codex-acp`. | `crates/backmux/src/acp/harnesses.rs`, `crates/backmux/src/ui/session.rs`, `src/console/chat_picker.c` |
-| **persona** | Persistent agent identity with a display name, coin balance, accomplishments and project-scoped notes. The identity can continue across harnesses, providers and models; a live lease binds it to a managed process. | `crates/backmux/src/personas/` |
+| **persona** | Persistent agent identity with a display name, signed non-spendable Total Coins, reviewed-ticket Rating, verified experience, accomplishments and project-scoped notes. The identity can continue across harnesses, providers and models; a live lease binds it to a managed process. | `crates/backmux/src/personas/` |
 | **task attempt** | One attributed contribution to a Todo ticket, with an implementer or reviewer role, optional run reference, reported model intervals and outcome. A persona can make multiple attempts. | `crates/backmux/src/api/tasks/issues/todo/attribution.rs` |
 | **quota pool** | A shared provider account window used by one or more configured agents. Remaining capacity is counted once per pool; provider percentage points, tokens and context occupancy remain separate units. | `crates/backmux/src/api/tasks/issues/todo/quota_pools.rs` |
 | **agent profile** | A named agent configuration saved in `<store>/inference/agents.json` from the Agents panel (Ctrl-Space A). Stores the harness, optional working directory and launch policy, and direct or provider-routed connection settings. Start one with `backmux interface --profile <name>` or from the Agents panel. | `crates/backmux/src/bmux/profiles.rs`, `crates/backmux/src/agents_panel/` |
@@ -270,3 +270,16 @@ See [remote.md](remote.md) for the design.
   Use punctuation for sentences and omit final periods in compact labels.
 
 See [Help maintenance](help.md) for help organization and validation.
+
+### Persona review metrics
+
+- **Score:** latest canonical formal review mark, 0–5; unrated before the first review.
+- **Total Coins:** signed cumulative recognition from canonical Todo reviews. Coins cannot be spent, transferred, gifted, or manually minted. Naming, workspace access, and returns are free.
+- **Evaluated tickets:** distinct canonical ticket IDs with a review for the persona root. Rework and operator reopen do not add another evaluated ticket.
+- **Completed tickets:** distinct tickets accepted to Done with a passing review; this count remains after reopening.
+- **Rating:** Total Coins divided by evaluated tickets; absent before evaluation.
+- **Experience:** returned sessions that performed verified qualifying work. Launching, exiting, or reconnecting alone grants no experience.
+- **Persona roles:** workers implement; assigned reviewers independently review; bound supervisors oversee delivery. Role changes, retirement, consolidation, and supervisor Whammies require operator authority.
+
+New persona names and free renames match `^[a-z]{1,7}_[a-z]{1,7}$`.
+Historical names remain readable and resolvable through their immutable identity.

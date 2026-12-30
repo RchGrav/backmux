@@ -226,6 +226,7 @@ pub(in crate::api::tasks::issues::todo) fn route_todo_mutation(
     );
     if let Ok(val) = fwd {
         let j = open(path, true)?;
+        replicate::auth::authorize_pull(store_dir, &meta.master_node_id, &val["delta"])?;
         let _ = replicate::apply_delta(&j, &val["delta"])?;
         apply_lease_snapshot(&j, &val["leases"])?;
         let _ = refresh_hash_chain(&j)?;

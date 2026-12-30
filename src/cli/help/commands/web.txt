@@ -1,4 +1,5 @@
-usage: backmux web [open|link|pair|token|password|ca-export|oauth|passkey|status]
+usage: backmux web [open|link|pair|token|password|ca-export|oauth|passkey|
+                   status]
        backmux web [start|stop|restart] | [options]
        backmux todo web [subcommand] [options]
 
@@ -27,9 +28,10 @@ LAN ACCESS & PAIRING
   LAN and generate a private 7-word one-time SPAKE2+ phrase.
   On another machine with Backmux installed, open Server and choose Connect
   to host. Leave Host URL empty for discovery, or enter https://<ip>:<port>.
-  Enter the phrase privately; the installed helper verifies the TLS key via SPAKE2+ to
-  open an authenticated local loopback browser session without copying key
-  files. Choose a remembered host to reconnect. The local relay runs as a
+  Enter the phrase privately; the installed helper verifies the TLS key via
+  SPAKE2+ to open an authenticated local loopback browser session without
+  copying key files. Choose a remembered host to reconnect. The local relay
+  runs as a
   managed backmux-pair service. Stop its process record to end the relay.
   The CLI equivalent is backmux web pair [--url https://<ip>:<port>], with
   a hidden phrase prompt. A browser that already trusts the LAN CA can open

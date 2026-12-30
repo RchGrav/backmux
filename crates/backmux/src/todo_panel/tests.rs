@@ -437,7 +437,7 @@ fn schema_user_version_fast_path_preserves_event_origin_columns() {
     let uv: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(uv, 3);
+    assert_eq!(uv, 6);
 
     let missing_origin: i64 = conn
         .query_row(

@@ -189,7 +189,7 @@ fn issue_186_supervisor_normalization_legacy_name_match_and_spoof_rejection() {
             None,
         )
         .unwrap();
-    assert_eq!(denied_award.body["error"]["code"], "forbidden");
+    assert_eq!(denied_award.body["error"]["code"], "deprecated_action");
 
     let mut sup_host = open_host_with_proc(
         &store,
@@ -197,6 +197,9 @@ fn issue_186_supervisor_normalization_legacy_name_match_and_spoof_rejection() {
         false,
         Some(process_obs(&store, "d33946cab78e", "square_earth")),
     );
+    let reviewed = human.call("todo.review",json!({"project":"beta","id":tid_b,
+        "review_score":4,"submission_rev":"cross-project-final","note":"Verified cross-project scheduler"}),None).unwrap();
+    assert_eq!(reviewed.body["status"], "ok", "{}", reviewed.body);
     let ok_done = sup_host
         .call(
             "todo.update",
@@ -219,11 +222,7 @@ fn issue_186_supervisor_normalization_legacy_name_match_and_spoof_rejection() {
             None,
         )
         .unwrap();
-    assert_eq!(ok_award.body["status"], "ok", "{}", ok_award.body);
-    assert_eq!(
-        ok_award.body["data"]["persona"]["coin_balance"].as_u64(),
-        Some(25)
-    );
+    assert_eq!(ok_award.body["error"]["code"], "deprecated_action");
 }
 
 #[test]
@@ -292,6 +291,13 @@ fn issue_186_mcp_session_exposes_persona_actions_and_cross_project_todo() {
         .collect();
     assert_eq!(resps.len(), 5);
     for (idx, resp) in resps.iter().enumerate().skip(1) {
+        if idx == 2 {
+            let body: Value =
+                serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(body["error"]["code"], "deprecated_action");
+            continue;
+        }
         assert_ne!(
             resp["result"]["isError"].as_bool(),
             Some(true),
@@ -307,7 +313,8 @@ fn issue_186_mcp_session_exposes_persona_actions_and_cross_project_todo() {
     );
     let lb_body: Value =
         serde_json::from_str(resps[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(lb_body["data"]["leaderboard"][0]["coin_balance"], 30);
+    assert_eq!(lb_body["data"]["leaderboard"][0]["total_coins"], 0);
+    assert_eq!(lb_body["data"]["leaderboard"][0]["evaluated_tickets"], 0);
 }
 
 #[test]

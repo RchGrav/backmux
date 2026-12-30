@@ -23,7 +23,7 @@ fn supervisor_gate_blocks_worker_bypass_and_self_approval_and_requires_structure
         .as_i64()
         .unwrap();
 
-    // Worker-created subtask inherits supervisor_id and draws from parent bounty pool
+    // Worker-created subtask inherits supervisor_id without a coin bounty
     let sub = j
         .write_ticket(
             true,
@@ -132,10 +132,10 @@ fn supervisor_gate_blocks_worker_bypass_and_self_approval_and_requires_structure
         .unwrap_err();
     assert_eq!(sa_err.body["error"]["code"], "self_approval_forbidden");
 
-    // Human operator override always succeeds
+    // Human administrative override is explicit and cannot silently omit a review.
     j.write_ticket(
         false,
-        &json!({"id":self_t,"action":"state","state":"Done"}),
+        &json!({"id":self_t,"action":"state","state":"Done","unscored":true}),
         &human_actor,
         true,
     )
@@ -153,7 +153,7 @@ fn closes_all_four_supervisor_gate_bypasses() {
     let epic = j
         .write_ticket(
             true,
-            &json!({"title":"Epic","priority":"high","coins":40,"supervisor":"ag_111111111111"}),
+            &json!({"title":"Epic","priority":"high","supervisor":"ag_111111111111"}),
             &human,
             true,
         )
@@ -179,7 +179,7 @@ fn closes_all_four_supervisor_gate_bypasses() {
             "create in restricted state '{state}' should be blocked"
         );
     }
-    assert_eq!(ticket_meta(&j, epic).unwrap().bounty_pool_remaining, Some(40));
+    assert!(no_bounty(&j, epic));
 
     // Bypass 2: Worker overriding inherited supervisor_id on subtask creation MUST fail.
     for override_sup in ["ag_222222222222", "colluder_999", "none", ""] {
@@ -269,7 +269,7 @@ fn closes_all_four_supervisor_gate_bypasses() {
     }
 
     // Bypass 4: LAN replication (`pull_delta` + `apply_delta`) MUST preserve
-    // supervisor_id, coin_bounty, bounty_pool_remaining, and parent_issue AND enforce gate!
+    // supervisor_id and parent_issue, leave retired bounty fields empty, AND enforce gate!
     let child = j
         .write_ticket(
             true,
@@ -282,8 +282,7 @@ fn closes_all_four_supervisor_gate_bypasses() {
         .unwrap();
     let src_meta = ticket_meta(&j, child).unwrap();
     assert_eq!(src_meta.supervisor_id.as_deref(), Some("ag_111111111111"));
-    assert_eq!(src_meta.coin_bounty, Some(20));
-    assert_eq!(src_meta.bounty_pool_remaining, Some(20));
+    assert!(no_bounty(&j, child));
     assert_eq!(src_meta.parent_issue, Some(epic));
 
     let delta = replicate_apply::pull_delta(&j, 0, 200, None).unwrap();
@@ -302,8 +301,7 @@ fn closes_all_four_supervisor_gate_bypasses() {
 
     let dst_meta = ticket_meta(&j_peer, child).unwrap();
     assert_eq!(dst_meta.supervisor_id.as_deref(), Some("ag_111111111111"));
-    assert_eq!(dst_meta.coin_bounty, Some(20));
-    assert_eq!(dst_meta.bounty_pool_remaining, Some(20));
+    assert!(no_bounty(&j_peer, child));
     assert_eq!(dst_meta.parent_issue, Some(epic));
 
     // Worker on peer node CANNOT bypass the replicated supervisor gate!
@@ -319,4 +317,8 @@ fn closes_all_four_supervisor_gate_bypasses() {
         peer_err.body["error"]["code"],
         "supervised_ticket_requires_supervisor_review"
     );
+}
+
+fn no_bounty(j: &Journal, id: i64) -> bool {
+    j.db.query_row("SELECT coin_bounty IS NULL AND bounty_pool_remaining IS NULL FROM todo_tickets WHERE issue=?1",[id],|r|r.get(0)).unwrap()
 }

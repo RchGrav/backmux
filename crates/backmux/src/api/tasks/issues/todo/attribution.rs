@@ -5,8 +5,11 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 pub(super) use super::attribution_hooks::{
-    link_coin_award_idempotent, observe_resolved_model, record_review_transition_attribution,
+    observe_resolved_model, record_review_transition_attribution,
 };
+
+#[cfg(test)]
+pub(super) use super::attribution_hooks::link_coin_award_idempotent;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS todo_attempts(

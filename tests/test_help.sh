@@ -58,7 +58,7 @@ for bad in ["0", "-1", "123456", "3oops", ""]:
     assert res.returncode and not res.stdout and b"page" in res.stderr.lower(), bad
 
 # A page as --full prints it: tag lines and lines about the reader left out.
-KEYS = r"\{!?(name|name_raw|parent|parent_raw|last_from|last_from_raw|last_at|inbox|inbox_raw|next|vault|vault_help|mcp_status)\}"
+KEYS = r"\{!?(id|persona_id|name|name_raw|parent|parent_raw|last_from|last_from_raw|last_at|inbox|inbox_raw|next|vault|vault_help|mcp_status)\}"
 TAGS = re.compile(r"^\[(agent|managed|person|inside|outside|all)( (agent|person|inside|outside|all))*\]$")
 def lines(path):
     text = path.read_text()
@@ -102,7 +102,7 @@ assert index == (pages / "index.txt").read_bytes(), "help all is the command ind
 assert len(index.splitlines()) <= 60, "the index stays short"
 for section in ("guides", "reference", "extra", "commands", "tasks"):
     for path in sorted((pages / section).glob("*.txt")):
-        topic = "agents" if (section, path.stem) == ("tasks", "index") else path.stem
+        topic = "agents" if (section, path.stem) == ("tasks", "index") else "personas" if (section, path.stem) == ("commands", "agents") else path.stem
         assert help_output("help", "--full", topic) == whole(path), (path, "--full differs from source")
         rendered = help_output("help", topic)
         if section != "tasks":
@@ -125,7 +125,7 @@ for name, alias in commands:
     page = pages / "commands" / (canonical + ".txt")
     assert page.is_file(), (name, "missing command page")
     expected = person(page)
-    assert help_output("help", name) == expected, name
+    assert help_output("help", "personas" if name == "agents" else name) == expected, name
     if alias != "NULL":
         # An alias is named on the page it shares: with manual gone, no
         # generated alias list would show one that a page forgot.
@@ -228,7 +228,7 @@ test_help_for_its_reader() {
   id=$("$BACKMUX_TEST_BIN" inspect sleek_carbon | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; print(d.get("id") or d.get("Id"))') || return 1
 
   out=$(BACKMUX_TEST_HELP_READER=agent BACKMUX_ID="$id" BACKMUX_NAME=sleek_carbon BACKMUX_PARENT=lead "$BACKMUX_TEST_BIN" help) || return 1
-  [[ $out == *"inside Backmux"* && $out == *"Your Agent ID: Sleek Carbon (sleek_carbon)"* ]] || { echo "inside: no polite ID: $out" >&2; return 1; }
+  [[ $out == *"inside Backmux"* && $out == *"Hello, Sleek Carbon (sleek_carbon)"* ]] || { echo "inside: no polite ID: $out" >&2; return 1; }
   [[ $out == *"Direct parent: Lead"*"Report back: backmux msg lead"* ]] || { echo "inside: no parent: $out" >&2; return 1; }
   [[ $out == *"Last message from "*"Reply: backmux msg "* ]] || { echo "inside: no last message: $out" >&2; return 1; }
   [[ $out == *"Debugging TUI"*"Orchestrating Agents"*"backmux msg --received"*"Process Management (Background Processes)"* ]] || { echo "inside: wrong workflows: $out" >&2; return 1; }

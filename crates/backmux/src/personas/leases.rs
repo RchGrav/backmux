@@ -1,15 +1,19 @@
 //! Active persona lease management, multi-sibling `CODEX_THREAD_ID` locking,
 //! and dead-PID stale lease reclamation (#133).
 use super::store::{ledger_path, PersonaStore};
-use super::{now_ms, PersonaAccount, REENTRY_COST};
+use super::{now_ms, PersonaAccount};
 use rusqlite::{params, OptionalExtension};
 use std::path::Path;
+#[path = "lease_policy.rs"]
+mod policy;
+#[path = "lease_sessions.rs"]
+mod sessions;
 
 pub(crate) const LEASE_MIGRATION_SQL: &str = "
 DROP INDEX IF EXISTS one_persona_per_thread;
-CREATE INDEX IF NOT EXISTS idx_leases_thread
-  ON persona_active_leases(harness_thread_id)
-  WHERE harness_thread_id IS NOT NULL AND harness_thread_id != '';
+DROP INDEX IF EXISTS idx_leases_thread;
+CREATE INDEX IF NOT EXISTS idx_leases_thread_lookup ON persona_active_leases(harness_thread_id);
+CREATE INDEX IF NOT EXISTS idx_leases_node ON persona_active_leases(node_id);
 CREATE TRIGGER IF NOT EXISTS trg_one_persona_per_thread_ins
 BEFORE INSERT ON persona_active_leases
 WHEN NEW.harness_thread_id IS NOT NULL AND NEW.harness_thread_id != ''
@@ -93,9 +97,13 @@ impl PersonaStore {
         drop(stmt);
         if !has_pid {
             self.db
-                .execute("ALTER TABLE persona_active_leases ADD COLUMN pid INTEGER", [])
+                .execute(
+                    "ALTER TABLE persona_active_leases ADD COLUMN pid INTEGER",
+                    [],
+                )
                 .map_err(|e| e.to_string())?;
         }
+        self.ensure_session_schema()?;
         self.db
             .execute_batch(LEASE_MIGRATION_SQL)
             .map_err(|e| e.to_string())
@@ -110,7 +118,7 @@ impl PersonaStore {
         let pid: Option<String> = self
             .db
             .query_row(
-                "SELECT persona_id FROM persona_active_leases WHERE lower(run_id)=lower(?1)",
+                if self.has_honor_cols { "SELECT persona_id FROM persona_active_leases WHERE run_id=?1 COLLATE NOCASE" } else { "SELECT persona_id FROM persona_active_leases WHERE run_id=?1" },
                 [rid],
                 |r| r.get(0),
             )
@@ -154,16 +162,24 @@ impl PersonaStore {
                 }
             }
         }
+        if let Some(existing) = self.resolve_active_run(run_id)? {
+            if existing.persona_id != persona_id {
+                return Err(
+                    "persona_lease_conflict: run already belongs to another persona".into(),
+                );
+            }
+        }
+        let session = self.session_for_bind(run_id, persona_id, node_id, tid)?;
         self.db
             .execute(
-                "INSERT INTO persona_active_leases(run_id,persona_id,node_id,harness_thread_id,started_ms,pid)
-                 VALUES(?1,?2,?3,?4,?5,?6)
+                "INSERT INTO persona_active_leases(run_id,persona_id,node_id,harness_thread_id,started_ms,pid,session_uid,is_returned_session)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
                  ON CONFLICT(run_id) DO UPDATE SET
                    persona_id=excluded.persona_id,
                    node_id=excluded.node_id,
                    harness_thread_id=COALESCE(excluded.harness_thread_id, persona_active_leases.harness_thread_id),
                    pid=COALESCE(excluded.pid, persona_active_leases.pid)",
-                params![run_id, persona_id, node_id, tid, now_ms(), pid_val],
+                params![run_id, persona_id, node_id, tid, session.2, pid_val, session.0,session.1],
             )
             .map_err(|e| format!("cannot bind persona lease: {e}"))?;
         self.db
@@ -176,7 +192,10 @@ impl PersonaStore {
     }
 
     /// Look up existing persona leased to a shared `harness_thread_id` (`CODEX_THREAD_ID`, Invariant A).
-    pub fn lookup_lease_by_thread(&self, harness_thread_id: &str) -> Result<Option<String>, String> {
+    pub fn lookup_lease_by_thread(
+        &self,
+        harness_thread_id: &str,
+    ) -> Result<Option<String>, String> {
         let tid = harness_thread_id.trim();
         if tid.is_empty() {
             return Ok(None);
@@ -191,47 +210,52 @@ impl PersonaStore {
             .map_err(|e| e.to_string())
     }
 
-    /// Release an active `run_id` lease, transitioning `Active -> Eligible` (>=10 coins) or `Retired`
-    /// only when the LAST active lease for that persona exits.
+    /// Release one lease. Only the final sibling ends its shared session.
     pub fn release_lease(&self, run_id: &str) -> Result<(), String> {
-        let rid = run_id.trim();
-        if rid.is_empty() {
+        let record: Option<(String,String)> = self.db.query_row(
+            "SELECT persona_id,session_uid FROM persona_active_leases WHERE run_id=?1 COLLATE NOCASE",
+            [run_id.trim()], |r| Ok((r.get(0)?,r.get(1)?)),
+        ).optional().map_err(|e| e.to_string())?;
+        let Some((persona_id, session_uid)) = record else {
             return Ok(());
-        }
-        let pid: Option<String> = self
-            .db
-            .query_row(
-                "SELECT persona_id FROM persona_active_leases WHERE lower(run_id)=lower(?1)",
-                [rid],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
+        };
         self.db
             .execute(
-                "DELETE FROM persona_active_leases WHERE lower(run_id)=lower(?1)",
-                [rid],
+                "DELETE FROM persona_active_leases WHERE run_id=?1 COLLATE NOCASE",
+                [run_id.trim()],
             )
             .map_err(|e| e.to_string())?;
-        if let Some(persona_id) = pid {
-            let still_active: i64 = self
-                .db
-                .query_row(
-                    "SELECT COUNT(*) FROM persona_active_leases WHERE persona_id=?1",
-                    [&persona_id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if still_active == 0 {
+        let active: bool = self
+            .db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM persona_active_leases WHERE persona_id=?1)",
+                [&persona_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !active {
+            let ts = now_ms();
+            self.db.execute("UPDATE persona_sessions SET ended_ms=?1 WHERE session_uid=?2 AND ended_ms IS NULL",
+                params![ts,session_uid]).map_err(|e| e.to_string())?;
+            if !session_uid.is_empty() {
+                self.append_session_event("HonorSessionEnded", &session_uid)?;
+            }
+            if let Some(account) = self.get_by_id(&persona_id)? {
+                let state = if account.consolidated_into.is_some() {
+                    "consolidated"
+                } else if !account.retired_by_operator
+                    && (account.role_tier != super::PersonaRoleTier::Worker
+                        || super::lottery::has_return_rating(&account))
+                {
+                    "eligible"
+                } else {
+                    "retired"
+                };
                 self.db
                     .execute(
-                        "UPDATE personas
-                         SET status=CASE WHEN status='consolidated' THEN 'consolidated'
-                                         WHEN coin_balance>=?1 THEN 'eligible'
-                                         ELSE 'retired' END,
-                             updated_ms=?2
-                         WHERE persona_id=?3",
-                        params![REENTRY_COST as i64, now_ms(), persona_id],
+                        "UPDATE personas SET status=?1,updated_ms=?2,prev_session_end_ms=?2,
+                    is_returned_session=0 WHERE persona_id=?3",
+                        params![state, ts, persona_id],
                     )
                     .map_err(|e| e.to_string())?;
             }

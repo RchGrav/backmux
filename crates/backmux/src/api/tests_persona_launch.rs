@@ -153,3 +153,56 @@ fn bound_supervisor_can_select_persona_but_unrelated_worker_cannot() {
         .explicit_persona
         .is_none());
 }
+
+#[test]
+fn persona_identity_preserves_explicit_process_names_and_fresh_default_names() {
+    let (_tmp, store, project) = fixture();
+    let cfg = config(&store, &project, None);
+    let runner = Runner::new(&cfg, None);
+    let mut fresh = LaunchPlan::new(LaunchMode::Pty, vec!["codex".into()]);
+    fresh.name = Some("codex".into());
+    fresh.env.insert("BACKMUX_NAME".into(), "codex".into());
+    let res = runner
+        .prepare_persona_launch_plan(&mut fresh)
+        .unwrap()
+        .unwrap();
+    assert!(res.created_new);
+    assert_eq!(
+        fresh.name.as_deref(),
+        Some(res.account.display_name.as_str())
+    );
+    assert!(!fresh.env.contains_key("BACKMUX_NAME"));
+    runner.rollback_persona_after_failed_launch(res);
+
+    {
+        let ledger = PersonaStore::open(&store, true).unwrap();
+        ledger
+            .create_persona("ag_111111111111", "regal_fleet", "seed")
+            .unwrap();
+        ledger
+            .db
+            .execute(
+                "UPDATE personas SET total_coins=26,evaluated_tickets=1,status='eligible'",
+                [],
+            )
+            .unwrap();
+    }
+    let mut named = explicit_plan("regal_fleet");
+    named.name = Some("explicit_process".into());
+    named
+        .env
+        .insert("BACKMUX_NAME".into(), "explicit_process".into());
+    let res = runner
+        .prepare_persona_launch_plan(&mut named)
+        .unwrap()
+        .unwrap();
+    assert!(res.reincarnated);
+    assert_eq!(named.name.as_deref(), Some("explicit_process"));
+    assert_eq!(
+        named.env.get("BACKMUX_NAME").map(String::as_str),
+        Some("explicit_process")
+    );
+    assert_eq!(named.env["BACKMUX_PERSONA_ID"], "ag_111111111111");
+    assert_eq!(res.account.display_name, "regal_fleet");
+    runner.rollback_persona_after_failed_launch(res);
+}

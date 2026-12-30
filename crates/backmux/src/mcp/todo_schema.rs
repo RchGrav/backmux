@@ -202,6 +202,19 @@ pub fn tool_definitions(role: TodoMcpRole) -> Vec<Value> {
                 }
             }),
             json!({
+                "name":"todo_review",
+                "description":"Record an independent formal review and verified accomplishment for a ticket.",
+                "annotations":write_annotations("Review Ticket",false),
+                "inputSchema":{"type":"object","properties":{
+                    "id":{"type":"integer","minimum":1},
+                    "review_score":{"type":"integer","minimum":0,"maximum":5},
+                    "note":{"type":"string","minLength":1,"maxLength":16384},
+                    "submission_rev":{"type":"string","minLength":1,"maxLength":256},
+                    "invalidates_review_uid":{"type":"string","minLength":1,"maxLength":256},
+                    "project":proj_prop
+                },"required":["id","review_score","note"],"additionalProperties":false}
+            }),
+            json!({
                 "name": "todo_update",
                 "description": "Update an existing ticket's state, priority, assignee, labels, HTTP(S) attachment link, related link, or blocker dependency.",
                 "annotations": write_annotations("Update Ticket", false),
@@ -211,7 +224,7 @@ pub fn tool_definitions(role: TodoMcpRole) -> Vec<Value> {
                         "id": { "type": "integer", "minimum": 1 },
                         "action": {
                             "type": "string",
-                            "enum": ["state", "priority", "assign", "labels", "attach", "related", "block", "unblock", "supervisor"]
+                            "enum": ["state", "priority", "assign", "labels", "attach", "related", "block", "unblock", "supervisor", "review", "reopen", "review-assign"]
                         },
                         "state": { "type": "string" },
                         "priority": { "type": "string", "enum": ["critical", "high", "normal", "low"] },
@@ -222,6 +235,11 @@ pub fn tool_definitions(role: TodoMcpRole) -> Vec<Value> {
                         "supervisor": { "type": "string" },
                         "note": { "type": "string", "maxLength": 16384 },
                         "accomplishment": { "type": "string", "maxLength": 280 },
+                        "review_score": { "type": "integer", "minimum": 0, "maximum": 5 },
+                        "invalidates_review_uid": { "type": "string", "minLength":1, "maxLength":256 },
+                        "submission_rev": { "type": "string", "minLength": 1, "maxLength": 256 },
+                        "unscored": { "type": "boolean" },
+                        "reviewer": { "type": "string" },
                         "project": proj_prop
                     },
                     "required": ["id", "action"],

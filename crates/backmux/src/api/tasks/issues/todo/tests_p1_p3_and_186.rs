@@ -4,9 +4,7 @@
 //! supervisor-chosen resurrection + macro-economy ledger addendum.
 use super::tests_issue_186_and_tracks::{mk_store_and_projects, open_host_with_proc};
 use super::*;
-use crate::personas::{
-    awards::award_verified_coins, perks::purchase_custom_color, store::PersonaStore, AwardKind,
-};
+use crate::personas::store::PersonaStore;
 
 #[test]
 fn p1_persona_continuity_multi_model_intervals_replay_idempotency_and_economy() {
@@ -147,80 +145,32 @@ fn p1_persona_continuity_multi_model_intervals_replay_idempotency_and_economy() 
     )
     .unwrap();
 
-    // 3. Award implementer & reviewer distinctly AND verify replay idempotency (zero double awards!).
-    let aw1 = host
-        .call(
-            "persona.award",
-            json!({
-                "to": "amber_sentinel",
-                "coins": 30,
-                "kind": "completion",
-                "issue_id": t1,
-                "accomplishment": "Eliminated flock self-deadlock",
-                "idempotency_key": "award-t1-impl"
-            }),
-            None,
+    // Formal Todo review replaces arbitrary/manual implementer and reviewer awards.
+    for rev in ["submission-1", "rebased-submission-1"] {
+        let reviewed = host
+            .call(
+                "todo.review",
+                json!({"id":t1,"review_score":5,
+            "submission_rev":rev,"note":"Eliminated flock self-deadlock with verified edge cases"}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(reviewed.body["status"], "ok", "{}", reviewed.body);
+    }
+    let ledger = PersonaStore::open_readonly(&store).unwrap().unwrap();
+    let coins: i64 = ledger
+        .db
+        .query_row(
+            "SELECT total_coins FROM personas WHERE persona_id='ag_aaaa11112222'",
+            [],
+            |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(aw1.body["status"], "ok");
-    let aw1_replay = host
-        .call(
-            "persona.award",
-            json!({
-                "to": "amber_sentinel",
-                "coins": 30,
-                "kind": "completion",
-                "issue_id": t1,
-                "accomplishment": "Eliminated flock self-deadlock",
-                "idempotency_key": "award-t1-impl"
-            }),
-            None,
-        )
-        .unwrap();
-    assert_eq!(aw1_replay.body["data"]["persona"]["coin_balance"], 30);
-    let aw1_dup = host
-        .call(
-            "persona.award",
-            json!({
-                "to": "amber_sentinel",
-                "coins": 30,
-                "kind": "completion",
-                "issue_id": t1,
-                "accomplishment": "Duplicate completion replay"
-            }),
-            None,
-        )
-        .unwrap();
-    assert_eq!(aw1_dup.body["status"], "error");
-
-    let aw_rev = host
-        .call(
-            "persona.award",
-            json!({
-                "to": "strict_magma",
-                "coins": 15,
-                "kind": "integrity",
-                "issue_id": t1,
-                "accomplishment": "Verified concurrency edge cases"
-            }),
-            None,
-        )
-        .unwrap();
-    assert_eq!(aw_rev.body["status"], "ok");
-    let aw_rev_dup = host
-        .call(
-            "persona.award",
-            json!({
-                "to": "strict_magma",
-                "coins": 15,
-                "kind": "integrity",
-                "issue_id": t1,
-                "accomplishment": "Verified concurrency edge cases"
-            }),
-            None,
-        )
-        .unwrap();
-    assert_eq!(aw_rev_dup.body["status"], "error");
+    assert_eq!(
+        coins, 26,
+        "Rebased submissions must never mint a second positive credit"
+    );
+    drop(ledger);
 
     // 4. Query `by: "persona"`: proves 1 persona across 2 models + reusable prior work & notes!
     let by_p = host
@@ -279,7 +229,7 @@ fn p1_persona_continuity_multi_model_intervals_replay_idempotency_and_economy() 
         a_entry["reviewer_contributions"].as_array().unwrap().len(),
         1
     );
-    assert_eq!(a_entry["coin_events"].as_array().unwrap().len(), 2);
+    assert_eq!(a_entry["coin_events"].as_array().unwrap().len(), 1);
 
     // 6. Query `by: "model"` within `concurrency`: proves 2 personas on `gpt-5-codex` AND
     //    `winner == "undetermined"` at low sample counts (< 5)!
@@ -311,8 +261,8 @@ fn p1_persona_continuity_multi_model_intervals_replay_idempotency_and_economy() 
     assert_eq!(res1.body["status"], "ok", "{}", res1.body);
     assert_eq!(res1.body["data"]["selection_mode"], "supervisor_chosen");
     assert_eq!(res1.body["data"]["reincarnated"], true);
-    assert_eq!(res1.body["data"]["persona"]["coin_balance"], 20);
-    assert_eq!(res1.body["data"]["persona"]["lifetime_earned_coins"], 30);
+    assert_eq!(res1.body["data"]["persona"]["total_coins"], 26);
+    assert_eq!(res1.body["data"]["persona"]["reincarnations"], 0);
 
     let conflict = host
         .call(
@@ -327,6 +277,15 @@ fn p1_persona_continuity_multi_model_intervals_replay_idempotency_and_economy() 
         .unwrap_or("")
         .contains("persona_lease_conflict"));
 
+    let reviewed = host
+        .call(
+            "todo.review",
+            json!({"id":t2,"review_score":4,
+        "submission_rev":"ticket-2-final","note":"Verified session pool race fix"}),
+            None,
+        )
+        .unwrap();
+    assert_eq!(reviewed.body["status"], "ok", "{}", reviewed.body);
     let lottery = host
         .call(
             "persona.reincarnate",
@@ -337,41 +296,9 @@ fn p1_persona_continuity_multi_model_intervals_replay_idempotency_and_economy() 
     assert_eq!(lottery.body["data"]["selection_mode"], "weighted_lottery");
     assert_eq!(
         lottery.body["data"]["persona"]["display_name"],
-        "strict_magma"
+        "regal_fleet"
     );
 
-    {
-        let ps = PersonaStore::open(&store, false).unwrap();
-        purchase_custom_color(&ps, &store, "amber_sentinel", "amber", "test").unwrap();
-        let _ = award_verified_coins(
-            &ps,
-            "regal_fleet",
-            10,
-            AwardKind::EpicSupervision,
-            "global",
-            "Alpha",
-            None,
-            "Coordinated track",
-            "account:1",
-            None,
-            true,
-            false,
-        )
-        .unwrap();
-    }
     let econ = host.call("persona.economy", json!({}), None).unwrap();
-    assert_eq!(econ.body["status"], "ok", "{}", econ.body);
-    let ed = &econ.body["data"];
-    assert_eq!(ed["issuance"]["total_minted_coins"], 55);
-    assert_eq!(ed["spending_and_sinks"]["total_coins_sunk"], 30);
-    assert_eq!(ed["balances"]["circulating_supply"], 25);
-    assert_eq!(
-        ed["calibration_policy"]["historical_awards_immutable"],
-        true
-    );
-    assert!(ed["calibration_policy"]["cross_unit_exchange_rate"].is_null());
-    assert_eq!(
-        ed["calibration_policy"]["automatic_price_adjustment"],
-        false
-    );
+    assert_eq!(econ.body["error"]["code"], "deprecated_action");
 }

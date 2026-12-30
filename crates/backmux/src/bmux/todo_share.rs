@@ -8,6 +8,10 @@ use std::process::Stdio;
 const HELPER: &str = include_str!("../../../../scripts/symphony_remote.py");
 
 fn permitted(method: &str, args: &Value) -> bool {
+    // Shared relays cannot authenticate an independent reviewer or human operator.
+    if args.get("review_score").is_some() || args.get("unscored").is_some() {
+        return false;
+    }
     match method {
         "todo.list" | "todo.show" | "todo.status" => true,
         "todo.update" => match args["action"].as_str() {
@@ -86,7 +90,11 @@ fn serve(host: &mut Host, child: &mut std::process::Child, id: &str) -> std::io:
     }
 }
 
-pub(super) fn run(mut setup_host: Host, mut shared_host: Host, args: &[String]) -> Result<i32, String> {
+pub(super) fn run(
+    mut setup_host: Host,
+    mut shared_host: Host,
+    args: &[String],
+) -> Result<i32, String> {
     let [name] = args else {
         return Err("Usage: backmux todo share <machine>".into());
     };
@@ -145,6 +153,9 @@ mod tests {
     fn shared_work_does_not_grant_operator_or_approval_access() {
         assert!(permitted("todo.show", &json!({"id":1})));
         assert!(permitted("todo.update", &json!({"action":"comment"})));
+        assert!(!permitted("todo.update", &json!({"action":"comment","review_score":5})));
+        assert!(!permitted("todo.update", &json!({"action":"state","state":"Rework","unscored":true})));
+        assert!(!permitted("todo.review", &json!({"id":1,"review_score":5})));
         assert!(!permitted(
             "todo.update",
             &json!({"action":"state","state":"Merging"})
@@ -188,7 +199,10 @@ mod tests {
 
         // Active Todo ticket CAN transition to In Progress remotely.
         let open_ticket = local
-            .call("todo.create", json!({"title": "Open work", "note": "do it"}))
+            .call(
+                "todo.create",
+                json!({"title": "Open work", "note": "do it"}),
+            )
             .unwrap();
         let open_id = open_ticket["data"]["issue"]["id"].as_i64().unwrap();
         let moved = dispatch(

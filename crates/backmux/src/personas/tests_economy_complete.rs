@@ -6,12 +6,14 @@
 use super::briefing::{build_persona_card, format_welcome_briefing};
 use super::cli::{format_lines, parse_agents_cli};
 use super::launch_claim::detect_persona_harness_launch;
-use super::perks::{award_verified_coins, claim_or_reincarnate_on_launch};
+use super::perks::claim_or_reincarnate_on_launch;
 use super::store::PersonaStore;
-use super::{AwardKind, PersonaStatus};
+use super::PersonaStatus;
 use crate::api::launch::{LaunchMode, LaunchPlan, LaunchReceipt};
 use crate::api::native::Runner;
-use crate::api::{Config, ExecutionRef, Host, ProcessObservation, ProcessRef, ProcessState, StoreRef};
+use crate::api::{
+    Config, ExecutionRef, Host, ProcessObservation, ProcessRef, ProcessState, StoreRef,
+};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -72,10 +74,7 @@ pub(super) fn init_git_project(dir: &Path, seed: &str) {
         .unwrap();
     assert!(st.success());
     std::fs::write(dir.join("README.md"), format!("{seed}\n")).unwrap();
-    for args in [
-        &["add", "README.md"][..],
-        &["commit", "-q", "-m", seed][..],
-    ] {
+    for args in [&["add", "README.md"][..], &["commit", "-q", "-m", seed][..]] {
         let st = std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
@@ -113,10 +112,14 @@ fn fake_receipt(run_id: &str) -> LaunchReceipt {
 }
 
 #[test]
-fn universal_47_harness_and_shell_hosted_launch_reincarnates_injects_env_and_renames() {
+fn universal_47_harness_launch_returns_identity_with_separate_execution_alias() {
     let empty_env = BTreeMap::new();
     let all = crate::agent_registry::all_harnesses();
-    assert!(all.len() >= 47, "expected >=47 curated harnesses, got {}", all.len());
+    assert!(
+        all.len() >= 47,
+        "expected >=47 curated harnesses, got {}",
+        all.len()
+    );
 
     // 1. Every single one of the 47 harnesses matches both directly and inside `/bin/sh -c`.
     for h in all {
@@ -149,7 +152,11 @@ fn universal_47_harness_and_shell_hosted_launch_reincarnates_injects_env_and_ren
         vec!["/bin/zsh".to_string()],
         vec!["/bin/zsh".into(), "-l".into()],
         vec!["/bin/bash".into(), "-i".into()],
-        vec!["/bin/sh".into(), "-c".into(), "ls -la && echo hello; exec /bin/zsh -i".into()],
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "ls -la && echo hello; exec /bin/zsh -i".into(),
+        ],
         vec!["git".into(), "status".into()],
     ] {
         assert!(
@@ -165,28 +172,14 @@ fn universal_47_harness_and_shell_hosted_launch_reincarnates_injects_env_and_ren
     init_git_project(&proj_dir, "backmux-shell-launch");
     std::fs::create_dir_all(&store_dir).unwrap();
 
-    // Seed eligible veteran `regal_fleet` with 45 coins + personal workspace.
+    // Seed a verified review aggregate and free personal workspace.
     {
         let store = PersonaStore::open(&store_dir, true).unwrap();
         let vet = store
             .create_persona("ag_111111111111", "regal_fleet", "account:501")
             .unwrap();
-        award_verified_coins(
-            &store,
-            &vet.persona_id,
-            45,
-            AwardKind::TicketCompletion,
-            "git:p1",
-            "Backmux",
-            Some(1),
-            "Eliminated redundant terminal rendering.",
-            "account:501",
-            None,
-            true,
-            false,
-        )
-        .unwrap();
-        super::perks::purchase_or_get_personal_workspace(
+        store.db.execute("UPDATE personas SET total_coins=26,evaluated_tickets=1,last_review_score=5,status='eligible' WHERE persona_id=?1", [&vet.persona_id]).unwrap();
+        super::perks::ensure_personal_workspace(
             &store,
             &store_dir,
             &vet.persona_id,
@@ -234,11 +227,12 @@ fn universal_47_harness_and_shell_hosted_launch_reincarnates_injects_env_and_ren
         plan.env.get("BACKMUX_PERSONA_ID").map(String::as_str),
         Some("ag_111111111111")
     );
-    assert_eq!(plan.name.as_deref(), Some("regal_fleet"));
-    assert_eq!(
-        plan.env.get("BACKMUX_NAME").map(String::as_str),
-        Some("regal_fleet")
+    assert!(
+        plan.name.is_none(),
+        "the core allocates a fresh execution alias"
     );
+    assert!(!plan.env.contains_key("BACKMUX_NAME"));
+    assert_eq!(res.account.display_name, "regal_fleet");
     let ws_env = plan
         .env
         .get("BACKMUX_PERSONA_WORKSPACE")
@@ -249,17 +243,17 @@ fn universal_47_harness_and_shell_hosted_launch_reincarnates_injects_env_and_ren
         .get("BACKMUX_PERSONA_BRIEFING")
         .expect("expected BACKMUX_PERSONA_BRIEFING injected");
     let brief_txt = std::fs::read_to_string(brief_env).unwrap();
-    assert!(brief_txt.contains("Welcome back, regal_fleet."));
-    assert!(brief_txt.contains("15 coins (45 lifetime earned"));
+    assert!(brief_txt.contains("Hello, regal_fleet"));
+    assert!(brief_txt.contains("Score: 5/5 · Tickets: 1 · Rating: 26.0 · Total Coins: 26"));
 
-    // Finalize onto real receipt run_id and verify active lease + balance (45 - 20 ws - 10 reentry = 15).
+    // Finalize the real process lease without debiting coins or counting an unverified return.
     let receipt = fake_receipt("a1b2c3d4e5f6");
     runner.finalize_persona_after_launch(&receipt, res);
     let ro = PersonaStore::open_readonly(&store_dir).unwrap().unwrap();
     let active = ro.resolve_active_run("a1b2c3d4e5f6").unwrap().unwrap();
     assert_eq!(active.persona_id, "ag_111111111111");
-    assert_eq!(active.coin_balance, 15);
-    assert_eq!(active.lifetime_earned_coins, 45);
+    assert_eq!(active.total_coins, 26);
+    assert_eq!(active.reincarnations, 0);
     assert_eq!(active.status, PersonaStatus::Active);
 }
 
@@ -284,45 +278,38 @@ fn welcome_briefing_workflow_and_cli_enforce_global_accomplishments_and_project_
             .unwrap();
         let fresh_card = build_persona_card(&store, fresh, None, Some(&pid_a), Some("ProjectA"));
         let fresh_brief = format_welcome_briefing(&fresh_card, false);
-        assert!(
-            fresh_brief
-                .contains("Welcome, fresh_seed (ag_000000000001) — new persistent agent identity.")
-        );
-        assert_eq!(fresh_brief.lines().count(), 3);
+        assert!(fresh_brief.contains("Hello, fresh_seed (ag_000000000001) · Newcomer"));
+        assert_eq!(fresh_brief.lines().count(), 2);
+        assert!(fresh_brief.contains("Score: — · Tickets: 0 · Rating: — · Total Coins: 0"));
 
         let vet = store
             .create_persona("ag_222222222222", "amber_sentinel", "account:501")
             .unwrap();
-        award_verified_coins(
-            &store,
-            &vet.persona_id,
-            25,
-            AwardKind::TicketCompletion,
-            &pid_a,
-            "ProjectA",
-            Some(10),
-            "Built deterministic frame delta encoder.",
-            "account:501",
-            None,
-            true,
-            false,
-        )
-        .unwrap();
-        award_verified_coins(
-            &store,
-            &vet.persona_id,
-            15,
-            AwardKind::InvestigationOrIntegrity,
-            &pid_b,
-            "ProjectB",
-            Some(12),
-            "Prevented cross-project diary leakage.",
-            "account:501",
-            None,
-            true,
-            false,
-        )
-        .unwrap();
+        store.db.execute("UPDATE personas SET total_coins=36,evaluated_tickets=2,last_review_score=4,status='eligible' WHERE persona_id=?1", [&vet.persona_id]).unwrap();
+        for (project, label, summary) in [
+            (
+                &pid_a,
+                "ProjectA",
+                "Built deterministic frame delta encoder.",
+            ),
+            (&pid_b, "ProjectB", "Prevented cross-project diary leakage."),
+        ] {
+            let seq = store
+                .append_event(
+                    "HonorReview",
+                    &vet.persona_id,
+                    Some(project),
+                    None,
+                    None,
+                    0,
+                    0,
+                    "account:501",
+                    Some(summary),
+                    None,
+                )
+                .unwrap();
+            store.db.execute("INSERT INTO persona_accomplishments(event_seq,persona_id,earned_by_persona_id,project_id,project_label,award_kind,supervisor_id,summary,created_ms) VALUES(?1,?2,?2,?3,?4,'ticket_completion','account:501',?5,?6)", rusqlite::params![seq,vet.persona_id,project,label,summary,seq]).unwrap();
+        }
         store
             .record_self_note(
                 &pid_a,
@@ -354,23 +341,41 @@ fn welcome_briefing_workflow_and_cli_enforce_global_accomplishments_and_project_
     assert!(did_reinc);
     assert_eq!(reinc.display_name, "amber_sentinel");
 
-    // 1. CLI `dossier --self --brief` inside Project A shows BOTH accomplishments, ONLY Project A note!
+    // 1. CLI `dossier --self --brief` inside Project A shows latest global accomplishment, ONLY Project A note!
     let mut host_a = make_agent_host(&store_dir, &proj_a, "feedface1234", "amber_sentinel");
     let req = parse_agents_cli(&["dossier".into(), "--self".into(), "--brief".into()]).unwrap();
-    let rep_a = host_a.call(&req.method, req.params.clone(), Some(false)).unwrap();
+    let rep_a = host_a
+        .call(&req.method, req.params.clone(), Some(false))
+        .unwrap();
     let text_a = format_lines(&rep_a.body).join("\n");
-    assert!(text_a.contains("Welcome back, amber_sentinel."), "{text_a}");
-    assert!(text_a.contains("30 coins (40 lifetime earned · 0 gifted)"), "{text_a}");
-    assert!(text_a.contains("Built deterministic frame delta encoder."), "{text_a}");
-    assert!(text_a.contains("Prevented cross-project diary leakage."), "{text_a}");
+    assert!(text_a.contains("Hello, amber_sentinel"), "{text_a}");
+    assert!(
+        text_a.contains("Score: 4/5 · Tickets: 2 · Rating: 18.0 · Total Coins: 36"),
+        "{text_a}"
+    );
+    assert!(
+        !text_a.contains("Built deterministic frame delta encoder."),
+        "briefing must bound accomplishments: {text_a}"
+    );
+    assert!(
+        text_a.contains("Prevented cross-project diary leakage."),
+        "{text_a}"
+    );
     assert!(text_a.contains("SECRET_PROJ_A_NOTE"), "{text_a}");
-    assert!(!text_a.contains("SECRET_PROJ_B_NOTE"), "Project B note leaked into Project A: {text_a}");
+    assert!(
+        !text_a.contains("SECRET_PROJ_B_NOTE"),
+        "Project B note leaked into Project A: {text_a}"
+    );
 
     // 2. Todo workflow prompt preview in Project B for ticket assigned to amber_sentinel:
-    //    MUST include global accomplishments from A & B, Project B's note, and ZERO Project A notes!
+    //    MUST include the latest global accomplishment, Project B's note, and ZERO Project A notes!
     let mut human_b = make_human_host(&store_dir, &proj_b);
     let created = human_b
-        .call("todo.create", json!({"title": "Optimize peer sync"}), Some(false))
+        .call(
+            "todo.create",
+            json!({"title": "Optimize peer sync"}),
+            Some(false),
+        )
         .unwrap();
     let tid = created.body["data"]["issue"]["id"].as_i64().unwrap();
     human_b
@@ -381,12 +386,22 @@ fn welcome_briefing_workflow_and_cli_enforce_global_accomplishments_and_project_
         )
         .unwrap();
     let preview = human_b
-        .call("todo.preview", json!({"id": tid, "workflow": "builtin"}), Some(false))
+        .call(
+            "todo.preview",
+            json!({"id": tid, "workflow": "builtin"}),
+            Some(false),
+        )
         .unwrap();
     let prompt_b = preview.body["data"]["prompt"].as_str().unwrap();
-    assert!(prompt_b.contains("Welcome back, amber_sentinel."), "{prompt_b}");
-    assert!(prompt_b.contains("Built deterministic frame delta encoder."), "{prompt_b}");
-    assert!(prompt_b.contains("Prevented cross-project diary leakage."), "{prompt_b}");
+    assert!(prompt_b.contains("Hello, amber_sentinel"), "{prompt_b}");
+    assert!(
+        !prompt_b.contains("Built deterministic frame delta encoder."),
+        "briefing must bound accomplishments: {prompt_b}"
+    );
+    assert!(
+        prompt_b.contains("Prevented cross-project diary leakage."),
+        "{prompt_b}"
+    );
     assert!(prompt_b.contains("SECRET_PROJ_B_NOTE"), "{prompt_b}");
     assert!(
         !prompt_b.contains("SECRET_PROJ_A_NOTE"),
