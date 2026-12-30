@@ -381,7 +381,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->fd_count = nf + console->bus_count;
     bool play_moving = mux_play_moving(m);
     bool moving = (!hold && m->dirty) || mux_floats_step(m) || play_moving || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
-    wait->refresh = play_moving ? (uncapped ? 0 : MUX_PLAY_FRAME_MS) : moving ? (uncapped ? 0 : MUX_FRAME_MS) : (!m->requests.watching_path ? MUX_LOOK_MS : -1);
+    wait->refresh = motion_refresh_ms(moving, uncapped);
+    if (!m->requests.watching_path) fold_due(&wait->refresh, MUX_LOOK_MS);
     if (mux_export_needs_probe(m)) fold_due(&wait->refresh, MUX_LOOK_MS);
     if (m->todo) fold_due(&wait->refresh, bm_todo_due_ms(m->todo));
     fold_due(&wait->refresh, mux_play_due(m));

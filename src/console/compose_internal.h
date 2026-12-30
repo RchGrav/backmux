@@ -52,7 +52,9 @@ static inline void comp_mark(struct compositor *c, size_t i) {
 struct mux;
 struct mux_part;
 struct pane;
-void mux_snapshot_view(struct mux *m, struct pane *p);
+/* A NULL pane starts a full-screen raster. Otherwise bind just this
+ * recorded region and retain every other live surface. */
+void mux_snapshot_view(struct compositor *c, const struct pane *p, int64_t now);
 void mux_begin_views(struct mux *m, struct pane **visible, int count);
 void mux_draw_splits(struct mux *m, const struct mux_part *parts, int count);
 void comp_sanitize_title(const char *in, char *out, size_t n);

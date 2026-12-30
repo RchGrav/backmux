@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Link the real scrollback, loader and LiveRows code; SAN=1 selects isolated
-# sanitizer objects using the project's existing build rules.
+# sanitizer objects using the project's existing build rules. Set
+# SCROLL_CACHE_CASE=prewarm for just the attach and first-wheel checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 make --no-print-directory -j"${BACKMUX_TEST_JOBS:-8}" -f Makefile -f - scroll-cache-test <<'MAKE'

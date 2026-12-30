@@ -88,33 +88,87 @@ void mux_play_draw_loading(struct compositor *comp, int row, int col, int rows, 
     }
 }
 
-bool mux_play_async_start(struct mux_play_async *a, const char *log_dir, const char *id) {
+bool mux_play_async_start(struct mux_play_async *a, const char *log_dir, const char *id, uint64_t run_start) {
     if (backmux_checked_snprintf(a->pinot_path, sizeof(a->pinot_path), "%s/%s.pinot", log_dir, id) != 0 ||
         !backmux_path_exists(a->pinot_path))
         return false;
     if (!a->loader && !(a->loader = th_play_loader_new())) return false;
-    uint64_t gen = th_play_loader_open(a->loader, a->pinot_path, 0);
-    if (gen == 0) return false;
+    return mux_play_async_open(a, run_start, 0);
+}
+
+bool mux_play_async_open(struct mux_play_async *a, uint64_t run, uint64_t at) {
+    uint64_t gen = th_play_loader_open_at(a->loader, a->pinot_path, run, at, a->rows);
+    if (!gen) return false;
     a->loading = true;
-    a->reloading = false;
+    a->reloading = a->seeking = false;
+    a->target = at;
+    a->up = 0;
     a->load_gen = gen;
     return true;
 }
 
+/* Retain the last picture until the requested generation becomes readable.
+ * A redraw of the same cut must never cancel its own decode. */
+static bool request(struct mux_play_async *a, th_play *play, uint64_t at,
+                    uint16_t rows, uint16_t cols, uint64_t up) {
+    if (!a->loader) return true;
+    if (a->seeking && a->target == at && a->rows == rows && a->cols == cols && a->up == up)
+        return false;
+    a->rows = rows;
+    a->cols = cols;
+    a->target = at;
+    a->up = up;
+    if (th_play_window_ready(play, at, rows, up)) {
+        if (a->seeking) th_play_loader_cancel(a->loader);
+        a->seeking = false;
+        return true;
+    }
+    a->load_gen = th_play_loader_seek(a->loader, play, at, rows, cols, up, false);
+    a->seeking = a->load_gen != 0;
+    a->reloading = false;
+    return false;
+}
+
+bool mux_play_async_ready(struct mux_play_async *a, th_play *play, uint64_t at, int rows, int cols) {
+    uint64_t up = a->seeking && a->target == at ? a->up : 0;
+    return request(a, play, at, rows, cols, up);
+}
+
+void mux_play_reset_scroll(struct mux_play_async *a, struct backmux_moves *moves) {
+    if (a->seeking && a->up) {
+        th_play_loader_cancel(a->loader);
+        a->seeking = false;
+    }
+    if (moves->history_up && moves->play) {
+        bool changed;
+        (void)th_play_wheel(moves->play, 0, 0, -INT32_MAX, &changed);
+        moves->history_up = 0;
+    }
+}
+
+bool mux_play_async_scroll(struct mux_play_async *a, struct backmux_moves *moves, uint64_t at, int delta) {
+    uint64_t base = a->seeking ? a->up : moves->history_up;
+    int64_t up = (int64_t)base + delta;
+    if (up < 0) up = 0;
+    if (!request(a, moves->play, at, a->rows, a->cols, (uint64_t)up)) return false;
+    int64_t step = up - (int64_t)moves->history_up;
+    bool changed = false;
+    if (step > INT32_MAX) step = INT32_MAX;
+    if (step < -INT32_MAX) step = -INT32_MAX;
+    return th_play_wheel(moves->play, 0, 0, (int)step, &changed) == TH_OK && changed;
+}
+
 void mux_play_async_refresh(struct mux_play_async *a, th_play *play) {
-    if (!a->loader || !play) return;
-    bool needs_reload = false;
-    if ((th_play_refresh_incremental(play, &needs_reload) != TH_OK || needs_reload) && !a->reloading) {
-        uint64_t gen = th_play_loader_open(a->loader, a->pinot_path, 0);
-        if (gen != 0) {
-            a->reloading = true;
-            a->load_gen = gen;
-        }
+    if (!a->loader || !play || a->seeking || a->loading || a->reloading) return;
+    uint64_t gen = th_play_loader_seek(a->loader, play, a->target, a->rows, a->cols, 0, true);
+    if (gen) {
+        a->reloading = true;
+        a->load_gen = gen;
     }
 }
 
 int mux_play_async_poll(struct mux_play_async *a, struct backmux_moves *moves) {
-    if (!a->loader || (!a->loading && !a->reloading)) return 0;
+    if (!a->loader || (!a->loading && !a->reloading && !a->seeking)) return 0;
     th_play *play = NULL;
     th_status status = TH_OK;
     uint64_t gen = 0;
@@ -123,20 +177,20 @@ int mux_play_async_poll(struct mux_play_async *a, struct backmux_moves *moves) {
         if (play) th_play_close(play);
         return 0;
     }
-    bool init = a->loading;
-    a->loading = a->reloading = false;
+    bool init = a->loading, seek = a->seeking;
+    a->loading = a->reloading = a->seeking = false;
     if (status == TH_OK && play) {
         if (moves->play) th_play_close(moves->play);
         moves->play = play;
-        return init ? 1 : 2;
+        return init ? 1 : seek ? 3 : 2;
     }
     if (play) th_play_close(play);
     if (init) moves->unsupported = (status == TH_ERR_UNSUPPORTED);
-    return init ? -1 : 0;
+    return init || seek ? -1 : 0;
 }
 
 int mux_play_async_fd(const struct mux_play_async *a) {
-    return a && a->loader && (a->loading || a->reloading) ? th_play_loader_fd(a->loader) : -1;
+    return a && a->loader && (a->loading || a->reloading || a->seeking) ? th_play_loader_fd(a->loader) : -1;
 }
 
 void mux_play_async_close(struct mux_play_async *a) {
@@ -156,5 +210,28 @@ void mux_play_apply_cursor_style(const th_cursor *cursor, bool playing, uint64_t
         /* While paused, let the terminal blink naturally when cursor blink is enabled. */
         want->cursor_style = 2 * cursor->shape + (cursor->blink ? 1 : 2);
         want->cursor_visible = true;
+    }
+}
+
+int mux_play_page_key(const unsigned char *k, size_t n) {
+    if (n < 4 || k[0] != 0x1b || k[1] != '[' || (k[2] != '5' && k[2] != '6') || k[n - 1] != '~') return 0;
+    if (n != 4 && !(n == 6 && k[3] == ';')) return 0;
+    return k[2] == '5' ? 1 : -1;
+}
+
+void mux_play_fit_frame(struct backmux_snapshot *frame, th_cursor *cursor, int rows) {
+    /* The transport occupies one row. At native size keep the actual
+     * recorded grid, including an input line on the final row. */
+    if (frame->rows == rows && frame->rows > 1 && cursor->row > 0) {
+        unsigned last = frame->rows - 1, cols = frame->cols;
+        const struct backmux_cell *bottom = frame->cells + last * cols;
+        bool shift = cursor->row >= last;
+        for (unsigned x = 0; !shift && x < cols; x++)
+            shift = bottom[x].ch > ' ' || !(bottom[x].flags & BACKMUX_CELL_BG_DEFAULT);
+        if (shift) {
+            memmove(frame->cells, frame->cells + cols, last * cols * sizeof(*bottom));
+            frame->rows--;
+            cursor->row--;
+        }
     }
 }

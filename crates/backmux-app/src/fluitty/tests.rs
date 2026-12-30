@@ -1,5 +1,20 @@
 use super::*;
 
+#[test]
+fn host_scheduler_width_is_independent_of_pacing() {
+    use PerformancePolicy::{Auto, Uncapped};
+    assert_eq!(scheduler_options(1, None, false), (2, Auto));
+    assert_eq!(scheduler_options(12, None, false), (12, Auto));
+    assert_eq!(scheduler_options(128, None, false), (32, Auto));
+    assert_eq!(scheduler_options(12, None, true), (12, Uncapped));
+    assert_eq!(scheduler_options(12, Some("1"), false), (1, Auto));
+    assert_eq!(scheduler_options(12, Some("24"), false), (24, Auto));
+    assert_eq!(scheduler_options(12, Some("32"), true), (32, Uncapped));
+    for invalid in ["", "zero", "0", "33"] {
+        assert_eq!(scheduler_options(12, Some(invalid), false), (12, Auto));
+    }
+}
+
 // A writer is synchronous on the console thread, so parallel tests stay isolated.
 thread_local! {
     pub(super) static WIRE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };

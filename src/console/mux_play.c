@@ -18,7 +18,7 @@ struct mux_play {
     struct mux_th_src src;
     th_reader *r;
     struct mux_play_async async;
-    uint64_t first_ns, through_ns; /* what the recording covers */
+    uint64_t run, first_ns, through_ns; /* what the recording covers */
     uint64_t at_ns;                /* the playhead */
     /* The progress bar's end: through_ns when playback opened, then the
      * playhead once it passes that. Why not through_ns: a pane still
@@ -53,26 +53,14 @@ static bool take_frame(struct mux_play *pl) {
     int ask_rows = pl->pane->rows, ask_cols = pl->pane->cols;
     bool inset = pl->agent_view && play_agent_enabled(content_rows(pl->pane), pl->pane->cols);
     if (inset) play_agent_content_size(true, content_rows(pl->pane), pl->pane->cols, &ask_rows, &ask_cols);
+    if (!mux_play_async_ready(&pl->async, pl->moves.play, pl->at_ns, ask_rows, ask_cols)) return true;
     const th_state *s = backmux_moves_state(&pl->moves, pl->at_ns, pl->at_ns < pl->through_ns,
                                             ask_rows, ask_cols);
     if (!s) return false;
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
     pl->cursor = (th_cursor){0};
     (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
-    /* The transport occupies one row. At native size keep the actual
-     * recorded grid, including an input line on the final row. */
-    if (!inset && !pl->moves.history_up && pl->frame.rows == pl->pane->rows && pl->frame.rows > 1 && pl->cursor.row > 0) {
-        unsigned last = pl->frame.rows - 1, cols = pl->frame.cols;
-        const struct backmux_cell *bottom = pl->frame.cells + last * cols;
-        bool shift = pl->cursor.row >= last;
-        for (unsigned x = 0; !shift && x < cols; x++)
-            shift = bottom[x].ch > ' ' || !(bottom[x].flags & BACKMUX_CELL_BG_DEFAULT);
-        if (shift) {
-            memmove(pl->frame.cells, pl->frame.cells + cols, last * cols * sizeof(*bottom));
-            pl->frame.rows--;
-            pl->cursor.row--;
-        }
-    }
+    if (!inset && !pl->moves.history_up) mux_play_fit_frame(&pl->frame, &pl->cursor, pl->pane->rows);
     /* The snapshot is a fresh presentation copy. Keep Pinot and scrollback clean. */
     struct mux_behavior_player *fx = pl->behavior;
     if (fx && !pl->moves.history_up && pl->at_ns >= pl->first_ns && pl->at_ns >= fx->origin_ns) {
@@ -86,15 +74,15 @@ static bool take_frame(struct mux_play *pl) {
     return true;
 }
 
-static bool refresh_range(struct mux_play *pl) {
+static bool refresh_range(struct mux_play *pl, bool probe) {
     if (!pl->r) return false;
     if (pl->async.loader && !pl->src.link) {
-        mux_play_async_refresh(&pl->async, pl->moves.play);
+        if (probe) mux_play_async_refresh(&pl->async, pl->moves.play);
         if (th_reader_refresh(pl->r) != TH_OK) return false;
     } else if (!mux_th_refresh(&pl->src, pl->r, &pl->moves)) return false;
-    uint64_t runs = 0;
-    if (pl->moves.play && th_reader_run_count(pl->r, &runs) == TH_OK && runs > 0 &&
-        th_play_select_run(pl->r, pl->moves.play, runs, &pl->first_ns, &pl->through_ns) == TH_OK) {
+    if (!pl->run) (void)th_reader_run_count(pl->r, &pl->run);
+    if (pl->moves.play && pl->run &&
+        th_play_select_run(pl->r, pl->moves.play, pl->run, &pl->first_ns, &pl->through_ns) == TH_OK) {
         /* Scoped to the latest run opened by Native::open. */
     } else if (th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) != TH_OK) {
         return false;
@@ -136,7 +124,7 @@ static void find(struct mux *m, int row, int col);
 
 static void load_playback(struct mux *m) {
     struct mux_play *pl = m->play;
-    bool ok = refresh_range(pl);
+    bool ok = refresh_range(pl, false);
     pl->at_ns = pl->start_at_first ? pl->first_ns : pl->through_ns;
     pl->bar_end_ns = pl->through_ns;
     if (ok && !pl->src.link && !pl->behavior) pl->behavior = mux_play_open_behavior(m->store->log_dir, pl->pane->id);
@@ -154,7 +142,12 @@ static void opened(struct mux *m) {
     if (!pl->r && pl->pending.deadline) return;
     if (!pl->r) { no_recording(m); return; }
     if (!pl->src.link) {
-        if (!mux_play_async_start(&pl->async, m->store->log_dir, pl->pane->id)) no_recording(m);
+        pl->async.rows = pl->pane->rows;
+        pl->async.cols = pl->pane->cols;
+        uint64_t start = 0, end;
+        if (th_reader_run_count(pl->r, &pl->run) == TH_OK && pl->run &&
+            th_play_select_run(pl->r, NULL, pl->run, &start, &end) != TH_OK) start = 0;
+        if (!mux_play_async_start(&pl->async, m->store->log_dir, pl->pane->id, start)) no_recording(m);
         return;
     }
     mux_th_moves(m, pl->pane, &pl->src, &pl->moves);
@@ -208,15 +201,12 @@ void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want
 /* While the playhead moves, the next frame is due at the frame rate. */
 bool mux_play_moving(const struct mux *m) {
     return m->play && ((m->play->pending.deadline && m->play->pending.connecting) ||
-                       (!m->play->pending.deadline && !m->play->async.loading && m->play->vcr.mode == VCR_PLAYING));
+                       (!m->play->pending.deadline && !m->play->async.loading && !m->play->async.seeking && m->play->vcr.mode == VCR_PLAYING));
 }
 int64_t mux_play_due(const struct mux *m) { return m->play ? mux_th_local_due(&m->play->pending, &m->play->wait.watch, m->now) : -1; }
 
 static void reset_scroll(struct mux_play *pl) {
-    if (pl->moves.history_up && pl->moves.play) {
-        bool changed;
-        (void)th_play_wheel(pl->moves.play, 0, 0, -INT32_MAX, &changed);
-    }
+    mux_play_reset_scroll(&pl->async, &pl->moves);
 }
 
 static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
@@ -232,17 +222,10 @@ static void jump_to(struct mux_play *pl, uint64_t time_ns) {
     (void)take_frame(pl);
 }
 
-static int play_page_key(const unsigned char *k, size_t n) {
-    if (n < 4 || k[0] != 0x1b || k[1] != '[' || (k[2] != '5' && k[2] != '6') || k[n - 1] != '~') return 0;
-    if (n != 4 && !(n == 6 && k[3] == ';')) return 0;
-    return k[2] == '5' ? 1 : -1;
-}
-
 void mux_play_scroll(struct mux *m, int delta) {
     struct mux_play *pl = m->play;
     if (!pl || pl->pending.deadline || !pl->moves.play || !delta) return;
-    bool changed = false;
-    if (th_play_wheel(pl->moves.play, 0, 0, delta, &changed) == TH_OK && changed) {
+    if (mux_play_async_scroll(&pl->async, &pl->moves, pl->at_ns, delta)) {
         pl->search.landed = false;
         (void)take_frame(pl);
         m->dirty = true;
@@ -257,7 +240,7 @@ static bool key_is(const unsigned char *k, size_t n, const char *key) {
 static void toggle_play(struct mux *m, struct mux_play *pl) {
     if (pl->vcr.mode == VCR_PLAYING) jump_to(pl, pl->at_ns);
     else {
-        (void)refresh_range(pl);
+        (void)refresh_range(pl, true);
         if (play_search_filtering(&pl->search) && play_search_frames(&pl->search, NULL) > 0)
             jump_to(pl, play_search_start_play(&pl->search, pl->at_ns, 1));
         else if (pl->at_ns >= pl->through_ns) jump_to(pl, pl->first_ns);
@@ -283,9 +266,11 @@ int mux_play_watch_fd(struct mux *m) {
     if (!p) return -1;
     if (p->wait.watching && p->wait.watch.watch_fd >= 0) return p->wait.watch.watch_fd;
     if (!p->search.open) return -1;
-    if (p->async.reloading) return mux_play_async_fd(&p->async);
+    if (p->async.reloading || p->async.seeking || p->async.loading) return mux_play_async_fd(&p->async);
     return p->search.watching ? p->search.watch.watch_fd : -1;
 }
+
+static void show_search_hit(struct mux_play *pl);
 
 /* Polls background load/reload. Returns -1 if closed or initial load completed,
  * 2 if background reload swapped in a new play handle, 0 otherwise. */
@@ -294,6 +279,12 @@ static int poll_async(struct mux *m) {
     int loaded = mux_play_async_poll(&pl->async, &pl->moves);
     if (loaded == 1) { load_playback(m); return -1; }
     if (loaded < 0) { no_recording(m); return -1; }
+    if (loaded == 3) {
+        pl->wall_ms = m->now;
+        if (pl->search.landed) show_search_hit(pl);
+        else (void)take_frame(pl);
+        m->dirty = true;
+    }
     return loaded;
 }
 
@@ -307,9 +298,9 @@ void mux_play_growth(struct mux *m) {
         return;
     }
     int loaded = poll_async(m);
-    if (loaded < 0) return;
+    if (loaded < 0 || loaded == 3) return;
     play_search_watch(&p->search);
-    if (!p->async.loading && p->moves.play) (void)refresh_range(p);
+    if (!p->async.loading && p->moves.play) (void)refresh_range(p, loaded != 2);
     if (loaded == 2 && p->moves.play) (void)take_frame(p);
     m->dirty = true;
 }
@@ -349,6 +340,7 @@ void mux_play_find(struct mux *m) {
 static void show_search_hit(struct mux_play *pl) {
     int ask_r = content_rows(pl->pane), ask_c = pl->pane->cols;
     play_agent_content_size(pl->agent_view, ask_r, ask_c, &ask_r, &ask_c);
+    if (!mux_play_async_ready(&pl->async, pl->moves.play, pl->at_ns, ask_r, ask_c)) return;
     if (play_search_frame(&pl->search, pl->r, pl->moves.play, &pl->frame, &pl->cursor, ask_c, ask_r)) {
         pl->frame_cols = pl->pane->cols;
         pl->frame_rows = pl->pane->rows;
@@ -405,7 +397,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         return true;
     }
     if (n != 1) {
-        int mod, pdir = play_page_key(k, n);
+        int mod, pdir = mux_play_page_key(k, n);
         char arrow = mux_arrow_of(k, n, &mod, false);
         if (pdir && !waiting) {
             mux_play_scroll(m, pdir * (content_rows(pl->pane) > 1 ? content_rows(pl->pane) - 1 : 1));
@@ -424,7 +416,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
             else jump_to(pl, pl->first_ns);
         } else if (key_is(k, n, "\x1b[F") || key_is(k, n, "\x1bOF") || key_is(k, n, "\x1b[4~")) {
             if (waiting) { pl->start_at_first = false; vcr_stop(&pl->vcr); }
-            else { (void)refresh_range(pl); jump_to(pl, pl->through_ns); }
+            else { (void)refresh_range(pl, true); jump_to(pl, pl->through_ns); }
         }
         return true;
     }
@@ -470,7 +462,7 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     if ((b & 64) != 0) {
         if (!inside || release) return inside;
         if (row < p->row + content_rows(p) &&
-            backmux_moves_wheel(&pl->moves, pl->r, row - p->row, col - p->col, !(b & 1))) {
+            mux_play_async_scroll(&pl->async, &pl->moves, pl->at_ns, (b & 1) ? -3 : 3)) {
             pl->search.landed = false;
             (void)take_frame(pl);
             m->dirty = true;
@@ -507,7 +499,7 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
         case PLAY_BAR_SEEK: break;
         default: return true;
         }
-        (void)refresh_range(pl);
+        (void)refresh_range(pl, true);
         pl->dragging = true;
     }
     double fraction = play_bar_fraction(&pl->hit, col);
@@ -527,8 +519,8 @@ void mux_play_tick(struct mux *m) {
     for (int i = 0; i < MUX_SLOTS; i++) there = there || m->base[i] == pl->pane;
     if (!there) { mux_play_leave(m); return; }
     int loaded = poll_async(m);
-    if (loaded < 0 || pl->async.loading) return;
-    if (loaded == 2) { (void)refresh_range(pl); (void)take_frame(pl); m->dirty = true; }
+    if (loaded < 0 || loaded == 3 || pl->async.loading || pl->async.seeking) return;
+    if (loaded == 2) { (void)refresh_range(pl, false); (void)take_frame(pl); m->dirty = true; }
     if (pl->pending.deadline) {
         if (!pl->pending.connecting) {
             if (!pl->moves.play) mux_th_moves(m, pl->pane, &pl->src, &pl->moves);
@@ -556,11 +548,11 @@ void mux_play_tick(struct mux *m) {
     if (!search_loop) {
         if (pl->vcr.dir < 0) target -= delta >= target - pl->first_ns ? target - pl->first_ns : delta;
         else {
-            if (delta >= (pl->through_ns - target)) (void)refresh_range(pl);
+            if (delta >= (pl->through_ns - target)) (void)refresh_range(pl, true);
             target += delta >= (pl->through_ns - target) ? pl->through_ns - target : delta;
         }
         if (pl->jog.idle_beats)
-            target = th_play_idle_target(pl->moves.play, pl->at_ns, target, pl->first_ns, pl->through_ns, pl->jog.idle_beats);
+            target = th_play_idle_resident(pl->moves.play, pl->at_ns, target, pl->first_ns, pl->through_ns, pl->jog.idle_beats);
     }
     bool moved = pl->at_ns != target;
     set_playhead(pl, target);
@@ -575,7 +567,7 @@ void mux_play_tick(struct mux *m) {
 bool mux_play_blit(struct mux *m, const struct pane *p) {
     struct mux_play *pl = m->play;
     if (!pl || pl->pane != p) return false;
-    if (pl->async.loading) {
+    if (pl->async.loading || (pl->async.seeking && !pl->have_frame)) {
         mux_play_draw_loading(m->comp, p->row, p->col, p->rows, p->cols, "Loading recording...");
         return true;
     }

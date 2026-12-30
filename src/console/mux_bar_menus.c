@@ -2,6 +2,7 @@
  * (' ☰ '), Button Manager, Shelf (N) popup, and floating-window lifecycle /
  * obstruction-dodge syncing (crates/backmux-app/src/{bar,bar_menu,float_mgr}.rs). */
 #include "mux.h"
+#include "motion.h"
 #include "backmux/app_features.h"
 
 void mux_ui_managers_open(struct mux *m) {
@@ -81,8 +82,7 @@ void mux_floats_sync(struct mux *m) {
 
 bool mux_floats_step(struct mux *m) {
     if (!m->floats) return false;
-    extern int g_motion_percent;
-    double motion_ms = g_slide ? (90.0 * g_motion_percent / 100.0) : 0.0;
+    double motion_ms = g_slide ? motion_duration_ms(90.0) : 0.0;
     bool moving = false;
     for (uint8_t id = 0; id < BM_FLOAT_COUNT; id++) {
         int16_t x = 0, y = 0;
@@ -98,8 +98,7 @@ bool mux_floats_step(struct mux *m) {
 
 void mux_floats_draw_shelve_anim(struct mux *m) {
     if (!m->floats || !g_slide) return;
-    extern int g_motion_percent;
-    double motion_ms = 90.0 * g_motion_percent / 100.0;
+    double motion_ms = motion_duration_ms(90.0);
     int16_t x = 0, y = 0;
     uint16_t w = 0, h = 0;
     if (!bm_float_shelve_anim(m->floats, m->now, motion_ms, &x, &y, &w, &h)) return;

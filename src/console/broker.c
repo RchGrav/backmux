@@ -11,6 +11,7 @@
 #include "backmux/output.h"
 #include "overlay.h"
 #include "bus.h"
+#include "motion.h"
 #include "shell_exec.h"
 
 #include <regex.h>
@@ -28,8 +29,7 @@
 #define BROKER_MSG_RATE 20
 /* Allow time for a new sender's process record to appear. */
 #define BROKER_MSG_SENDER_GRACE_MS 2000
-/* Coalesce display updates between frames. */
-#define BROKER_FRAME_MS 12
+#define BROKER_FRAME_MS MOTION_FRAME_MS /* Coalesce pending display updates. */
 
 /* Forward SIGTERM sent to the broker to its current target group. */
 static volatile pid_t g_broker_forward_target = 0;

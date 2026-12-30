@@ -6,11 +6,19 @@
 #include <math.h>
 #include <stdbool.h>
 
-/* One slider controls navigation, chat, the pointer. */
+/* Pace only active motion or pending output. The idle compositor blocks. */
+#define MOTION_FRAME_MS 4
+
+static inline int motion_refresh_ms(bool moving, bool uncapped) {
+    if (!moving) return -1;
+    return uncapped ? 0 : MOTION_FRAME_MS;
+}
+
+/* One slider controls navigation, chat, floating windows and the pointer. */
 extern int g_motion_percent;
 
-static inline double motion_rate(void) {
-    return g_motion_percent / 25.0;
+static inline double motion_duration_ms(double normal_ms) {
+    return normal_ms * 100.0 / g_motion_percent;
 }
 
 static inline double motion_scaled_ms(void) {
@@ -19,7 +27,7 @@ static inline double motion_scaled_ms(void) {
     const char *t = getenv("BACKMUX_TEST_SLIDE_MS");
     if (t && atoi(t) > 0) return atoi(t);
 #endif
-    return 300.0 / motion_rate();
+    return motion_duration_ms(75.0);
 }
 
 /* A row spans two columns. One speed interval covers the terminal

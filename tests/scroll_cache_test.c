@@ -337,12 +337,14 @@ static void archive_seam(void) {
 }
 
 #include "scroll_async_test.h"
+#include "scroll_prewarm_test.h"
 #include "scroll_cancel_io_test.h"
 #include "scroll_copy_async_test.h"
 
 int backmux_cli_main(int argc, char **argv) {
     if (argc == 1 || !strcmp(argv[1], "cancel")) cancel_io();
     if (argc == 1 || !strcmp(argv[1], "async")) async_history();
+    if (argc == 1 || !strcmp(argv[1], "prewarm")) prewarm_history();
     if (argc == 1 || !strcmp(argv[1], "copy")) async_copy_history(false);
     if (argc == 1 || !strcmp(argv[1], "chunks")) async_copy_history(true);
     if (argc == 1 || !strcmp(argv[1], "sync")) synchronized_history();

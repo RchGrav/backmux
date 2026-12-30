@@ -153,25 +153,31 @@ use fluitty_scene_api::*;
 use std::ffi::c_void;
 use std::sync::Arc;
 
-pub(super) fn shared_host_scheduler() -> Arc<FluittyScheduler> {
-    if let Some(n) = std::env::var("BACKMUX_FLUITTY_WORKERS")
-        .ok()
+fn scheduler_options(
+    hardware: usize,
+    workers: Option<&str>,
+    uncapped: bool,
+) -> (u16, PerformancePolicy) {
+    let width = workers
         .and_then(|s| s.parse::<u16>().ok())
-        .filter(|n| (1..=16).contains(n))
-    {
-        return Arc::new(FluittyScheduler::with_workers(n));
-    }
-    if std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1") {
-        let hw = std::thread::available_parallelism()
-            .map(|n| n.get().clamp(2, 16) as u16)
-            .unwrap_or(4);
-        Arc::new(FluittyScheduler::with_workers(hw))
+        .filter(|n| (1..=32).contains(n))
+        .unwrap_or_else(|| hardware.clamp(2, 32) as u16);
+    // A width override alone must not select the uncapped hot-spin policy.
+    let policy = if uncapped {
+        PerformancePolicy::Uncapped
     } else {
-        let w = std::thread::available_parallelism()
-            .map(|n| n.get().clamp(1, 4) as u16)
-            .unwrap_or(2);
-        Arc::new(FluittyScheduler::from_policy(w, PerformancePolicy::Auto))
-    }
+        PerformancePolicy::Auto
+    };
+    (width, policy)
+}
+
+pub(super) fn shared_host_scheduler() -> Arc<FluittyScheduler> {
+    let (width, policy) = scheduler_options(
+        std::thread::available_parallelism().map_or(2, usize::from),
+        std::env::var("BACKMUX_FLUITTY_WORKERS").ok().as_deref(),
+        std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1"),
+    );
+    Arc::new(FluittyScheduler::from_policy(width, policy))
 }
 
 struct Sink {

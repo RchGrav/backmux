@@ -75,6 +75,8 @@ fn newest_preview(row: &str) -> Option<&str> {
 
 fn transient(row: &str) -> bool {
     row.is_empty()
+        || row.starts_with("└ ")
+        || row.starts_with("├ ")
         || row
             .strip_prefix(|c| ('\u{2800}'..='\u{28ff}').contains(&c))
             .is_some_and(|s| s.starts_with(' '))
@@ -261,6 +263,8 @@ mod tests {
         assert!(delivery.matches(&screen));
         for status in [
             "⣟ Running command...",
+            "⣾ Running command...\n└ Tip: Use /voice (or press f5) to record your prompt with your microphone.",
+            "⣾ Running command...\n├ Active tool\n└ Tip: Use /voice",
             "⣿ Waiting",
             "",
             "  \n⠋ Reading...\n",

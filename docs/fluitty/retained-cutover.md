@@ -21,7 +21,7 @@ Linux development branch `feature/fluitty-retained-tui` starts at `aa1e020045f1d
 
 ## Scope and limitations
 
-The C paint pass still calculates content for native widgets and keeps split cells for clean capture and visual sampling. UI regions retain visible fragments. Overlap or resizing can repartition them. Hidden portions of a widget require the host to repaint when revealed. History and raster travel tiles use immutable images. Inline attachment inherits an external terminal baseline and retains its original flush path. Layout changes and dirty effect source seeds can still require work across the viewport. A zero count of Braille cells in the clean fixture checks visual isolation only. It does not measure file byte identity or prove every recording workload costs zero bytes.
+The C paint pass still calculates content for native widgets and keeps split cells for clean capture and visual sampling. UI regions retain visible fragments. Overlap or resizing can repartition them. Hidden portions of a widget require the host to repaint when revealed. History and raster travel tiles use pinned views of private image sessions. On same-size updates the host compares each row and publishes one bounding span per changed row using reusable scratch storage. The source comparison still visits the image. The layer and backing vectors survive. Inline attachment inherits an external terminal baseline and retains its original flush path. Layout changes and dirty effect source seeds can still require work across the viewport. A zero count of Braille cells in the clean fixture checks visual isolation only. It does not measure file byte identity or prove every recording workload costs zero bytes.
 
 ## Validation commands
 

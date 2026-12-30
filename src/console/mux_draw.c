@@ -211,7 +211,7 @@ static void draw_content(struct mux *m, struct pane *p) {
     if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) {
         /* Playback, scrollback and copy are pane-local snapshots. Keep
          * every other live session bound even while history is visible. */
-        mux_snapshot_view(m, p);
+        mux_snapshot_view(m->comp, p, m->now);
         return;
     }
     uint64_t id;

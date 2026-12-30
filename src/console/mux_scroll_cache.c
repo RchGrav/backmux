@@ -46,13 +46,39 @@ static bool local_path(const struct mux *m, const struct pane *p, struct mux_scr
                                     m->store->log_dir, p->id) == 0;
 }
 
-/* Attaching only prepares the path. Neither an idle worker nor an archive
- * read is needed while the requested viewport lies in the live ring. */
+/* Attach requests only the tail. A ring large enough to cover the first
+ * wheel step needs no snapshot or overlap scan until the user reaches it. */
 void mux_scroll_cache_prewarm(const struct mux *m, struct pane *p) {
-    if (!p || p->machine[0] || p->interface || p->ended || p->scroll_cache) return;
+    if (!m || !p || p->rows <= 0 || p->cols <= 0 || p->machine[0] || p->interface ||
+        p->ended || p->history_cleared || p->scroll_cache || mux_scroll_on(m, p)) return;
     struct mux_scroll_cache *c = mux_scroll_cache_new();
-    if (c && local_path(m, p, c)) p->scroll_cache = c;
-    else free(c);
+    if (!c) return;
+    c->warm_rows = p->rows;
+    c->warm_cols = p->cols;
+    c->warm_live = p->live_rows ? bm_live_rows_count(p->live_rows, p->cols) : 0;
+    c->warm_generation = backmux_screen_pub_gen(p->scr);
+    struct mux_scroll warm = {.pane = p, .cache = c, .rows = p->rows, .cols = p->cols,
+                              .prewarming = true, .archive_only = c->warm_live >= SCROLL_WHEEL_ROWS};
+    if (local_path(m, p, c) && backmux_path_exists(c->pinot_path) && mux_scroll_cache_start(m, &warm))
+        p->scroll_cache = c;
+    else mux_scroll_cache_free(c);
+}
+
+/* A parked worker has loading cleared. Only an outstanding attach layout
+ * can be consumed here. A miss keeps the same request and wake descriptor. */
+void mux_scroll_cache_adopt(struct mux_scroll *s, uint64_t live) {
+    struct mux_scroll_cache *c = s->cache;
+    if (!c->loading || live >= SCROLL_WHEEL_ROWS || live != c->warm_live ||
+        s->rows != c->warm_rows || s->cols != c->warm_cols || s->pane->history_cleared ||
+        (live && (s->selected_rows || c->warm_generation != backmux_screen_pub_gen(s->pane->scr)))) return;
+    int result = backmux_screen_sync_active(s->pane->scr) ? 0 : th_scroll_take(c->worker, &c->info);
+    if (result) {
+        c->loading = false;
+        /* The recording may have been empty at attach. Refresh on demand. */
+        if (result < 0 || !c->info.count) return;
+        s->archive_changed = s->archive_ready = true;
+    }
+    s->archive_requested = true;
 }
 
 struct archive_probe {
@@ -96,8 +122,10 @@ void mux_scroll_cache_layout(struct mux_scroll *s, bool refresh) {
     c->evicted = bm_live_rows_evicted(ring);
     c->loading = s->archive_requested = true;
     c->failed = false;
-    th_scroll_layout(c->worker, s->rows, s->cols, up, live,
-                     live ? bm_live_rows_snapshot(ring) : NULL, overlap, release, refresh);
+    void *snapshot = live ? bm_live_rows_snapshot(ring) : NULL;
+    if (s->prewarming)
+        th_scroll_prewarm(c->worker, s->rows, s->cols, SCROLL_WHEEL_ROWS, live, snapshot, overlap, release);
+    else th_scroll_layout(c->worker, s->rows, s->cols, up, live, snapshot, overlap, release, refresh);
 }
 
 static void cancel_link(void *ctx) { link_files_cancel(ctx); }

@@ -215,7 +215,7 @@ def main():
     p.add_argument("--payload", choices=["ascii", "unicode", "changing"], default="ascii")
     p.add_argument("--perf", help="path to Linux perf for a single diagnostic run")
     p.add_argument("--profile", default="perf.data")
-    p.add_argument("--workers", type=int, choices=range(1, 17))
+    p.add_argument("--workers", type=int, choices=range(1, 33))
     p.add_argument("--uncapped", action="store_true")
     p.add_argument("--pointer", action="store_true", help="time 5 clicks/s through the CLI to the PTY")
     p.add_argument("--end-front", action="store_true", help="end precipitation before measuring the tail")

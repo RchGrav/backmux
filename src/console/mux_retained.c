@@ -4,8 +4,12 @@
 #include "mux.h"
 #include "compose_internal.h"
 
-void mux_snapshot_view(struct mux *m, struct pane *p) {
-    struct compositor *c = m->comp;
+void mux_snapshot_view(struct compositor *c, const struct pane *p, int64_t now) {
+    if (!p) {
+        comp_begin(c, NULL);
+        c->transient = true;
+        return;
+    }
     c->reuse = false;
     if (c->view_count >= 72 || p->row < 0 || p->col < 0 || p->row + p->rows > c->rows ||
         p->col + p->cols > c->cols || p->rows < 1 || p->cols < 1) {
@@ -17,7 +21,7 @@ void mux_snapshot_view(struct mux *m, struct pane *p) {
     /* A null cells pointer denotes a local snapshot, not a borrowed live PTY. */
     c->sources[c->view_count] = (struct bm_source){.id = id, .row = p->row, .col = p->col,
         .rows = p->rows, .cols = p->cols};
-    c->views[c->view_count++] = (struct bm_surface_view){id, (uint64_t)m->now, p->row, p->col, p->rows, p->cols, false};
+    c->views[c->view_count++] = (struct bm_surface_view){id, (uint64_t)now, p->row, p->col, p->rows, p->cols, false};
 }
 
 static bool same_views(struct mux *m, struct pane **visible, int count) {

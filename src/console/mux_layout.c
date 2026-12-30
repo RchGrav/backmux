@@ -14,6 +14,7 @@
  * is fitted to the part in view. */
 #include "mux.h"
 #include "mux_share.h"
+#include "mux_scroll_internal.h"
 
 /* The window (0-8, in its zone) and the zone (0-8) the view is in: the
  * window of its top-left quad. */
@@ -128,9 +129,11 @@ void mux_place_parts(struct mux *m) {
         if (cols < 3 || rows < 3) r0 = 0, r1 = rows, c0 = 0, c1 = cols;
         p->brow = r0 > 0 ? r0 - 1 : 0;
         if (info && r0 == 0 && r1 - r0 > 1) r0++;
+        bool first_size = p->rows <= 0 || p->cols <= 0;
         p->visible = true;
         p->row = r0, p->col = c0;
         p->rows = r1 - r0, p->cols = c1 - c0; /* its program is told when the screen is next drawn (mux_panes_fit) */
+        if (first_size && !m->dry) mux_scroll_cache_prewarm(m, p);
     }
 }
 
