@@ -1,16 +1,24 @@
 use crate::cell::*;
 use fluitty_scene_api::*;
 
-fn color(rgb: [u8; 3], index: u8, default: bool, indexed: bool) -> Option<ColorSpec> {
-    let provenance = match (default, indexed) {
+// Match src/screen/render.c. Resolve palette and theme channels before
+// blending, while preserving the terminal's unmodified SGR provenance.
+const THEME_BG: [u8; 3] = [0x16, 0x18, 0x1d];
+const THEME_FG: [u8; 3] = [0xd8, 0xda, 0xdf];
+
+fn color(
+    rgb: [u8; 3],
+    index: u8,
+    default: bool,
+    indexed: bool,
+    theme: [u8; 3],
+) -> Option<ColorSpec> {
+    let (rgb, provenance) = match (default, indexed) {
         (true, true) => return None,
-        (true, false) => ColorProvenance::Default,
-        (false, true) => ColorProvenance::Indexed(index),
-        _ => ColorProvenance::TrueColor,
+        (true, false) => (theme, ColorProvenance::Default),
+        (false, true) => (indexed_rgb(index), ColorProvenance::Indexed(index)),
+        _ => (rgb, ColorProvenance::TrueColor),
     };
-    // libvterm supplies only the index. Keep it for ANSI output while
-    // giving the effect compositor real channels for contrast and tints.
-    let rgb = if indexed { indexed_rgb(index) } else { rgb };
     Some(ColorSpec { rgb, provenance })
 }
 
@@ -33,12 +41,14 @@ pub(super) fn project(
         c.fg_idx,
         has(BACKMUX_CELL_FG_DEFAULT),
         has(BACKMUX_CELL_FG_INDEXED),
+        THEME_FG,
     )?;
     let bg = color(
         c.bg,
         c.bg_idx,
         has(BACKMUX_CELL_BG_DEFAULT),
         has(BACKMUX_CELL_BG_INDEXED),
+        THEME_BG,
     )?;
     let glyph = match c.ch {
         0 if marks.is_empty() => GlyphRef::Blank,
@@ -89,4 +99,22 @@ fn indexed_colors_keep_their_palette_identity_and_admit_tint() {
     assert!(!projected
         .semantic
         .contains(SemanticFlags::EXPLICIT_BLACK_BG));
+}
+
+#[test]
+fn default_channels_match_the_render_theme_without_forcing_truecolor() {
+    let mut cell = BackmuxCell {
+        width: 1,
+        flags: BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT,
+        ..Default::default()
+    };
+    for attrs in [0, BACKMUX_ATTR_REVERSE] {
+        cell.attrs = attrs;
+        let c = project(&cell, &[], SemanticFlags(0), &mut ClusterTable::default()).unwrap();
+        assert_eq!(c.fg.rgb, [216, 218, 223]);
+        assert_eq!(c.bg.rgb, [22, 24, 29]);
+        assert_eq!(c.fg.provenance, ColorProvenance::Default);
+        assert_eq!(c.bg.provenance, ColorProvenance::Default);
+        assert!(!c.semantic.contains(SemanticFlags::EXPLICIT_BLACK_BG));
+    }
 }

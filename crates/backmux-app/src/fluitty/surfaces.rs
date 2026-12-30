@@ -157,7 +157,7 @@ impl Scene {
         let count = if full { raw.len() } else { self.dirty.len() };
         let layers = graph
             .filter(|_| count > 0)
-            .map(|g| g.physical_layers().collect::<Vec<_>>());
+            .map(|g| g.staged_physical_layers().collect::<Vec<_>>());
         let mut changed = 0;
         for k in 0..count {
             let j = if full { k } else { self.dirty[k] };
@@ -455,18 +455,21 @@ impl Pending {
 }
 
 impl Scene {
-    pub(in crate::fluitty) fn sync_committed(
+    pub(in crate::fluitty) fn sync_staged(
         &mut self,
-        grid: &Grid,
-        rows: u16,
-        cols: u16,
-        raw: &[BackmuxCell],
-        marks: GetMarks,
+        frame: retained::Frame<'_>,
+        graph: &fluitty_host_adapter::RetainedCompositor,
     ) -> Option<()> {
         let Some(input) = self.pending.input.take() else {
             return Some(());
         };
-        let graph = &grid.desktop.as_ref()?.graph;
+        let retained::Frame {
+            rows,
+            cols,
+            raw,
+            marks,
+            ..
+        } = frame;
         let pending = std::mem::take(&mut self.pending);
         if pending.shape != (rows, cols) || raw.len() != pending.mask.len() {
             return None;

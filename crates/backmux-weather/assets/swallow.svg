@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="320" viewBox="0 0 512 320">
+  <title>Barn swallow in a bank, paired wrist joints and forked rectrices</title>
+  <defs>
+    <linearGradient id="indigo" x2=".35" y2="1">
+      <stop stop-color="#7ee8ed"/><stop offset=".24" stop-color="#328db7"/>
+      <stop offset=".6" stop-color="#294572"/><stop offset="1" stop-color="#101831"/>
+    </linearGradient>
+    <linearGradient id="breast" x2=".18" y2="1">
+      <stop stop-color="#b65332"/><stop offset=".48" stop-color="#ffaf65"/><stop offset=".82" stop-color="#ffe2a4"/><stop offset="1" stop-color="#fff5dc"/>
+    </linearGradient>
+    <linearGradient id="quills" x1="0" y1="1" x2=".35" y2="0">
+      <stop stop-color="#142644"/><stop offset=".63" stop-color="#376a9b"/><stop offset="1" stop-color="#8abcce"/>
+    </linearGradient>
+  </defs>
+  <g id="far-wrist" data-parent="far-wing" data-pivot="359 84" data-depth="-23">
+    <path fill="#152243" d="M335 86Q353 51 420 28L459 14Q448 28 418 45L454 31Q438 52 410 64L443 52Q426 75 401 81L430 75Q414 92 378 100L386 106Q367 113 345 103Z"/>
+    <path fill="url(#quills)" d="M343 88Q369 48 449 20Q411 47 384 59L443 37L388 70L425 61L378 83L411 81L364 97Z"/>
+    <path fill="#b4e9ed" d="M340 78Q381 35 459 14Q386 45 352 82Z"/>
+  </g>
+  <g id="far-wing" data-parent="body" data-pivot="294 154" data-depth="-12">
+    <path fill="url(#indigo)" d="M248 155C278 139 307 103 333 80Q352 63 369 75Q382 85 368 105L337 153L312 172Z"/>
+    <path fill="#163051" d="M316 125L358 93L334 141L351 125L335 161L288 161Z"/>
+    <path fill="#7dbbcd" d="M279 137L345 88L330 110Z"/>
+  </g>
+  <g id="tail-far" data-parent="body" data-pivot="213 190" data-depth="-5">
+    <path fill="#172541" d="M232 170C157 187 85 191 8 173Q45 192 116 206L75 204Q106 220 164 218L131 225L206 217L239 199Z"/>
+    <path fill="url(#indigo)" d="M218 176Q105 203 12 175Q131 216 203 193Z"/>
+    <path fill="#c7eaf0" d="M115 198L155 200L128 204Z"/>
+  </g>
+  <g id="tail-near" data-parent="body" data-pivot="216 193" data-depth="1">
+    <path fill="#111e38" d="M238 201C159 232 112 282 49 305Q91 278 130 238L94 254L132 223L102 232Q134 206 216 179Z"/>
+    <path fill="url(#indigo)" d="M220 200L56 302C104 266 146 218 179 202Z"/>
+    <path fill="#daeef2" d="M142 233L177 214L151 235L124 250Z"/>
+  </g>
+  <g id="feet" data-parent="body" data-pivot="271 207" data-depth="2" fill="none" stroke="#bc7247" stroke-width="5" stroke-linecap="round">
+    <path d="M269 204L253 220L232 223M251 220L244 228M285 205L269 222L252 229M269 222L262 231"/>
+  </g>
+  <g id="body" data-pivot="286 169" data-depth="0">
+    <path fill="url(#indigo)" d="M159 203C203 190 222 165 263 142Q295 125 336 116C369 109 401 134 396 159C391 188 352 210 297 216Q251 222 215 206Z"/>
+    <path fill="url(#breast)" d="M185 203Q228 199 258 179C286 156 340 164 363 143L391 163C379 202 325 219 277 217Q241 217 215 206Z"/>
+    <path fill="#203453" d="M318 162Q359 175 378 139L394 153Q384 178 351 185Z"/>
+    <path fill="#fff1d4" d="M248 209Q295 223 364 194Q330 228 248 209Z"/>
+    <path fill="#d67e4a" d="M235 202Q275 164 322 179L289 182L297 187L261 190Z"/>
+  </g>
+  <g id="head" data-parent="body" data-pivot="365 152" data-depth="4">
+    <path fill="url(#indigo)" d="M328 122Q348 117 366 101C392 83 433 96 441 125L436 141Q403 146 392 166Q354 169 338 152Z"/>
+    <path fill="#ec7241" d="M367 139Q386 144 399 130L438 124L436 140Q412 144 396 163Q380 166 367 139Z"/>
+    <path fill="#ffa35e" d="M411 99Q434 105 439 122L417 121L404 108Z"/>
+    <path fill="#0e1b33" d="M351 132Q399 105 437 124L421 137L403 135L389 142Z"/>
+    <path fill="#a5edee" d="M343 119Q375 84 411 99Q379 96 343 119Z"/>
+  </g>
+  <g id="bill" data-parent="head" data-pivot="431 132" data-depth="6">
+    <path fill="#111a2c" d="M423 124Q449 116 475 129L428 142L414 138Z"/>
+    <path fill="#7491a5" d="M427 126Q444 119 475 129L430 130Z"/>
+    <path fill="#ffbc64" d="M417 137L468 130L427 141Z"/>
+  </g>
+  <g id="eye" data-parent="head" data-pivot="402 123" data-depth="7">
+    <circle cx="402" cy="123" r="10" fill="#e9a55e"/><circle cx="402" cy="123" r="8" fill="#0c1022"/>
+    <circle cx="405" cy="120" r="3.6" fill="#fff"/>
+  </g>
+  <g id="near-wrist" data-parent="near-wing" data-pivot="184 86" data-depth="19">
+    <path fill="#101f3e" d="M208 70Q134 18 20 12L104 44L22 31Q40 53 111 68L32 52Q58 79 119 88L48 77Q61 94 124 111L69 104Q93 128 142 133L112 135Q125 150 188 151L210 102Z"/>
+    <path fill="url(#quills)" d="M190 72L28 15L133 57L29 34L144 79L42 57L149 99L59 81L159 119L81 109L157 129L123 138L177 144Z"/>
+    <path fill="#83ccd9" d="M21 12Q133 18 207 68L185 77C124 38 57 18 21 12Z"/>
+    <path fill="none" stroke="#85b5d3" stroke-width="2" d="M53 23L167 67M58 46L167 86M60 67L166 103M77 92L165 119"/>
+    <path fill="#dbf1ed" d="M129 70L159 79L149 83ZM133 92L157 98L151 104ZM139 111L159 117L151 121Z"/>
+  </g>
+  <g id="near-wing" data-parent="body" data-pivot="290 156" data-depth="10">
+    <path fill="url(#indigo)" d="M314 156C279 117 246 85 196 63Q172 51 156 73L146 115Q158 155 214 171L199 177Q222 184 248 179L237 187Q269 186 314 156Z"/>
+    <path fill="#172849" d="M165 114L185 87L191 126L201 99L217 143L222 115L248 155L254 137L286 167Q256 188 195 155Z"/>
+    <path fill="#5085a8" d="M155 120L168 92L187 142L193 119L202 152L214 142L226 164Q171 151 155 120Z"/>
+    <path fill="#a8ebec" d="M162 67Q177 51 201 63Q255 90 299 138Q247 99 198 78Q171 68 162 82Z"/>
+    <path fill="#32618c" d="M173 84L202 76L210 97L218 89L232 117L239 105L281 147L242 127L222 124L202 109Z"/>
+  </g>
+</svg>

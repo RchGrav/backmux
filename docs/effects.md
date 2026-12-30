@@ -43,11 +43,12 @@ an uncommitted choice. Other settings change immediately.
 | Local weather (w) | Open the location, report and alerts. With monitoring off, selecting Local weather under Weather opens this dialog to set a location. |
 | Reset world (x) | Detach the behavior stream and remove accumulated snow, water and ice. Restore Clear, 100% intensity and default water and wildlife preferences. |
 
-**Engine availability.** With FluiTTY `7d4856a1`, the console retains water
-flow, drainage and wildlife choices and includes them in opt-in weather
-records. Applying different flow policies, automatic leveling, soil
-absorption and wildlife simulation requires the engine update in #227.
-Manual drainage and the open outlet work on the current engine.
+Water can cross pane dividers, stay within each pane or seep through
+glyphs. Auto-level limits depth. Soil absorbs water gradually. Manual
+retains it until evaporation or a drain request. The Inhabitants switch
+controls the gulls, swallows, aircraft, mallards, fish, dolphins and
+octopuses together. Deep-water swimmers need a sufficiently deep pool.
+Turning Inhabitants off suspends them and leaves the pool intact.
 
 In a shell, drag settled snow with the secondary mouse button to roll a
 snowball. Drag up to lift and stack it. Mouse-aware programs keep their

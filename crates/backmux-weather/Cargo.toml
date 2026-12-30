@@ -1,0 +1,71 @@
+[package]
+name = "backmux-weather"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[features]
+lab-fixtures = ["dep:fluitty-effects"]
+
+[dependencies]
+fluitty-effects = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "631d0bfa78b7103a271c5c1f5275305e023c5073", features = ["lab-fixtures"], optional = true }
+fluitty-scene-api = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "631d0bfa78b7103a271c5c1f5275305e023c5073", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+resvg = { version = "0.45.1", default-features = false }
+
+[dev-dependencies]
+png = "0.17.16"
+fluitty-core = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "631d0bfa78b7103a271c5c1f5275305e023c5073" }
+fluitty-host-adapter = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "631d0bfa78b7103a271c5c1f5275305e023c5073" }
+fluitty-render = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "631d0bfa78b7103a271c5c1f5275305e023c5073" }
+fluitty-present = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "631d0bfa78b7103a271c5c1f5275305e023c5073" }
+fluitty-scheduler = { git = "https://github.com/RchGrav/FluiTTY.git", rev = "631d0bfa78b7103a271c5c1f5275305e023c5073" }
+
+[[test]]
+name = "e5_snow_decay_and_auto_cpu"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "gate182"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "perf_and_interactions_bm94"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "plan_runtime_b1_b3"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "production"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "rc2_workloads_v14_demos"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "t2_checkpoints_digests"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "unified_env_stock_bm94"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "visual_resume"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "weather_snowman_glyphs"
+required-features = ["lab-fixtures"]
+
+[[test]]
+name = "reference"
+path = "reference/lib.rs"
+required-features = ["lab-fixtures"]

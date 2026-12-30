@@ -39,8 +39,16 @@ impl Scene {
 
 pub(super) fn capture(scene: &Scene, cp: &mut CheckpointRecord) -> Result<(), String> {
     let mut seeds = Vec::new();
+    // A protected blank is a solid barrier, with no glyph or paint.
+    // Encode a full name bar as one half-open range, never its label.
+    let mut barriers: Vec<(usize, usize)> = Vec::new();
     for (i, c) in scene.source.cells.iter().enumerate() {
-        if c.glyph != GlyphRef::Blank {
+        if c.semantic.contains(SemanticFlags::PROTECTED_CHROME) {
+            match barriers.last_mut() {
+                Some((_, end)) if *end == i => *end += 1,
+                _ => barriers.push((i, i + 1)),
+            }
+        } else if c.glyph != GlyphRef::Blank {
             seeds.push(scene.seed(i).ok_or("missing source glyph")?);
         }
     }
@@ -50,6 +58,10 @@ pub(super) fn capture(scene: &Scene, cp: &mut CheckpointRecord) -> Result<(), St
     }
     payload.extend_from_slice(br#","backmux_source":"#);
     serde_json::to_writer(&mut *payload, &(scene.shape, seeds)).map_err(|e| e.to_string())?;
+    if !barriers.is_empty() {
+        payload.extend_from_slice(br#","backmux_barriers":"#);
+        serde_json::to_writer(&mut *payload, &barriers).map_err(|e| e.to_string())?;
+    }
     // Matter skips its live queue during serialization. Preserve the host's
     // pending millisecond samples when the cut falls between input and tick.
     let queue = &scene.engine.world().material_state().queue;
@@ -178,6 +190,22 @@ pub(super) fn restore(session: &mut HostEngineSession, cp: &CheckpointRecord) ->
         source.revision = *cp.source_refs.first()?;
         source.cells.resize(len, CellRecord::default());
         source.update(seeds)?;
+        if let Some(value) = data.get_mut("backmux_barriers") {
+            let runs: Vec<(usize, usize)> = serde_json::from_value(value.take()).ok()?;
+            let mut previous = 0;
+            for (start, end) in runs {
+                if start < previous || start >= end {
+                    return None;
+                }
+                for cell in source.cells.get_mut(start..end)? {
+                    if cell.glyph != GlyphRef::Blank {
+                        return None;
+                    }
+                    cell.semantic = SemanticFlags(SemanticFlags::PROTECTED_CHROME);
+                }
+                previous = end;
+            }
+        }
         if session.world().viewport() == (cols, rows) {
             source.bind(session, None)?;
         }

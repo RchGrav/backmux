@@ -14,6 +14,9 @@ impl Input {
             },
             wind_x: self.wind,
             rain_flux: self.rain,
+            water_flow: self.water_flow.min(2),
+            drainage: self.drainage.min(OPEN),
+            inhabitants: self.inhabitants,
             drain_open: self.drainage == OPEN,
             precip_rate_scale: if self.snow || self.rain > 0. {
                 f32::from(self.percent.clamp(20, 500)) / 100.

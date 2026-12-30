@@ -8,11 +8,26 @@ static uint64_t async_now_us(void) {
 
 static uint64_t max_compositor_us;
 
-static void async_latency(uint64_t start, const char *operation) {
-    uint64_t elapsed = async_now_us() - start;
+/* Ready pages and teardown never wait for archive work. */
+#if defined(__SANITIZE_ADDRESS__)
+#define HOT_SCROLL_US 1000
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HOT_SCROLL_US 1000
+#endif
+#endif
+#ifndef HOT_SCROLL_US
+#define HOT_SCROLL_US 500
+#endif
+
+static void check_latency(uint64_t elapsed, const char *operation, uint64_t limit) {
     if (elapsed > max_compositor_us) max_compositor_us = elapsed;
-    if (elapsed >= 5000) fprintf(stderr, "%s took %" PRIu64 " us\n", operation, elapsed);
-    assert(elapsed < 5000);
+    if (elapsed > limit) fprintf(stderr, "%s took %" PRIu64 " us\n", operation, elapsed);
+    assert(elapsed <= limit);
+}
+
+static void async_latency(uint64_t start, const char *operation) {
+    check_latency(async_now_us() - start, operation, 5 * 1000 - 1);
 }
 
 static bool async_blit(struct mux *m, int held, int requested) {

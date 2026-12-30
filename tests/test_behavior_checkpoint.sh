@@ -88,6 +88,7 @@ protection = list(records('protection.fbeh', 46))
 initial, = (r for tag, r in protection if tag == 3)
 world = json.loads(bytes(initial['snapshot_payload']))
 assert [seed[:2] for seed in world['backmux_source'][1]] == [[1024, 'T']]
+assert world['backmux_barriers'] == [[0, 100]]  # solid name bar, no late UI
 edits = [r['payload']['LayoutOrSupportChange']['edits'] for tag, r in protection
          if tag == 1 and 'LayoutOrSupportChange' in r['payload']]
 assert [[seed[0] for seed in batch] for batch in edits] == [[1025], [1025], [1025]], edits

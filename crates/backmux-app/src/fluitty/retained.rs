@@ -395,6 +395,10 @@ impl Desktop {
     }
 }
 
+#[cfg(feature = "fx")]
+#[path = "retained_fx.rs"]
+mod fx;
+
 #[path = "widgets.rs"]
 mod widgets;
 
@@ -410,16 +414,10 @@ pub(super) struct Frame<'a> {
 }
 
 impl Grid {
-    pub(super) fn project_display(
-        &mut self,
-        frame: Frame<'_>,
-        reset: bool,
-        cursor: Option<usize>,
-    ) -> Option<()> {
+    pub(super) fn stage_display(&mut self, frame: Frame<'_>, reset: bool) -> Option<bool> {
         let Frame {
             rows, cols, raw, ..
         } = frame;
-        let stride = usize::from(cols);
         // A new epoch invalidates every cluster and pending surface binding.
         let cold = reset
             || self.clusters.len() > raw.len()
@@ -436,6 +434,19 @@ impl Grid {
         let d = self.desktop.as_mut()?;
         d.revision = d.revision.checked_add(1)?;
         d.stage(&frame)?;
+        Some(cold)
+    }
+
+    pub(super) fn project_display(
+        &mut self,
+        frame: Frame<'_>,
+        reset: bool,
+        cursor: Option<usize>,
+    ) -> Option<()> {
+        let Frame { rows, cols, .. } = frame;
+        let stride = usize::from(cols);
+        let cold = self.stage_display(frame, reset)?;
+        let d = self.desktop.as_mut()?;
         let report = d.graph.commit(d.revision);
         let base = d.graph.committed_frame();
         let mut runs = report.damage_runs;
@@ -504,82 +515,6 @@ impl Grid {
 
 #[path = "picking.rs"]
 mod picking;
-#[cfg(feature = "fx")]
-impl Display {
-    pub(super) fn source_damage(
-        &self,
-        rows: u16,
-        cols: u16,
-        old: &[scene::View],
-        views: &[scene::View],
-        ink: Option<&mut Vec<usize>>,
-        dirty: &mut Vec<usize>,
-    ) -> Option<()> {
-        if self.snapshot || views.is_empty() {
-            dirty.clear();
-            return Some(());
-        }
-        if self.sources.is_null() || self.count != views.len() {
-            return None;
-        }
-        // SAFETY: host keeps both buffers valid until scene preparation returns.
-        let sources = unsafe { std::slice::from_raw_parts(self.sources, self.count) };
-        let paint = unsafe { self.paint.as_ref() }?;
-        let stride = usize::from(cols);
-        let len = stride * usize::from(rows);
-        if paint.indices.is_null() || paint.count > len {
-            return None;
-        }
-        // Hosts without explicit protection generations publish ownership
-        // through the sparse paint journal. Include removed ink as well.
-        if let Some(ink) = ink {
-            if dirty.is_empty() {
-                std::mem::swap(ink, dirty);
-            } else {
-                dirty.append(ink);
-            }
-            for &index in unsafe { std::slice::from_raw_parts(paint.indices, paint.count) } {
-                if index as usize >= len {
-                    return None;
-                }
-                ink.push(index as usize);
-            }
-            dirty.extend_from_slice(ink);
-        }
-        for ((src, prev), next) in sources.iter().zip(old).zip(views) {
-            if prev.generation == next.generation {
-                continue;
-            }
-            let right = src.col.saturating_add(src.cols).clamp(0, i32::from(cols)) as usize;
-            let left = src.col.clamp(0, i32::from(cols)) as usize;
-            if left >= right {
-                continue;
-            }
-            let spans = (prev.generation == src.base && next.generation == src.generation)
-                .then(|| src.ranges())
-                .flatten();
-            if let Some(ranges) = spans {
-                for (y, d) in ranges.iter().enumerate() {
-                    let row = src.row.saturating_add(y as i32);
-                    if d.end == 0 || row < 0 || row >= i32::from(rows) {
-                        continue;
-                    }
-                    let base = row as usize * stride;
-                    let start = src.col.saturating_add(i32::from(d.first)).max(0) as usize;
-                    let end = src.col.saturating_add(i32::from(d.end)).max(0) as usize;
-                    dirty.extend(base + start.max(left)..base + end.min(right));
-                }
-            } else {
-                for y in src.row.max(0)..src.row.saturating_add(src.rows).min(i32::from(rows)) {
-                    let base = y as usize * stride;
-                    dirty.extend(base + left..base + right);
-                }
-            }
-        }
-        Some(())
-    }
-}
-
 #[cfg(test)]
 #[path = "retained_tests.rs"]
 mod tests;

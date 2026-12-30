@@ -17,7 +17,7 @@ pub(crate) use archive::render_archive;
 pub(crate) use replay::behavior_frame;
 #[path = "surfaces.rs"]
 mod surfaces;
-use fluitty_effects::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverity};
+use backmux_weather::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverity};
 use fluitty_host_adapter::HostEngineSession;
 pub(super) use surfaces::View;
 
@@ -64,7 +64,6 @@ pub(super) struct Scene {
     shape: (u16, u16),
     revision: SourceRevision,
     environment: bool,
-    weather_settings: (u8, u8, bool),
     drain_until: Option<u64>,
     start: EnvironmentReport,
     current: EnvironmentReport,
@@ -74,11 +73,29 @@ pub(super) struct Scene {
     due: Option<i64>,
     uncapped: bool,
     pub(super) hidden: bool,
-    pub(super) visibility_changed: bool,
     pub(super) sidecar: behavior_sidecar::SidecarRecorder,
     checkpoint_ns: u64,
     follower: Option<Box<Sink>>,
     receiver: Option<Box<replay::Receiver>>,
+}
+
+/// Update coupled material inputs in one command. The population switch
+/// has independent state and only needs an update on a change.
+pub(super) fn apply_report(
+    engine: &mut HostEngineSession,
+    report: &EnvironmentReport,
+) -> Result<(), String> {
+    use fluitty_scene_api::package::ControlValue;
+    engine.apply_environment_report(report);
+    let enabled = ControlValue::Bool(report.inhabitants);
+    if engine
+        .world()
+        .control("inhabitants")
+        .is_some_and(|v| v != enabled)
+    {
+        engine.set_control("inhabitants", enabled)?;
+    }
+    Ok(())
 }
 
 impl Scene {
@@ -142,7 +159,6 @@ impl Scene {
                 ..Default::default()
             },
             environment: false,
-            weather_settings: (0, 0, true),
             drain_until: None,
             start: calm,
             current: calm,
@@ -152,7 +168,6 @@ impl Scene {
             due: None,
             uncapped,
             hidden: false,
-            visibility_changed: false,
             sidecar: behavior_sidecar::SidecarRecorder::new(
                 behavior_sidecar::BehaviorAttachment::Detached,
                 None,
@@ -181,15 +196,24 @@ impl Scene {
             self.drain_until = None;
         }
         target.drain_open |= self.drain_until.is_some();
-        // An outlet change must not restart a precipitation fade.
-        self.target.drain_open = target.drain_open;
+        // Switches take effect at the next boundary without restarting a fade.
+        let switches = |r: &mut EnvironmentReport| {
+            r.water_flow = target.water_flow;
+            r.drainage = target.drainage;
+            r.inhabitants = target.inhabitants;
+            r.drain_open = target.drain_open;
+        };
+        switches(&mut self.target);
         if target != self.target {
             self.start = self.current;
             self.target = target;
             self.onset = now;
         }
         if !self.environment && (input.local || input.snow || input.rain > 0. || input.snowman) {
-            self.engine.apply_environment_report(&self.current);
+            switches(&mut self.current);
+            self.engine
+                .install_package(&backmux_weather::package(&self.current))
+                .ok()?;
             self.environment = true;
             structural_change = true;
         }
@@ -199,7 +223,7 @@ impl Scene {
         }
         if self.hidden != input.hidden {
             self.hidden = input.hidden;
-            self.visibility_changed = true;
+            self.engine.set_effects_visible(!input.hidden);
         }
         if structural_change && self.sidecar.is_attached() {
             let _ = self.record_behavior_checkpoint(false);
@@ -215,16 +239,14 @@ impl Scene {
         // steps on uncapped frames. Limit suspended-client debt to 250 ms.
         let elapsed = (now - self.last).clamp(0, 250);
         let mut next = environment::between(self.start, self.target, now - self.onset);
-        next.drain_open = target.drain_open;
-        let settings = (input.water_flow, input.drainage, input.inhabitants);
-        if self.environment && (self.current != next || settings != self.weather_settings) {
-            self.weather_settings = settings;
-            self.engine.apply_environment_report(&next);
+        switches(&mut next);
+        if self.environment && self.current != next {
+            apply_report(&mut self.engine, &next).ok()?;
             self.record_env_update(&next, input.severity, input.rain, elapsed as u64);
         }
         self.current = next;
         if elapsed > 0 {
-            self.engine.step_ns(elapsed as u64 * 1_000_000);
+            self.engine.step_retained_ns(elapsed as u64 * 1_000_000);
             self.last = now;
             self.record_behavior_progress();
         } else if now > self.last {
@@ -328,8 +350,8 @@ unsafe extern "C" fn bm_scene_prepare(
                 &mut scene.dirty,
             )?;
         }
-        // Hold only owned metadata until the current retained revision is
-        // committed. Chrome drawn after this point cannot become a ledge.
+        // Hold only owned metadata until the current source views are
+        // staged. Chrome drawn after this point cannot become a ledge.
         if !views.is_empty() && !input.display.is_null() {
             // SAFETY: the optional delta and indices expire with this call.
             return unsafe {
@@ -441,6 +463,26 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
     if scene.hidden {
         return;
     }
+    // A retained endpoint already resolved these cells, including all
+    // foreground chrome. Never rasterize its world a second time for capture.
+    if let Some(d) = s
+        .grid
+        .desktop
+        .as_ref()
+        .filter(|d| d.graph.subpixel_canvas().is_some())
+    {
+        for ((dst, c), base) in out
+            .iter_mut()
+            .zip(d.graph.committed_frame().cells)
+            .zip(&scene.source.cells)
+        {
+            if !c.semantic.contains(SemanticFlags::PROTECTED_CHROME) && c != base {
+                write_effect_cell(dst, *c, base);
+            }
+        }
+        return;
+    }
+    // Independently restored followers have a standalone canvas.
     let (rows, cols) = scene.shape;
     let cells = scene
         .engine
