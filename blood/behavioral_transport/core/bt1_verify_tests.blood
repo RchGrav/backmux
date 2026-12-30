@@ -135,6 +135,8 @@ pub enum PhaseSeqAct {
 pub struct PhaseSeqModel {
     pub plant_unsettled_rate_bug: bool
     pub plant_dup_bug: bool
+    pub plant_post_boundary_recommit_bug: bool
+    pub plant_gap_out_of_order_bug: bool
 }
 
 impl verify.Named<PhaseSeqAct> for PhaseSeqModel {
@@ -183,8 +185,11 @@ impl verify.Model<PhaseSeqState, PhaseSeqAct> for PhaseSeqModel {
             out.push(.DeliverSeq1)
             out.push(.DeliverSeq2)
         }
-        if !s.post_boundary && s.Pending_mask != 0 && s.tick >= 1 {
-            out.push(.CommitBoundary)
+        if s.tick >= 1 {
+            // Allow CommitBoundary on both empty & nonempty boundaries, AND re-attempting while post_boundary!
+            if !s.post_boundary || s.Pending_mask != 0 {
+                out.push(.CommitBoundary)
+            }
         }
         if s.post_boundary && s.tick < 2 {
             out.push(.IntegrateStep)
@@ -212,8 +217,6 @@ impl verify.Model<PhaseSeqState, PhaseSeqAct> for PhaseSeqModel {
             .Pause => .Some(PhaseSeqState { paused: true, ..s })
             .Resume => .Some(PhaseSeqState { paused: false, ..s })
             .SwitchRateWithPending => {
-                // Correct behavior: settle 1 pending quantum at CURRENT rate before flipping rate.
-                // Planted bug: flip rate first, then apply pending quantum at the wrong rate!
                 let new_fast = !s.fast_rate
                 let applied_inc: u8 = if m.plant_unsettled_rate_bug {
                     if new_fast { 4 } else { 3 }
@@ -258,13 +261,30 @@ impl verify.Model<PhaseSeqState, PhaseSeqAct> for PhaseSeqModel {
                 .Some(PhaseSeqState { Pending_mask: s.Pending_mask | 2, ..s })
             }
             .CommitBoundary => {
-                // If both seq1 and seq2 are pending together, seq1 MUST commit before seq2.
-                let bad_order = (s.committed_mask & 2) != 0 && (s.Pending_mask & 1) != 0 && s.tick == 1
-                let _ = bad_order
+                // Gate 1 Finding 2: if already PostBoundaryInputs, cannot commit onto same tick!
+                if s.post_boundary {
+                    if m.plant_post_boundary_recommit_bug && s.Pending_mask != 0 {
+                        return .Some(PhaseSeqState { order_violated: true, ..s })
+                    }
+                    return .Some(s)
+                }
+                // Gate 1 Finding 3: seq 2 cannot commit while seq 1 has neither arrived nor committed!
+                let seq1_present = ((s.committed_mask | s.Pending_mask) & 1) != 0
+                let commit_mask = if seq1_present {
+                    s.Pending_mask
+                } else if m.plant_gap_out_of_order_bug {
+                    s.Pending_mask
+                } else {
+                    s.Pending_mask & 1
+                }
+                let next_committed = s.committed_mask | commit_mask
+                let next_pending = s.Pending_mask & (255u8 ^ commit_mask)
+                let bad_order = (next_committed & 2) != 0 && (next_committed & 1) == 0
                 .Some(PhaseSeqState {
-                    committed_mask: s.committed_mask | s.Pending_mask
-                    Pending_mask: 0
+                    committed_mask: next_committed
+                    Pending_mask: next_pending
                     post_boundary: true
+                    order_violated: s.order_violated || bad_order
                     ..s
                 })
             }
@@ -278,42 +298,63 @@ impl verify.Model<PhaseSeqState, PhaseSeqAct> for PhaseSeqModel {
     }
 
     fn check(_m: Self, s: PhaseSeqState, mut out: Vec<verify.FailureId>) {
-        // Invariant 1: exact rational phase conservation (`tick * 12 + rem == total_twelfths`).
         if s.tick * 12 + s.rem_twelfths != s.total_twelfths {
             out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("phase_drift")))
         }
-        // Invariant 2: duplicate packets never apply twice.
         if s.applied_twice {
             out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("duplicate_applied")))
         }
-        // Invariant 3: remainder stays strictly below denominator (`< 12`).
+        if s.order_violated {
+            out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("order_or_phase_violated")))
+        }
         if s.rem_twelfths >= 12 {
             out.push(verify.FailureId.invariant("bt1_phase_sequencer", .Custom("remainder_out_of_bounds")))
         }
     }
 }
 
-test "verify.spec exhaustive model check proves phase conservation and dedup invariants, and catches mutants" {
+test "verify.spec exhaustive model check proves phase conservation, dedup, PostBoundaryInputs, and gap invariants, and catches mutants" {
     let sp = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
         plant_unsettled_rate_bug: false
         plant_dup_bug: false
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: false
     })
     let space = sp.explore(.{ name: "bt1_phase_sequencer", deadlock: false })
     assert space.states_len() > 100 && space.is_exhausted()
 
-    // Fail-first mutation gates: verify both planted bugs are caught immediately!
     let unsettled_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
         plant_unsettled_rate_bug: true
         plant_dup_bug: false
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: false
     }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
 
     let dup_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
         plant_unsettled_rate_bug: false
         plant_dup_bug: true
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: false
+    }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
+
+    let post_boundary_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
+        plant_unsettled_rate_bug: false
+        plant_dup_bug: false
+        plant_post_boundary_recommit_bug: true
+        plant_gap_out_of_order_bug: false
+    }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
+
+    let gap_ooo_mutant = verify.spec<PhaseSeqModel, PhaseSeqState, PhaseSeqAct>(PhaseSeqModel {
+        plant_unsettled_rate_bug: false
+        plant_dup_bug: false
+        plant_post_boundary_recommit_bug: false
+        plant_gap_out_of_order_bug: true
     }).try_explore(.{ name: "bt1_phase_sequencer", deadlock: false }).verdict
 
     verify.assert_all_break([
         verify.breaks("unsettled_rate_change", unsettled_mutant, .{}),
         verify.breaks("duplicate_admission", dup_mutant, .{}),
+        verify.breaks("post_boundary_recommit", post_boundary_mutant, .{}),
+        verify.breaks("gap_out_of_order_commit", gap_ooo_mutant, .{}),
     ])
 }

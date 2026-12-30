@@ -1,0 +1,319 @@
+/// Canonical behavioral transport records (`StreamStart`, `ActiveInput`, `Progress`, `Checkpoint`),
+/// `(session, stream_epoch, sequence)` identity ordering, traffic accounting, and lossless
+/// varint / signed-zigzag binary primitives (`TIMING.md` §T2).
+namespace bt
+
+/// Globally unique record identity surviving splits, reconnects, reordering, and retransmits.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct RecordKey {
+    pub session_id: u64
+    pub stream_epoch: u64
+    pub sequence: u64
+}
+
+/// Stream start or new epoch metadata record (`TIMING.md` §T2).
+@derive(Eq, Show)
+pub struct StreamStartRecord {
+    pub key: RecordKey
+    pub timeline_id: u64
+    pub origin_ns: u64
+    pub semantics_version: u32
+    pub package_digests: Vec<AssetDigestRef>
+    pub world: WorldSpec
+    pub arithmetic: ArithmeticPolicy
+    pub sim_rate: RationalRate
+    pub beat_ns: u64
+    pub rng_algorithm: RngAlgorithm
+    pub rng_root_seed: u64
+}
+
+/// Active cause-only behavioral input record (`TIMING.md` §T2).
+/// Never double-records derived simulation impulses alongside the external driver.
+@derive(Eq, Show)
+pub struct ActiveInputRecord {
+    pub key: RecordKey
+    pub beat_pos: BeatPosition
+    pub arrival_ns: u64
+    pub declared_unit: TimeUnit
+    pub target_id: u32
+    pub first_eligible_tick: u64
+    pub effective_tick: u64
+    pub boundary_phase: BoundaryPhase
+    pub source_revision: u64
+    pub atomic_group: u64
+    pub payload_ref_id: u32
+    pub payload: InputPayload
+}
+
+/// Contiguous behavioral progress and silent-interval coverage record (`TIMING.md` §T2).
+@derive(Eq, Show)
+pub struct ProgressRecord {
+    pub key: RecordKey
+    pub committed_beat_pos: BeatPosition
+    pub last_contiguous_seq: u64
+    pub committed_tick: u64
+    pub required_source_revisions: Vec<SourceRevisionRef>
+}
+
+/// Full simulation checkpoint record (`TIMING.md` §T2).
+@derive(Eq, Show)
+pub struct CheckpointRecord {
+    pub key: RecordKey
+    pub cut_beat_pos: BeatPosition
+    pub snapshot: CheckpointSnapshot
+}
+
+/// Canonical union of all behavioral stream records shared identically between the compact
+/// sidecar archive and the live multiplexed wire channel.
+@derive(Eq, Show)
+pub enum BehaviorRecord {
+    StreamStart(StreamStartRecord)
+    ActiveInput(ActiveInputRecord)
+    Progress(ProgressRecord)
+    Checkpoint(CheckpointRecord)
+}
+
+/// Extracts the canonical `(session_id, stream_epoch, sequence)` identity key from any record.
+pub fn BehaviorRecord.key(rec: view BehaviorRecord) -> RecordKey {
+    match rec {
+        .StreamStart(r) => r.key
+        .ActiveInput(r) => r.key
+        .Progress(r) => r.key
+        .Checkpoint(r) => r.key
+    }
+}
+
+/// Extracts the 16 Hz `BeatPosition` for grouping inside beat-indexed sidecar chunks.
+pub fn BehaviorRecord.beat_pos(rec: view BehaviorRecord) -> BeatPosition {
+    match rec {
+        .StreamStart(r) => beat_divmod(r.origin_ns)
+        .ActiveInput(r) => r.beat_pos
+        .Progress(r) => r.committed_beat_pos
+        .Checkpoint(r) => r.cut_beat_pos
+    }
+}
+
+/// Separate byte accounting for inputs, progress, checkpoints, control overhead, and idle beats.
+@derive(Copy, Eq, Show)
+pub struct TrafficAccounting {
+    pub input_bytes: u64
+    pub progress_bytes: u64
+    pub checkpoint_bytes: u64
+    pub control_bytes: u64
+    pub total_encoded_bytes: u64
+    pub raw_uncompressed_bytes: u64
+    pub idle_beats_skipped: u64
+    pub payload_dict_hits: u64
+}
+
+pub fn TrafficAccounting.zero() -> TrafficAccounting {
+    TrafficAccounting {
+        input_bytes: 0
+        progress_bytes: 0
+        checkpoint_bytes: 0
+        control_bytes: 0
+        total_encoded_bytes: 0
+        raw_uncompressed_bytes: 0
+        idle_beats_skipped: 0
+        payload_dict_hits: 0
+    }
+}
+
+/// Deduplicates and canonically orders records by `(session_id, stream_epoch, sequence)` across
+/// physical splits, reconnects, packet reordering, and duplicate retransmits.
+pub struct RecordAssembler {
+    priv seen: Set<RecordKey>
+    priv records: Vec<BehaviorRecord>
+    pub duplicate_drops: u64
+}
+
+pub fn RecordAssembler.new() -> RecordAssembler {
+    RecordAssembler {
+        seen: Set.new()
+        records: []
+        duplicate_drops: 0
+    }
+}
+
+/// Inserts a record if its `(session_id, stream_epoch, sequence)` has not yet been seen.
+/// Returns `true` if newly inserted, `false` if dropped as a duplicate retransmit.
+pub fn RecordAssembler.push(mut asm: RecordAssembler, move rec: BehaviorRecord) -> bool {
+    let k = rec.key()
+    if asm.seen.contains(k) {
+        asm.duplicate_drops += 1
+        return false
+    }
+    let _ = asm.seen.insert(k)
+    asm.records.push(move rec)
+    true
+}
+
+/// Consumes the assembler and returns all unique records sorted canonically by `RecordKey`.
+pub fn RecordAssembler.into_ordered(move asm: RecordAssembler) -> Vec<BehaviorRecord> {
+    let out = asm.records
+    out.sort_by { a, b =>
+        let ka = a.key()
+        let kb = b.key()
+        if ka < kb { .Less } else if ka > kb { .Greater } else { .Equal }
+    }
+    out
+}
+
+/// Lossless zigzag encoding of signed 64-bit delta (`0 -> 0, -1 -> 1, 1 -> 2, -2 -> 3, ...`).
+/// Handles both positive and negative deltas without saturation or overflow!
+@inline
+@overflow(wrap)
+pub fn zigzag_encode_i64(v: i64) -> u64 {
+    let u = v.to_u64()
+    (u << 1) ^ ((v >> 63).to_u64())
+}
+
+/// Inverse of `zigzag_encode_i64`.
+@inline
+@overflow(wrap)
+pub fn zigzag_decode_i64(z: u64) -> i64 {
+    let half = z >> 1
+    let sign = 0u64 - (z & 1)
+    (half ^ sign).to_i64()
+}
+
+/// Lossless unsigned-to-unsigned signed delta `(curr - prev)` encoded via zigzag varint.
+/// Note: works accurately for any `curr`, `prev` where `|curr - prev| < 2^63` (including negative
+/// deltas when interleaved records have inverted `sequence` vs `offset_ns` order!).
+@inline
+@overflow(wrap)
+pub fn push_signed_u64_delta(mut b: std.bytes.Bytes, curr: u64, prev: u64) {
+    let diff = curr.wrapping_sub(prev).to_i64()
+    push_varint_u64(mut b, zigzag_encode_i64(diff))
+}
+
+/// Reconstructs `curr` from `prev` and a lossless signed zigzag delta.
+@inline
+@overflow(wrap)
+pub fn read_signed_u64_delta(mut r: BinReader, prev: u64) -> u64 fails { Error } {
+    let z = read_varint_u64(mut r)?
+    let diff = zigzag_decode_i64(z)
+    prev.wrapping_add(diff.to_u64())
+}
+
+/// Appends an unsigned LEB128 varint (`1..=10` bytes).
+pub fn push_varint_u64(mut b: std.bytes.Bytes, val: u64) {
+    let v = val
+    loop {
+        let byte = (v & 0x7F).to_u8()
+        v = v >> 7
+        if v == 0 {
+            b.push_byte(byte)
+            break
+        } else {
+            b.push_byte(byte | 0x80)
+        }
+    }
+}
+
+/// Appends a signed zigzag LEB128 varint.
+@inline
+pub fn push_varint_i64(mut b: std.bytes.Bytes, val: i64) {
+    push_varint_u64(mut b, zigzag_encode_i64(val))
+}
+
+/// Appends a length-prefixed UTF-8 string.
+pub fn push_str_lp(mut b: std.bytes.Bytes, s: str) {
+    push_varint_u64(mut b, s.len())
+    b.push_str(s)
+}
+
+/// Safe bounds-checked binary reader over an immutable byte slice.
+pub struct BinReader {
+    pub data: Vec<u8>
+    pub pos: u64
+}
+
+pub fn BinReader.new(data: [u8]) -> BinReader {
+    BinReader { data: data.to_vec(), pos: 0 }
+}
+
+@inline
+pub fn BinReader.remaining(r: view BinReader) -> u64 {
+    if r.pos <= r.data.len() { r.data.len() - r.pos } else { 0 }
+}
+
+pub fn read_u8(mut r: BinReader) -> u8 fails { Error } {
+    if r.pos >= r.data.len() {
+        fail Error.CodecFault { at: r.pos, message: "unexpected EOF reading u8" }
+    }
+    let v = r.data[r.pos]
+    r.pos += 1
+    v
+}
+
+pub fn read_u32_le(mut r: BinReader) -> u32 fails { Error } {
+    if r.remaining() < 4 {
+        fail Error.CodecFault { at: r.pos, message: "unexpected EOF reading u32_le" }
+    }
+    let b0 = r.data[r.pos].to_u32()
+    let b1 = r.data[r.pos + 1].to_u32()
+    let b2 = r.data[r.pos + 2].to_u32()
+    let b3 = r.data[r.pos + 3].to_u32()
+    r.pos += 4
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+pub fn read_u64_le(mut r: BinReader) -> u64 fails { Error } {
+    if r.remaining() < 8 {
+        fail Error.CodecFault { at: r.pos, message: "unexpected EOF reading u64_le" }
+    }
+    let v: u64 = 0
+    for i in 0..8 {
+        v = v | (r.data[r.pos + i].to_u64() << (i * 8))
+    }
+    r.pos += 8
+    v
+}
+
+pub fn read_bytes32(mut r: BinReader) -> [u8; 32] fails { Error } {
+    if r.remaining() < 32 {
+        fail Error.CodecFault { at: r.pos, message: "unexpected EOF reading 32-byte digest" }
+    }
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32 {
+        out[i] = r.data[r.pos + i]
+    }
+    r.pos += 32
+    out
+}
+
+pub fn read_varint_u64(mut r: BinReader) -> u64 fails { Error } {
+    let result: u64 = 0
+    let shift: u64 = 0
+    for _ in 0..10 {
+        let byte = read_u8(mut r)?
+        let low = (byte & 0x7F).to_u64()
+        if shift == 63 && low > 1 {
+            fail Error.CodecFault { at: r.pos, message: "u64 varint overflow" }
+        }
+        result = result | (low << shift)
+        if (byte & 0x80) == 0 {
+            return result
+        }
+        shift += 7
+    }
+    fail Error.CodecFault { at: r.pos, message: "unterminated u64 varint" }
+}
+
+@inline
+pub fn read_varint_i64(mut r: BinReader) -> i64 fails { Error } {
+    zigzag_decode_i64(read_varint_u64(mut r)?)
+}
+
+pub fn read_str_lp(mut r: BinReader) -> str fails { Error } {
+    let n = read_varint_u64(mut r)?
+    if r.remaining() < n {
+        fail Error.CodecFault { at: r.pos, message: "unexpected EOF reading string" }
+    }
+    let slice = r.data.slice(r.pos, r.pos + n)
+    r.pos += n
+    std.text.from_utf8(slice) catch {
+        std.Malformed { .. } => fail Error.CodecFault { at: r.pos, message: "invalid UTF-8 string in record" }
+    }
+}

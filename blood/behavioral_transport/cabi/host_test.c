@@ -39,6 +39,12 @@ int main(int argc, char **argv) {
     assert(rc == 0 && d_num == 2000 && d_den == 9ULL);
     assert(f_num * (int64_t)d_den == 9 * d_num * (int64_t)f_den);
 
+    uint64_t sc_bytes = 0ULL;
+    uint64_t cp_digest = 0ULL;
+    rc = bt_sidecar_checkpoint_selftest(0xB7202026ULL, &sc_bytes, &cp_digest);
+    assert(rc == 0 && blood_last_trap_code() == 0);
+    assert(sc_bytes > 0ULL && cp_digest != 0ULL);
+
     if (argc >= 2) {
         FILE *fp = fopen(argv[1], "rb");
         assert(fp != NULL);

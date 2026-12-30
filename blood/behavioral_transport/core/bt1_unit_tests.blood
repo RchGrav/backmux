@@ -354,3 +354,81 @@ test "parallel OS thread worker preparation via PoolTasks commits identical orde
         }
     }
 }
+
+test "PostBoundaryInputs admission on empty and nonempty committed boundary defers to next tick" {
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+
+    // Case A: Empty already-committed boundary (`tick 0` committed with 0 events -> `PostBoundaryInputs`).
+    let seq_empty = bt.InputSequencer.new(1, bt.PosU64(32))
+    let out_empty: Vec<bt.CommittedInput> = []
+    seq_empty.commit_boundary_inputs(mut out_empty)
+    assert out_empty.len() == 0 && (seq_empty.phase() is .PostBoundaryInputs)
+
+    let late_t0 = stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let _ = seq_empty.admit(move late_t0)?
+    // Calling commit again BEFORE step integration must NOT re-open tick 0!
+    seq_empty.commit_boundary_inputs(mut out_empty)
+    assert out_empty.len() == 0 && seq_empty.pending_len() == 1
+
+    seq_empty.complete_step_integration()
+    assert seq_empty.committed_tick() == 1 && (seq_empty.phase() is .PreBoundaryInputs)
+    seq_empty.commit_boundary_inputs(mut out_empty)
+    assert out_empty.len() == 1
+    assert out_empty[0].input.first_eligible_tick == 0
+    assert out_empty[0].effective_tick == 1 && out_empty[0].delayed
+
+    // Case B: Nonempty already-committed boundary (`seq 1` committed at tick 0 -> `PostBoundaryInputs`).
+    let stamper2 = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let seq_nonempty = bt.InputSequencer.new(1, bt.PosU64(32))
+    let e1 = stamper2.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let _ = seq_nonempty.admit(move e1)?
+    let out_ne: Vec<bt.CommittedInput> = []
+    seq_nonempty.commit_boundary_inputs(mut out_ne)
+    assert out_ne.len() == 1 && out_ne[0].effective_tick == 0 && (seq_nonempty.phase() is .PostBoundaryInputs)
+
+    let e2 = stamper2.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 900, vy_milli: 0 })?
+    let _ = seq_nonempty.admit(move e2)?
+    let out_ne2: Vec<bt.CommittedInput> = []
+    seq_nonempty.commit_boundary_inputs(mut out_ne2)
+    assert out_ne2.len() == 0 && seq_nonempty.pending_len() == 1
+
+    seq_nonempty.complete_step_integration()
+    seq_nonempty.commit_boundary_inputs(mut out_ne2)
+    assert out_ne2.len() == 1
+    assert out_ne2[0].input.sequence == 2
+    assert out_ne2[0].input.first_eligible_tick == 0
+    assert out_ne2[0].effective_tick == 1 && out_ne2[0].delayed
+}
+
+test "missing earlier sequence gap blocks out-of-order commit and reports explicit StreamGap" {
+    let seq = bt.InputSequencer.new(1, bt.PosU64(32))
+    let s1 = bt.StampedInput.from_wire(1, 1, 0, bt.RATE_240_HZ, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let s2 = bt.StampedInput.from_wire(1, 2, 0, bt.RATE_240_HZ, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 1200, vy_milli: 0 })?
+
+    // Deliver seq 2 alone while seq 1 is still missing -> contiguous watermark stays 0!
+    let _ = seq.admit(move s2)?
+    assert seq.contiguous_sequence() == 0
+    assert seq.has_sequence_gap()
+    assert seq.first_missing_sequence() == .Some(1)
+
+    // Checked commit explicitly reports StreamGap without closing boundary 0!
+    let checked_out: Vec<bt.CommittedInput> = []
+    let gap_res = try seq.commit_boundary_inputs_checked(mut checked_out)
+    assert gap_res.is_err() && checked_out.len() == 0 && (seq.phase() is .PreBoundaryInputs)
+
+    // Unchecked commit also refuses to publish seq 2 ahead of missing seq 1!
+    let out0: Vec<bt.CommittedInput> = []
+    seq.commit_boundary_inputs(mut out0)
+    assert out0.len() == 0 && seq.pending_len() == 1
+
+    // Advance tick 0, then deliver missing seq 1 -> both commit at tick 1 in canonical order [1, 2]!
+    seq.complete_step_integration()
+    let _ = seq.admit(move s1)?
+    assert seq.contiguous_sequence() == 2 && !seq.has_sequence_gap()
+
+    let out1: Vec<bt.CommittedInput> = []
+    seq.commit_boundary_inputs_checked(mut out1)?
+    assert out1.len() == 2
+    assert out1[0].input.sequence == 1 && out1[0].effective_tick == 1 && out1[0].delayed
+    assert out1[1].input.sequence == 2 && out1[1].effective_tick == 1 && out1[1].delayed
+}

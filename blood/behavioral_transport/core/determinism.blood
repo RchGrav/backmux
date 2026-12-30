@@ -1,0 +1,409 @@
+/// Deterministic keyed RNG streams, portable fixed-point arithmetic/transcendental policy,
+/// canonical world dimensions, and BLAKE3-verified font/SVG/package asset digests (`TIMING.md` §T2).
+namespace bt
+
+/// Portable integer rounding policy for deterministic cross-platform replay.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum RoundingMode {
+    TruncZero
+    FloorNegInf
+    HalfEven
+}
+
+/// Overflow handling contract for simulation arithmetic.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum OverflowMode {
+    CheckedError
+    Saturating
+}
+
+/// Portable transcendental evaluation contract (eliminates libm/FMA drift across CPUs/browsers).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum TranscendentalPolicy {
+    FixedCordicLutV1
+}
+
+/// Declared portable arithmetic & transcendental policy carried in `StreamStart`.
+@derive(Copy, Eq, Hash, Show)
+pub struct ArithmeticPolicy {
+    pub fixed_point_scale: u32
+    pub rounding: RoundingMode
+    pub overflow: OverflowMode
+    pub transcendental: TranscendentalPolicy
+}
+
+/// Canonical default arithmetic policy (`1_000` milli-units, checked overflow, LUT v1).
+pub const DEFAULT_ARITHMETIC_POLICY: ArithmeticPolicy = ArithmeticPolicy {
+    fixed_point_scale: 1_000
+    rounding: .TruncZero
+    overflow: .CheckedError
+    transcendental: .FixedCordicLutV1
+}
+
+/// Canonical world dimensions and physical cell units carried in `StreamStart`.
+@derive(Copy, Eq, Hash, Show)
+pub struct WorldSpec {
+    pub cols: u32
+    pub rows: u32
+    pub cell_width_um: u32
+    pub cell_height_um: u32
+    pub unit_scale_milli: u32
+}
+
+/// Standard 80x24 canonical world spec (`9,000 x 18,000` micrometers per cell).
+pub const DEFAULT_WORLD_SPEC: WorldSpec = WorldSpec {
+    cols: 80
+    rows: 24
+    cell_width_um: 9_000
+    cell_height_um: 18_000
+    unit_scale_milli: 1_000
+}
+
+/// Deterministic RNG algorithm identifier carried in `StreamStart` and `Checkpoint`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum RngAlgorithm {
+    Blake3SplitMix64V1
+}
+
+/// Extracts the first 8 little-endian bytes of a 32-byte BLAKE3 digest as `u64`.
+@inline
+pub fn digest32_to_u64(d: [u8; 32]) -> u64 {
+    d[0].to_u64()
+        | (d[1].to_u64() << 8)
+        | (d[2].to_u64() << 16)
+        | (d[3].to_u64() << 24)
+        | (d[4].to_u64() << 32)
+        | (d[5].to_u64() << 40)
+        | (d[6].to_u64() << 48)
+        | (d[7].to_u64() << 56)
+}
+
+/// Computes a canonical 32-byte BLAKE3 digest over raw bytes.
+@inline
+pub fn canonical_blake3(data: [u8]) -> [u8; 32] {
+    std.hash.blake3(data)
+}
+
+/// Derives an independent 64-bit stream key from `(root_seed, domain_id, stable_id)` using
+/// domain-separated BLAKE3 over fixed little-endian encoding.
+pub fn derive_rng_stream_key(root_seed: u64, domain_id: u32, stable_id: u64) -> u64 {
+    let b = std.bytes.Bytes.with_capacity(28)
+    b.push_str("bt-rng1:")
+    b.push_u64_le(root_seed)
+    b.push_u32_le(domain_id)
+    b.push_u64_le(stable_id)
+    digest32_to_u64(std.hash.blake3(b.view_of()))
+}
+
+/// Independent counter-based RNG stream keyed by `(domain_id, stable_id)`.
+/// Counter-based evaluation is worker-order independent and serializes losslessly.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct RngStreamState {
+    pub domain_id: u32
+    pub stable_id: u64
+    pub key: u64
+    pub counter: u64
+}
+
+/// Creates a keyed RNG stream at counter 0.
+pub fn RngStreamState.new(root_seed: u64, domain_id: u32, stable_id: u64) -> RngStreamState {
+    RngStreamState {
+        domain_id
+        stable_id
+        key: derive_rng_stream_key(root_seed, domain_id, stable_id)
+        counter: 0
+    }
+}
+
+/// Generates the next deterministic `u64` from this stream and increments its counter.
+@inline
+@overflow(wrap)
+pub fn RngStreamState.next_u64(mut stream: RngStreamState) -> u64 {
+    let c = stream.counter
+    stream.counter = c + 1
+    mix64(stream.key ^ mix64(c.wrapping_mul(0x9e37_79b9_7f4a_7c15)))
+}
+
+/// Generates a deterministic signed integer in `[-bound, bound]` inclusive (`bound >= 0`).
+@inline
+pub fn RngStreamState.next_signed_range(mut stream: RngStreamState, bound: i64) -> i64 {
+    if bound <= 0 { return 0 }
+    let span = (bound.to_u64() * 2) + 1
+    let raw = stream.next_u64() % span
+    raw.to_i64() - bound
+}
+
+/// Collection of keyed RNG streams kept in canonical sorted order by `(domain_id, stable_id)`
+/// so parallel worker merges and checkpoint digests are strictly invariant.
+@derive(Eq, Hash, Show)
+pub struct RngBank {
+    pub algorithm: RngAlgorithm
+    pub root_seed: u64
+    pub streams: Vec<RngStreamState>
+}
+
+/// Creates a fresh keyed RNG bank with `root_seed`.
+pub fn RngBank.new(root_seed: u64) -> RngBank {
+    RngBank {
+        algorithm: .Blake3SplitMix64V1
+        root_seed
+        streams: []
+    }
+}
+
+/// Draws the next deterministic `u64` for `(domain_id, stable_id)`, lazily creating and inserting
+/// the stream in canonical sorted `(domain_id, stable_id)` order.
+pub fn RngBank.next_u64(mut bank: RngBank, domain_id: u32, stable_id: u64) -> u64 {
+    let idx: u64 = 0
+    while idx < bank.streams.len() {
+        let s = bank.streams[idx]
+        if s.domain_id == domain_id && s.stable_id == stable_id {
+            let v = s.next_u64()
+            bank.streams[idx] = s
+            return v
+        }
+        if s.domain_id > domain_id || (s.domain_id == domain_id && s.stable_id > stable_id) {
+            break
+        }
+        idx += 1
+    }
+    let created = RngStreamState.new(bank.root_seed, domain_id, stable_id)
+    let val = created.next_u64()
+    bank.streams.push(created)
+    // Bubble inserted stream into canonical `(domain_id, stable_id)` sorted position.
+    let pos = bank.streams.len() - 1
+    while pos > idx {
+        bank.streams.swap(pos - 1, pos)
+        pos -= 1
+    }
+    val
+}
+
+/// Draws a signed integer in `[-bound, bound]` for `(domain_id, stable_id)`.
+pub fn RngBank.next_signed_range(mut bank: RngBank, domain_id: u32, stable_id: u64, bound: i64) -> i64 {
+    if bound <= 0 { return 0 }
+    let span = (bound.to_u64() * 2) + 1
+    let raw = bank.next_u64(domain_id, stable_id) % span
+    raw.to_i64() - bound
+}
+
+/// Canonical quarter-wave sine lookup table (0..90 degrees in 5-degree steps, scaled by 10,000)
+/// for `TranscendentalPolicy.FixedCordicLutV1`. Pure integer, zero float/libm drift.
+priv const SIN_Q1_LUT: [i64; 19] = [
+    0, 872, 1736, 2588, 3420, 4226, 5000, 5736, 6428, 7071,
+    7660, 8192, 8660, 9063, 9397, 9659, 9848, 9962, 10000,
+]
+
+/// Portable fixed-point `sin(angle_deg_milli)` returning value in `[-1000, 1000]` milli-units.
+/// Uses exact integer linear interpolation over `SIN_Q1_LUT` (5,000 milli-degree intervals).
+pub fn portable_sin_milli(angle_deg_milli: i64) -> i64 {
+    let period: i64 = 360_000
+    let a = ((angle_deg_milli % period) + period) % period
+    let neg = a >= 180_000
+    let half = if neg { a - 180_000 } else { a }
+    let q1 = if half > 90_000 { 180_000 - half } else { half }
+    let idx = (q1 / 5_000).to_u64()
+    let rem = q1 % 5_000
+    let val_10k = if idx >= 18 {
+        10_000
+    } else {
+        let y0 = SIN_Q1_LUT[idx]
+        let y1 = SIN_Q1_LUT[idx + 1]
+        y0 + ((y1 - y0) * rem) / 5_000
+    }
+    let milli = val_10k / 10
+    if neg { 0 - milli } else { milli }
+}
+
+/// Portable fixed-point `cos(angle_deg_milli)` returning value in `[-1000, 1000]` milli-units.
+@inline
+pub fn portable_cos_milli(angle_deg_milli: i64) -> i64 {
+    portable_sin_milli(angle_deg_milli + 90_000)
+}
+
+/// Category of machine-dependent canonical input versioned by digest (`TIMING.md` §T2).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum AssetKind {
+    EffectPackage
+    FontCoverageTable
+    SvgGeometryPath
+    PaletteLut
+}
+
+/// Compact asset digest reference carried in `StreamStart` for compatibility verification.
+@derive(Eq, Hash, Show)
+pub struct AssetDigestRef {
+    pub kind: AssetKind
+    pub stable_id: str
+    pub version: u32
+    pub digest: [u8; 32]
+    pub digest_u64: u64
+}
+
+/// Canonical asset descriptor with normalized bytes and verified BLAKE3 digest.
+@derive(Eq, Show)
+pub struct CanonicalAsset {
+    pub kind: AssetKind
+    pub stable_id: str
+    pub version: u32
+    pub canonical_bytes: Vec<u8>
+    pub digest: [u8; 32]
+    pub digest_u64: u64
+}
+
+/// Builds a `CanonicalAsset` from canonical serialized payload bytes (e.g., sorted glyph
+/// coverage rows or normalized SVG path commands).
+pub fn CanonicalAsset.from_bytes(
+    kind: AssetKind,
+    stable_id: str,
+    version: u32,
+    canonical_bytes: Vec<u8>,
+) -> CanonicalAsset {
+    let b = std.bytes.Bytes.with_capacity(canonical_bytes.len() + stable_id.len() + 16)
+    b.push_str("bt-asset-v1:")
+    b.push_byte(asset_kind_tag(kind))
+    b.push_u32_le(version)
+    b.push_u32_le(stable_id.len().to_u32())
+    b.push_str(stable_id)
+    b.push_bytes(canonical_bytes)
+    let digest = std.hash.blake3(b.view_of())
+    let digest_u64 = digest32_to_u64(digest)
+    CanonicalAsset {
+        kind
+        stable_id: stable_id.clone()
+        version
+        canonical_bytes: canonical_bytes.clone()
+        digest
+        digest_u64
+    }
+}
+
+/// Returns the compact `AssetDigestRef` for `StreamStart` encoding.
+pub fn CanonicalAsset.digest_ref(asset: view CanonicalAsset) -> AssetDigestRef {
+    AssetDigestRef {
+        kind: asset.kind
+        stable_id: asset.stable_id.clone()
+        version: asset.version
+        digest: asset.digest
+        digest_u64: asset.digest_u64
+    }
+}
+
+/// Builds a canonical font-coverage table from `(codepoint, width_milli, coverage_mask)` entries,
+/// sorting by codepoint so machine/font-loader enumeration order cannot affect the digest.
+pub fn build_canonical_font_coverage_asset(
+    stable_id: str,
+    version: u32,
+    entries: [(u32, u16, u64)],
+) -> CanonicalAsset {
+    let sorted = entries.to_vec()
+    sorted.sort_by { a, b =>
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+    }
+    let b = std.bytes.Bytes.with_capacity(sorted.len() * 14 + 4)
+    b.push_u32_le(sorted.len().to_u32())
+    for i in 0..sorted.len() {
+        let (cp, width, mask) = sorted[i]
+        b.push_u32_le(cp)
+        b.push_u16_le(width)
+        b.push_u64_le(mask)
+    }
+    CanonicalAsset.from_bytes(.FontCoverageTable, stable_id, version, b.into_vec())
+}
+
+/// Builds a canonical SVG geometry asset from integer milli-unit path commands
+/// `(cmd_tag, x_milli, y_milli)` so vector rasterization geometry is portable across clients.
+pub fn build_canonical_svg_geometry_asset(
+    stable_id: str,
+    version: u32,
+    commands: [(u8, i64, i64)],
+) -> CanonicalAsset {
+    let b = std.bytes.Bytes.with_capacity(commands.len() * 17 + 4)
+    b.push_u32_le(commands.len().to_u32())
+    for i in 0..commands.len() {
+        let (cmd, x, y) = commands[i]
+        b.push_byte(cmd)
+        b.push_u64_le(x.to_u64())
+        b.push_u64_le(y.to_u64())
+    }
+    CanonicalAsset.from_bytes(.SvgGeometryPath, stable_id, version, b.into_vec())
+}
+
+/// Local registry of available effect packages and canonical machine-independent assets.
+pub struct AssetRegistry {
+    priv assets: Vec<CanonicalAsset>
+}
+
+pub fn AssetRegistry.new() -> AssetRegistry {
+    AssetRegistry { assets: [] }
+}
+
+pub fn AssetRegistry.register(mut reg: AssetRegistry, move asset: CanonicalAsset) {
+    for i in 0..reg.assets.len() {
+        if reg.assets[i].stable_id == asset.stable_id && reg.assets[i].version == asset.version {
+            reg.assets[i] = move asset
+            return
+        }
+    }
+    reg.assets.push(move asset)
+}
+
+pub fn AssetRegistry.len(reg: view AssetRegistry) -> u64 { reg.assets.len() }
+
+/// Returns `Some(missing_digest_u64)` for the first required `AssetDigestRef` absent from `reg`,
+/// or `None` when every required asset matches with an exact 32-byte BLAKE3 digest.
+pub fn AssetRegistry.find_first_missing(
+    reg: view AssetRegistry,
+    required: [AssetDigestRef],
+) -> Option<u64> {
+    for i in 0..required.len() {
+        let req = required[i]
+        let found = for j in 0..reg.assets.len() {
+            let a = reg.assets[j]
+            if a.kind == req.kind
+                && a.stable_id == req.stable_id
+                && a.version == req.version
+                && a.digest == req.digest
+            {
+                break true
+            }
+        } else {
+            false
+        }
+        if !found {
+            return .Some(req.digest_u64)
+        }
+    }
+    .None
+}
+
+/// Verifies every required `AssetDigestRef` from a `StreamStart` exists locally with an exact
+/// 32-byte BLAKE3 digest match; fails `Error.MissingPackage` if any package/asset is unavailable.
+pub fn AssetRegistry.verify_required(
+    reg: view AssetRegistry,
+    required: [AssetDigestRef],
+) -> () fails { Error } {
+    if reg.find_first_missing(required) is .Some(missing_digest) {
+        fail Error.MissingPackage { package_digest: missing_digest }
+    }
+}
+
+@inline
+pub fn asset_kind_tag(kind: AssetKind) -> u8 {
+    match kind {
+        .EffectPackage => 1
+        .FontCoverageTable => 2
+        .SvgGeometryPath => 3
+        .PaletteLut => 4
+    }
+}
+
+pub fn asset_kind_from_tag(tag: u8, at: u64) -> AssetKind fails { Error } {
+    match tag {
+        1 => .EffectPackage
+        2 => .FontCoverageTable
+        3 => .SvgGeometryPath
+        4 => .PaletteLut
+        _ => fail Error.CodecFault { at, message: "unknown asset kind tag" }
+    }
+}

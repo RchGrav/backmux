@@ -1,0 +1,435 @@
+/// Binary encoders & decoders for `InputPayload` and `CheckpointSnapshot` (`TIMING.md` §T2).
+namespace bt
+
+pub fn encode_payload(mut b: std.bytes.Bytes, p: InputPayload) {
+    match p {
+        .SupportRemoved { target_id } => {
+            b.push_byte(1)
+            push_varint_u64(mut b, target_id.to_u64())
+        }
+        .Impulse { target_id, vx_milli, vy_milli } => {
+            b.push_byte(2)
+            push_varint_u64(mut b, target_id.to_u64())
+            push_varint_i64(mut b, vx_milli)
+            push_varint_i64(mut b, vy_milli)
+        }
+        .Release { target_id } => {
+            b.push_byte(3)
+            push_varint_u64(mut b, target_id.to_u64())
+        }
+        .Pointer { kind, view_id, col_milli, row_milli } => {
+            b.push_byte(4)
+            b.push_byte(pointer_kind_tag(kind))
+            push_varint_u64(mut b, view_id.to_u64())
+            push_varint_i64(mut b, col_milli)
+            push_varint_i64(mut b, row_milli)
+        }
+        .Weather { wind_milli, precip_rate_milli } => {
+            b.push_byte(5)
+            push_varint_i64(mut b, wind_milli)
+            push_varint_u64(mut b, precip_rate_milli.to_u64())
+        }
+        .LayoutSupport { cols, rows, region_id } => {
+            b.push_byte(6)
+            push_varint_u64(mut b, cols.to_u64())
+            push_varint_u64(mut b, rows.to_u64())
+            push_varint_u64(mut b, region_id.to_u64())
+        }
+        .QualityChange { tier, max_particles } => {
+            b.push_byte(7)
+            b.push_byte(tier)
+            push_varint_u64(mut b, max_particles.to_u64())
+        }
+        .PlanTransaction { plan_id, op_code, arg } => {
+            b.push_byte(8)
+            push_varint_u64(mut b, plan_id.to_u64())
+            push_varint_u64(mut b, op_code.to_u64())
+            push_varint_i64(mut b, arg)
+        }
+        .ResolvedPick { view_id, target_id, uv_u_milli, uv_v_milli } => {
+            b.push_byte(9)
+            push_varint_u64(mut b, view_id.to_u64())
+            push_varint_u64(mut b, target_id.to_u64())
+            push_varint_u64(mut b, uv_u_milli.to_u64())
+            push_varint_u64(mut b, uv_v_milli.to_u64())
+        }
+    }
+}
+
+pub fn decode_payload(mut r: BinReader) -> InputPayload fails { Error } {
+    let tag = read_u8(mut r)?
+    match tag {
+        1 => .SupportRemoved { target_id: read_varint_u64(mut r)?.to_u32() }
+        2 => .Impulse {
+            target_id: read_varint_u64(mut r)?.to_u32()
+            vx_milli: read_varint_i64(mut r)?
+            vy_milli: read_varint_i64(mut r)?
+        }
+        3 => .Release { target_id: read_varint_u64(mut r)?.to_u32() }
+        4 => {
+            let k = pointer_kind_from_tag(read_u8(mut r)?, r.pos)?
+            .Pointer {
+                kind: k
+                view_id: read_varint_u64(mut r)?.to_u32()
+                col_milli: read_varint_i64(mut r)?
+                row_milli: read_varint_i64(mut r)?
+            }
+        }
+        5 => .Weather {
+            wind_milli: read_varint_i64(mut r)?
+            precip_rate_milli: read_varint_u64(mut r)?.to_u32()
+        }
+        6 => .LayoutSupport {
+            cols: read_varint_u64(mut r)?.to_u32()
+            rows: read_varint_u64(mut r)?.to_u32()
+            region_id: read_varint_u64(mut r)?.to_u32()
+        }
+        7 => .QualityChange {
+            tier: read_u8(mut r)?
+            max_particles: read_varint_u64(mut r)?.to_u32()
+        }
+        8 => .PlanTransaction {
+            plan_id: read_varint_u64(mut r)?.to_u32()
+            op_code: read_varint_u64(mut r)?.to_u32()
+            arg: read_varint_i64(mut r)?
+        }
+        9 => .ResolvedPick {
+            view_id: read_varint_u64(mut r)?.to_u32()
+            target_id: read_varint_u64(mut r)?.to_u32()
+            uv_u_milli: read_varint_u64(mut r)?.to_u32()
+            uv_v_milli: read_varint_u64(mut r)?.to_u32()
+        }
+        _ => fail Error.CodecFault { at: r.pos, message: "unknown payload tag" }
+    }
+}
+
+pub fn encode_snapshot(mut b: std.bytes.Bytes, s: view CheckpointSnapshot) {
+    push_varint_u64(mut b, s.session_id)
+    push_varint_u64(mut b, s.stream_epoch)
+    push_varint_u64(mut b, s.cut_ns)
+    push_varint_u64(mut b, s.committed_tick)
+    b.push_byte(boundary_phase_tag(s.boundary_phase))
+    push_varint_u64(mut b, s.last_contiguous_seq)
+    push_varint_u64(mut b, s.required_terminal_rev)
+
+    push_varint_u64(mut b, s.source_refs.len())
+    for i in 0..s.source_refs.len() {
+        push_varint_u64(mut b, s.source_refs[i].stream_id.to_u64())
+        push_varint_u64(mut b, s.source_refs[i].revision)
+    }
+
+    push_varint_u64(mut b, s.phase_clock.rate_p)
+    push_varint_u64(mut b, s.phase_clock.rate_q)
+    push_varint_u64(mut b, s.phase_clock.phase_q)
+    b.push_u64_le(s.phase_clock.remainder_lo)
+    b.push_u64_le(s.phase_clock.remainder_hi)
+    push_varint_u64(mut b, s.phase_clock.total_steps)
+    push_varint_u64(mut b, s.phase_clock.elapsed_ns)
+    b.push_byte(if s.phase_clock.paused { 1 } else { 0 })
+
+    b.push_byte(1)
+    b.push_u64_le(s.rng.root_seed)
+    push_varint_u64(mut b, s.rng.streams.len())
+    for i in 0..s.rng.streams.len() {
+        let st = s.rng.streams[i]
+        push_varint_u64(mut b, st.domain_id.to_u64())
+        push_varint_u64(mut b, st.stable_id)
+        b.push_u64_le(st.key)
+        push_varint_u64(mut b, st.counter)
+    }
+
+    push_varint_i64(mut b, s.operator.wind_milli)
+    push_varint_u64(mut b, s.operator.precip_rate_milli.to_u64())
+    push_varint_i64(mut b, s.operator.gravity_milli)
+    b.push_byte(s.operator.quality_tier)
+    push_varint_u64(mut b, s.operator.max_particles.to_u64())
+    push_varint_u64(mut b, s.operator.active_plan_id.to_u64())
+    push_varint_i64(mut b, s.operator.plan_accumulator)
+    push_varint_u64(mut b, s.operator.world_cols.to_u64())
+    push_varint_u64(mut b, s.operator.world_rows.to_u64())
+    push_varint_u64(mut b, s.operator.next_entity_id)
+    push_varint_u64(mut b, s.operator.applied_input_count)
+    push_varint_u64(mut b, s.operator.derived_impulse_count)
+    push_varint_u64(mut b, s.operator.fluid_cells.len())
+    for i in 0..s.operator.fluid_cells.len() {
+        push_varint_i64(mut b, s.operator.fluid_cells[i])
+    }
+
+    push_varint_u64(mut b, s.particles.len())
+    for i in 0..s.particles.len() {
+        let p = s.particles[i]
+        push_varint_u64(mut b, p.id)
+        push_varint_u64(mut b, p.target_id.to_u64())
+        b.push_byte(p.kind)
+        push_varint_i64(mut b, p.pos_x_subcell)
+        push_varint_i64(mut b, p.pos_y_subcell)
+        push_varint_i64(mut b, p.vel_x_milli)
+        push_varint_i64(mut b, p.vel_y_milli)
+        push_varint_u64(mut b, p.mass_milli.to_u64())
+        push_varint_u64(mut b, p.ttl_ticks.to_u64())
+        b.push_byte(p.flags)
+    }
+
+    push_varint_u64(mut b, s.sleeping_stock.len())
+    for i in 0..s.sleeping_stock.len() {
+        let sl = s.sleeping_stock[i]
+        push_varint_u64(mut b, sl.id)
+        push_varint_u64(mut b, sl.target_id.to_u64())
+        b.push_byte(sl.kind)
+        push_varint_i64(mut b, sl.col_milli)
+        push_varint_i64(mut b, sl.row_milli)
+        push_varint_i64(mut b, sl.rest_energy_milli)
+        push_varint_i64(mut b, sl.wake_threshold_milli)
+    }
+
+    push_varint_u64(mut b, s.constraints.len())
+    for i in 0..s.constraints.len() {
+        let c = s.constraints[i]
+        push_varint_u64(mut b, c.id)
+        push_varint_u64(mut b, c.target_id.to_u64())
+        b.push_byte(c.kind)
+        push_varint_i64(mut b, c.anchor_x_subcell)
+        push_varint_i64(mut b, c.anchor_y_subcell)
+        push_varint_u64(mut b, c.stiffness_milli.to_u64())
+        b.push_byte(if c.active { 1 } else { 0 })
+    }
+
+    push_varint_u64(mut b, s.pending_work.len())
+    for i in 0..s.pending_work.len() {
+        let w = s.pending_work[i]
+        push_varint_u64(mut b, w.work_id)
+        push_varint_u64(mut b, w.due_tick)
+        b.push_byte(w.op_kind)
+        push_varint_u64(mut b, w.target_id.to_u64())
+        push_varint_i64(mut b, w.arg_a)
+        push_varint_i64(mut b, w.arg_b)
+    }
+
+    push_varint_u64(mut b, s.pending_inputs.len())
+    for i in 0..s.pending_inputs.len() {
+        let inp = s.pending_inputs[i]
+        push_varint_u64(mut b, inp.stream_epoch)
+        push_varint_u64(mut b, inp.sequence)
+        push_varint_u64(mut b, inp.accepted_ns)
+        push_varint_u64(mut b, inp.arrival_ns)
+        b.push_byte(time_unit_tag(inp.declared_unit))
+        push_varint_u64(mut b, inp.first_eligible_tick)
+        push_varint_u64(mut b, inp.target_id.to_u64())
+        push_varint_u64(mut b, inp.source_revision)
+        push_varint_u64(mut b, inp.atomic_group)
+        encode_payload(mut b, inp.payload)
+    }
+
+    push_varint_u64(mut b, s.pointer_trackers.len())
+    for i in 0..s.pointer_trackers.len() {
+        let tr = s.pointer_trackers[i]
+        push_varint_u64(mut b, tr.view_id.to_u64())
+        push_varint_u64(mut b, tr.target_id.to_u64())
+        push_varint_u64(mut b, tr.last_accepted_ns)
+        push_varint_i64(mut b, tr.last_col_milli)
+        push_varint_i64(mut b, tr.last_row_milli)
+        b.push_byte(tr.button_mask)
+    }
+
+    for i in 0..32 {
+        b.push_byte(s.state_digest[i])
+    }
+}
+
+pub fn decode_snapshot(mut r: BinReader) -> CheckpointSnapshot fails { Error } {
+    let session_id = read_varint_u64(mut r)?
+    let stream_epoch = read_varint_u64(mut r)?
+    let cut_ns = read_varint_u64(mut r)?
+    let committed_tick = read_varint_u64(mut r)?
+    let boundary_phase = boundary_phase_from_tag(read_u8(mut r)?, r.pos)?
+    let last_contiguous_seq = read_varint_u64(mut r)?
+    let required_terminal_rev = read_varint_u64(mut r)?
+
+    let sr_len = read_varint_u64(mut r)?
+    let source_refs: Vec<SourceRevisionRef> = Vec.with_capacity(sr_len)
+    for _ in 0..sr_len {
+        let sid = read_varint_u64(mut r)?.to_u32()
+        let rev = read_varint_u64(mut r)?
+        source_refs.push(SourceRevisionRef { stream_id: sid, revision: rev })
+    }
+
+    let phase_clock = PhaseCheckpoint {
+        rate_p: read_varint_u64(mut r)?
+        rate_q: read_varint_u64(mut r)?
+        phase_q: read_varint_u64(mut r)?
+        remainder_lo: read_u64_le(mut r)?
+        remainder_hi: read_u64_le(mut r)?
+        total_steps: read_varint_u64(mut r)?
+        elapsed_ns: read_varint_u64(mut r)?
+        paused: read_u8(mut r)? != 0
+    }
+
+    if read_u8(mut r)? != 1 {
+        fail Error.CodecFault { at: r.pos, message: "unsupported RNG algorithm tag" }
+    }
+    let root_seed = read_u64_le(mut r)?
+    let st_len = read_varint_u64(mut r)?
+    let streams: Vec<RngStreamState> = Vec.with_capacity(st_len)
+    for _ in 0..st_len {
+        streams.push(RngStreamState {
+            domain_id: read_varint_u64(mut r)?.to_u32()
+            stable_id: read_varint_u64(mut r)?
+            key: read_u64_le(mut r)?
+            counter: read_varint_u64(mut r)?
+        })
+    }
+
+    let wind_milli = read_varint_i64(mut r)?
+    let precip_rate_milli = read_varint_u64(mut r)?.to_u32()
+    let gravity_milli = read_varint_i64(mut r)?
+    let quality_tier = read_u8(mut r)?
+    let max_particles = read_varint_u64(mut r)?.to_u32()
+    let active_plan_id = read_varint_u64(mut r)?.to_u32()
+    let plan_accumulator = read_varint_i64(mut r)?
+    let world_cols = read_varint_u64(mut r)?.to_u32()
+    let world_rows = read_varint_u64(mut r)?.to_u32()
+    let next_entity_id = read_varint_u64(mut r)?
+    let applied_input_count = read_varint_u64(mut r)?
+    let derived_impulse_count = read_varint_u64(mut r)?
+    let fl_len = read_varint_u64(mut r)?
+    let fluid_cells: Vec<i64> = Vec.with_capacity(fl_len)
+    for _ in 0..fl_len {
+        fluid_cells.push(read_varint_i64(mut r)?)
+    }
+
+    let p_len = read_varint_u64(mut r)?
+    let particles: Vec<ParticleState> = Vec.with_capacity(p_len)
+    for _ in 0..p_len {
+        particles.push(ParticleState {
+            id: read_varint_u64(mut r)?
+            target_id: read_varint_u64(mut r)?.to_u32()
+            kind: read_u8(mut r)?
+            pos_x_subcell: read_varint_i64(mut r)?
+            pos_y_subcell: read_varint_i64(mut r)?
+            vel_x_milli: read_varint_i64(mut r)?
+            vel_y_milli: read_varint_i64(mut r)?
+            mass_milli: read_varint_u64(mut r)?.to_u32()
+            ttl_ticks: read_varint_u64(mut r)?.to_u32()
+            flags: read_u8(mut r)?
+        })
+    }
+
+    let sl_len = read_varint_u64(mut r)?
+    let sleeping_stock: Vec<SleepingStockItem> = Vec.with_capacity(sl_len)
+    for _ in 0..sl_len {
+        sleeping_stock.push(SleepingStockItem {
+            id: read_varint_u64(mut r)?
+            target_id: read_varint_u64(mut r)?.to_u32()
+            kind: read_u8(mut r)?
+            col_milli: read_varint_i64(mut r)?
+            row_milli: read_varint_i64(mut r)?
+            rest_energy_milli: read_varint_i64(mut r)?
+            wake_threshold_milli: read_varint_i64(mut r)?
+        })
+    }
+
+    let c_len = read_varint_u64(mut r)?
+    let constraints: Vec<ConstraintState> = Vec.with_capacity(c_len)
+    for _ in 0..c_len {
+        constraints.push(ConstraintState {
+            id: read_varint_u64(mut r)?
+            target_id: read_varint_u64(mut r)?.to_u32()
+            kind: read_u8(mut r)?
+            anchor_x_subcell: read_varint_i64(mut r)?
+            anchor_y_subcell: read_varint_i64(mut r)?
+            stiffness_milli: read_varint_u64(mut r)?.to_u32()
+            active: read_u8(mut r)? != 0
+        })
+    }
+
+    let w_len = read_varint_u64(mut r)?
+    let pending_work: Vec<PendingWorkItem> = Vec.with_capacity(w_len)
+    for _ in 0..w_len {
+        pending_work.push(PendingWorkItem {
+            work_id: read_varint_u64(mut r)?
+            due_tick: read_varint_u64(mut r)?
+            op_kind: read_u8(mut r)?
+            target_id: read_varint_u64(mut r)?.to_u32()
+            arg_a: read_varint_i64(mut r)?
+            arg_b: read_varint_i64(mut r)?
+        })
+    }
+
+    let pi_len = read_varint_u64(mut r)?
+    let pending_inputs: Vec<StampedInput> = Vec.with_capacity(pi_len)
+    for _ in 0..pi_len {
+        let ep = read_varint_u64(mut r)?
+        let sq = read_varint_u64(mut r)?
+        let acc = read_varint_u64(mut r)?
+        let arr = read_varint_u64(mut r)?
+        let du = time_unit_from_tag(read_u8(mut r)?, r.pos)?
+        let fet = read_varint_u64(mut r)?
+        let tid = read_varint_u64(mut r)?.to_u32()
+        let srev = read_varint_u64(mut r)?
+        let grp = read_varint_u64(mut r)?
+        let pl = decode_payload(mut r)?
+        pending_inputs.push(StampedInput {
+            stream_epoch: ep
+            sequence: sq
+            accepted_ns: acc
+            arrival_ns: arr
+            declared_unit: du
+            beat_pos: beat_divmod(acc)
+            first_eligible_tick: fet
+            target_id: tid
+            source_revision: srev
+            atomic_group: grp
+            payload: pl
+        })
+    }
+
+    let pt_len = read_varint_u64(mut r)?
+    let pointer_trackers: Vec<PointerTrackerState> = Vec.with_capacity(pt_len)
+    for _ in 0..pt_len {
+        pointer_trackers.push(PointerTrackerState {
+            view_id: read_varint_u64(mut r)?.to_u32()
+            target_id: read_varint_u64(mut r)?.to_u32()
+            last_accepted_ns: read_varint_u64(mut r)?
+            last_col_milli: read_varint_i64(mut r)?
+            last_row_milli: read_varint_i64(mut r)?
+            button_mask: read_u8(mut r)?
+        })
+    }
+
+    let state_digest = read_bytes32(mut r)?
+    CheckpointSnapshot {
+        session_id
+        stream_epoch
+        cut_ns
+        committed_tick
+        boundary_phase
+        last_contiguous_seq
+        required_terminal_rev
+        source_refs
+        phase_clock
+        rng: RngBank { algorithm: .Blake3SplitMix64V1, root_seed, streams }
+        operator: OperatorState {
+            wind_milli
+            precip_rate_milli
+            gravity_milli
+            quality_tier
+            max_particles
+            active_plan_id
+            plan_accumulator
+            world_cols
+            world_rows
+            next_entity_id
+            applied_input_count
+            derived_impulse_count
+            fluid_cells
+        }
+        particles
+        sleeping_stock
+        constraints
+        pending_work
+        pending_inputs
+        pointer_trackers
+        state_digest
+        state_digest_u64: digest32_to_u64(state_digest)
+    }
+}

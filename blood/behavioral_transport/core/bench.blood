@@ -47,3 +47,43 @@ pub fn bench_ingress_stamp_and_commit(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+pub fn bench_bt2_sidecar_roundtrip(mut b: std.perf.Bencher) -> u64 {
+    let sim = BehavioralSim.new(1, 1, RATE_240_HZ, DEFAULT_WORLD_SPEC, 0xB720_0001u64)
+    let cp = sim.capture_checkpoint()
+    let recs: Vec<BehaviorRecord> = [
+        .ActiveInput(ActiveInputRecord {
+            key: RecordKey { session_id: 1, stream_epoch: 1, sequence: 1 }
+            beat_pos: BeatPosition { beat: 1, offset_ns: 1_000_000 }
+            arrival_ns: 63_500_000
+            declared_unit: .Nanoseconds
+            target_id: 1
+            first_eligible_tick: 16
+            effective_tick: 16
+            boundary_phase: .PreBoundaryInputs
+            source_revision: 1
+            atomic_group: 1
+            payload_ref_id: 0
+            payload: .Impulse { target_id: 1, vx_milli: 1200, vy_milli: -200 }
+        }),
+        .Progress(ProgressRecord {
+            key: RecordKey { session_id: 1, stream_epoch: 1, sequence: 2 }
+            committed_beat_pos: BeatPosition { beat: 1, offset_ns: 500_000 }
+            last_contiguous_seq: 1
+            committed_tick: 16
+            required_source_revisions: [SourceRevisionRef { stream_id: 0, revision: 1 }]
+        }),
+        .Checkpoint(CheckpointRecord {
+            key: RecordKey { session_id: 1, stream_epoch: 1, sequence: 3 }
+            cut_beat_pos: BeatPosition { beat: 2, offset_ns: 0 }
+            snapshot: cp
+        }),
+    ]
+    let acc: u64 = 0
+    while b.step() {
+        let (bytes, _) = encode_sidecar(recs, true)
+        let .Ok(dec) = (try decode_sidecar(bytes)) else { return acc }
+        acc = acc.wrapping_add(bytes.len()).wrapping_add(dec.len())
+    }
+    acc
+}

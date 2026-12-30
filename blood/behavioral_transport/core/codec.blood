@@ -1,0 +1,570 @@
+/// Beat-grouped zstd-compressed compact binary sidecar codec (`BTSC`) AND live multiplexed
+/// wire channel codec (`BTWF`) decoding to identical ordered `BehaviorRecord`s (`TIMING.md` §T2).
+///
+/// Key invariants:
+/// - Empty / detached streams emit exact `0 B`.
+/// - Silent / idle beats emit exact `0 B` (only active beats appear in beat groups).
+/// - `beat`, `offset_ns`, and `sequence` are encoded losslessly and independently via signed
+///   zigzag varint deltas (NEVER unsigned saturating deltas!), preserving inverted `sequence`
+///   vs `offset_ns` order across interleaved `ActiveInput` and `Progress` records.
+namespace bt
+
+pub const SIDECAR_MAGIC: u32 = 0x4353_5442 // "BTSC" LE
+pub const WIRE_MAGIC: u32 = 0x4657_5442    // "BTWF" LE
+pub const CODEC_FORMAT_VERSION: u8 = 1
+pub const FLAG_ZSTD_COMPRESSED: u8 = 1
+
+/// Multiplexed wire channel IDs (strictly separated from PTY/VT terminal channel 0).
+pub const WIRE_CHANNEL_INPUT: u8 = 1
+pub const WIRE_CHANNEL_PROGRESS: u8 = 2
+pub const WIRE_CHANNEL_CHECKPOINT: u8 = 3
+pub const WIRE_CHANNEL_CONTROL: u8 = 4
+
+priv const TAG_STREAM_START: u8 = 1
+priv const TAG_ACTIVE_INPUT: u8 = 2
+priv const TAG_PROGRESS: u8 = 3
+priv const TAG_CHECKPOINT: u8 = 4
+
+priv fn encode_record_body(
+    mut b: std.bytes.Bytes,
+    rec: view BehaviorRecord,
+    payload_dict: [InputPayload],
+    mut acct: TrafficAccounting,
+) {
+    let start_len = b.len()
+    match rec {
+        .StreamStart(r) => {
+            b.push_byte(TAG_STREAM_START)
+            push_varint_u64(mut b, r.timeline_id)
+            push_varint_u64(mut b, r.origin_ns)
+            push_varint_u64(mut b, r.semantics_version.to_u64())
+            push_varint_u64(mut b, r.package_digests.len())
+            for i in 0..r.package_digests.len() {
+                let d = r.package_digests[i]
+                b.push_byte(asset_kind_tag(d.kind))
+                push_str_lp(mut b, d.stable_id)
+                push_varint_u64(mut b, d.version.to_u64())
+                for k in 0..32 {
+                    b.push_byte(d.digest[k])
+                }
+            }
+            push_varint_u64(mut b, r.world.cols.to_u64())
+            push_varint_u64(mut b, r.world.rows.to_u64())
+            push_varint_u64(mut b, r.world.cell_width_um.to_u64())
+            push_varint_u64(mut b, r.world.cell_height_um.to_u64())
+            push_varint_u64(mut b, r.world.unit_scale_milli.to_u64())
+            push_varint_u64(mut b, r.arithmetic.fixed_point_scale.to_u64())
+            b.push_byte(match r.arithmetic.rounding { .TruncZero => 0, .FloorNegInf => 1, .HalfEven => 2 })
+            b.push_byte(match r.arithmetic.overflow { .CheckedError => 0, .Saturating => 1 })
+            b.push_byte(1)
+            push_varint_u64(mut b, r.sim_rate.numerator())
+            push_varint_u64(mut b, r.sim_rate.denominator_q())
+            push_varint_u64(mut b, r.beat_ns)
+            b.push_byte(1)
+            b.push_u64_le(r.rng_root_seed)
+            acct.control_bytes += b.len() - start_len
+        }
+        .ActiveInput(r) => {
+            b.push_byte(TAG_ACTIVE_INPUT)
+            push_signed_u64_delta(mut b, r.arrival_ns, beat_to_ns(r.beat_pos) ?? 0)
+            b.push_byte(time_unit_tag(r.declared_unit))
+            push_varint_u64(mut b, r.target_id.to_u64())
+            push_varint_u64(mut b, r.first_eligible_tick)
+            push_signed_u64_delta(mut b, r.effective_tick, r.first_eligible_tick)
+            b.push_byte(boundary_phase_tag(r.boundary_phase))
+            push_varint_u64(mut b, r.source_revision)
+            push_varint_u64(mut b, r.atomic_group)
+            push_varint_u64(mut b, r.payload_ref_id.to_u64())
+            let dict_idx: u64 = 0
+            for i in 0..payload_dict.len() {
+                if payload_dict[i] == r.payload {
+                    dict_idx = i + 1
+                    break
+                }
+            }
+            push_varint_u64(mut b, dict_idx)
+            if dict_idx == 0 {
+                encode_payload(mut b, r.payload)
+            } else {
+                acct.payload_dict_hits += 1
+            }
+            acct.input_bytes += b.len() - start_len
+        }
+        .Progress(r) => {
+            b.push_byte(TAG_PROGRESS)
+            push_varint_u64(mut b, r.last_contiguous_seq)
+            push_varint_u64(mut b, r.committed_tick)
+            push_varint_u64(mut b, r.required_source_revisions.len())
+            for i in 0..r.required_source_revisions.len() {
+                push_varint_u64(mut b, r.required_source_revisions[i].stream_id.to_u64())
+                push_varint_u64(mut b, r.required_source_revisions[i].revision)
+            }
+            acct.progress_bytes += b.len() - start_len
+        }
+        .Checkpoint(r) => {
+            b.push_byte(TAG_CHECKPOINT)
+            encode_snapshot(mut b, r.snapshot)
+            acct.checkpoint_bytes += b.len() - start_len
+        }
+    }
+}
+
+priv fn decode_record_body(
+    mut r: BinReader,
+    key: RecordKey,
+    beat_pos: BeatPosition,
+    payload_dict: [InputPayload],
+) -> BehaviorRecord fails { Error } {
+    let tag = read_u8(mut r)?
+    match tag {
+        TAG_STREAM_START => {
+            let timeline_id = read_varint_u64(mut r)?
+            let origin_ns = read_varint_u64(mut r)?
+            let semantics_version = read_varint_u64(mut r)?.to_u32()
+            let pd_len = read_varint_u64(mut r)?
+            let package_digests: Vec<AssetDigestRef> = Vec.with_capacity(pd_len)
+            for _ in 0..pd_len {
+                let kind = asset_kind_from_tag(read_u8(mut r)?, r.pos)?
+                let stable_id = read_str_lp(mut r)?
+                let version = read_varint_u64(mut r)?.to_u32()
+                let digest = read_bytes32(mut r)?
+                package_digests.push(AssetDigestRef {
+                    kind
+                    stable_id
+                    version
+                    digest
+                    digest_u64: digest32_to_u64(digest)
+                })
+            }
+            let world = WorldSpec {
+                cols: read_varint_u64(mut r)?.to_u32()
+                rows: read_varint_u64(mut r)?.to_u32()
+                cell_width_um: read_varint_u64(mut r)?.to_u32()
+                cell_height_um: read_varint_u64(mut r)?.to_u32()
+                unit_scale_milli: read_varint_u64(mut r)?.to_u32()
+            }
+            let fp_scale = read_varint_u64(mut r)?.to_u32()
+            let rounding = match read_u8(mut r)? {
+                0 => RoundingMode.TruncZero
+                1 => RoundingMode.FloorNegInf
+                2 => RoundingMode.HalfEven
+                _ => fail Error.CodecFault { at: r.pos, message: "unknown rounding mode" }
+            }
+            let overflow = match read_u8(mut r)? {
+                0 => OverflowMode.CheckedError
+                1 => OverflowMode.Saturating
+                _ => fail Error.CodecFault { at: r.pos, message: "unknown overflow mode" }
+            }
+            if read_u8(mut r)? != 1 {
+                fail Error.CodecFault { at: r.pos, message: "unsupported transcendental policy" }
+            }
+            let rate_p = read_varint_u64(mut r)?
+            let rate_q = read_varint_u64(mut r)?
+            let sim_rate = RationalRate.new(rate_p, rate_q)?
+            let beat_ns = read_varint_u64(mut r)?
+            if read_u8(mut r)? != 1 {
+                fail Error.CodecFault { at: r.pos, message: "unsupported RNG algorithm" }
+            }
+            let rng_root_seed = read_u64_le(mut r)?
+            .StreamStart(StreamStartRecord {
+                key
+                timeline_id
+                origin_ns
+                semantics_version
+                package_digests
+                world
+                arithmetic: ArithmeticPolicy {
+                    fixed_point_scale: fp_scale
+                    rounding
+                    overflow
+                    transcendental: .FixedCordicLutV1
+                }
+                sim_rate
+                beat_ns
+                rng_algorithm: .Blake3SplitMix64V1
+                rng_root_seed
+            })
+        }
+        TAG_ACTIVE_INPUT => {
+            let base_ns = beat_to_ns(beat_pos)?
+            let arrival_ns = read_signed_u64_delta(mut r, base_ns)?
+            let declared_unit = time_unit_from_tag(read_u8(mut r)?, r.pos)?
+            let target_id = read_varint_u64(mut r)?.to_u32()
+            let first_eligible_tick = read_varint_u64(mut r)?
+            let effective_tick = read_signed_u64_delta(mut r, first_eligible_tick)?
+            let boundary_phase = boundary_phase_from_tag(read_u8(mut r)?, r.pos)?
+            let source_revision = read_varint_u64(mut r)?
+            let atomic_group = read_varint_u64(mut r)?
+            let payload_ref_id = read_varint_u64(mut r)?.to_u32()
+            let dict_idx = read_varint_u64(mut r)?
+            let payload = if dict_idx == 0 {
+                decode_payload(mut r)?
+            } else {
+                if dict_idx > payload_dict.len() {
+                    fail Error.CodecFault { at: r.pos, message: "payload dictionary index out of bounds" }
+                }
+                payload_dict[dict_idx - 1]
+            }
+            .ActiveInput(ActiveInputRecord {
+                key
+                beat_pos
+                arrival_ns
+                declared_unit
+                target_id
+                first_eligible_tick
+                effective_tick
+                boundary_phase
+                source_revision
+                atomic_group
+                payload_ref_id
+                payload
+            })
+        }
+        TAG_PROGRESS => {
+            let last_contiguous_seq = read_varint_u64(mut r)?
+            let committed_tick = read_varint_u64(mut r)?
+            let sr_len = read_varint_u64(mut r)?
+            let req_revs: Vec<SourceRevisionRef> = Vec.with_capacity(sr_len)
+            for _ in 0..sr_len {
+                let sid = read_varint_u64(mut r)?.to_u32()
+                let rev = read_varint_u64(mut r)?
+                req_revs.push(SourceRevisionRef { stream_id: sid, revision: rev })
+            }
+            .Progress(ProgressRecord {
+                key
+                committed_beat_pos: beat_pos
+                last_contiguous_seq
+                committed_tick
+                required_source_revisions: req_revs
+            })
+        }
+        TAG_CHECKPOINT => {
+            let snap = decode_snapshot(mut r)?
+            .Checkpoint(CheckpointRecord {
+                key
+                cut_beat_pos: beat_pos
+                snapshot: snap
+            })
+        }
+        _ => fail Error.CodecFault { at: r.pos, message: "unknown behavior record tag" }
+    }
+}
+
+/// Encodes `records` into a beat-grouped, signed-zigzag delta-coded, zstd-compressed compact
+/// sidecar chunk (`BTSC`). Returns exact `0 B` (`[]`) when `records.is_empty()`!
+pub fn encode_sidecar(
+    records: [BehaviorRecord],
+    use_zstd: bool,
+) -> (Vec<u8>, TrafficAccounting) {
+    let acct = TrafficAccounting.zero()
+    if records.len() == 0 {
+        return ([], acct)
+    }
+    let payload_dict: Vec<InputPayload> = []
+    for i in 0..records.len() {
+        if records[i] is .ActiveInput(inp) {
+            let count: u64 = 0
+            for j in 0..records.len() {
+                if records[j] is .ActiveInput(other) && other.payload == inp.payload {
+                    count += 1
+                }
+            }
+            if count >= 2 && !payload_dict.contains(inp.payload) && payload_dict.len() < 64 {
+                payload_dict.push(inp.payload)
+            }
+        }
+    }
+
+    let indices: Vec<u64> = Vec.with_capacity(records.len())
+    for i in 0..records.len() {
+        indices.push(i)
+    }
+    indices.sort_by { ia, ib =>
+        let pa = records[ia].beat_pos()
+        let pb = records[ib].beat_pos()
+        if pa.beat < pb.beat {
+            .Less
+        } else if pa.beat > pb.beat {
+            .Greater
+        } else if pa.offset_ns < pb.offset_ns {
+            .Less
+        } else if pa.offset_ns > pb.offset_ns {
+            .Greater
+        } else {
+            let ka = records[ia].key()
+            let kb = records[ib].key()
+            if ka < kb { .Less } else if ka > kb { .Greater } else { .Equal }
+        }
+    }
+
+    let body = std.bytes.Bytes.with_capacity(256)
+    push_varint_u64(mut body, payload_dict.len())
+    for i in 0..payload_dict.len() {
+        encode_payload(mut body, payload_dict[i])
+    }
+
+    let group_starts: Vec<u64> = []
+    let group_lens: Vec<u64> = []
+    let gi: u64 = 0
+    while gi < indices.len() {
+        let b_num = records[indices[gi]].beat_pos().beat
+        let g_start = gi
+        while gi < indices.len() && records[indices[gi]].beat_pos().beat == b_num {
+            gi += 1
+        }
+        group_starts.push(g_start)
+        group_lens.push(gi - g_start)
+    }
+
+    push_varint_u64(mut body, group_starts.len())
+    let prev_beat: u64 = 0
+    let prev_session: u64 = 0
+    let prev_epoch: u64 = 0
+    let prev_seq: u64 = 0
+
+    for g in 0..group_starts.len() {
+        let start = group_starts[g]
+        let count = group_lens[g]
+        let beat = records[indices[start]].beat_pos().beat
+        if g > 0 && beat > prev_beat + 1 {
+            acct.idle_beats_skipped += beat - prev_beat - 1
+        }
+        push_signed_u64_delta(mut body, beat, prev_beat)
+        prev_beat = beat
+        push_varint_u64(mut body, count)
+
+        let prev_offset: u64 = 0
+        for j in 0..count {
+            let rec = records[indices[start + j]]
+            let k = rec.key()
+            let pos = rec.beat_pos()
+            // Lossless independent signed zigzag deltas for session, epoch, sequence, AND offset_ns!
+            push_signed_u64_delta(mut body, k.session_id, prev_session)
+            push_signed_u64_delta(mut body, k.stream_epoch, prev_epoch)
+            push_signed_u64_delta(mut body, k.sequence, prev_seq)
+            push_signed_u64_delta(mut body, pos.offset_ns, prev_offset)
+            prev_session = k.session_id
+            prev_epoch = k.stream_epoch
+            prev_seq = k.sequence
+            prev_offset = pos.offset_ns
+            encode_record_body(mut body, rec, payload_dict, mut acct)
+        }
+    }
+
+    let raw_bytes = body.into_vec()
+    acct.raw_uncompressed_bytes = raw_bytes.len()
+
+    let compressed = if use_zstd && raw_bytes.len() >= 64 {
+        std.compress.zstd.compress(raw_bytes)
+    } else {
+        []
+    }
+    let use_comp = compressed.len() > 0 && compressed.len() < raw_bytes.len()
+    let payload_bytes = if use_comp { compressed } else { raw_bytes }
+
+    let out = std.bytes.Bytes.with_capacity(payload_bytes.len() + 20)
+    out.push_u32_le(SIDECAR_MAGIC)
+    out.push_byte(CODEC_FORMAT_VERSION)
+    out.push_byte(if use_comp { FLAG_ZSTD_COMPRESSED } else { 0 })
+    out.push_u32_le(acct.raw_uncompressed_bytes.to_u32())
+    out.push_u32_le(payload_bytes.len().to_u32())
+    out.push_bytes(payload_bytes)
+    let crc = std.hash.crc32c(out.view_of())
+    out.push_u32_le(crc)
+    let final_vec = out.into_vec()
+    acct.total_encoded_bytes = final_vec.len()
+    (final_vec, acct)
+}
+
+/// Decodes one or more physical sidecar chunks (`BTSC`), deduplicating and returning records in
+/// canonical `(session_id, stream_epoch, sequence)` order. Empty input returns `[]`.
+pub fn decode_sidecar_chunks(chunks: [Vec<u8>]) -> Vec<BehaviorRecord> fails { Error } {
+    let asm = RecordAssembler.new()
+    for ci in 0..chunks.len() {
+        let chunk = chunks[ci]
+        if chunk.len() == 0 {
+            continue
+        }
+        if chunk.len() < 18 {
+            fail Error.CodecFault { at: 0, message: "truncated sidecar chunk header" }
+        }
+        let body_end = chunk.len() - 4
+        let expected_crc = std.hash.crc32c(chunk[0..body_end])
+        let r_hdr = BinReader.new(chunk)
+        let magic = read_u32_le(mut r_hdr)?
+        if magic != SIDECAR_MAGIC {
+            fail Error.CodecFault { at: 0, message: "invalid sidecar magic" }
+        }
+        let ver = read_u8(mut r_hdr)?
+        if ver != CODEC_FORMAT_VERSION {
+            fail Error.IncompatibleStream { message: "unsupported sidecar format version ${ver}" }
+        }
+        let flags = read_u8(mut r_hdr)?
+        let raw_len = read_u32_le(mut r_hdr)?.to_u64()
+        let payload_len = read_u32_le(mut r_hdr)?.to_u64()
+        if 14 + payload_len + 4 != chunk.len() {
+            fail Error.CodecFault { at: 14, message: "sidecar payload length mismatch" }
+        }
+        let stored_crc = chunk[body_end].to_u32()
+            | (chunk[body_end + 1].to_u32() << 8)
+            | (chunk[body_end + 2].to_u32() << 16)
+            | (chunk[body_end + 3].to_u32() << 24)
+        if stored_crc != expected_crc {
+            fail Error.CodecFault { at: body_end, message: "sidecar CRC32C checksum mismatch" }
+        }
+        let payload_slice = chunk[14..(14 + payload_len)]
+        let raw = if (flags & FLAG_ZSTD_COMPRESSED) != 0 {
+            std.compress.zstd.decompress(payload_slice, raw_len + 64) catch {
+                _ => fail Error.CodecFault { at: 14, message: "zstd decompression failed" }
+            }
+        } else {
+            payload_slice.to_vec()
+        }
+        if raw.len() != raw_len {
+            fail Error.CodecFault { at: 14, message: "decompressed sidecar length mismatch" }
+        }
+
+        let r = BinReader.new(raw)
+        let dict_len = read_varint_u64(mut r)?
+        let payload_dict: Vec<InputPayload> = Vec.with_capacity(dict_len)
+        for _ in 0..dict_len {
+            payload_dict.push(decode_payload(mut r)?)
+        }
+        let num_groups = read_varint_u64(mut r)?
+        let prev_beat: u64 = 0
+        let prev_session: u64 = 0
+        let prev_epoch: u64 = 0
+        let prev_seq: u64 = 0
+        for _ in 0..num_groups {
+            let beat = read_signed_u64_delta(mut r, prev_beat)?
+            prev_beat = beat
+            let count = read_varint_u64(mut r)?
+            let prev_offset: u64 = 0
+            for _ in 0..count {
+                let sid = read_signed_u64_delta(mut r, prev_session)?
+                let ep = read_signed_u64_delta(mut r, prev_epoch)?
+                let sq = read_signed_u64_delta(mut r, prev_seq)?
+                let off = read_signed_u64_delta(mut r, prev_offset)?
+                if off >= BEAT_NS {
+                    fail Error.CodecFault { at: r.pos, message: "beat offset_ns >= 62_500_000" }
+                }
+                prev_session = sid
+                prev_epoch = ep
+                prev_seq = sq
+                prev_offset = off
+                let key = RecordKey { session_id: sid, stream_epoch: ep, sequence: sq }
+                let pos = BeatPosition { beat, offset_ns: off }
+                let rec = decode_record_body(mut r, key, pos, payload_dict)?
+                let _ = asm.push(move rec)
+            }
+        }
+        if r.remaining() != 0 {
+            fail Error.CodecFault { at: r.pos, message: "trailing unread bytes in sidecar body" }
+        }
+    }
+    asm.into_ordered()
+}
+
+/// Decodes a single sidecar buffer into canonical ordered `BehaviorRecord`s.
+pub fn decode_sidecar(bytes: [u8]) -> Vec<BehaviorRecord> fails { Error } {
+    if bytes.len() == 0 {
+        return []
+    }
+    let chunks: Vec<Vec<u8>> = [bytes.to_vec()]
+    decode_sidecar_chunks(chunks)?
+}
+
+/// Multiplexed wire frame carrying one behavioral record on its designated channel (`BTWF`).
+@derive(Eq, Show)
+pub struct WireFrame {
+    pub channel_id: u8
+    pub key: RecordKey
+    pub bytes: Vec<u8>
+}
+
+/// Encodes a single `BehaviorRecord` into a self-verifying multiplexed wire frame (`BTWF` + CRC32C).
+pub fn encode_wire_frame(rec: view BehaviorRecord) -> (WireFrame, TrafficAccounting) {
+    let acct = TrafficAccounting.zero()
+    let ch = match rec {
+        .StreamStart(_) => WIRE_CHANNEL_CONTROL
+        .ActiveInput(_) => WIRE_CHANNEL_INPUT
+        .Progress(_) => WIRE_CHANNEL_PROGRESS
+        .Checkpoint(_) => WIRE_CHANNEL_CHECKPOINT
+    }
+    let k = rec.key()
+    let pos = rec.beat_pos()
+    let b = std.bytes.Bytes.with_capacity(96)
+    b.push_u32_le(WIRE_MAGIC)
+    b.push_byte(CODEC_FORMAT_VERSION)
+    b.push_byte(ch)
+    push_varint_u64(mut b, k.session_id)
+    push_varint_u64(mut b, k.stream_epoch)
+    push_varint_u64(mut b, k.sequence)
+    push_varint_u64(mut b, pos.beat)
+    push_varint_u64(mut b, pos.offset_ns)
+    let empty_dict: Vec<InputPayload> = []
+    encode_record_body(mut b, rec, empty_dict, mut acct)
+    let crc = std.hash.crc32c(b.view_of())
+    b.push_u32_le(crc)
+    let frame_bytes = b.into_vec()
+    acct.raw_uncompressed_bytes = frame_bytes.len()
+    acct.total_encoded_bytes = frame_bytes.len()
+    (WireFrame { channel_id: ch, key: k, bytes: frame_bytes }, acct)
+}
+
+/// Decodes one multiplexed wire frame (`BTWF`), validating magic, version, and CRC32C.
+pub fn decode_wire_frame(frame_bytes: [u8]) -> (u8, BehaviorRecord) fails { Error } {
+    if frame_bytes.len() < 12 {
+        fail Error.CodecFault { at: 0, message: "truncated wire frame" }
+    }
+    let body_end = frame_bytes.len() - 4
+    let expected_crc = std.hash.crc32c(frame_bytes[0..body_end])
+    let stored_crc = frame_bytes[body_end].to_u32()
+        | (frame_bytes[body_end + 1].to_u32() << 8)
+        | (frame_bytes[body_end + 2].to_u32() << 16)
+        | (frame_bytes[body_end + 3].to_u32() << 24)
+    if stored_crc != expected_crc {
+        fail Error.CodecFault { at: body_end, message: "wire frame CRC32C mismatch" }
+    }
+    let r = BinReader.new(frame_bytes[0..body_end])
+    let magic = read_u32_le(mut r)?
+    if magic != WIRE_MAGIC {
+        fail Error.CodecFault { at: 0, message: "invalid wire frame magic" }
+    }
+    let ver = read_u8(mut r)?
+    if ver != CODEC_FORMAT_VERSION {
+        fail Error.IncompatibleStream { message: "unsupported wire frame version ${ver}" }
+    }
+    let ch = read_u8(mut r)?
+    let sid = read_varint_u64(mut r)?
+    let ep = read_varint_u64(mut r)?
+    let sq = read_varint_u64(mut r)?
+    let beat = read_varint_u64(mut r)?
+    let off = read_varint_u64(mut r)?
+    if off >= BEAT_NS {
+        fail Error.CodecFault { at: r.pos, message: "wire frame offset_ns >= 62_500_000" }
+    }
+    let empty_dict: Vec<InputPayload> = []
+    let rec = decode_record_body(
+        mut r,
+        RecordKey { session_id: sid, stream_epoch: ep, sequence: sq },
+        BeatPosition { beat, offset_ns: off },
+        empty_dict,
+    )?
+    if r.remaining() != 0 {
+        fail Error.CodecFault { at: r.pos, message: "trailing bytes in wire frame" }
+    }
+    (ch, rec)
+}
+
+/// Decodes a sequence of wire frames (possibly reordered, split across reconnects, or duplicated)
+/// into the exact canonical ordered `Vec<BehaviorRecord>` keyed by `(session_id, stream_epoch, sequence)`.
+pub fn decode_wire_frames_ordered(frames: [WireFrame]) -> (Vec<BehaviorRecord>, u64) fails { Error } {
+    let asm = RecordAssembler.new()
+    for i in 0..frames.len() {
+        let (_, rec) = decode_wire_frame(frames[i].bytes)?
+        let _ = asm.push(move rec)
+    }
+    let dups = asm.duplicate_drops
+    (asm.into_ordered(), dups)
+}

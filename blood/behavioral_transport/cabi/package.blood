@@ -8,7 +8,7 @@ Package {
         Dep {
             name: "abi"
             source: .Git {
-                url: "/Users/rich/blood"
+                url: "https://github.com/anomalyco/blood"
                 rev: "c62c3ca2f03f6e3f3863a8bc4bb906ecd0abfc32"
                 path: "pkg/abi"
             }

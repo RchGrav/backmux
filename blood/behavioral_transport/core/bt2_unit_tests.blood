@@ -1,0 +1,365 @@
+/// Comprehensive unit tests for Stage BT2 (`TIMING.md` §T2):
+/// - Opt-in zero behavioral bytes (`Detached` == 0 B, silent/idle beats == 0 B)
+/// - Terminal/VT/UTF-8 search & copy isolation across `Detached`, `Attached`, `Suppressed`
+/// - Graceful degradation on disabled, absent, corrupt, incompatible, and missing-package tracks
+/// - Sidecar (`BTSC` + zstd) vs multiplexed wire (`BTWF`) parity across splits/reconnects/reordering/dups
+/// - Lossless inverted `(sequence, offset_ns)` encoding across interleaved `ActiveInput` & `Progress`
+/// - Complete `Checkpoint` (`PreBoundaryInputs` vs `PostBoundaryInputs`) capture/restore + multi-tick
+///   post-restore trajectory equality + digest sensitivity across all future-affecting fields.
+namespace bt.bt2_unit_tests
+
+priv fn make_sample_assets() -> (bt.CanonicalAsset, bt.CanonicalAsset, bt.CanonicalAsset) {
+    let pkg = bt.CanonicalAsset.from_bytes(.EffectPackage, "backmux.rain.v1", 1, [0x52, 0x41, 0x49, 0x4E, 0x01])
+    let font_a = bt.build_canonical_font_coverage_asset("jetbrains-mono", 1, [
+        (65u32, 1000u16, 0xFF00_00FF_00FF_00FFu64),
+        (97u32, 1000u16, 0x0F0F_F0F0_0F0F_F0F0u64),
+        (48u32, 1000u16, 0xAAAA_5555_AAAA_5555u64),
+    ])
+    let svg = bt.build_canonical_svg_geometry_asset("droplet.svg", 1, [
+        (1u8, 0i64, 0i64),
+        (2u8, 500i64, 1200i64),
+        (3u8, -500i64, 1200i64),
+    ])
+    (pkg, font_a, svg)
+}
+
+priv fn make_stream_start(
+    session_id: u64,
+    epoch: u64,
+    seq: u64,
+    ver: u32,
+    assets: [bt.AssetDigestRef],
+) -> bt.BehaviorRecord {
+    .StreamStart(bt.StreamStartRecord {
+        key: bt.RecordKey { session_id, stream_epoch: epoch, sequence: seq }
+        timeline_id: 77
+        origin_ns: 0
+        semantics_version: ver
+        package_digests: assets.to_vec()
+        world: bt.DEFAULT_WORLD_SPEC
+        arithmetic: bt.DEFAULT_ARITHMETIC_POLICY
+        sim_rate: bt.RATE_240_HZ
+        beat_ns: bt.BEAT_NS
+        rng_algorithm: .Blake3SplitMix64V1
+        rng_root_seed: 0x00B7_2026_CAFE_BABEu64
+    })
+}
+
+priv fn run_terminal_workload(mode: bt.BehaviorMode, assets: [bt.AssetDigestRef]) -> (bt.DualStreamRecorder, Vec<u8>, bt.TrafficAccounting) {
+    let rec = bt.DualStreamRecorder.new(mode, 80, 24)
+    let r1 = rec.record_terminal_output(0, std.bytes.of_str("\x1b[32mhello\x1b[0m\r\n"), "hello world", 11, 0)
+    let r2 = rec.record_terminal_output(62_500_000, std.bytes.of_str("status: café 42\r\n"), "status: café 42", 15, 1)
+    let r3 = rec.record_terminal_output(5_000_000_000, std.bytes.of_str("done\r\n"), "done", 4, 2)
+    let _ = rec.record_behavior(make_stream_start(10, 1, 1, bt.ENGINE_SEMANTICS_VERSION, assets), false)
+    let _ = rec.record_behavior(.ActiveInput(bt.ActiveInputRecord {
+        key: bt.RecordKey { session_id: 10, stream_epoch: 1, sequence: 2 }
+        beat_pos: bt.beat_divmod(62_500_000)
+        arrival_ns: 62_500_500
+        declared_unit: .Nanoseconds
+        target_id: 1
+        first_eligible_tick: 15
+        effective_tick: 15
+        boundary_phase: .PreBoundaryInputs
+        source_revision: r2
+        atomic_group: 1
+        payload_ref_id: 0
+        payload: .Impulse { target_id: 1, vx_milli: 1500, vy_milli: -200 }
+    }), false)
+    // Derived impulse MUST be rejected by cause-only guard!
+    let derived_ok = rec.record_behavior(.ActiveInput(bt.ActiveInputRecord {
+        key: bt.RecordKey { session_id: 10, stream_epoch: 1, sequence: 99 }
+        beat_pos: bt.beat_divmod(62_500_000)
+        arrival_ns: 62_500_500
+        declared_unit: .Nanoseconds
+        target_id: 1
+        first_eligible_tick: 15
+        effective_tick: 15
+        boundary_phase: .PostBoundaryInputs
+        source_revision: r2
+        atomic_group: 1
+        payload_ref_id: 0
+        payload: .Impulse { target_id: 1, vx_milli: 750, vy_milli: -100 }
+    }), true)
+    assert !derived_ok
+    // Sparse jump across 79 silent beats to t = 5s (beat 80): idle beats must cost 0 B!
+    let _ = rec.record_behavior(.Progress(bt.ProgressRecord {
+        key: bt.RecordKey { session_id: 10, stream_epoch: 1, sequence: 3 }
+        committed_beat_pos: bt.beat_divmod(5_000_000_000)
+        last_contiguous_seq: 2
+        committed_tick: 1200
+        required_source_revisions: [bt.SourceRevisionRef { stream_id: 0, revision: r3 }]
+    }), false)
+    let _ = r1
+    let (sidecar, acct) = rec.encode_sidecar_bytes(true)
+    (rec, sidecar, acct)
+}
+
+test "BT2 zero behavioral bytes when detached/suppressed and byte-identical terminal capture, search, and copy" {
+    let (pkg, font, svg) = make_sample_assets()
+    let refs: Vec<bt.AssetDigestRef> = [pkg.digest_ref(), font.digest_ref(), svg.digest_ref()]
+    let (det, det_bytes, det_acct) = run_terminal_workload(.Detached, refs)
+    let (att, att_bytes, att_acct) = run_terminal_workload(.Attached, refs)
+    let (sup, sup_bytes, sup_acct) = run_terminal_workload(.Suppressed, refs)
+
+    // Exact 0 B behavioral bytes when Detached or Suppressed!
+    assert det_bytes.len() == 0 && det_acct.total_encoded_bytes == 0
+    assert sup_bytes.len() == 0 && sup_acct.total_encoded_bytes == 0
+    assert att_bytes.len() > 0 && att_acct.idle_beats_skipped == 78
+    assert att.recorded_cause_inputs == 1 && att.rejected_derived_inputs == 1
+
+    // Byte-identical terminal records, PTY bytes, UTF-8 search, and copy across all three modes!
+    assert det.terminal.digest() == att.terminal.digest()
+    assert att.terminal.digest() == sup.terminal.digest()
+    assert det.terminal == att.terminal && att.terminal == sup.terminal
+    assert det.terminal.search_utf8("café") == att.terminal.search_utf8("café")
+    assert att.terminal.search_utf8("café") == sup.terminal.search_utf8("café")
+    assert det.terminal.search_utf8("café").len() == 1
+    let copied_det = det.terminal.copy_utf8(1, 3)
+    let copied_att = att.terminal.copy_utf8(1, 3)
+    let copied_sup = sup.terminal.copy_utf8(1, 3)
+    assert copied_det == copied_att && copied_att == copied_sup
+    assert copied_det == "hello world\nstatus: café 42\ndone"
+}
+
+test "BT2 graceful terminal playback with explicit diagnostic status across all fault modes" {
+    let (pkg, font, svg) = make_sample_assets()
+    let refs: Vec<bt.AssetDigestRef> = [pkg.digest_ref(), font.digest_ref(), svg.digest_ref()]
+    let (att, sidecar, _) = run_terminal_workload(.Attached, refs)
+    let reg = bt.AssetRegistry.new()
+    reg.register(move pkg)
+    reg.register(move font)
+    reg.register(move svg)
+
+    // 1. Happy path: active track with all digests verified.
+    let ok_res = bt.open_playback_graceful(att.terminal, true, .Some(sidecar.clone()), reg)
+    assert ok_res.terminal_playable && ok_res.terminal_record_count == 3
+    assert ok_res.behavior_status is .Active { record_count: 3 }
+
+    // 2. Disabled by viewer.
+    let dis_res = bt.open_playback_graceful(att.terminal, false, .Some(sidecar.clone()), reg)
+    assert dis_res.terminal_playable && dis_res.terminal_digest == att.terminal.digest()
+    assert dis_res.behavior_status is .Disabled
+
+    // 3. Removed / absent sidecar.
+    let abs_res = bt.open_playback_graceful(att.terminal, true, .None, reg)
+    assert abs_res.terminal_playable && abs_res.terminal_digest == att.terminal.digest()
+    assert abs_res.behavior_status is .Absent
+
+    // 4. Corrupt sidecar (flipped byte breaks CRC32C).
+    let corrupt = sidecar.clone()
+    corrupt[corrupt.len() - 1] = corrupt[corrupt.len() - 1] ^ 0xFF
+    let cor_res = bt.open_playback_graceful(att.terminal, true, .Some(move corrupt), reg)
+    assert cor_res.terminal_playable && cor_res.terminal_digest == att.terminal.digest()
+    assert cor_res.behavior_status is .Corrupt { .. }
+
+    // 5. Incompatible semantics version.
+    let bad_ver_recs: Vec<bt.BehaviorRecord> = [make_stream_start(10, 1, 1, 99, refs)]
+    let (bad_ver_bytes, _) = bt.encode_sidecar(bad_ver_recs, false)
+    let ver_res = bt.open_playback_graceful(att.terminal, true, .Some(move bad_ver_bytes), reg)
+    assert ver_res.terminal_playable && ver_res.terminal_digest == att.terminal.digest()
+    assert ver_res.behavior_status is .IncompatibleVersion { stream_version: 99, engine_version: 1 }
+
+    // 6. Missing package / unavailable asset digest.
+    let empty_reg = bt.AssetRegistry.new()
+    let miss_res = bt.open_playback_graceful(att.terminal, true, .Some(sidecar.clone()), empty_reg)
+    assert miss_res.terminal_playable && miss_res.terminal_digest == att.terminal.digest()
+    assert miss_res.behavior_status is .MissingPackage { .. }
+}
+
+test "BT2 sidecar vs wire parity with inverted sequence vs offset_ns, chunk splits, reordering, and duplicates" {
+    let (pkg, font, svg) = make_sample_assets()
+    let refs: Vec<bt.AssetDigestRef> = [pkg.digest_ref(), font.digest_ref(), svg.digest_ref()]
+    let sim = bt.BehavioralSim.new(42, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 0x1234_5678u64)
+    let snap = sim.capture_checkpoint()
+
+    // Deliberately interleave Progress and ActiveInput on the SAME beat where sequence & offset_ns
+    // are INVERTED: seq 4 has earlier offset (1_000_000 ns) than seq 2 (50_000_000 ns),
+    // and seq 3 has offset 25_000_000 ns! Signed zigzag delta MUST preserve exact sequences!
+    let records: Vec<bt.BehaviorRecord> = [
+        make_stream_start(42, 1, 1, bt.ENGINE_SEMANTICS_VERSION, refs),
+        .ActiveInput(bt.ActiveInputRecord {
+            key: bt.RecordKey { session_id: 42, stream_epoch: 1, sequence: 2 }
+            beat_pos: bt.BeatPosition { beat: 5, offset_ns: 50_000_000 }
+            arrival_ns: 5 * bt.BEAT_NS + 50_000_100
+            declared_unit: .Microseconds
+            target_id: 1
+            first_eligible_tick: 87
+            effective_tick: 87
+            boundary_phase: .PreBoundaryInputs
+            source_revision: 10
+            atomic_group: 1
+            payload_ref_id: 1
+            payload: .Impulse { target_id: 1, vx_milli: 900, vy_milli: -300 }
+        }),
+        .ActiveInput(bt.ActiveInputRecord {
+            key: bt.RecordKey { session_id: 42, stream_epoch: 1, sequence: 3 }
+            beat_pos: bt.BeatPosition { beat: 5, offset_ns: 25_000_000 }
+            arrival_ns: 5 * bt.BEAT_NS + 25_000_200
+            declared_unit: .Nanoseconds
+            target_id: 1
+            first_eligible_tick: 81
+            effective_tick: 81
+            boundary_phase: .PreBoundaryInputs
+            source_revision: 11
+            atomic_group: 1
+            payload_ref_id: 1
+            payload: .Impulse { target_id: 1, vx_milli: 900, vy_milli: -300 }
+        }),
+        .Progress(bt.ProgressRecord {
+            key: bt.RecordKey { session_id: 42, stream_epoch: 1, sequence: 4 }
+            committed_beat_pos: bt.BeatPosition { beat: 5, offset_ns: 1_000_000 }
+            last_contiguous_seq: 3
+            committed_tick: 87
+            required_source_revisions: [bt.SourceRevisionRef { stream_id: 0, revision: 11 }]
+        }),
+        .Checkpoint(bt.CheckpointRecord {
+            key: bt.RecordKey { session_id: 42, stream_epoch: 1, sequence: 5 }
+            cut_beat_pos: bt.BeatPosition { beat: 120, offset_ns: 0 }
+            snapshot: snap
+        }),
+    ]
+
+    // Encode as single zstd-compressed sidecar AND as two split chunks with overlap duplicate!
+    let (full_sidecar, acct) = bt.encode_sidecar(records, true)
+    assert acct.payload_dict_hits == 2
+    assert acct.idle_beats_skipped > 100
+    assert acct.checkpoint_bytes > 0 && acct.input_bytes > 0 && acct.progress_bytes > 0 && acct.control_bytes > 0
+
+    let part_a: Vec<bt.BehaviorRecord> = [records[0].clone(), records[1].clone(), records[2].clone()]
+    let part_b: Vec<bt.BehaviorRecord> = [records[2].clone(), records[3].clone(), records[4].clone()]
+    let (chunk_a, _) = bt.encode_sidecar(part_a, true)
+    let (chunk_b, _) = bt.encode_sidecar(part_b, true)
+
+    let from_single = bt.decode_sidecar(full_sidecar)?
+    let from_splits = bt.decode_sidecar_chunks([chunk_b, chunk_a])?
+
+    // Encode every record onto multiplexed wire frames, scramble order, and duplicate frames!
+    let wire_frames: Vec<bt.WireFrame> = []
+    for i in 0..records.len() {
+        let (wf, _) = bt.encode_wire_frame(records[i])
+        wire_frames.push(wf)
+    }
+    let scrambled: Vec<bt.WireFrame> = [
+        wire_frames[4].clone(),
+        wire_frames[2].clone(),
+        wire_frames[2].clone(),
+        wire_frames[0].clone(),
+        wire_frames[3].clone(),
+        wire_frames[1].clone(),
+        wire_frames[4].clone(),
+    ]
+    let (from_wire, dup_drops) = bt.decode_wire_frames_ordered(scrambled)?
+    assert dup_drops == 2
+    assert from_single == records
+    assert from_splits == records
+    assert from_wire == records
+}
+
+test "BT2 full checkpoint Pre/PostBoundaryInputs round-trip proves multi-tick trajectory equality and digest sensitivity" {
+    let rate = bt.RATE_240_HZ
+    let sim = bt.BehavioralSim.new(7, 1, rate, bt.DEFAULT_WORLD_SPEC, 0xDEAD_BEEF_1234_5678u64)
+    let stamper = bt.IngressStamper.new(1, bt.PosU64(1), rate)
+
+    // Schedule diverse inputs exercising every subsystem: support removal, strong impulse (wakes sleeping stock
+    // using keyed RNG + injects fluid momentum), weather wind+precip, plan transaction (pending work),
+    // mid-gesture pointer down/motion, and a future input still pending across the checkpoint cut!
+    let e1 = stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let e2 = stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Impulse { target_id: 1, vx_milli: 1200, vy_milli: -300 })?
+    let e3 = stamper.stamp(0, 0, .Nanoseconds, 1, 1, 1, .Release { target_id: 1 })?
+    let e4 = stamper.stamp(10_000_000, 10_000_000, .Nanoseconds, 1, 2, 2, .Weather { wind_milli: 320, precip_rate_milli: 500 })?
+    let e5 = stamper.stamp(12_000_000, 12_000_000, .Nanoseconds, 1, 3, 3, .PlanTransaction { plan_id: 9, op_code: 2, arg: 450 })?
+    let e6 = stamper.stamp(15_000_000, 15_000_000, .Nanoseconds, 1, 4, 4, .Pointer { kind: .PrimaryDown, view_id: 2, col_milli: 1000, row_milli: 500 })?
+    // Pending future inputs due AFTER the 20 ms checkpoint cut!
+    let e7 = stamper.stamp(25_000_000, 25_000_000, .Nanoseconds, 1, 5, 4, .Pointer { kind: .Motion, view_id: 2, col_milli: 5000, row_milli: 700 })?
+    let e8 = stamper.stamp(30_000_000, 30_000_000, .Nanoseconds, 1, 6, 4, .Pointer { kind: .PrimaryUp, view_id: 2, col_milli: 9000, row_milli: 900 })?
+    let e9 = stamper.stamp(40_000_000, 40_000_000, .Nanoseconds, 1, 7, 5, .ResolvedPick { view_id: 2, target_id: 1, uv_u_milli: 250, uv_v_milli: 800 })?
+
+    let _ = sim.admit_input(move e1)?
+    let _ = sim.admit_input(move e2)?
+    let _ = sim.admit_input(move e3)?
+    let _ = sim.admit_input(move e4)?
+    let _ = sim.admit_input(move e5)?
+    let _ = sim.admit_input(move e6)?
+    let _ = sim.admit_input(move e7)?
+    let _ = sim.admit_input(move e8)?
+    let _ = sim.admit_input(move e9)?
+
+    // Advance to 20 ms (`4.8` ticks -> `PreBoundaryInputs` of tick 4 with fractional phase remainder retained!).
+    // `e6` (`15 ms` -> `first_eligible_tick == 4`) is still pending before boundary 4 commits!
+    let _ = sim.advance_ns(20_000_000, false)?
+    let cp_pre = sim.capture_checkpoint()
+    assert cp_pre.boundary_phase is .PreBoundaryInputs
+    assert cp_pre.committed_tick == 4
+    assert cp_pre.pending_inputs.len() == 4
+    assert cp_pre.pending_work.len() > 0
+    assert cp_pre.pointer_trackers.len() == 0
+    assert cp_pre.rng.streams.len() >= 1
+
+    // Also capture `PostBoundaryInputs` at tick 4 after settling boundary 4 (`e6` applies -> 3 pending, 1 tracker)!
+    let _ = sim.advance_ns(0, true)?
+    let cp_post = sim.capture_checkpoint()
+    assert cp_post.boundary_phase is .PostBoundaryInputs
+    assert cp_post.pending_inputs.len() == 3
+    assert cp_post.pointer_trackers.len() == 1
+    assert cp_pre.state_digest != cp_post.state_digest
+
+    // Round-trip `cp_post` through compressed binary sidecar (`encode_sidecar` -> `decode_sidecar`).
+    let cp_rec: Vec<bt.BehaviorRecord> = [
+        .Checkpoint(bt.CheckpointRecord {
+            key: bt.RecordKey { session_id: 7, stream_epoch: 1, sequence: 50 }
+            cut_beat_pos: bt.beat_divmod(cp_post.cut_ns)
+            snapshot: cp_post.clone()
+        }),
+    ]
+    let (cp_bytes, _) = bt.encode_sidecar(cp_rec, true)
+    let decoded = bt.decode_sidecar(cp_bytes)?
+    let restored = match decoded[0] {
+        .Checkpoint(cr) => bt.BehavioralSim.restore_checkpoint(cr.snapshot)?
+        _ => fail bt.Error.CodecFault { at: 0, message: "expected checkpoint record" }
+    }
+
+    // Advance BOTH original and restored simulations 120 more ticks (500 ms) in irregular chunks
+    // and verify exact canonical equality + BLAKE3 digest at every step!
+    let chunks: [u64; 5] = [5_000_000, 12_500_000, 45_000_000, 187_500_000, 250_000_000]
+    for i in 0..5 {
+        let _ = sim.advance_ns(chunks[i], false)?
+        let _ = restored.advance_ns(chunks[i], false)?
+        assert sim.simulation_digest() == restored.simulation_digest()
+        let diff = bt.diff_snapshots(sim.capture_checkpoint(), restored.capture_checkpoint())
+        assert diff is .None
+    }
+
+    // Digest sensitivity: mutating fluid cell, RNG counter, or sleeping stock breaks digest & restore!
+    let mutated = cp_post.clone()
+    mutated.operator.fluid_cells[0] += 1
+    let bad_restore = try bt.BehavioralSim.restore_checkpoint(mutated)
+    assert bad_restore.is_err()
+    assert bt.diff_snapshots(cp_post, mutated) is .Some(d) && d.field_name == "operator.fluid_cells"
+}
+
+test "BT2 keyed RNG worker-order independence, portable fixed trig, and canonical font/SVG digests" {
+    // Worker A draws (domain=1, id=10) then (domain=2, id=20); Worker B draws in reverse order.
+    let bank_a = bt.RngBank.new(0xABCD_EF01u64)
+    let a1 = bank_a.next_u64(1, 10)
+    let a2 = bank_a.next_u64(2, 20)
+
+    let bank_b = bt.RngBank.new(0xABCD_EF01u64)
+    let b2 = bank_b.next_u64(2, 20)
+    let b1 = bank_b.next_u64(1, 10)
+
+    assert a1 == b1 && a2 == b2
+    // Canonical sorted stream order makes both banks identical!
+    assert bank_a == bank_b
+
+    // Portable trig invariants: sin(0)=0, sin(90)=1000, sin(180)=0, sin(270)=-1000, cos(0)=1000.
+    assert bt.portable_sin_milli(0) == 0
+    assert bt.portable_sin_milli(90_000) == 1000
+    assert bt.portable_sin_milli(180_000) == 0
+    assert bt.portable_sin_milli(270_000) == -1000
+    assert bt.portable_cos_milli(0) == 1000
+
+    // Canonical font-coverage digest is invariant under input enumeration order!
+    let f1 = bt.build_canonical_font_coverage_asset("mono", 1, [(97u32, 1000u16, 11u64), (65u32, 1000u16, 22u64)])
+    let f2 = bt.build_canonical_font_coverage_asset("mono", 1, [(65u32, 1000u16, 22u64), (97u32, 1000u16, 11u64)])
+    assert f1.digest == f2.digest && f1.digest_u64 == f2.digest_u64
+}

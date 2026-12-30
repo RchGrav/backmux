@@ -150,6 +150,10 @@ pub fn verify_timing_vectors(json_text: str) -> VectorVerificationSummary fails 
 
     // 2. Verify ordering (`[43, 41, 41, 42] -> [41, 42, 43]`) and pre/post-boundary state distinction.
     let seq = InputSequencer.new(1, PosU64(64))
+    let min_seq = if doc.ordering.committed_sequence.len() > 0 { doc.ordering.committed_sequence[0] } else { 1 }
+    if min_seq > 1 {
+        seq.reset_at_cut(1, 0, .PreBoundaryInputs, min_seq - 1)
+    }
     for i in 0..doc.ordering.arrival_sequence.len() {
         let target_seq = doc.ordering.arrival_sequence[i]
         let found: Option<VectorOrderingEvent> = .None

@@ -263,6 +263,22 @@ pub fn InputSequencer.reordered_admissions(seq: view InputSequencer) -> u64 { se
 @inline
 pub fn InputSequencer.delayed_commits(seq: view InputSequencer) -> u64 { seq.delayed_commits }
 
+/// True when pending inputs are blocked behind a missing earlier sequence (`contiguous_seq + 1`).
+@inline
+pub fn InputSequencer.has_sequence_gap(seq: view InputSequencer) -> bool {
+    seq.pending.len() > 0 && seq.pending[0].sequence > seq.contiguous_seq
+}
+
+/// Returns the first missing sequence number blocking contiguous commit, if any.
+@inline
+pub fn InputSequencer.first_missing_sequence(seq: view InputSequencer) -> Option<u64> {
+    if seq.has_sequence_gap() {
+        .Some(seq.contiguous_seq + 1)
+    } else {
+        .None
+    }
+}
+
 priv fn advance_contiguous_watermark(mut seq: InputSequencer) {
     loop (cur: u64 = seq.contiguous_seq) {
         let next = cur + 1
@@ -320,20 +336,32 @@ pub fn InputSequencer.admit_recorded(mut seq: InputSequencer, move recorded: Com
     seq.admit(move adjusted)?
 }
 
-/// Applies due inputs for the current boundary `committed_tick` in committed `sequence` order,
-/// transitioning phase from `PreBoundaryInputs` to `PostBoundaryInputs` and appending committed
-/// events into `out`. Any input whose `first_eligible_tick < committed_tick` records
-/// `effective_tick = committed_tick` and `delayed = true`.
+/// Applies due contiguous inputs for the current boundary `committed_tick` in committed `sequence`
+/// order, transitioning phase from `PreBoundaryInputs` to `PostBoundaryInputs` and appending
+/// committed events into `out`.
+///
+/// Invariants enforced:
+/// 1. If `phase` is already `PostBoundaryInputs`, boundary `committed_tick` is closed and NO
+///    additional inputs are committed onto `committed_tick` (late arrivals defer to `tick + 1`).
+/// 2. Only contiguous inputs (`sequence <= contiguous_seq`) may commit; any input behind a
+///    missing earlier sequence remains blocked in `pending` so arrival order never alters
+///    canonical application order.
+/// 3. Any input whose `first_eligible_tick < committed_tick` records `effective_tick = committed_tick`
+///    and `delayed = true`.
 pub fn InputSequencer.commit_boundary_inputs(
     mut seq: InputSequencer,
     mut out: Vec<CommittedInput>,
 ) {
+    if seq.phase is .PostBoundaryInputs {
+        return
+    }
     let tick = seq.committed_tick
+    let contiguous = seq.contiguous_seq
     let remaining: Vec<StampedInput> = []
     let taken = std.mem.take(mut seq.pending)
     for item in move taken {
         let first_tick = item.first_eligible_tick
-        if first_tick <= tick {
+        if item.sequence <= contiguous && first_tick <= tick {
             let delayed = first_tick < tick
             if delayed {
                 seq.delayed_commits += 1
@@ -349,6 +377,25 @@ pub fn InputSequencer.commit_boundary_inputs(
     }
     seq.pending = remaining
     seq.phase = .PostBoundaryInputs
+}
+
+/// Strict variant of `commit_boundary_inputs` that explicitly fails `Error.StreamGap` (without
+/// closing the current boundary) whenever pending inputs are blocked behind a missing earlier sequence.
+pub fn InputSequencer.commit_boundary_inputs_checked(
+    mut seq: InputSequencer,
+    mut out: Vec<CommittedInput>,
+) -> () fails { Error } {
+    if seq.phase is .PostBoundaryInputs {
+        return
+    }
+    if seq.has_sequence_gap() {
+        fail Error.StreamGap {
+            epoch: seq.stream_epoch
+            expected_seq: seq.contiguous_seq + 1
+            observed_seq: seq.pending[0].sequence
+        }
+    }
+    seq.commit_boundary_inputs(mut out)
 }
 
 /// Completes integration of interval `[committed_tick, committed_tick + 1)`, advancing
@@ -378,4 +425,36 @@ pub fn InputSequencer.reset_at_cut(
     seq.contiguous_seq = contiguous_seq
     seq.seen_sequences.clear()
     seq.pending.clear()
+}
+
+/// Returns a cloned snapshot of all pending (not-yet-committed) inputs in canonical sequence order.
+pub fn InputSequencer.pending_snapshot(seq: view InputSequencer) -> Vec<StampedInput> {
+    let out: Vec<StampedInput> = Vec.with_capacity(seq.pending.len())
+    for i in 0..seq.pending.len() {
+        out.push(seq.pending[i].clone())
+    }
+    out
+}
+
+/// Restores sequencer cut state AND pending inputs from a checkpoint snapshot.
+pub fn InputSequencer.restore_from_cut(
+    mut seq: InputSequencer,
+    stream_epoch: u64,
+    committed_tick: u64,
+    phase: BoundaryPhase,
+    contiguous_seq: u64,
+    pending_items: [StampedInput],
+) {
+    seq.reset_at_cut(stream_epoch, committed_tick, phase, contiguous_seq)
+    for i in 0..pending_items.len() {
+        let item = pending_items[i].clone()
+        let item_seq = item.sequence
+        let _ = seq.seen_sequences.insert(item_seq)
+        seq.pending.push(move item)
+    }
+    // Re-sort by sequence defensively and update contiguous watermark.
+    seq.pending.sort_by { a, b =>
+        if a.sequence < b.sequence { .Less } else if a.sequence > b.sequence { .Greater } else { .Equal }
+    }
+    advance_contiguous_watermark(mut seq)
 }

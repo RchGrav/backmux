@@ -1,0 +1,357 @@
+/// Terminal stream isolation, opt-in zero-byte behavioral capture, UTF-8 text search/copy
+/// invariance, and graceful degradation when the behavioral track is disabled, removed, corrupt,
+/// or incompatible (`TIMING.md` §T2).
+namespace bt
+
+/// Opt-in behavioral recording/transport mode.
+/// `Detached` is the default and MUST emit exact `0 B` of behavioral data.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum BehaviorMode {
+    /// Default mode: no behavioral stream opened (`0 B` sidecar and `0 B` wire traffic).
+    Detached
+    /// Explicitly opted in: sidecar and/or multiplexed wire channel active outside VT.
+    Attached
+    /// Explicitly suppressed at capture/viewer: terminal unaffected, behavior withheld (`0 B` emitted).
+    Suppressed
+}
+
+/// Immutable terminal output / resize event owned strictly by the terminal recorder.
+@derive(Eq, Show)
+pub struct TerminalRecord {
+    pub revision: u64
+    pub elapsed_ns: u64
+    pub cols: u32
+    pub rows: u32
+    pub cursor_col: u32
+    pub cursor_row: u32
+    pub raw_pty_bytes: Vec<u8>
+    pub text_line: str
+}
+
+/// Recorded terminal archive owned independently from any behavioral sidecar.
+@derive(Eq, Show)
+pub struct TerminalArchive {
+    pub records: Vec<TerminalRecord>
+    pub total_pty_bytes: u64
+    pub current_cols: u32
+    pub current_rows: u32
+    pub latest_revision: u64
+    pub latest_ns: u64
+}
+
+pub fn TerminalArchive.new(cols: u32, rows: u32) -> TerminalArchive {
+    TerminalArchive {
+        records: []
+        total_pty_bytes: 0
+        current_cols: cols
+        current_rows: rows
+        latest_revision: 0
+        latest_ns: 0
+    }
+}
+
+/// Appends one terminal output record. Never injects behavioral bytes, opcodes, or control marks.
+pub fn TerminalArchive.push_output(
+    mut arch: TerminalArchive,
+    elapsed_ns: u64,
+    raw_pty_bytes: Vec<u8>,
+    text_line: str,
+    cursor_col: u32,
+    cursor_row: u32,
+) -> u64 {
+    arch.latest_revision += 1
+    arch.total_pty_bytes += raw_pty_bytes.len()
+    if elapsed_ns > arch.latest_ns {
+        arch.latest_ns = elapsed_ns
+    }
+    arch.records.push(TerminalRecord {
+        revision: arch.latest_revision
+        elapsed_ns
+        cols: arch.current_cols
+        rows: arch.current_rows
+        cursor_col
+        cursor_row
+        raw_pty_bytes: raw_pty_bytes.clone()
+        text_line: text_line.clone()
+    })
+    arch.latest_revision
+}
+
+/// Records a true terminal resize event as an immutable source revision.
+pub fn TerminalArchive.push_resize(
+    mut arch: TerminalArchive,
+    elapsed_ns: u64,
+    cols: u32,
+    rows: u32,
+) -> u64 {
+    arch.latest_revision += 1
+    arch.current_cols = cols
+    arch.current_rows = rows
+    if elapsed_ns > arch.latest_ns {
+        arch.latest_ns = elapsed_ns
+    }
+    arch.records.push(TerminalRecord {
+        revision: arch.latest_revision
+        elapsed_ns
+        cols
+        rows
+        cursor_col: 0
+        cursor_row: 0
+        raw_pty_bytes: []
+        text_line: ""
+    })
+    arch.latest_revision
+}
+
+/// Searches recorded logical UTF-8 terminal text lines, returning matching `(revision, byte_col)`.
+pub fn TerminalArchive.search_utf8(arch: view TerminalArchive, query: str) -> Vec<(u64, u64)> {
+    let matches: Vec<(u64, u64)> = []
+    if query.is_empty() {
+        return matches
+    }
+    for i in 0..arch.records.len() {
+        let rec = arch.records[i]
+        let .Ok(col) = (try rec.text_line.find(query)) else { continue }
+        matches.push((rec.revision, col))
+    }
+    matches
+}
+
+/// Copies logical UTF-8 text across inclusive revisions `[start_rev, end_rev]`.
+pub fn TerminalArchive.copy_utf8(arch: view TerminalArchive, start_rev: u64, end_rev: u64) -> str {
+    let lines: Vec<str> = []
+    for i in 0..arch.records.len() {
+        let rec = arch.records[i]
+        if rec.revision >= start_rev && rec.revision <= end_rev && !rec.text_line.is_empty() {
+            lines.push(rec.text_line.clone())
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Computes a BLAKE3 digest over the entire terminal archive (raw PTY bytes, geometry, cursor,
+/// revisions, and UTF-8 lines) to prove byte-level isolation across behavior modes.
+pub fn TerminalArchive.digest(arch: view TerminalArchive) -> [u8; 32] {
+    let b = std.bytes.Bytes.with_capacity(256)
+    b.push_str("bt-term-v1:")
+    b.push_u64_le(arch.records.len())
+    for i in 0..arch.records.len() {
+        let rec = arch.records[i]
+        b.push_u64_le(rec.revision)
+        b.push_u64_le(rec.elapsed_ns)
+        b.push_u32_le(rec.cols)
+        b.push_u32_le(rec.rows)
+        b.push_u32_le(rec.cursor_col)
+        b.push_u32_le(rec.cursor_row)
+        b.push_u64_le(rec.raw_pty_bytes.len())
+        b.push_bytes(rec.raw_pty_bytes)
+        b.push_u64_le(rec.text_line.len())
+        b.push_str(rec.text_line)
+    }
+    std.hash.blake3(b.view_of())
+}
+
+/// Dual-stream capture session pairing an authoritative `TerminalArchive` with an opt-in
+/// behavioral sidecar buffer. Guarantees zero behavioral bytes when `Detached` or `Suppressed`
+/// and zero pollution of terminal bytes in all modes.
+pub struct DualStreamRecorder {
+    pub mode: BehaviorMode
+    pub terminal: TerminalArchive
+    priv behavior_records: Vec<BehaviorRecord>
+    pub recorded_cause_inputs: u64
+    pub rejected_derived_inputs: u64
+}
+
+pub fn DualStreamRecorder.new(mode: BehaviorMode, cols: u32, rows: u32) -> DualStreamRecorder {
+    DualStreamRecorder {
+        mode
+        terminal: TerminalArchive.new(cols, rows)
+        behavior_records: []
+        recorded_cause_inputs: 0
+        rejected_derived_inputs: 0
+    }
+}
+
+/// Records terminal output identically regardless of `BehaviorMode`.
+pub fn DualStreamRecorder.record_terminal_output(
+    mut rec: DualStreamRecorder,
+    elapsed_ns: u64,
+    raw_pty_bytes: Vec<u8>,
+    text_line: str,
+    cursor_col: u32,
+    cursor_row: u32,
+) -> u64 {
+    rec.terminal.push_output(elapsed_ns, raw_pty_bytes, text_line, cursor_col, cursor_row)
+}
+
+/// Records a behavioral record ONLY when `mode == .Attached`.
+/// When `is_derived == true`, refuses double-recording derived impulses alongside external causes.
+pub fn DualStreamRecorder.record_behavior(
+    mut rec: DualStreamRecorder,
+    move item: BehaviorRecord,
+    is_derived: bool,
+) -> bool {
+    if !(rec.mode is .Attached) {
+        return false
+    }
+    if is_derived {
+        rec.rejected_derived_inputs += 1
+        return false
+    }
+    if item is .ActiveInput(_) {
+        rec.recorded_cause_inputs += 1
+    }
+    rec.behavior_records.push(move item)
+    true
+}
+
+/// Flushes the opt-in sidecar stream. Returns exact `0 B` (`[]`) when `Detached`, `Suppressed`,
+/// or when no active behavioral records were emitted.
+pub fn DualStreamRecorder.encode_sidecar_bytes(
+    rec: view DualStreamRecorder,
+    use_zstd: bool,
+) -> (Vec<u8>, TrafficAccounting) {
+    if !(rec.mode is .Attached) || rec.behavior_records.len() == 0 {
+        return ([], TrafficAccounting.zero())
+    }
+    encode_sidecar(rec.behavior_records, use_zstd)
+}
+
+/// Explicit diagnostic status of the behavioral track during playback (`TIMING.md` §T2).
+@derive(Eq, Show)
+pub enum BehaviorTrackStatus {
+    /// Behavior track is attached, decoded, version-compatible, and all package/asset digests verified.
+    Active {
+        pub record_count: u64
+    }
+    /// Behavior track was intentionally disabled by user/viewer.
+    Disabled
+    /// Behavior sidecar file was absent/removed (legacy or terminal-only recording).
+    Absent
+    /// Behavior track was corrupt or failed integrity validation.
+    Corrupt {
+        pub reason: str
+    }
+    /// Behavior track requires an unsupported semantics version or arithmetic policy.
+    IncompatibleVersion {
+        pub stream_version: u32
+        pub engine_version: u32
+    }
+    /// Behavior track references an unavailable effect package or canonical asset digest.
+    MissingPackage {
+        pub package_digest: u64
+    }
+}
+
+/// Result of opening a terminal archive + optional behavioral sidecar for playback.
+/// Terminal playback ALWAYS continues cleanly even when the behavioral track is degraded.
+@derive(Eq, Show)
+pub struct PlaybackOpenResult {
+    pub terminal_playable: bool
+    pub terminal_record_count: u64
+    pub terminal_digest: [u8; 32]
+    pub behavior_status: BehaviorTrackStatus
+    pub decoded_records: Vec<BehaviorRecord>
+}
+
+/// Opens terminal playback alongside an optional behavioral sidecar, validating format,
+/// semantics version, and required package/asset digests against `registry`.
+/// Never fails terminal playback on missing, disabled, corrupt, or incompatible behavior tracks.
+pub fn open_playback_graceful(
+    terminal: view TerminalArchive,
+    behavior_enabled: bool,
+    sidecar_bytes: Option<Vec<u8>>,
+    registry: view AssetRegistry,
+) -> PlaybackOpenResult {
+    let term_count = terminal.records.len()
+    let term_digest = terminal.digest()
+    if !behavior_enabled {
+        return PlaybackOpenResult {
+            terminal_playable: true
+            terminal_record_count: term_count
+            terminal_digest: term_digest
+            behavior_status: .Disabled
+            decoded_records: []
+        }
+    }
+    let .Some(bytes) = sidecar_bytes else {
+        return PlaybackOpenResult {
+            terminal_playable: true
+            terminal_record_count: term_count
+            terminal_digest: term_digest
+            behavior_status: .Absent
+            decoded_records: []
+        }
+    }
+    if bytes.len() == 0 {
+        return PlaybackOpenResult {
+            terminal_playable: true
+            terminal_record_count: term_count
+            terminal_digest: term_digest
+            behavior_status: .Absent
+            decoded_records: []
+        }
+    }
+    let decoded = decode_sidecar(bytes) catch {
+        Error.CodecFault { message, .. } => {
+            return PlaybackOpenResult {
+                terminal_playable: true
+                terminal_record_count: term_count
+                terminal_digest: term_digest
+                behavior_status: .Corrupt { reason: message }
+                decoded_records: []
+            }
+        }
+        Error.IncompatibleStream { message } => {
+            return PlaybackOpenResult {
+                terminal_playable: true
+                terminal_record_count: term_count
+                terminal_digest: term_digest
+                behavior_status: .Corrupt { reason: message }
+                decoded_records: []
+            }
+        }
+        e => {
+            return PlaybackOpenResult {
+                terminal_playable: true
+                terminal_record_count: term_count
+                terminal_digest: term_digest
+                behavior_status: .Corrupt { reason: "${e}" }
+                decoded_records: []
+            }
+        }
+    }
+    // Validate every StreamStart record's semantics version and required package/asset digests.
+    for i in 0..decoded.len() {
+        if decoded[i] is .StreamStart(ss) {
+            if ss.semantics_version != ENGINE_SEMANTICS_VERSION {
+                return PlaybackOpenResult {
+                    terminal_playable: true
+                    terminal_record_count: term_count
+                    terminal_digest: term_digest
+                    behavior_status: .IncompatibleVersion {
+                        stream_version: ss.semantics_version
+                        engine_version: ENGINE_SEMANTICS_VERSION
+                    }
+                    decoded_records: []
+                }
+            }
+            if registry.find_first_missing(ss.package_digests) is .Some(missing_digest) {
+                return PlaybackOpenResult {
+                    terminal_playable: true
+                    terminal_record_count: term_count
+                    terminal_digest: term_digest
+                    behavior_status: .MissingPackage { package_digest: missing_digest }
+                    decoded_records: []
+                }
+            }
+        }
+    }
+    PlaybackOpenResult {
+        terminal_playable: true
+        terminal_record_count: term_count
+        terminal_digest: term_digest
+        behavior_status: .Active { record_count: decoded.len() }
+        decoded_records: decoded
+    }
+}
