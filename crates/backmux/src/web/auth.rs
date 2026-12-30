@@ -50,6 +50,7 @@ impl Role {
 pub enum AuthOrigin {
     #[default]
     VerifiedOperator,
+    PairedDevice,
     LoopbackAuto,
     TokenBearer,
     PendingWebAuthn2fa,
@@ -59,6 +60,7 @@ impl AuthOrigin {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::VerifiedOperator => "verified-operator",
+            Self::PairedDevice => "paired-device",
             Self::LoopbackAuto => "loopback-auto",
             Self::TokenBearer => "token-bearer",
             Self::PendingWebAuthn2fa => "pending-2fa",
@@ -68,36 +70,104 @@ impl AuthOrigin {
 
 /// Strictly read-only actions permitted for viewer sessions.
 pub const VIEWER_ALLOWED_ACTIONS: &[&str] = &[
-    "project.current", "project.list", "persona.leaderboard", "persona.dossier",
-    "todo.status", "todo.list", "todo.show", "todo.runs",
-    "todo.preview", "todo.replay", "todo.skills", "todo.asset", "console.search",
-    "issue.list", "issue.show", "task.activity", "agent.list", "agent.status",
-    "agent.history", "agent.events", "agent.changes", "history.list", "history.search",
-    "history.read", "history.context", "recording.reconstruct", "recording.screenshot",
-    "recording.search.open", "recording.search.edit", "recording.search.read",
-    "recording.search.close", "chat.peers", "chat.history", "process.list", "remote.list",
+    "project.current",
+    "project.list",
+    "persona.leaderboard",
+    "persona.dossier",
+    "todo.status",
+    "todo.list",
+    "todo.show",
+    "todo.runs",
+    "todo.preview",
+    "todo.replay",
+    "todo.skills",
+    "todo.asset",
+    "console.search",
+    "issue.list",
+    "issue.show",
+    "task.activity",
+    "agent.list",
+    "agent.status",
+    "agent.history",
+    "agent.events",
+    "agent.changes",
+    "history.list",
+    "history.search",
+    "history.read",
+    "history.context",
+    "recording.reconstruct",
+    "recording.screenshot",
+    "recording.search.open",
+    "recording.search.edit",
+    "recording.search.read",
+    "recording.search.close",
+    "chat.peers",
+    "chat.history",
+    "process.list",
+    "remote.list",
 ];
 
 pub fn action_allowed(role: Role, action: &str) -> bool {
     match role {
         Role::Operator => matches!(
             action,
-            "project.current" | "project.list" | "project.add"
-                | "persona.leaderboard" | "persona.dossier" | "persona.award"
-                | "todo.status" | "todo.list" | "todo.show" | "todo.create"
-                | "todo.update" | "todo.runs" | "todo.preview" | "todo.replay" | "todo.skills"
-                | "todo.asset" | "todo.init" | "todo.deploy" | "todo.run" | "todo.stop"
-                | "todo.export" | "todo.import" | "todo.sync" | "console.search"
-                | "issue.list" | "issue.show" | "issue.create" | "issue.update"
-                | "task.activity" | "agent.list" | "agent.harnesses" | "agent.status"
-                | "agent.history" | "agent.events" | "agent.changes" | "agent.steer"
-                | "agent.cancel" | "agent.options" | "message.send" | "message.received"
-                | "message.withdraw" | "chat.peers" | "chat.history" | "process.list"
-                | "remote.list" | "history.list" | "history.search" | "history.read"
-                | "history.context" | "operation.read" | "operation.cancel"
-                | "recording.reconstruct" | "recording.screenshot"
-                | "recording.search.open" | "recording.search.edit"
-                | "recording.search.read" | "recording.search.close"
+            "project.current"
+                | "project.list"
+                | "project.add"
+                | "persona.leaderboard"
+                | "persona.dossier"
+                | "persona.award"
+                | "todo.status"
+                | "todo.list"
+                | "todo.show"
+                | "todo.create"
+                | "todo.update"
+                | "todo.runs"
+                | "todo.preview"
+                | "todo.replay"
+                | "todo.skills"
+                | "todo.asset"
+                | "todo.init"
+                | "todo.deploy"
+                | "todo.run"
+                | "todo.stop"
+                | "todo.export"
+                | "todo.import"
+                | "todo.sync"
+                | "console.search"
+                | "issue.list"
+                | "issue.show"
+                | "issue.create"
+                | "issue.update"
+                | "task.activity"
+                | "agent.list"
+                | "agent.harnesses"
+                | "agent.status"
+                | "agent.history"
+                | "agent.events"
+                | "agent.changes"
+                | "agent.steer"
+                | "agent.cancel"
+                | "agent.options"
+                | "message.send"
+                | "message.received"
+                | "message.withdraw"
+                | "chat.peers"
+                | "chat.history"
+                | "process.list"
+                | "remote.list"
+                | "history.list"
+                | "history.search"
+                | "history.read"
+                | "history.context"
+                | "operation.read"
+                | "operation.cancel"
+                | "recording.reconstruct"
+                | "recording.screenshot"
+                | "recording.search.open"
+                | "recording.search.edit"
+                | "recording.search.read"
+                | "recording.search.close"
         ),
         Role::Viewer => VIEWER_ALLOWED_ACTIONS.contains(&action),
     }
@@ -111,6 +181,8 @@ struct PersistedSession {
     origin: AuthOrigin,
     #[serde(default)]
     csrf: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_id: Option<String>,
 }
 
 struct ExchangeEntry {
@@ -126,6 +198,7 @@ struct McpKeyEntry {
 
 /// Manages operator/viewer tokens, hashed MCP session keys, and persistent HTTP session cookies.
 pub struct AuthStore {
+    store_dir: Option<PathBuf>,
     operator_hash: [u8; 32],
     viewer_hash: Option<[u8; 32]>,
     sessions: Mutex<HashMap<[u8; 32], PersistedSession>>,
@@ -170,6 +243,7 @@ impl AuthStore {
         let sessions_path = web_dir.join("sessions.json");
         let sessions = load_sessions(&sessions_path, unix_now());
         let store = Arc::new(Self {
+            store_dir: Some(store_dir.to_path_buf()),
             operator_hash: sha256_bytes(op_token.as_bytes()),
             viewer_hash: viewer_token.as_deref().map(|t| sha256_bytes(t.as_bytes())),
             sessions: Mutex::new(sessions),
@@ -195,67 +269,18 @@ impl AuthStore {
         None
     }
 
-    pub fn create_session(&self, role: Role) -> String {
-        self.create_session_with_origin(role, AuthOrigin::VerifiedOperator).0
-    }
-
-    pub fn create_session_with_origin(&self, role: Role, origin: AuthOrigin) -> (String, String) {
-        let sid = random_hex_32();
-        let csrf = random_hex_32();
-        let digest = sha256_bytes(sid.as_bytes());
-        let ttl = if origin == AuthOrigin::PendingWebAuthn2fa {
-            PENDING_2FA_TTL_SECS
-        } else {
-            SESSION_TTL_SECS
-        };
-        let mut map = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        let now = unix_now();
-        map.retain(|_, v| v.expires_unix > now);
-        while map.len() >= MAX_SESSIONS {
-            if let Some(oldest) = map.iter().min_by_key(|(_, v)| v.expires_unix).map(|(k, _)| *k) {
-                map.remove(&oldest);
-            } else {
-                break;
-            }
-        }
-        map.insert(
-            digest,
-            PersistedSession {
-                role,
-                expires_unix: now + ttl,
-                origin,
-                csrf: csrf.clone(),
-            },
-        );
-        self.save_sessions_locked(&map);
-        (sid, csrf)
-    }
-
-    pub fn revoke_session(&self, sid: &str) {
-        let digest = sha256_bytes(sid.as_bytes());
-        let mut map = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        if map.remove(&digest).is_some() {
-            self.save_sessions_locked(&map);
-        }
-    }
-
-    fn save_sessions_locked(&self, map: &HashMap<[u8; 32], PersistedSession>) {
-        let Some(path) = self.sessions_path.as_deref() else {
-            return;
-        };
-        let encoded: HashMap<String, &PersistedSession> =
-            map.iter().map(|(k, v)| (hex_bytes(k), v)).collect();
-        if let Ok(bytes) = serde_json::to_vec(&encoded) {
-            let _ = write_atomic_private(path, &bytes);
-        }
-    }
-
     pub fn create_exchange_code(&self, role: Role) -> String {
         let code = random_hex_32();
         let mut map = self.codes.lock().unwrap_or_else(|p| p.into_inner());
         let now = Instant::now();
         map.retain(|_, v| v.expires_at > now);
-        map.insert(code.clone(), ExchangeEntry { role, expires_at: now + EXCHANGE_TTL });
+        map.insert(
+            code.clone(),
+            ExchangeEntry {
+                role,
+                expires_at: now + EXCHANGE_TTL,
+            },
+        );
         code
     }
 
@@ -275,7 +300,11 @@ impl AuthStore {
         let now = Instant::now();
         map.retain(|_, v| v.expires_at > now);
         while map.len() >= MAX_MCP_KEYS {
-            if let Some(oldest) = map.iter().min_by_key(|(_, v)| v.expires_at).map(|(k, _)| *k) {
+            if let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, v)| v.expires_at)
+                .map(|(k, _)| *k)
+            {
                 map.remove(&oldest);
             } else {
                 break;
@@ -313,6 +342,14 @@ impl AuthStore {
     /// Returns `(role, origin, csrf_token)` including `PendingWebAuthn2fa` cookies.
     pub fn raw_session_details(&self, headers: &HeaderMap) -> Option<(Role, AuthOrigin, String)> {
         if let Some(tok) = extract_bearer(headers) {
+            if tok.trim().starts_with("bm_pair_") {
+                if let Some(ref dir) = self.store_dir {
+                    if super::pairing::verify_paired_bearer(dir, tok).is_some() {
+                        return Some((Role::Operator, AuthOrigin::PairedDevice, String::new()));
+                    }
+                }
+                return None;
+            }
             if let Some(role) = self.verify_token(tok) {
                 return Some((role, AuthOrigin::TokenBearer, String::new()));
             }
@@ -327,6 +364,13 @@ impl AuthStore {
             self.save_sessions_locked(&map);
             return None;
         }
+        if let (Some(ref dir), Some(ref did)) = (&self.store_dir, &entry.device_id) {
+            if super::pairing::is_device_revoked(dir, did) {
+                map.remove(&digest);
+                self.save_sessions_locked(&map);
+                return None;
+            }
+        }
         if entry.origin == AuthOrigin::LoopbackAuto
             && headers.contains_key(axum::http::header::HOST)
             && !is_valid_loopback_host(headers)
@@ -339,7 +383,8 @@ impl AuthStore {
             changed = true;
         }
         if entry.origin != AuthOrigin::PendingWebAuthn2fa
-            && entry.expires_unix.saturating_sub(now) < SESSION_TTL_SECS.saturating_sub(SESSION_SLIDE_SECS)
+            && entry.expires_unix.saturating_sub(now)
+                < SESSION_TTL_SECS.saturating_sub(SESSION_SLIDE_SECS)
         {
             entry.expires_unix = now + SESSION_TTL_SECS;
             changed = true;
@@ -388,20 +433,32 @@ impl AuthStore {
             return Err("Operator authentication required.");
         }
         if origin == AuthOrigin::LoopbackAuto {
-            return Err("Step-up authentication required (sign in with password or run via local CLI).");
+            return Err(
+                "Step-up authentication required (sign in with password or run via local CLI).",
+            );
         }
         Ok(())
     }
 }
 
-pub fn open_role_host(role: Role, store_dir: &Path, project_root: &Path) -> Result<api::Host, String> {
+pub fn open_role_host(
+    role: Role,
+    store_dir: &Path,
+    project_root: &Path,
+) -> Result<api::Host, String> {
     let backmux_bin = crate::executable::resolve_installed_self_exe()
         .map_err(|e| format!("Failed to locate backmux binary: {e}"))?
         .display()
         .to_string();
     let (verbs, operator, local_account) = match role {
         Role::Operator => (
-            vec!["acp".into(), "manager".into(), "run".into(), "stop".into(), "send".into()],
+            vec![
+                "acp".into(),
+                "manager".into(),
+                "run".into(),
+                "stop".into(),
+                "send".into(),
+            ],
             true,
             true,
         ),
@@ -439,10 +496,14 @@ fn load_or_gen_token(path: &Path) -> Result<String, String> {
 
 fn read_vault_secret(store_dir: &Path, name: &str) -> Result<String, String> {
     let vault = Vault::open(store_dir.join("vault")).map_err(|e| e.to_string())?;
-    let val = vault.get(name).ok_or_else(|| format!("Vault credential '{name}' not found."))?;
+    let val = vault
+        .get(name)
+        .ok_or_else(|| format!("Vault credential '{name}' not found."))?;
     let trimmed = val.trim();
     if trimmed.len() < 16 {
-        return Err(format!("Vault credential '{name}' must be at least 16 characters."));
+        return Err(format!(
+            "Vault credential '{name}' must be at least 16 characters."
+        ));
     }
     Ok(trimmed.to_string())
 }
@@ -454,7 +515,10 @@ pub(crate) fn random_hex_32() -> String {
 }
 
 pub(crate) fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
@@ -473,7 +537,9 @@ fn unhex_32(hex: &str) -> Option<[u8; 32]> {
 }
 
 fn load_sessions(path: &Path, now: u64) -> HashMap<[u8; 32], PersistedSession> {
-    let Ok(bytes) = std::fs::read(path) else { return HashMap::new() };
+    let Ok(bytes) = std::fs::read(path) else {
+        return HashMap::new();
+    };
     let Ok(raw) = serde_json::from_slice::<HashMap<String, PersistedSession>>(&bytes) else {
         return HashMap::new();
     };
@@ -510,3 +576,6 @@ pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 #[path = "auth_tests.rs"]
 mod tests;
+
+#[path = "auth_sessions.rs"]
+mod sessions;

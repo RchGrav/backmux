@@ -21,19 +21,22 @@ pub(super) fn launch_browser_with_code(
     let host = if let Some(d) = domain {
         d.to_string()
     } else if bound.ip().is_unspecified() {
-        if bound.is_ipv6() { "[::1]".into() } else { "127.0.0.1".into() }
+        if bound.is_ipv6() {
+            "[::1]".into()
+        } else {
+            "127.0.0.1".into()
+        }
     } else if bound.is_ipv6() {
         format!("[{}]", bound.ip())
     } else {
         bound.ip().to_string()
     };
-    let port_part = if (scheme == "https" && bound.port() == 443)
-        || (scheme == "http" && bound.port() == 80)
-    {
-        String::new()
-    } else {
-        format!(":{}", bound.port())
-    };
+    let port_part =
+        if (scheme == "https" && bound.port() == 443) || (scheme == "http" && bound.port() == 80) {
+            String::new()
+        } else {
+            format!(":{}", bound.port())
+        };
     // Never log the fragment or code; it is redeemed once for an HttpOnly cookie.
     let url = format!("{scheme}://{host}{port_part}/#login={code}");
     std::thread::spawn(move || {
@@ -47,7 +50,10 @@ pub(crate) fn open_browser_url(url: &str) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("unsupported URL scheme".into());
     }
-    if url.chars().any(|c| c <= ' ' || matches!(c, '"' | '\'' | '<' | '>' | '`' | '$')) {
+    if url
+        .chars()
+        .any(|c| c <= ' ' || matches!(c, '"' | '\'' | '<' | '>' | '`' | '$'))
+    {
         return Err("URL contains rejected characters".into());
     }
     if is_wsl() {
@@ -63,9 +69,15 @@ pub(crate) fn open_browser_url(url: &str) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
+        .status()
         .map_err(|e| format!("{bin}: {e}"))
+        .and_then(|status| {
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("{bin} exited with {status}"))
+            }
+        })
 }
 
 fn open_wsl_url(url: &str) -> Result<(), String> {

@@ -1,19 +1,31 @@
-//! Native floating Backmux Web & ACME Server window with checkable Local,
-//! Proxy, Remote, and Advanced pages plus non-modal `?` help cards.
+//! Unified Guided & Advanced Backmux Web & ACME Server window (`A1` #197, `A2` #84, `A3` #198).
+//!
+//! Exposes `Guided` (`This computer`, `Local network`, `Internet`) and `Advanced`
+//! views over the same `WebConfigFile`, separating edited `draft` values from
+//! saved `config.json`, post-bind active `status.json` listeners, and client-usable URLs.
+mod actions;
+mod desktop;
+mod edit;
 pub mod help_cards;
 mod input;
-mod edit;
-mod setup;
 mod render;
+mod setup;
+mod status_render;
+#[cfg(test)]
+mod tests;
+mod trust;
 
 use crate::events::DirWatcher;
+use crate::web::auth::unix_now;
 use crate::web::auth_config::WebAuthConfig;
 use crate::web::manage;
-use crate::web::state::{read_live_status, WebConfigFile, WebStatusFile};
+use crate::web::pairing::{list_paired_devices, load_invite, PairedDevice, PersistedPairingInvite};
+use crate::web::state::{detect_stale_status, read_live_status, WebConfigFile, WebStatusFile};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 pub const ROLE_NORMAL: u8 = 0;
 pub const ROLE_DIM: u8 = 1;
@@ -54,62 +66,67 @@ pub enum WebAction {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Page {
     #[default]
-    Local,
-    Proxy,
-    Remote,
+    Guided,
     Advanced,
 }
 
 impl Page {
-    pub const ALL: [Self; 4] = [Self::Local, Self::Proxy, Self::Remote, Self::Advanced];
-
     pub fn next(self) -> Self {
         match self {
-            Self::Local => Self::Proxy,
-            Self::Proxy => Self::Remote,
-            Self::Remote => Self::Advanced,
-            Self::Advanced => Self::Local,
-        }
-    }
-
-    pub fn fields(self) -> &'static [Field] {
-        match self {
-            Self::Local => &[Field::LocalEnabled, Field::Lan, Field::LocalAddr, Field::LocalPort, Field::Password],
-            Self::Proxy => &[
-                Field::ProxyEnabled,
-                Field::Password,
-                Field::ProxyAddr,
-                Field::ProxyPort,
-                Field::TrustedProxies,
-                Field::ProxyProtocol,
-                Field::ProxyTls,
-            ],
-            Self::Remote => &[
-                Field::RemoteEnabled,
-                Field::Password,
-                Field::Listen,
-                Field::HttpsPort,
-                Field::Certificate,
-                Field::Domains,
-                Field::PublicIp,
-                Field::AcmeEnv,
-                Field::AcmeEmail,
-                Field::NoIpCert,
-                Field::NoHttpRedirect,
-            ],
-            Self::Advanced => Field::ADVANCED,
+            Self::Guided => Self::Advanced,
+            Self::Advanced => Self::Guided,
         }
     }
 }
 
-/// Editable fields across Local, Proxy, Remote, and Advanced views.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GuidedScope {
+    ThisComputer,
+    LocalNetwork,
+    Internet,
+}
+
+impl GuidedScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ThisComputer => "This computer",
+            Self::LocalNetwork => "Local network",
+            Self::Internet => "Internet",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::ThisComputer => Self::LocalNetwork,
+            Self::LocalNetwork => Self::Internet,
+            Self::Internet => Self::ThisComputer,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowItem {
+    Field(Field),
+    PairedDevice(usize),
+    RememberedHost(usize),
+}
+
+/// Editable fields shared across Guided and Advanced views.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Field {
     Mode,
+    GuidedScope,
     LocalEnabled,
     Lan,
     LocalAddr,
     LocalPort,
+    LanDiscovery,
+    AdvertiseName,
+    PairDevice,
+    ConnectUrl,
+    ConnectHost,
+    ConnectBrowser,
+    ExportLanCa,
     ProxyEnabled,
     ProxyAddr,
     ProxyPort,
@@ -135,6 +152,9 @@ impl Field {
         Self::Lan,
         Self::LocalAddr,
         Self::LocalPort,
+        Self::LanDiscovery,
+        Self::AdvertiseName,
+        Self::PairDevice,
         Self::ProxyEnabled,
         Self::ProxyAddr,
         Self::ProxyPort,
@@ -152,14 +172,26 @@ impl Field {
         Self::AcmeEmail,
         Self::NoIpCert,
         Self::NoHttpRedirect,
+        Self::ConnectUrl,
+        Self::ConnectHost,
+        Self::ConnectBrowser,
+        Self::ExportLanCa,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Mode => "Modes",
+            Self::Mode => "View",
+            Self::GuidedScope => "Share with",
             Self::Password => "Web password",
-            Self::Lan => "LAN access",
+            Self::Lan => "LAN HTTPS",
             Self::LocalPort => "Local port",
+            Self::LanDiscovery => "LAN discovery",
+            Self::AdvertiseName => "Server name",
+            Self::PairDevice => "Pair device",
+            Self::ConnectUrl => "Host URL",
+            Self::ConnectHost => "Connect to host",
+            Self::ConnectBrowser => "Open browser",
+            Self::ExportLanCa => "Export LAN CA",
             Self::ProxyPort => "Proxy port",
             Self::Certificate => "Certificate",
             Self::HttpsPort => "HTTPS port",
@@ -181,18 +213,23 @@ impl Field {
         }
     }
 
-    fn is_port(self) -> bool {
+    pub(super) fn is_port(self) -> bool {
         matches!(self, Self::LocalPort | Self::ProxyPort | Self::HttpsPort)
     }
 
-    fn is_endpoint(self) -> bool {
+    pub(super) fn is_endpoint(self) -> bool {
         self.is_port() || matches!(self, Self::LocalAddr | Self::ProxyAddr | Self::Listen)
     }
 
     pub fn is_text(self) -> bool {
         matches!(
             self,
-            Self::LocalAddr | Self::LocalPort | Self::ProxyPort | Self::HttpsPort
+            Self::ConnectUrl
+                | Self::LocalAddr
+                | Self::LocalPort
+                | Self::AdvertiseName
+                | Self::ProxyPort
+                | Self::HttpsPort
                 | Self::ProxyAddr
                 | Self::Listen
                 | Self::Domains
@@ -205,14 +242,20 @@ impl Field {
     pub fn is_proxy_setting(self) -> bool {
         matches!(
             self,
-            Self::ProxyAddr | Self::ProxyPort | Self::TrustedProxies | Self::ProxyProtocol | Self::ProxyTls
+            Self::ProxyAddr
+                | Self::ProxyPort
+                | Self::TrustedProxies
+                | Self::ProxyProtocol
+                | Self::ProxyTls
         )
     }
 
     pub fn is_remote_setting(self) -> bool {
         matches!(
             self,
-            Self::Listen | Self::HttpsPort | Self::Certificate
+            Self::Listen
+                | Self::HttpsPort
+                | Self::Certificate
                 | Self::Domains
                 | Self::PublicIp
                 | Self::AcmeEnv
@@ -228,9 +271,26 @@ pub struct WebPanel {
     pub(super) project_root: Option<PathBuf>,
     pub(super) open: bool,
     pub(super) watcher: Option<DirWatcher>,
-    pub(super) config: WebConfigFile,
+    pub(super) draft: WebConfigFile,
+    pub(super) saved: WebConfigFile,
+    pub(super) dirty_draft: bool,
     pub(super) status: WebStatusFile,
+    pub(super) stale_status_note: Option<String>,
     pub(super) auth_configured: bool,
+    pub(super) lan_pairing_enabled: bool,
+    pub(super) paired_devices: Vec<PairedDevice>,
+    remembered_hosts: Vec<desktop::RememberedHost>,
+    pub(super) connect_url: String,
+    pub(super) connect_browser: bool,
+    pub(super) recorded_session: bool,
+    pub(super) show_trust_card: bool,
+    pub(super) active_pair_invite: Option<PersistedPairingInvite>,
+    pub(super) active_pair_phrase: Option<Zeroizing<String>>,
+    pub(super) hide_pair_phrase: bool,
+    pub(super) show_pair_card: bool,
+    pub(super) diag_scroll: usize,
+    pub(super) last_copied_diag: Option<String>,
+    pub(super) last_open_url: Option<String>,
     setup: setup::Setup,
     pub(super) todo_summary: Value,
     pub(super) page: Page,
@@ -238,7 +298,8 @@ pub struct WebPanel {
     pub(super) scroll: usize,
     pub(super) editing: Option<Field>,
     pub(super) edit_buf: String,
-    edit_cursor: usize,
+    pub(super) edit_cursor: usize,
+    pub(super) in_bracketed_paste: bool,
     pub(super) help_mode: bool,
     pub(super) active_help: Option<Field>,
     pub(super) last_rows: usize,
@@ -253,17 +314,35 @@ impl WebPanel {
             project_root,
             open: false,
             watcher: Some(DirWatcher::new()),
-            config: WebConfigFile::default(),
+            draft: WebConfigFile::default(),
+            saved: WebConfigFile::default(),
+            dirty_draft: false,
             status: WebStatusFile::default(),
+            stale_status_note: None,
             auth_configured: false,
+            lan_pairing_enabled: false,
+            paired_devices: Vec::new(),
+            remembered_hosts: Vec::new(),
+            connect_url: String::new(),
+            connect_browser: true,
+            recorded_session: std::env::var_os("BACKMUX_ID").is_some(),
+            show_trust_card: false,
+            active_pair_invite: None,
+            active_pair_phrase: None,
+            hide_pair_phrase: false,
+            show_pair_card: false,
+            diag_scroll: 0,
+            last_copied_diag: None,
+            last_open_url: None,
             setup: setup::Setup::default(),
             todo_summary: Value::Null,
-            page: Page::Local,
+            page: Page::Guided,
             sel: 0,
             scroll: 0,
             editing: None,
             edit_buf: String::new(),
             edit_cursor: 0,
+            in_bracketed_paste: false,
             help_mode: false,
             active_help: None,
             last_rows: 20,
@@ -272,22 +351,20 @@ impl WebPanel {
         };
         panel.arm_watch();
         panel.refresh();
-        if !panel.config.is_local_enabled() && panel.config.is_remote_enabled() {
-            panel.page = Page::Remote;
-        }
         panel
     }
 
     pub fn is_open(&self) -> bool {
         self.open
     }
-
     pub fn running(&self) -> bool {
         self.status.running
     }
 
     pub fn watch_fd(&self) -> RawFd {
-        self.setup.fd().unwrap_or_else(|| self.watcher.as_ref().map_or(-1, DirWatcher::fd))
+        self.setup
+            .fd()
+            .unwrap_or_else(|| self.watcher.as_ref().map_or(-1, DirWatcher::fd))
     }
 
     pub fn arm_watch(&mut self) {
@@ -301,7 +378,9 @@ impl WebPanel {
     }
 
     pub fn on_ready(&mut self) -> bool {
-        if self.setup.fd().is_some() { return self.finish_job(); }
+        if self.setup.fd().is_some() {
+            return self.finish_job();
+        }
         let Some(w) = self.watcher.as_mut() else {
             return false;
         };
@@ -320,7 +399,6 @@ impl WebPanel {
         self.cancel_edit();
         self.open = !self.open;
         if self.open {
-            self.editing = None;
             self.arm_watch();
             self.refresh();
         }
@@ -332,7 +410,6 @@ impl WebPanel {
             self.project_root = Some(c.to_path_buf());
         }
         self.open = true;
-        self.editing = None;
         self.arm_watch();
         self.refresh();
     }
@@ -340,7 +417,6 @@ impl WebPanel {
     pub fn hide(&mut self) {
         self.cancel_edit();
         self.open = false;
-        self.editing = None;
         self.help_mode = false;
         self.active_help = None;
     }
@@ -349,17 +425,103 @@ impl WebPanel {
         self.active_help = None;
     }
 
+    pub fn has_pending_changes(&self) -> bool {
+        self.dirty_draft && self.draft != self.saved
+    }
+
+    pub fn guided_scope(&self) -> GuidedScope {
+        if self.draft.is_remote_enabled() {
+            GuidedScope::Internet
+        } else if self.draft.is_local_enabled() && self.draft.lan_addr.is_some() {
+            GuidedScope::LocalNetwork
+        } else {
+            GuidedScope::ThisComputer
+        }
+    }
+
+    pub(super) fn visible_rows(&self) -> Vec<RowItem> {
+        let mut items: Vec<RowItem> = match self.page {
+            Page::Guided => match self.guided_scope() {
+                GuidedScope::ThisComputer => vec![
+                    Field::GuidedScope,
+                    Field::LocalAddr,
+                    Field::LocalPort,
+                    Field::Password,
+                    Field::ConnectUrl,
+                    Field::ConnectHost,
+                    Field::ConnectBrowser,
+                ],
+                GuidedScope::LocalNetwork => vec![
+                    Field::GuidedScope,
+                    Field::LocalAddr,
+                    Field::LocalPort,
+                    Field::LanDiscovery,
+                    Field::PairDevice,
+                    Field::ExportLanCa,
+                    Field::Password,
+                    Field::ConnectUrl,
+                    Field::ConnectHost,
+                    Field::ConnectBrowser,
+                ],
+                GuidedScope::Internet => vec![
+                    Field::GuidedScope,
+                    Field::Listen,
+                    Field::HttpsPort,
+                    Field::Domains,
+                    Field::AcmeEnv,
+                    Field::Password,
+                ],
+            },
+            Page::Advanced => Field::ADVANCED.to_vec(),
+        }
+        .into_iter()
+        .map(RowItem::Field)
+        .collect();
+
+        if self.page == Page::Advanced || self.guided_scope() == GuidedScope::LocalNetwork {
+            for (idx, dev) in self.paired_devices.iter().enumerate() {
+                if !dev.revoked {
+                    items.push(RowItem::PairedDevice(idx));
+                }
+            }
+        }
+        for idx in 0..self.remembered_hosts.len() {
+            items.push(RowItem::RememberedHost(idx));
+        }
+        items
+    }
+
     pub fn refresh(&mut self) {
-        self.config = WebConfigFile::load(&self.store_dir);
+        let disk_cfg = WebConfigFile::load(&self.store_dir);
+        if !self.dirty_draft {
+            self.draft = disk_cfg.clone();
+        } else if self.draft == disk_cfg {
+            self.dirty_draft = false;
+        }
+        self.saved = disk_cfg;
         self.status = read_live_status(&self.store_dir);
-        if matches!((self.status.running, self.notice.as_deref()),
-            (true, Some("Server stopped")) | (false, Some("Server started"))) {
+        self.stale_status_note = detect_stale_status(&self.store_dir);
+        self.paired_devices = list_paired_devices(&self.store_dir);
+        self.refresh_remembered_hosts();
+        let inv = load_invite(&self.store_dir);
+        let invite_open = inv.as_ref().is_some_and(|i| i.is_open(unix_now()));
+        if !invite_open {
+            self.active_pair_phrase = None;
+            self.show_pair_card = false;
+        }
+        self.active_pair_invite = inv.filter(|_| invite_open);
+
+        if matches!(
+            (self.status.running, self.notice.as_deref()),
+            (true, Some("Server stopped")) | (false, Some("Server started"))
+        ) {
             self.notice = None;
         }
         if self.open {
             self.setup.addresses = crate::web::lan_ca::local_interface_ips(true);
             let auth = WebAuthConfig::load(&self.store_dir);
             self.auth_configured = auth.has_any_auth();
+            self.lan_pairing_enabled = auth.lan_pairing_enabled;
             self.setup.password_set = auth.spake2.is_some();
             let snap = manage::read_status_snapshot(&self.store_dir, self.project_root.as_deref());
             self.todo_summary = snap["todo"].clone();
@@ -367,91 +529,19 @@ impl WebPanel {
     }
 
     pub(super) fn field_dimmed(&self, field: Field) -> bool {
-        if matches!(field, Field::LocalAddr | Field::LocalPort | Field::Lan) && !self.config.is_local_enabled() {
+        if matches!(
+            field,
+            Field::LocalAddr | Field::LocalPort | Field::Lan | Field::LanDiscovery
+        ) && !self.draft.is_local_enabled()
+        {
             return true;
         }
-        if field.is_proxy_setting() && !self.config.is_proxy_enabled() {
+        if field.is_proxy_setting() && !self.draft.is_proxy_enabled() {
             return true;
         }
-        if field.is_remote_setting() && !self.config.is_remote_enabled() {
+        if field.is_remote_setting() && !self.draft.is_remote_enabled() {
             return true;
         }
         false
-    }
-
-    pub(super) fn field_value(&self, field: Field) -> String {
-        let onoff = |b: bool| if b { "[x] on" } else { "[ ] off" }.to_string();
-        match field {
-            Field::Mode => self.config.mode.as_str().into(),
-            Field::LocalEnabled => onoff(self.config.is_local_enabled()),
-            Field::Lan => onoff(self.config.lan_addr.is_some()),
-            Field::Password => self.password_label(),
-            Field::LocalAddr | Field::LocalPort | Field::ProxyAddr | Field::ProxyPort
-            | Field::Listen | Field::HttpsPort => self.endpoint_value(field),
-            Field::ProxyEnabled => onoff(self.config.is_proxy_enabled()),
-            Field::TrustedProxies => self.config.trusted_proxies.join(", "),
-            Field::ProxyProtocol => onoff(self.config.proxy_protocol),
-            Field::ProxyTls => onoff(self.config.proxy_tls),
-            Field::RemoteEnabled => onoff(self.config.is_remote_enabled()),
-            Field::Certificate => if self.config.self_signed {
-                "LAN only (HTTPS)".into()
-            } else {
-                format!("ACME (also binds HTTP {})", self.config.http_addr)
-            },
-            Field::Domains => self.config.domains.join(", "),
-            Field::PublicIp => self.config.public_ip.clone().unwrap_or_default(),
-            Field::AcmeEnv => if self.config.acme_production { "production" } else { "staging" }.into(),
-            Field::AcmeEmail => self.config.acme_email.clone().unwrap_or_default(),
-            Field::NoIpCert => onoff(!self.config.no_ip_cert),
-            Field::NoHttpRedirect => onoff(!self.config.no_http_redirect),
-        }
-    }
-
-    pub(super) fn save_config(&mut self, restart_if_running: bool) -> WebAction {
-        self.config.sync_legacy_mode();
-        if let Err(e) = self.config.validate().and_then(|_| self.config.save(&self.store_dir)) {
-            self.refresh();
-            return self.report(e);
-        }
-        if self.status.running && restart_if_running {
-            let enabled = self.config.is_local_enabled() || self.config.is_remote_enabled() || self.config.is_proxy_enabled();
-            self.request_service(if enabled { setup::Service::Restart } else { setup::Service::Stop })
-        } else {
-            self.report(if self.status.running { "Saved. Press R to restart and apply." } else { "Saved. Press s to start." })
-        }
-    }
-
-    pub(super) fn toggle_service(&mut self) -> WebAction {
-        self.request_service(if self.status.running { setup::Service::Stop } else { setup::Service::Start })
-    }
-
-    pub(super) fn restart_service(&mut self) -> WebAction {
-        self.request_service(setup::Service::Restart)
-    }
-
-    pub(super) fn open_browser(&mut self) -> WebAction {
-        match manage::open_authenticated(&self.store_dir, self.project_root.as_deref(), true, true) {
-            Ok(val) => {
-                self.refresh();
-                let url = val["url"].as_str().unwrap_or("http://127.0.0.1:8787");
-                if val["launched"].as_bool() == Some(true) {
-                    WebAction::Notice(format!("Opened {url} in browser"))
-                } else {
-                    WebAction::Notice(format!("Ready at {url} (browser launch unavailable)"))
-                }
-            }
-            Err(e) => self.report(e),
-        }
-    }
-
-    pub(super) fn renew_certs(&mut self) -> WebAction {
-        match manage::trigger_renew(&self.store_dir) {
-            Ok(_) => WebAction::Notice("ACME renewal triggered".into()),
-            Err(e) => self.report(e),
-        }
-    }
-
-    pub fn take_notice(&mut self) -> Option<String> {
-        self.notice.take()
     }
 }

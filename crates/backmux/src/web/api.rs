@@ -43,6 +43,7 @@ pub struct WebState {
     pub auth: Arc<AuthStore>,
     pub auth_config: AuthConfigHandle,
     pub auth_rt: Arc<AuthHandlersState>,
+    pub pair_rt: Arc<super::pairing_http::PairingRuntime>,
     pub events: Arc<EventHub>,
     pub operator_host: Arc<Mutex<Option<api::Host>>>,
     pub viewer_host: Arc<Mutex<Option<api::Host>>>,
@@ -106,6 +107,7 @@ impl WebState {
             auth,
             auth_config,
             auth_rt: AuthHandlersState::new(),
+            pair_rt: Arc::new(super::pairing_http::PairingRuntime::default()),
             events,
             operator_host: Arc::new(Mutex::new(None)),
             viewer_host: Arc::new(Mutex::new(None)),
@@ -229,6 +231,13 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/app.js", get(serve_js))
         .route("/spake2.js", get(super::auth_handlers::serve_spake2_js))
         .route("/ca.pem", get(super::auth_handlers::serve_lan_ca_pem))
+        .route("/pair", get(super::pairing_http::serve_pair_page))
+        .route("/api/pair/info", get(super::pairing_http::pair_info_handler))
+        .route("/api/pair/spake2/start", post(super::pairing_http::pair_spake2_start_handler))
+        .route("/api/pair/spake2/finish", post(super::pairing_http::pair_spake2_finish_handler))
+        .route("/api/pair/reconnect", post(super::pairing_http::pair_reconnect_handler))
+        .route("/api/pair/devices", get(super::pairing_http::pair_devices_handler))
+        .route("/api/pair/revoke", post(super::pairing_http::pair_revoke_handler))
         .route("/assets/mono.ttf", get(serve_mono_font))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route("/healthz", get(serve_healthz))

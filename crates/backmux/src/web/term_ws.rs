@@ -82,7 +82,11 @@ fn extract_varint_payload(pkt: &[u8]) -> Option<&[u8]> {
 
 pub async fn list_terminals_handler(State(state): State<WebState>, headers: HeaderMap) -> Response {
     let Some(role) = state.auth.session_role(&headers) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Sign in required."}))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Sign in required."})),
+        )
+            .into_response();
     };
     let store = state.store_dir.clone();
     let cords = Arc::clone(&state.cords);
@@ -137,10 +141,18 @@ pub async fn create_terminal_handler(
     Json(req): Json<CreateTermReq>,
 ) -> Response {
     if !check_same_origin(&headers) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "Cross-origin rejected."}))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "Cross-origin rejected."})),
+        )
+            .into_response();
     }
     if state.auth.session_role(&headers) != Some(Role::Operator) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "Operator role required."}))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "Operator role required."})),
+        )
+            .into_response();
     }
     if let Err(msg) = state.auth.verify_mutation_csrf(&headers) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": msg}))).into_response();
@@ -164,11 +176,17 @@ pub async fn create_terminal_handler(
     })
     .await;
     match res {
-        Ok(Ok((id, name))) => {
-            (StatusCode::OK, Json(json!({ "ok": true, "session_id": id, "name": name }))).into_response()
-        }
+        Ok(Ok((id, name))) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "session_id": id, "name": name })),
+        )
+            .into_response(),
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 
@@ -210,8 +228,10 @@ pub async fn terminal_ws_handler(
     if let Some(sess) = lookup_local_session(state.store_dir.clone(), target.clone()).await {
         if sess.has_pinot_sock {
             return ws
-                .on_upgrade(move |socket| {
-                    proxy_unix_pinot(
+                .on_upgrade(move |socket| async move {
+                    let auth = Arc::clone(&state.auth);
+                    let store = state.store_dir.clone();
+                    let stream = proxy_unix_pinot(
                         socket,
                         state,
                         sess.id,
@@ -220,7 +240,8 @@ pub async fn terminal_ws_handler(
                         want_catchup,
                         q.view,
                         q.claim_fit,
-                    )
+                    );
+                    super::paired_ws::while_authorized(auth, &store, headers, stream).await;
                 })
                 .into_response();
         }
@@ -230,8 +251,12 @@ pub async fn terminal_ws_handler(
         )
             .into_response();
     }
-    ws.on_upgrade(move |socket| {
-        handle_controller_ws_with_role(socket, state, target, is_operator, true, want_catchup)
+    ws.on_upgrade(move |socket| async move {
+        let auth = Arc::clone(&state.auth);
+        let store = state.store_dir.clone();
+        let stream =
+            handle_controller_ws_with_role(socket, state, target, is_operator, true, want_catchup);
+        super::paired_ws::while_authorized(auth, &store, headers, stream).await;
     })
     .into_response()
 }
@@ -265,7 +290,10 @@ async fn proxy_unix_pinot(
     let c_caps = CAPS_WANT_SIZE_MSG
         | extra
         | if is_operator {
-            caps::ROLE_CONTROL | caps::WANT_SUBBEAT | caps::WANT_MOUSE_OVERLAY | caps::WANT_TIMED_FRAMES
+            caps::ROLE_CONTROL
+                | caps::WANT_SUBBEAT
+                | caps::WANT_MOUSE_OVERLAY
+                | caps::WANT_TIMED_FRAMES
         } else {
             caps::WANT_SUBBEAT | caps::WANT_TIMED_FRAMES
         };

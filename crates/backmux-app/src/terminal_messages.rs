@@ -97,11 +97,23 @@ pub struct TerminalHistory {
     stamp: Option<Stamp>,
 }
 
+struct LockedFile(File);
+
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        // A concurrent child spawn can retain this open-file description until
+        // exec. Explicitly unlock before close so it cannot prolong our lock.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 impl TerminalHistory {
-    fn append(&mut self, mut file: File, line: &mut [u8]) -> io::Result<()> {
+    fn append(&mut self, file: File, line: &mut [u8]) -> io::Result<()> {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(io::Error::last_os_error());
         }
+        let mut locked = LockedFile(file);
+        let file = &mut locked.0;
         let meta = file.metadata()?;
         if !meta.is_file() || !line.starts_with(b"000000 ") {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -111,7 +123,7 @@ impl TerminalHistory {
             // A different writer, a replaced log or a failed write invalidates
             // the cached index. A normal delivery avoids reading the log.
             self.ids = Ids::default();
-            if !self.ids.scan(BufReader::new(&file))? {
+            if !self.ids.scan(BufReader::new(&*file))? {
                 file.write_all(b"\n")?;
             }
         }
@@ -205,5 +217,40 @@ mod tests {
         row[..6].copy_from_slice(b"000000");
         history.append(write_only, &mut row).unwrap();
         assert_eq!(&row[..6], b"aaaaac");
+    }
+
+    #[test]
+    fn append_releases_lock_while_an_inherited_descriptor_remains_open() {
+        for valid_row in [true, false] {
+            let path = std::env::temp_dir().join(format!(
+                "bm-terminal-lock-{}-{valid_row}",
+                std::process::id()
+            ));
+            let first = File::options()
+                .create_new(true)
+                .read(true)
+                .append(true)
+                .open(&path)
+                .unwrap();
+            // A duplicate retains the same open-file description, as a child
+            // spawned concurrently can do before exec closes inherited fds.
+            let inherited = first.try_clone().unwrap();
+            let next = File::options().read(true).append(true).open(&path).unwrap();
+            std::fs::remove_file(path).unwrap();
+            let mut history = TerminalHistory::default();
+            let mut row = *b"000000 11 0 - 42\n";
+            if !valid_row {
+                row[0] = b'x';
+            }
+            let result = history.append(first, &mut row);
+            if valid_row {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            }
+            row[..6].copy_from_slice(b"000000");
+            history.append(next, &mut row).unwrap();
+            drop(inherited);
+        }
     }
 }

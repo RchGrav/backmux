@@ -3,7 +3,7 @@
 use super::acme::write_atomic_private;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, SanType,
+    Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose, SanType,
 };
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::CertificateDer;
@@ -18,7 +18,10 @@ pub const LAN_CA_KEY_FILE: &str = "lan_ca.key";
 
 pub fn lan_ca_paths(store_dir: &Path) -> (PathBuf, PathBuf) {
     let web_dir = store_dir.join("web");
-    (web_dir.join(LAN_CA_CERT_FILE), web_dir.join(LAN_CA_KEY_FILE))
+    (
+        web_dir.join(LAN_CA_CERT_FILE),
+        web_dir.join(LAN_CA_KEY_FILE),
+    )
 }
 
 /// Build the canonical `CertificateParams` for the persisted LAN Root CA.
@@ -30,6 +33,7 @@ fn build_ca_params() -> Result<CertificateParams, String> {
     dn.push(DnType::OrganizationName, "Backmux");
     params.distinguished_name = dn;
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.use_authority_key_identifier_extension = true;
     params.key_usages = vec![
         KeyUsagePurpose::KeyCertSign,
         KeyUsagePurpose::DigitalSignature,
@@ -38,22 +42,56 @@ fn build_ca_params() -> Result<CertificateParams, String> {
     Ok(params)
 }
 
+fn cert_subject_key_identifier(cert_der: &[u8]) -> Option<Vec<u8>> {
+    let (_, parsed) = x509_parser::parse_x509_certificate(cert_der).ok()?;
+    parsed
+        .extensions()
+        .iter()
+        .find_map(|ext| match ext.parsed_extension() {
+            x509_parser::extensions::ParsedExtension::SubjectKeyIdentifier(ski)
+                if !ski.0.is_empty() =>
+            {
+                Some(ski.0.to_vec())
+            }
+            _ => None,
+        })
+}
+
 /// Load the persisted LAN Root CA or generate a new 10-year ECDSA P-256 Root CA (`0600` key).
+/// Automatically upgrades legacy pre-SKI Root CA certificates in place using the same key.
 pub fn load_or_create_lan_ca(store_dir: &Path) -> Result<(String, String), String> {
     let (cert_path, key_path) = lan_ca_paths(store_dir);
-    if cert_path.is_file() && key_path.is_file() {
+    let existing_key = if cert_path.is_file() && key_path.is_file() {
         if let (Ok(cert_pem), Ok(key_pem)) = (
             std::fs::read_to_string(&cert_path),
             std::fs::read_to_string(&key_path),
         ) {
-            if KeyPair::from_pem(&key_pem).is_ok()
-                && CertificateDer::from_pem_slice(cert_pem.as_bytes()).is_ok()
-            {
-                return Ok((cert_pem, key_pem));
+            if let (Ok(kp), Ok(der)) = (
+                KeyPair::from_pem(&key_pem),
+                CertificateDer::from_pem_slice(cert_pem.as_bytes()),
+            ) {
+                if cert_subject_key_identifier(der.as_ref()).is_some() {
+                    return Ok((cert_pem, key_pem));
+                }
+                Some((kp, key_pem))
+            } else {
+                None
             }
+        } else {
+            None
         }
-    }
-    let key = KeyPair::generate().map_err(|e| format!("LAN CA key generation failed: {e}"))?;
+    } else {
+        None
+    };
+    let (key, key_pem) = match existing_key {
+        Some(pair) => pair,
+        None => {
+            let k =
+                KeyPair::generate().map_err(|e| format!("LAN CA key generation failed: {e}"))?;
+            let pem = k.serialize_pem();
+            (k, pem)
+        }
+    };
     let mut params = build_ca_params()?;
     let now = OffsetDateTime::now_utc();
     params.not_before = now - Duration::hours(1);
@@ -62,7 +100,6 @@ pub fn load_or_create_lan_ca(store_dir: &Path) -> Result<(String, String), Strin
         .self_signed(&key)
         .map_err(|e| format!("LAN CA self-sign failed: {e}"))?;
     let cert_pem = cert.pem();
-    let key_pem = key.serialize_pem();
     write_atomic_private(&cert_path, cert_pem.as_bytes())?;
     write_atomic_private(&key_path, key_pem.as_bytes())?;
     Ok((cert_pem, key_pem))
@@ -75,9 +112,17 @@ pub fn issue_lan_server_pem(
     extra_sans: &[String],
 ) -> Result<(String, String), String> {
     let (ca_pem, ca_key_pem) = load_or_create_lan_ca(store_dir)?;
-    let ca_key = KeyPair::from_pem(&ca_key_pem)
-        .map_err(|e| format!("Failed to parse LAN CA key: {e}"))?;
-    let ca_params = build_ca_params()?;
+    let ca_key =
+        KeyPair::from_pem(&ca_key_pem).map_err(|e| format!("Failed to parse LAN CA key: {e}"))?;
+    let mut ca_params = build_ca_params()?;
+    let ca_der = CertificateDer::from_pem_slice(ca_pem.as_bytes())
+        .map_err(|e| format!("Failed to parse LAN CA certificate: {e}"))?;
+    // Persisted roots may use a different identifier derivation. AKI must name
+    // their actual SKI, not a freshly computed identifier for the same key.
+    ca_params.key_identifier_method = KeyIdMethod::PreSpecified(
+        cert_subject_key_identifier(ca_der.as_ref())
+            .ok_or("LAN CA certificate is missing its subject key identifier")?,
+    );
     let issuer = Issuer::new(ca_params, ca_key);
 
     let mut dns_set = BTreeSet::new();
@@ -108,7 +153,9 @@ pub fn issue_lan_server_pem(
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, "Backmux LAN Server");
     params.distinguished_name = dn;
-    params.is_ca = IsCa::NoCa;
+    // rcgen emits both SKI and CA:FALSE for an explicit end-entity certificate.
+    params.is_ca = IsCa::ExplicitNoCa;
+    params.use_authority_key_identifier_extension = true;
     params.key_usages = vec![
         KeyUsagePurpose::DigitalSignature,
         KeyUsagePurpose::KeyEncipherment,
@@ -126,7 +173,8 @@ pub fn issue_lan_server_pem(
     params.not_before = now - Duration::hours(1);
     params.not_after = now + Duration::days(395);
 
-    let leaf_key = KeyPair::generate().map_err(|e| format!("LAN leaf key generation failed: {e}"))?;
+    let leaf_key =
+        KeyPair::generate().map_err(|e| format!("LAN leaf key generation failed: {e}"))?;
     let leaf_cert = params
         .signed_by(&leaf_key, &issuer)
         .map_err(|e| format!("LAN leaf certificate signing failed: {e}"))?;
@@ -155,7 +203,10 @@ fn local_hostname() -> Option<String> {
         return None;
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    let name = std::str::from_utf8(&buf[..end]).ok()?.trim().to_ascii_lowercase();
+    let name = std::str::from_utf8(&buf[..end])
+        .ok()?
+        .trim()
+        .to_ascii_lowercase();
     (!name.is_empty()).then_some(name)
 }
 
@@ -170,7 +221,11 @@ pub(crate) fn local_interface_ips(lan_only: bool) -> Vec<IpAddr> {
     while !cur.is_null() {
         unsafe {
             let addr = (*cur).ifa_addr;
-            if !addr.is_null() && (!lan_only || ((*cur).ifa_flags as i32 & (libc::IFF_LOOPBACK | libc::IFF_UP)) == libc::IFF_UP) {
+            if !addr.is_null()
+                && (!lan_only
+                    || ((*cur).ifa_flags as i32 & (libc::IFF_LOOPBACK | libc::IFF_UP))
+                        == libc::IFF_UP)
+            {
                 match (*addr).sa_family as i32 {
                     libc::AF_INET => {
                         let sin = &*(addr as *const libc::sockaddr_in);
@@ -203,30 +258,5 @@ pub(crate) fn local_interface_ips(_: bool) -> Vec<IpAddr> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::web::tls_resolver::load_certified_key_from_pem;
-
-    #[test]
-    fn lan_ca_persists_and_signs_leaf_with_loopback_sans() {
-        let dir = tempfile::tempdir().unwrap();
-        let (ca1, _) = load_or_create_lan_ca(dir.path()).unwrap();
-        let (ca2, _) = load_or_create_lan_ca(dir.path()).unwrap();
-        assert_eq!(ca1, ca2, "Root CA must persist across restarts");
-        let fp = ca_fingerprint_sha256(dir.path()).unwrap();
-        assert_eq!(fp.len(), 64);
-
-        let (chain, key) = issue_lan_server_pem(dir.path(), &["192.168.72.91".into()]).unwrap();
-        let loaded = load_certified_key_from_pem(chain.as_bytes(), key.as_bytes()).unwrap();
-        assert!(loaded.dns_names.contains(&"localhost".to_string()));
-        assert!(loaded.ip_addrs.contains(&"127.0.0.1".parse().unwrap()));
-        assert!(loaded.ip_addrs.contains(&"192.168.72.91".parse().unwrap()));
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let (_, key_path) = lan_ca_paths(dir.path());
-            assert_eq!(std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-    }
-}
+#[path = "lan_ca_tests.rs"]
+mod tests;
