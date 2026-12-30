@@ -49,3 +49,39 @@ void backmux_msg_header(const struct backmux_store *store, const char *run_id, c
     else
         snprintf(out, n, "[msg from %.130s; reply: backmux msg %.130s \"...\"] ", from, from);
 }
+
+char *backmux_msg_format_pty(const struct backmux_store *store, const char *run_id, const char *from,
+                             const char *text, size_t len, bool bracketed_paste,
+                             char *header_out, size_t header_cap, size_t *out_len) {
+    if (!header_out || !header_cap || (len > 0 && !text)) return NULL;
+    backmux_msg_header(store, run_id, from, header_out, header_cap);
+    size_t hl = strlen(header_out);
+    const char *sender = (from && *from) ? from : "outside backmux";
+    char footer[256];
+    int fn = snprintf(footer, sizeof(footer), "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80 [end msg from %.130s] \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", sender);
+    if (fn < 0) return NULL;
+    size_t fl = (size_t)fn >= sizeof(footer) ? sizeof(footer) - 1 : (size_t)fn;
+    size_t extra = bracketed_paste ? ((len > 0 && text[len - 1] == '\n') ? 1 : 2) : 1;
+    if (len > SIZE_MAX - hl - fl - extra - 1) return NULL;
+    size_t total = hl + len + fl + extra;
+    char *full = malloc(total + 1);
+    if (!full) return NULL;
+    memcpy(full, header_out, hl);
+    if (len > 0) memcpy(full + hl, text, len);
+    size_t pos = hl + len;
+    if (bracketed_paste) {
+        if (!(len > 0 && text[len - 1] == '\n')) full[pos++] = '\n';
+        memcpy(full + pos, footer, fl);
+        pos += fl;
+        full[pos++] = '\n';
+    } else {
+        for (size_t i = 0; i < pos; i++)
+            if (full[i] == '\n' || full[i] == '\r') full[i] = ' ';
+        full[pos++] = ' ';
+        memcpy(full + pos, footer, fl);
+        pos += fl;
+    }
+    full[pos] = '\0';
+    if (out_len) *out_len = pos;
+    return full;
+}

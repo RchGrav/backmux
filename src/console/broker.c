@@ -1057,35 +1057,24 @@ static void agy_redraw(struct broker *b) {
 static void deliver_msg(struct broker *b, struct pending_msg *m, const char *from, const char *sender_id) {
     char id[7], header[600];
     bool inbox = msg_is_inbox(b, m);
-    size_t hl = 0;
-    char *full = NULL;
-    int err = 0;
-    if (!b->chat && !inbox) {
-        backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
-        hl = strlen(header);
-        if (!(full = malloc(hl + m->len + 1))) err = ENOMEM;
-    }
+    struct backmux_screen_modes modes = {0};
+    if (!b->chat && !inbox) backmux_screen_modes(b->screen, &modes);
+    size_t flen = 0;
+    char *full = (!b->chat && !inbox)
+        ? backmux_msg_format_pty(b->store, b->run_id, from, m->text, m->len, modes.bracketed_paste, header, sizeof(header), &flen)
+        : NULL;
+    int err = (!b->chat && !inbox && !full) ? ENOMEM : 0;
     if (!err) err = m->recorded ? (memcpy(id, m->recorded_id, sizeof(id)), 0) : record_received(b, m, from, id);
     if (err) { free(full); msg_fail(m, err); return; }
     if (b->chat || inbox) {
         if (b->chat) chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
-        free(full);
         msg_done(b, m, id, inbox ? "inbox" : "delivered");
         return;
     }
-    memcpy(full, header, hl);
-    memcpy(full + hl, m->text, m->len);
-    size_t flen = hl + m->len;
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(b->screen, &modes);
     if (modes.bracketed_paste) {
         backmux_screen_send_paste(b->screen, full, flen);
         flush_screen_output(b);
-    } else {
-        for (size_t i = 0; i < flen; i++)
-            if (full[i] == '\n' || full[i] == '\r') full[i] = ' ';
-        (void)program_write(b, full, flen);
-    }
+    } else (void)program_write(b, full, flen);
     free(full);
     /* Enter: a carriage return on a PTY (its terminal makes it a newline), the
      * newline itself for a program on pipes. */

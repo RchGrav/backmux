@@ -58,7 +58,7 @@ test_msg_sender_shared_program() {
   # one pane connected: the message is from it, whatever BACKMUX_ID says
   out=$(serve "$d" 0 "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv one")
   case "$out" in rc=0*) ;; *) echo "msg from the shared program failed: $out" >&2; return 1 ;; esac
-  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pa to rcv; reply: backmux msg --as rcv pa "\.\.\."\] one$' --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pa to rcv; reply: backmux msg --as rcv pa "\.\.\."\] one ─── \[end msg from pa\] ───$' --timeout 5000 >/dev/null ||
     { echo "not sent as pa" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name pb -- python3 -c "$client" "$sock" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pb --match UP --timeout 5000 >/dev/null || return 1
@@ -69,7 +69,7 @@ test_msg_sender_shared_program() {
   # --as picks one of them, and only one of them
   out=$(serve "$d" 2 "BACKMUX_ID=$ida '$BACKMUX_TEST_REAL_BIN' msg --as pb rcv three")
   case "$out" in rc=0*) ;; *) echo "msg --as pb failed: $out" >&2; return 1 ;; esac
-  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pb to rcv; reply: backmux msg --as rcv pb "\.\.\."\] three$' --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pb to rcv; reply: backmux msg --as rcv pb "\.\.\."\] three ─── \[end msg from pb\] ───$' --timeout 5000 >/dev/null ||
     { echo "not sent as pb" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }
   out=$(serve "$d" 3 "'$BACKMUX_TEST_REAL_BIN' msg --as rcv rcv four")
   case "$out" in rc=1*"is not a pane this command runs for"*) ;; *) echo "msg --as a pane it does not run for was sent: $out" >&2; return 1 ;; esac
@@ -77,7 +77,7 @@ test_msg_sender_shared_program() {
   # for a shell under ssh or tmux outside every pane.
   out=$(serve "$d" 4 "env -u BACKMUX_ID -u BACKMUX_NAME '$BACKMUX_TEST_REAL_BIN' msg rcv five")
   case "$out" in rc=0*) ;; *) echo "msg with no pane claimed failed: $out" >&2; return 1 ;; esac
-  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from [a-z0-9_-]+ to rcv; .*\] five$' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from [a-z0-9_-]+ to rcv; .*\] five ─── \[end msg from [a-z0-9_-]+\] ───$' --timeout 5000 >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" screenshot rcv | grep -Eq 'msg from (pa|pb) to rcv; .*five'; then echo "traced with no pane claimed" >&2; return 1; fi
   touch "$d/stop"
   "$BACKMUX_TEST_BIN" end rcv pa pb >/dev/null 2>&1 || true
@@ -92,9 +92,9 @@ test_msg_sender_inside_a_pane() {
   "$BACKMUX_TEST_BIN" -dt --name inner -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send inner --text "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv2 hi; env -u BACKMUX_ID -u BACKMUX_NAME sh -c '\"$BACKMUX_TEST_REAL_BIN\" msg rcv2 nested'; '$BACKMUX_TEST_REAL_BIN' msg --as rcv2 rcv2 no; exit" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait inner --timeout 5000 >/dev/null 2>&1
-  "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; reply: backmux msg --as rcv2 inner "\.\.\."\] hi$' --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; reply: backmux msg --as rcv2 inner "\.\.\."\] hi ─── \[end msg from inner\] ───$' --timeout 5000 >/dev/null ||
     { echo "not sent as inner" >&2; "$BACKMUX_TEST_BIN" screenshot rcv2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; .*\] nested$' --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; .*\] nested ─── \[end msg from inner\] ───$' --timeout 5000 >/dev/null ||
     { echo "missing nested sender" >&2; "$BACKMUX_TEST_BIN" screenshot rcv2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" logs inner | grep -q 'this command runs in inner, not rcv2' || { "$BACKMUX_TEST_BIN" logs inner >&2; return 1; }
   "$BACKMUX_TEST_BIN" end rcv2 >/dev/null 2>&1 || true
@@ -117,15 +117,47 @@ test_msg_header_prefers_mcp_when_attached() {
   store="${XDG_STATE_HOME:-$HOME/.local/state}/backmux"
   printf '%s\n' "$$" >"$store/console/$rid.mcp" || return 1
   "$BACKMUX_TEST_BIN" send sender_p --text "'$BACKMUX_TEST_REAL_BIN' msg recv_p via_mcp" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait recv_p --regex '^GOT \[msg from sender_p to recv_p; reply with the backmux_msg tool to sender_p\] via_mcp$' --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait recv_p --regex '^GOT \[msg from sender_p to recv_p; reply with the backmux_msg tool to sender_p\] via_mcp ─── \[end msg from sender_p\] ───$' --timeout 5000 >/dev/null ||
     { echo "missing backmux_msg header with live .mcp marker" >&2; "$BACKMUX_TEST_BIN" screenshot recv_p >&2; return 1; }
   dead_pid=$(python3 -c 'import subprocess; p=subprocess.Popen(["true"]); p.wait(); print(p.pid)') || return 1
   printf '%s\n' "$dead_pid" >"$store/console/$rid.mcp" || return 1
   "$BACKMUX_TEST_BIN" send sender_p --text "'$BACKMUX_TEST_REAL_BIN' msg recv_p via_cli" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait recv_p --regex '^GOT \[msg from sender_p to recv_p; reply: backmux msg --as recv_p sender_p "\.\.\."\] via_cli$' --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait recv_p --regex '^GOT \[msg from sender_p to recv_p; reply: backmux msg --as recv_p sender_p "\.\.\."\] via_cli ─── \[end msg from sender_p\] ───$' --timeout 5000 >/dev/null ||
     { echo "stale .mcp marker should fall back to CLI header" >&2; "$BACKMUX_TEST_BIN" screenshot recv_p >&2; return 1; }
   rm -f "$store/console/$rid.mcp"
   "$BACKMUX_TEST_BIN" end recv_p sender_p >/dev/null 2>&1 || true
+}
+
+test_msg_pty_closing_divider() {
+  # Verify bracketed-paste PTY injection places the closing divider on its own
+  # bottom rule line, cleanly separated from subsequent user input.
+  "$BACKMUX_TEST_BIN" -dt --size 120 24 --name bp_recv -- python3 -c '
+import os, sys, tty
+tty.setraw(0)
+os.write(1, b"\x1b[?2004hREADY\r\n")
+buf = b""
+while b"\x1b[201~" not in buf:
+    buf += os.read(0, 1)
+os.write(1, b"PASTE_END\r\n")
+while b"USER_AFTER\r" not in buf:
+    buf += os.read(0, 1)
+text = buf.decode("utf-8", "replace").replace("\x1b[200~", "<P>").replace("\x1b[201~", "</P>")
+for line in text.replace("\r", "\n").splitlines():
+    if line:
+        os.write(1, (line + "\r\n").encode())
+os.write(1, b"DONE\r\n")
+' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait bp_recv --match READY --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --name bp_sender -- /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send bp_sender --text "'$BACKMUX_TEST_REAL_BIN' msg bp_recv --no-enter 'first line'" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait bp_recv --match PASTE_END --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot bp_recv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send bp_recv --text 'USER_AFTER' -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait bp_recv --match DONE --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot bp_recv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot bp_recv | grep -qx '─── \[end msg from bp_sender\] ───' ||
+    { echo "missing standalone bottom divider line" >&2; "$BACKMUX_TEST_BIN" screenshot bp_recv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot bp_recv | grep -qx '</P>USER_AFTER' ||
+    { echo "subsequent user input was not separated by closing paste/divider" >&2; "$BACKMUX_TEST_BIN" screenshot bp_recv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end bp_recv bp_sender >/dev/null 2>&1 || true
 }
 
 register_msg_sender_tests() {
@@ -134,4 +166,5 @@ register_msg_sender_tests() {
   run_test "msg: from a program several panes share, the sender is the one connected pane, or --as among several" test_msg_sender_shared_program
   run_test "msg: inside a pane, the pane is the sender whatever BACKMUX_ID says" test_msg_sender_inside_a_pane
   run_test "msg: terminal pane header prefers backmux_msg when a live .mcp marker exists" test_msg_header_prefers_mcp_when_attached
+  run_test "msg: injected PTY payload closes with bottom divider separating subsequent input" test_msg_pty_closing_divider
 }

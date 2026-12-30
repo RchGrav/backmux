@@ -4501,7 +4501,7 @@ test_msg_between_calls() {
     "$BACKMUX_TEST_BIN" -dt --name worker -- /bin/sh -c "\"$BACKMUX_TEST_REAL_BIN\" msg lead 'task done'; sleep 30" >/dev/null || return 1
   fi
   "$BACKMUX_TEST_BIN" wait lead --match 'LEAD GOT' --timeout 10000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
-  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] task done$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] task done ─── \[end msg from worker\] ───$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   # --received is the process's history: by id, the sender and the full text.
   local mid
   mid=$("$BACKMUX_TEST_BIN" msg lead --received | awk '/task done$/ {print $1; exit}')
@@ -4513,13 +4513,13 @@ test_msg_between_calls() {
   # A sender named by its process's name is that process: the header is addressing.
   BACKMUX_ID= BACKMUX_NAME=worker "$BACKMUX_TEST_BIN" msg lead 'by name' || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'by name' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] by name$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] by name ─── \[end msg from worker\] ───$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   "$BACKMUX_TEST_BIN" msg lead --received | grep -Eq '^[0-9a-f]{6} .* worker +by name$' || { "$BACKMUX_TEST_BIN" msg lead --received >&2; return 1; }
   # msg prints the id it was delivered under
   mid=$(env -u BACKMUX_ID -u BACKMUX_NAME "$BACKMUX_TEST_BIN" msg lead "$(printf 'two\nlines')") || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'two lines' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   # from outside any managed process: the sender's own name, which it can be answered by
-  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from [a-z0-9_-]+ to lead; reply: backmux msg --as lead [a-z0-9_-]+ "\.\.\."\] two lines$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from [a-z0-9_-]+ to lead; reply: backmux msg --as lead [a-z0-9_-]+ "\.\.\."\] two lines ─── \[end msg from [a-z0-9_-]+\] ───$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   "$BACKMUX_TEST_BIN" msg lead --received "$mid" | grep -qx 'two' || { echo "msg printed no id --received knows" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end lead worker >/dev/null 2>&1 || true
 }
@@ -4538,7 +4538,7 @@ test_msg_claim_cannot_forge_or_crash() {
   "$BACKMUX_TEST_BIN" wait lead --match 'past a corrupt record' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   BACKMUX_ID=$'x\nabcdef 1795129200 1 lead_agent' "$BACKMUX_TEST_BIN" msg lead 'forged' || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'forged' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
-  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from outside backmux\] forged$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from outside backmux\] forged ─── \[end msg from outside backmux\] ───$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   if "$BACKMUX_TEST_BIN" msg lead --received abcdef >/dev/null 2>&1; then echo "a forged claim wrote a line of its own" >&2; return 1; fi
   lid=$("$BACKMUX_TEST_BIN" inspect lead | sed -n 's/^  "id": "\(.*\)",$/\1/p')
   lpath="$store/$lid.msgs"
@@ -4576,7 +4576,7 @@ test_msg_strips_control_characters() {
   "$BACKMUX_TEST_BIN" wait ctl --match 'three' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot ctl >&2; return 1; }
   ! "$BACKMUX_TEST_BIN" screenshot ctl --json | grep -q '"title": "HIJACK"' || { echo "a message set the terminal title" >&2; return 1; }
   # whole sequences go, not just their ESC (no "]0;HIJACK" or "[2J" residue)
-  "$BACKMUX_TEST_BIN" screenshot ctl | grep -q 'onetwothree>' || { "$BACKMUX_TEST_BIN" screenshot ctl >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot ctl | grep -Eq 'onetwothree ─── \[end msg from [a-z0-9_-]+\] ───>' || { "$BACKMUX_TEST_BIN" screenshot ctl >&2; return 1; }
   local mid
   mid=$("$BACKMUX_TEST_BIN" msg ctl --received | awk '{print $1; exit}')
   ! "$BACKMUX_TEST_BIN" msg ctl --received "$mid" | LC_ALL=C grep -q "$(printf '\033')" || { echo "--received printed an escape" >&2; return 1; }
@@ -5047,7 +5047,7 @@ test_msg_delivers_at_once_to_a_busy_receiver() {
   env -u BACKMUX_ID -u BACKMUX_NAME "$BACKMUX_TEST_BIN" msg busy "while you work" || return 1
   t1=$(date +%s)
   [ $((t1 - t0)) -le 2 ] || { echo "msg took $((t1 - t0)) s against a busy screen" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait busy --match 'while you work]' --timeout 3000 || { "$BACKMUX_TEST_BIN" screenshot busy >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait busy --regex 'while you work ─── \[end msg from [a-z0-9_-]+\] ───]' --timeout 3000 || { "$BACKMUX_TEST_BIN" screenshot busy >&2; return 1; }
   "$BACKMUX_TEST_BIN" end busy >/dev/null 2>&1 || true
 }
 
@@ -6298,7 +6298,7 @@ test_chat_is_the_persons() {
   "$BACKMUX_TEST_BIN" send term --text rcv -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'chat -> rcv · Codex' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 'with header' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait rcv --regex "^typed:\\[msg from $me to rcv; reply: backmux msg --as rcv $me \"\\.\\.\\.\"\\] with header\$" --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait rcv --regex "^typed:\\[msg from $me to rcv; reply: backmux msg --as rcv $me \"\\.\\.\\.\"\\] with header ─── \\[end msg from $me\\] ───\$" --timeout 5000 >/dev/null ||
     { echo "the message did not arrive behind its header" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }
   # a reply, as an agent would send it, lands in chat
   rid=$("$BACKMUX_TEST_BIN" inspect rcv | sed -n 's/^  "id": "\(.*\)",$/\1/p')
@@ -6356,10 +6356,10 @@ test_shell_is_a_call() {
   # the log, not the screen: the line is wider than the shell's screen, and
   # where it wraps depends on the sender's generated name
   for i in $(seq 1 50); do
-    "$BACKMUX_TEST_BIN" logs work 2>/dev/null | grep -Eq '^typed:\[msg from [a-z0-9_-]+ to work; reply: backmux msg --as work [a-z0-9_-]+ "\.\.\."\] echo at the prompt.?$' && break
+    "$BACKMUX_TEST_BIN" logs work 2>/dev/null | grep -Eq '^typed:\[msg from [a-z0-9_-]+ to work; reply: backmux msg --as work [a-z0-9_-]+ "\.\.\."\] echo at the prompt ─── \[end msg from [a-z0-9_-]+\] ───.?$' && break
     sleep 0.1
   done
-  "$BACKMUX_TEST_BIN" logs work | grep -Eq '^typed:\[msg from [a-z0-9_-]+ to work; reply: backmux msg --as work [a-z0-9_-]+ "\.\.\."\] echo at the prompt.?$' || { "$BACKMUX_TEST_BIN" logs work >&2; return 1; }
+  "$BACKMUX_TEST_BIN" logs work | grep -Eq '^typed:\[msg from [a-z0-9_-]+ to work; reply: backmux msg --as work [a-z0-9_-]+ "\.\.\."\] echo at the prompt ─── \[end msg from [a-z0-9_-]+\] ───.?$' || { "$BACKMUX_TEST_BIN" logs work >&2; return 1; }
   for args in "shell -d" "shell --restart always" "shell --no-such-option" "shell --chat-key ctrl-g"; do
     set +e
     # shellcheck disable=SC2086

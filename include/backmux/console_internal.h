@@ -229,6 +229,11 @@ int backmux_console_hex_value(int ch); /* one hex digit's value, or -1 */
 /* The line before a delivered message (console/msg_header.c): its sender
  * FROM (NULL: from outside backmux) and the receiver, process run_id. */
 void backmux_msg_header(const struct backmux_store *store, const char *run_id, const char *from, char *out, size_t n);
+/* Formats a full PTY-injected message payload with header and closing bottom
+ * divider naming the sender. Caller frees the returned heap buffer. */
+char *backmux_msg_format_pty(const struct backmux_store *store, const char *run_id, const char *from,
+                             const char *text, size_t len, bool bracketed_paste,
+                             char *header_out, size_t header_cap, size_t *out_len);
 ssize_t backmux_console_hex_decode(char *s);
 const char *backmux_console_kv_get(const char *line, const char *key);
 

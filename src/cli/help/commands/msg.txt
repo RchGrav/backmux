@@ -8,12 +8,15 @@ Message a process or person
 
 Send a message to a managed process, an ACP broker, or an inbox. Terminal and
 pipe-input processes receive it as program input, behind a header naming the
-sender, the receiver, and how to reply, followed by Enter by default:
+sender, the receiver, and how to reply, and closed with an end divider naming
+the sender, followed by Enter by default:
 
   [msg from <sender> to <receiver>;
    reply: backmux msg --as <receiver> <sender> "..."] <text>
+  ─── [end msg from <sender>] ───
 
-The header is one line; it is shown on two here.
+The header is one line; it is shown on two here. Without bracketed paste,
+the closing divider follows on the same line.
 
 ACP brokers (backmux acp --serve) receive messages as ACP session/prompt
 requests with structured sender metadata. The header shows the message ID

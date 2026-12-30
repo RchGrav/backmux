@@ -2,8 +2,11 @@ backmux help reply · for {name}
 backmux help reply - message a person or a process{!name}
 
 [inside]
-Every message to this process arrives as input, after a header:
+Every message to this process arrives as input, framed by a header and an
+end divider:
   [msg from NAME to YOU; reply: backmux msg --as YOU NAME "..."]
+  ...
+  ─── [end msg from NAME] ───
 When Backmux MCP is attached, prefer backmux_msg (it accepts :user, local
 names/IDs, and NAME@MACHINE for linked machines). Otherwise reply with the
 command in the header; --as YOU names your pane. A reply needs no

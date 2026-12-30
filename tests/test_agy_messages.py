@@ -14,10 +14,11 @@ def draw(s):
     os.write(1, ("\x1b[2J\x1b[H" + s).encode())
 draw("READY")
 data = b""
-while not data.endswith(b"PROBE" if mode == "draft" else b"\r"):
+end_marker = b"] \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80" if mode == "draft" else b"\r"
+while not data.endswith(end_marker):
     data += os.read(0, 1)
 text = data.decode().strip()
-assert text.startswith("[msg from ") and text.endswith("PROBE"), text
+assert text.startswith("[msg from ") and "PROBE ─── [end msg from " in text and text.endswith("] ───"), text
 if mode == "idle":
     draw("ACCEPTED\r\n> " + text)
 else:
@@ -73,4 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
             expect("RESULT 1b6d21 END" if steer else "RESULT 21 END")
         finally:
             cli("end", target)
+            subprocess.run([binary, "wait", target, "--exit", "--timeout", "4000"],
+                           cwd=home, env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=8)
 print("Antigravity terminal message delivery passed")
