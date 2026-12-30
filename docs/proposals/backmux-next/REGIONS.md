@@ -1,6 +1,27 @@
-# Reflow inside spatial recordings
+# Spatial reflow mode
 
 [Dispatch and decisions](README.md) · [Progressive search contract](https://github.com/RchGrav/backmux/blob/81c2d08a5edd50d6fcb64ad28559f74aa698624a/docs/search/progressive-v1/README.md)
+
+**Spatial reflow is a selectable mode.** Enable it for all windows, by profile, or on demand. With the global setting Off, profiles and on-demand activation still work. New panes using this mode attach zoomed to establish their fixed frame size.
+
+## R6 · Select the mode and establish the fixed frame on zoomed attach
+
+| Control | Behavior |
+|---|---|
+| All windows | Apply spatial reflow across windows. |
+| Off | Leave ordinary pane sizing and presentation in place unless the profile or user enables spatial reflow. |
+| Profile | Save the choice with the profile. Apply it when attaching a pane with that profile. |
+| On demand | Let the user activate spatial reflow for the selected pane without editing the profile or global setting. |
+
+Resolve the mode before sizing a new pane. When active, **attach in zoom mode first**. Measure the usable terminal content area in columns and rows after accounting for chrome. Use that geometry as the new session’s fixed frame from its first layout. The application and recorder must never see a temporary split-sized grid followed by a zoom resize.
+
+When the user unzooms, project that same frame into the pane using R4 and R5. Later splits, layout changes, zooms and viewer font changes affect the view only. Preserve the fixed frame on reattach and reuse it across viewers. A deliberate change to the session resolution establishes a new frame size.
+
+For an existing running pane enabled on demand, use its current grid as the starting frame. Historical playback uses the recorded dimensions at the playhead. Keep the original terminal state and history intact. R1–R3 provide motion and history information independent of whether the viewer selects reflow.
+
+**Verify** all four entry paths. Launch a new pane from a narrow split with a profile that enables reflow while the global setting is Off. Inspect the first PTY size and first recorded geometry. Both must equal the zoomed content area. Unzoom, drag the divider, zoom again and reattach from a differently sized viewer. Verify no incidental PTY resize or recording geometry change. Compare with an ordinary pane under Off, enable that pane on demand and verify other panes retain their mode. Repeat with All windows across multiple windows.
+
+### Projection while enabled
 
 **The main case is a spatial-only agent TUI.** A recording can consist entirely of screen cells while the conversation inside it behaves like flowing text. Detect that body from the recorded frames and give it the same indentation-aware wrapping as native logical output. A separate transcript, existing logical scrollback, an application hint or a companion stream is unnecessary.
 
@@ -34,7 +55,7 @@ Map the displayed pointer back to the correct source row and column. In playback
 
 ## R4 · Project one session at independent viewer widths
 
-Let C be the source width and W the available pane width in cells after layout and font selection. By default show source columns [0, min(C, W)) for every header and chat row. Keep each row at its original height and fill any unused space to the right when W exceeds C. The right side of either band never wraps into the pane. Clip wide glyphs at whole-grapheme boundaries.
+With spatial reflow enabled, let C be the fixed source width and W the available pane width in cells after layout and font selection. By default show source columns [0, min(C, W)) for every header and chat row. Keep each row at its original height and fill any unused space to the right when W exceeds C. The right side of either band never wraps into the pane. Clip wide glyphs at whole-grapheme boundaries.
 
 Use the **full** conversation width as input to R5 before any clipping. Arrange the wrapped result between the pinned bands. At the live edge, anchor the newest output directly above the chat box. Make older wrapped lines available by scrolling. While reading history, preserve the selected occurrence and grapheme across width changes and background discovery.
 
@@ -42,7 +63,7 @@ Share one source map across hit testing, cursor, selection, copy, search and rep
 
 ## R5 · Derive logical lines from spatial-only frames
 
-**This is the primary feature.** Implement it for live views and historical playback, including existing recordings that contain only spatial data.
+Apply the mode to live views and historical playback, including existing recordings that contain only spatial data.
 
 1. Use R1 and R2 to follow the text that moves together across successive frames. Compare resolved text and cell geometry at full width. Locate where the scrolling correspondence diverges from separately repainted header and chat rows. Use available margins and scroll operations as evidence. Handle full application redraws without those hints. Retain stable region identity through highlights, edits, repeated rows and direction reversals.
 2. Reconstruct logical runs as references to ordered source spans. Prefer recorded wrap boundaries where present. For application-wrapped rows, use evidence such as the preceding row's usable right edge, whether the next word could have fit, continuation alignment and repeated placements. Join supported continuations across the old right margin. Distinguish actual hard breaks, blank lines, list items and fixed-column structures. Keep genuine ambiguity local to the affected boundary. A long independent text run can still wrap in the narrower view.
@@ -52,7 +73,7 @@ Share one source map across hit testing, cursor, selection, copy, search and rep
 
 ### Primary acceptance case
 
-Feed only the `input` of [spatial-reflow.json](spatial-reflow.json) as spatial frames. Rows are right-padded with blank cells to the source width. Coordinates are zero-based. Each inverse span is [row, start, end) with an exclusive end column. The fixture supplies neither logical records nor region or wrap labels. Keep `expected` solely in the test harness. Compare text after trimming right-side padding only.
+Enable spatial reflow and feed only the `input` of [spatial-reflow.json](spatial-reflow.json) as spatial frames. Rows are right-padded with blank cells to the source width. Coordinates are zero-based. Each inverse span is [row, start, end) with an exclusive end column. The fixture supplies neither logical records nor region or wrap labels. Keep `expected` solely in the test harness. Compare text after trimming right-side padding only.
 
 At 250,000 µs the header and chat have both changed. In the sample narrower view, their right-side Help and Send controls disappear from view. The four-cell-indented body contains **address belongs** on one displayed line. “address” came from source row 6, column 192, and “belongs” from row 7, column 4. Both retain their original styles. This catches right-side loss, independently wrapping each physical row, and lost indentation.
 
