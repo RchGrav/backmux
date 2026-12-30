@@ -2,8 +2,11 @@
 //! Narrower viewports clip (dropping split wide pairs); wider viewports pad.
 //! The child can replace history via ED3.
 use crate::cell::BackmuxCell as Cell;
+use std::collections::VecDeque;
 
 const WRAPPED: u8 = 0x10;
+const MAX_LIVE_LINES: usize = 4096;
+const MAX_LIVE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 struct Line {
@@ -83,16 +86,25 @@ impl Line {
 
 #[derive(Default)]
 pub struct LiveRows {
-    lines: Vec<Line>,
+    lines: VecDeque<Line>,
     bytes: usize,
+    evicted_total: u64,
 }
 
 impl LiveRows {
     fn push(&mut self, cells: &[Cell]) -> bool {
         let line = Line::from_cells(cells);
         self.bytes += line.allocated();
-        self.lines.push(line);
-        self.bytes + self.lines.capacity() * std::mem::size_of::<Line>() <= 64 * 1024 * 1024
+        self.lines.push_back(line);
+        while self.lines.len() > MAX_LIVE_LINES
+            || (self.bytes > MAX_LIVE_BYTES && self.lines.len() > 1)
+        {
+            if let Some(old) = self.lines.pop_front() {
+                self.bytes = self.bytes.saturating_sub(old.allocated());
+                self.evicted_total += 1;
+            }
+        }
+        true
     }
 }
 
@@ -126,6 +138,14 @@ pub unsafe extern "C" fn bm_live_rows_push(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn bm_live_rows_evicted(rows: *const LiveRows) -> u64 {
+    if rows.is_null() {
+        return 0;
+    }
+    unsafe { (*rows).evicted_total }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn bm_live_rows_draw(
     rows: &LiveRows,
     top: u64,
@@ -136,15 +156,22 @@ pub unsafe extern "C" fn bm_live_rows_draw(
     if cols < 1 || height < 1 {
         return 0;
     }
-    let Some(page) = rows.lines.get(top as usize..) else {
+    let top = top as usize;
+    if top >= rows.lines.len() {
         return 0;
-    };
-    let n = page.len().min(height as usize);
+    }
+    let n = (rows.lines.len() - top).min(height as usize);
     if n == 0 {
         return 0;
     }
     let out = unsafe { std::slice::from_raw_parts_mut(out, n * cols as usize) };
-    for (line, dst) in page.iter().zip(out.chunks_exact_mut(cols as usize)) {
+    for (line, dst) in rows
+        .lines
+        .iter()
+        .skip(top)
+        .take(n)
+        .zip(out.chunks_exact_mut(cols as usize))
+    {
         line.draw(dst);
     }
     n as i32
@@ -191,5 +218,50 @@ mod tests {
         );
         assert_eq!((wide[5].ch, wide[6].ch, wide[7].ch), ('Y' as u32, 'Z' as u32, 0));
         assert_ne!(wide[5].flags & WRAPPED, 0);
+    }
+
+    #[test]
+    fn ring_buffer_evicts_oldest_lines_within_line_and_byte_caps() {
+        let mut history = LiveRows::default();
+        let total = MAX_LIVE_LINES + 50;
+        for i in 0..total {
+            let label = format!("L{i:05}");
+            let row: Vec<Cell> = label
+                .chars()
+                .map(|c| Cell {
+                    ch: c as u32,
+                    width: 1,
+                    flags: 3,
+                    ..Cell::default()
+                })
+                .collect();
+            assert!(history.push(&row));
+        }
+        assert_eq!(history.lines.len(), MAX_LIVE_LINES);
+        assert!(history.bytes <= MAX_LIVE_BYTES);
+        assert_eq!(history.evicted_total, 50);
+        // Oldest kept line is L00050; newest is L04145.
+        let mut first = [Cell::default(); 6];
+        assert_eq!(unsafe { bm_live_rows_draw(&history, 0, 1, 6, first.as_mut_ptr()) }, 1);
+        let first_str: String = first.iter().map(|c| char::from_u32(c.ch).unwrap_or(' ')).collect();
+        assert_eq!(first_str, "L00050");
+
+        // Now push wide rows until the byte budget triggers eviction below MAX_LIVE_LINES.
+        let mut byte_ring = LiveRows::default();
+        let wide_row: Vec<Cell> = (0..1024)
+            .map(|i| Cell {
+                ch: ('A' as u32) + (i % 26),
+                width: 1,
+                flags: 3,
+                fg: [(i & 0xff) as u8, 0, 0],
+                ..Cell::default()
+            })
+            .collect();
+        for _ in 0..600 {
+            assert!(byte_ring.push(&wide_row));
+        }
+        assert!(byte_ring.lines.len() < MAX_LIVE_LINES);
+        assert!(byte_ring.bytes <= MAX_LIVE_BYTES);
+        assert!(byte_ring.evicted_total > 0);
     }
 }

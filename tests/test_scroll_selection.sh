@@ -149,4 +149,25 @@ for col in (43, 48, 50):
     assert background("held", col) == (153, 204, 102)
     assert background("released", col) != background("held", col)
 PY
+
+# Verify immediate scrollback and warm Pinot cache reuse across repeated
+# enter -> leave -> enter cycles on a mouse-enabled primary-screen pane with
+# zero "Loading scrollback..." flash.
+"$bm" open --name mouse_hist -- python3 -c 'print("\033[?1000h\033[?1006h" + "\n".join("HIST%03d" % i for i in range(80)), flush=True); import time; time.sleep(60)'
+see 'HIST079'
+for cycle in 1 2 3; do
+    send -k C-Space -k PageUp
+    see 'HIST0(6[0-9]|7[0-3])'
+    snap=$("$bm" screenshot host)
+    if printf '%s' "$snap" | grep -q 'Loading scrollback'; then
+        echo "Unexpected Loading scrollback on cycle $cycle" >&2
+        printf '%s\n' "$snap" >&2
+        exit 1
+    fi
+    send -k Home
+    see 'HIST000'
+    send -k End
+    see 'HIST079'
+done
+
 echo "Scroll selection passed with effects $effects"

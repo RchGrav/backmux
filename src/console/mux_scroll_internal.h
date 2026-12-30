@@ -4,8 +4,11 @@
 #include "backmux/app_live_rows.h"
 #include "th_rec.h"
 
-struct mux_scroll {
-    struct pane *pane;
+/* Per-pane retained scrollback archive reader, async loader, and th_play
+ * state so re-entering scrollback is O(delta) with zero cold decompression.
+ * Allocated at a stable heap address because th_reader retains &cache->src.fd
+ * / &cache->src.io. */
+struct mux_scroll_cache {
     struct mux_th_src src;
     th_reader *r;
     struct backmux_moves moves;
@@ -13,10 +16,16 @@ struct mux_scroll {
     th_play_loader *loader;
     uint64_t load_gen;
     bool loading, reloading;
+};
+
+struct mux_scroll {
+    struct pane *pane;
+    struct mux_scroll_cache *cache;
     uint64_t spatial_max;         /* evicted rows available within active app launch boundary */
     uint64_t spatial_up;          /* current upward scroll offset in spatial mode (0 = live) */
     uint64_t drawn_spatial_up;
     uint64_t pushed; /* primary rows displaced since the last archive refresh */
+    uint64_t live_evicted; /* bm_live_rows_evicted seen at last refresh */
     bool live_dirty;
     th_state *view;
     struct backmux_snapshot frame;
@@ -37,6 +46,14 @@ struct mux_scroll {
     int initial_step;
     bool initial_home; /* Home came before the recording was read */
 };
+
+struct mux_scroll_cache *mux_scroll_cache_new(void);
+struct mux_scroll_cache *mux_scroll_cache_take(struct pane *p);
+void mux_scroll_cache_park(struct mux *m, struct mux_scroll *s);
+void mux_scroll_cache_free(struct mux_scroll_cache *c);
+void mux_scroll_cache_prewarm(const struct mux *m, struct pane *p);
+bool mux_scroll_cache_start(const struct mux *m, const struct pane *p, struct mux_scroll_cache *c);
+void mux_scroll_cache_refresh(struct mux_scroll_cache *c);
 
 void mux_scroll_update_live(struct mux_scroll *s);
 

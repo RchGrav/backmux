@@ -2,6 +2,7 @@
  * close), what its process is and how busy, and running backmux itself for
  * verbs the compositor borrows (rename, save, starting a process). */
 #include "mux.h"
+#include "mux_scroll_internal.h"
 #include "mux_self.h"
 #include "backmux/app.h"
 
@@ -115,6 +116,8 @@ void mux_pane_free(struct pane *p) {
     if (!p) return;
     if (p->wfd >= 0 && p->wfd != p->rfd) close(p->wfd);
     if (p->rfd >= 0) close(p->rfd);
+    mux_scroll_cache_free(p->scroll_cache);
+    p->scroll_cache = NULL;
     bm_live_rows_free(p->live_rows);
     backmux_screen_free(p->scr);
     free(p->out);
@@ -347,6 +350,8 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
         m->advertise = m->dirty = true;
     }
     backmux_free_run_record(&r);
+    if (!p->machine[0] && !p->interface && !p->ended && !p->scroll_cache && !mux_scroll_on(m, p))
+        mux_scroll_cache_prewarm(m, p);
 }
 
 /* A pane's load: its terminal's foreground job when it has one (claude run

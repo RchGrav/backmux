@@ -51,6 +51,7 @@ struct pane {
     size_t out_start, out_end, out_cap;
     struct backmux_screen *scr;
     struct bm_live_rows *live_rows;
+    struct mux_scroll_cache *scroll_cache;
     int live_cols; /* zero until a row scrolls off, negative on archive fallback */
     int row, col, rows, cols; /* where its program is drawn, on its window */
     bool ended;
@@ -407,6 +408,7 @@ bool mux_play_moving(const struct mux *m);
  * hides, -1 when nothing is waiting, and drops the scrollback of a closed
  * pane. */
 struct mux_scroll;
+struct mux_scroll_cache;
 void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t len);
 void mux_scroll_enter(struct mux *m, int rows_up);
 void mux_scroll_leave(struct mux *m);
@@ -593,6 +595,4 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release);
 void mux_to_pane(struct mux *m, const unsigned char *b, size_t n);
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n);
 #include "mux_launcher.h"
-/* mux.c */
-
 #endif

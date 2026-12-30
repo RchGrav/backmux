@@ -5,7 +5,7 @@
 
 static bool mixed(const struct mux_scroll *s) {
     return s && s->ready && s->spatial_up + s->pushed < (uint64_t)s->rows &&
-           (s->terminal_owned || th_play_scrollback_terminal(s->moves.play));
+           (s->terminal_owned || (s->cache && s->cache->moves.play && th_play_scrollback_terminal(s->cache->moves.play)));
 }
 
 /* The top row can change and scroll out in one read. Preserve its final
@@ -86,16 +86,35 @@ void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t le
     if (mixed(f.view)) f.view->live_dirty = true;
 }
 
+static void copy_live_rows(struct backmux_cell *dst, int dst_rows, int dst_cols, int dst_off,
+                           const struct backmux_snapshot *live) {
+    static const struct backmux_cell blank = {
+        .width = 1,
+        .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT,
+    };
+    int avail_rows = dst_rows - dst_off;
+    int copy_rows = (int)live->rows < avail_rows ? (int)live->rows : avail_rows;
+    int copy_cols = (int)live->cols < dst_cols ? (int)live->cols : dst_cols;
+    for (int r = 0; r < avail_rows; r++) {
+        struct backmux_cell *row = dst + (size_t)(dst_off + r) * (size_t)dst_cols;
+        for (int c = 0; c < dst_cols; c++) row[c] = blank;
+        if (r < copy_rows && copy_cols > 0) {
+            memcpy(row, live->cells + (size_t)r * live->cols, (size_t)copy_cols * sizeof(*row));
+            if (copy_cols == dst_cols && row[copy_cols - 1].width == 2) row[copy_cols - 1] = blank;
+        }
+    }
+}
+
 void mux_scroll_update_live(struct mux_scroll *s) {
     s->live_dirty = false;
     if (!mixed(s)) return;
     struct backmux_snapshot live;
     if (backmux_screen_snapshot(s->pane->scr, &live) != 0) return;
     if (!live.modes.alt_screen && live.modes.mouse == BACKMUX_MOUSE_NONE &&
-        live.rows == s->frame.rows && live.cols == s->frame.cols) {
+        s->frame.cells && s->frame.rows > 0 && s->frame.cols > 0) {
         size_t top = s->spatial_up + s->pushed;
-        size_t cells = (live.rows - top) * live.cols;
-        memcpy(s->frame.cells + top * live.cols, live.cells, cells * sizeof(*live.cells));
+        if (top < s->frame.rows)
+            copy_live_rows(s->frame.cells, s->frame.rows, s->frame.cols, (int)top, &live);
     }
     backmux_snapshot_free(&live);
 }
@@ -127,22 +146,30 @@ bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapsho
         return true;
     }
     if (s->terminal_owned) {
+        if (s->rows < 1 || s->cols < 1) return false;
         struct backmux_snapshot live;
         if (backmux_screen_snapshot(s->pane->scr, &live) != 0) return false;
-        if (live.rows != s->rows || live.cols != s->cols) {
+        size_t total = (size_t)s->rows * (size_t)s->cols;
+        struct backmux_cell *cells = malloc(total * sizeof(*cells));
+        if (!cells) {
             backmux_snapshot_free(&live);
             return false;
         }
         uint64_t count = bm_live_rows_count(s->pane->live_rows, s->cols);
         size_t n = top < count ? count - top : 0;
-        if (n > live.rows) n = live.rows;
-        if (n && backmux_screen_row_continues(s->pane->scr, 0)) live.cells[0].flags |= BACKMUX_CELL_WRAPPED;
-        memmove(live.cells + n * live.cols, live.cells, (live.rows - n) * live.cols * sizeof(*live.cells));
-        bm_live_rows_draw(s->pane->live_rows, top, (int)n, live.cols, live.cells);
+        if (n > (size_t)s->rows) n = (size_t)s->rows;
+        bm_live_rows_draw(s->pane->live_rows, top, (int)n, s->cols, cells);
+        copy_live_rows(cells, s->rows, s->cols, (int)n, &live);
+        if (n > 0 && n < (size_t)s->rows && backmux_screen_row_continues(s->pane->scr, 0))
+            cells[n * (size_t)s->cols].flags |= BACKMUX_CELL_WRAPPED;
+        backmux_snapshot_free(&live);
         free(out->cells);
         *out = live;
-    } else if (top > s->spatial_max ||
-        th_play_scrollback_view(s->moves.play, s->spatial_max - top, s->rows, s->cols, s->view) != TH_OK ||
+        out->rows = (uint16_t)s->rows;
+        out->cols = (uint16_t)s->cols;
+        out->cells = cells;
+    } else if (top > s->spatial_max || !s->cache || !s->cache->moves.play ||
+        th_play_scrollback_view(s->cache->moves.play, s->spatial_max - top, s->rows, s->cols, s->view) != TH_OK ||
         !backmux_recording_snapshot(s->view, out)) return false;
     if (!s->frozen.cells) return true;
     uint64_t from = top > s->frozen_top ? top : s->frozen_top;
