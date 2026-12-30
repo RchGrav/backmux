@@ -3,6 +3,16 @@ mod cells;
 mod retained;
 pub(crate) use retained::Paint;
 #[cfg(feature = "fx")]
+mod behavior_checkpoint;
+#[cfg(feature = "fx")]
+pub mod behavior_sidecar;
+#[cfg(all(test, feature = "web", feature = "fx"))]
+pub(crate) use scene::behavior_frame;
+#[cfg(all(feature = "web", feature = "fx"))]
+pub(crate) use scene::render_archive;
+#[cfg(feature = "fx")]
+pub mod behavior_sync;
+#[cfg(feature = "fx")]
 mod scene;
 #[cfg(not(feature = "fx"))]
 #[no_mangle]
@@ -39,6 +49,95 @@ extern "C" fn bm_scene_prepare(
     _: *const bool,
     _: GetMarks,
 ) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_attach(
+    _: *mut c_void,
+    _: *const std::os::raw::c_char,
+    _: u64,
+    _: u64,
+    _: u16,
+) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_detach(_: *mut c_void) {}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_drain_packet(_: *mut c_void, _: *mut u8, _: usize) -> usize {
+    0
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_ingest_live(
+    _: *mut c_void,
+    _: *const u8,
+    _: usize,
+    _: u64,
+) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_checkpoint(_: *mut c_void, _: bool) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_seek(_: *mut c_void, _: u64, _: *mut u64, _: *mut usize) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_status(
+    _: *const c_void,
+    _: *mut u64,
+    _: *mut u64,
+    _: *mut u64,
+) -> i32 {
+    -1
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_open(_: *const std::os::raw::c_char, _: bool) -> *mut c_void {
+    std::ptr::null_mut()
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_seek(_: *mut c_void, _: u64, _: *mut u64, _: *mut usize) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_drop(_: *mut c_void) {}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_origin_ns(_: *const c_void) -> u64 {
+    0
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_behavior_player_render(
+    _: *mut c_void,
+    _: *mut BackmuxCell,
+    _: u16,
+    _: u16,
+    _: *mut u8,
+    _: GetMarks,
+) -> bool {
+    false
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_follower(_: *mut c_void) -> *mut c_void {
+    std::ptr::null_mut()
+}
+#[cfg(not(feature = "fx"))]
+#[no_mangle]
+extern "C" fn bm_scene_behavior_matches(_: *mut c_void, _: *const c_void) -> bool {
     false
 }
 use crate::cell::BackmuxCell;
@@ -402,13 +501,21 @@ unsafe extern "C" fn bm_present_frame(
     // for this submission. There is only one byte stream and one ACK owner.
     #[cfg(feature = "fx")]
     let result = if let Some(scene) = &mut sink.scene {
-        std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
-        let result = scene
-            .engine
-            .present_composed(&frame, Some(&grid.runs), &want)
-            .map(|slice| send(slice.bytes, slice.batch_id, write, context));
-        std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
-        result
+        let runs = (!scene.visibility_changed).then_some(grid.runs.as_slice());
+        scene.visibility_changed = false;
+        if scene.hidden {
+            sink.presenter
+                .present_clean_frame(&frame, runs, &want)
+                .map(|slice| send(slice.bytes, slice.batch_id, write, context))
+        } else {
+            std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
+            let result = scene
+                .engine
+                .present_composed(&frame, runs, &want)
+                .map(|slice| send(slice.bytes, slice.batch_id, write, context));
+            std::mem::swap(scene.engine.output_mut(), &mut sink.presenter);
+            result
+        }
     } else {
         sink.presenter
             .present_clean_frame(&frame, Some(&grid.runs), &want)

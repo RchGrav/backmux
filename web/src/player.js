@@ -1,4 +1,5 @@
 import styles from './player.css?inline'
+import { attachBehavior } from './behavior_player'
 import { escapeStyle } from './connection'
 import { measureCssGrid, ViewSizeController } from './sizing'
 import { $, el, button, icon, modal, close } from './ui'
@@ -282,6 +283,8 @@ export class Pane {
   }
 
   clear() {
+    this.detachBehavior?.()
+    this.detachBehavior = null
     this.observer?.disconnect()
     this.stageResize?.disconnect()
     clearTimeout(this.deadline)
@@ -321,6 +324,9 @@ export class Pane {
       const stage = root && $('[data-stage]', root)
       const status = root && $('[role=status]', root)
       if (!status) return this.disconnected('The terminal player could not load.')
+      if (new URLSearchParams(location.search).get('behavior') === '1') {
+        this.detachBehavior = attachBehavior(root, this.workspace.api.behavior(item.id))
+      }
       win.__bmAttachSizeSink?.((msg) => this.sizer.onServerMessage(msg))
       // Once connected, any subsequent reconnect should preserve rather than re-claim Fit automatically.
       this.claimFit = false

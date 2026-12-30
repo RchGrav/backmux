@@ -4,9 +4,23 @@ import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
-import { chromium } from 'playwright-core'
 
 export async function fixture(test, beforeStart) {
+  const { chromium } = await import('playwright-core')
+  await serverFixture(async (server) => {
+    const browser = await chromium.launch({ executablePath: process.env.BACKMUX_CHROMIUM, headless: true })
+    try {
+      const context = await browser.newContext({ viewport: { width: 1200, height: 760 } })
+      context.setDefaultTimeout(6000)
+      const page = await context.newPage()
+      await test({ ...server, page, browser })
+    } finally {
+      await browser.close()
+    }
+  }, beforeStart)
+}
+
+export async function serverFixture(test, beforeStart) {
   const binary = resolve(process.env.BACKMUX_TEST_BIN || '../backmux-test')
   const base = process.platform === 'darwin' && tmpdir().length > 20 ? '/tmp' : tmpdir()
   const home = mkdtempSync(join(base, 'bm-desktop-'))
@@ -32,7 +46,6 @@ export async function fixture(test, beforeStart) {
   const bm = (...args) => run(binary, args)
   const bmInput = (input, ...args) => run(binary, args, input)
   const api = (method, args = {}) => JSON.parse(bm('api', method, JSON.stringify(args))).data
-  let browser
   try {
     run('git', ['init', '-q'])
     bm('config', 'set', 'wizard', 'skipped')
@@ -45,15 +58,10 @@ export async function fixture(test, beforeStart) {
     bm('web', 'start')
     const status = api('web.status')
     if (!status.running) throw Error('Test server did not start')
-    browser = await chromium.launch({ executablePath: process.env.BACKMUX_CHROMIUM, headless: true })
-    const context = await browser.newContext({ viewport: { width: 1200, height: 760 } })
-    context.setDefaultTimeout(6000)
-    const page = await context.newPage()
     const token = (role) =>
       readFileSync(join(env.XDG_STATE_HOME, 'backmux/web', role + '.token'), 'utf8').trim()
-    await test({ page, browser, origin: status.url, token, bm, bmInput, api, home })
+    await test({ origin: status.url, token, bm, bmInput, api, home })
   } finally {
-    await browser?.close()
     try {
       bm('web', 'stop')
     } finally {

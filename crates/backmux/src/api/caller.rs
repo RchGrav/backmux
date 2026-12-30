@@ -8,6 +8,7 @@ use std::{
 pub struct CallerScope {
     pub operator: bool,
     pub(crate) local_account: bool,
+    #[cfg(feature = "ai")]
     pub(crate) reviewer_authorized: bool,
     pub(crate) actor_override: Option<(String, String)>,
     pub(crate) connection: Arc<std::sync::OnceLock<String>>,
@@ -53,7 +54,7 @@ impl Runner<'_> {
         let name = record
             .name
             .map(|s| self.masker.map_or_else(|| s.clone(), |m| m.mask_str(&s)));
-        let mut out = json!({
+        let out = json!({
             "kind": "process",
             "id": id,
             "process": record.id,
@@ -67,7 +68,9 @@ impl Runner<'_> {
                 &self.config.store_dir,
                 record.id.id(),
             ) {
+                let mut out = out;
                 out["persona_id"] = json!(pid);
+                return out;
             }
         }
         out

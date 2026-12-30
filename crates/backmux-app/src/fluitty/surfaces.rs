@@ -37,6 +37,50 @@ impl Scene {
         borders: &[u8],
     ) -> Option<()> {
         self.sync_views(&[], rows, cols, raw, mask, marks, borders, None)
+            .map(|_| ())
+    }
+
+    // Both borrowed frames and E4's deferred graph reach this point
+    // exactly once, after the foreground source is ready for this cut.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_source(
+        &mut self,
+        input: &Input,
+        views: &[View],
+        rows: u16,
+        cols: u16,
+        raw: &[BackmuxCell],
+        mask: &[bool],
+        marks: GetMarks,
+        borders: &[u8],
+        graph: Option<&fluitty_host_adapter::RetainedCompositor>,
+    ) -> Option<()> {
+        let bottom = rows.saturating_sub(u16::from(input.bar)).max(1);
+        let previous_revision = self.revision;
+        let previous_bounds = self.engine.world().ground_bounds();
+        self.engine.set_ground_bounds(Some(PlayableBounds {
+            row_start: u16::from(input.names && bottom > 1),
+            row_end: bottom,
+            col_start: 0,
+            col_end: cols,
+        }));
+        let edits = self.sync_views(views, rows, cols, raw, mask, marks, borders, graph)?;
+        if self.sidecar.is_attached() {
+            if previous_revision.buffer_epoch != self.revision.buffer_epoch
+                || previous_bounds != self.engine.world().ground_bounds()
+            {
+                // Geometry changes also invalidate leases and resize the canvas.
+                let _ = self.record_behavior_checkpoint(true);
+            } else if previous_revision != self.revision {
+                let elapsed = if self.due.is_some_and(|d| input.now >= d) {
+                    (input.now - self.last).clamp(0, 250) as u64
+                } else {
+                    0
+                };
+                self.record_source_edits(&edits, elapsed)?;
+            }
+        }
+        self.advance(input)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -50,7 +94,8 @@ impl Scene {
         marks: GetMarks,
         borders: &[u8],
         graph: Option<&fluitty_host_adapter::RetainedCompositor>,
-    ) -> Option<()> {
+    ) -> Option<Vec<usize>> {
+        let mut edits = Vec::new();
         let resized = self.shape != (rows, cols);
         let layout = resized
             || self.views.len() != views.len()
@@ -159,6 +204,9 @@ impl Scene {
             }
             dirty = true;
             self.source.cells[j] = cell;
+            if self.sidecar.is_attached() && !layout {
+                edits.push(j);
+            }
             if !full {
                 // Compact the consumed damage prefix, including ownership
                 // and color edits that do not produce a semantic WriteRun.
@@ -196,7 +244,7 @@ impl Scene {
             self.views.extend_from_slice(views);
         }
         if !dirty {
-            return Some(());
+            return Some(edits);
         }
         if !self.changes.is_empty() {
             self.engine.feed_semantic_ops(&self.changes);
@@ -225,7 +273,8 @@ impl Scene {
                 (!full).then_some(&self.dirty[..changed]),
                 |ch| backmux::font::unifont_glyph(ch as u32),
             )
-            .ok()
+            .ok()?;
+        Some(edits)
     }
 }
 
@@ -271,7 +320,8 @@ impl Scene {
         if raw.len() != pending.mask.len() {
             return None;
         }
-        let result = self.sync_views(
+        let result = self.commit_source(
+            &input,
             &pending.views,
             rows,
             cols,
@@ -282,7 +332,6 @@ impl Scene {
             Some(graph),
         );
         self.pending = pending;
-        result?;
-        self.advance(&input)
+        result
     }
 }

@@ -56,6 +56,7 @@ export function connection(origin = location.origin) {
       if (opts?.claimFit) url.searchParams.set('claim_fit', '1')
       return url.href
     },
+    behavior: (id) => at(terminal(id) + '/behavior'),
     formats: (id) => request(terminal(id) + '/export?format=capabilities'),
     download: (id, format) => at(terminal(id) + '/export?format=' + encodeURIComponent(format)),
     board: (view) => at('/board?view=' + encodeURIComponent(view)),

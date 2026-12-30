@@ -33,7 +33,9 @@ static int present(struct compositor *c, void **session, const struct comp_want 
 }
 
 int mux_present(struct mux *m, const struct comp_want *w) {
-    return present(m->comp, &m->presenter, w, m->assumed, mux_bar_on(m), NULL, terminal_output);
+    int rc = present(m->comp, &m->presenter, w, m->assumed, mux_bar_on(m), NULL, terminal_output);
+    if (rc == 0) mux_scene_presented(m);
+    return rc;
 }
 
 int mux_present_plain(struct mux *m, const struct comp_want *w) {

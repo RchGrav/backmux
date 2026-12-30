@@ -1,8 +1,20 @@
 //! Plan controls for one displayed terminal. Only FluiTTY owns material,
 //! particles, glyph leases, simulation time and presentation damage.
 use super::*;
+#[path = "behavior_archive.rs"]
+mod archive;
+#[path = "behavior_source.rs"]
+mod behavior_source;
 #[path = "environment.rs"]
 mod environment;
+#[path = "behavior_replay.rs"]
+mod replay;
+#[path = "scene_behavior.rs"]
+mod scene_behavior;
+#[cfg(feature = "web")]
+pub(crate) use archive::render_archive;
+#[cfg(all(test, feature = "web"))]
+pub(crate) use replay::behavior_frame;
 #[path = "surfaces.rs"]
 mod surfaces;
 use fluitty_effects::{EffectControls, EnvImpulse, EnvironmentReport, SnowSeverity};
@@ -22,6 +34,7 @@ pub(super) struct Input {
     living: bool,
     clear: bool,
     snowman: bool,
+    hidden: bool,
     bar: bool,
     names: bool,
     local: bool,
@@ -53,6 +66,13 @@ pub(super) struct Scene {
     onset: i64,
     last: i64,
     due: Option<i64>,
+    uncapped: bool,
+    pub(super) hidden: bool,
+    pub(super) visibility_changed: bool,
+    pub(super) sidecar: behavior_sidecar::SidecarRecorder,
+    checkpoint_ns: u64,
+    follower: Option<Box<Sink>>,
+    receiver: Option<Box<replay::Receiver>>,
 }
 
 impl Scene {
@@ -76,11 +96,12 @@ impl Scene {
     ) -> Option<Self> {
         profile.rows = rows;
         profile.cols = cols;
+        let uncapped = std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1");
         let engine = HostEngineSession::with_scheduler(
             1,
             profile,
             WorldConfig {
-                policy: if std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1") {
+                policy: if uncapped {
                     PerformancePolicy::Uncapped
                 } else {
                     PerformancePolicy::Auto
@@ -122,10 +143,24 @@ impl Scene {
             onset: now,
             last: now,
             due: None,
+            uncapped,
+            hidden: false,
+            visibility_changed: false,
+            sidecar: behavior_sidecar::SidecarRecorder::new(
+                behavior_sidecar::BehaviorAttachment::Detached,
+                None,
+                1,
+                1,
+                1,
+            ),
+            checkpoint_ns: 0,
+            follower: None,
+            receiver: None,
         })
     }
 
     fn advance(&mut self, input: &Input) -> Option<()> {
+        let mut structural_change = false;
         let now = input.now;
         let target = input.report();
         if target != self.target {
@@ -136,11 +171,14 @@ impl Scene {
         if !self.environment && (input.local || input.snow || input.rain > 0. || input.snowman) {
             self.engine.apply_environment_report(&self.current);
             self.environment = true;
+            structural_change = true;
         }
         if input.snowman && self.engine.snowman_count() == 0 {
             self.engine.spawn_snowman(0.7);
+            structural_change = true;
         }
         if input.living {
+            structural_change = true;
             if let Some(id) = self.living.take() {
                 self.engine.cancel_plan(id).ok()?;
             }
@@ -165,7 +203,15 @@ impl Scene {
             if unsafe_edge {
                 self.engine.cancel_plan(id).ok()?;
                 self.living = None;
+                structural_change = true;
             }
+        }
+        if self.hidden != input.hidden {
+            self.hidden = input.hidden;
+            self.visibility_changed = true;
+        }
+        if structural_change && self.sidecar.is_attached() {
+            let _ = self.record_behavior_checkpoint(false);
         }
         if self.due.is_some_and(|d| now < d) {
             return Some(());
@@ -173,22 +219,23 @@ impl Scene {
         if self.due.is_none() {
             self.last = now;
         }
-        static UNCAPPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let uncapped = *UNCAPPED
-            .get_or_init(|| std::env::var_os("BACKMUX_UNCAPPED").is_some_and(|v| v == "1"));
+        // T1 (#188): advance strictly by true elapsed monotonic time across all
+        // presentation rates (30/60/144/uncapped) — never inject synthetic 16 ms
+        // steps on uncapped frames. Limit suspended-client debt to 250 ms.
+        let elapsed = (now - self.last).clamp(0, 250);
         let next = environment::between(self.start, self.target, now - self.onset);
         if self.environment && self.current != next {
             self.engine.apply_environment_report(&next);
+            self.record_env_update(&next, input.severity, input.rain, elapsed as u64);
         }
         self.current = next;
-        // Limit suspended-client debt. Ordinary late frames retain elapsed time.
-        // Uncapping removes the presentation cap only. Multiple renders
-        // within one clock tick cannot spend future simulation time.
-        let elapsed = (now - self.last).clamp(0, 250);
         if elapsed > 0 {
             self.engine.step_ns(elapsed as u64 * 1_000_000);
+            self.last = now;
+            self.record_behavior_progress();
+        } else if now > self.last {
+            self.last = now;
         }
-        self.last = now;
         let wake = self
             .engine
             .next_deadline_ns()
@@ -197,7 +244,7 @@ impl Scene {
         // Stay on the clock's phase across ordinary late frames. Never
         // request a train of catch-up repaints after a suspended terminal.
         self.due = wake.map(|ms| {
-            if uncapped {
+            if self.uncapped {
                 return now.saturating_add(1);
             }
             let period = ms.max(1);
@@ -254,12 +301,6 @@ unsafe extern "C" fn bm_scene_prepare(
         let len = usize::from(rows) * usize::from(cols);
         let scene = s.scene.as_mut()?;
         let bottom = rows.saturating_sub(u16::from(input.bar)).max(1);
-        scene.engine.set_ground_bounds(Some(PlayableBounds {
-            row_start: u16::from(input.names && bottom > 1),
-            row_end: bottom,
-            col_start: 0,
-            col_end: cols,
-        }));
         let borders = if input.borders.is_null() {
             &[][..]
         } else {
@@ -299,7 +340,8 @@ unsafe extern "C" fn bm_scene_prepare(
             );
             return Some(());
         }
-        scene.sync_views(
+        scene.commit_source(
+            input,
             views,
             rows,
             cols,
@@ -308,8 +350,7 @@ unsafe extern "C" fn bm_scene_prepare(
             marks,
             borders,
             None,
-        )?;
-        scene.advance(input)
+        )
     };
     if prepare().is_some() {
         return true;
@@ -334,6 +375,9 @@ unsafe extern "C" fn bm_scene_pointer(
     else {
         return false;
     };
+    if scene.hidden {
+        return false;
+    }
     let engine = &mut scene.engine;
     let phase = match phase {
         3 => PointerPhase::Move,
@@ -364,18 +408,21 @@ unsafe extern "C" fn bm_scene_pointer(
     }
     let stamp = engine.world().primary_clock().sim_time_ns() / 1_000_000
         + now.saturating_sub(scene.last).clamp(0, 250) as u64;
-    engine.handle_pointer_event_timed(
-        phase != PointerPhase::Move,
-        phase,
-        col as f32,
-        row as f32,
-        stamp,
-    );
+    let is_secondary = phase != PointerPhase::Move;
+    engine.handle_pointer_event_timed(is_secondary, phase, col as f32, row as f32, stamp);
+    scene.record_pointer_input(stamp, phase, is_secondary, col, row);
     if phase == PointerPhase::Move {
         return false;
     }
-    if phase == PointerPhase::Down && !scene.environment && engine.held_body().is_none() {
-        engine.handle_pointer_event_timed(true, PointerPhase::Up, col as f32, row as f32, stamp);
+    if phase == PointerPhase::Down && !scene.environment && scene.engine.held_body().is_none() {
+        scene.engine.handle_pointer_event_timed(
+            true,
+            PointerPhase::Up,
+            col as f32,
+            row as f32,
+            stamp,
+        );
+        scene.record_pointer_input(stamp, PointerPhase::Up, true, col, row);
         return false;
     }
     true
@@ -387,6 +434,9 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
     let Some(scene) = s.scene.as_ref() else {
         return;
     };
+    if scene.hidden {
+        return;
+    }
     let (rows, cols) = scene.shape;
     let cells = scene
         .engine
@@ -400,30 +450,33 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
         if ui.semantic.contains(SemanticFlags::PROTECTED_CHROME) || c == *base {
             continue;
         }
-        if c.glyph != base.glyph {
-            dst.ch = match c.glyph {
-                GlyphRef::Scalar(ch) => ch as u32,
-                GlyphRef::Blank => 0,
-                GlyphRef::Cluster(_) => continue,
-            };
-            dst.marks = 0;
-        }
-        dst.width = c.width;
-        dst.attrs = c.attrs.0;
-        dst.fg = c.fg.rgb;
-        dst.bg = c.bg.rgb;
-        dst.flags &= !15;
-        for (color, idx, def, indexed) in
-            [(c.fg, &mut dst.fg_idx, 1, 4), (c.bg, &mut dst.bg_idx, 2, 8)]
-        {
-            match color.provenance {
-                ColorProvenance::Default => dst.flags |= def,
-                ColorProvenance::Indexed(i) => {
-                    *idx = i;
-                    dst.flags |= indexed;
-                }
-                ColorProvenance::TrueColor => {}
+        write_effect_cell(dst, c, base);
+    }
+}
+
+fn write_effect_cell(dst: &mut BackmuxCell, c: CellRecord, base: &CellRecord) {
+    if c.glyph != base.glyph {
+        dst.ch = match c.glyph {
+            GlyphRef::Scalar(ch) => ch as u32,
+            GlyphRef::Blank => 0,
+            GlyphRef::Cluster(_) => return,
+        };
+        dst.marks = 0;
+    }
+    dst.width = c.width;
+    dst.attrs = c.attrs.0;
+    dst.fg = c.fg.rgb;
+    dst.bg = c.bg.rgb;
+    dst.flags &= !15;
+    for (color, idx, def, indexed) in [(c.fg, &mut dst.fg_idx, 1, 4), (c.bg, &mut dst.bg_idx, 2, 8)]
+    {
+        match color.provenance {
+            ColorProvenance::Default => dst.flags |= def,
+            ColorProvenance::Indexed(i) => {
+                *idx = i;
+                dst.flags |= indexed;
             }
+            ColorProvenance::TrueColor => {}
         }
     }
 }
@@ -431,3 +484,6 @@ pub(super) fn capture(s: &Sink, out: &mut [BackmuxCell]) {
 #[cfg(test)]
 #[path = "scene_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "scene_timing_tests.rs"]
+mod timing_tests;

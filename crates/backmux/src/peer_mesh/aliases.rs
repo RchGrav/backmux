@@ -330,17 +330,9 @@ pub fn resolve_local_sender_meta(
     let persona_id = participant
         .and_then(|p| p["persona_id"].as_str())
         .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            #[cfg(feature = "ai")]
-            {
-                persona_card.as_ref().map(|c| c.account.persona_id.clone())
-            }
-            #[cfg(not(feature = "ai"))]
-            {
-                None
-            }
-        });
+        .map(str::to_string);
+    #[cfg(feature = "ai")]
+    let persona_id = persona_id.or_else(|| persona_card.as_ref().map(|c| c.account.persona_id.clone()));
 
     let persona_name: Option<String> = {
         #[cfg(feature = "ai")]

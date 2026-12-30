@@ -73,7 +73,7 @@ struct bm_scene_input {
     float wind, celsius, rain;
     uint16_t percent;
     uint8_t severity;
-    bool snow, living, clear, snowman;
+    bool snow, living, clear, snowman, hidden;
     bool bar, names, local, thunder;
     uint8_t air;
     float sky[6];
@@ -82,6 +82,8 @@ struct bm_scene_input {
     const struct bm_display *display;
     const uint8_t *borders; /* borrowed cols × (rows - bar) role mask or NULL */
 };
+/* With display and nonempty views, prepare queues owned metadata.
+ * Attach or drain behavior after bm_present_frame commits that source. */
 bool bm_scene_prepare(void *session, const struct bm_scene_input *input, uint16_t rows, uint16_t cols,
                       const struct backmux_cell *cells, const bool *chrome, const uint32_t *(*marks)(uint32_t));
 /* Secondary button phases 0 down, 1 drag, 2 up. Phase 3 observes hover. Returns consumed. */
@@ -90,3 +92,40 @@ bool bm_scene_pointer(void *session, uint8_t phase, int col, int row, int64_t no
 void bm_scene_scroll(void *session, int left, int right, int top, int bottom, int lines);
 int64_t bm_scene_due(const void *session, int64_t now);
 void bm_scene_capture(const void *session, struct backmux_cell *copy, size_t len);
+/* Opt-in sparse behavioral sidecar (<stem>.fbeh) + live multiplexed FBEH v1 packet bridge.
+ * Default state is Detached (0 behavioral bytes). pinot_path_utf8 is borrowed for this call
+ * only (NULL selects in-memory live multiplexed packet queueing without touching disk).
+ * bm_scene_behavior_drain_packet peeks the oldest queued FBEH v1 packet: if dst == NULL or
+ * dst_cap < packet_len, it returns packet_len WITHOUT popping so packets are never truncated;
+ * otherwise it pops and copies the exact packet bytes and returns packet_len (0 if empty).
+ * bm_scene_behavior_ingest_live feeds a drained FBEH v1 packet into the live LiveBehaviorSync
+ * receiver (UINT64_MAX selects the contiguous committed horizon).
+ * bm_scene_behavior_status returns -1 detached, 0 Synced, 1 Lagging, 2 GapDetected. */
+bool bm_scene_behavior_attach(void *session, const char *pinot_path_utf8,
+                              uint64_t session_id, uint64_t stream_epoch, uint16_t channel_id);
+void bm_scene_behavior_detach(void *session);
+size_t bm_scene_behavior_drain_packet(void *session, uint8_t *dst, size_t dst_cap);
+bool bm_scene_behavior_ingest_live(void *session, const uint8_t *data, size_t len, uint64_t terminal_ns);
+bool bm_scene_behavior_checkpoint(void *session, bool pre_boundary_input);
+bool bm_scene_behavior_seek(void *session, uint64_t target_ns, uint64_t *out_checkpoint_ns, size_t *out_suffix_count);
+int32_t bm_scene_behavior_status(const void *session, uint64_t *out_behavior_ns,
+                                 uint64_t *out_missing_start, uint64_t *out_missing_end);
+/* Open validates the StreamStart header. NULL means disabled, missing or invalid.
+ * origin_ns is the timeline_id supplied by the recording session. Seek takes
+ * simulation nanoseconds and validates the indexed checkpoint and input suffix.
+ * A checkpoint covers its own cut even before the first Progress. A failed
+ * seek leaves terminal playback available and invalidates the rendered frame.
+ * Drop the owned player after use. See docs/fluitty/integration.md. */
+void *bm_behavior_player_open(const char *pinot_path_utf8, bool enabled);
+bool bm_behavior_player_seek(void *player, uint64_t target_ns, uint64_t *out_checkpoint_ns, size_t *out_suffix_count);
+void bm_behavior_player_drop(void *player);
+/* Borrow the independent follower until producer detach/drop. Do not free it.
+ * UINT64_MAX on ingest follows the contiguous committed simulation horizon.
+ * Compare the two physical digests and rendered layers over the same source. */
+void *bm_scene_behavior_follower(void *producer);
+bool bm_scene_behavior_matches(void *producer, const void *follower);
+uint64_t bm_behavior_player_origin_ns(const void *player);
+/* After a successful seek, composite into a private rows*cols display copy
+ * and write the engine's 32-byte canonical digest. All buffers borrowed. */
+bool bm_behavior_player_render(void *player, struct backmux_cell *cells, uint16_t rows, uint16_t cols,
+                               uint8_t digest[32], const uint32_t *(*marks)(uint32_t));

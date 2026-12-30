@@ -1,6 +1,7 @@
 /* Playback reconstructs the active pane's recording at the playhead.
  * The playback bar (play_bar.c) covers the pane's last row. */
 #include "mux_th.h"
+#include "backmux/app_fluitty.h"
 #include "compose_internal.h"
 #include "mux_play_async.h"
 #include "play_search.h"
@@ -39,6 +40,7 @@ struct mux_play {
     bool start_at_first, start_search;
     unsigned char initial_query[512];
     size_t initial_len;
+    struct mux_behavior_player *behavior;
 };
 
 /* The pane's rows above the playback bar. */
@@ -70,6 +72,13 @@ static bool take_frame(struct mux_play *pl) {
             pl->frame.rows--;
             pl->cursor.row--;
         }
+    }
+    /* The snapshot is a fresh presentation copy. Keep Pinot and scrollback clean. */
+    struct mux_behavior_player *fx = pl->behavior;
+    if (fx && !pl->moves.history_up && pl->at_ns >= pl->first_ns && pl->at_ns >= fx->origin_ns) {
+        uint64_t target = pl->at_ns - (fx->origin_ns >= pl->first_ns ? fx->origin_ns : pl->first_ns);
+        if (bm_behavior_player_seek(fx->engine, target, &fx->checkpoint_ns, &fx->suffix_count) && fx->checkpoint_ns <= target)
+            (void)bm_behavior_player_render(fx->engine, pl->frame.cells, pl->frame.rows, pl->frame.cols, fx->digest, backmux_marks);
     }
     pl->frame_cols = pl->pane->cols;
     pl->frame_rows = pl->pane->rows;
@@ -111,6 +120,7 @@ void mux_play_leave(struct mux *m) {
     if (pl->r) th_reader_close(pl->r);
     backmux_moves_close(&pl->moves);
     mux_th_close(&pl->src); /* after the readers that read through it */
+    if (pl->behavior) mux_play_close_behavior(pl->behavior);
     free(pl->frame.cells);
     free(pl);
     m->play = NULL;
@@ -129,6 +139,7 @@ static void load_playback(struct mux *m) {
     bool ok = refresh_range(pl);
     pl->at_ns = pl->start_at_first ? pl->first_ns : pl->through_ns;
     pl->bar_end_ns = pl->through_ns;
+    if (ok && !pl->src.link && !pl->behavior) pl->behavior = mux_play_open_behavior(m->store->log_dir, pl->pane->id);
     if (!ok || !take_frame(pl)) { no_recording(m); return; }
     pl->wall_ms = mux_mono_ms();
     if (pl->start_search) {

@@ -1,15 +1,16 @@
 //! Targeted regression tests for Wave 10 blockers `#41` and `#43`.
 
 use crate::holder::broker_tap::{BrokerTap, TapPeek};
-use crate::web::cord_ws::{seek_cord, CordRegistry};
 use std::time::{SystemTime, UNIX_EPOCH};
-use th::pinot::block::BeatRecord;
-use th::pinot::holder::HolderCore;
-use th::pinot::player::PinotPlayer;
-use th::pinot::search_pinot::{cat_archive, dump_screen_text, search_archive};
-use th::pinot::spool::SpoolDir;
-use th::pinot::wire::{TimedFrameKind, WireFrame};
-use th::pinot::{Codec, Tick};
+use th::pinot::wire::WireFrame;
+#[cfg(feature = "web")]
+use crate::web::cord_ws::{seek_cord, CordRegistry};
+#[cfg(feature = "web")]
+use th::pinot::{
+    block::BeatRecord, holder::HolderCore, player::PinotPlayer,
+    search_pinot::{cat_archive, dump_screen_text, search_archive},
+    spool::SpoolDir, wire::TimedFrameKind, Codec, Tick,
+};
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     let ns = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -66,6 +67,7 @@ fn broker_tap_peek_consume_preserves_large_paste_and_ordering_under_backpressure
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "web")]
 #[test]
 fn cord_registry_preserves_timed_open_and_sealed_blocks_across_beat_240() {
     let dir = temp_dir("cord43");
@@ -221,6 +223,7 @@ fn broker_tap_wake_pipe_never_strands_concurrent_enqueues() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "web")]
 fn render_single_kf(rec: &BeatRecord, rows: u16, cols: u16) -> String {
     let mut p = PinotPlayer::from_archive(th::pinot::archive::PinotArchive::new(rows, cols, Codec::Stored));
     p.apply_forward(rec).unwrap();
@@ -233,6 +236,7 @@ fn render_single_kf(rec: &BeatRecord, rows: u16, cols: u16) -> String {
     out
 }
 
+#[cfg(feature = "web")]
 #[test]
 fn cord_registry_serves_history_slices_catchup_stream_and_kf_newcomers() {
     use th::pinot::wire::decode_history_slice;

@@ -9,6 +9,8 @@ pub(crate) use portable_atomic::AtomicU64;
 pub use th;
 
 pub mod agent_registry;
+#[path = "web/term_behavior_index.rs"]
+pub mod behavior_index;
 #[cfg(feature = "ai")]
 pub mod agents_panel;
 mod agent_text;

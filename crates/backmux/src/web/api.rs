@@ -269,6 +269,7 @@ pub fn build_app_router(state: WebState) -> Router {
         .route("/api/terminals", get(super::term_ws::list_terminals_handler).post(super::term_ws::create_terminal_handler))
         .route("/api/terminal/{target}/search", get(super::term_ws::search_terminal_handler))
         .route("/api/terminal/{target}/export", get(super::term_ws::export_terminal_handler))
+        .route("/api/terminal/{target}/behavior", get(super::term_behavior::behavior_handler))
         .route("/ws/terminal/{target}", get(super::term_ws::terminal_ws_handler))
         .route("/api/cord/register", post(super::cord_ws::register_cord_handler))
         .route("/api/cord/list", get(super::cord_ws::list_cords_handler))
