@@ -215,6 +215,14 @@ impl WebPanel {
                 "  One-time SPAKE2+ invite · never in URLs or logs · [x] Stop sharing".into(),
                 ROLE_DIM,
             ));
+        } else if self.page == super::Page::Mcp {
+            for text in [
+                "  Private: outbound only; web sharing may stay stopped.",
+                "  ChatGPT: Add custom MCP server > Tunnel",
+                "  Select the associated workspace tunnel.",
+            ] {
+                lines.push((text.into(), ROLE_DIM));
+            }
         } else {
             if self.has_pending_changes() {
                 lines.push((

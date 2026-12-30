@@ -1,7 +1,7 @@
 # Backmux + libth + FluiTTY — Ground-Truth Status & Spec Lock
 
 > **Last audited:** 2026-12-29
-> **Audited revisions:** Backmux `dev` (`0.7.2`, `#179`–`#187` retained TUI cutover + post-cutover audit & scaling optimization) · `crates/libth` @ `6ba54b77` · FluiTTY `feat/fluitty-1.0-architecture` @ `623b4d8`
+> **Audited revisions:** Backmux `dev` (`0.7.2`, `#179`–`#187` retained TUI cutover + post-cutover audit & scaling optimization) · `crates/libth` @ `8497179c` · FluiTTY `feat/fluitty-1.0-architecture` @ `623b4d8`
 > **Access audit:** A1–A3 verified in `feature/next-access-a1-a3`; this worktree build has not replaced the installed executable or been pushed.
 > **Policy:** Every status claim below is verified against live execution or source code—never prose or assumptions. Update this file whenever a subsystem changes state.
 
@@ -100,7 +100,8 @@ tests on macOS with zero skips, including the focused C policy and socket tests.
 The follow-up fixture reproduces unresolved-client misattribution and separate-store
 operator refusal on `6b96d1e0`; both pass with the follow-up fix. Linux coverage
 adds two-client `PR_SET_DUMPABLE=0` ownership denial in the C socket test and real
-detached-process fixture; that platform-specific branch requires Linux verification.
+detached-process fixture. Linux Gate 1 subsequently passed all eight sender tests
+under managed Codex and the hidden-client probe on `d10feedd` (supervisor report).
 
 ## Agent performance evidence (`#186`, `#203`–`#205`)
 
@@ -163,3 +164,31 @@ Gate 1 exposed routed settings being counted as runtime observations. Regression
 coverage now checks tokens-only reports leave provider/model/effort unknown,
 retain separate target metrics, and accept later explicit runtime evidence.
 Historical rows without observation provenance are not automatically rewritten.
+
+## Unified integration Stage 1
+
+The integration branch merges the gated P1–P5 (`15292569`), A1–A3 (`63a1f903`),
+A4/A5 (`249dea2f`), M1/M2 (`c8767b10`), and Blood BT1–BT3 (`a535ffb9`) tracks
+in that order on `d10feedd`. libth stays pinned to `8497179c`; R1–R4 / Format 9
+and the Stage 2 E4/E6 and T2/T3 tracks are excluded.
+
+The Server window combines Guided and Advanced listener drafts, the Access
+guide, and the MCP tab. Access ports and manual PEM paths use the same Apply
+boundary as other listener settings. MCP service selection remains immediate,
+without saving unrelated pending listener edits. Async status, inline failure
+diagnostics and Windows preview results retain their separate roles.
+
+A4/A5 provides the Internet certificate/desktop sign-in guide and scoped WSL
+sharing with preservation of an existing share when replacement is rejected.
+Public HTTPS, provider-account and real Windows second-device acceptance remain
+platform/environment-specific checks; local fixtures do not substitute for them.
+M1/M2 retains its real ChatGPT workspace verification caveat above.
+
+Blood BT1–BT3 is included as a standalone Blood workspace with its CLI, C ABI,
+and deterministic transport tests ([package overview](../blood/behavioral_transport/README.md)).
+Its inclusion does not wire behavioral transport into the Backmux/FluiTTY runtime
+or merge the held Rust T2/T3 implementation. Stage 1's requested Rust/macOS checks
+do not constitute a fresh Blood compiler or cross-language differential run.
+
+Stage 1 macOS verification and reconciliation details, including intermittent
+existing test failures, are recorded in [the integration report](unified-stage1-verification.md).

@@ -95,6 +95,14 @@ grep -q 'Stopped' "$tmp/panel80.txt"
 grep -q 'Guided' "$tmp/panel80.txt"
 grep -q 'Advanced' "$tmp/panel80.txt"
 
+# The integrated MCP tab remains reachable beside Guided and Advanced.
+"$BM" send webhost "5" >/dev/null
+"$BM" wait webhost --match 'Todo HTTP' --timeout 5000 >/dev/null
+"$BM" screenshot webhost > "$tmp/mcp80.txt"
+grep -q 'Private: outbound only' "$tmp/mcp80.txt"
+"$BM" send webhost "1" >/dev/null
+"$BM" wait webhost --match 'This computer' --timeout 5000 >/dev/null
+
 # Switch to Advanced ('2') and verify saved domain from same underlying config, then back to Guided ('1').
 "$BM" send webhost "2" -k Down -k Down -k Down -k Down -k Down -k Down -k Down >/dev/null
 "$BM" wait webhost --match 'Proxy mode' --timeout 5000 >/dev/null || {

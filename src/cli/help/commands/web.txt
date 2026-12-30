@@ -37,7 +37,8 @@ LAN ACCESS & PAIRING
 
 SERVER ACCESS
   Press i in Server for the access guide. Scroll with Up and Down.
-  Remote accepts a full domain name or a public IP with IP Cert on.
+  Guided > Internet accepts a domain name or public IP with IP Cert on.
+  Press a to apply edited listener and access settings.
   Map public TCP 80 to Validation port for HTTP-01. Map Public HTTPS
   to HTTPS port separately. Staging tests issuance. Select production
   for browser trust. Keep both routes open for automatic renewal.

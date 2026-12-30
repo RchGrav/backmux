@@ -21,6 +21,8 @@ mod status_render;
 #[cfg(test)]
 mod tests;
 mod trust;
+#[cfg(test)]
+mod unified_tests;
 
 use crate::events::DirWatcher;
 use crate::web::auth::unix_now;
@@ -335,6 +337,11 @@ impl WebPanel {
                     Field::Domains,
                     Field::AcmeEnv,
                     Field::Password,
+                    Field::ValidationPort,
+                    Field::PublicPort,
+                    Field::PublicIp,
+                    Field::Certificate,
+                    Field::NoIpCert,
                 ],
             },
             Page::Advanced => Field::ADVANCED.to_vec(),

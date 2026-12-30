@@ -1,17 +1,17 @@
 # Server access
 
 Open **Server** and press **i**. Use the arrow keys to scroll and Esc to return.
-Use **Local > LAN access** for a private network. That path has no dependency on DNS, ACME, an identity provider or Windows.
+Use **Guided > Local network** for a private network. That path has no dependency on DNS, ACME, an identity provider or Windows.
 
 ## Internet
 
-1. Set a web password. In Remote, configure a fully qualified DNS name pointing to the router, or set a publicly routable address in Public IP and enable IP Cert. Use the listener IP of this machine or a wildcard. A router's public IP usually belongs only in Public IP.
+1. Set a web password. In Guided > Internet, configure a fully qualified DNS name pointing to the router, or set a publicly routable address in Public IP and enable IP Cert. Use the listener IP of this machine or a wildcard. A router's public IP usually belongs only in Public IP.
 2. Keep two TCP mappings. For example, forward public 80 to Validation port 8080 and public 443 to HTTPS port 8443. Set Public HTTPS to 443. Clear it to use the listener port externally. High local ports need no privileged bind. Reserve both mappings for renewals.
-3. Choose ACME staging, enable Remote and press **s** to start or **R** to restart. From another network request `http://HOST/.well-known/backmux-http01`. Expect `Backmux HTTP-01`. A timeout suggests checking DNS, both A and AAAA records, forwarding and ISP blocking. A different response suggests a conflicting proxy or service. A local bind cannot prove public reachability.
+3. Choose ACME staging in Guided > Internet, apply the draft with **a**, and press **s** to start or **R** to restart. From another network request `http://HOST/.well-known/backmux-http01`. Expect `Backmux HTTP-01`. A timeout suggests checking DNS, both A and AAAA records, forwarding and ISP blocking. A different response suggests a conflicting proxy or service. A local bind cannot prove public reachability.
 4. Inspect Access for certificate names, expiration in UTC, next check and validation errors. Staging certificates are for testing. Select production and restart after testing. Verify the HTTPS URL from the external network, including the nonstandard external port if applicable. Check browser trust before entering credentials. Press **n** on the main panel for manual renewal. The IP slot uses the shortlived profile and starts checking for renewal well before expiration. A failed renewal keeps the installed certificate in memory.
 5. For a headless server, register the displayed HTTPS callback ending in `/api/auth/oauth/callback` with your provider. Run `backmux web oauth set --issuer URL --client-id ID --allow-sub SUBJECT` and restart. Open the public URL on the destination desktop and choose **Continue with SSO**. The browser must finish the flow on the same origin. Never send a local operator link to the other device.
 
-For manual TLS use both absolute PEM paths in Advanced and renew the files yourself. Clear both to resume the selected certificate mode. For proxy termination use Proxy with only the actual proxy addresses authorized. Keep the direct listener and proxy separate.
+Listener and access-field edits share the draft: press **a** to apply them, or **d** to discard them. For manual TLS use both absolute PEM paths in Advanced and renew the files yourself. Clear both to resume the selected certificate mode. For proxy termination use the Proxy fields in Advanced with only the actual proxy addresses authorized. Keep the direct listener and proxy separate.
 
 ## Windows sharing
 
