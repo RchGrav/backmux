@@ -104,8 +104,13 @@ impl PersonaStore {
         } else {
             "score<3 AND submission_rev=?4"
         };
-        let winner:String=self.db.query_row(&format!("SELECT review_uid FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3 AND {clause}"),params![root,ticket,epoch,rev],|r|r.get(0)).map_err(|e|e.to_string())?;
-        let mut stmt=self.db.prepare(&format!("SELECT review_uid FROM persona_review_candidates WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3 AND {clause} AND review_uid<>?5 ORDER BY review_uid")).map_err(|e|e.to_string())?;
+        let epoch_filter = if score >= 3 {
+            "?3 IS NOT NULL"
+        } else {
+            "attempt_epoch=?3"
+        };
+        let winner:String=self.db.query_row(&format!("SELECT review_uid FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND {epoch_filter} AND {clause}"),params![root,ticket,epoch,rev],|r|r.get(0)).map_err(|e|e.to_string())?;
+        let mut stmt=self.db.prepare(&format!("SELECT review_uid FROM persona_review_candidates WHERE target_root_id=?1 AND origin_ticket_id=?2 AND {epoch_filter} AND {clause} AND review_uid<>?5 ORDER BY review_uid")).map_err(|e|e.to_string())?;
         let superseded = stmt
             .query_map(params![root, ticket, epoch, rev, winner], |r| {
                 r.get::<_, String>(0)
@@ -125,40 +130,21 @@ impl PersonaStore {
             .unwrap_or(0);
         let canonical = winner == uid;
         Ok(
-            json!({"canonical":canonical,"canonical_coins":if canonical {self.review_coins(uid)?} else {0},"delta_coins":delta,"canonical_review_uid":winner,"superseded_review_uids":superseded}),
+            json!({"accepted_review":self.honor_review_accepted(uid)?,"canonical":canonical,"canonical_coins":if canonical {self.review_coins(uid)?} else {0},"delta_coins":if canonical {delta} else {0},"canonical_review_uid":winner,"superseded_review_uids":superseded}),
         )
     }
 
     pub(crate) fn revoke_superseded_return(&self, review_uid: &str) -> Result<(), String> {
-        let payload: String = self
-            .db
-            .query_row(
-                "SELECT payload_json FROM persona_reviews WHERE review_uid=?1",
-                [review_uid],
-                |r| r.get(0),
-            )
+        let mut stmt=self.db.prepare("SELECT event_uid FROM persona_honor_session_events WHERE review_uid=?1 UNION SELECT ?1").map_err(|e|e.to_string())?;
+        let events = stmt
+            .query_map([review_uid], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        let p: Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-        for uid in [Some(review_uid), p["reviewer_completion_uid"].as_str()]
-            .into_iter()
-            .flatten()
-        {
-            let root:Option<String>=self.db.query_row("SELECT persona_root_id FROM persona_verified_returns WHERE qualifying_event_uid=?1",[uid],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
-            if let Some(root) = root {
-                self.db
-                    .execute(
-                        "DELETE FROM persona_verified_returns WHERE qualifying_event_uid=?1",
-                        [uid],
-                    )
-                    .map_err(|e| e.to_string())?;
-                self.db
-                    .execute(
-                        "UPDATE personas SET reincarnations=reincarnations-1 WHERE persona_id=?1",
-                        [root],
-                    )
-                    .map_err(|e| e.to_string())?;
-            }
+        for event in events {
+            self.revoke_honor_event_return(&event)?;
         }
+
         Ok(())
     }
 
@@ -168,9 +154,9 @@ impl PersonaStore {
         ticket: &str,
         epoch: i64,
     ) -> Result<(), String> {
-        self.db.execute("DELETE FROM persona_accomplishments WHERE id IN (SELECT accomplishment_id FROM persona_honor_accomplishments WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3)",params![target,ticket,epoch]).map_err(|e|e.to_string())?;
-        self.db.execute("DELETE FROM persona_honor_accomplishments WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3",params![target,ticket,epoch]).map_err(|e|e.to_string())?;
-        let entry:Option<AccomplishmentEvidence>=self.db.query_row("SELECT r.review_uid,COALESCE(r.project_id,''),r.note,COALESCE(r.supervisor_id,''),r.ts_ms,i.ledger_event_seq,r.payload_json FROM persona_reviews r JOIN persona_honor_ingested i ON i.event_uid=r.review_uid WHERE r.target_root_id=?1 AND r.origin_ticket_id=?2 AND r.attempt_epoch=?3 AND r.score>=3 AND i.ledger_event_seq IS NOT NULL",params![target,ticket,epoch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|e|e.to_string())?;
+        self.db.execute("DELETE FROM persona_accomplishments WHERE id IN (SELECT accomplishment_id FROM persona_honor_accomplishments WHERE target_root_id=?1 AND origin_ticket_id=?2 AND ?3 IS NOT NULL)",params![target,ticket,epoch]).map_err(|e|e.to_string())?;
+        self.db.execute("DELETE FROM persona_honor_accomplishments WHERE target_root_id=?1 AND origin_ticket_id=?2 AND ?3 IS NOT NULL",params![target,ticket,epoch]).map_err(|e|e.to_string())?;
+        let entry:Option<AccomplishmentEvidence>=self.db.query_row("SELECT r.review_uid,COALESCE(r.project_id,''),r.note,COALESCE(r.supervisor_id,''),r.ts_ms,i.ledger_event_seq,r.payload_json FROM persona_reviews r JOIN persona_honor_ingested i ON i.event_uid=r.review_uid WHERE r.target_root_id=?1 AND r.origin_ticket_id=?2 AND ?3 IS NOT NULL AND r.score>=3 AND i.ledger_event_seq IS NOT NULL",params![target,ticket,epoch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|e|e.to_string())?;
         if let Some((uid, project, note, supervisor, ts, seq, payload)) = entry {
             let evidence: Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
             let earned_by = evidence["target_root_id"].as_str().unwrap_or(target);
@@ -189,3 +175,6 @@ impl PersonaStore {
         Ok(())
     }
 }
+
+#[path = "honor_acceptance.rs"]
+mod acceptance;

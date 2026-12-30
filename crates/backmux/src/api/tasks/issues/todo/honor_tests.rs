@@ -4,11 +4,11 @@ use super::*;
 use crate::api::Host;
 use crate::personas::store::PersonaStore;
 
-fn call(host: &mut Host, name: &str, args: Value) -> Value {
+pub(super) fn call(host: &mut Host, name: &str, args: Value) -> Value {
     host.call(name, args, None).unwrap().body
 }
 
-fn fixture() -> (tempfile::TempDir, PathBuf, Host) {
+pub(super) fn fixture() -> (tempfile::TempDir, PathBuf, Host) {
     let (temp, store, root, _) = mk_store_and_projects();
     let personas = PersonaStore::open(&store, true).unwrap();
     personas
@@ -22,7 +22,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, Host) {
     (temp, store, host)
 }
 
-fn ticket(host: &mut Host) -> i64 {
+pub(super) fn ticket(host: &mut Host) -> i64 {
     let r = call(
         host,
         "todo.create",
@@ -180,7 +180,7 @@ fn only_explicit_operator_reopen_advances_epoch_and_unscored_is_operator_only() 
         .is_err());
 }
 
-fn journal_path(store: &Path) -> PathBuf {
+pub(super) fn journal_path(store: &Path) -> PathBuf {
     std::fs::read_dir(store.join("tasks"))
         .unwrap()
         .map(|e| e.unwrap().path())

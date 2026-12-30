@@ -43,22 +43,23 @@ impl PersonaStore {
         &self,
         target: &str,
         ticket: &str,
-        epoch: i64,
+        _epoch: i64,
     ) -> Result<(), String> {
-        let mut q=self.db.prepare("SELECT review_uid,payload_json,submission_rev FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3 AND score<3").map_err(|e|e.to_string())?;
+        let mut q=self.db.prepare("SELECT review_uid,payload_json,submission_rev,attempt_epoch FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND score<3").map_err(|e|e.to_string())?;
         let failures = q
-            .query_map(params![target, ticket, epoch], |r| {
+            .query_map(params![target, ticket], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
                 ))
             })
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         let mut wanted = BTreeMap::new();
-        for (failed_uid, payload, revision) in failures {
+        for (failed_uid, payload, revision, epoch) in failures {
             let p: Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
             let Some(uid) = p["invalidates_review_uid"].as_str() else {
                 continue;
@@ -67,19 +68,19 @@ impl PersonaStore {
             if let Some(reviewer) = reviewer {
                 wanted
                     .entry(uid.to_owned())
-                    .or_insert((reviewer, failed_uid));
+                    .or_insert((reviewer, failed_uid, epoch));
             }
         }
-        let mut q=self.db.prepare("SELECT invalidated_review_uid,reviewer_id FROM persona_honor_invalidations WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3").map_err(|e|e.to_string())?;
+        let mut q=self.db.prepare("SELECT invalidated_review_uid,reviewer_id FROM persona_honor_invalidations WHERE target_root_id=?1 AND origin_ticket_id=?2 ").map_err(|e|e.to_string())?;
         let old = q
-            .query_map(params![target, ticket, epoch], |r| {
+            .query_map(params![target, ticket], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         for (uid, reviewer) in old {
-            if wanted.get(&uid).is_some_and(|(id, _)| *id == reviewer) {
+            if wanted.get(&uid).is_some_and(|(id, _, _)| *id == reviewer) {
                 wanted.remove(&uid);
                 continue;
             }
@@ -96,7 +97,7 @@ impl PersonaStore {
                 )
                 .map_err(|e| e.to_string())?;
         }
-        for (uid, (reviewer, failed_uid)) in wanted {
+        for (uid, (reviewer, failed_uid, epoch)) in wanted {
             self.db
                 .execute(
                     "INSERT INTO persona_honor_invalidations VALUES(?1,?2,?3,?4,?5,?6)",

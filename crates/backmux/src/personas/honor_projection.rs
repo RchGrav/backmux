@@ -89,7 +89,12 @@ impl PersonaStore {
         } else {
             "score<3 AND submission_rev=?4"
         };
-        let sql = format!("SELECT review_uid FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3 AND {slot}");
+        let epoch_filter = if score >= 3 {
+            "?3 IS NOT NULL"
+        } else {
+            "attempt_epoch=?3"
+        };
+        let sql = format!("SELECT review_uid FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND {epoch_filter} AND {slot}");
         // Bind the revision in both branches to keep a fixed statement shape.
         let sql = if score >= 3 {
             format!("{sql} AND ?4 IS NOT NULL")
@@ -111,6 +116,11 @@ impl PersonaStore {
             .map_err(|e| e.to_string())?;
         if old.as_deref() == Some(&winner) {
             self.save_honor_receipt(uid, 0)?;
+            self.refresh_honor_latest_review(&target)?;
+            if let Some(supervisor) = supervisor {
+                self.refresh_honor_latest_review(&supervisor)?;
+            }
+            self.reconcile_ticket_completions(&target, ticket, epoch)?;
             return Ok(());
         }
         let old_project: Option<String> = old
@@ -135,6 +145,14 @@ impl PersonaStore {
         self.save_honor_receipt(uid, new_coins - old_coins)?;
         let mut affected = BTreeSet::from([target.clone()]);
         if let Some(old) = &old {
+            if score >= 3 {
+                self.db
+                    .execute(
+                        "INSERT OR IGNORE INTO persona_honor_credit_corrections VALUES(?1)",
+                        [old],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
             self.revoke_superseded_return(old)?;
             self.adjust_review_participants(old, -1, &mut affected)?;
             self.db
@@ -156,7 +174,7 @@ impl PersonaStore {
         Ok(())
     }
 
-    fn adjust_review_participants(
+    pub(crate) fn adjust_review_participants(
         &self,
         uid: &str,
         delta: i64,
@@ -200,33 +218,53 @@ impl PersonaStore {
         self.reconcile_ticket_completions(&target, ticket, epoch)
     }
 
-    fn reconcile_ticket_completions(
+    pub(crate) fn reconcile_ticket_completions(
         &self,
         target: &str,
         ticket: &str,
-        epoch: i64,
+        _epoch: i64,
     ) -> Result<(), String> {
-        let passing: Option<String> = self.db.query_row("SELECT review_uid FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3 AND score>=3",params![target,ticket,epoch],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
-        let Some(review) = passing else {
-            return Ok(());
-        };
-        let mut stmt = self.db.prepare("SELECT payload_json FROM persona_honor_completion_candidates WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3").map_err(|e|e.to_string())?;
-        let entries = stmt
-            .query_map(params![target, ticket, epoch], |r| r.get::<_, String>(0))
+        let passing:Option<String>=self.db.query_row("SELECT review_uid FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND score>=3",params![target,ticket],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+        let Some(review) = passing else { return Ok(()) };
+        let mut q=self.db.prepare("SELECT payload_json FROM persona_honor_completion_candidates WHERE target_root_id=?1 AND origin_ticket_id=?2").map_err(|e|e.to_string())?;
+        let entries = q
+            .query_map(params![target, ticket], |r| r.get::<_, String>(0))
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        if entries.is_empty() {
-            return Ok(());
+        let mut accepted = false;
+        let mut qualification: Option<(i64, String, Value)> = None;
+        let mut completion_ids = Vec::new();
+        for raw in entries {
+            let p: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let uid = required(&p, "completion_uid")?.to_owned();
+            completion_ids.push(uid.clone());
+            let valid:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM persona_review_candidates WHERE review_uid=?1 AND target_root_id=?2 AND origin_ticket_id=?3 AND attempt_epoch=?4 AND submission_rev=?5 AND score>=3)",params![p["review_uid"].as_str(),target,ticket,p["attempt_epoch"].as_i64(),p["submission_rev"].as_str()],|r|r.get(0)).map_err(|e|e.to_string())?;
+            if !valid {
+                continue;
+            }
+            accepted = true;
+            if p["review_uid"].as_str() != Some(review.as_str()) {
+                continue;
+            }
+            let ts = p["completed_ms"].as_i64().unwrap_or(0);
+            if qualification
+                .as_ref()
+                .is_none_or(|(old_ts, old_uid, _)| (ts, uid.as_str()) < (*old_ts, old_uid.as_str()))
+            {
+                qualification = Some((ts, uid, p));
+            }
         }
-        let inserted = self
-            .db
-            .execute(
-                "INSERT OR IGNORE INTO persona_honor_completions VALUES(?1,?2,?3)",
-                params![target, ticket, review],
-            )
-            .map_err(|e| e.to_string())?;
-        if inserted > 0 {
+        if accepted
+            && self
+                .db
+                .execute(
+                    "INSERT OR IGNORE INTO persona_honor_completions VALUES(?1,?2,?3)",
+                    params![target, ticket, review],
+                )
+                .map_err(|e| e.to_string())?
+                > 0
+        {
             self.db
                 .execute(
                     "UPDATE personas SET completed_tickets=completed_tickets+1 WHERE persona_id=?1",
@@ -234,20 +272,20 @@ impl PersonaStore {
                 )
                 .map_err(|e| e.to_string())?;
         }
-        for json in entries {
-            let p: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-            if let (Some(id), Some(session), Some(uid)) = (
+        for uid in completion_ids {
+            if qualification
+                .as_ref()
+                .is_none_or(|(_, winner, _)| *winner != uid)
+            {
+                self.revoke_honor_event_return(&uid)?;
+            }
+        }
+        if let Some((ts, uid, p)) = qualification {
+            if let (Some(id), Some(session)) = (
                 p["supervisor_id"].as_str(),
                 p["supervisor_session_uid"].as_str(),
-                p["completion_uid"].as_str(),
             ) {
-                self.queue_honor_return(
-                    &self.review_root(id)?,
-                    session,
-                    uid,
-                    p["completed_ms"].as_i64().unwrap_or(0),
-                    &review,
-                )?;
+                self.queue_honor_return(&self.review_root(id)?, session, &uid, ts, &review)?;
             }
         }
         Ok(())

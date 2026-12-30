@@ -25,6 +25,12 @@ impl PersonaStore {
             participants.extend(reviewer);
             participants.extend(supervisor);
         }
+        let mut old_passes=self.db.prepare("SELECT review_uid FROM persona_reviews WHERE target_root_id IN (?1,?2) AND score>=3").map_err(|e|e.to_string())?;
+        let old_passes = old_passes
+            .query_map(params![from, into], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
         self.db
             .execute(
                 "DELETE FROM persona_reviews WHERE target_root_id IN (?1,?2)",
@@ -59,12 +65,31 @@ impl PersonaStore {
         for (uid, ticket, epoch, revision, score) in rows {
             let slot = (
                 ticket,
-                epoch,
+                if score >= 3 { 0 } else { epoch },
                 score >= 3,
                 if score >= 3 { String::new() } else { revision },
             );
             if slots.insert(slot) {
                 self.db.execute("INSERT INTO persona_reviews SELECT * FROM persona_review_candidates WHERE review_uid=?1",[uid]).map_err(|e|e.to_string())?;
+            }
+        }
+        for uid in old_passes {
+            let retained: bool = self
+                .db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM persona_reviews WHERE review_uid=?1)",
+                    [&uid],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !retained {
+                self.revoke_superseded_return(&uid)?;
+                self.db
+                    .execute(
+                        "INSERT OR IGNORE INTO persona_honor_credit_corrections VALUES(?1)",
+                        [uid],
+                    )
+                    .map_err(|e| e.to_string())?;
             }
         }
         for table in ["persona_honor_completions", "persona_honor_projects"] {
@@ -102,7 +127,7 @@ impl PersonaStore {
             )
             .map_err(|e| e.to_string())?;
         self.db.execute("UPDATE persona_honor_accomplishments SET target_root_id=?2 WHERE target_root_id=?1",params![from,into]).map_err(|e|e.to_string())?;
-        let mut q=self.db.prepare("SELECT origin_ticket_id,attempt_epoch FROM persona_honor_accomplishments WHERE target_root_id=?1 UNION SELECT origin_ticket_id,attempt_epoch FROM persona_reviews WHERE target_root_id=?1").map_err(|e|e.to_string())?;
+        let mut q=self.db.prepare("SELECT origin_ticket_id,0 FROM persona_honor_accomplishments WHERE target_root_id=?1 UNION SELECT origin_ticket_id,0 FROM persona_reviews WHERE target_root_id=?1").map_err(|e|e.to_string())?;
         let keys = q
             .query_map([into], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
@@ -125,6 +150,7 @@ impl PersonaStore {
         for (ticket, epoch) in keys {
             self.refresh_honor_accomplishments(into, &ticket, epoch)?;
             self.refresh_honor_invalidations(into, &ticket, epoch)?;
+            self.reconcile_ticket_completions(into, &ticket, epoch)?;
         }
         self.db.execute("UPDATE persona_honor_session_events SET persona_root_id=?2 WHERE persona_root_id=?1",params![from,into]).map_err(|e|e.to_string())?;
         self.db.execute("DELETE FROM persona_verified_returns WHERE persona_root_id=?1 AND qualifying_event_uid IN (SELECT e.event_uid FROM persona_honor_session_events e WHERE e.persona_root_id=?1 AND NOT EXISTS(SELECT 1 FROM persona_reviews r WHERE r.review_uid=e.review_uid))",[into]).map_err(|e|e.to_string())?;

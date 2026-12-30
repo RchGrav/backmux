@@ -61,3 +61,8 @@ consolidated historical identities, exact revision invalidation, crash recovery,
 unsigned-peer evidence withholding, offline ID remapping, and explicit operator
 reopen/unscored boundaries. New CLI and shared-relay tests cover typed score bounds
 and rejection of injected review authority.
+
+The Gate 1 follow-up to `e00a1216` advances the same Todo journal version assertion
+from 4 to 5 for indexed delivery acceptance and one-time duplicate-credit repair.
+It adds reopen, invalidation, stale-delivery, migration, and native API regressions
+without removing prior behavior assertions.

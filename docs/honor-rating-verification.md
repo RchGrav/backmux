@@ -7,8 +7,8 @@ performed; protected build/policy files and the libth pin remain unchanged.
 ## Behavior and boundaries
 
 Formal Todo reviews persist canonical evidence before ledger reconciliation.
-Passing credit is unique per ticket/root/epoch; failed rounds are unique per
-revision. Accepted completion and session-qualified experience are distinct.
+Passing credit is unique per canonical ticket/persona root across reopened
+attempts; failed rounds retain their attempt/revision identity. Accepted completion and session-qualified experience are distinct.
 Signed peer evidence, scoped review authority, transitive historical identity
 checks, and deterministic consolidation/Whammy replay prevent duplicate credit
 and unauthorized imported reviews. Pending or rejected imported evidence is
@@ -21,7 +21,7 @@ The operator-only upper-tier controls and worker Rating lottery share the
 non-spendable accounting model. Help shows bounded identity, stats, optional
 accomplishment, and project notes before the active Todo card.
 
-## Verification evidence
+## Initial implementation verification (`e00a1216`)
 
 - `make lint`: passed in 0.58 seconds; file limits, layer direction, invariants.
 - `git diff --check`: passed.
@@ -64,3 +64,47 @@ keys must remain enrolled for previously unseen historical signed peer events;
 otherwise import fails closed without advancing its cursor. These limits are
 also recorded in SPEC-STATUS. Native linking emits the existing macOS deployment
 version warnings for bundled zstd objects; strict Rust Clippy has no warnings.
+
+## Gate 1 follow-up to `e00a1216`
+
+The isolated native API regression `tests/test_honor_review_edges.py` reproduced
+both blockers on the parent: reopened score-4 work had 20 coins and two evaluated
+tickets; an invalidated score-4 pass still allowed Done. It also reproduced stale
+acceptance after a different submission received a failed review.
+
+Credit now uses one positive sample per canonical ticket/persona root across
+operator reopen, and the denominator counts distinct canonical ticket IDs.
+Immutable review candidates still describe each attempt and revision, allowing
+fresh repair acceptance without another coin award. Failed rounds retain their
+attempt/revision identity. Supervisor Whammy filtering remains in effect.
+
+Done requires a surviving pass for the current reviewed delivery. Local bound
+workspaces also require matching HEAD; explicit old revisions cannot override it.
+Imported pending or rejected evidence cannot authorize acceptance. A new reviewed
+repair can pass even when its positive coin credit was already consumed.
+
+Existing ledger projections are repaired once, retaining immutable evidence and
+recording corrected credit UIDs. The Todo schema upgrade visits only its own
+positive legacy credits in batches of 128 and probes those correction IDs; it
+removes obsolete derived coin/telemetry rows. Normal opens do not repeat this
+history repair. The Todo schema-version assertion changes from 4 to 5 for these
+indexes and migration; earlier behavioral assertions remain enabled.
+
+The delivery lookup regression measures exactly 100 SQLite VM steps at both 100
+and 10,000 unrelated historical review rows, with zero full scans and sorts.
+SQLite originally selected the legacy score index and sorted; the query now
+requires the matching ordered partial pass/failure index. Score is updated from
+the latest formal review independently of coin credit, including repaired work.
+
+Follow-up verification passed: `make lint` in 0.61 seconds, `git diff --check`,
+strict workspace Clippy, `cargo test --locked --workspace` (1,017 passing tests,
+five pre-existing ignored; 621 Backmux + 146 app + 43 libth unit tests plus
+integration suites), and `make -j16 backmux backmux-test`. The new native API
+regressions pass reopen, invalidation/repair, and stale revision cases. Existing
+native Honor/80x24 help and scoped two-attempt interactive Todo tests also pass.
+The existing explicit-bundle supervisor-approval test remains unchanged and passes;
+unbound bundles are not incorrectly forced to match the enclosing project's HEAD.
+
+Logs: `/tmp/honor-edge-{before,after}.log`, `/tmp/honor-rework-{clippy,workspace,
+build,native,interactive}.log`. Fresh terminal captures:
+`/tmp/backmux-honor-rework-e2e/`.

@@ -354,7 +354,7 @@ fn ticket_projection_read_work_is_independent_of_other_ticket_history() {
             .execute("DELETE FROM persona_reviews WHERE review_uid<>'focus'", [])
             .unwrap();
         store.db.execute("WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<?1) INSERT INTO persona_reviews SELECT 'other-'||v,'unrelated:'||v,'builder',0,'sha',4,'other history',v,'history',v,NULL,NULL,NULL,'{}' FROM n",[count]).unwrap();
-        let mut statement=store.db.prepare("SELECT score FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND attempt_epoch=?3").unwrap();
+        let mut statement=store.db.prepare("SELECT score FROM persona_reviews WHERE target_root_id=?1 AND origin_ticket_id=?2 AND ?3 IS NOT NULL").unwrap();
         let marks = statement
             .query_map(params!["builder", "origin:7", 0], |r| r.get::<_, i64>(0))
             .unwrap()

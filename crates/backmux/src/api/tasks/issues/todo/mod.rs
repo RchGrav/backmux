@@ -16,7 +16,11 @@ pub(crate) mod burn;
 mod burn_ingest;
 mod burn_rollup;
 mod cluster;
+#[cfg(test)]
+mod honor_acceptance_tests;
 mod honor_accounting;
+mod honor_delivery;
+mod honor_migration;
 mod honor_recovery;
 mod honor_review;
 mod honor_store;
@@ -100,7 +104,7 @@ CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
 
-const TODO_SCHEMA_VERSION: i64 = 4;
+const TODO_SCHEMA_VERSION: i64 = 5;
 
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
@@ -132,6 +136,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     replicate::ensure_schema(&j)?;
     cluster::ensure_schema(&j)?;
     j.db.execute_batch(honor_store::SCHEMA).map_err(failure)?;
+    honor_migration::repair_legacy_credit(&j)?;
     if j.is_persistent() {
         j.db.pragma_update(None, "user_version", TODO_SCHEMA_VERSION)
             .map_err(failure)?;
@@ -220,30 +225,8 @@ impl Runner<'_> {
         }
         // Registry resolution reads ticket counts, so resolve before locking a journal.
         let proj = project_for(self, x["project"].as_str()).ok();
+        honor_delivery::prepare(path, &mut args, proj.as_ref().map(|p| p.root.as_path()))?;
         let j = open(path, relay.is_none())?;
-        if args.get("review_score").is_some() && args.get("submission_rev").is_none() {
-            let workspace: Option<String> = j.db.query_row(
-                "SELECT workspace FROM todo_runs WHERE issue=?1 AND workspace IS NOT NULL ORDER BY run DESC LIMIT 1",
-                [args["id"].as_i64()], |r| r.get(0)
-            ).optional().map_err(failure)?;
-            let root = workspace
-                .as_deref()
-                .map(Path::new)
-                .or_else(|| proj.as_ref().map(|p| p.root.as_path()));
-            if let Some(root) = root {
-                let output = std::process::Command::new("git")
-                    .args(["-C"])
-                    .arg(root)
-                    .args(["rev-parse", "--verify", "HEAD"])
-                    .output();
-                if let Ok(output) = output {
-                    if output.status.success() {
-                        args["submission_rev"] =
-                            json!(String::from_utf8_lossy(&output.stdout).trim());
-                    }
-                }
-            }
-        }
         let (actor, human) = if let Some(run) = relay {
             let execution: String =
                 j.db.query_row(

@@ -201,7 +201,9 @@ existing test failures, are recorded in [the integration report](unified-stage1-
 reviews feed an idempotent ledger through a journal outbox. Canonical ticket IDs,
 review revision keys, and accepted completion events keep Total Coins, evaluated
 tickets, completed tickets, and Rating separate. Rework and concurrent reviews
-cannot create repeated passing credit. Bound supervisors and assigned independent
+cannot create repeated passing credit, including across operator reopen. Evaluated
+tickets count distinct canonical ticket IDs; acceptance needs an un-invalidated
+passing review for the current delivery. Bound supervisors and assigned independent
 reviewers are checked against historical implementation identities.
 
 Free returns use Rating-weighted worker selection. Upper tiers return on explicit

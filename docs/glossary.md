@@ -274,7 +274,7 @@ See [Help maintenance](help.md) for help organization and validation.
 
 - **Score:** latest canonical formal review mark, 0–5; unrated before the first review.
 - **Total Coins:** signed cumulative recognition from canonical Todo reviews. Coins cannot be spent, transferred, gifted, or manually minted. Naming, workspace access, and returns are free.
-- **Evaluated tickets:** distinct canonical ticket-attempt epochs with a review. Rework changes recognition without adding another evaluated ticket.
+- **Evaluated tickets:** distinct canonical ticket IDs with a review for the persona root. Rework and operator reopen do not add another evaluated ticket.
 - **Completed tickets:** distinct tickets accepted to Done with a passing review; this count remains after reopening.
 - **Rating:** Total Coins divided by evaluated tickets; absent before evaluation.
 - **Experience:** returned sessions that performed verified qualifying work. Launching, exiting, or reconnecting alone grants no experience.

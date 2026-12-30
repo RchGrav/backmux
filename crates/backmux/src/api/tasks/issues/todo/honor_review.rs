@@ -87,11 +87,18 @@ pub(super) fn record(j: &Journal, x: &Value, actor: &Value, human: bool) -> Resu
             ));
         }
         let prior:Option<String>=j.db.query_row(
-            "SELECT payload FROM todo_honor_reviews WHERE review_uid=?1 AND issue=?2 AND attempt_epoch=?3 AND submission_rev=?4 AND score>=3",
+            "SELECT h.payload FROM todo_honor_reviews h JOIN todo_honor_outbox o ON o.uid=h.review_uid
+             WHERE h.review_uid=?1 AND h.issue=?2 AND h.attempt_epoch=?3 AND h.submission_rev=?4 AND h.score>=3
+             AND ((o.kind='review' AND o.delivered>=0) OR (o.kind='remote_review' AND o.delivered=1))",
             params![invalidates,id,honor_store::epoch(j,id)?,revision],|r|r.get(0)).optional().map_err(failure)?;
-        if prior.is_none() {
+        let prior_root = prior
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .and_then(|prior| prior["target_root_id"].as_str().map(str::to_owned))
+            .and_then(|root| crate::personas::honor::resolve_root(store, &root).ok());
+        if prior_root.as_deref() != payload["target_root_id"].as_str() {
             return Err(invalid(
-                "Reference a passing review of this exact ticket attempt and submission revision.",
+                "Reference an authenticated passing review of this builder's exact ticket attempt and submission revision.",
             ));
         }
         payload["invalidates_review_uid"] = json!(invalidates);
@@ -198,23 +205,7 @@ pub(super) fn require_pass(j: &Journal, id: i64, x: &Value, human: bool) -> Resu
         .resolve_root_account(target)
         .map_err(|e| invalid(&e))?
         .persona_id;
-    let mut stmt = j.db.prepare(
-        "SELECT h.payload FROM todo_honor_reviews h JOIN todo_honor_outbox o ON o.uid=h.review_uid WHERE issue=?1 AND attempt_epoch=?2 AND score>=3 AND (o.kind='review' OR o.delivered=1) ORDER BY ts_ms,origin_store_id,origin_seq"
-    ).map_err(failure)?;
-    let rows = stmt
-        .query_map(params![id, honor_store::epoch(j, id)?], |r| {
-            r.get::<_, String>(0)
-        })
-        .map_err(failure)?;
-    for row in rows {
-        let payload: Value = serde_json::from_str(&row.map_err(failure)?)
-            .map_err(|_| invalid("Invalid stored review."))?;
-        let reviewed = payload["target_root_id"].as_str().unwrap_or("");
-        if personas.review_root(reviewed).map_err(|e| invalid(&e))? == root {
-            return Ok(Some(payload));
-        }
-    }
-    Err(Reply::fail("passing_review_required","Record a passing review with `backmux todo review <id> --score <0..5> --note <summary>` before Done. Human operators may explicitly use --unscored for administrative work.","todo.update"))
+    honor_delivery::pass(j, id, &root, &personas, x).map(Some)
 }
 
 pub(super) fn complete(j: &Journal, id: i64, actor: &Value, mut payload: Value) -> Result<()> {

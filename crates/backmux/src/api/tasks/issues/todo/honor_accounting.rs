@@ -11,17 +11,7 @@ pub(super) fn apply(j: &Journal, p: &Value, receipt: &Value) -> Result<()> {
         .flatten()
     {
         if let Some(old) = superseded.as_str() {
-            j.db.execute(
-                "DELETE FROM todo_attempt_coins WHERE tx_key=?1 AND award_kind='formal_review'",
-                [old],
-            )
-            .map_err(failure)?;
-            j.db.execute("DELETE FROM todo_telemetry WHERE id IN (SELECT telemetry_id FROM todo_honor_telemetry WHERE review_uid=?1)",[old]).map_err(failure)?;
-            j.db.execute(
-                "DELETE FROM todo_honor_telemetry WHERE review_uid=?1",
-                [old],
-            )
-            .map_err(failure)?;
+            remove_credit(j, old)?;
         }
     }
     if receipt["canonical"] != true {
@@ -95,5 +85,25 @@ pub(super) fn apply(j: &Journal, p: &Value, receipt: &Value) -> Result<()> {
         )
         .map_err(failure)?;
     }
+    Ok(())
+}
+
+/// Retire only derived credit and its telemetry; immutable review evidence remains.
+pub(super) fn remove_credit(j: &Journal, uid: &str) -> Result<()> {
+    j.db.execute(
+        "DELETE FROM todo_attempt_coins WHERE tx_key=?1 AND award_kind='formal_review'",
+        [uid],
+    )
+    .map_err(failure)?;
+    j.db.execute(
+        "DELETE FROM todo_telemetry WHERE id IN (SELECT telemetry_id FROM todo_honor_telemetry WHERE review_uid=?1)",
+        [uid],
+    )
+    .map_err(failure)?;
+    j.db.execute(
+        "DELETE FROM todo_honor_telemetry WHERE review_uid=?1",
+        [uid],
+    )
+    .map_err(failure)?;
     Ok(())
 }
