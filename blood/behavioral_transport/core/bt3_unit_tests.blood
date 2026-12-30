@@ -415,4 +415,32 @@ test "BT3 zero recurring work at rest with @budget(0 allocs), O(1) anchored adva
     let active_steps = sim.advance_ns(62_500_000, true)?
     assert active_steps == 15 && sim.integrated_ticks_total == 15
     assert sim.particles[0].pos_x_subcell > 0
+
+    // Exact-hit regression: resting sim + contiguous SupportRemoved at 1s (tick 240),
+    // advance_ns(1s, true) MUST skip 240 idle ticks AND commit SupportRemoved at boundary 240!
+    let sim_hit = bt.BehavioralSim.new(2, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+    let st_hit = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let ev_1s = st_hit.stamp(1_000_000_000, 1_000_000_000, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    assert ev_1s.first_eligible_tick == 240
+    let _ = sim_hit.admit_input(move ev_1s)?
+    let hit_integrated = sim_hit.advance_ns(1_000_000_000, true)?
+    assert hit_integrated == 0
+    assert sim_hit.skipped_idle_ticks_total == 240
+    assert sim_hit.sequencer.committed_tick() == 240
+    assert sim_hit.sequencer.phase() is .PostBoundaryInputs
+    assert sim_hit.operator.applied_input_count == 1
+    assert sim_hit.sequencer.pending_len() == 0
+    assert (sim_hit.particles[0].flags & 1) == 0
+
+    // Same exact-hit with settle_final_boundary=false stays at PreBoundaryInputs with input still pending!
+    let sim_pre = bt.BehavioralSim.new(3, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+    let st_pre = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+    let ev_pre = st_pre.stamp(1_000_000_000, 1_000_000_000, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })?
+    let _ = sim_pre.admit_input(move ev_pre)?
+    let pre_integrated = sim_pre.advance_ns(1_000_000_000, false)?
+    assert pre_integrated == 0
+    assert sim_pre.sequencer.committed_tick() == 240
+    assert sim_pre.sequencer.phase() is .PreBoundaryInputs
+    assert sim_pre.operator.applied_input_count == 0
+    assert sim_pre.sequencer.pending_len() == 1
 }

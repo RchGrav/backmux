@@ -341,6 +341,16 @@ test "verify.property: SyncCoordinator never advances exact cut on stale or gapp
         let .Ok(ev) = (try stamper.stamp(future_ns2, future_ns2, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return false }
         let .Ok(_) = (try sim.admit_input(move ev)) else { return false }
         let .Ok(integrated) = (try sim.advance_ns(jump_ns, true)) else { return false }
-        integrated == 0 && sim.clock.elapsed_ns() == jump_ns
+        if integrated != 0 || sim.clock.elapsed_ns() != jump_ns { return false }
+
+        // Exact-hit boundary: input due at exact `hit_ns` MUST commit when `advance_ns(hit_ns, true)` finishes!
+        let sim2 = bt.BehavioralSim.new(2, 1, bt.RATE_240_HZ, bt.DEFAULT_WORLD_SPEC, 1)
+        let hit_beats = t.uint_span(1, 32)
+        let hit_ns = hit_beats * bt.BEAT_NS
+        let st2 = bt.IngressStamper.new(1, bt.PosU64(1), bt.RATE_240_HZ)
+        let .Ok(ev2) = (try st2.stamp(hit_ns, hit_ns, .Nanoseconds, 1, 1, 1, .SupportRemoved { target_id: 1 })) else { return false }
+        let .Ok(_) = (try sim2.admit_input(move ev2)) else { return false }
+        let .Ok(int2) = (try sim2.advance_ns(hit_ns, true)) else { return false }
+        int2 == 0 && sim2.operator.applied_input_count == 1 && sim2.sequencer.pending_len() == 0
     }
 }

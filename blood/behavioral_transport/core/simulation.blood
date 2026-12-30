@@ -498,11 +498,13 @@ pub fn BehavioralSim.advance_ns(
                     let gap = next_tick - cur_tick
                     let skip = if gap < rem { gap } else { rem }
                     let hit_end = skip == rem
-                    sim.sequencer.advance_idle_ticks(skip, hit_end && settle_final_boundary)
+                    // Always preserve `PreBoundaryInputs` so due inputs at `next_tick` commit
+                    // cleanly (either on the next loop iteration or in the final-boundary settle)!
+                    sim.sequencer.advance_idle_ticks(skip, false)
                     sim.skipped_idle_ticks_total += skip
                     idx += skip
                     if hit_end {
-                        return integrated
+                        break
                     }
                     continue
                 }
