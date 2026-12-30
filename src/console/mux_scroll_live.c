@@ -3,6 +3,56 @@
 #include "mux_scroll_internal.h"
 #include "backmux/app_fluitty.h"
 
+/* Reads what the broker has written since, and where the end is now. */
+bool mux_scroll_refresh(struct mux_scroll *s) {
+    /* Keep the same history and live boundary for the whole drag. */
+    if (s->sp_sel) return true;
+    uint64_t count = 0;
+    uint64_t added = 0;
+    struct mux_scroll_cache *c = s->cache;
+    if (s->terminal_owned) {
+        uint64_t live_count = bm_live_rows_count(s->pane->live_rows, s->cols);
+        uint64_t evicted = bm_live_rows_evicted(s->pane->live_rows);
+        uint64_t delta_evicted = evicted - s->live_evicted;
+        s->live_evicted = evicted;
+        uint64_t live_total = live_count + delta_evicted;
+        uint64_t live_added = live_total > s->spatial_max ? live_total - s->spatial_max : 0;
+        if (c && c->moves.play && !c->src.link && s->view) {
+            mux_scroll_cache_refresh(c);
+            uint64_t archive_count = 0;
+            if (th_play_scrollback_size(c->moves.play, s->rows, s->cols, &archive_count) == TH_OK &&
+                archive_count >= live_count && archive_count >= s->spatial_up && archive_count > 0) {
+                s->terminal_owned = false;
+                count = archive_count;
+                added = live_added;
+                s->drawn = false;
+                goto reconcile;
+            }
+        }
+        count = live_count;
+        added = live_added;
+        if (delta_evicted > 0) s->drawn = false;
+    } else {
+        if (!c || !c->moves.play) return false;
+        mux_scroll_cache_refresh(c);
+        if (th_play_scrollback_size(c->moves.play, s->rows, s->cols, &count) != TH_OK) return false;
+        if (count > s->spatial_max) added = count - s->spatial_max;
+    }
+reconcile:
+    if (s->spatial_up > 0 && added > 0) {
+        s->spatial_up += added;
+        s->pushed = added < s->pushed ? s->pushed - added : 0;
+    }
+    if (count < s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows)
+        s->pushed = 0;
+    if (added > 0 || count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) s->drawn = false;
+    s->spatial_max = count;
+    if (s->spatial_up > s->spatial_max) s->spatial_up = s->spatial_max;
+    s->end_cols = s->cols;
+    s->end_rows = s->rows;
+    return true;
+}
+
 static bool mixed(const struct mux_scroll *s) {
     return s && s->ready && s->spatial_up + s->pushed < (uint64_t)s->rows &&
            (s->terminal_owned || (s->cache && s->cache->moves.play && th_play_scrollback_terminal(s->cache->moves.play)));

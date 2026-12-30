@@ -55,6 +55,8 @@ void mux_scroll_cache_prewarm(const struct mux *m, struct pane *p);
 bool mux_scroll_cache_start(const struct mux *m, const struct pane *p, struct mux_scroll_cache *c);
 void mux_scroll_cache_refresh(struct mux_scroll_cache *c);
 
+/* Reconcile the view before indexing a live ring that may have evicted rows. */
+bool mux_scroll_refresh(struct mux_scroll *s);
 void mux_scroll_update_live(struct mux_scroll *s);
 
 bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapshot *out);
