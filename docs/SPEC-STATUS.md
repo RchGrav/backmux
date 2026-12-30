@@ -86,8 +86,16 @@ clients for message attribution, even when the daemon descends from the first
 pane that launched it. Ordinary direct-child commands retain nearest-pane
 attribution; inherited identity variables, working directories, and session groups
 do not override that rule. Missing peer evidence refuses shared-daemon delivery.
+Unresolved peer endpoints and denied ownership scans prevent automatic selection,
+while explicit `--as` can still name a verified connected pane. A daemon outside
+the selected store does not impose pane attribution without selected-store
+ancestry, a claim, or verified connected clients.
 Linux uses socket diagnostics; macOS uses libproc socket ownership and peer handles.
 The detached-sibling regression reproduces the original refusal on the base binary
 and passes with the fix, including stale launcher/recipe identity overrides and
 rejected direct-child/unrelated sender claims. The sender group passes all eight
 tests on macOS with zero skips, including the focused C policy and socket tests.
+The follow-up fixture reproduces unresolved-client misattribution and separate-store
+operator refusal on `6b96d1e0`; both pass with the follow-up fix. Linux coverage
+adds two-client `PR_SET_DUMPABLE=0` ownership denial in the C socket test and real
+detached-process fixture; that platform-specific branch requires Linux verification.

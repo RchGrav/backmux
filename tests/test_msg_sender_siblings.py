@@ -6,28 +6,56 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import re
+import socket
 
 
 DAEMON = r'''
-import json, os, socket, subprocess, sys
+import json, os, selectors, socket, subprocess, sys
 path = sys.argv[sys.argv.index("--listen") + 1].removeprefix("unix://")
 binary, results = sys.argv[-2:]
-with socket.socket(socket.AF_UNIX) as server:
+with socket.socket(socket.AF_UNIX) as server, selectors.DefaultSelector() as events:
     server.bind(path)
-    server.listen(1)
+    server.listen(4)
+    events.register(server, selectors.EVENT_READ)
     print("DAEMON READY", flush=True)
-    client, _ = server.accept()
-    with client, client.makefile("rb") as requests:
-        for line in requests:
-            request = json.loads(line)
-            proc = subprocess.run([binary, *request["args"]], capture_output=True,
-                                  text=True, timeout=12)
-            response = {"rc": proc.returncode, "out": proc.stdout, "err": proc.stderr,
-                        "inherited_id": os.environ.get("BACKMUX_ID"),
-                        "daemon_argv": sys.orig_argv}
-            with open(os.path.join(results, request["tag"] + ".json"), "w") as f:
-                json.dump(response, f)
-            client.sendall((request["tag"] + "\n").encode())
+    while True:
+        for key, _ in events.select():
+            if key.fileobj is server:
+                client, _ = server.accept()
+                events.register(client, selectors.EVENT_READ, bytearray())
+                client.sendall(b"CONNECTED\n")
+                continue
+            client, pending = key.fileobj, key.data
+            data = client.recv(65536)
+            if not data:
+                events.unregister(client)
+                client.close()
+                continue
+            pending.extend(data)
+            while b"\n" in pending:
+                line, _, rest = pending.partition(b"\n")
+                pending[:] = rest
+                request = json.loads(line)
+                if "probe_pid" in request:
+                    try:
+                        os.listdir("/proc/%d/fd" % request["probe_pid"])
+                        response = {"denied": False}
+                    except PermissionError:
+                        response = {"denied": True}
+                else:
+                    child_env = os.environ.copy()
+                    for name in request.get("remove_env", []):
+                        child_env.pop(name, None)
+                    child_env.update(request.get("env", {}))
+                    proc = subprocess.run([binary, *request["args"]], env=child_env,
+                                          capture_output=True, text=True, timeout=12)
+                    response = {"rc": proc.returncode, "out": proc.stdout, "err": proc.stderr,
+                                "inherited_id": os.environ.get("BACKMUX_ID"),
+                                "daemon_argv": sys.orig_argv}
+                with open(os.path.join(results, request["tag"] + ".json"), "w") as f:
+                    json.dump(response, f)
+                client.sendall((request["tag"] + "\n").encode())
 '''
 
 PANE = r'''
@@ -57,8 +85,18 @@ else:
     with socket.socket(socket.AF_UNIX) as client:
         client.connect(sock)
         with client.makefile("rb") as replies:
+            assert replies.readline() == b"CONNECTED\n"
             print("CLIENT READY", flush=True)
             for line in sys.stdin:
+                request = json.loads(line)
+                if "dumpable" in request:
+                    import ctypes
+                    libc = ctypes.CDLL(None, use_errno=True)
+                    assert libc.prctl(4, int(request["dumpable"]), 0, 0, 0) == 0, ctypes.get_errno()
+                    with open(os.path.join(results, request["tag"] + ".json"), "w") as f:
+                        json.dump({"rc": 0}, f)
+                    print("DONE " + request["tag"], flush=True)
+                    continue
                 client.sendall(line.encode())
                 reply = replies.readline()
                 assert reply, "daemon closed its socket"
@@ -95,17 +133,17 @@ def main():
             assert proc.returncode == 0, (args, proc.stdout, proc.stderr)
             return proc.stdout.strip()
 
-        def wait(target, marker):
-            cli("wait", target, "--match", marker, "--timeout", "6000")
+        def wait(target, marker, launch_env=None):
+            cli("wait", target, "--match", marker, "--timeout", "6000", launch_env=launch_env)
 
         def launch(name, script, args=(), launch_env=None, overrides=()):
             target = cli("detach", "--size", "360", "36", "--name", name, *overrides,
                          "--", sys.executable, str(script), *args, launch_env=launch_env)
-            targets.append(target)
+            targets.append((target, launch_env or env))
             return target
 
-        def request(target, tag, args):
-            cli("send", target, "--text", json.dumps({"tag": tag, "args": args}), "--enter")
+        def request(target, tag, args=(), **options):
+            cli("send", target, "--text", json.dumps({"tag": tag, "args": args, **options}), "--enter")
             wait(target, "DONE " + tag)
             return json.loads((home / (tag + ".json")).read_text())
 
@@ -162,12 +200,81 @@ def main():
             assert refused["rc"] != 0 and "is not a pane this command runs for" in refused["err"], refused
             screen = cli("screenshot", rcv)
             assert "UNRELATED_BAD" not in screen and "DIRECT_BAD" not in screen, screen
+
+            # A readable socket can belong to a process outside this store's panes.
+            # Its endpoint must remain unresolved, rather than silently disappearing.
+            failures = []
+            with socket.socket(socket.AF_UNIX) as outside:
+                outside.settimeout(15)
+                outside.connect(sock)
+                with outside.makefile("rb") as replies:
+                    assert replies.readline() == b"CONNECTED\n"
+                    tag = "outside-automatic"
+                    outside.sendall((json.dumps({"tag": tag, "args": ["msg", rcv, "OUTSIDE_BAD"]}) + "\n").encode())
+                    assert replies.readline() == (tag + "\n").encode()
+                    result = json.loads((home / (tag + ".json")).read_text())
+                    if result["rc"] == 0:
+                        failures.append(("unresolved outside client was attributed to B", result))
+                    verified = request(b, "outside-explicit-b", ["msg", "--as", "sibling_b", rcv, "VERIFIED_OUTSIDE_OK"])
+                    assert verified["rc"] == 0, verified
+                    wait(rcv, header + "VERIFIED_OUTSIDE_OK")
+                    screen = cli("screenshot", rcv)
+                    if "OUTSIDE_BAD" in screen:
+                        failures.append("outside client's refused message reached receiver")
+
+            if sys.platform.startswith("linux"):
+                c = launch("sibling_c", pane, ("c", *common), dict(stale, BACKMUX_ID=a), overrides)
+                wait(c, "CLIENT READY")
+                c_record = check_identity("c", c, "sibling_c", a)
+                request(c, "hide-c-fds", dumpable=False)
+                probe = request(b, "probe-c-fds", probe_pid=c_record["pid"])
+                try:
+                    if probe["denied"]:
+                        hidden = request(c, "hidden-automatic", ["msg", rcv, "HIDDEN_BAD"])
+                        if hidden["rc"] == 0:
+                            failures.append(("unreadable C client was attributed to B", hidden))
+                        verified = request(b, "hidden-explicit-b", ["msg", "--as", "sibling_b", rcv, "VERIFIED_HIDDEN_OK"])
+                        assert verified["rc"] == 0, verified
+                        wait(rcv, header + "VERIFIED_HIDDEN_OK")
+                        unverified = request(c, "hidden-explicit-c", ["msg", "--as", "sibling_c", rcv, "UNVERIFIED_C_BAD"])
+                        assert unverified["rc"] != 0 and "is not a pane this command runs for" in unverified["err"], unverified
+                        hidden_screen = cli("screenshot", rcv)
+                        if "HIDDEN_BAD" in hidden_screen or "UNVERIFIED_C_BAD" in hidden_screen:
+                            failures.append("hidden client's refused message reached receiver")
+                    else:
+                        print("SKIP hidden-fd case: daemon can read PR_SET_DUMPABLE=0 process (privileged caller)")
+                finally:
+                    request(c, "restore-c-fds", dumpable=True)
+
+            # Recognition of an ancestor's harness must not invent a pane claim
+            # in a different store: an outside command still gets an operator inbox.
+            other_home = home / "other-store"
+            other_home.mkdir()
+            other_env = dict(env, HOME=str(other_home), BACKMUX_ACTOR_HOME=str(other_home),
+                             XDG_STATE_HOME=str(other_home / "state"),
+                             XDG_CONFIG_HOME=str(other_home / "config"),
+                             BACKMUX_TEST_SYSTEM_STATE_DIR=str(other_home / "system"))
+            cli("config", "set", "wizard", "skipped", launch_env=other_env)
+            operator_receiver = launch("operator_receiver", receiver, launch_env=other_env)
+            wait(operator_receiver, "RECEIVER READY", other_env)
+            operator = request(b, "outside-store-operator", ["msg", operator_receiver, "OPERATOR_OK"],
+                               env={key: value for key, value in other_env.items() if env.get(key) != value},
+                               remove_env=["BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_PARENT",
+                                                          "BACKMUX_STORE", "BACKMUX_MCP_TERMINAL_PID"])
+            if operator["rc"] != 0:
+                failures.append(("unclaimed command in another store lost operator delivery", operator))
+            else:
+                match = re.search(r"backmux: sender ([a-z0-9_-]+) is outside any managed process", operator["err"])
+                assert match, operator
+                wait(operator_receiver, "[msg from " + match[1] + " to operator_receiver;", other_env)
+                wait(operator_receiver, "OPERATOR_OK", other_env)
+            assert not failures, failures
         finally:
-            for target in reversed(targets):
-                subprocess.run([str(binary), "end", target], cwd=home, env=env,
+            for target, target_env in reversed(targets):
+                subprocess.run([str(binary), "end", target], cwd=home, env=target_env,
                                capture_output=True, timeout=12)
                 subprocess.run([str(binary), "wait", target, "--exit", "--timeout", "4000"],
-                               cwd=home, env=env, capture_output=True, timeout=8)
+                               cwd=home, env=target_env, capture_output=True, timeout=8)
     print("Managed daemon sibling sender attribution passed")
 
 

@@ -3,6 +3,15 @@
 #include <stdio.h>
 
 int main(void) {
+    assert(sender_peers_complete(1, 1, false));
+    assert(sender_peers_complete(2, 2, false)); /* two sockets in one pane */
+    assert(!sender_peers_complete(2, 1, false)); /* hidden/unrecorded client */
+    assert(!sender_peers_complete(2, 1, true)); /* EACCES/EPERM scanning C */
+    assert(!sender_peers_complete(1, 1, true)); /* partial fd/process walk */
+    assert(!sender_peers_complete(0, 0, false));
+    assert(sender_shared_scope(true, 0));
+    assert(sender_shared_scope(false, 1));
+    assert(!sender_shared_scope(false, 0)); /* an env claim is not ownership */
     char *native[] = {"/opt/codex", "app-server", "--listen", "unix://", "--managed-daemon"};
     char *script[] = {"/usr/bin/python3", "/tmp/codex", "app-server", "--managed-daemon", "--listen=unix:///tmp/codex.sock"};
     char *normal[] = {"codex", "--dangerously-bypass-approvals-and-sandbox", "--listen", "unix://", "--managed-daemon"};

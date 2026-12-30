@@ -172,6 +172,11 @@ test_msg_sender_policy() {
     as_user cc -std=c11 -Wall -Wextra -Werror -I"$root/include" \
       "$root/tests/unix_peers_test.c" "$root/src/platform/unix_peers.c" -o "$out/unix-peers" || return 1
     as_user "$out/unix-peers" || return 1
+  elif [ "$(uname -s)" = Linux ]; then
+    as_user cc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I"$root/include" \
+      "$root/tests/unix_peers_test.c" "$root/src/platform/unix_peers.c" \
+      "$root/src/platform/process.c" "$root/src/core/util.c" -Wl,--gc-sections -o "$out/unix-peers" || return 1
+    as_user "$out/unix-peers" || return 1
   fi
 }
 

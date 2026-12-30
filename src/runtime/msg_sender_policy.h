@@ -3,6 +3,16 @@
 #include <stdbool.h>
 #include <string.h>
 
+/* A partial ownership scan cannot prove that the only visible pane is the
+ * only client. Count endpoints, not panes: one pane can own several sockets. */
+static inline bool sender_peers_complete(size_t peers, size_t resolved, bool unknown) {
+    return !unknown && peers > 0 && peers == resolved;
+}
+
+static inline bool sender_shared_scope(bool ancestor, int verified_panes) {
+    return ancestor || verified_panes > 0;
+}
+
 static inline const char *sender_basename(const char *path) {
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;

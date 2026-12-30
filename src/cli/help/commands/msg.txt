@@ -89,9 +89,12 @@ SENDER AND DELIVERY
 The nearest running Backmux process in the parent chain is the sender,
 even if a shell clears BACKMUX_ID or inherits an old ID.
 Commands executed by a shared managed Codex app-server are attributed to
-its connected panes instead of the pane that started the server. One
-verified connected pane is selected automatically; several require --as.
-If its socket peers cannot be verified, the message is refused.
+its connected panes instead of the pane that started the server. Automatic
+selection requires one verified pane and all peer connections resolved.
+Unresolved peers or several connected panes require --as naming a verified
+connected pane. A daemon outside the selected store does not change ordinary
+operator delivery when there is no pane ancestry, claim, or verified peer in
+that store.
 Outside every pane, a command with BACKMUX_ID, run by a
 program that the programs in several panes connect to (such as an agent's
 app server), is sent from the one connected pane; when more than one is

@@ -1,4 +1,4 @@
-/* Focused macOS libproc verification; no broker, network or timing sleeps. */
+/* Focused kernel socket verification; no broker, network or timing sleeps. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/platform.h"
@@ -113,6 +113,97 @@ int main(void) {
            protected_denied ? "verified" : "privileged host");
     return 0;
 }
+#elif defined(__linux__)
+#include <sys/prctl.h>
+
+struct linux_peer {
+    unsigned long long server, client;
+    bool edge, owned;
+    int ownership_callbacks;
+};
+static unsigned long long linux_socket_id(int fd) {
+    struct stat st;
+    assert(fstat(fd, &st) == 0 && S_ISSOCK(st.st_mode));
+    return st.st_ino;
+}
+static int linux_owner(unsigned long long inode, void *ctx) {
+    struct linux_peer *peer = ctx;
+    peer->ownership_callbacks++;
+    if (inode == peer->client) peer->owned = true;
+    return 0;
+}
+static int linux_edges(unsigned long long inode, unsigned long long peer, void *ctx) {
+    struct linux_peer *peers = ctx;
+    for (int i = 0; i < 2; i++) {
+        if (inode == peers[i].server) {
+            assert(peer == peers[i].client);
+            peers[i].edge = true;
+        }
+    }
+    return 0;
+}
+
+int main(void) {
+    /* The normal harness uses as_user. A direct root invocation must lose
+     * CAP_SYS_PTRACE too, or PR_SET_DUMPABLE cannot exercise access denial. */
+    if (geteuid() == 0) {
+        assert(setgid(65534) == 0);
+        assert(setuid(65534) == 0);
+    }
+    alarm(10); /* Bound the fixture if a failed child never signals readiness. */
+    int pair[2][2], ready[2][2], done[2][2];
+    pid_t children[2];
+    struct linux_peer peers[2] = {0};
+    for (int i = 0; i < 2; i++) {
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair[i]) == 0);
+        assert(pipe(ready[i]) == 0 && pipe(done[i]) == 0);
+        peers[i].server = linux_socket_id(pair[i][0]);
+        peers[i].client = linux_socket_id(pair[i][1]);
+    }
+    for (int i = 0; i < 2; i++) {
+        children[i] = fork();
+        assert(children[i] >= 0);
+        if (!children[i]) {
+            for (int j = 0; j < 2; j++) {
+                close(pair[j][0]); close(ready[j][0]); close(done[j][1]);
+                if (j != i) {
+                    close(pair[j][1]); close(ready[j][1]); close(done[j][0]);
+                }
+            }
+            /* Explicitly restore dumpability for the visible sibling after
+             * the optional root-to-user transition above. */
+            if (prctl(PR_SET_DUMPABLE, i == 0 ? 1 : 0, 0, 0, 0) != 0) _exit(1);
+            char byte = 'x';
+            if (write(ready[i][1], &byte, 1) != 1) _exit(2);
+            (void)read(done[i][0], &byte, 1);
+            _exit(0);
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        close(pair[i][1]); close(ready[i][1]); close(done[i][0]);
+        char byte;
+        assert(read(ready[i][0], &byte, 1) == 1);
+    }
+    /* The server's edges do not prove that all client owners are readable. */
+    assert(backmux_unix_socket_peers(linux_edges, peers) == 0);
+    assert(peers[0].edge && peers[1].edge);
+    bool denied = false;
+    assert(backmux_proc_socket_inodes(children[0], linux_owner, &peers[0], &denied) == 0);
+    assert(!denied && peers[0].owned);
+    assert(backmux_proc_socket_inodes(children[1], linux_owner, &peers[1], &denied) == 0);
+    assert(denied && !peers[1].owned && peers[1].ownership_callbacks == 0);
+    for (int i = 0; i < 2; i++) {
+        close(done[i][1]);
+        int status;
+        assert(waitpid(children[i], &status, 0) == children[i]);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        close(ready[i][0]); close(pair[i][0]);
+    }
+    alarm(0);
+    puts("unix_peers_test: PASS (Linux complete peer edges with denied sibling ownership)");
+    return 0;
+}
+
 #else
-int main(void) { puts("unix_peers_test: SKIP (macOS libproc)"); return 0; }
+int main(void) { puts("unix_peers_test: SKIP (requires macOS or Linux)"); return 0; }
 #endif

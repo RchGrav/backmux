@@ -7,7 +7,7 @@
  * BACKMUX_ID (or --as) is a claim that is checked, not taken. Ordinary
  * descendants belong to their nearest pane. A shared managed app-server
  * instead belongs to its verified socket clients, even when it descends
- * from one pane: one client is the sender; several require --as. */
+ * from one pane: automatic selection requires complete peer ownership. */
 #include "backmux/config.h"
 #include "backmux/app.h"
 #include "backmux/types.h"
@@ -38,7 +38,8 @@ struct sender_scan {
     bool has_boot, agents_only;
     pid_t ancestors[ANCESTRY_MAX];
     int nancestors;
-    struct ino_set mine, peers;
+    struct ino_set mine, peers, resolved_peers;
+    bool unknown_peers;
     bool found[]; /* sized npanes: panes a peer belongs to */
 };
 
@@ -238,11 +239,12 @@ static int add_peer(unsigned long long inode, unsigned long long peer, void *ctx
     return ino_has(&s->mine, inode) ? ino_add(&s->peers, peer) : 0;
 }
 
-struct peer_check { const struct ino_set *peers; bool found; };
+struct peer_check { struct sender_scan *scan; bool found; };
 static int is_peer(unsigned long long inode, void *ctx) {
     struct peer_check *check = ctx;
-    if (ino_has(check->peers, inode)) check->found = true;
-    return check->found ? 1 : 0;
+    if (!ino_has(&check->scan->peers, inode)) return 0;
+    check->found = true;
+    return ino_add(&check->scan->resolved_peers, inode);
 }
 
 static int mark_peer_pane(pid_t pid, void *ctx) {
@@ -250,18 +252,23 @@ static int mark_peer_pane(pid_t pid, void *ctx) {
     for (int i = 0; i < s->nancestors; i++)
         if (s->ancestors[i] == pid) return 0;
     int at = pane_of(s->panes, s->npanes, pid); /* first: most processes are in no pane */
-    if (at < 0 || s->found[at]) return 0;
-    struct peer_check check = {&s->peers, false};
-    (void)backmux_proc_socket_inodes(pid, is_peer, &check, NULL);
-    if (check.found) s->found[at] = true; /* An I/O error is not peer evidence. */
+    if (at < 0) return 0;
+    struct peer_check check = {s, false};
+    bool denied = false;
+    if (backmux_proc_socket_inodes(pid, is_peer, &check, &denied) != 0 || denied)
+        s->unknown_peers = true;
+    /* Keep confirmed ownership for explicit --as, even if another fd or
+     * process is unreadable. Resolve every endpoint, including multiple
+     * connections owned by the same pane; pane count alone is insufficient. */
+    if (check.found) s->found[at] = true;
     return 0;
 }
 
 /* The ancestors to trace: not pid 1, and not the init or service manager
  * processes that hold sockets to everything. */
-static void list_ancestors(struct sender_scan *s, bool embedded) {
+static void list_ancestors(struct sender_scan *s, bool embedded, pid_t stop) {
     pid_t pid = embedded ? getpid() : getppid();
-    for (int step = 0; step < ANCESTRY_MAX && pid > 1; step++) {
+    for (int step = 0; step < ANCESTRY_MAX && pid > 1 && pid != stop; step++) {
         pid_t ppid = 0;
         char name[32] = "";
         if (backmux_proc_parent_and_name(pid, &ppid, name, sizeof(name)) != 0) break;
@@ -293,6 +300,25 @@ static int named(const struct sender_scan *s, const char *as, bool any) {
     return at;
 }
 
+static bool trace_peers(struct sender_scan *s) {
+    bool traced = true;
+    for (int i = 0; i < s->nancestors; i++) {
+        bool denied = false;
+        if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, &denied) != 0 || denied) traced = false;
+    }
+    if (s->mine.n && backmux_unix_socket_peers(add_peer, s) != 0) traced = false;
+    if (s->peers.n && backmux_for_each_pid(mark_peer_pane, s) != 0) traced = false;
+    return traced;
+}
+
+static int count_panes(const struct sender_scan *s, int *last) {
+    int count = 0;
+    *last = -1;
+    for (size_t i = 0; i < s->npanes; i++)
+        if (s->found[i]) count++, *last = (int)i;
+    return count;
+}
+
 int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN]) {
     return backmux_message_sender(store, as, false, id);
 }
@@ -317,6 +343,7 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
     int rc = 0;
     int here = pane_of(s->panes, s->npanes, getpid());
     pid_t shared = shared_daemon_before_pane(s->panes, s->npanes);
+    bool saw_shared = shared != 0;
     if (here >= 0 && !shared) {
         if (as && !names_pane(&s->panes[here], as)) { /* --as must name this pane */
             fprintf(stderr, "backmux: message not sent: this command runs in %s, not %s\n", s->panes[here].name, as);
@@ -329,20 +356,29 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
     /* A person or an outside command with no pane claim must not inherit
      * an identity from a socket peer, including a connected terminal. */
     if (!shared && !as && !(claim && *claim)) goto out;
-    bool traced = true;
     if (shared) s->ancestors[s->nancestors++] = shared;
-    else list_ancestors(s, embedded);
-    for (int i = 0; i < s->nancestors; i++) {
-        bool denied = false;
-        if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, &denied) != 0 || denied) traced = false;
+    else list_ancestors(s, embedded, 0);
+    bool traced = trace_peers(s);
+    int last;
+    int count = count_panes(s, &last);
+    /* A daemon outside the selected store is not a pane in that store.
+     * No ancestry, selected-store claim or verified client means an ordinary
+     * outside operator, even when the enclosing terminal uses a daemon. */
+    bool selected_claim = claim && *claim && named(s, claim, true) >= 0;
+    if (shared && !sender_shared_scope(here >= 0, count)) {
+        if (!as && !(claim && *claim)) goto out;
+        /* An unrelated outer daemon must not hide a shared program belonging
+         * to this store lower in the ancestry (for example an isolated test).
+         * Apply the ordinary claimed-sender path below that store boundary. */
+        s->mine.n = s->peers.n = s->resolved_peers.n = 0;
+        s->unknown_peers = false;
+        s->nancestors = 0;
+        list_ancestors(s, embedded, shared);
+        shared = 0;
+        traced = trace_peers(s);
+        count = count_panes(s, &last);
     }
-    if (traced && s->mine.n && backmux_unix_socket_peers(add_peer, s) != 0) traced = false;
-    if (traced && s->peers.n && backmux_for_each_pid(mark_peer_pane, s) < 0) traced = false;
-    if (!traced) memset(s->found, 0, s->npanes * sizeof(bool)); /* a partial list would mislead */
-    int count = 0, last = -1;
-    for (size_t i = 0; i < s->npanes; i++)
-        if (s->found[i]) count++, last = (int)i;
-    if (shared && (!traced || count == 0)) {
+    if (saw_shared && count == 0 && (shared || as || selected_claim)) {
         fputs("backmux: message not sent: cannot identify a connected pane for the shared managed app-server\n", stderr);
         rc = -1;
         goto out;
@@ -351,7 +387,7 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
     list_names(s, names, sizeof(names));
     /* Outside a managed daemon, retain the legacy fallback when peer tracing
      * is unavailable: --as names a running pane, otherwise BACKMUX_ID stands. */
-    int pick = as ? named(s, as, !traced) : -1;
+    int pick = as ? named(s, as, !saw_shared && !traced) : -1;
     if (as && pick == -2) {
         fprintf(stderr, "backmux: message not sent: --as %s names more than one process\n", as);
         rc = -1;
@@ -361,6 +397,12 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
         rc = -1;
     } else if (as) {
         memcpy(id, s->panes[pick].id, ID_STR_LEN);
+    } else if ((shared && !sender_peers_complete(s->peers.n, s->resolved_peers.n,
+                                               !traced || s->unknown_peers)) ||
+               (count > 0 && (!traced || s->unknown_peers))) {
+        fputs("backmux: message not sent: unresolved socket peers prevent automatic sender attribution; "
+              "use --as for a verified connected pane\n", stderr);
+        rc = -1;
     } else if (count == 1) {
         memcpy(id, s->panes[last].id, ID_STR_LEN);
     } else if (count > 1) {
@@ -373,6 +415,7 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
 out:
     free(s->mine.v);
     free(s->peers.v);
+    free(s->resolved_peers.v);
     free(s->panes);
     free(s);
     return rc;
