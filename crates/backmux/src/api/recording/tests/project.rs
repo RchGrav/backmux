@@ -2,8 +2,11 @@ use super::*;
 use crate::{history::Catalog, util::cancel::CancelPipe};
 
 fn project() -> (tempfile::TempDir, Host) {
-    let (dir, host) = setup();
-    let cwd = std::env::current_dir().unwrap();
+    let (dir, mut host) = setup();
+    // Other macOS socket tests temporarily change process cwd. Keep this
+    // caller's project fixed across recording creation and paginated reads.
+    let cwd = Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
+    host.config.caller.cwd = Some(cwd.clone());
     fs::write(
         dir.path().join(format!("{ID}.json")),
         json!({"id":ID, "working":cwd,"name":"console","argv":["sh"]}).to_string(),
@@ -96,7 +99,7 @@ fn history_offsets_cross_worker_page_boundaries() {
     );
     let cancel = CancelPipe::new().unwrap();
     let mut history =
-        Catalog::open(dir.path(), &std::env::current_dir().unwrap(), &cancel).unwrap();
+        Catalog::open(dir.path(), host.config.caller.cwd.as_ref().unwrap(), &cancel).unwrap();
     history.scan(dir.path(), None, Some(&format!("terminal:{ID}")));
     let session = &history.sessions[0];
     assert_eq!(
