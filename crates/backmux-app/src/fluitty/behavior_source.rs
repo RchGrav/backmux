@@ -64,7 +64,7 @@ pub(super) fn capture(scene: &Scene, cp: &mut CheckpointRecord) -> Result<(), St
 
 #[derive(Default)]
 pub(super) struct Source {
-    revision: SourceRevision,
+    pub(super) revision: SourceRevision,
     cells: Vec<CellRecord>,
 }
 
@@ -182,13 +182,7 @@ pub(super) fn restore(session: &mut HostEngineSession, cp: &CheckpointRecord) ->
             source.bind(session, None)?;
         }
     }
-    if let Err(reason) = session.restore_checkpoint(cp) {
-        if !reason.contains("digest mismatch") {
-            return None;
-        }
-        let mut world = serde_json::from_slice(&cp.snapshot_payload).ok()?;
-        *session = rebuild_glyph_plan(session, cp, &mut world, &source)?;
-    }
+    session.restore_checkpoint(cp).ok()?;
     if let Some(samples) = data.get_mut("backmux_pending") {
         for sample in samples.as_array_mut()? {
             let ms = sample["time_ns"].as_u64()? / 1_000_000;
@@ -198,45 +192,4 @@ pub(super) fn restore(session: &mut HostEngineSession, cp: &CheckpointRecord) ->
         session.feed_pointer_samples(&pending).then_some(())?;
     }
     Some(source)
-}
-
-// bcadfe6a serializes SurfaceRuns, GlyphMasks and StrokeStream as Empty,
-// although the canonical digest distinguishes them. Rebuild transient slots
-// on a fresh engine, never continuing from a partially restored world.
-fn rebuild_glyph_plan(
-    session: &HostEngineSession,
-    cp: &CheckpointRecord,
-    data: &mut serde_json::Value,
-    source: &Source,
-) -> Option<HostEngineSession> {
-    let world = session.world();
-    let cols = u16::try_from(data["viewport_cols"].as_u64()?).ok()?;
-    let rows = u16::try_from(data["viewport_rows"].as_u64()?).ok()?;
-    let [instance] = data["instances"].as_array_mut()?.as_mut_slice() else {
-        return None;
-    };
-    let elapsed = instance["elapsed_ns"].as_u64()?;
-    let start = cp.cut_ns.checked_sub(elapsed)?;
-    let plan: EffectPlan = serde_json::from_value(instance["plan"].take()).ok()?;
-    if !plan.nodes.iter().any(|node| node.op == OpKind::LiveRegion)
-        || !data["matter"]["drive"].is_null()
-        || source.cells.len() != usize::from(rows) * usize::from(cols)
-    {
-        return None;
-    }
-    let mut fresh = replay::engine(
-        cols,
-        rows,
-        world.config().world_seed,
-        world.scheduler().clone(),
-    )?;
-    fresh.set_ground_bounds(Some(
-        serde_json::from_value(data["playable_bounds"].take()).ok()?,
-    ));
-    source.bind(&mut fresh, None)?;
-    fresh.world_mut().step_ns(start);
-    fresh.install_plan(plan).ok()?;
-    fresh.world_mut().step_ns(elapsed);
-    // Receiver verifies the canonical digest, clock and RNG before use.
-    Some(fresh)
 }

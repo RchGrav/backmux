@@ -112,13 +112,24 @@ static void run(const char *path, float wind, Frame cut) {
     bm_present_drop(sink);
 }
 
-static bool living_type(const char *path, int start_ms) {
+static void living_type(const char *path, int start_ms, bool early_edit, bool snow) {
+    const size_t first = 10 * COLS + (early_edit ? 20 : 15);
+    for (size_t i = 0; i < COUNT; ++i) base[i].ch = ' ';
+    for (size_t i = 0; i < 15; ++i) base[first + i].ch = 'A' + i;
     void *sink = NULL;
     present(&sink);
     struct bm_scene_input input = {.percent = 100};
+    if (snow) {
+        input.snow = true;
+        input.severity = 3;
+        input.celsius = -1.5f;
+        input.wind = 0.85f;
+    }
     for (int ms = 0; ms <= 192; ms += 16) {
         input.now = ms;
         input.living = ms == 0;
+        /* The active plan has seen both glyphs. A late recorder sees only Z. */
+        if (early_edit && ms == 96) base[10 * COLS + 24].ch = 'Z';
         assert(bm_scene_prepare(sink, &input, ROWS, COLS, base, chrome, backmux_marks));
         if (ms == start_ms) {
             assert(bm_scene_behavior_attach(sink, path, 43, 1, 1));
@@ -133,23 +144,26 @@ static bool living_type(const char *path, int start_ms) {
     assert(player);
     uint64_t checkpoint_ns = UINT64_MAX;
     size_t suffix = SIZE_MAX;
-    uint8_t digest[32];
+    uint8_t digest[32], initial_digest[32];
     memcpy(replay, base, sizeof replay);
     bool sought = bm_behavior_player_seek(player, 192000000, &checkpoint_ns, &suffix);
     if (sought) {
         assert(checkpoint_ns == (uint64_t)start_ms * 1000000);
-        assert(bm_behavior_player_render(player, replay, ROWS, COLS, digest, backmux_marks));
+        if (start_ms == 192) assert(suffix == 0);
+        else if (early_edit) assert(suffix > 0 && suffix != SIZE_MAX);
+        assert(bm_behavior_player_render(player, replay, ROWS, COLS, initial_digest, backmux_marks));
     }
     size_t changed = 0, differences = 0;
     for (size_t i = 0; i < COUNT; ++i) {
         changed += live[i].ch != base[i].ch;
         differences += memcmp(&live[i], &replay[i], sizeof live[i]) != 0;
     }
-    fprintf(stderr, "Living Type %d -> 192 ms: seek %d, %zu changed glyphs, %zu mismatches\n",
-            start_ms, sought, changed, differences);
+    fprintf(stderr, "Living Type %d -> 192 ms (%s): seek %d, %zu changed glyphs, %zu mismatches\n",
+            start_ms, path, sought, changed, differences);
+    assert(sought && differences == 0);
     assert(changed > 15);
     /* Extend the same open handle after the checkpoint-only seek. */
-    size_t edit = 10 * COLS + 17;
+    size_t edit = first + 2;
     uint32_t previous = base[edit].ch;
     base[edit].ch = 'Z';
     input.now = 208;
@@ -169,9 +183,9 @@ static bool living_type(const char *path, int start_ms) {
     memcpy(replay, base, sizeof replay);
     assert(bm_behavior_player_seek(player, 192000000, &checkpoint_ns, &suffix));
     assert(bm_behavior_player_render(player, replay, ROWS, COLS, digest, backmux_marks));
+    assert(!memcmp(digest, initial_digest, sizeof digest));
     assert(!memcmp(live, replay, sizeof live));
     bm_behavior_player_drop(player);
-    return sought && differences == 0;
 }
 
 int backmux_cli_main(int argc, char **argv) {
@@ -192,10 +206,11 @@ int backmux_cli_main(int argc, char **argv) {
     assert(differences >= 200);
     fprintf(stderr, "Opposite winds differ in %zu cells at %d ms\n", differences, CUT);
     growth();
-    for (size_t i = 0; i < COUNT; ++i) base[i].ch = ' ';
-    for (size_t i = 0; i < 15; ++i) base[10 * COLS + 15 + i].ch = 'A' + i;
-    bool from_start = living_type("living-start.pinot", 0);
-    bool mid_plan = living_type("living-mid.pinot", 192);
-    assert(from_start && mid_plan);
+    living_type("living-start.pinot", 0, false, false);
+    living_type("living-mid.pinot", 192, false, false);
+    living_type("living-edit-start.pinot", 0, true, false);
+    living_type("living-edit-mid.pinot", 192, true, false);
+    living_type("living-snow-start.pinot", 0, true, true);
+    living_type("living-snow-mid.pinot", 192, true, true);
     return 0;
 }

@@ -270,8 +270,9 @@ async fn behavior_route_limits_archive_access_and_resumes_by_byte_offset() {
     // must receive exactly the indexed prefix even with a later append.
     const HEAD: &[u8] = b"FBEH\x01\x00\x2a\x01\x08\x00\x01\x02\x00\x00\x00\x01\x00CRC!";
     const CUT: &[u8] = b"FBEH\x01\x00\x2a\x01\x13\x00\x01\x04\x00\x03\x00\x01\x0bFBEH-suffixCRC!";
-    super::super::install_behavior_renderer(|file, header, span, ns, sequence| {
-        assert_eq!(sequence, Some(2));
+    super::super::install_behavior_renderer(|file, header, span, projection, sequence| {
+        let super::super::Projection::Frame(ns) = projection else { return None };
+        assert_eq!(sequence, 2);
         let bytes = crate::behavior_index::read_ranges(file, header, span).ok()?;
         (bytes == [HEAD, CUT].concat()).then(|| format!(r#"{{"target_ns":"{ns}"}}"#).into_bytes())
     }).unwrap();

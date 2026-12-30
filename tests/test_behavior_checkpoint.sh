@@ -82,7 +82,7 @@ for payload, _ in (left, right):
     world = json.loads(payload)
     assert (world['viewport_cols'], world['viewport_rows']) == (100, 30)
     assert world['matter']['drive']['wind'] == 0
-    assert world['matter']['tracers']
+    assert world['driven']  # Unified FluiTTY serializes the driven particles outside Matter.
 assert left[0] != right[0], 'opposite winds have identical checkpoint payloads'
 assert left[1] != right[1], 'opposite winds have identical simulation digests'
 for line in Path('rendered').read_text().splitlines():

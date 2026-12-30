@@ -255,10 +255,7 @@ impl Scene {
         );
         let _ = self.sidecar.flush();
         // Bound replay work at 30 s of simulation since the last real cut.
-        // Avoid snapshotting ephemeral glyph slots during a foreground plan.
-        if sim_ns.saturating_sub(self.checkpoint_ns) >= 480 * SIDECAR_BEAT_NS
-            && self.living.is_none()
-        {
+        if sim_ns.saturating_sub(self.checkpoint_ns) >= 480 * SIDECAR_BEAT_NS {
             let _ = self.record_behavior_checkpoint(false);
         }
     }

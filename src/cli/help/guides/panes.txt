@@ -234,6 +234,7 @@ Backmux writes demo.fbeh beside the recording. Protect this file like
 terminal output because it can contain displayed text.
 Set the variable to 1 for a live follower without writing a file.
 During playback, 1 looks for the selected pane's own .fbeh file.
+Web operators can add behavior=1 to the URL query to replay effects.
 
 Local weather
 

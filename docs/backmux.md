@@ -174,6 +174,8 @@ because the track includes text from the displayed console. Set the variable to
 `1` for live following without a disk writer and native playback from each pane's
 own track. Leave it unset for ordinary terminal playback. Web operators can add
 `behavior=1` to the query string to follow a recording in the store.
+Scrubbing requests the selected frame and its timing information. Returning
+to live playback resumes updates as new effects arrive.
 See [FluiTTY recording and HTTP access](fluitty/integration.md#behavioral-recording-and-playback).
 
 For an ACP conversation, select the broker in Running or Ended.

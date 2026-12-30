@@ -6,6 +6,7 @@ use behavior_sync::{apply_sidecar_record_to_session, LiveBehaviorSync};
 pub(super) struct Receiver {
     pub sync: LiveBehaviorSync,
     source: behavior_source::Source,
+    applied: u64,
     cursor: Option<(behavior_sidecar::SidecarKey, u64, usize, bool)>,
 }
 
@@ -42,6 +43,7 @@ impl Receiver {
         Self {
             sync,
             source: Default::default(),
+            applied: 0,
             cursor: None,
         }
     }
@@ -134,6 +136,7 @@ impl Receiver {
                 .checked_add(rec.offset_ns)?;
             match &rec.record {
                 SidecarRecord::ActiveInput {
+                    sequence: input_sequence,
                     payload_json,
                     source_revision,
                     ..
@@ -152,7 +155,7 @@ impl Receiver {
                     {
                         break;
                     }
-                    if applied > target {
+                    if applied > target || *input_sequence != rec.key.sequence {
                         return None;
                     }
                     if applied > now {
@@ -162,18 +165,30 @@ impl Receiver {
                     if let Some(change) = value.get_mut("LayoutOrSupportChange") {
                         self.source
                             .apply(session, (*source_revision)?.into(), change)?;
-                    } else if !apply_sidecar_record_to_session(session, rec) {
+                    } else if source_revision
+                        .is_some_and(|rev| SourceRevision::from(rev) != self.source.revision)
+                        || !apply_sidecar_record_to_session(session, rec)
+                    {
                         return None;
                     }
                     count += 1;
                 }
                 SidecarRecord::Progress {
                     committed_ns,
+                    required_sources,
+                    last_contiguous_seq,
                     simulation_digest,
                     ..
                 } => {
                     if *committed_ns > target {
                         break;
+                    }
+                    if *last_contiguous_seq != sequence
+                        || required_sources
+                            .iter()
+                            .any(|rev| SourceRevision::from(*rev) != self.source.revision)
+                    {
+                        return None;
                     }
                     if *committed_ns > now {
                         session.world_mut().step_ns(*committed_ns - now);
@@ -199,6 +214,7 @@ impl Receiver {
         if session.world().primary_clock().sim_time_ns() != target {
             return None;
         }
+        self.applied = sequence;
         self.cursor = (target == now).then_some((cp.key, sequence, count, live));
         Some((cut_ns, count))
     }
@@ -230,6 +246,9 @@ impl BehaviorPlayer {
             }
         }
         sync.consume_contiguous_through(u64::MAX);
+        if sync.pending_len() != 0 {
+            return None;
+        }
         sync.checkpoint_at(u64::MAX)?;
         let receiver = Receiver::new(sync);
         let (_, _, _, origin_ns) = receiver.start()?;
@@ -261,6 +280,51 @@ impl BehaviorPlayer {
         let cut = self.receiver.replay(&mut session, target, false)?;
         self.session = Some(session);
         Some(cut)
+    }
+
+    #[cfg(feature = "web")]
+    pub(super) fn horizon(&self) -> u64 {
+        self.receiver.sync.committed_ns()
+    }
+
+    // Export only the verified cursor and clock metadata. The engine retains
+    // its prepared world for the matching projection request.
+    #[cfg(feature = "web")]
+    pub(super) fn directory(
+        &self,
+        target: u64,
+        (checkpoint_ns, suffix_count): (u64, usize),
+    ) -> Option<Vec<u8>> {
+        let sync = &self.receiver.sync;
+        let cp = sync.checkpoint_at(target)?;
+        let SidecarRecord::Checkpoint {
+            cut_tick,
+            clock_phase: clock,
+            simulation_digest,
+            ..
+        } = &cp.record
+        else {
+            return None;
+        };
+        let last = sync.record(self.receiver.applied)?;
+        let expected = match &last.record {
+            SidecarRecord::Checkpoint { .. } if target == checkpoint_ns => Some(simulation_digest),
+            SidecarRecord::Progress {
+                committed_ns,
+                simulation_digest,
+                ..
+            } if target == *committed_ns => simulation_digest.as_ref(),
+            _ => None,
+        };
+        serde_json::to_vec(&serde_json::json!({
+            "session":cp.key.session_id.to_string(), "epoch":cp.key.stream_epoch.to_string(),
+            "origin_ns":self.origin_ns.to_string(), "target_ns":target.to_string(),
+            "horizon_ns":self.horizon().to_string(), "checkpoint_ns":checkpoint_ns.to_string(),
+            "checkpoint_seq":cp.key.sequence.to_string(), "sequence":last.key.sequence.to_string(),
+            "steps":cut_tick.to_string(), "rate_num":clock.rate_num.to_string(),
+            "rate_den":clock.rate_den.to_string(), "paused":clock.paused, "remainder":clock.remainder,
+            "digest":simulation_digest, "expected":expected, "suffix_count":suffix_count,
+        })).ok()
     }
 
     pub fn render(
@@ -309,13 +373,18 @@ pub(crate) fn behavior_frame(
         behavior_sidecar::decode_sidecar_chunks(bytes).ok()?,
         checkpoint,
     )?;
-    project(&mut player, target_ns)
+    let cut = player.seek(target_ns)?;
+    project(&player, target_ns, cut)
 }
 
 #[cfg(feature = "web")]
-pub(super) fn project(player: &mut BehaviorPlayer, target_ns: u64) -> Option<Vec<u8>> {
-    let (checkpoint_ns, suffix_count) = player.seek(target_ns)?;
+pub(super) fn project(
+    player: &BehaviorPlayer,
+    target_ns: u64,
+    (checkpoint_ns, suffix_count): (u64, usize),
+) -> Option<Vec<u8>> {
     let session = player.session.as_ref()?;
+    let key = player.receiver.sync.record(1)?.key;
     let (cols, rows) = session.world().viewport();
     let base = vec![CellRecord::default(); usize::from(cols) * usize::from(rows)];
     let cells: Vec<_> = session
@@ -331,6 +400,8 @@ pub(super) fn project(player: &mut BehaviorPlayer, target_ns: u64) -> Option<Vec
         })
         .collect();
     serde_json::to_vec(&serde_json::json!({
+        "session":key.session_id.to_string(),"epoch":key.stream_epoch.to_string(),
+        "sequence":player.receiver.applied.to_string(),
         "target_ns":target_ns.to_string(),"checkpoint_ns":checkpoint_ns.to_string(),"suffix_count":suffix_count,
         "digest":session.simulation_digest().to_hex(),"tick":session.world().primary_clock().current_tick.0.to_string(),
         "cols":cols,"rows":rows,"cells":cells

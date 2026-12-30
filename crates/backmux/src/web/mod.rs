@@ -37,7 +37,7 @@ mod spake2p_field;
 pub mod spake2p_js;
 pub mod state;
 mod term_behavior;
-pub use term_behavior::install_behavior_renderer;
+pub use term_behavior::{install_behavior_renderer, Projection, TrackReader};
 mod term_export;
 mod term_ui;
 pub mod term_ws;

@@ -223,3 +223,47 @@ fn behavior_stream_identity_disambiguates_equal_timestamps_in_concatenated_sessi
         assert_eq!(cut, expected);
     }
 }
+
+#[test]
+fn behavior_live_directory_holds_uncommitted_inputs_and_reuses_index_for_frame() {
+    let mut file = tempfile::tempfile().unwrap();
+    let head = chunk(&mut file, 1, 0, 0, 120);
+    let meta = file.metadata().unwrap();
+    assert_eq!(index::start_packet(&mut file, head).unwrap(), 0..head);
+    assert_eq!(
+        index::ranges(&mut file, &meta, head, u64::MAX, None),
+        Err(index::Error::Lagging)
+    );
+    let checkpoint = chunk(&mut file, 2, 3, 0, 1000);
+    let pending = chunk(&mut file, 3, 1, 1, 88);
+    let meta = file.metadata().unwrap();
+    let mut reader = Meter {
+        file: file.try_clone().unwrap(),
+        bytes: 0,
+    };
+    assert_eq!(
+        index::ranges(&mut reader, &meta, pending, u64::MAX, None).unwrap(),
+        (0..head, head..checkpoint, 2)
+    );
+    reader.bytes = 0;
+    assert_eq!(
+        index::ranges(&mut reader, &meta, pending, 0, Some((42, 1))).unwrap(),
+        (0..head, head..checkpoint, 2)
+    );
+    assert_eq!(reader.bytes, 0);
+    file.seek(SeekFrom::End(0)).unwrap();
+    let committed = chunk(&mut file, 4, 2, 1, 33);
+    let meta = file.metadata().unwrap();
+    assert_eq!(
+        index::ranges(&mut reader, &meta, committed, u64::MAX, None).unwrap(),
+        (0..head, head..committed, 2)
+    );
+    assert_eq!(reader.bytes as u64, committed - pending);
+    file.seek(SeekFrom::End(0)).unwrap();
+    let gap = chunk(&mut file, 6, 3, 2, 100);
+    let meta = file.metadata().unwrap();
+    assert_eq!(
+        index::ranges(&mut reader, &meta, gap, u64::MAX, None),
+        Err(index::Error::Lagging)
+    );
+}

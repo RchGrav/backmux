@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "scene_emission_tests.rs"]
+mod emission;
+
 unsafe extern "C" fn marks(_: u32) -> *const u32 {
     std::ptr::null()
 }
@@ -28,26 +31,6 @@ fn request() -> Input {
         clear: false,
         hidden: false,
     }
-}
-
-#[test]
-fn calibrated_rate_is_independent_of_temperature_and_wind() {
-    let mut input = request();
-    for (level, mult) in [(1, 0.5), (0, 1.), (2, 1.75), (3, 3.)] {
-        input.severity = level;
-        input.percent = 100;
-        let base = input.report();
-        assert_eq!(base.snow_severity.coeffs().0, mult);
-        input.percent = 500;
-        input.wind = -0.5;
-        input.celsius = 3.;
-        let storm = input.report();
-        assert_eq!(storm.precip_rate_scale, 5. * base.precip_rate_scale);
-        assert_eq!(storm.wind_x, -0.5);
-        assert_eq!(storm.ambient_c, 3.);
-    }
-    input.snow = false;
-    assert_eq!(input.report().precip_rate_scale, 0.);
 }
 
 fn fixture() -> (Scene, Vec<BackmuxCell>) {
@@ -139,41 +122,6 @@ fn live_type_returns_after_edit_and_resize() {
     s.sync(15, 32, &raw, &[false; 480], marks, &[]).unwrap();
     assert!(s.engine.all_active_leases().is_empty());
 }
-#[test]
-fn five_times_the_rate_produces_five_times_the_particles() {
-    let count = |percent: u16| {
-        let (mut s, _) = fixture();
-        let mut q = request();
-        // Measure the public live stock on a 100x30 terminal.
-        s.sync(
-            30,
-            100,
-            &vec![
-                BackmuxCell {
-                    width: 1,
-                    ..Default::default()
-                };
-                3000
-            ],
-            &[false; 3000],
-            marks,
-            &[],
-        )
-        .unwrap();
-        q.percent = percent;
-        for frame in 0..=200 {
-            q.now = frame * 16;
-            s.advance(&q).unwrap();
-        }
-        s.engine.environment_stock().airborne_flakes
-    };
-    let ordinary = count(100);
-    let max = count(500);
-    eprintln!("3.2s particles at 100% and 500%: {ordinary}, {max}");
-    assert!(ordinary > 80);
-    assert!(max.abs_diff(5 * ordinary) < 5);
-}
-
 #[test]
 fn explicit_visual_capture_keeps_the_clean_source_and_ui_intact() {
     let (mut scene, raw) = fixture();
@@ -351,54 +299,6 @@ fn many_scattered_edits_produce_one_ordered_batch_with_every_changed_span() {
     raw[0].fg = [1, 2, 3];
     scene.sync(12, 40, &raw, &[false; 480], marks, &[]).unwrap();
     assert!(scene.changes.is_empty());
-}
-
-#[test]
-fn reports_drive_environment_without_duplicate_plan_precipitation() {
-    let (mut scene, _) = fixture();
-    let mut q = request();
-    q.local = true;
-    q.celsius = -6.;
-    q.wind = -0.3;
-    q.severity = 3;
-    for frame in 0..=150 {
-        q.now = frame * 16;
-        scene.advance(&q).unwrap();
-    }
-    let snow = scene.engine.environment_stock();
-    assert!(snow.airborne_flakes > 0);
-    assert_eq!(scene.engine.environment_report().wind_x, -0.3);
-    assert_eq!(scene.engine.world().pool().total_particles(), 0);
-    q.snow = false;
-    q.rain = 0.8;
-    q.celsius = 16.;
-    q.thunder = true;
-    scene.advance(&q).unwrap();
-    assert_eq!(
-        scene.engine.environment_stock().airborne_flakes,
-        snow.airborne_flakes
-    );
-    let mut lightning = false;
-    for _ in 0..250 {
-        q.now += 16;
-        scene.advance(&q).unwrap();
-        lightning |= scene.engine.environment_stock().active_lightning_segments > 0;
-    }
-    assert!(lightning);
-    assert!(scene.engine.environment_stock().airborne_raindrops > 0);
-    assert_eq!(scene.engine.world().pool().total_particles(), 0);
-    q.local = false;
-    q.rain = 0.;
-    scene.advance(&q).unwrap();
-    assert!(scene.engine.environment_stock().airborne_raindrops > 0);
-    for _ in 0..100 {
-        q.now += 16;
-        scene.advance(&q).unwrap();
-    }
-    let report = scene.engine.environment_report();
-    assert_eq!(report.snow_severity, SnowSeverity::Off);
-    assert_eq!(report.thunder_intensity, 0.);
-    assert_eq!(report.rain_flux, 0.);
 }
 
 #[test]

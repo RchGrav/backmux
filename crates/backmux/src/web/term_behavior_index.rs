@@ -15,6 +15,7 @@ const CHECKPOINTS: usize = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Invalid,
+    Lagging,
     Conflict,
     TooLarge,
 }
@@ -343,6 +344,19 @@ pub fn header(file: &mut (impl Read + Seek), end: u64) -> Result<Range<u64>> {
     Ok(c.span)
 }
 
+/// Browser bootstrap may only receive the isolated StreamStart. Never
+/// expose a checkpoint or an unbounded packet as timeline metadata.
+pub fn start_packet(file: &mut (impl Read + Seek), end: u64) -> Result<Range<u64>> {
+    let c = Reader::new(file, 0, end)?.chunk()?;
+    if c.tag != 0 || c.first != 1 || c.last != 1 || !c.contiguous {
+        return Err(Invalid);
+    }
+    if c.span.end > 65536 {
+        return Err(Error::TooLarge);
+    }
+    Ok(c.span)
+}
+
 /// Select the stream header, nearest verified checkpoint and covering suffix.
 /// On subsequent seeks only newly relevant chunk headers extend the index.
 pub fn ranges(
@@ -358,22 +372,26 @@ pub fn ranges(
     let key = (meta.dev(), meta.ino(), meta.created().ok(), stream);
     let modified = (meta.mtime(), meta.mtime_nsec());
     let mut cache = INDEXES.lock().map_err(|_| Invalid)?;
-    let mut index = cache
+    let live = target == u64::MAX && stream.is_none();
+    // After a live directory request the paired frame names its stream.
+    // Reuse that index when the whole requested prefix is already covered.
+    let (key, mut index) = cache
         .iter()
-        .position(|(k, _)| *k == key)
-        .and_then(|i| cache.remove(i))
-        .map(|(_, i)| i)
-        .filter(|i| {
-            // A browser may request an older prefix after another client
-            // already indexed an append. Keep that index unless the file was
-            // replaced/truncated or the cut belongs to an earlier session.
-            i.header.end <= end
-                && i.checkpoints
-                    .front()
-                    .is_some_and(|cp| cp.ns <= target && cp.start < end)
+        .position(|(k, i)| {
+            let matches_live = k.3.is_none()
+                && (k.0, k.1, k.2) == (key.0, key.1, key.2)
+                && stream == Some(i.stream)
+                && i.scanned >= end;
+            (*k == key || matches_live)
+                && i.header.end <= end
+                && (live
+                    || i.checkpoints
+                        .front()
+                        .is_some_and(|cp| cp.ns <= target && cp.start < end))
                 && (meta.len() > i.file_len || (meta.len() == i.file_len && modified == i.modified))
         })
-        .unwrap_or_default();
+        .and_then(|i| cache.remove(i))
+        .unwrap_or_else(|| (key, Index::default()));
     drop(cache);
     let covered = index
         .progress
@@ -384,7 +402,19 @@ pub fn ranges(
     }
     index.file_len = meta.len();
     index.modified = modified;
-    let (span, sequence) = index.window(file, target, end.min(index.scanned))?;
+    // Inputs may precede the progress record that commits them. Hold them
+    // for the next append instead of preparing an uncommitted frame.
+    let selected = if live {
+        index
+            .progress
+            .back()
+            .filter(|_| index.contiguous)
+            .map(|&(ns, _)| ns)
+            .ok_or(Error::Lagging)
+    } else {
+        Ok(target)
+    };
+    let window = selected.and_then(|ns| index.window(file, ns, end.min(index.scanned)));
     let header = index.header.clone();
     // Bound the cache to 16 active recordings with 4096 offsets each.
     {
@@ -395,6 +425,7 @@ pub fn ranges(
         }
         cache.push_back((key, index));
     }
+    let (span, sequence) = window?;
     Ok((header, span, sequence))
 }
 

@@ -96,21 +96,51 @@ const progress = (seq, ns, epoch = 1) =>
   )
 const initial = Buffer.concat([start(), cp(2, 0n), input(3, 16_000_000n), progress(4, 32_000_000n)])
 const head = { headers: { ETag: '"file"', 'X-Backmux-Pinot-Start-Ns': String(origin - 101n) } }
+const identity = (ns) => ({
+  session: String(session),
+  epoch: '1',
+  sequence: ns >= 64000000n ? '5' : ns >= 32000000n ? '4' : ns >= 16000000n ? '3' : '2',
+})
+const directory = (ns = 32000000n, size = initial.length, options = {}) =>
+  Response.json(
+    {
+      ...identity(ns),
+      origin_ns: String(origin),
+      horizon_ns: String(ns),
+      target_ns: String(ns),
+      checkpoint_ns: '0',
+      checkpoint_seq: '2',
+      steps: '0',
+      rate_num: '1000000000',
+      rate_den: '16000000',
+      paused: false,
+      remainder: '0',
+      digest: '02'.repeat(32),
+      expected: ns === 16000000n ? null : '02'.repeat(32),
+      suffix_count: ns >= 16000000n ? 1 : 0,
+      ...options,
+    },
+    { headers: { ...head.headers, 'X-Backmux-Behavior-Length': String(size) } },
+  )
 const frame = (ns, options) =>
-  Response.json({
-    target_ns: String(ns),
-    checkpoint_ns: '0',
-    suffix_count: ns >= 16_000_000n ? 1 : 0,
-    tick: String(ns / 16_000_000n),
-    digest: '02'.repeat(32),
-    rows: 2,
-    cols: 4,
-    cells: [
-      [0, 0x2801, 0xffddaa],
-      [1, 0x2802, 0xfefefe],
-    ],
-    ...options,
-  })
+  Response.json(
+    {
+      ...identity(ns),
+      target_ns: String(ns),
+      checkpoint_ns: '0',
+      suffix_count: ns >= 16_000_000n ? 1 : 0,
+      tick: String(ns / 16_000_000n),
+      digest: '02'.repeat(32),
+      rows: 2,
+      cols: 4,
+      cells: [
+        [0, 0x2801, 0xffddaa],
+        [1, 0x2802, 0xfefefe],
+      ],
+      ...options,
+    },
+    head,
+  )
 
 test('rational clock preserves phase over partitions, beat boundaries and beyond 53 bits', () => {
   const almost = rationalClock(4_166_666n)
@@ -205,7 +235,7 @@ test('HTTP failures never request a behavioral frame', async (t) => {
   assert.equal(request.mock.calls.length, 4)
 })
 
-test('bounded FBEH reads index 32 support edits before rendering, then seek backwards', async (t) => {
+test('32 support edits use one directory per cut and no binary history on reverse', async (t) => {
   const step = 16_000_000n
   const slices = [Buffer.concat([start(), cp(2, 0n)])]
   for (let i = 1; i <= 32; ++i) {
@@ -216,43 +246,36 @@ test('bounded FBEH reads index 32 support edits before rendering, then seek back
     slices.push(Buffer.concat([edit, progress(2 * i + 2, ns)]))
   }
   const total = slices.reduce((n, bytes) => n + bytes.length, 0)
-  const offsets = []
-  const cuts = []
-  const states = []
-  let notify = Promise.withResolvers()
-  const client = new BehaviorPlayer(url, (status, result) => {
-    states.push([status, result?.target_ns])
-    notify.resolve()
-  })
+  const reference = new BehaviorTrack()
+  for (const slice of slices) reference.ingest(slice)
+  assert.equal(reference.gap, false)
+  const cuts = [],
+    states = [],
+    pages = []
+  const client = new BehaviorPlayer(url, (status, result) => states.push([status, result?.target_ns]))
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     const query = url.searchParams
-    if (query.has('target_ns')) {
-      const ns = BigInt(query.get('target_ns'))
-      cuts.push([ns, query.get('through_bytes')])
-      return frame(ns, { suffix_count: Number(ns / step) })
+    if (query.has('after_bytes')) {
+      assert.equal(query.get('after_bytes'), String(total))
+      return new Response(null, { status: 204 })
     }
-    const bytes = slices[offsets.length]
-    offsets.push([query.get('after_bytes'), opts.headers['If-Match']])
-    if (!bytes) return new Response(null, { status: 204 })
-    // Simulate a terminal repaint between consecutive archive reads.
-    client.seek(0n, true)
-    return new Response(bytes, {
-      headers: { ...head.headers, 'X-Backmux-Behavior-Length': String(total) },
-    })
+    const ns = BigInt(query.get('target_ns') ?? query.get('cut_ns') ?? reference.horizon)
+    const suffix_count = reference.seek(ns).suffix.length
+    const sequence = String(2 + 2 * suffix_count)
+    if (query.has('target_ns')) {
+      cuts.push([ns, query.get('through_bytes')])
+      return frame(ns, { suffix_count, sequence })
+    }
+    pages.push([query.get('directory'), opts.headers['If-Match']])
+    return directory(ns, total, { suffix_count, sequence })
   })
   await client.connect()
-  await notify.promise
-  notify = Promise.withResolvers()
-  client.seek(8n * step + 101n)
-  await notify.promise
+  await client.seek(8n * step + 101n)
   client.close()
-  assert.deepEqual(offsets.shift(), [null, undefined])
-  let end = 0
-  for (const bytes of slices) {
-    end += bytes.length
-    assert.deepEqual(offsets.shift(), [String(end), '"file"'])
-  }
-  assert.deepEqual(offsets, [])
+  assert.deepEqual(pages, [
+    ['live', undefined],
+    ['cut', '"file"'],
+  ])
   assert.deepEqual(cuts, [
     [32n * step, String(total)],
     [8n * step, String(total)],
@@ -269,21 +292,21 @@ test('large initial archive continues by byte offset and resets on replacement',
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     requests.push([url.search, opts.headers['If-Match']])
     if (requests.length === 1) {
-      return new Response(initial, {
-        headers: { ...head.headers, 'X-Backmux-Behavior-Length': '95430907' },
-      })
+      return directory(32000000n, 95430907)
     }
-    return new Response(null, { status: requests.length === 2 ? 409 : 404 })
+    if (requests.length === 2) return frame(32000000n)
+    return new Response(null, { status: requests.length === 3 ? 409 : 404 })
   })
   const client = new BehaviorPlayer(url, (state) => states.push(state))
   await client.connect()
   client.close()
   assert.deepEqual(requests, [
-    ['', undefined],
-    ['?after_bytes=' + initial.length + '&wait=1', '"file"'],
-    ['', undefined],
+    ['?directory=live', undefined],
+    ['?target_ns=32000000&through_bytes=95430907&session=' + session + '&epoch=1', '"file"'],
+    ['?directory=live&after_bytes=95430907&wait=1', '"file"'],
+    ['?directory=live', undefined],
   ])
-  assert.deepEqual(states, ['Lagging', 'Absent'])
+  assert.deepEqual(states, ['Active', 'Lagging', 'Absent'])
 })
 
 test('replay requests identify the latest session and epoch with exact u64 values', async (t) => {
@@ -291,10 +314,11 @@ test('replay requests identify the latest session and epoch with exact u64 value
   const bytes = Buffer.concat([initial, start(epoch), cp(2, 0n, epoch)])
   const renders = []
   t.mock.method(globalThis, 'fetch', async (url) => {
-    if (!url.search) return new Response(bytes, head)
+    if (url.searchParams.get('directory') === 'live' && !url.searchParams.has('wait'))
+      return directory(0n, bytes.length, { epoch: String(epoch) })
     if (url.searchParams.has('after_bytes')) return new Response(null, { status: 204 })
     renders.push(Object.fromEntries(url.searchParams))
-    return frame(0n)
+    return frame(0n, { epoch: String(epoch) })
   })
   const client = new BehaviorPlayer(url, () => {})
   await client.connect()
@@ -312,13 +336,14 @@ test('forward and reverse verify server cut, clock and checkpoint digest', async
     notify.resolve()
   })
   const request = t.mock.method(globalThis, 'fetch', async (url, opts) => {
-    if (!url.search) return new Response(initial, head)
+    if (url.search === '?directory=live') return directory()
     assert.equal(url.pathname, '/api/terminal/example%2F1/behavior')
     assert.equal(opts.headers['If-Match'], '"file"')
     if (url.searchParams.has('after_bytes')) return new Response(null, { status: 204 })
     assert.equal(url.searchParams.get('through_bytes'), String(initial.length))
     assert.equal(url.searchParams.get('session'), String(session))
     assert.equal(url.searchParams.get('epoch'), '1')
+    if (url.searchParams.has('cut_ns')) return directory(BigInt(url.searchParams.get('cut_ns')))
     const ns = BigInt(url.searchParams.get('target_ns'))
     return frame(ns)
   })
@@ -333,18 +358,22 @@ test('forward and reverse verify server cut, clock and checkpoint digest', async
     states,
     ['32000000', '0', '16000000', '32000000', '0'].map((time) => ['Active', time]),
   )
-  request.mock.mockImplementation(async () => frame(16_000_000n, { tick: '99' }))
+  const wrongFrame = (ns, options) =>
+    request.mock.mockImplementation(async (url) =>
+      url.searchParams.has('directory') ? directory(ns) : frame(ns, options),
+    )
+  wrongFrame(16_000_000n, { tick: '99' })
   notify = Promise.withResolvers()
   client.seek(16_000_101n)
   await notify.promise
   assert.equal(states.at(-1)[0], 'Corrupt')
-  request.mock.mockImplementation(async () => frame(0n, { digest: '09'.repeat(32) }))
+  wrongFrame(0n, { digest: '09'.repeat(32) })
   notify = Promise.withResolvers()
   client.seek(101n)
   await notify.promise
   assert.equal(states.at(-1)[0], 'Corrupt')
   notify = Promise.withResolvers()
-  request.mock.mockImplementation(async () => frame(32_000_000n, { digest: '33'.repeat(32) }))
+  wrongFrame(32_000_000n, { digest: '33'.repeat(32) })
   client.seek(32_000_101n)
   await notify.promise
   assert.equal(states.at(-1)[0], 'Corrupt')
@@ -353,16 +382,23 @@ test('forward and reverse verify server cut, clock and checkpoint digest', async
 
 test('live progress arrives independently and closing a pane cancels the pending watch', async (t) => {
   const ready = Promise.withResolvers()
-  const appended = progress(5, 64_000_000n)
+  const pendingSize = initial.length + input(5, 48000000n).length
+  const committedSize = pendingSize + progress(6, 64_000_000n).length
+  const frames = []
   const stop = Promise.withResolvers()
   let watch
   t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
-    if (!url.search) return new Response(initial, head)
-    if (url.searchParams.has('target_ns')) return frame(BigInt(url.searchParams.get('target_ns')))
+    if (url.search === '?directory=live') return directory()
+    if (url.searchParams.has('target_ns')) {
+      const ns = BigInt(url.searchParams.get('target_ns'))
+      frames.push(ns)
+      return frame(ns, ns === 64000000n ? { sequence: '6', suffix_count: 2 } : {})
+    }
     assert.equal(url.searchParams.get('wait'), '1')
     const offset = Number(url.searchParams.get('after_bytes'))
-    if (offset === initial.length) return new Response(appended, head)
-    assert.equal(offset, initial.length + appended.length)
+    if (offset === initial.length) return directory(32000000n, pendingSize)
+    if (offset === pendingSize) return directory(64000000n, committedSize, { sequence: '6', suffix_count: 2 })
+    assert.equal(offset, committedSize)
     watch = signal
     signal.addEventListener('abort', () => stop.reject(signal.reason))
     return stop.promise
@@ -375,6 +411,7 @@ test('live progress arrives independently and closing a pane cancels the pending
   client.close()
   await subscription
   assert.equal(watch.aborted, true)
+  assert.deepEqual(frames, [32000000n, 64000000n])
 })
 
 test('pane presents a separate pointer-transparent layer, leaving terminal text and pixels untouched', async (t) => {
@@ -427,7 +464,7 @@ test('pane presents a separate pointer-transparent layer, leaving terminal text 
     disconnect() {}
   }
   t.mock.method(globalThis, 'fetch', async (url) => {
-    if (!url.search) return new Response(initial, head)
+    if (url.search === '?directory=live') return directory()
     if (url.searchParams.has('after_bytes')) return new Response(null, { status: 204 })
     return frame(32_000_000n)
   })
@@ -440,4 +477,70 @@ test('pane presents a separate pointer-transparent layer, leaving terminal text 
   assert.equal(overlay.isConnected, true)
   detach()
   assert.equal(overlay.isConnected, false)
+})
+
+test('cold historical bootstrap validates directory identity, sequence, horizon and digest before drawing', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch')
+  for (const [fields, rendered, status] of [
+    [{}, {}, 'Active'],
+    [{ epoch: '2' }, {}, 'Corrupt'],
+    [{ origin_ns: '0' }, {}, 'Corrupt'],
+    [{ suffix_count: 3 }, {}, 'Corrupt'],
+    [{ horizon_ns: '31999999' }, {}, 'Corrupt'],
+    [{}, { sequence: '3' }, 'Corrupt'],
+    [{}, { digest: '77'.repeat(32) }, 'Corrupt'],
+  ]) {
+    const requests = []
+    mock.mock.mockImplementation(async (url) => {
+      requests.push(url.search)
+      if (url.search === '?directory=start')
+        return new Response(start(), {
+          headers: { ...head.headers, 'X-Backmux-Behavior-Length': '58123456' },
+        })
+      if (url.searchParams.has('cut_ns')) return directory(32000000n, 58123456, fields)
+      return frame(32000000n, rendered)
+    })
+    const states = []
+    const client = new BehaviorPlayer(url, (state) => states.push(state))
+    client.seek(32000101n)
+    await client.connect()
+    client.close()
+    assert.deepEqual(states, [status])
+    assert.equal(requests.length, Object.keys(fields).length ? 2 : 3)
+    assert.equal(
+      requests[1],
+      '?directory=cut&cut_ns=32000000&through_bytes=58123456&session=' + session + '&epoch=1',
+    )
+  }
+})
+
+test('live start waits for a committed checkpoint and scrubbing cancels the append watch', async (t) => {
+  const ready = Promise.withResolvers()
+  const states = []
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    if (url.search === '?directory=live')
+      return Response.json(
+        { lagging: true },
+        {
+          headers: { ...head.headers, 'X-Backmux-Behavior-Length': String(start().length) },
+        },
+      )
+    if (url.searchParams.has('target_ns')) return frame(BigInt(url.searchParams.get('target_ns')))
+    if (url.searchParams.has('cut_ns')) return directory(0n)
+    if (url.searchParams.get('after_bytes') === String(start().length)) return directory()
+    ready.resolve(signal)
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  })
+  const client = new BehaviorPlayer(url, (status, frame) => states.push([status, frame?.target_ns]))
+  const pending = client.connect()
+  const signal = await ready.promise
+  client.seek(101n)
+  await pending
+  client.close()
+  assert.equal(signal.aborted, true)
+  assert.deepEqual(states, [
+    ['Lagging', undefined],
+    ['Active', '32000000'],
+    ['Active', '0'],
+  ])
 })

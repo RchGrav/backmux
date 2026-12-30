@@ -39,7 +39,14 @@ fn fixed_cut_decodes_only_the_selected_engine_chunks_after_future_appends() {
         let (header, span, seq) =
             behavior_index::ranges(file, &meta, meta.len(), ns, Some((42, 1))).unwrap();
         DECODED.set((0, 0));
-        let frame = crate::fluitty::render_archive(file, header, span, ns, Some(seq)).unwrap();
+        let frame = crate::fluitty::render_archive(
+            &mut backmux::web::TrackReader::new(file),
+            header,
+            span,
+            backmux::web::Projection::Frame(ns),
+            seq,
+        )
+        .unwrap();
         let data: serde_json::Value = serde_json::from_slice(&frame).unwrap();
         assert_eq!(data["target_ns"], ns.to_string());
         if ns == CUT {

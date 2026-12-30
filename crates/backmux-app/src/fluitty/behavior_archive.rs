@@ -18,6 +18,8 @@ struct Window {
     player: BehaviorPlayer,
     #[cfg(feature = "web")]
     frame: Option<(u64, Vec<u8>)>,
+    #[cfg(feature = "web")]
+    prepared: Option<(u64, (u64, usize))>,
 }
 
 fn same_file(a: &Metadata, b: &Metadata) -> bool {
@@ -52,6 +54,7 @@ impl Window {
                 #[cfg(feature = "web")]
                 {
                     w.frame = None;
+                    w.prepared = None;
                 }
             }
             w.meta = meta;
@@ -67,6 +70,8 @@ impl Window {
             player,
             #[cfg(feature = "web")]
             frame: None,
+            #[cfg(feature = "web")]
+            prepared: None,
         })
     }
 }
@@ -143,11 +148,11 @@ impl Archive {
 
 #[cfg(feature = "web")]
 pub(crate) fn render_archive(
-    file: &mut File,
+    file: &mut backmux::web::TrackReader<'_>,
     header: Range<u64>,
     span: Range<u64>,
-    target: u64,
-    checkpoint: Option<u64>,
+    request: backmux::web::Projection,
+    checkpoint: u64,
 ) -> Option<Vec<u8>> {
     use std::collections::VecDeque;
     use std::sync::Mutex;
@@ -162,14 +167,30 @@ pub(crate) fn render_archive(
             .position(|w| same_file(&w.meta, &meta))
             .and_then(|i| cache.remove(i))
     };
-    let mut w = Window::load(prior, file, meta, header, span, checkpoint)?;
-    let frame = match &w.frame {
-        Some((ns, bytes)) if *ns == target => bytes.clone(),
+    use backmux::web::Projection;
+    let mut w = Window::load(prior, file, meta, header, span, Some(checkpoint))?;
+    let target = match request {
+        Projection::Frame(t) | Projection::Directory(Some(t)) => t,
+        Projection::Directory(None) => w.player.horizon(),
+    };
+    let cut = match w.prepared {
+        Some((ns, cut)) if ns == target => cut,
         _ => {
-            let bytes = super::replay::project(&mut w.player, target)?;
-            w.frame = Some((target, bytes.clone()));
-            bytes
+            let cut = w.player.seek(target)?;
+            w.prepared = Some((target, cut));
+            cut
         }
+    };
+    let frame = match request {
+        Projection::Directory(_) => w.player.directory(target, cut)?,
+        Projection::Frame(_) => match &w.frame {
+            Some((ns, bytes)) if *ns == target => bytes.clone(),
+            _ => {
+                let bytes = super::replay::project(&w.player, target, cut)?;
+                w.frame = Some((target, bytes.clone()));
+                bytes
+            }
+        },
     };
     let mut cache = PLAYERS.lock().ok()?;
     cache.retain(|prior| !same_file(&prior.meta, &w.meta));
