@@ -1,15 +1,20 @@
 #include "screen_impl.h"
-/* Read-only access to libvterm's input modes (DECCKM, keypad, bracketed paste,
- * mouse protocol), which its public API does not expose. Pinned to the
- * vendored 0.3.3; see third_party/libvterm/README.md. */
+/* Read-only access to libvterm's input modes (fallback for backmux-shim and
+ * standalone screen-test where libbackmux_blood.a is not linked). */
 #include "../../third_party/libvterm/src/vterm_internal.h"
+
+static const struct backmux_vt_ops *g_vt_ops;
+
+void backmux_screen_install_vt_ops(const struct backmux_vt_ops *ops) {
+    g_vt_ops = ops;
+}
+
+const struct backmux_vt_ops *backmux_vt_ops_get(void) {
+    return g_vt_ops;
+}
 
 /* ---- the live terminal --------------------------------------------------- */
 
-/* The emulator's reply that it does not know synchronized output, and the
- * reply sent in its place: known, and off. Why: the terminal a person sees
- * honors it (their own, or the terminal's compositor), and a program told
- * otherwise sends frames that are drawn part by part. */
 static const char sync_unknown[] = "\033[?2026;0$y", sync_off[] = "\033[?2026;2$y",
                   sync_on[] = "\033[?2026;1$y";
 
@@ -21,7 +26,7 @@ static void screen_output_cb(const char *s, size_t len, void *user) {
         size_t cap = scr->out_cap ? scr->out_cap : 1024;
         while (cap < scr->out_len + len) cap *= 2;
         char *p = realloc(scr->out, cap);
-        if (!p) return; /* drop rather than corrupt: replies are best effort */
+        if (!p) return;
         scr->out = p;
         scr->out_cap = cap;
     }
@@ -82,7 +87,16 @@ static int clamp_dim(int v, int max) {
 struct backmux_screen *backmux_screen_new(int rows, int cols) {
     struct backmux_screen *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
-    s->vt = vterm_new(clamp_dim(rows, SCREEN_LIMIT), clamp_dim(cols, SCREEN_LIMIT));
+    int r = clamp_dim(rows, SCREEN_LIMIT), c = clamp_dim(cols, SCREEN_LIMIT);
+    if (g_vt_ops) {
+        if (!g_vt_ops->init(s, r, c)) {
+            free(s);
+            return NULL;
+        }
+        s->live = true;
+        return s;
+    }
+    s->vt = vterm_new(r, c);
     if (!s->vt) {
         free(s);
         return NULL;
@@ -99,7 +113,6 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
     backmux_screen_init_selection(s);
     backmux_screen_init_links(s);
     backmux_screen_init_sync(s);
-    /* Keep bright white distinct from normal white in the ANSI palette. */
     static const uint8_t palette[16][3] = {
         {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},
         {0x24, 0x72, 0xc8}, {0xbc, 0x3f, 0xbc}, {0x11, 0xa8, 0xcd}, {0xe5, 0xe5, 0xe5},
@@ -107,20 +120,25 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
         {0x3b, 0x8e, 0xea}, {0xd6, 0x70, 0xd6}, {0x29, 0xb8, 0xdb}, {0xff, 0xff, 0xff},
     };
     for (int i = 0; i < 16; i++) {
-        VTermColor c;
-        vterm_color_rgb(&c, palette[i][0], palette[i][1], palette[i][2]);
-        vterm_state_set_palette_color(s->state, i, &c);
+        VTermColor col;
+        vterm_color_rgb(&col, palette[i][0], palette[i][1], palette[i][2]);
+        vterm_state_set_palette_color(s->state, i, &col);
     }
     return s;
 }
 
 void backmux_screen_free(struct backmux_screen *s) {
     if (!s) return;
+    if (s->blood_vt && g_vt_ops) {
+        g_vt_ops->free_screen(s);
+    } else if (s->vt) {
+        vterm_free(s->vt);
+    }
     backmux_snapshot_free(&s->sync_snap);
-    vterm_free(s->vt);
     free(s->out);
     free(s->clip);
     free(s->clip_ready);
+    free(s->link_scratch);
     backmux_snapshot_free(&s->display);
     free(s->pending);
     free(s->delta);
@@ -132,6 +150,10 @@ void backmux_screen_free(struct backmux_screen *s) {
 void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
     if (!s) return;
     int r = clamp_dim(rows, SCREEN_LIMIT), c = clamp_dim(cols, SCREEN_LIMIT);
+    if (s->blood_vt && g_vt_ops) {
+        g_vt_ops->resize(s, r, c);
+        return;
+    }
     backmux_screen_resize_sync(s, r, c);
     s->repaint = true;
     s->pub_gen++;
@@ -139,12 +161,14 @@ void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
 }
 
 bool backmux_screen_live_continues(const struct backmux_screen *s, int row) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->row_continues(s, row);
     if (!s || !s->state || row < 0 || row >= SCREEN_LIMIT || row >= s->state->rows) return false;
     const VTermLineInfo *info = vterm_state_get_lineinfo(s->state, row);
     return info && info->continuation;
 }
 
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->row_continues(s, row);
     if (!s || !s->sync_active) return backmux_screen_live_continues(s, row);
     if (row < 0 || row >= s->sync_snap.rows) return false;
     if (!row) return s->sync_top_continues;
@@ -152,6 +176,10 @@ bool backmux_screen_row_continues(const struct backmux_screen *s, int row) {
 }
 
 void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols) {
+    if (s && s->blood_vt && g_vt_ops) {
+        g_vt_ops->size(s, rows, cols);
+        return;
+    }
     vterm_get_size(s->vt, rows, cols);
 }
 
@@ -171,13 +199,18 @@ static void live_modes(const struct backmux_screen *s, struct backmux_screen_mod
 }
 
 void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *m) {
+    if (s && s->blood_vt && g_vt_ops) {
+        g_vt_ops->modes(s, m);
+        return;
+    }
     if (s->sync_active) *m = s->sync_snap.modes;
     else live_modes(s, m);
 }
 
 size_t backmux_screen_take_output(struct backmux_screen *s, char *buf, size_t cap) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->take_output(s, buf, cap);
     size_t n = s->out_len < cap ? s->out_len : cap;
-    if (n == 0) return 0; /* s->out may still be NULL: never hand memcpy a NULL */
+    if (n == 0) return 0;
     memcpy(buf, s->out, n);
     memmove(s->out, s->out + n, s->out_len - n);
     s->out_len -= n;
@@ -185,27 +218,34 @@ size_t backmux_screen_take_output(struct backmux_screen *s, char *buf, size_t ca
 }
 
 void backmux_screen_discard_output(struct backmux_screen *s) {
+    if (s && s->blood_vt && g_vt_ops) {
+        g_vt_ops->discard_output(s);
+        return;
+    }
     s->out_len = 0;
 }
 
 const char *backmux_screen_title(const struct backmux_screen *s) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->title(s);
     return s->sync_active ? s->sync_snap.title : s->title;
 }
 
 int backmux_screen_cursor_style(const struct backmux_screen *s) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->cursor_style(s);
     if (s->sync_active) return s->sync_cursor_style;
     if (s->cursor_shape < VTERM_PROP_CURSORSHAPE_BLOCK || s->cursor_shape > VTERM_PROP_CURSORSHAPE_BAR_LEFT) return 0;
-    /* DECSCUSR: 1/2 block, 3/4 underline, 5/6 bar; odd blinks. */
     return (s->cursor_shape - 1) * 2 + (s->cursor_blink ? 1 : 2);
 }
 
 unsigned backmux_screen_take_bells(struct backmux_screen *s) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->take_bells(s);
     unsigned n = s->bells;
     s->bells = 0;
     return n;
 }
 
 int backmux_char_width(uint32_t cp) {
+    if (g_vt_ops && g_vt_ops->char_width) return g_vt_ops->char_width(cp);
     if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return 0;
     int w = vterm_unicode_width(cp);
     return w < 0 ? 0 : w > 2 ? 2 : w;
@@ -243,8 +283,6 @@ static int parse_modifiers(const char **name) {
     return mod;
 }
 
-/* Decode one UTF-8 codepoint; returns its length, or 0 when s is not exactly
- * one well-formed codepoint followed by NUL. */
 static size_t single_codepoint(const char *s, uint32_t *cp) {
     const unsigned char *u = (const unsigned char *)s;
     size_t len;
@@ -265,6 +303,7 @@ static size_t single_codepoint(const char *s, uint32_t *cp) {
 
 int backmux_screen_send_key(struct backmux_screen *s, const char *name) {
     if (!s || !name || !*name) return -1;
+    if (s->blood_vt && g_vt_ops) return g_vt_ops->send_key(s, name);
     int mod = parse_modifiers(&name);
     for (size_t i = 0; i < sizeof(named_keys) / sizeof(named_keys[0]); i++) {
         if (!strcasecmp(name, named_keys[i].name)) {
@@ -283,8 +322,6 @@ int backmux_screen_send_key(struct backmux_screen *s, const char *name) {
     uint32_t cp = 0;
     if (!strcasecmp(name, "Space")) cp = ' ';
     else if (!single_codepoint(name, &cp)) return -1;
-    /* Classic control bytes for Ctrl (C-c is 0x03, C-m is CR, C-[ is ESC);
-     * libvterm would send CSI-u for some, which most programs do not read. */
     if ((mod & VTERM_MOD_CTRL) && !(mod & VTERM_MOD_SHIFT) &&
         (cp == ' ' || cp == '@' || (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') ||
          (cp >= '[' && cp <= '_') || cp == '?')) {
@@ -302,12 +339,17 @@ int backmux_screen_send_key(struct backmux_screen *s, const char *name) {
 }
 
 void backmux_screen_send_paste(struct backmux_screen *s, const char *text, size_t n) {
-    vterm_keyboard_start_paste(s->vt); /* emits ESC[200~ only in mode 2004 */
+    if (s && s->blood_vt && g_vt_ops) {
+        g_vt_ops->send_paste(s, text, n);
+        return;
+    }
+    vterm_keyboard_start_paste(s->vt);
     screen_output_cb(text, n, s);
     vterm_keyboard_end_paste(s->vt);
 }
 
 int backmux_screen_send_mouse(struct backmux_screen *s, const char *action, int button, int row, int col) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->send_mouse(s, action, button, row, col);
     if (!s->state->mouse_flags) return 1;
     int rows = 0, cols = 0;
     vterm_get_size(s->vt, &rows, &cols);
@@ -315,8 +357,6 @@ int backmux_screen_send_mouse(struct backmux_screen *s, const char *action, int 
     if (col < 0) col = 0;
     if (row >= rows) row = rows - 1;
     if (col >= cols) col = cols - 1;
-    /* The legacy byte encoding stops at cell 223 (one byte, offset 33);
-     * libvterm clamps silently, so report it. */
     bool clamped = s->state->mouse_protocol == MOUSE_X10 && (col > 222 || row > 222);
     if (button < 1 || button > 3) button = 1;
     if (!strcmp(action, "scroll-up") || !strcmp(action, "scroll-down")) {
@@ -332,7 +372,6 @@ int backmux_screen_send_mouse(struct backmux_screen *s, const char *action, int 
         vterm_mouse_button(s->vt, button, true, VTERM_MOD_NONE);
         vterm_mouse_button(s->vt, button, false, VTERM_MOD_NONE);
     } else if (!strcmp(action, "move") || !strcmp(action, "drag")) {
-        /* the move above already reported motion (drag if a button is held) */
     } else {
         return -1;
     }
@@ -340,6 +379,10 @@ int backmux_screen_send_mouse(struct backmux_screen *s, const char *action, int 
 }
 
 void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_event ev, int button, int row, int col, int mods) {
+    if (s && s->blood_vt && g_vt_ops) {
+        g_vt_ops->mouse_event(s, ev, button, row, col, mods);
+        return;
+    }
     int rows = 0, cols = 0;
     vterm_get_size(s->vt, &rows, &cols);
     if (row < 0) row = 0;
@@ -348,8 +391,6 @@ void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_eve
     if (col >= cols) col = cols - 1;
     if (button < 1 || button > 3) button = 1;
     VTermModifier mod = (VTermModifier)(mods & (VTERM_MOD_SHIFT | VTERM_MOD_ALT | VTERM_MOD_CTRL));
-    /* libvterm reports only what the program's mouse mode asks for, and
-     * tracks which buttons are down so a drag reads as one. */
     vterm_mouse_move(s->vt, row, col, mod);
     switch (ev) {
     case BACKMUX_MOUSE_PRESS: vterm_mouse_button(s->vt, button, true, mod); break;
@@ -366,8 +407,6 @@ int backmux_live_header(const struct backmux_screen *s, struct backmux_snapshot 
     int rows = 0, cols = 0;
     if (!s || !s->vt || !s->state || !s->vs) return -1;
     vterm_get_size(s->vt, &rows, &cols);
-    /* The terminal dimensions drive allocation, while the state owns
-     * the row metadata. Both must describe the same bounded grid. */
     if (rows < 1 || rows > SCREEN_LIMIT || cols < 1 || cols > SCREEN_LIMIT ||
         rows != s->state->rows || cols != s->state->cols || s->state->vt != s->vt) return -1;
     out->rows = (uint16_t)rows;
@@ -381,6 +420,7 @@ int backmux_live_header(const struct backmux_screen *s, struct backmux_snapshot 
 }
 
 bool backmux_screen_display_cursor(const struct backmux_screen *s, int *row, int *col, bool *visible) {
+    if (s && s->blood_vt && g_vt_ops) return g_vt_ops->display_cursor(s, row, col, visible);
     struct backmux_snapshot live;
     const struct backmux_snapshot *view = &live;
     if (s && s->sync_active)
@@ -397,200 +437,4 @@ void backmux_snapshot_free(struct backmux_snapshot *snap) {
     if (!snap) return;
     free(snap->cells);
     snap->cells = NULL;
-}
-
-/* ---- text ---------------------------------------------------------------- */
-
-size_t backmux_utf8_encode(uint32_t cp, char *out, size_t n) {
-    if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) cp = 0xfffd;
-    if (cp < 0x80) {
-        if (n < 1) return 0;
-        out[0] = (char)cp;
-        return 1;
-    }
-    if (cp < 0x800) {
-        if (n < 2) return 0;
-        out[0] = (char)(0xc0 | cp >> 6);
-        out[1] = (char)(0x80 | (cp & 0x3f));
-        return 2;
-    }
-    if (cp < 0x10000) {
-        if (n < 3) return 0;
-        out[0] = (char)(0xe0 | cp >> 12);
-        out[1] = (char)(0x80 | (cp >> 6 & 0x3f));
-        out[2] = (char)(0x80 | (cp & 0x3f));
-        return 3;
-    }
-    if (n < 4) return 0;
-    out[0] = (char)(0xf0 | cp >> 18);
-    out[1] = (char)(0x80 | (cp >> 12 & 0x3f));
-    out[2] = (char)(0x80 | (cp >> 6 & 0x3f));
-    out[3] = (char)(0x80 | (cp & 0x3f));
-    return 4;
-}
-
-/* ---- repaint ------------------------------------------------------------- */
-
-static int buf_append(char **buf, size_t *len, size_t *cap, const char *s, size_t n) {
-    if (*len + n + 1 > *cap) {
-        size_t nc = *cap ? *cap : 4096;
-        while (nc < *len + n + 1) nc *= 2;
-        char *p = realloc(*buf, nc);
-        if (!p) return -1;
-        *buf = p;
-        *cap = nc;
-    }
-    memcpy(*buf + *len, s, n);
-    *len += n;
-    (*buf)[*len] = '\0';
-    return 0;
-}
-
-static int buf_printf(char **buf, size_t *len, size_t *cap, const char *fmt, ...) {
-    char tmp[128];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
-    va_end(ap);
-    if (n < 0) return -1;
-    return buf_append(buf, len, cap, tmp, (size_t)n < sizeof(tmp) ? (size_t)n : sizeof(tmp) - 1);
-}
-
-static bool same_pen(const struct backmux_cell *a, const struct backmux_cell *b) {
-    const uint8_t kind = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_INDEXED;
-    return a->attrs == b->attrs && (a->flags & kind) == (b->flags & kind) && !memcmp(a->fg, b->fg, 3) &&
-           !memcmp(a->bg, b->bg, 3) && a->fg_idx == b->fg_idx && a->bg_idx == b->bg_idx;
-}
-
-static int emit_pen(const struct backmux_cell *c, char **buf, size_t *len, size_t *cap) {
-    char sgr[96];
-    int n = snprintf(sgr, sizeof(sgr), "\033[0");
-    if (c->attrs & BACKMUX_ATTR_BOLD) n += snprintf(sgr + n, sizeof(sgr) - n, ";1");
-    if (c->attrs & BACKMUX_ATTR_DIM) n += snprintf(sgr + n, sizeof(sgr) - n, ";2");
-    if (c->attrs & BACKMUX_ATTR_ITALIC) n += snprintf(sgr + n, sizeof(sgr) - n, ";3");
-    if (c->attrs & BACKMUX_ATTR_UNDERLINE) n += snprintf(sgr + n, sizeof(sgr) - n, ";4");
-    if (c->attrs & BACKMUX_ATTR_BLINK) n += snprintf(sgr + n, sizeof(sgr) - n, ";5");
-    if (c->attrs & BACKMUX_ATTR_REVERSE) n += snprintf(sgr + n, sizeof(sgr) - n, ";7");
-    if (c->attrs & BACKMUX_ATTR_CONCEAL) n += snprintf(sgr + n, sizeof(sgr) - n, ";8");
-    if (c->attrs & BACKMUX_ATTR_STRIKE) n += snprintf(sgr + n, sizeof(sgr) - n, ";9");
-    /* A palette color goes back as its index, never as the RGB this screen
-     * resolved it to: the terminal on the other end has its own palette, and
-     * an RGB here overrode it - colors shifted while a repaint was on screen
-     * and came back when the program next drew. Only a color the program
-     * gave as RGB is sent as RGB. */
-    if (c->flags & BACKMUX_CELL_FG_INDEXED) {
-        if (c->fg_idx < 8) n += snprintf(sgr + n, sizeof(sgr) - n, ";3%u", c->fg_idx);
-        else if (c->fg_idx < 16) n += snprintf(sgr + n, sizeof(sgr) - n, ";9%u", (unsigned)(c->fg_idx - 8));
-        else n += snprintf(sgr + n, sizeof(sgr) - n, ";38;5;%u", c->fg_idx);
-    } else if (!(c->flags & BACKMUX_CELL_FG_DEFAULT)) {
-        n += snprintf(sgr + n, sizeof(sgr) - n, ";38;2;%u;%u;%u", c->fg[0], c->fg[1], c->fg[2]);
-    }
-    if (c->flags & BACKMUX_CELL_BG_INDEXED) {
-        if (c->bg_idx < 8) n += snprintf(sgr + n, sizeof(sgr) - n, ";4%u", c->bg_idx);
-        else if (c->bg_idx < 16) n += snprintf(sgr + n, sizeof(sgr) - n, ";10%u", (unsigned)(c->bg_idx - 8));
-        else n += snprintf(sgr + n, sizeof(sgr) - n, ";48;5;%u", c->bg_idx);
-    } else if (!(c->flags & BACKMUX_CELL_BG_DEFAULT)) {
-        n += snprintf(sgr + n, sizeof(sgr) - n, ";48;2;%u;%u;%u", c->bg[0], c->bg[1], c->bg[2]);
-    }
-    n += snprintf(sgr + n, sizeof(sgr) - n, "m");
-    return buf_append(buf, len, cap, sgr, (size_t)n < sizeof(sgr) ? (size_t)n : sizeof(sgr) - 1);
-}
-
-/* A cell's characters, or a space for a blank cell. */
-static int emit_text(const struct backmux_cell *c, char **buf, size_t *len, size_t *cap) {
-    char u[BACKMUX_CELL_UTF8];
-    size_t n = backmux_cell_utf8(c, u);
-    return n ? buf_append(buf, len, cap, u, n) : buf_append(buf, len, cap, " ", 1);
-}
-
-/* One row as it looked: its text with its colors and styles (palette
- * colors as palette indexes), trailing blanks dropped, then a reset - no
- * cursor movement, so it can be printed into a terminal's scrollback. */
-int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char **buf, size_t *len, size_t *cap) {
-    if (row < 0 || row >= snap->rows) return 0;
-    const struct backmux_cell *cells = snap->cells + (size_t)row * snap->cols;
-    int end = snap->cols;
-    while (end > 0) {
-        const struct backmux_cell *c = &cells[end - 1];
-        bool blank = (c->ch == 0 || c->ch == ' ') && c->width != 0 && (c->flags & BACKMUX_CELL_BG_DEFAULT) &&
-                     !(c->attrs & (BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_UNDERLINE | BACKMUX_ATTR_STRIKE));
-        if (!blank) break;
-        end--;
-    }
-    const struct backmux_cell *pen = NULL;
-    for (int col = 0; col < end; col++) {
-        const struct backmux_cell *c = &cells[col];
-        if (c->width == 0) continue; /* the right half of a wide character */
-        if (!pen || !same_pen(pen, c)) {
-            if (emit_pen(c, buf, len, cap) != 0) return -1;
-            pen = c;
-        }
-        if (emit_text(c, buf, len, cap) != 0) return -1;
-    }
-    return buf_append(buf, len, cap, "\033[0m", 4);
-}
-
-static int row_last_used(const struct backmux_snapshot *snap, int r) {
-    int last = snap->cols - 1;
-    while (last >= 0) {
-        const struct backmux_cell *c = &snap->cells[(size_t)r * snap->cols + last];
-        if (c->ch != 0 || c->width == 0 || c->attrs || (c->flags & BACKMUX_CELL_BG_DEFAULT) == 0) break;
-        last--;
-    }
-    return last;
-}
-
-static bool row_can_soft_wrap(const struct backmux_snapshot *snap, int r) {
-    if (r + 1 >= snap->rows || !(snap->cells[(size_t)(r + 1) * snap->cols].flags & BACKMUX_CELL_WRAPPED)) return false;
-    if (row_last_used(snap, r + 1) < 0) return false;
-    for (int c = 0; c < snap->cols; c++) {
-        const struct backmux_cell *cell = &snap->cells[(size_t)r * snap->cols + c];
-        if (cell->width != 1 || cell->ch >= 0x80 || cell->marks != 0) return false;
-    }
-    return true;
-}
-
-int backmux_snapshot_repaint(const struct backmux_snapshot *snap, char **buf, size_t *len, size_t *cap) {
-    static const char clear[] = "\033[0m\033[H\033[2J";
-    if (buf_append(buf, len, cap, clear, sizeof(clear) - 1) != 0) return -1;
-    bool soft_wrapped = false;
-    for (int r = 0; r < snap->rows; r++) {
-        const struct backmux_cell *pen = NULL;
-        bool wraps_next = row_can_soft_wrap(snap, r);
-        /* Stop at the last non-blank default cell unless soft-wrapping to r+1. */
-        int last = wraps_next ? snap->cols - 1 : row_last_used(snap, r);
-        if (last < 0) {
-            soft_wrapped = false;
-            continue;
-        }
-        if (!soft_wrapped && buf_printf(buf, len, cap, "\033[%d;1H", r + 1) != 0) return -1;
-        soft_wrapped = wraps_next;
-        for (int col = 0; col <= last; col++) {
-            const struct backmux_cell *c = &snap->cells[(size_t)r * snap->cols + col];
-            if (c->width == 0) continue;
-            if (!pen || !same_pen(pen, c)) {
-                if (emit_pen(c, buf, len, cap) != 0) return -1;
-                pen = c;
-            }
-            if (emit_text(c, buf, len, cap) != 0) return -1;
-        }
-        if (pen && buf_append(buf, len, cap, "\033[0m", 4) != 0) return -1;
-    }
-    const struct backmux_screen_modes *m = &snap->modes;
-    if (buf_printf(buf, len, cap, "\033[?1%c\033%c\033[?2004%c\033[?1004%c",
-                   m->app_cursor_keys ? 'h' : 'l', m->app_keypad ? '=' : '>',
-                   m->bracketed_paste ? 'h' : 'l', m->focus_report ? 'h' : 'l') != 0)
-        return -1;
-    /* The program's mouse mode, stated either way: off too. Why: whatever
-     * drew this terminal before (the compositor reports every movement)
-     * may have left reporting on, and a repaint must leave the terminal as
-     * the program has it - else each movement is typed into a shell. */
-    if (buf_printf(buf, len, cap, "\033[?1000l\033[?1002l\033[?1003l\033[?1006l") != 0) return -1;
-    if (m->mouse != BACKMUX_MOUSE_NONE &&
-        buf_printf(buf, len, cap, "\033[?%dh%s",
-                   m->mouse == BACKMUX_MOUSE_MOVE ? 1003 : m->mouse == BACKMUX_MOUSE_DRAG ? 1002 : 1000,
-                   m->mouse_sgr ? "\033[?1006h" : "") != 0)
-        return -1;
-    return buf_printf(buf, len, cap, "\033[%d;%dH\033[?25%c", snap->cursor_row + 1, snap->cursor_col + 1,
-                      m->cursor_visible ? 'h' : 'l');
 }

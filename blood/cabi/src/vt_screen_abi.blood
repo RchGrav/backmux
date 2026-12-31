@@ -1,0 +1,493 @@
+/// C11 ABI exports for `HostVtScreen` (`blood/vt` + `blood/screen` live terminal adapter).
+/// Replaces `third_party/libvterm` in live `backmux` and `backmux-test` sessions via `src/screen/screen_blood.c`.
+namespace backmux.cabi
+
+extern service VtMarksHost {
+    @indirect fn intern_marks(fp: u64, cps: [u32]) -> u32
+}
+
+priv fn mark_sentinel(_fp: u64, cps: [u32]) -> u32 {
+    if cps.len() > 0u64 { backmux.screen.MARKS_PENDING_SENTINEL } else { 0u32 }
+}
+
+@repr(C)
+@derive(Copy)
+pub struct CVtFeedSummary {
+    pub alt_exited: u8 = 0u8,
+    pub clear_history: u8 = 0u8,
+    pub sync_released: u8 = 0u8,
+    pub pad: u8 = 0u8,
+    pub evicted_rows: u32 = 0u32,
+    pub scroll_moves: u32 = 0u32,
+}
+
+@repr(C)
+@derive(Copy)
+pub struct CVtScrollMove {
+    pub alternate: u8 = 0u8,
+    pub full_width: u8 = 0u8,
+    pub pad: u16 = 0u16,
+    pub top_row: i32 = 0i32,
+    pub bottom_row: i32 = 0i32,
+    pub left_col: i32 = 0i32,
+    pub right_col: i32 = 0i32,
+    pub delta_rows: i32 = 0i32,
+}
+
+@repr(C)
+@derive(Copy)
+pub struct CVtHeader {
+    pub rows: u16 = 0u16,
+    pub cols: u16 = 0u16,
+    pub cursor_row: u16 = 0u16,
+    pub cursor_col: u16 = 0u16,
+    pub modes: backmux.screen.CScreenModes = backmux.screen.CScreenModes {},
+}
+
+@export("bm_blood_vt_new")
+pub fn c_vt_new(rows: i32, cols: i32) -> u64 {
+    let h: backmux.screen.HostVtScreen = backmux.screen.HostVtScreen.new(rows.to_i64(), cols.to_i64())
+    match std.hot.try_box_new_shared(move h) {
+        .Ok(id) => id,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_blood_vt_free")
+pub fn c_vt_free(h: u64) {
+    if h != 0u64 { let _ = std.hot.try_box_drop<backmux.screen.HostVtScreen>(h) }
+}
+
+@export("bm_blood_vt_resize")
+pub fn c_vt_resize(h: u64, rows: i32, cols: i32) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, bool>(h, |mut s| {
+        s.resize(rows.to_i64(), cols.to_i64())
+        true
+    })
+}
+
+@export("bm_blood_vt_size")
+pub fn c_vt_size(h: u64, mut out_rows: i32, mut out_cols: i32) {
+    let (r, c) = if h == 0u64 { (0i32, 0i32) } else {
+        std.hot.try_with_box<backmux.screen.HostVtScreen, (i32, i32)>(h, |s| {
+            (s.scr.term.rows().to_i32(), s.scr.term.cols().to_i32())
+        }) ?? (0i32, 0i32)
+    }
+    out_rows = r
+    out_cols = c
+}
+
+@export("bm_blood_vt_feed")
+pub fn c_vt_feed(h: u64, bytes: [u8], now_ms: i64, marks_fp: u64, mut out_sum: CVtFeedSummary) {
+    out_sum = CVtFeedSummary {}
+    if h == 0u64 { return }
+    let cb: fn(u64, [u32]) -> u32 = { fp, cps => mark_sentinel(fp, cps) }
+    out_sum = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, CVtFeedSummary>(h, |mut s| {
+        s.feed(bytes, now_ms, marks_fp, cb)
+        CVtFeedSummary {
+            alt_exited: if s.last_alt_exited { 1u8 } else { 0u8 },
+            clear_history: if s.last_clear_history { 1u8 } else { 0u8 },
+            sync_released: if s.last_sync_released { 1u8 } else { 0u8 },
+            pad: 0u8,
+            evicted_rows: s.last_evicted_rows.len().to_u32(),
+            scroll_moves: s.last_scroll_moves.len().to_u32(),
+        }
+    }) ?? CVtFeedSummary {}
+}
+
+@export("bm_blood_vt_set_in_alt_exit")
+pub fn c_vt_set_in_alt_exit(h: u64, active: bool) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, bool>(h, |mut s| {
+        s.in_alt_exit = active
+        if !active { s.alt_exit_snap = .None }
+        true
+    })
+}
+
+@export("bm_blood_vt_evicted_row")
+pub fn c_vt_evicted_row(h: u64, idx: u32, mut out_cells: [backmux.screen.CBackmuxCell]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    std.hot.try_with_box<backmux.screen.HostVtScreen, u32>(h, |s| {
+        if idx.to_u64() >= s.last_evicted_rows.len() { return 0u32 }
+        let row: [backmux.screen.CBackmuxCell] = s.last_evicted_rows[idx.to_u64()].view_of()
+        let n: u64 = if row.len() < out_cells.len() { row.len() } else { out_cells.len() }
+        let i: u64 = 0u64
+        while i < n { out_cells[i] = row[i]; i += 1u64 }
+        n.to_u32()
+    }) ?? 0u32
+}
+
+@export("bm_blood_vt_scroll_move")
+pub fn c_vt_scroll_move(h: u64, idx: u32, mut out_mv: CVtScrollMove) -> bool {
+    out_mv = CVtScrollMove {}
+    if h == 0u64 { return false }
+    let res: (bool, CVtScrollMove) = std.hot.try_with_box<backmux.screen.HostVtScreen, (bool, CVtScrollMove)>(h, |s| {
+        if idx.to_u64() >= s.last_scroll_moves.len() { return (false, CVtScrollMove {}) }
+        let m: vt.ScrollMove = s.last_scroll_moves[idx.to_u64()]
+        (true, CVtScrollMove {
+            alternate: m.buffer,
+            full_width: if m.full_width { 1u8 } else { 0u8 },
+            pad: 0u16,
+            top_row: m.top_row.to_i32(),
+            bottom_row: m.bottom_row.to_i32(),
+            left_col: m.left_col.to_i32(),
+            right_col: m.right_col.to_i32(),
+            delta_rows: m.delta_rows,
+        })
+    }) ?? (false, CVtScrollMove {})
+    let (ok, mv) = res
+    out_mv = mv
+    ok
+}
+
+@export("bm_blood_vt_header")
+pub fn c_vt_header(h: u64, mut out_hdr: CVtHeader) -> i32 {
+    out_hdr = CVtHeader {}
+    if h == 0u64 { return -1i32 }
+    out_hdr = std.hot.try_with_box<backmux.screen.HostVtScreen, CVtHeader>(h, |s| {
+        if s.in_alt_exit {
+            if s.alt_exit_snap is .Some(snap) {
+                return CVtHeader { rows: snap.rows, cols: snap.cols, cursor_row: snap.cursor_row, cursor_col: snap.cursor_col, modes: snap.modes }
+            }
+        }
+        if s.sync_active {
+            if s.sync_snap is .Some(snap) {
+                return CVtHeader { rows: snap.rows, cols: snap.cols, cursor_row: snap.cursor_row, cursor_col: snap.cursor_col, modes: snap.modes }
+            }
+        }
+        let rows: u64 = s.scr.term.rows()
+        let cols: u64 = s.scr.term.cols()
+        let cur: vt.Cursor = s.scr.term.cursor()
+        CVtHeader {
+            rows: rows.to_u16(),
+            cols: cols.to_u16(),
+            cursor_row: cur.row.to_u16(),
+            cursor_col: (if cur.col >= cols { cols - 1u64 } else { cur.col }).to_u16(),
+            modes: s.live_modes_c(),
+        }
+    }) ?? CVtHeader {}
+    if out_hdr.rows == 0u16 || out_hdr.cols == 0u16 { -1i32 } else { 0i32 }
+}
+
+@export("bm_blood_vt_cursor_live")
+pub fn c_vt_cursor_live(h: u64, mut out_row: i32, mut out_col: i32) {
+    let (r, c) = if h == 0u64 { (0i32, 0i32) } else {
+        std.hot.try_with_box<backmux.screen.HostVtScreen, (i32, i32)>(h, |s| {
+            let cur: vt.Cursor = s.scr.term.cursor()
+            (cur.row.to_i32(), cur.col.to_i32())
+        }) ?? (0i32, 0i32)
+    }
+    out_row = r
+    out_col = c
+}
+
+@export("bm_blood_vt_read_cells")
+pub fn c_vt_read_cells(h: u64, marks_fp: u64, mut out_cells: [backmux.screen.CBackmuxCell]) -> i32 {
+    if h == 0u64 { return -1i32 }
+    let cb: fn(u64, [u32]) -> u32 = { fp, cps => mark_sentinel(fp, cps) }
+    let pending: Vec<(u64, Vec<u32>)> = Vec.new<(u64, Vec<u32>)>()
+    let rc: i32 = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, i32>(h, |mut s| {
+        if s.in_alt_exit {
+            if s.alt_exit_snap is .Some(snap) {
+                let n: u64 = if snap.cells.len() < out_cells.len() { snap.cells.len() } else { out_cells.len() }
+                let i: u64 = 0u64
+                while i < n { out_cells[i] = snap.cells[i]; i += 1u64 }
+                return 0i32
+            }
+        }
+        if s.sync_active {
+            if s.sync_snap is .Some(snap) {
+                let n: u64 = if snap.cells.len() < out_cells.len() { snap.cells.len() } else { out_cells.len() }
+                let i: u64 = 0u64
+                while i < n { out_cells[i] = snap.cells[i]; i += 1u64 }
+                return 0i32
+            }
+        }
+        let rows: u64 = s.scr.term.rows()
+        let cols: u64 = s.scr.term.cols()
+        if rows * cols > out_cells.len() { return -1i32 }
+        let r: u64 = 0u64
+        while r < rows {
+            let c: u64 = 0u64
+            while c < cols {
+                let cell: backmux.screen.CBackmuxCell = s.cell_c(r, c, marks_fp, cb)
+                let idx: u64 = r * cols + c
+                if cell.marks == backmux.screen.MARKS_PENDING_SENTINEL {
+                    cell.marks = 0u32
+                    pending.push((idx, s.cell_marks(r, c)))
+                }
+                out_cells[idx] = cell
+                c += 1u64
+            }
+            r += 1u64
+        }
+        0i32
+    }) ?? -1i32
+    if rc == 0i32 && marks_fp != 0u64 && pending.len() > 0u64 {
+        provide { std.Unsafe, VtMarksHost } {
+            let i: u64 = 0u64
+            while i < pending.len() {
+                let (idx, cps) = pending[i]
+                if idx < out_cells.len() && cps.len() > 0u64 {
+                    out_cells[idx].marks = VtMarksHost.intern_marks(marks_fp, cps.view_of())
+                }
+                i += 1u64
+            }
+        }
+    }
+    rc
+}
+
+/// Harvest & clear `pending_damage` and `move_delta` for `backmux_screen_view`.
+/// Returns `1` if incremental delta is valid, `0` if full repaint is needed.
+@export("bm_blood_vt_take_view_delta")
+pub fn c_vt_take_view_delta(
+    h: u64,
+    mut out_damage: [backmux.screen.CRowDamage],
+    mut out_shift: backmux.screen.CRowShift,
+) -> i32 {
+    out_shift = backmux.screen.CRowShift {}
+    if h == 0u64 { return 0i32 }
+    let (inc, sh) = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, (bool, backmux.screen.CRowShift)>(h, |mut s| {
+        let rows: u64 = s.pending_damage.len()
+        let was_inc: bool = !s.repaint && rows <= out_damage.len()
+        let sh_out: backmux.screen.CRowShift = backmux.screen.CRowShift {}
+        if was_inc {
+            let r: u64 = 0u64
+            while r < rows {
+                out_damage[r] = s.pending_damage[r]
+                s.pending_damage[r] = backmux.screen.CRowDamage {}
+                r += 1u64
+            }
+            let abs_d: i32 = if s.move_delta < 0i32 { 0i32 - s.move_delta } else { s.move_delta }
+            if s.move_delta != 0i32 && abs_d < s.move_end - s.move_top {
+                sh_out = backmux.screen.CRowShift { top: s.move_top, end: s.move_end, offset: 0i32 - s.move_delta }
+            }
+        } else {
+            let r: u64 = 0u64
+            while r < rows {
+                s.pending_damage[r] = backmux.screen.CRowDamage {}
+                r += 1u64
+            }
+        }
+        s.move_delta = 0i32
+        s.repaint = false
+        s.published_shift = sh_out
+        (was_inc, sh_out)
+    }) ?? (false, backmux.screen.CRowShift {})
+    out_shift = sh
+    if inc { 1i32 } else { 0i32 }
+}
+
+@export("bm_blood_vt_row_continues")
+pub fn c_vt_row_continues(h: u64, row: i32) -> bool {
+    if h == 0u64 || row < 0i32 { return false }
+    std.hot.try_with_box<backmux.screen.HostVtScreen, bool>(h, |s| {
+        if s.sync_active {
+            if s.sync_snap is .Some(snap) {
+                if row.to_u64() >= snap.rows.to_u64() { return false }
+                if row == 0i32 { return snap.top_continues }
+                return (snap.cells[row.to_u64() * snap.cols.to_u64()].flags & backmux.screen.CELL_WRAPPED) != 0u8
+            }
+        }
+        s.scr.row_continues(row.to_i64())
+    }) ?? false
+}
+
+@export("bm_blood_vt_sync_active")
+pub fn c_vt_sync_active(h: u64) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box<backmux.screen.HostVtScreen, bool>(h, |s| s.sync_active) ?? false
+}
+
+@export("bm_blood_vt_sync_due")
+pub fn c_vt_sync_due(h: u64, now_ms: i64) -> i64 {
+    if h == 0u64 { return -1i64 }
+    std.hot.try_with_box_mut<backmux.screen.HostVtScreen, i64>(h, |mut s| s.sync_due(now_ms)) ?? -1i64
+}
+
+@export("bm_blood_vt_end_sync")
+pub fn c_vt_end_sync(h: u64) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, bool>(h, |mut s| { s.clear_sync(); true })
+}
+
+@export("bm_blood_vt_pub_gen")
+pub fn c_vt_pub_gen(h: u64) -> u64 {
+    if h == 0u64 { return 0u64 }
+    std.hot.try_with_box<backmux.screen.HostVtScreen, u64>(h, |s| s.pub_gen) ?? 0u64
+}
+
+@export("bm_blood_vt_title_copy")
+pub fn c_vt_title_copy(h: u64, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 || out_buf.len() == 0u64 { return 0u64 }
+    let title: str = std.hot.try_with_box<backmux.screen.HostVtScreen, str>(h, |s| {
+        if s.sync_active {
+            if s.sync_snap is .Some(snap) { return snap.title.clone() }
+        }
+        s.scr.title()
+    }) ?? ""
+    let b: [u8] = std.bytes.of_str(title)
+    let lim: u64 = if b.len() < out_buf.len() - 1u64 { b.len() } else { out_buf.len() - 1u64 }
+    let i: u64 = 0u64
+    while i < lim { out_buf[i] = b[i]; i += 1u64 }
+    out_buf[lim] = 0u8
+    lim
+}
+
+@export("bm_blood_vt_link_copy")
+pub fn c_vt_link_copy(h: u64, id: u32, mut out_buf: [u8]) -> i32 {
+    if h == 0u64 || id == 0u32 || out_buf.len() == 0u64 { return -1i32 }
+    let uri: str = std.hot.try_with_box<backmux.screen.HostVtScreen, str>(h, |s| s.link_uri(id)) ?? ""
+    if uri.len() == 0u64 { return -1i32 }
+    let b: [u8] = std.bytes.of_str(uri)
+    let lim: u64 = if b.len() < out_buf.len() - 1u64 { b.len() } else { out_buf.len() - 1u64 }
+    let i: u64 = 0u64
+    while i < lim { out_buf[i] = b[i]; i += 1u64 }
+    out_buf[lim] = 0u8
+    lim.to_i32()
+}
+
+@export("bm_blood_vt_cursor_style")
+pub fn c_vt_cursor_style(h: u64) -> i32 {
+    if h == 0u64 { return 0i32 }
+    std.hot.try_with_box<backmux.screen.HostVtScreen, i32>(h, |s| {
+        if s.sync_active {
+            if s.sync_snap is .Some(snap) { return snap.cursor_style }
+        }
+        s.scr.cursor_style().to_i32()
+    }) ?? 0i32
+}
+
+@export("bm_blood_vt_take_bells")
+pub fn c_vt_take_bells(h: u64) -> u32 {
+    if h == 0u64 { return 0u32 }
+    std.hot.try_with_box_mut<backmux.screen.HostVtScreen, u32>(h, |mut s| s.scr.take_bells()) ?? 0u32
+}
+
+@export("bm_blood_vt_take_output")
+pub fn c_vt_take_output(h: u64, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 || out_buf.len() == 0u64 { return 0u64 }
+    std.hot.try_with_box_mut<backmux.screen.HostVtScreen, u64>(h, |mut s| {
+        let avail: u64 = s.scr.out_buf.len()
+        if avail == 0u64 { return 0u64 }
+        let n: u64 = if avail < out_buf.len() { avail } else { out_buf.len() }
+        let i: u64 = 0u64
+        while i < n { out_buf[i] = s.scr.out_buf[i]; i += 1u64 }
+        let rem: u64 = avail - n
+        let j: u64 = 0u64
+        while j < rem { s.scr.out_buf[j] = s.scr.out_buf[n + j]; j += 1u64 }
+        while s.scr.out_buf.len() > rem {
+            let _ = try { s.scr.out_buf.pop()?; 0u8 } catch { std.NotFound { .. } => 0u8 }
+        }
+        n
+    }) ?? 0u64
+}
+
+@export("bm_blood_vt_discard_output")
+pub fn c_vt_discard_output(h: u64) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, bool>(h, |mut s| {
+        s.scr.discard_output()
+        true
+    })
+}
+
+@export("bm_blood_vt_take_clipboard")
+pub fn c_vt_take_clipboard(h: u64, mut out_buf: [u8], mut out_len: u64) -> i32 {
+    out_len = 0u64
+    if h == 0u64 { return 0i32 }
+    let res: (i32, u64) = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, (i32, u64)>(h, |mut s| {
+        if s.clip_ready is .Some(clip) {
+            let n: u64 = clip.len()
+            if n > out_buf.len() { return (-1i32, n) }
+            let i: u64 = 0u64
+            while i < n { out_buf[i] = clip[i]; i += 1u64 }
+            s.clip_ready = .None
+            return (1i32, n)
+        }
+        (0i32, 0u64)
+    }) ?? (0i32, 0u64)
+    let (rc, n) = res
+    out_len = n
+    rc
+}
+
+@export("bm_blood_vt_palette")
+pub fn c_vt_palette(h: u64, mut out_fg: [u8], mut out_bg: [u8], mut out_pal: [u8]) {
+    if h == 0u64 || out_fg.len() < 3u64 || out_bg.len() < 3u64 || out_pal.len() < 768u64 { return }
+    let _ = std.hot.try_with_box<backmux.screen.HostVtScreen, bool>(h, |s| {
+        let (fg, bg, tbl) = s.scr.palette_256()
+        out_fg[0u64] = fg.r; out_fg[1u64] = fg.g; out_fg[2u64] = fg.b
+        out_bg[0u64] = bg.r; out_bg[1u64] = bg.g; out_bg[2u64] = bg.b
+        let i: u64 = 0u64
+        while i < 256u64 && i < tbl.len() {
+            out_pal[i * 3u64] = tbl[i].r
+            out_pal[i * 3u64 + 1u64] = tbl[i].g
+            out_pal[i * 3u64 + 2u64] = tbl[i].b
+            i += 1u64
+        }
+        true
+    })
+}
+
+@export("bm_blood_vt_send_key")
+pub fn c_vt_send_key(h: u64, name: [u8]) -> i32 {
+    if h == 0u64 || name.len() == 0u64 { return -1i32 }
+    let sname: str = std.text.from_utf8_lossy(name)
+    std.hot.try_with_box_mut<backmux.screen.HostVtScreen, i32>(h, |mut s| {
+        try {
+            s.scr.send_key(sname)?
+            0i32
+        } catch {
+            backmux.screen.Error.UnknownKey => -1i32,
+            backmux.screen.Error.InvalidMagic => -1i32,
+            backmux.screen.Error.Truncated => -1i32,
+            backmux.screen.Error.InvalidDimensions => -1i32,
+            backmux.screen.Error.InvalidTitleLen => -1i32,
+            backmux.screen.Error.TrailingBytes => -1i32,
+            backmux.screen.Error.InvalidMouseAction => -1i32,
+        }
+    }) ?? -1i32
+}
+
+@export("bm_blood_vt_send_paste")
+pub fn c_vt_send_paste(h: u64, text: [u8]) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, bool>(h, |mut s| {
+        s.scr.send_paste(text)
+        true
+    })
+}
+
+@export("bm_blood_vt_send_mouse")
+pub fn c_vt_send_mouse(h: u64, action: [u8], button: i32, row: i32, col: i32) -> i32 {
+    if h == 0u64 { return -1i32 }
+    let act: str = std.text.from_utf8_lossy(action)
+    std.hot.try_with_box_mut<backmux.screen.HostVtScreen, i32>(h, |mut s| {
+        s.scr.send_mouse(act, button.to_i64(), row.to_i64(), col.to_i64()).to_i32()
+    }) ?? -1i32
+}
+
+@export("bm_blood_vt_mouse_event")
+pub fn c_vt_mouse_event(h: u64, ev_code: i32, button: i32, row: i32, col: i32, mods: i32) {
+    if h == 0u64 { return }
+    let ev: backmux.screen.MouseEvent = match ev_code {
+        0i32 => backmux.screen.MouseEvent.Press,
+        1i32 => backmux.screen.MouseEvent.Release,
+        2i32 => backmux.screen.MouseEvent.Motion,
+        3i32 => backmux.screen.MouseEvent.WheelUp,
+        _ => backmux.screen.MouseEvent.WheelDown,
+    }
+    let _ = std.hot.try_with_box_mut<backmux.screen.HostVtScreen, bool>(h, |mut s| {
+        s.scr.mouse_event(ev, button.to_i64(), row.to_i64(), col.to_i64(), mods.to_u8())
+        true
+    })
+}
+
+@export("bm_blood_vt_char_width")
+pub fn c_vt_char_width(cp: u32) -> i32 {
+    backmux.screen.char_width(cp).to_i32()
+}

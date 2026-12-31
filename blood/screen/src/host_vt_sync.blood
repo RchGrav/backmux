@@ -1,0 +1,222 @@
+/// C-ABI `struct backmux_cell` conversion, OSC 52 base64 decoding, and OSC 8 link interning
+/// for `HostVtScreen` (`blood/vt` + `blood/screen` live terminal adapter).
+namespace backmux.screen
+
+pub const CELL_WRAPPED: u8 = 0x10u8
+pub const SCREEN_CLIP_LIMIT: u64 = 1_048_576u64
+pub const LINKS_MAX: u64 = 4096u64
+pub const MAX_CELL_MARKS: u64 = 30u64
+
+/// Exact 24-byte C ABI match to `struct backmux_cell` in `include/backmux/screen.h`.
+@repr(C)
+@derive(Copy, Eq)
+pub struct CBackmuxCell {
+    pub ch: u32 = 0u32
+    pub marks: u32 = 0u32
+    pub width: u8 = 1u8
+    pub attrs: u8 = 0u8
+    pub flags: u8 = 0x03u8
+    pub fg_r: u8 = 240u8
+    pub fg_g: u8 = 240u8
+    pub fg_b: u8 = 240u8
+    pub bg_r: u8 = 0u8
+    pub bg_g: u8 = 0u8
+    pub bg_b: u8 = 0u8
+    pub fg_idx: u8 = 0u8
+    pub bg_idx: u8 = 0u8
+    pub link: u16 = 0u16
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct CRowDamage {
+    pub first: u16 = 0u16
+    pub end: u16 = 0u16
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct CRowShift {
+    pub top: i32 = 0i32
+    pub end: i32 = 0i32
+    pub offset: i32 = 0i32
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct CScreenModes {
+    pub cursor_visible: u8 = 1u8
+    pub alt_screen: u8 = 0u8
+    pub app_cursor_keys: u8 = 0u8
+    pub app_keypad: u8 = 0u8
+    pub bracketed_paste: u8 = 0u8
+    pub focus_report: u8 = 0u8
+    pub mouse: u8 = 0u8
+    pub mouse_sgr: u8 = 0u8
+}
+
+/// Convert `vt.Style` + cell content + optional marks/link into exact `CBackmuxCell`.
+/// Preserves `ATTR_REVERSE` without pre-swapping `fg`/`bg` RGB (`include/backmux/screen.h:47`).
+pub fn convert_vt_cell(
+    t: vt.Terminal,
+    st: vt.Style,
+    vcell: vt.Cell,
+    ch0: u32,
+    marks_id: u32,
+    bg_override: Option<vt.Color>,
+    link_id: u16,
+    wrapped: bool,
+) -> CBackmuxCell {
+    let width: u8 = match vcell.width() {
+        vt.CellWidth.Wide => 2u8,
+        vt.CellWidth.WideTail => 0u8,
+        vt.CellWidth.Narrow => 1u8,
+        vt.CellWidth.WideHead => 1u8,
+    }
+    let fg_def: vt.Rgb = t.palette_color(vt.ColorTarget.Foreground)
+    let bg_def: vt.Rgb = t.palette_color(vt.ColorTarget.Background)
+    if width == 0u8 {
+        return CBackmuxCell {
+            ch: 0u32,
+            marks: 0u32,
+            width: 0u8,
+            attrs: 0u8,
+            flags: CELL_FG_DEFAULT | CELL_BG_DEFAULT,
+            fg_r: fg_def.r,
+            fg_g: fg_def.g,
+            fg_b: fg_def.b,
+            bg_r: bg_def.r,
+            bg_g: bg_def.g,
+            bg_b: bg_def.b,
+            fg_idx: 0u8,
+            bg_idx: 0u8,
+            link: 0u16,
+        }
+    }
+
+    let global_rev: bool = t.modes().reverse_video
+    let attrs: u8 = 0u8
+    if st.has_attr(ui.tokens.ATTR_BOLD) { attrs = attrs | ATTR_BOLD }
+    if st.has_attr(ui.tokens.ATTR_ITALIC) { attrs = attrs | ATTR_ITALIC }
+    if !(st.underline() is vt.Underline.None) { attrs = attrs | ATTR_UNDERLINE }
+    if st.has_attr(ui.tokens.ATTR_REVERSE) != global_rev { attrs = attrs | ATTR_REVERSE }
+    if st.has_attr(ui.tokens.ATTR_STRIKE) { attrs = attrs | ATTR_STRIKE }
+    if st.has_attr(ui.tokens.ATTR_BLINK) { attrs = attrs | ATTR_BLINK }
+    if st.has_attr(ui.tokens.ATTR_HIDDEN) { attrs = attrs | ATTR_CONCEAL }
+    if st.has_attr(ui.tokens.ATTR_DIM) { attrs = attrs | ATTR_DIM }
+
+    let flags: u8 = if wrapped { CELL_WRAPPED } else { 0u8 }
+    let fg_idx: u8 = 0u8
+    let fg_rgb: vt.Rgb = match st.fg() {
+        vt.Color.Default => {
+            flags = flags | CELL_FG_DEFAULT
+            fg_def
+        },
+        vt.Color.Indexed(idx) => {
+            flags = flags | CELL_FG_INDEXED
+            fg_idx = idx
+            t.palette_color(vt.ColorTarget.Palette(idx))
+        },
+        vt.Color.Rgb { r, g, b } => vt.Rgb { r, g, b },
+    }
+
+    let bg_col: vt.Color = match bg_override {
+        .Some(ov) => ov,
+        .None => st.bg(),
+    }
+    let bg_idx: u8 = 0u8
+    let bg_rgb: vt.Rgb = match bg_col {
+        vt.Color.Default => {
+            flags = flags | CELL_BG_DEFAULT
+            bg_def
+        },
+        vt.Color.Indexed(idx) => {
+            flags = flags | CELL_BG_INDEXED
+            bg_idx = idx
+            t.palette_color(vt.ColorTarget.Palette(idx))
+        },
+        vt.Color.Rgb { r, g, b } => vt.Rgb { r, g, b },
+    }
+
+    CBackmuxCell {
+        ch: ch0,
+        marks: marks_id,
+        width,
+        attrs,
+        flags,
+        fg_r: fg_rgb.r,
+        fg_g: fg_rgb.g,
+        fg_b: fg_rgb.b,
+        bg_r: bg_rgb.r,
+        bg_g: bg_rgb.g,
+        bg_b: bg_rgb.b,
+        fg_idx,
+        bg_idx,
+        link: link_id,
+    }
+}
+
+priv fn b64_val(b: u8) -> i32 {
+    if b >= 65u8 && b <= 90u8 { return (b - 65u8).to_i32() }
+    if b >= 97u8 && b <= 122u8 { return (b - 97u8 + 26u8).to_i32() }
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8 + 52u8).to_i32() }
+    if b == 43u8 { return 62i32 }
+    if b == 47u8 { return 63i32 }
+    -1i32
+}
+
+/// Decode OSC 52 base64 payload into raw bytes (up to `SCREEN_CLIP_LIMIT`).
+/// Returns `.None` on invalid base64 or oversized payload.
+pub fn decode_osc52_base64(raw: [u8]) -> Option<Vec<u8>> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity((raw.len() * 3u64) / 4u64 + 4u64)
+    let buf: [i32; 4] = [0i32; 4]
+    let cnt: u64 = 0u64
+    let pad: u64 = 0u64
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b: u8 = raw[i]
+        i += 1u64
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { continue }
+        if b == 61u8 {
+            pad += 1u64
+            if pad > 2u64 { return .None }
+            buf[cnt] = 0i32
+            cnt += 1u64
+        } else {
+            if pad > 0u64 { return .None }
+            let v: i32 = b64_val(b)
+            if v < 0i32 { return .None }
+            buf[cnt] = v
+            cnt += 1u64
+        }
+        if cnt == 4u64 {
+            let n0: u8 = ((buf[0u64] << 2i32) | (buf[1u64] >> 4i32)).to_u8()
+            if out.len() >= SCREEN_CLIP_LIMIT { return .None }
+            out.push_byte(n0)
+            if pad < 2u64 {
+                if out.len() >= SCREEN_CLIP_LIMIT { return .None }
+                out.push_byte((((buf[1u64] & 0x0Fi32) << 4i32) | (buf[2u64] >> 2i32)).to_u8())
+            }
+            if pad == 0u64 {
+                if out.len() >= SCREEN_CLIP_LIMIT { return .None }
+                out.push_byte((((buf[2u64] & 0x03i32) << 6i32) | buf[3u64]).to_u8())
+            }
+            cnt = 0u64
+            pad = 0u64
+        }
+    }
+    if cnt != 0u64 { return .None }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// True if OSC 52 selection targets clipboard (`c`), select (`s`), primary (`p`), or default (`""`).
+pub fn osc52_selection_accepted(sel: str) -> bool {
+    if sel.len() == 0u64 { return true }
+    let i: u64 = 0u64
+    while i < sel.len() {
+        let b: u8 = sel.byte(i)
+        if b == 99u8 || b == 115u8 || b == 112u8 { return true }
+        i += 1u64
+    }
+    false
+}

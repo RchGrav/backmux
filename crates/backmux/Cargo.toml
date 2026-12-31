@@ -2,6 +2,7 @@
 name = "backmux"
 version = "0.1.0"
 edition = "2021"
+links = "backmux_blood"
 description = "Backmux Rust library: application API, MCP server, native agent registry, encrypted secrets vault, and secret masker."
 publish = false
 
@@ -55,7 +56,6 @@ http = ["holder-tls", "dep:tokio-rustls", "dep:reqwest", "dep:tokio", "dep:time"
 api-core = []
 
 [dependencies]
-aho-corasick = "1"
 base64 = "0.23"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"

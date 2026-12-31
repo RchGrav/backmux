@@ -146,6 +146,7 @@ impl BrokerTap {
                 queued_bytes: 0,
             }),
             size_auth: Mutex::new(SizeAuthority::new(gen, c, r, is_pty)),
+            blood_chunks: Mutex::new(VecDeque::new()),
             to_tap_wr,
             to_broker_wr,
         });
@@ -358,6 +359,28 @@ impl BrokerTap {
         let (tx, rx) = mpsc::channel();
         self.shared.push_event(TapEvent::Exit(exit_code, tx));
         rx.recv().unwrap_or(false)
+    }
+
+    /// Snapshot of sealed in-memory `PNCH008`+`PNBM` chunks produced by `blood/pinot`.
+    pub fn blood_sealed_chunks(&self) -> Vec<Vec<u8>> {
+        self.shared
+            .blood_chunks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Run `1-bit/row/beat` center-out search over this session's `blood/pinot` v8 chunks.
+    pub fn blood_search_center_out(
+        &self,
+        center_chunk: usize,
+        query: &str,
+        max_hits: usize,
+    ) -> Vec<crate::pinot_blood::BloodCenterOutHit> {
+        let chunks = self.blood_sealed_chunks();
+        crate::pinot_blood::search_pnch008_center_out(&chunks, center_chunk, query, max_hits)
     }
 
     #[cfg(test)]

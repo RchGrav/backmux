@@ -1,13 +1,9 @@
-/* screen/links.c - OSC 8 hyperlinks: ESC ] 8 ; params ; URI ST starts a link
- * and ESC ] 8 ; ; ST ends it. The characters written between carry the
- * link's id in their cells (a libvterm pen attribute, the backmux patch in
- * third_party/libvterm), so a link moves with its text; this file keeps the
- * address each id names. The table holds LINKS_MAX addresses; past that a
- * new address is not kept and its text is plain. */
+/* screen/links.c - OSC 8 hyperlinks and OSC 52 clipboard selection. */
 #include "screen_impl.h"
 
 #define LINKS_MAX 4096
 #define LINK_URI_MAX 8192
+#define SCREEN_CLIP_LIMIT (1024u * 1024u)
 
 struct backmux_links {
     char *uri[LINKS_MAX + 1]; /* by id; 0 unused */
@@ -57,5 +53,74 @@ void backmux_screen_free_links(struct backmux_screen *s) {
 }
 
 const char *backmux_screen_link(const struct backmux_screen *s, unsigned id) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        return ops ? ops->link(s, id) : NULL;
+    }
     return s && s->links && id >= 1 && id <= (unsigned)s->links->count ? s->links->uri[id] : NULL;
+}
+
+static int selection_set_cb(VTermSelectionMask mask, VTermStringFragment frag, void *user) {
+    struct backmux_screen *s = user;
+    if (!s->live || !(mask & (VTERM_SELECTION_CLIPBOARD | VTERM_SELECTION_SELECT | VTERM_SELECTION_PRIMARY))) return 1;
+    if (frag.initial) {
+        s->clip_len = 0;
+        s->clip_bad = false;
+    } else if (!frag.str && !frag.final) {
+        s->clip_len = 0;
+        s->clip_bad = true;
+        return 1;
+    }
+    if (!s->clip_bad && frag.str && frag.len > 0) {
+        if (frag.len > SCREEN_CLIP_LIMIT - s->clip_len) {
+            s->clip_len = 0;
+            s->clip_bad = true;
+            return 1;
+        }
+        if (s->clip_len + frag.len > s->clip_cap) {
+            size_t cap = s->clip_cap ? s->clip_cap : 1024;
+            while (cap < s->clip_len + frag.len) cap *= 2;
+            char *p = realloc(s->clip, cap);
+            if (!p) {
+                s->clip_bad = true;
+                return 1;
+            }
+            s->clip = p;
+            s->clip_cap = cap;
+        }
+        memcpy(s->clip + s->clip_len, frag.str, frag.len);
+        s->clip_len += frag.len;
+    }
+    if (frag.final && !s->clip_bad && s->clip_len > 0) {
+        char *copy = malloc(s->clip_len);
+        if (copy) {
+            memcpy(copy, s->clip, s->clip_len);
+            free(s->clip_ready);
+            s->clip_ready = copy;
+            s->clip_ready_len = s->clip_len;
+        }
+        s->clip_len = 0;
+    }
+    return 1;
+}
+
+static const VTermSelectionCallbacks selection_callbacks = {
+    .set = selection_set_cb,
+};
+
+void backmux_screen_init_selection(struct backmux_screen *s) {
+    vterm_state_set_selection_callbacks(s->state, &selection_callbacks, s, s->sel_scratch, sizeof(s->sel_scratch));
+}
+
+bool backmux_screen_take_clipboard(struct backmux_screen *s, char **out, size_t *len) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        return ops ? ops->take_clipboard(s, out, len) : false;
+    }
+    if (!s || !s->clip_ready) return false;
+    *out = s->clip_ready;
+    *len = s->clip_ready_len;
+    s->clip_ready = NULL;
+    s->clip_ready_len = 0;
+    return true;
 }

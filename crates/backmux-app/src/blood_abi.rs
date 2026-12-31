@@ -7,8 +7,22 @@ use crate::zones::{Choice, Window, Windows};
 use crate::zoom_motion::ZoomRect;
 use libc::c_char;
 
+#[repr(C)]
+pub struct BmHostFns {
+    pub init_resolver: u64,
+    pub cli_main: u64,
+    pub show_help: u64,
+    pub sanitize_stdio_and_locale: u64,
+    pub capture_self_bin: u64,
+    pub init_services: u64,
+    pub try_askpass: u64,
+    pub try_worker: u64,
+    pub run_export: u64,
+    pub run_operations: u64,
+}
+
 extern "C" {
-    pub fn bm_blood_main(argc: i32, argv_raw: u64) -> i32;
+    pub fn bm_blood_main(argc: i32, argv_raw: u64, host: *const BmHostFns) -> i32;
     pub fn bm_blood_password_prompt(question_ptr: *const u8, question_len: usize) -> bool;
     pub fn bm_blood_bt_selftest(out_beat: *mut u64) -> i32;
     pub fn bm_blood_indexed_rgb(idx: u8) -> u32;

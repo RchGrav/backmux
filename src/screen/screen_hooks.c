@@ -1,70 +1,7 @@
-/* Adapt libvterm's vertical movement, eviction, and clipboard callbacks. */
+/* Adapt VT vertical movement, eviction, sync hold, and incremental view deltas. */
 #include "screen_impl.h"
 #include <stdatomic.h>
 #include "../../third_party/libvterm/src/vterm_internal.h"
-
-#define SCREEN_CLIP_LIMIT (1024u * 1024u)
-
-static int selection_set_cb(VTermSelectionMask mask, VTermStringFragment frag, void *user) {
-    struct backmux_screen *s = user;
-    if (!s->live || !(mask & (VTERM_SELECTION_CLIPBOARD | VTERM_SELECTION_SELECT | VTERM_SELECTION_PRIMARY))) return 1;
-    if (frag.initial) {
-        s->clip_len = 0;
-        s->clip_bad = false;
-    } else if (!frag.str && !frag.final) {
-        s->clip_len = 0;
-        s->clip_bad = true;
-        return 1;
-    }
-    if (!s->clip_bad && frag.str && frag.len > 0) {
-        if (frag.len > SCREEN_CLIP_LIMIT - s->clip_len) {
-            s->clip_len = 0;
-            s->clip_bad = true;
-            return 1;
-        }
-        if (s->clip_len + frag.len > s->clip_cap) {
-            size_t cap = s->clip_cap ? s->clip_cap : 1024;
-            while (cap < s->clip_len + frag.len) cap *= 2;
-            char *p = realloc(s->clip, cap);
-            if (!p) {
-                s->clip_bad = true;
-                return 1;
-            }
-            s->clip = p;
-            s->clip_cap = cap;
-        }
-        memcpy(s->clip + s->clip_len, frag.str, frag.len);
-        s->clip_len += frag.len;
-    }
-    if (frag.final && !s->clip_bad && s->clip_len > 0) {
-        char *copy = malloc(s->clip_len);
-        if (copy) {
-            memcpy(copy, s->clip, s->clip_len);
-            free(s->clip_ready);
-            s->clip_ready = copy;
-            s->clip_ready_len = s->clip_len;
-        }
-        s->clip_len = 0;
-    }
-    return 1;
-}
-
-static const VTermSelectionCallbacks selection_callbacks = {
-    .set = selection_set_cb,
-};
-
-void backmux_screen_init_selection(struct backmux_screen *s) {
-    vterm_state_set_selection_callbacks(s->state, &selection_callbacks, s, s->sel_scratch, sizeof(s->sel_scratch));
-}
-
-bool backmux_screen_take_clipboard(struct backmux_screen *s, char **out, size_t *len) {
-    if (!s || !s->clip_ready) return false;
-    *out = s->clip_ready;
-    *len = s->clip_ready_len;
-    s->clip_ready = NULL;
-    s->clip_ready_len = 0;
-    return true;
-}
 
 static void color_rgb(const VTermScreen *vs, VTermColor c, uint8_t out[3]) {
     vterm_screen_convert_color_to_rgb(vs, &c);
@@ -114,8 +51,6 @@ static int cursor_cb(VTermPos pos, VTermPos old, int visible, void *user) {
     return 1;
 }
 
-/* Only ED3 clears primary history. A damage rectangle says nothing about
- * why the cells changed (erase, resize, reverse video, buffer switch). */
 static int clear_history_cb(void *user) {
     struct backmux_screen *s = user;
     if (!s->state->mode.alt_screen && !s->vt->parser.v.csi.leaderlen) s->hooks->clear_history(s->hooks_ctx);
@@ -141,8 +76,6 @@ static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
     return 1;
 }
 
-/* Display cache has its own damage journal. Never consume recorder events.
- * Include neighbors for wide glyph repair at either edge of a write. */
 static void display_damage(struct backmux_screen *s, VTermRect rect) {
     if (!s->pending || s->repaint) return;
     int cols = s->display.cols;
@@ -159,17 +92,11 @@ static void display_damage(struct backmux_screen *s, VTermRect rect) {
     }
 }
 
-/* A recorder that accepts the move suppresses duplicate cell damage.
- * A partial-width scroll also needs the destination cells in the stream. */
 static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     struct backmux_screen *s = user;
     s->pushed_rows = 0;
-    /* A broker screen without a history hook also needs to distinguish
-     * a viewport-only prelude from a refill that displaced primary rows. */
     if (s->sync_ed3 && !s->state->mode.alt_screen && !dest.start_row && !dest.start_col &&
         dest.end_col == s->state->cols && src.start_row > 0) s->sync_displaced = true;
-    /* Only compose shifts of the same band in the same direction. A single
-     * translation lets publication read each origin before overwriting it. */
     int delta = src.start_row - dest.start_row;
     int top = delta > 0 ? dest.start_row : src.start_row;
     int end = delta > 0 ? src.end_row : dest.end_row;
@@ -186,8 +113,6 @@ static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
         if (abs(s->move_delta) < end - top) s->move_delta += delta;
         size_t n = (size_t)(dest.end_row - dest.start_row);
         memmove(s->pending + dest.start_row, s->pending + src.start_row, n * sizeof(*s->pending));
-        /* Opened rows have no cached origin. Reread them even if another
-         * scroll in this batch moves them into the middle of the band. */
         int first = delta > 0 ? dest.end_row : top;
         for (int r = first; r < first + abs(delta); r++)
             s->pending[r] = (struct backmux_row_damage){0, s->display.cols};
@@ -208,8 +133,6 @@ static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     return s->hooks->moverows(s->hooks_ctx, &move) ? 1 : 0;
 }
 
-/* Cells changed. libvterm calls this for each write as it happens, and for
- * the whole of a region that moved or was erased. */
 static int damage_cb(VTermRect rect, void *user) {
     display_damage(user, rect);
     struct backmux_screen *s = user;
@@ -238,17 +161,25 @@ static int damage_cb(VTermRect rect, void *user) {
 }
 
 void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        if (ops) {
+            ops->cursor(s, row, col);
+            return;
+        }
+    }
     VTermPos at;
     vterm_state_get_cursorpos(s->state, &at);
     *row = at.row;
     *col = at.col;
 }
 
-/* The callbacks go to libvterm only while someone follows the rows. Why:
- * with a push-line callback set, libvterm copies every cell of each row
- * that scrolls off before calling it, and a screen nobody records (the
- * terminal's copy of each pane) would pay that for nothing. */
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx) {
+    if (s && s->blood_vt) {
+        s->hooks = hooks;
+        s->hooks_ctx = ctx;
+        return;
+    }
     s->hooks_callbacks = backmux_screen_callbacks;
     s->hooks_callbacks.movecursor = hooks && hooks->cursor ? cursor_cb : NULL;
     s->hooks_callbacks.sb_clear = hooks && hooks->clear_history ? clear_history_cb : NULL;
@@ -265,8 +196,14 @@ void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_scr
     vterm_screen_set_callbacks(s->vs, (hooks || observe) ? &s->hooks_callbacks : &backmux_screen_callbacks, s);
 }
 
-/* The colours the terminal draws with: what a recording names as its theme. */
 void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3]) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        if (ops) {
+            ops->palette(s, fg, bg, palette);
+            return;
+        }
+    }
     VTermColor f, b;
     vterm_state_get_default_colors(s->state, &f, &b);
     color_rgb(s->vs, f, fg);
@@ -279,10 +216,18 @@ void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8
 }
 
 uint64_t backmux_screen_pub_gen(const struct backmux_screen *s) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        return ops ? ops->pub_gen(s) : 0;
+    }
     return s ? s->pub_gen : 0;
 }
 
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        return ops ? ops->snapshot(s, out) : -1;
+    }
     if (s && s->sync_active) {
         *out = s->sync_snap;
         size_t bytes = (size_t)out->rows * (size_t)out->cols * sizeof(*out->cells);
@@ -310,8 +255,6 @@ void backmux_screen_resize_sync(struct backmux_screen *s, int rows, int cols) {
     if (s->sync_snap.rows == rows && s->sync_snap.cols == cols) return;
     size_t count = (size_t)rows * (size_t)cols;
     struct backmux_cell *cells = calloc(count, sizeof(*cells));
-    /* A failed resize can keep the previous geometry until publication.
-     * Never drop a latch here, outside the pane's feed or deadline hook. */
     if (!cells) return;
     const struct backmux_cell blank = {
         .width = 1,
@@ -336,13 +279,19 @@ void backmux_screen_resize_sync(struct backmux_screen *s, int rows, int cols) {
 }
 
 bool backmux_screen_sync_active(const struct backmux_screen *s) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        return ops ? ops->sync_active(s) : false;
+    }
     return s && s->sync_active;
 }
 
 int64_t backmux_screen_sync_due(struct backmux_screen *s, int64_t now_ms) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        return ops ? ops->sync_due(s, now_ms) : -1;
+    }
     if (!s || !s->sync_active) return -1;
-    /* A real refill gets its explicit interval, measured from its opening
-     * sequence. A status-only redraw cannot postpone the prelude deadline. */
     bool refill = s->sync_prelude && s->sync_explicit && s->sync_displaced;
     int64_t left = (refill ? s->refill_since_ms : s->sync_since_ms) + 200 - now_ms;
     if (left > 0) return left;
@@ -351,11 +300,14 @@ int64_t backmux_screen_sync_due(struct backmux_screen *s, int64_t now_ms) {
 }
 
 void backmux_screen_end_sync(struct backmux_screen *s) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        if (ops) ops->end_sync(s);
+        return;
+    }
     backmux_screen_clear_sync(s);
 }
 
-/* Flush only the visible prefix before latching a frame. Incomplete control
- * sequences never publish by themselves, regardless of the read boundary. */
 static void publish_pending(struct backmux_screen *s) {
     if (!s->sync_active && s->publish_pending) {
         s->pub_gen++;
@@ -375,16 +327,12 @@ static void sync_begin(struct backmux_screen *s, bool explicit_sync) {
         s->sync_active = true;
         backmux_screen_set_hooks(s, s->hooks, s->hooks_ctx);
     }
-    /* Transferring a bare clear into DEC sync grants the explicit update
-     * its own deadline. Repeated status-only preludes cannot extend it. */
     int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
     if (s->sync_prelude) s->refill_since_ms = now;
     else s->sync_since_ms = now;
     s->sync_explicit = explicit_sync;
 }
 
-/* Observe libvterm's parsed operations before they mutate the grid. Keep its
- * own state callbacks and input bytes intact, including split CSI and UTF-8. */
 static struct backmux_screen *parser_screen(void *user) {
     VTermState *state = user;
     return vterm_screen_get_cbdata(state->vt->screen);
@@ -439,8 +387,6 @@ static int sync_csi(const char *leader, const long args[], int count, const char
     int result = s->parser->csi(leader, args, count, intermed, cmd, user);
     if (!mode || count > 1) s->publish_pending = true;
     if (mode && cmd == 'l' && s->sync_explicit) {
-        /* Some primary applications draw only their last few lines and a
-         * status strip before the synchronized transcript refill. */
         if (s->sync_ed3 && !s->sync_displaced) {
             s->sync_explicit = false;
             s->sync_prelude = true;
@@ -461,6 +407,11 @@ void backmux_screen_init_sync(struct backmux_screen *s) {
 
 void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n) {
     if (!s || !n) return;
+    if (s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        if (ops) ops->feed(s, bytes, n);
+        return;
+    }
     vterm_input_write(s->vt, bytes, n);
     publish_pending(s);
 }
@@ -480,6 +431,10 @@ static void read_cells(const struct backmux_screen *s, struct backmux_snapshot *
 }
 
 const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uint64_t *id) {
+    if (s && s->blood_vt) {
+        const struct backmux_vt_ops *ops = backmux_vt_ops_get();
+        return ops ? ops->view(s, id) : NULL;
+    }
     static atomic_uint_fast64_t next_id = 1;
     if (!s || !id) return NULL;
     if (!s->surface_id) {
@@ -535,8 +490,6 @@ const struct backmux_snapshot *backmux_screen_view(struct backmux_screen *s, uin
                 s->delta[r].first = 0;
                 if (!s->delta[r].end) s->delta[r].end = 1;
             }
-            /* A VT move invalidates the entire destination, even when
-             * only the line number changed. Narrow before graph publication. */
             for (int c = touched.first; c < touched.end; c++) {
                 VTermScreenCell vc;
                 struct backmux_cell next_cell = {0};
@@ -569,14 +522,13 @@ uint64_t backmux_screen_surface_id(const struct backmux_screen *s) {
 }
 
 struct backmux_row_shift backmux_screen_row_shift(const struct backmux_screen *s) {
-    if (!s || s->sync_active || s->display_gen != s->pub_gen) return (struct backmux_row_shift){0};
+    if (!s || backmux_screen_sync_active(s) || s->display_gen != backmux_screen_pub_gen(s))
+        return (struct backmux_row_shift){0};
     return s->published_shift;
 }
 
 const struct backmux_row_damage *backmux_screen_delta(const struct backmux_screen *s, uint64_t *base) {
-    if (!s || !base || !s->incremental || s->sync_active) return NULL;
-    /* The C viewport and retained presenter share this delta. Reject a
-     * mismatched span before either consumer narrows its copy. */
+    if (!s || !base || !s->incremental || backmux_screen_sync_active(s)) return NULL;
     for (int r = 0; r < s->display.rows; r++) {
         struct backmux_row_damage d = s->delta[r];
         if ((d.first || d.end) && (d.first >= d.end || d.end > s->display.cols)) return NULL;

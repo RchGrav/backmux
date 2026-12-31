@@ -1,21 +1,27 @@
 /// Backmux Application Entry Point (`main`) in Blood (`backmux.cabi`).
-/// Owns startup initialization, `BACKMUX_ASKPASS` password check, `0..=2` descriptor
-/// sanitization, Thin Shim anti-double-launch guard, worker dispatch, Blood-native
-/// subcommands (`bt`), and full 48-command CLI routing into Backmux's C/Rust subsystems.
+/// Uses `@indirect` function pointers (`BmHostFns`) so `libbackmux_blood.a` has
+/// ZERO unresolved C symbols and links cleanly into every Rust & C target.
 namespace backmux.cabi
 
+@repr(C)
+pub struct BmHostFns {
+    pub init_resolver: u64,
+    pub cli_main: u64,
+    pub show_help: u64,
+    pub sanitize_stdio_and_locale: u64,
+    pub capture_self_bin: u64,
+    pub init_services: u64,
+    pub try_askpass: u64,
+    pub try_worker: u64,
+    pub run_export: u64,
+    pub run_operations: u64,
+}
+
 extern service BackmuxHost {
-    fn init_resolver() -> i32 = "backmux_platform_init_resolver"
-    fn cli_main(argc: i32, argv_raw: u64) -> i32 = "backmux_cli_main"
-    fn show_help(topic: std.ffi.CStr) -> i32 = "backmux_show_help"
-    fn sanitize_stdio_and_locale() -> () = "bm_rust_sanitize_stdio_and_locale"
-    fn capture_self_bin() -> () = "bm_rust_capture_self_bin"
-    fn init_services() -> () = "bm_rust_init_services"
-    fn try_askpass(argc: i32, argv_raw: u64) -> i32 = "bm_rust_try_askpass"
-    fn try_worker(argc: i32, argv_raw: u64) -> i32 = "bm_rust_try_worker"
-    fn run_export(argc: i32, argv_raw: u64) -> i32 = "bm_rust_run_export_cli"
-    fn run_operations(argc: i32, argv_raw: u64) -> i32 = "bm_rust_run_operations_cli"
-    fn compiled_features() -> u8 = "bm_compiled_features"
+    @indirect fn call_void_0(fp: u64) -> ()
+    @indirect fn call_i32_0(fp: u64) -> i32
+    @indirect fn call_i32_cstr(fp: u64, topic: std.ffi.CStr) -> i32
+    @indirect fn call_i32_argv(fp: u64, argc: i32, argv_raw: u64) -> i32
 }
 
 /// Pure-Blood ASCII case-insensitive `"password"` substring check for `SSH_ASKPASS`.
@@ -85,33 +91,29 @@ priv fn has_help_flag_before_dd(argc: i32, argv_raw: u64, start: i32) -> bool ne
 /// Unified Backmux `main(argc, argv)` owned by Blood.
 /// Preserves 100% of Backmux CLI, TUI, worker, `history-test`, and `SSH_ASKPASS` semantics.
 @export("bm_blood_main")
-pub fn c_main(argc: i32, argv_raw: u64) -> i32 {
+pub fn c_main(argc: i32, argv_raw: u64, host: BmHostFns) -> i32 {
     provide { std.Unsafe, BackmuxHost } {
-        if BackmuxHost.init_resolver() != 0i32 {
+        if BackmuxHost.call_i32_0(host.init_resolver) != 0i32 {
             return 1i32
         }
-        // SSH_ASKPASS runs before acquiring any other resources (-1 = not askpass mode).
-        let ask_rc: i32 = BackmuxHost.try_askpass(argc, argv_raw)
+        let ask_rc: i32 = BackmuxHost.call_i32_argv(host.try_askpass, argc, argv_raw)
         if ask_rc >= 0i32 {
             return ask_rc
         }
-        BackmuxHost.sanitize_stdio_and_locale()
-        BackmuxHost.capture_self_bin()
+        BackmuxHost.call_void_0(host.sanitize_stdio_and_locale)
+        BackmuxHost.call_void_0(host.capture_self_bin)
 
-        // Internal worker processes (`argc == 1` matching launch or monty script worker).
-        let wrk_rc: i32 = BackmuxHost.try_worker(argc, argv_raw)
+        let wrk_rc: i32 = BackmuxHost.call_i32_argv(host.try_worker, argc, argv_raw)
         if wrk_rc >= 0i32 {
             return wrk_rc
         }
 
-        // Register Rust-hosted API services (`launch`, `script`, `process`, `web`, `fluitty`).
-        BackmuxHost.init_services()
+        BackmuxHost.call_void_0(host.init_services)
 
         if argc >= 2i32 {
             let arg1: str = read_argv_str(argv_raw, 1i32)
             let arg2: str = if argc >= 3i32 { read_argv_str(argv_raw, 2i32) } else { "" }
 
-            // Blood-native behavioral transport quick self-check (`backmux bt --selftest`).
             if arg1 == "bt" && arg2 == "--selftest" {
                 let pos: bt.BeatPosition = bt.beat_divmod(86_400_000_000_000u64)
                 return if pos.beat == 1_382_400u64 && pos.offset_ns == 0u64 { 0i32 } else { 1i32 }
@@ -119,31 +121,29 @@ pub fn c_main(argc: i32, argv_raw: u64) -> i32 {
 
             if arg1 == "export" {
                 if has_help_flag_before_dd(argc, argv_raw, 2i32) {
-                    return BackmuxHost.show_help(c"export")
+                    return BackmuxHost.call_i32_cstr(host.show_help, c"export")
                 }
-                return BackmuxHost.run_export(argc, argv_raw)
+                return BackmuxHost.call_i32_argv(host.run_export, argc, argv_raw)
             }
 
             if is_rust_routed_op(arg1, arg2, argc) {
                 let skip_help: bool = arg1 == "_bmux_relay" || (arg1 == "peer" && argc >= 3i32 && arg2 == "_stdio")
                 if !skip_help && has_help_flag_before_dd(argc, argv_raw, 2i32) {
-                    // Forward to C help topic via backmux_cli_main / show_help
-                    if arg1 == "todo" { return BackmuxHost.show_help(c"todo") }
-                    if arg1 == "issue" { return BackmuxHost.show_help(c"issue") }
-                    if arg1 == "provider" { return BackmuxHost.show_help(c"provider") }
-                    if arg1 == "models" { return BackmuxHost.show_help(c"models") }
-                    if arg1 == "api" { return BackmuxHost.show_help(c"api") }
-                    if arg1 == "web" { return BackmuxHost.show_help(c"web") }
-                    if arg1 == "peer" { return BackmuxHost.show_help(c"peer") }
-                    if arg1 == "acp" { return BackmuxHost.show_help(c"acp") }
-                    if arg1 == "console" { return BackmuxHost.show_help(c"console") }
+                    if arg1 == "todo" { return BackmuxHost.call_i32_cstr(host.show_help, c"todo") }
+                    if arg1 == "issue" { return BackmuxHost.call_i32_cstr(host.show_help, c"issue") }
+                    if arg1 == "provider" { return BackmuxHost.call_i32_cstr(host.show_help, c"provider") }
+                    if arg1 == "models" { return BackmuxHost.call_i32_cstr(host.show_help, c"models") }
+                    if arg1 == "api" { return BackmuxHost.call_i32_cstr(host.show_help, c"api") }
+                    if arg1 == "web" { return BackmuxHost.call_i32_cstr(host.show_help, c"web") }
+                    if arg1 == "peer" { return BackmuxHost.call_i32_cstr(host.show_help, c"peer") }
+                    if arg1 == "acp" { return BackmuxHost.call_i32_cstr(host.show_help, c"acp") }
+                    if arg1 == "console" { return BackmuxHost.call_i32_cstr(host.show_help, c"console") }
                 }
-                return BackmuxHost.run_operations(argc, argv_raw)
+                return BackmuxHost.call_i32_argv(host.run_operations, argc, argv_raw)
             }
         }
 
-        // All remaining 48 CLI commands, bare `backmux` TUI launch, and `history-test` (`argc == 1`).
-        BackmuxHost.cli_main(argc, argv_raw)
+        BackmuxHost.call_i32_argv(host.cli_main, argc, argv_raw)
     }
 }
 

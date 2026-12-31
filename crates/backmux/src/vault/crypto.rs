@@ -1,16 +1,14 @@
 //! Key derivation (HKDF-SHA256), locked key storage (`mlock`), and
-//! XChaCha20-Poly1305 authenticated encryption for the secrets vault.
+//! XChaCha20-Poly1305 authenticated encryption for the secrets vault,
+//! executed inside pure-Blood `backmux.vault` (`Secret<[u8; 32]>`).
 
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
-use hkdf::Hkdf;
 use rand::rngs::OsRng;
 use rand::RngCore;
-use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::blood_ffi;
 use crate::vault::machine_id::AccountIdentity;
-use crate::vault::{VaultError, MAGIC};
+use crate::vault::VaultError;
 
 pub const SALT_LEN: usize = 16;
 pub const NONCE_LEN: usize = 24;
@@ -38,32 +36,36 @@ unsafe impl Send for LockedKey {}
 unsafe impl Sync for LockedKey {}
 
 impl LockedKey {
-    /// Derives a vault key with HKDF-SHA256 from machine ID, numeric UID,
-    /// username, domain separator `"backmux-vault-v1"`, and the 16-byte salt.
+    /// Derives a vault key with Blood's linear-`Secret` HKDF-SHA256 from
+    /// machine ID, numeric UID, username, domain separator `"backmux-vault-v1"`,
+    /// and the 16-byte salt.
     pub fn derive(
         machine_id: &str,
         account: &AccountIdentity,
         salt: &[u8; SALT_LEN],
     ) -> Result<Self, VaultError> {
-        let mut ikm = Zeroizing::new(Vec::with_capacity(
-            4 + machine_id.len() + 4 + 4 + account.username.len(),
-        ));
-        ikm.extend_from_slice(&(machine_id.len() as u32).to_le_bytes());
-        ikm.extend_from_slice(machine_id.as_bytes());
-        ikm.extend_from_slice(&account.uid.to_le_bytes());
-        ikm.extend_from_slice(&(account.username.len() as u32).to_le_bytes());
-        ikm.extend_from_slice(account.username.as_bytes());
-
-        let hk = Hkdf::<Sha256>::new(Some(salt), &ikm);
+        let mut okm = Zeroizing::new([0u8; KEY_LEN]);
+        let rc = unsafe {
+            blood_ffi::bm_blood_vault_derive_key(
+                machine_id.as_ptr(),
+                machine_id.len(),
+                account.uid,
+                account.username.as_ptr(),
+                account.username.len(),
+                salt.as_ptr(),
+                salt.len(),
+                okm.as_mut_ptr(),
+                okm.len(),
+            )
+        };
+        if rc != 0 {
+            return Err(VaultError::Internal("Blood HKDF-SHA256 key derivation failed".to_string()));
+        }
 
         #[cfg(unix)]
         {
             let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            let page_len = if page_size > 0 {
-                page_size as usize
-            } else {
-                4096
-            };
+            let page_len = if page_size > 0 { page_size as usize } else { 4096 };
             let raw = unsafe {
                 libc::mmap(
                     std::ptr::null_mut(),
@@ -79,15 +81,7 @@ impl LockedKey {
             }
             let locked = unsafe { libc::mlock(raw, page_len) == 0 };
             let ptr = raw.cast::<[u8; KEY_LEN]>();
-            let key = Self {
-                ptr,
-                page_len,
-                locked,
-            };
-            let mut okm = Zeroizing::new([0u8; KEY_LEN]);
-            hk.expand(DOMAIN_SEPARATOR, &mut *okm)
-                .map_err(|_| VaultError::Internal("HKDF-SHA256 expansion failed".to_string()))?;
-            // SAFETY: `ptr` points to a fresh writable page of at least `KEY_LEN` bytes.
+            let key = Self { ptr, page_len, locked };
             unsafe {
                 (*key.ptr).copy_from_slice(&*okm);
             }
@@ -96,9 +90,6 @@ impl LockedKey {
 
         #[cfg(not(unix))]
         {
-            let mut okm = Zeroizing::new([0u8; KEY_LEN]);
-            hk.expand(DOMAIN_SEPARATOR, &mut *okm)
-                .map_err(|_| VaultError::Internal("HKDF-SHA256 expansion failed".to_string()))?;
             Ok(Self { bytes: Box::new(*okm) })
         }
     }
@@ -106,7 +97,6 @@ impl LockedKey {
     pub fn as_bytes(&self) -> &[u8; KEY_LEN] {
         #[cfg(unix)]
         {
-            // SAFETY: `ptr` is valid for the lifetime of `LockedKey`.
             unsafe { &*self.ptr }
         }
         #[cfg(not(unix))]
@@ -120,7 +110,6 @@ impl Drop for LockedKey {
     fn drop(&mut self) {
         #[cfg(unix)]
         {
-            // SAFETY: `ptr` points to our dedicated `mmap` page of `page_len` bytes.
             unsafe {
                 (*self.ptr).zeroize();
                 if self.locked {
@@ -148,55 +137,70 @@ pub fn random_nonce() -> [u8; NONCE_LEN] {
     nonce
 }
 
-fn header_aad(salt: &[u8; SALT_LEN]) -> [u8; 4 + SALT_LEN] {
-    let mut aad = [0u8; 4 + SALT_LEN];
-    aad[..4].copy_from_slice(MAGIC);
-    aad[4..].copy_from_slice(salt);
-    aad
-}
-
-/// Encrypts `plaintext` with XChaCha20-Poly1305 using a fresh random 24-byte
-/// nonce and the vault header (`BMV1 || salt`) as associated data.
+/// Encrypts `plaintext` with Blood's linear-`Secret` XChaCha20-Poly1305 using a
+/// fresh random 24-byte nonce and the vault header (`BMV1 || salt`) as AAD.
 pub fn encrypt(
     key: &LockedKey,
     salt: &[u8; SALT_LEN],
     plaintext: &[u8],
 ) -> Result<([u8; NONCE_LEN], Vec<u8>), VaultError> {
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(key.as_bytes()));
     let nonce_bytes = random_nonce();
-    let nonce = XNonce::from_slice(&nonce_bytes);
-    let aad = header_aad(salt);
-    let ciphertext = cipher
-        .encrypt(
-            nonce,
-            Payload {
-                msg: plaintext,
-                aad: &aad,
-            },
+    let mut ciphertext = vec![0u8; plaintext.len() + TAG_LEN];
+    let mut out_len = 0u64;
+    let rc = unsafe {
+        blood_ffi::bm_blood_vault_aead_encrypt(
+            key.as_bytes().as_ptr(),
+            KEY_LEN,
+            salt.as_ptr(),
+            SALT_LEN,
+            nonce_bytes.as_ptr(),
+            NONCE_LEN,
+            plaintext.as_ptr(),
+            plaintext.len(),
+            ciphertext.as_mut_ptr(),
+            ciphertext.len(),
+            &mut out_len,
         )
-        .map_err(|_| VaultError::Internal("vault encryption failed".to_string()))?;
+    };
+    if rc != 0 {
+        return Err(VaultError::Internal("vault encryption failed".to_string()));
+    }
+    ciphertext.truncate(out_len as usize);
     Ok((nonce_bytes, ciphertext))
 }
 
-/// Decrypts `ciphertext` with XChaCha20-Poly1305, returning a zeroizing buffer.
+/// Decrypts `ciphertext` with Blood's linear-`Secret` XChaCha20-Poly1305,
+/// returning a zeroizing buffer.
 pub fn decrypt(
     key: &LockedKey,
     salt: &[u8; SALT_LEN],
     nonce_bytes: &[u8; NONCE_LEN],
     ciphertext: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, VaultError> {
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(key.as_bytes()));
-    let nonce = XNonce::from_slice(nonce_bytes);
-    let aad = header_aad(salt);
-    let plaintext = cipher
-        .decrypt(
-            nonce,
-            Payload {
-                msg: ciphertext,
-                aad: &aad,
-            },
+    if ciphertext.len() < TAG_LEN {
+        return Err(VaultError::DecryptionFailed);
+    }
+    let mut plaintext = vec![0u8; ciphertext.len() - TAG_LEN];
+    let mut out_len = 0u64;
+    let rc = unsafe {
+        blood_ffi::bm_blood_vault_aead_decrypt(
+            key.as_bytes().as_ptr(),
+            KEY_LEN,
+            salt.as_ptr(),
+            SALT_LEN,
+            nonce_bytes.as_ptr(),
+            NONCE_LEN,
+            ciphertext.as_ptr(),
+            ciphertext.len(),
+            plaintext.as_mut_ptr(),
+            plaintext.len(),
+            &mut out_len,
         )
-        .map_err(|_| VaultError::DecryptionFailed)?;
+    };
+    if rc != 0 {
+        return Err(VaultError::DecryptionFailed);
+    }
+    plaintext.truncate(out_len as usize);
     Ok(Zeroizing::new(plaintext))
 }
 

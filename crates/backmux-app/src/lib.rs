@@ -283,28 +283,30 @@ mod entry {
         }
     }
 
-    /// Executable entry point: delegates immediately to Blood's `bm_blood_main`.
+    /// Executable entry point: activates Blood VT and delegates immediately to Blood's `bm_blood_main`.
     #[cfg(not(test))]
     #[no_mangle]
     unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
-        super::blood_abi::bm_blood_main(argc, argv as usize as u64)
-    }
-
-    // In `cargo test`, C host objects are not linked; satisfy `BackmuxHost` externs.
-    #[cfg(test)]
-    #[no_mangle]
-    extern "C" fn backmux_platform_init_resolver() -> c_int {
-        0
-    }
-    #[cfg(test)]
-    #[no_mangle]
-    extern "C" fn backmux_cli_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
-        0
-    }
-    #[cfg(test)]
-    #[no_mangle]
-    extern "C" fn backmux_show_help(_topic: *const c_char) -> c_int {
-        0
+        extern "C" {
+            fn backmux_platform_init_resolver() -> c_int;
+            fn backmux_cli_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+            fn backmux_show_help(topic: *const c_char) -> c_int;
+            fn backmux_screen_enable_blood_vt();
+        }
+        backmux_screen_enable_blood_vt();
+        let host = super::blood_abi::BmHostFns {
+            init_resolver: backmux_platform_init_resolver as *const () as usize as u64,
+            cli_main: backmux_cli_main as *const () as usize as u64,
+            show_help: backmux_show_help as *const () as usize as u64,
+            sanitize_stdio_and_locale: bm_rust_sanitize_stdio_and_locale as *const () as usize as u64,
+            capture_self_bin: bm_rust_capture_self_bin as *const () as usize as u64,
+            init_services: bm_rust_init_services as *const () as usize as u64,
+            try_askpass: bm_rust_try_askpass as *const () as usize as u64,
+            try_worker: bm_rust_try_worker as *const () as usize as u64,
+            run_export: bm_rust_run_export_cli as *const () as usize as u64,
+            run_operations: bm_rust_run_operations_cli as *const () as usize as u64,
+        };
+        super::blood_abi::bm_blood_main(argc, argv as usize as u64, &host)
     }
 }
 

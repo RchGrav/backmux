@@ -237,6 +237,66 @@ pub fn seal_bmv1(
     std.bytes.Bytes.into_vec(move out)
 }
 
+/// Encrypt raw plaintext using a caller-provided 32-byte key (wrapped in linear `Secret<[u8; 32]>`
+/// and wiped before return) with `BMV1 || salt` as AAD. Returns ciphertext + 16-byte tag.
+pub fn encrypt_raw_aead(
+    key_in: [u8],
+    salt: [u8; 16],
+    nonce: [u8; 24],
+    plaintext: [u8],
+) -> Vec<u8> fails { VaultError } {
+    if key_in.len() != KEY_LEN { fail VaultError.InvalidArg }
+    let raw_k: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 32u64 { raw_k[i] = key_in[i]; i += 1u64 }
+    let key: std.crypto.Secret<[u8; 32]> = std.crypto.Secret.new<[u8; 32]>(move raw_k)
+    let aad: [u8; 20] = header_aad(salt)
+    let res: Option<Vec<u8>> = try {
+        Option.Some(xchacha20_poly1305_seal(key, nonce, aad, plaintext)?)
+    } catch {
+        VaultError.CryptoInternal => Option.None,
+        VaultError.DecryptionFailed => Option.None,
+        VaultError.Corrupt => Option.None,
+        VaultError.InvalidArg => Option.None,
+        VaultError.Io => Option.None,
+    }
+    std.crypto.Secret.wipe(move key)
+    match move res {
+        .Some(ct) => ct,
+        .None => fail VaultError.CryptoInternal,
+    }
+}
+
+/// Decrypt raw ciphertext+tag using a caller-provided 32-byte key (wrapped in linear `Secret<[u8; 32]>`
+/// and wiped before return) with `BMV1 || salt` as AAD.
+pub fn decrypt_raw_aead(
+    key_in: [u8],
+    salt: [u8; 16],
+    nonce: [u8; 24],
+    ciphertext: [u8],
+) -> Vec<u8> fails { VaultError } {
+    if key_in.len() != KEY_LEN { fail VaultError.InvalidArg }
+    let raw_k: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 32u64 { raw_k[i] = key_in[i]; i += 1u64 }
+    let key: std.crypto.Secret<[u8; 32]> = std.crypto.Secret.new<[u8; 32]>(move raw_k)
+    let aad: [u8; 20] = header_aad(salt)
+    let res: Option<Vec<u8>> = try {
+        Option.Some(xchacha20_poly1305_open(key, nonce, aad, ciphertext)?)
+    } catch {
+        VaultError.CryptoInternal => Option.None,
+        VaultError.DecryptionFailed => Option.None,
+        VaultError.Corrupt => Option.None,
+        VaultError.InvalidArg => Option.None,
+        VaultError.Io => Option.None,
+    }
+    std.crypto.Secret.wipe(move key)
+    match move res {
+        .Some(pt) => pt,
+        .None => fail VaultError.DecryptionFailed,
+    }
+}
+
 /// Open a `BMV1` vault blob using `machine_id` + `account`, wiping the derived linear key before return.
 pub fn open_bmv1(
     machine_id: str,

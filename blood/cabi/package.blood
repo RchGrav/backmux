@@ -10,11 +10,13 @@ Package {
         Dep { name: "backmux.vault", caps: [.Fs, .Random, .Env] }
         Dep { name: "backmux.shim", caps: [] }
         Dep { name: "backmux.pinot", caps: [] }
+        Dep { name: "backmux.screen", caps: [] }
+        Dep { name: "vt", caps: [] }
         Dep { name: "backmux.todo", caps: [] }
         Dep { name: "backmux.store", caps: [] }
         Dep { name: "bt", caps: [] }
     ]
     ffi: Ffi {
-        symbols: ["bm_*", "backmux_*"]
+        symbols: ["bm_*", "backmux_*", "@indirect"]
     }
 }

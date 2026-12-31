@@ -14,6 +14,7 @@ use std::sync::{
 pub(crate) const MAX_TAP_EVENTS: usize = 4096;
 pub(crate) const MAX_TAP_ACTIONS: usize = 512;
 pub(crate) const MAX_TAP_ACTION_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_BLOOD_CHUNKS: usize = 64;
 
 pub enum TapEvent {
     Output(Vec<u8>),
@@ -70,6 +71,7 @@ pub(crate) struct TapShared {
     pub(crate) pending: AtomicUsize,
     pub(crate) actions: Mutex<ActionQueue>,
     pub(crate) size_auth: Mutex<SizeAuthority>,
+    pub(crate) blood_chunks: Mutex<VecDeque<Vec<u8>>>,
     pub(crate) to_tap_wr: i32,
     pub(crate) to_broker_wr: i32,
 }

@@ -1,11 +1,12 @@
 //! Background observer socket reactor loop (`run_tap_loop`) for `BrokerTap`.
 
 use super::broker_tap::{TapClient, MAX_TAP_CLIENTS};
-use super::broker_tap_queue::{drain_pipe, TapAction, TapEvent, TapShared};
+use super::broker_tap_queue::{drain_pipe, TapAction, TapEvent, TapShared, MAX_BLOOD_CHUNKS};
 use super::broker_tap_size::{
     broadcast_size_committed, broadcast_size_state, deliver_result, handle_legacy_ctrl_resize,
     on_client_handshake, try_consume_size_ctrl, TapSizeTracker,
 };
+use crate::pinot_blood::BloodPinotSession;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
@@ -51,6 +52,8 @@ pub(super) fn run_tap_loop(
     is_pty: bool,
 ) {
     let mut core = HolderCore::new(rows, cols, Codec::Stored, ());
+    let mut blood_pinot = BloodPinotSession::new(rows, cols, is_pty);
+    let mut blood_chunk_idx = 0u32;
     let mut writer = None;
     let mut failed = false;
     let mut clients: Vec<TapClient> = Vec::new();
@@ -65,9 +68,17 @@ pub(super) fn run_tap_loop(
             match ev {
                 TapEvent::Output(bytes) => {
                     if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
-                        failed |= !publish(&mut core, &mut clients, &mut writer);
+                        failed |= !publish(
+                            &mut core,
+                            &mut blood_pinot,
+                            &mut blood_chunk_idx,
+                            &shared,
+                            &mut clients,
+                            &mut writer,
+                        );
                         beat_deadline = None;
                     }
+                    blood_pinot.feed(&bytes);
                     feed_observer_bytes(&mut core, &bytes, is_pty);
                     if core.needs_beat_timer() && beat_deadline.is_none() {
                         beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
@@ -75,7 +86,14 @@ pub(super) fn run_tap_loop(
                 }
                 TapEvent::Pointer(events) => {
                     if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
-                        failed |= !publish(&mut core, &mut clients, &mut writer);
+                        failed |= !publish(
+                            &mut core,
+                            &mut blood_pinot,
+                            &mut blood_chunk_idx,
+                            &shared,
+                            &mut clients,
+                            &mut writer,
+                        );
                         beat_deadline = None;
                     }
                     for ev in events {
@@ -89,9 +107,17 @@ pub(super) fn run_tap_loop(
                 TapEvent::Resize(r, c) => {
                     if th::pinot::valid_terminal_size(r, c) {
                         if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
-                            failed |= !publish(&mut core, &mut clients, &mut writer);
+                            failed |= !publish(
+                                &mut core,
+                                &mut blood_pinot,
+                                &mut blood_chunk_idx,
+                                &shared,
+                                &mut clients,
+                                &mut writer,
+                            );
                             beat_deadline = None;
                         }
+                        blood_pinot.resize(r, c);
                         core.vt.on_resize(&mut core.rec, r, c);
                         core.snapshot_gen = core.snapshot_gen.saturating_add(1);
                         core.beat_dirty = true;
@@ -107,9 +133,17 @@ pub(super) fn run_tap_loop(
                 } => {
                     if th::pinot::valid_terminal_size(committed.rows, committed.cols) {
                         if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
-                            failed |= !publish(&mut core, &mut clients, &mut writer);
+                            failed |= !publish(
+                                &mut core,
+                                &mut blood_pinot,
+                                &mut blood_chunk_idx,
+                                &shared,
+                                &mut clients,
+                                &mut writer,
+                            );
                             beat_deadline = None;
                         }
+                        blood_pinot.resize(committed.rows, committed.cols);
                         core.vt.on_resize(&mut core.rec, committed.rows, committed.cols);
                         core.snapshot_gen = core.snapshot_gen.saturating_add(1);
                         core.beat_dirty = true;
@@ -137,7 +171,16 @@ pub(super) fn run_tap_loop(
                 TapEvent::Record(sink) => writer = Some(sink),
                 TapEvent::Exit(code, done) => {
                     core.vt.finish(&mut core.rec);
-                    failed |= !publish(&mut core, &mut clients, &mut writer);
+                    failed |= !publish(
+                        &mut core,
+                        &mut blood_pinot,
+                        &mut blood_chunk_idx,
+                        &shared,
+                        &mut clients,
+                        &mut writer,
+                    );
+                    let _ = blood_pinot.record_beat(core.rec.beat.saturating_add(1));
+                    seal_blood_chunk(&mut blood_pinot, &mut blood_chunk_idx, &shared, core.rec.beat);
                     if let Some(mut w) = writer.take() {
                         failed |= w.seal().is_err();
                     }
@@ -392,7 +435,14 @@ pub(super) fn run_tap_loop(
         }
 
         if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
-            failed |= !publish(&mut core, &mut clients, &mut writer);
+            failed |= !publish(
+                &mut core,
+                &mut blood_pinot,
+                &mut blood_chunk_idx,
+                &shared,
+                &mut clients,
+                &mut writer,
+            );
             beat_deadline = if core.needs_beat_timer() {
                 beat_deadline.map(|dl| dl + Duration::from_nanos(BEAT_NS))
             } else {
@@ -402,11 +452,40 @@ pub(super) fn run_tap_loop(
     }
 }
 
+fn seal_blood_chunk(
+    blood_pinot: &mut BloodPinotSession,
+    chunk_idx: &mut u32,
+    shared: &TapShared,
+    beat: u64,
+) {
+    if blood_pinot.beat_count() == 0 {
+        return;
+    }
+    if let Some(chunk) = blood_pinot.seal_chunk(1, beat * BEAT_NS, 0, *chunk_idx, 0, true) {
+        *chunk_idx = chunk_idx.saturating_add(1);
+        let mut ring = shared
+            .blood_chunks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if ring.len() >= MAX_BLOOD_CHUNKS {
+            ring.pop_front();
+        }
+        ring.push_back(chunk);
+    }
+}
+
 fn publish(
     core: &mut HolderCore<()>,
+    blood_pinot: &mut BloodPinotSession,
+    blood_chunk_idx: &mut u32,
+    shared: &TapShared,
     clients: &mut [TapClient],
     writer: &mut Option<Box<ChunkWriter>>,
 ) -> bool {
+    let _ = blood_pinot.record_beat(core.rec.beat);
+    if blood_pinot.beat_count() >= 240 {
+        seal_blood_chunk(blood_pinot, blood_chunk_idx, shared, core.rec.beat);
+    }
     let Some(frame) = core.try_commit_beat() else {
         return true;
     };

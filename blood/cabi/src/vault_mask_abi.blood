@@ -1,0 +1,261 @@
+/// C11 ABI exports for Blood vault crypto (`HKDF-SHA256` + `XChaCha20-Poly1305` with linear `Secret`)
+/// and streaming Aho-Corasick secret masking (`backmux.vault.SecretMasker` & `MaskStreamState`).
+namespace backmux.cabi
+
+@export("bm_blood_vault_derive_key")
+pub fn c_vault_derive_key(
+    machine_id: [u8],
+    uid: u32,
+    username: [u8],
+    salt_in: [u8],
+    mut out_key32: [u8],
+) -> i32 {
+    if salt_in.len() != 16u64 || out_key32.len() < 32u64 { return -1i32 }
+    let salt: [u8; 16] = [0u8; 16]
+    let i: u64 = 0u64
+    while i < 16u64 { salt[i] = salt_in[i]; i += 1u64 }
+    let mid: str = std.text.from_utf8_lossy(machine_id)
+    let acct: backmux.vault.AccountIdentity = backmux.vault.AccountIdentity {
+        uid,
+        username: std.text.from_utf8_lossy(username),
+    }
+    let key: std.crypto.Secret<[u8; 32]> = try {
+        backmux.vault.derive_vault_key(mid, acct, salt)?
+    } catch {
+        backmux.vault.VaultError.InvalidArg => return -2i32,
+        backmux.vault.VaultError.Io => return -2i32,
+        backmux.vault.VaultError.DecryptionFailed => return -2i32,
+        backmux.vault.VaultError.Corrupt => return -2i32,
+        backmux.vault.VaultError.CryptoInternal => return -2i32,
+    }
+    let view: [u8] = std.crypto.Secret.expose_bytes(key)
+    let k: u64 = 0u64
+    while k < 32u64 { out_key32[k] = view[k]; k += 1u64 }
+    std.crypto.Secret.wipe(move key)
+    0i32
+}
+
+@export("bm_blood_vault_aead_encrypt")
+pub fn c_vault_aead_encrypt(
+    key_in: [u8],
+    salt_in: [u8],
+    nonce_in: [u8],
+    plaintext: [u8],
+    mut out_ct: [u8],
+    mut out_len: u64,
+) -> i32 {
+    if key_in.len() != 32u64 || salt_in.len() != 16u64 || nonce_in.len() != 24u64 { return -1i32 }
+    let salt: [u8; 16] = [0u8; 16]
+    let i: u64 = 0u64
+    while i < 16u64 { salt[i] = salt_in[i]; i += 1u64 }
+    let nonce: [u8; 24] = [0u8; 24]
+    i = 0u64
+    while i < 24u64 { nonce[i] = nonce_in[i]; i += 1u64 }
+    let ct: Vec<u8> = try {
+        backmux.vault.encrypt_raw_aead(key_in, salt, nonce, plaintext)?
+    } catch {
+        backmux.vault.VaultError.InvalidArg => return -2i32,
+        backmux.vault.VaultError.Io => return -2i32,
+        backmux.vault.VaultError.DecryptionFailed => return -2i32,
+        backmux.vault.VaultError.Corrupt => return -2i32,
+        backmux.vault.VaultError.CryptoInternal => return -2i32,
+    }
+    out_len = ct.len()
+    if ct.len() > out_ct.len() { return -3i32 }
+    let k: u64 = 0u64
+    while k < ct.len() { out_ct[k] = ct[k]; k += 1u64 }
+    0i32
+}
+
+@export("bm_blood_vault_aead_decrypt")
+pub fn c_vault_aead_decrypt(
+    key_in: [u8],
+    salt_in: [u8],
+    nonce_in: [u8],
+    ciphertext: [u8],
+    mut out_pt: [u8],
+    mut out_len: u64,
+) -> i32 {
+    if key_in.len() != 32u64 || salt_in.len() != 16u64 || nonce_in.len() != 24u64 { return -1i32 }
+    let salt: [u8; 16] = [0u8; 16]
+    let i: u64 = 0u64
+    while i < 16u64 { salt[i] = salt_in[i]; i += 1u64 }
+    let nonce: [u8; 24] = [0u8; 24]
+    i = 0u64
+    while i < 24u64 { nonce[i] = nonce_in[i]; i += 1u64 }
+    let pt: Vec<u8> = try {
+        backmux.vault.decrypt_raw_aead(key_in, salt, nonce, ciphertext)?
+    } catch {
+        backmux.vault.VaultError.InvalidArg => return -2i32,
+        backmux.vault.VaultError.Io => return -2i32,
+        backmux.vault.VaultError.DecryptionFailed => return -2i32,
+        backmux.vault.VaultError.Corrupt => return -2i32,
+        backmux.vault.VaultError.CryptoInternal => return -2i32,
+    }
+    out_len = pt.len()
+    if pt.len() > out_pt.len() { return -3i32 }
+    let k: u64 = 0u64
+    while k < pt.len() { out_pt[k] = pt[k]; k += 1u64 }
+    0i32
+}
+
+/// Build an immutable Aho-Corasick `SecretMasker` from packed `[u32 name_len][name][u32 val_len][val]...`.
+@export("bm_blood_masker_new")
+pub fn c_masker_new(packed: [u8]) -> u64 {
+    let entries: Vec<backmux.vault.SecretEntry> = Vec.new<backmux.vault.SecretEntry>()
+    let pos: u64 = 0u64
+    while pos + 4u64 <= packed.len() {
+        let nlen: u64 = packed[pos].to_u64()
+            | (packed[pos + 1u64].to_u64() << 8u64)
+            | (packed[pos + 2u64].to_u64() << 16u64)
+            | (packed[pos + 3u64].to_u64() << 24u64)
+        pos += 4u64
+        if pos + nlen + 4u64 > packed.len() { break }
+        let name: str = std.text.from_utf8_lossy(packed[pos..(pos + nlen)])
+        pos += nlen
+        let vlen: u64 = packed[pos].to_u64()
+            | (packed[pos + 1u64].to_u64() << 8u64)
+            | (packed[pos + 2u64].to_u64() << 16u64)
+            | (packed[pos + 3u64].to_u64() << 24u64)
+        pos += 4u64
+        if pos + vlen > packed.len() { break }
+        let value: str = std.text.from_utf8_lossy(packed[pos..(pos + vlen)])
+        pos += vlen
+        entries.push(backmux.vault.SecretEntry { name, value })
+    }
+    let m: backmux.vault.SecretMasker = backmux.vault.SecretMasker.from_entries(entries)
+    match std.hot.try_box_new_shared(move m) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_blood_masker_free")
+pub fn c_masker_free(h: u64) {
+    if h != 0u64 { let _ = std.hot.try_box_drop<backmux.vault.SecretMasker>(h) }
+}
+
+@export("bm_blood_masker_is_empty")
+pub fn c_masker_is_empty(h: u64) -> bool {
+    if h == 0u64 { return true }
+    std.hot.try_with_box<backmux.vault.SecretMasker, bool>(h, |m| m.is_empty()) ?? true
+}
+
+@export("bm_blood_masker_max_pattern_len")
+pub fn c_masker_max_pattern_len(h: u64) -> u64 {
+    if h == 0u64 { return 0u64 }
+    std.hot.try_with_box<backmux.vault.SecretMasker, u64>(h, |m| m.max_pattern_len()) ?? 0u64
+}
+
+/// Write disjoint `(start, end)` pairs into `out_pairs` (2 `u64`s per match).
+/// Always sets `out_u64_count` to total `u64`s required (`2 * num_matches`). Returns 0 on success, -1 if buffer too small.
+@export("bm_blood_masker_match_ranges")
+pub fn c_masker_match_ranges(h: u64, input: [u8], mut out_pairs: [u64], mut out_u64_count: u64) -> i32 {
+    if h == 0u64 { out_u64_count = 0u64; return 0i32 }
+    let flat: Vec<u64> = std.hot.try_with_box<backmux.vault.SecretMasker, Vec<u64>>(h, |m| {
+        m.match_ranges_flat(input)
+    }) ?? Vec.new<u64>()
+    out_u64_count = flat.len()
+    if flat.len() > out_pairs.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < flat.len() { out_pairs[i] = flat[i]; i += 1u64 }
+    0i32
+}
+
+/// Mask `input` into `out_buf`. Always sets `out_len` to exact masked length.
+/// Returns 0 on success, -1 if `out_buf` is too small (caller reallocates and retries).
+@export("bm_blood_masker_apply")
+pub fn c_masker_apply(h: u64, input: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {
+    if h == 0u64 {
+        out_len = input.len()
+        if input.len() > out_buf.len() { return -1i32 }
+        let i: u64 = 0u64
+        while i < input.len() { out_buf[i] = input[i]; i += 1u64 }
+        return 0i32
+    }
+    let masked: Vec<u8> = std.hot.try_with_box<backmux.vault.SecretMasker, Vec<u8>>(h, |m| {
+        m.mask_bytes(input)
+    }) ?? Vec.new<u8>()
+    out_len = masked.len()
+    if masked.len() > out_buf.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < masked.len() { out_buf[i] = masked[i]; i += 1u64 }
+    0i32
+}
+
+/// Run one streaming `MaskStreamState.push_with` step using caller-owned pending buffer.
+/// Writes emitted bytes into `out_buf` (`out_len`), updated pending into `out_pending` (`out_pending_len`),
+/// and updated `masked_prefix` into `out_masked_prefix`. Returns 0 on success, -1 if either out buffer too small.
+@export("bm_blood_mask_stream_push")
+pub fn c_mask_stream_push(
+    masker_h: u64,
+    pending_in: [u8],
+    masked_prefix_in: u64,
+    chunk: [u8],
+    mut out_buf: [u8],
+    mut out_len: u64,
+    mut out_pending: [u8],
+    mut out_pending_len: u64,
+    mut out_masked_prefix: u64,
+) -> i32 {
+    if masker_h == 0u64 {
+        out_len = chunk.len()
+        out_pending_len = 0u64
+        out_masked_prefix = 0u64
+        if chunk.len() > out_buf.len() { return -1i32 }
+        let i: u64 = 0u64
+        while i < chunk.len() { out_buf[i] = chunk[i]; i += 1u64 }
+        return 0i32
+    }
+    let res: (Vec<u8>, Vec<u8>, u64) = std.hot.try_with_box<backmux.vault.SecretMasker, (Vec<u8>, Vec<u8>, u64)>(masker_h, |m| {
+        let pvec: Vec<u8> = Vec.with_capacity<u8>(pending_in.len() + chunk.len())
+        let pi: u64 = 0u64
+        while pi < pending_in.len() { pvec.push(pending_in[pi]); pi += 1u64 }
+        let st: backmux.vault.MaskStreamState = backmux.vault.MaskStreamState {
+            pending: move pvec,
+            masked_prefix: masked_prefix_in,
+        }
+        let emitted: Vec<u8> = st.push_with(m, chunk)
+        (move emitted, move st.pending, st.masked_prefix)
+    }) ?? (Vec.new<u8>(), Vec.new<u8>(), 0u64)
+    let (emitted, new_pending, new_mp) = res
+    out_len = emitted.len()
+    out_pending_len = new_pending.len()
+    out_masked_prefix = new_mp
+    if emitted.len() > out_buf.len() || new_pending.len() > out_pending.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < emitted.len() { out_buf[i] = emitted[i]; i += 1u64 }
+    let j: u64 = 0u64
+    while j < new_pending.len() { out_pending[j] = new_pending[j]; j += 1u64 }
+    0i32
+}
+
+/// Flush remaining streaming buffer at EOF (`MaskStreamState.finish_with`).
+@export("bm_blood_mask_stream_finish")
+pub fn c_mask_stream_finish(
+    masker_h: u64,
+    pending_in: [u8],
+    masked_prefix_in: u64,
+    mut out_buf: [u8],
+    mut out_len: u64,
+) -> i32 {
+    if masker_h == 0u64 || pending_in.len() == 0u64 {
+        out_len = 0u64
+        return 0i32
+    }
+    let emitted: Vec<u8> = std.hot.try_with_box<backmux.vault.SecretMasker, Vec<u8>>(masker_h, |m| {
+        let pvec: Vec<u8> = Vec.with_capacity<u8>(pending_in.len())
+        let pi: u64 = 0u64
+        while pi < pending_in.len() { pvec.push(pending_in[pi]); pi += 1u64 }
+        let st: backmux.vault.MaskStreamState = backmux.vault.MaskStreamState {
+            pending: move pvec,
+            masked_prefix: masked_prefix_in,
+        }
+        st.finish_with(m)
+    }) ?? Vec.new<u8>()
+    out_len = emitted.len()
+    if emitted.len() > out_buf.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < emitted.len() { out_buf[i] = emitted[i]; i += 1u64 }
+    0i32
+}

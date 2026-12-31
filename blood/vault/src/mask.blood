@@ -48,6 +48,23 @@ pub fn SecretMasker.is_empty(m: SecretMasker) -> bool {
     m.patterns.len() == 0u64
 }
 
+pub fn SecretMasker.max_pattern_len(m: SecretMasker) -> u64 {
+    m.max_pattern_len
+}
+
+/// Return flattened `[start0, end0, start1, end1, ...]` disjoint merged match byte offsets.
+pub fn SecretMasker.match_ranges_flat(m: SecretMasker, input: [u8]) -> Vec<u64> {
+    let spans: Vec<MatchSpan> = m.merged_matches(input)
+    let out: Vec<u64> = Vec.with_capacity<u64>(spans.len() * 2u64)
+    let i: u64 = 0u64
+    while i < spans.len() {
+        out.push(spans[i].start)
+        out.push(spans[i].end)
+        i += 1u64
+    }
+    out
+}
+
 /// Build an overlapping Aho-Corasick masker from `SecretEntry` pairs.
 pub fn SecretMasker.from_entries(entries: [SecretEntry]) -> SecretMasker {
     let patterns: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
@@ -288,23 +305,30 @@ priv fn longest_prefix_suffix_match(m: SecretMasker, tail: [u8]) -> Option<(u64,
     .None
 }
 
-/// Stateful streaming masker handling secrets split across arbitrary chunk boundaries.
-pub struct MaskStream {
-    pub masker: SecretMasker,
-    pending: Vec<u8>,
-    masked_prefix: u64 = 0u64,
+/// Stateless-masker streaming buffer that shares an immutable `SecretMasker` across streams.
+pub struct MaskStreamState {
+    pub pending: Vec<u8>,
+    pub masked_prefix: u64 = 0u64,
 }
 
-pub fn MaskStream.new(move masker: SecretMasker) -> MaskStream {
-    MaskStream {
-        masker: move masker,
-        pending: Vec.new<u8>(),
-        masked_prefix: 0u64,
-    }
+pub fn MaskStreamState.new() -> MaskStreamState {
+    MaskStreamState { pending: Vec.new<u8>(), masked_prefix: 0u64 }
 }
 
-pub fn MaskStream.push(mut st: MaskStream, chunk: [u8]) -> Vec<u8> {
-    if st.masker.is_empty() {
+pub fn MaskStreamState.unemitted_pending(st: MaskStreamState) -> [u8] {
+    if st.masked_prefix >= st.pending.len() { return st.pending.view_of()[0u64..0u64] }
+    st.pending.view_of()[st.masked_prefix..st.pending.len()]
+}
+
+pub fn MaskStreamState.wipe(mut st: MaskStreamState) {
+    let wi: u64 = 0u64
+    while wi < st.pending.len() { st.pending[wi] = 0u8; wi += 1u64 }
+    st.pending.clear()
+    st.masked_prefix = 0u64
+}
+
+pub fn MaskStreamState.push_with(mut st: MaskStreamState, m: SecretMasker, chunk: [u8]) -> Vec<u8> {
+    if m.is_empty() {
         let copy: Vec<u8> = Vec.with_capacity<u8>(chunk.len())
         let i: u64 = 0u64
         while i < chunk.len() { copy.push(chunk[i]); i += 1u64 }
@@ -315,8 +339,8 @@ pub fn MaskStream.push(mut st: MaskStream, chunk: [u8]) -> Vec<u8> {
     let ci: u64 = 0u64
     while ci < chunk.len() { st.pending.push(chunk[ci]); ci += 1u64 }
 
-    let spans: Vec<MatchSpan> = st.masker.merged_matches(st.pending.view_of())
-    let tail_prefix_len: u64 = match longest_prefix_suffix_match(st.masker, st.pending.view_of()) {
+    let spans: Vec<MatchSpan> = m.merged_matches(st.pending.view_of())
+    let tail_prefix_len: u64 = match longest_prefix_suffix_match(m, st.pending.view_of()) {
         .Some((l, _)) => l,
         .None => 0u64,
     }
@@ -334,7 +358,7 @@ pub fn MaskStream.push(mut st: MaskStream, chunk: [u8]) -> Vec<u8> {
             continue
         }
         if sp.start > cursor { out.push_bytes(st.pending.view_of()[cursor..sp.start]) }
-        out.push_bytes(st.masker.replacements[sp.pat].view_of())
+        out.push_bytes(m.replacements[sp.pat].view_of())
         cursor = sp.end
         si += 1u64
     }
@@ -351,7 +375,6 @@ pub fn MaskStream.push(mut st: MaskStream, chunk: [u8]) -> Vec<u8> {
             st.pending[ri] = st.pending[tps + ri]
             ri += 1u64
         }
-        // Wipe shifted tail before truncating
         let wi: u64 = rem
         while wi < st.pending.len() { st.pending[wi] = 0u8; wi += 1u64 }
         while st.pending.len() > rem {
@@ -362,13 +385,12 @@ pub fn MaskStream.push(mut st: MaskStream, chunk: [u8]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-/// Flush remaining bytes at EOF; masks held partial prefixes >= 4 bytes, passes 1–3 bytes plain, and wipes pending.
-pub fn MaskStream.finish(mut st: MaskStream) -> Vec<u8> {
+pub fn MaskStreamState.finish_with(mut st: MaskStreamState, m: SecretMasker) -> Vec<u8> {
     if st.pending.len() == 0u64 {
-        st.masked_prefix = 0u64
+        st.wipe()
         return Vec.new<u8>()
     }
-    let spans: Vec<MatchSpan> = st.masker.merged_matches(st.pending.view_of())
+    let spans: Vec<MatchSpan> = m.merged_matches(st.pending.view_of())
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(st.pending.len())
     let cursor: u64 = st.masked_prefix
     let si: u64 = 0u64
@@ -380,19 +402,19 @@ pub fn MaskStream.finish(mut st: MaskStream) -> Vec<u8> {
             continue
         }
         if sp.start > cursor { out.push_bytes(st.pending.view_of()[cursor..sp.start]) }
-        out.push_bytes(st.masker.replacements[sp.pat].view_of())
+        out.push_bytes(m.replacements[sp.pat].view_of())
         cursor = sp.end
         si += 1u64
     }
     if cursor < st.pending.len() {
-        match longest_prefix_suffix_match(st.masker, st.pending.view_of()) {
+        match longest_prefix_suffix_match(m, st.pending.view_of()) {
             .Some((plen, pat)) => {
                 if plen >= MIN_PARTIAL_EOF_MASK_LEN {
                     let prefix_start: u64 = st.pending.len() - plen
                     if prefix_start > cursor {
                         out.push_bytes(st.pending.view_of()[cursor..prefix_start])
                     }
-                    out.push_bytes(st.masker.replacements[pat].view_of())
+                    out.push_bytes(m.replacements[pat].view_of())
                 } else {
                     out.push_bytes(st.pending.view_of()[cursor..st.pending.len()])
                 }
@@ -400,9 +422,28 @@ pub fn MaskStream.finish(mut st: MaskStream) -> Vec<u8> {
             .None => out.push_bytes(st.pending.view_of()[cursor..st.pending.len()]),
         }
     }
-    let wi: u64 = 0u64
-    while wi < st.pending.len() { st.pending[wi] = 0u8; wi += 1u64 }
-    st.pending.clear()
-    st.masked_prefix = 0u64
+    st.wipe()
     std.bytes.Bytes.into_vec(move out)
+}
+
+/// Stateful streaming masker handling secrets split across arbitrary chunk boundaries.
+pub struct MaskStream {
+    pub masker: SecretMasker,
+    state: MaskStreamState,
+}
+
+pub fn MaskStream.new(move masker: SecretMasker) -> MaskStream {
+    MaskStream {
+        masker: move masker,
+        state: MaskStreamState.new(),
+    }
+}
+
+pub fn MaskStream.push(mut st: MaskStream, chunk: [u8]) -> Vec<u8> {
+    st.state.push_with(st.masker, chunk)
+}
+
+/// Flush remaining bytes at EOF; masks held partial prefixes >= 4 bytes, passes 1–3 bytes plain, and wipes pending.
+pub fn MaskStream.finish(mut st: MaskStream) -> Vec<u8> {
+    st.state.finish_with(st.masker)
 }

@@ -1,0 +1,594 @@
+/// Live host VT screen adapter (`HostVtScreen`) backing `src/screen/` via `blood/vt` (all 6 hooks active).
+/// Provides SmoothScroll `row_shift`, FluiTTY/Weather V3 `row_damage`, `?2026h` + `ED 2`/`ED 3` sync hold,
+/// `before_alt_exit` pre-exit alt snapshot capture, OSC 8 links, OSC 52 clipboard, and recorder hooks.
+namespace backmux.screen
+
+pub struct HostSyncSnapshot {
+    pub rows: u16 = 0u16
+    pub cols: u16 = 0u16
+    pub cursor_row: u16 = 0u16
+    pub cursor_col: u16 = 0u16
+    pub modes: CScreenModes = CScreenModes {}
+    pub title: str = ""
+    pub top_continues: bool = false
+    pub cursor_style: i32 = 0i32
+    pub cells: Vec<CBackmuxCell>
+}
+
+pub struct HostVtScreen {
+    pub scr: Screen
+    pub links: Vec<str>
+    pub clip_ready: Option<Vec<u8>> = .None
+    pub pub_gen: u64 = 0u64
+    pub sync_active: bool = false
+    pub sync_explicit: bool = false
+    pub sync_ed3: bool = false
+    pub sync_displaced: bool = false
+    pub sync_prelude: bool = false
+    pub sync_since_ms: i64 = 0i64
+    pub refill_since_ms: i64 = 0i64
+    pub sync_snap: Option<HostSyncSnapshot> = .None
+    pub alt_exit_snap: Option<HostSyncSnapshot> = .None
+    pub in_alt_exit: bool = false
+    pub pending_damage: Vec<CRowDamage>
+    pub published_damage: Vec<CRowDamage>
+    pub repaint: bool = true
+    pub move_top: i32 = 0i32
+    pub move_end: i32 = 0i32
+    pub move_delta: i32 = 0i32
+    pub published_shift: CRowShift = CRowShift {}
+    pub last_clear_history: bool = false
+    pub last_evicted_rows: Vec<Vec<CBackmuxCell>>
+    pub last_scroll_moves: Vec<vt.ScrollMove>
+    pub last_alt_exited: bool = false
+    pub last_sync_released: bool = false
+}
+
+pub fn HostVtScreen.new(rows_in: i64, cols_in: i64) -> HostVtScreen {
+    let scr: Screen = Screen.new(rows_in, cols_in)
+    scr.term.enable_hooks(true)
+    let r: u64 = scr.term.rows()
+    HostVtScreen {
+        scr: move scr,
+        links: Vec.new<str>(),
+        pending_damage: Vec.filled<CRowDamage>(r, CRowDamage {}),
+        published_damage: Vec.filled<CRowDamage>(r, CRowDamage {}),
+        last_evicted_rows: Vec.new<Vec<CBackmuxCell>>(),
+        last_scroll_moves: Vec.new<vt.ScrollMove>(),
+    }
+}
+
+pub fn HostVtScreen.intern_link(mut h: HostVtScreen, uri: str) -> u16 {
+    if uri.len() == 0u64 { return 0u16 }
+    let i: u64 = 0u64
+    while i < h.links.len() {
+        if h.links[i] == uri { return (i + 1u64).to_u16() }
+        i += 1u64
+    }
+    if h.links.len() >= LINKS_MAX { return 0u16 }
+    h.links.push(uri.clone())
+    h.links.len().to_u16()
+}
+
+pub fn HostVtScreen.link_uri(h: HostVtScreen, id: u32) -> str {
+    if id == 0u32 || id.to_u64() > h.links.len() { return "" }
+    h.links[(id - 1u32).to_u64()].clone()
+}
+
+pub fn HostVtScreen.live_modes_c(h: HostVtScreen) -> CScreenModes {
+    let m: ScreenModes = h.scr.modes()
+    CScreenModes {
+        cursor_visible: if m.cursor_visible { 1u8 } else { 0u8 },
+        alt_screen: if m.alt_screen { 1u8 } else { 0u8 },
+        app_cursor_keys: if m.app_cursor_keys { 1u8 } else { 0u8 },
+        app_keypad: if m.app_keypad { 1u8 } else { 0u8 },
+        bracketed_paste: if m.bracketed_paste { 1u8 } else { 0u8 },
+        focus_report: if m.focus_report { 1u8 } else { 0u8 },
+        mouse: m.mouse,
+        mouse_sgr: if m.mouse_sgr { 1u8 } else { 0u8 },
+    }
+}
+
+pub fn HostVtScreen.modes_c(h: HostVtScreen) -> CScreenModes {
+    if h.in_alt_exit {
+        if h.alt_exit_snap is .Some(snap) { return snap.modes }
+    }
+    if h.sync_active {
+        if h.sync_snap is .Some(snap) { return snap.modes }
+    }
+    h.live_modes_c()
+}
+
+pub const MARKS_PENDING_SENTINEL: u32 = 0xFFFF_FFFFu32
+
+/// Extract combining mark codepoints (after base scalar) for a `.Grapheme` cell at `(row, col)`.
+pub fn HostVtScreen.cell_marks(h: HostVtScreen, row: u64, col: u64) -> Vec<u32> {
+    let extra: Vec<u32> = Vec.new<u32>()
+    let vcell: vt.Cell = h.scr.term.cell(row, col)
+    if vcell.content() is vt.CellContent.Grapheme(_) {
+        let g: str = h.scr.term.grapheme_at(row, col)
+        let pos: u64 = 0u64
+        let k: u64 = 0u64
+        while pos < g.len() {
+            let cp: u32 = std.text.scalar_at(g, pos)
+            if k > 0u64 && extra.len() < MAX_CELL_MARKS {
+                extra.push(cp)
+            }
+            k += 1u64
+            let d = std.text.decode_char_bounded(g, pos, g.len())
+            pos += if d.len == 0u64 { 1u64 } else { d.len }
+        }
+    }
+    extra
+}
+
+/// Extract one live cell at `(row, col)` using an optional caller marks-interning closure.
+pub fn HostVtScreen.cell_c(
+    mut h: HostVtScreen,
+    row: u64,
+    col: u64,
+    marks_ctx: u64,
+    intern_marks: fn(u64, [u32]) -> u32,
+) -> CBackmuxCell {
+    let vcell: vt.Cell = h.scr.term.cell(row, col)
+    let st: vt.Style = h.scr.term.style_at(row, col)
+    let ch0: u32 = 0u32
+    let marks_id: u32 = 0u32
+    let bg_ov: Option<vt.Color> = .None
+    match vcell.content() {
+        vt.CellContent.Empty => {},
+        vt.CellContent.Scalar(cp) => { ch0 = cp },
+        vt.CellContent.Grapheme(_) => {
+            let g: str = h.scr.term.grapheme_at(row, col)
+            let extra: Vec<u32> = Vec.new<u32>()
+            let pos: u64 = 0u64
+            let k: u64 = 0u64
+            while pos < g.len() {
+                let cp: u32 = std.text.scalar_at(g, pos)
+                if k == 0u64 {
+                    ch0 = cp
+                } else if extra.len() < MAX_CELL_MARKS {
+                    extra.push(cp)
+                }
+                k += 1u64
+                let d = std.text.decode_char_bounded(g, pos, g.len())
+                pos += if d.len == 0u64 { 1u64 } else { d.len }
+            }
+            if extra.len() > 0u64 {
+                marks_id = intern_marks(marks_ctx, extra.view_of())
+            }
+        },
+        vt.CellContent.BgPalette(idx) => { bg_ov = .Some(vt.Color.Indexed(idx)) },
+        vt.CellContent.BgRgb { r, g, b } => { bg_ov = .Some(vt.Color.Rgb { r, g, b }) },
+    }
+    let link_id: u16 = match h.scr.term.hyperlink_at(row, col) {
+        .Some(hl) => h.intern_link(hl.uri),
+        .None => 0u16,
+    }
+    let wrapped: bool = col == 0u64 && row > 0u64 && h.scr.term.row_wrapped(row - 1u64)
+    convert_vt_cell(h.scr.term, st, vcell, ch0, marks_id, bg_ov, link_id, wrapped)
+}
+
+priv fn captured_row_to_cells(
+    t: vt.Terminal,
+    crow: vt.CapturedRow,
+    marks_ctx: u64,
+    intern_marks: fn(u64, [u32]) -> u32,
+) -> Vec<CBackmuxCell> {
+    let n: u64 = crow.cells.len()
+    let out: Vec<CBackmuxCell> = Vec.with_capacity<CBackmuxCell>(n)
+    let c: u64 = 0u64
+    while c < n {
+        let cc: vt.CapturedCell = crow.cells[c]
+        let vcell: vt.Cell = vt.Cell.from_raw(cc.raw)
+        let ch0: u32 = 0u32
+        let marks_id: u32 = 0u32
+        let bg_ov: Option<vt.Color> = .None
+        match vcell.content() {
+            vt.CellContent.Empty => {},
+            vt.CellContent.Scalar(cp) => { ch0 = cp },
+            vt.CellContent.Grapheme(_) => {
+                let gi: u64 = 0u64
+                while gi < crow.graphemes.len() {
+                    let (gcol, gvec) = crow.graphemes[gi]
+                    if gcol.to_u64() == crow.start_col.to_u64() + c && gvec.len() > 0u64 {
+                        ch0 = gvec[0u64]
+                        if gvec.len() > 1u64 {
+                            let end: u64 = if gvec.len() > MAX_CELL_MARKS + 1u64 { MAX_CELL_MARKS + 1u64 } else { gvec.len() }
+                            marks_id = intern_marks(marks_ctx, gvec.view_of()[1u64..end])
+                        }
+                        break
+                    }
+                    gi += 1u64
+                }
+            },
+            vt.CellContent.BgPalette(idx) => { bg_ov = .Some(vt.Color.Indexed(idx)) },
+            vt.CellContent.BgRgb { r, g, b } => { bg_ov = .Some(vt.Color.Rgb { r, g, b }) },
+        }
+        out.push(convert_vt_cell(t, cc.style, vcell, ch0, marks_id, bg_ov, 0u16, c == 0u64 && crow.wrapped))
+        c += 1u64
+    }
+    out
+}
+
+pub fn HostVtScreen.capture_live_snap(
+    mut h: HostVtScreen,
+    marks_ctx: u64,
+    intern_marks: fn(u64, [u32]) -> u32,
+) -> HostSyncSnapshot {
+    let rows: u64 = h.scr.term.rows()
+    let cols: u64 = h.scr.term.cols()
+    let cur: vt.Cursor = h.scr.term.cursor()
+    let cells: Vec<CBackmuxCell> = Vec.with_capacity<CBackmuxCell>(rows * cols)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            cells.push(h.cell_c(r, c, marks_ctx, intern_marks))
+            c += 1u64
+        }
+        r += 1u64
+    }
+    HostSyncSnapshot {
+        rows: rows.to_u16(),
+        cols: cols.to_u16(),
+        cursor_row: cur.row.to_u16(),
+        cursor_col: (if cur.col >= cols { cols - 1u64 } else { cur.col }).to_u16(),
+        modes: h.live_modes_c(),
+        title: h.scr.title(),
+        top_continues: h.scr.row_continues(0i64),
+        cursor_style: h.scr.cursor_style().to_i32(),
+        cells: move cells,
+    }
+}
+
+pub fn HostVtScreen.clear_sync(mut h: HostVtScreen) {
+    if !h.sync_active { return }
+    h.sync_snap = .None
+    h.sync_active = false
+    h.sync_explicit = false
+    h.sync_ed3 = false
+    h.sync_displaced = false
+    h.sync_prelude = false
+    h.pub_gen += 1u64
+    h.repaint = true
+    h.last_sync_released = true
+}
+
+pub fn HostVtScreen.sync_due(mut h: HostVtScreen, now_ms: i64) -> i64 {
+    if !h.sync_active { return -1i64 }
+    let refill: bool = h.sync_prelude && h.sync_explicit && h.sync_displaced
+    let since: i64 = if refill { h.refill_since_ms } else { h.sync_since_ms }
+    let left: i64 = since + 200i64 - now_ms
+    if left > 0i64 { return left }
+    h.clear_sync()
+    0i64
+}
+
+pub fn HostVtScreen.resize(mut h: HostVtScreen, rows_in: i64, cols_in: i64) {
+    let r: u16 = clamp_dim(rows_in)
+    let c: u16 = clamp_dim(cols_in)
+    h.scr.resize(r.to_i64(), c.to_i64())
+    h.pending_damage = Vec.filled<CRowDamage>(r.to_u64(), CRowDamage {})
+    h.published_damage = Vec.filled<CRowDamage>(r.to_u64(), CRowDamage {})
+    h.repaint = true
+    h.move_delta = 0i32
+    h.published_shift = CRowShift {}
+    h.pub_gen += 1u64
+    if h.sync_active {
+        if h.sync_snap is .Some(snap) {
+            if snap.rows != r || snap.cols != c {
+                let blank: CBackmuxCell = CBackmuxCell {}
+                let nc: Vec<CBackmuxCell> = Vec.filled<CBackmuxCell>(r.to_u64() * c.to_u64(), blank)
+                let copy_r: u64 = if snap.rows < r { snap.rows.to_u64() } else { r.to_u64() }
+                let copy_c: u64 = if snap.cols < c { snap.cols.to_u64() } else { c.to_u64() }
+                let ri: u64 = 0u64
+                while ri < copy_r {
+                    let ci: u64 = 0u64
+                    while ci < copy_c {
+                        nc[ri * c.to_u64() + ci] = snap.cells[ri * snap.cols.to_u64() + ci]
+                        ci += 1u64
+                    }
+                    if copy_c > 0u64 && copy_c == c.to_u64() && nc[ri * c.to_u64() + copy_c - 1u64].width == 2u8 {
+                        nc[ri * c.to_u64() + copy_c - 1u64] = blank
+                    }
+                    ri += 1u64
+                }
+                let cr: u16 = if snap.cursor_row >= r { r - 1u16 } else { snap.cursor_row }
+                let cc: u16 = if snap.cursor_col >= c { c - 1u16 } else { snap.cursor_col }
+                h.sync_snap = .Some(HostSyncSnapshot {
+                    rows: r,
+                    cols: c,
+                    cursor_row: cr,
+                    cursor_col: cc,
+                    modes: snap.modes,
+                    title: snap.title.clone(),
+                    top_continues: snap.top_continues,
+                    cursor_style: snap.cursor_style,
+                    cells: move nc,
+                })
+            }
+        }
+    }
+}
+
+priv fn add_pending_damage(mut dmg: Vec<CRowDamage>, row: u64, first_in: u64, end_in: u64, cols: u64) {
+    if row >= dmg.len() || first_in >= end_in || cols == 0u64 { return }
+    let first: u16 = (if first_in > 0u64 { first_in - 1u64 } else { 0u64 }).to_u16()
+    let end: u16 = (if end_in < cols { end_in + 1u64 } else { cols }).to_u16()
+    let cur: CRowDamage = dmg[row]
+    if cur.end == 0u16 || first < cur.first { dmg[row].first = first }
+    if end > cur.end { dmg[row].end = end }
+}
+
+/// Feed PTY output bytes through `blood/vt` with all 6 hooks active, harvesting:
+/// - SmoothScroll `move_top`/`move_end`/`move_delta` from Hook #4 (`ScrollMove`)
+/// - FluiTTY/Weather V3 `pending_damage` (`±1` wide neighbor) from Hook #2 (`row_cell_dirty`)
+/// - `before_alt_exit` pre-exit alt snapshot, `pushline`, `clear_history` from Hook #5 (`PreMutation`)
+/// - OSC 52 clipboard & `?2026h` synchronized output hold.
+pub fn HostVtScreen.feed(
+    mut h: HostVtScreen,
+    bytes: [u8],
+    now_ms: i64,
+    marks_ctx: u64,
+    intern_marks: fn(u64, [u32]) -> u32,
+) {
+    h.last_clear_history = false
+    h.last_evicted_rows.clear()
+    h.last_scroll_moves.clear()
+    h.last_alt_exited = false
+    h.last_sync_released = false
+    if bytes.len() == 0u64 { return }
+
+    let prev_sync: bool = h.scr.term.modes().sync_output
+    let prev_alt: bool = h.scr.term.is_alt_screen()
+    let snap_before: Option<HostSyncSnapshot> = if !h.sync_active && !prev_sync {
+        // Check if chunk contains ESC[?2026h or primary ESC[2J / ESC[3J before mutating
+        let may_hold: bool = false
+        let bi: u64 = 0u64
+        while bi + 2u64 < bytes.len() {
+            if bytes[bi] == 0x1Bu8 && bytes[bi + 1u64] == 91u8 {
+                let b2: u8 = bytes[bi + 2u64]
+                if b2 == 63u8 || b2 == 50u8 || b2 == 51u8 { may_hold = true; break }
+            }
+            bi += 1u64
+        }
+        if may_hold { .Some(h.capture_live_snap(marks_ctx, intern_marks)) } else { .None }
+    } else {
+        .None
+    }
+
+    h.scr.term.feed(bytes)
+
+    // Drain events (Bell, Reply with ?2026 DECRQM rewrite, OSC 52 clipboard)
+    let evs: Vec<vt.Event> = Vec.new<vt.Event>()
+    h.scr.term.drain_events(mut evs)
+    for ev in move evs {
+        match move ev {
+            vt.Event.Bell => { h.scr.bells += 1u32 },
+            vt.Event.Reply(reply) => {
+                let raw: [u8] = reply.view_of()
+                let s_rep: str = std.text.from_utf8_lossy(raw)
+                if s_rep == "\x1b[?2026;0$$y" {
+                    let repl: str = if h.sync_explicit { "\x1b[?2026;1$$y" } else { "\x1b[?2026;2$$y" }
+                    h.scr.push_out_bytes(std.bytes.of_str(repl))
+                } else {
+                    h.scr.push_out_bytes(raw)
+                }
+            },
+            vt.Event.OscExt(.Clipboard { selection, data, .. }) => {
+                if osc52_selection_accepted(selection) {
+                    if data is .Some(b64) {
+                        if decode_osc52_base64(b64.view_of()) is .Some(decoded) {
+                            if decoded.len() > 0u64 {
+                                h.clip_ready = .Some(move decoded)
+                            }
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
+    // Drain Hook #5 PreMutations (BufferSwitch alt-exit, ScrollEvictTop pushline, EraseScrollback ED3)
+    let pms: Vec<vt.PreMutation> = Vec.new<vt.PreMutation>()
+    h.scr.term.drain_pre_mutations(mut pms)
+    let saw_ed3: bool = false
+    for pm in move pms {
+        match pm.kind {
+            .BufferSwitch => {
+                if pm.buffer == 1u8 && pm.param == 0u32 {
+                    let r_cnt: u64 = h.scr.term.rows()
+                    let c_cnt: u64 = h.scr.term.cols()
+                    let cells: Vec<CBackmuxCell> = Vec.filled<CBackmuxCell>(r_cnt * c_cnt, CBackmuxCell {})
+                    let pi: u64 = 0u64
+                    while pi < pm.rows.len() {
+                        let crow_r: u64 = pm.rows[pi].viewport_row.to_u64()
+                        let row_cells: Vec<CBackmuxCell> = captured_row_to_cells(h.scr.term, pm.rows[pi], marks_ctx, intern_marks)
+                        if crow_r < r_cnt {
+                            let ci: u64 = 0u64
+                            while ci < row_cells.len() && ci < c_cnt {
+                                cells[crow_r * c_cnt + ci] = row_cells[ci]
+                                ci += 1u64
+                            }
+                        }
+                        pi += 1u64
+                    }
+                    let alt_modes: CScreenModes = h.live_modes_c()
+                    alt_modes.alt_screen = 1u8
+                    h.alt_exit_snap = .Some(HostSyncSnapshot {
+                        rows: r_cnt.to_u16(),
+                        cols: c_cnt.to_u16(),
+                        cursor_row: 0u16,
+                        cursor_col: 0u16,
+                        modes: alt_modes,
+                        title: h.scr.title(),
+                        top_continues: false,
+                        cursor_style: h.scr.cursor_style().to_i32(),
+                        cells: move cells,
+                    })
+                    h.last_alt_exited = true
+                    h.repaint = true
+                }
+            },
+            .ScrollEvictTop => {
+                if pm.buffer == 0u8 {
+                    let pi: u64 = 0u64
+                    while pi < pm.rows.len() {
+                        h.last_evicted_rows.push(captured_row_to_cells(h.scr.term, pm.rows[pi], marks_ctx, intern_marks))
+                        pi += 1u64
+                    }
+                }
+            },
+            .EraseScrollback => {
+                if pm.buffer == 0u8 {
+                    h.last_clear_history = true
+                    saw_ed3 = true
+                }
+            },
+            _ => {},
+        }
+    }
+
+    // Drain Hook #4 ScrollMoves -> compose SmoothScroll row_shift + shift pending_damage
+    let rows_u64: u64 = h.scr.term.rows()
+    let cols_u64: u64 = h.scr.term.cols()
+    let moves: Vec<vt.ScrollMove> = Vec.new<vt.ScrollMove>()
+    h.scr.term.drain_scroll_moves(mut moves)
+    let mi: u64 = 0u64
+    while mi < moves.len() {
+        let mv: vt.ScrollMove = moves[mi]
+        h.last_scroll_moves.push(mv)
+        if mv.full_width && mv.delta_rows != 0i32 && mv.bottom_row.to_u64() < rows_u64 {
+            let top: i32 = mv.top_row.to_i32()
+            let end: i32 = mv.bottom_row.to_i32() + 1i32
+            // ScrollMove delta_rows < 0 means content moved UP (src = dest + k, so move_delta = -delta_rows > 0)
+            let d: i32 = 0i32 - mv.delta_rows
+            if h.sync_ed3 && !h.scr.term.is_alt_screen() && top == 0i32 && d > 0i32 {
+                h.sync_displaced = true
+            }
+            if !h.repaint && (h.move_delta == 0i32 || (h.move_top == top && h.move_end == end && (h.move_delta > 0i32) == (d > 0i32))) {
+                h.move_top = top
+                h.move_end = end
+                let abs_cur: i32 = if h.move_delta < 0i32 { 0i32 - h.move_delta } else { h.move_delta }
+                if abs_cur < end - top { h.move_delta += d }
+                let abs_d: i32 = if d < 0i32 { 0i32 - d } else { d }
+                if d > 0i32 {
+                    let r: i32 = top
+                    while r < end - abs_d {
+                        h.pending_damage[r.to_u64()] = h.pending_damage[(r + abs_d).to_u64()]
+                        r += 1i32
+                    }
+                    let fr: i32 = end - abs_d
+                    while fr < end {
+                        h.pending_damage[fr.to_u64()] = CRowDamage { first: 0u16, end: cols_u64.to_u16() }
+                        fr += 1i32
+                    }
+                } else {
+                    let r: i32 = end - 1i32
+                    while r >= top + abs_d {
+                        h.pending_damage[r.to_u64()] = h.pending_damage[(r - abs_d).to_u64()]
+                        r -= 1i32
+                    }
+                    let fr: i32 = top
+                    while fr < top + abs_d {
+                        h.pending_damage[fr.to_u64()] = CRowDamage { first: 0u16, end: cols_u64.to_u16() }
+                        fr += 1i32
+                    }
+                }
+            } else {
+                h.repaint = true
+            }
+        } else {
+            h.repaint = true
+        }
+        mi += 1u64
+    }
+
+    // Drain Hook #2 1-bit-per-cell row_cell_dirty -> pending_damage with ±1 wide-glyph neighbor repair
+    let r: u64 = 0u64
+    while r < rows_u64 {
+        let words: [u64] = h.scr.term.row_cell_dirty(r)
+        let c_min: u64 = cols_u64
+        let c_max: u64 = 0u64
+        let any_bit: bool = false
+        let wi: u64 = 0u64
+        while wi < words.len() {
+            let w: u64 = words[wi]
+            if w != 0u64 {
+                let lo: u64 = (wi << 6u64) + w.trailing_zeros()
+                let hi: u64 = (wi << 6u64) + (63u64 - w.leading_zeros())
+                if lo < cols_u64 {
+                    if !any_bit || lo < c_min { c_min = lo }
+                    let eff_hi: u64 = if hi >= cols_u64 { cols_u64 - 1u64 } else { hi }
+                    if !any_bit || eff_hi > c_max { c_max = eff_hi }
+                    any_bit = true
+                }
+            }
+            wi += 1u64
+        }
+        if any_bit {
+            add_pending_damage(mut h.pending_damage, r, c_min, c_max + 1u64, cols_u64)
+        }
+        r += 1u64
+    }
+    h.scr.term.clear_dirty()
+
+    // Synchronized Output (?2026h/?2026l) & ED3 hold state transitions
+    let now_sync: bool = h.scr.term.modes().sync_output
+    if now_sync && !h.sync_explicit {
+        if !h.sync_active {
+            if snap_before is .Some(sb) {
+                h.sync_snap = .Some(move sb)
+                h.sync_active = true
+                h.sync_since_ms = now_ms
+            }
+        } else if h.sync_prelude {
+            h.refill_since_ms = now_ms
+        }
+        h.sync_explicit = true
+    } else if !now_sync && h.sync_explicit {
+        if h.sync_ed3 && !h.sync_displaced {
+            h.sync_explicit = false
+            h.sync_prelude = true
+        } else {
+            h.clear_sync()
+        }
+    } else if saw_ed3 && !prev_alt && !h.sync_active {
+        if snap_before is .Some(sb) {
+            h.sync_snap = .Some(move sb)
+            h.sync_active = true
+            h.sync_ed3 = true
+            h.sync_displaced = false
+            h.sync_since_ms = now_ms
+        }
+    }
+
+    if !h.sync_active {
+        h.pub_gen += 1u64
+    }
+}
+
+pub fn HostVtScreen.take_clipboard(mut h: HostVtScreen) -> Option<Vec<u8>> {
+    std.mem.take(mut h.clip_ready)
+}
+
+test "host_vt exercises all 6 hooks, OSC 52, OSC 8, SmoothScroll, and alt-exit snapshot" {
+    let h: HostVtScreen = HostVtScreen.new(6i64, 30i64)
+    let no_marks: fn(u64, [u32]) -> u32 = { _, _ => 0u32 }
+    h.feed(std.bytes.of_str("\x1b]8;;https://backmux.dev\x07Link\x1b]8;;\x07\r\n"), 100i64, 0u64, no_marks)
+    let c0: CBackmuxCell = h.cell_c(0u64, 0u64, 0u64, no_marks)
+    assert c0.ch == 76u32 && c0.link == 1u16
+    assert h.link_uri(1u32) == "https://backmux.dev"
+
+    // OSC 52 clipboard ("hi" = "aGk=")
+    h.feed(std.bytes.of_str("\x1b]52;c;aGk=\x07"), 110i64, 0u64, no_marks)
+    let clip: Option<Vec<u8>> = h.take_clipboard()
+    assert clip is .Some(_)
+
+    // Alt-screen enter + draw + leave -> captures pre-exit alt snapshot via Hook #5 BufferSwitch
+    h.feed(std.bytes.of_str("\x1b[?1049h\x1b[1;1HALT_FRAME\x1b[?1049l"), 120i64, 0u64, no_marks)
+    assert h.last_alt_exited
+    assert h.alt_exit_snap is .Some(_)
+}

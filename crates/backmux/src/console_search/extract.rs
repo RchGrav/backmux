@@ -10,7 +10,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use th::pinot::archive::PinotArchive;
 use th::pinot::block::{flags, opcode, BeatOp, BeatRecord};
-use th::pinot::clean_log::clean_vt_bytes;
 use th::pinot::glyphs::GlyphTable;
 use th::pinot::layers::{spatial_flags, Screen, SpatialState};
 use th::pinot::rle::{apply_spatial_xor, read_full_with_glyphs};
@@ -403,6 +402,24 @@ pub(super) fn extract_pinot_file_with_limit(
         return extract_pinot_archive(&archive, masker);
     }
     let bytes = read_regular_bounded(path, max_bytes)?;
+    if bytes.starts_with(b"PNCH008") {
+        let lines = crate::pinot_blood::extract_pnch008_lines(&bytes)?;
+        return Ok(lines
+            .into_iter()
+            .filter_map(|(beat, line)| {
+                let text = sanitize_and_mask(&line, masker);
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(ExtractedLine {
+                        kind: SourceKind::Spatial,
+                        line_no: beat,
+                        text,
+                    })
+                }
+            })
+            .collect());
+    }
     let archive = PinotArchive::decode(&bytes)
         .map_err(|e| format!("cannot decode pinot archive {}: {e:?}", path.display()))?;
     extract_pinot_archive(&archive, masker)
@@ -421,64 +438,27 @@ pub fn extract_spool_dir(dir: &Path, masker: &SecretMasker) -> Result<Vec<Extrac
 }
 
 /// Strip ANSI CSI/OSC/ESC control sequences and resolve bare `\r` in-place
-/// spinner overwrites while preserving UTF-8 text.
+/// spinner overwrites while preserving UTF-8 text (via pure-Blood `backmux.pinot`).
 pub fn strip_ansi(input: &str) -> String {
-    let clean = th::search::dedup::strip_ansi_inline(input);
-    let mut lines: Vec<String> = Vec::new();
-    let mut cur: Vec<char> = Vec::new();
-    let mut col = 0usize;
-    let mut chars = clean.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\r' => {
-                if chars.peek() != Some(&'\n') {
-                    col = 0;
-                }
-            }
-            '\n' => {
-                lines.push(cur.drain(..).collect());
-                col = 0;
-            }
-            '\x08' => {
-                col = col.saturating_sub(1);
-            }
-            ch if ch == '\t' || !ch.is_control() => {
-                if col < cur.len() {
-                    cur[col] = ch;
-                } else {
-                    cur.push(ch);
-                }
-                col += 1;
-            }
-            _ => {}
-        }
-    }
-    if !cur.is_empty() {
-        lines.push(cur.into_iter().collect());
-    }
-    lines.join("\n")
+    crate::pinot_blood::strip_ansi(input)
 }
 
 pub fn extract_log_file(path: &Path, masker: &SecretMasker) -> Result<Vec<ExtractedLine>, String> {
     let bytes = read_regular_bounded(path, MAX_LOG_BYTES)?;
-    let clean = clean_vt_bytes(&bytes, 50, 200, false);
-    let mut dedup = SlidingDedup::<u64>::new(DEDUP_WINDOW);
-    for (idx, line) in clean.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let text = sanitize_and_mask(line, masker);
-        if !text.is_empty() {
-            dedup.push((idx + 1) as u64, text, None);
-        }
-    }
-    Ok(dedup
-        .into_items()
+    let lines = crate::pinot_blood::clean_vt_log_lines(&bytes, 50, 200);
+    Ok(lines
         .into_iter()
-        .map(|(line_no, text)| ExtractedLine {
-            kind: SourceKind::Log,
-            line_no,
-            text,
+        .filter_map(|(line_no, line)| {
+            let text = sanitize_and_mask(&line, masker);
+            if text.is_empty() {
+                None
+            } else {
+                Some(ExtractedLine {
+                    kind: SourceKind::Log,
+                    line_no,
+                    text,
+                })
+            }
         })
         .collect())
 }

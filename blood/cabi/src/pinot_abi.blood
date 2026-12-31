@@ -1,0 +1,224 @@
+/// C11 ABI exports for Pinot v8 (`PNCH008` + `PNBM`) live recorder sessions,
+/// `1-bit/row/beat` center-out search, and clean VT log extraction (`backmux.pinot`).
+namespace backmux.cabi
+
+pub struct BloodPinotSession {
+    pub term: vt.Terminal,
+    pub rec: backmux.pinot.PinotRecorder,
+    pub is_pty: bool,
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct CPinotCenterOutHit {
+    pub chunk_idx: u32,
+    pub row: u16,
+    pub pad: u16 = 0u16,
+    pub beat: u64,
+}
+
+@export("bm_blood_pinot_session_new")
+pub fn c_pinot_session_new(rows: u16, cols: u16, is_pty: bool) -> u64 {
+    let r: u16 = if rows < 1u16 { 24u16 } else { rows }
+    let c: u16 = if cols < 1u16 { 80u16 } else { cols }
+    let t: vt.Terminal = vt.Terminal.new(r.to_u64(), c.to_u64())
+    t.enable_hooks(true)
+    let sess: BloodPinotSession = BloodPinotSession {
+        term: move t,
+        rec: backmux.pinot.PinotRecorder.new(r, c),
+        is_pty,
+    }
+    match std.hot.try_box_new_shared(move sess) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_blood_pinot_session_free")
+pub fn c_pinot_session_free(h: u64) {
+    if h != 0u64 { let _ = std.hot.try_box_drop<BloodPinotSession>(h) }
+}
+
+@export("bm_blood_pinot_session_feed")
+pub fn c_pinot_session_feed(h: u64, bytes: [u8]) -> i32 {
+    if h == 0u64 || bytes.len() == 0u64 { return 0i32 }
+    std.hot.try_with_box_mut<BloodPinotSession, i32>(h, |mut s| {
+        if s.is_pty {
+            s.term.feed(bytes)
+        } else {
+            let norm: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len() + 16u64)
+            let i: u64 = 0u64
+            while i < bytes.len() {
+                if bytes[i] == 10u8 && (i == 0u64 || bytes[i - 1u64] != 13u8) {
+                    norm.push_byte(13u8)
+                }
+                norm.push_byte(bytes[i])
+                i += 1u64
+            }
+            s.term.feed(norm.view_of())
+        }
+        let evs: Vec<vt.Event> = Vec.new<vt.Event>()
+        s.term.drain_events(mut evs)
+        0i32
+    }) ?? -1i32
+}
+
+@export("bm_blood_pinot_session_resize")
+pub fn c_pinot_session_resize(h: u64, rows: u16, cols: u16) -> i32 {
+    if h == 0u64 || rows == 0u16 || cols == 0u16 { return -1i32 }
+    std.hot.try_with_box_mut<BloodPinotSession, i32>(h, |mut s| {
+        s.term.resize(rows.to_u64(), cols.to_u64())
+        0i32
+    }) ?? -1i32
+}
+
+@export("bm_blood_pinot_session_record_beat")
+pub fn c_pinot_session_record_beat(h: u64, beat: u64) -> u64 {
+    if h == 0u64 { return 0u64 }
+    std.hot.try_with_box_mut<BloodPinotSession, u64>(h, |mut s| {
+        s.rec.record_beat(mut s.term, beat)
+    }) ?? 0u64
+}
+
+@export("bm_blood_pinot_session_beat_count")
+pub fn c_pinot_session_beat_count(h: u64) -> u64 {
+    if h == 0u64 { return 0u64 }
+    std.hot.try_with_box<BloodPinotSession, u64>(h, |s| s.rec.beats.len()) ?? 0u64
+}
+
+/// Seal accumulated beats into a `PNCH008` + `PNBM` chunk and reset `rec.beats` when `clear_beats` is true.
+/// Writes exact byte count to `out_len`; returns -1 if `out_buf` is too small (without clearing beats).
+@export("bm_blood_pinot_session_seal_chunk")
+pub fn c_pinot_session_seal_chunk(
+    h: u64,
+    session: u64,
+    ns: u64,
+    window: u64,
+    index: u32,
+    base: u32,
+    clear_beats: bool,
+    mut out_buf: [u8],
+    mut out_len: u64,
+) -> i32 {
+    if h == 0u64 { out_len = 0u64; return -1i32 }
+    let sealed: Vec<u8> = std.hot.try_with_box_mut<BloodPinotSession, Vec<u8>>(h, |mut s| {
+        if s.rec.beats.len() == 0u64 { return Vec.new<u8>() }
+        backmux.pinot.seal_recorder_pnch008(mut s.rec, session, ns, window, index, base)
+    }) ?? Vec.new<u8>()
+    out_len = sealed.len()
+    if sealed.len() == 0u64 { return 0i32 }
+    if sealed.len() > out_buf.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < sealed.len() { out_buf[i] = sealed[i]; i += 1u64 }
+    if clear_beats {
+        let _ = std.hot.try_with_box_mut<BloodPinotSession, bool>(h, |mut s| {
+            s.rec.beats.clear()
+            s.rec.stream_bytes_since_anchor = 0u64
+            s.rec.kf_major = 0u32
+            true
+        })
+    }
+    0i32
+}
+
+/// Search packed `[u32 chunk_len][chunk_bytes]...` `PNCH008` chunks outward from `center_chunk`.
+@export("bm_blood_pinot_search_center_out")
+pub fn c_pinot_search_center_out(
+    packed_chunks: [u8],
+    center_chunk: u64,
+    query: [u8],
+    max_hits: u64,
+    mut out_hits: [CPinotCenterOutHit],
+    mut out_count: u64,
+) -> i32 {
+    let chunks: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    let pos: u64 = 0u64
+    while pos + 4u64 <= packed_chunks.len() {
+        let clen: u64 = packed_chunks[pos].to_u64()
+            | (packed_chunks[pos + 1u64].to_u64() << 8u64)
+            | (packed_chunks[pos + 2u64].to_u64() << 16u64)
+            | (packed_chunks[pos + 3u64].to_u64() << 24u64)
+        pos += 4u64
+        if pos + clen > packed_chunks.len() { break }
+        let v: Vec<u8> = Vec.with_capacity<u8>(clen)
+        let k: u64 = 0u64
+        while k < clen { v.push(packed_chunks[pos + k]); k += 1u64 }
+        pos += clen
+        chunks.push(move v)
+    }
+    let qstr: str = std.text.from_utf8_lossy(query)
+    let hits: Vec<backmux.pinot.CenterOutHit> = backmux.pinot.search_pnch008_center_out(chunks, center_chunk, qstr, max_hits)
+    out_count = hits.len()
+    if hits.len() > out_hits.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < hits.len() {
+        out_hits[i] = CPinotCenterOutHit {
+            chunk_idx: hits[i].chunk_idx,
+            row: hits[i].row,
+            pad: 0u16,
+            beat: hits[i].beat,
+        }
+        i += 1u64
+    }
+    0i32
+}
+
+/// Strip ANSI CSI/OSC/ESC sequences and resolve `\r` overwrites / `\x08` backspaces.
+@export("bm_blood_pinot_strip_ansi")
+pub fn c_pinot_strip_ansi(input: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {
+    let clean: str = backmux.pinot.strip_ansi_cr_overwrite(std.text.from_utf8_lossy(input))
+    let b: [u8] = std.bytes.of_str(clean)
+    out_len = b.len()
+    if b.len() > out_buf.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < b.len() { out_buf[i] = b[i]; i += 1u64 }
+    0i32
+}
+
+/// Extract spinner-deduplicated lines from a raw VT log into packed `[u64 line_no LE][u32 len LE][utf8]...`.
+@export("bm_blood_pinot_clean_log")
+pub fn c_pinot_clean_log(raw: [u8], rows: u16, cols: u16, mut out_buf: [u8], mut out_len: u64) -> i32 {
+    let lines: Vec<(u64, str)> = backmux.pinot.clean_vt_log_lines(raw, rows, cols)
+    let packed: std.bytes.Bytes = std.bytes.Bytes.with_capacity(lines.len() * 32u64)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let (lno, txt) = lines[i]
+        backmux.pinot.put_u64_le(mut packed, lno)
+        let tb: [u8] = std.bytes.of_str(txt)
+        backmux.pinot.put_u32_le(mut packed, tb.len().to_u32())
+        packed.push_bytes(tb)
+        i += 1u64
+    }
+    let pv: [u8] = packed.view_of()
+    out_len = pv.len()
+    if pv.len() > out_buf.len() { return -1i32 }
+    let k: u64 = 0u64
+    while k < pv.len() { out_buf[k] = pv[k]; k += 1u64 }
+    0i32
+}
+
+/// Extract spinner-deduplicated lines from a sealed `PNCH008`+`PNBM` chunk into packed `[u64 beat][u32 len][utf8]...`.
+@export("bm_blood_pinot_extract_chunk_lines")
+pub fn c_pinot_extract_chunk_lines(chunk: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {
+    let lines: Vec<(u64, str)> = try {
+        backmux.pinot.extract_pnch008_spatial_lines(chunk)?
+    } catch {
+        backmux.pinot.Error { .. } => { out_len = 0u64; return -2i32 },
+    }
+    let packed: std.bytes.Bytes = std.bytes.Bytes.with_capacity(lines.len() * 32u64)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let (beat, txt) = lines[i]
+        backmux.pinot.put_u64_le(mut packed, beat)
+        let tb: [u8] = std.bytes.of_str(txt)
+        backmux.pinot.put_u32_le(mut packed, tb.len().to_u32())
+        packed.push_bytes(tb)
+        i += 1u64
+    }
+    let pv: [u8] = packed.view_of()
+    out_len = pv.len()
+    if pv.len() > out_buf.len() { return -1i32 }
+    let k: u64 = 0u64
+    while k < pv.len() { out_buf[k] = pv[k]; k += 1u64 }
+    0i32
+}
