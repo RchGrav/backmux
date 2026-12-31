@@ -1,0 +1,626 @@
+/// Clean-room Blood `Surface` cell buffer (`?2026` differential ANSI presenter),
+/// exact `49×19` Window Panel (`src/console/mux_map_panel.c`), and exact `22×13`
+/// Terminal zones (`src/console/mux_zone_panel.c`).
+namespace backmux.console
+
+pub const QW: u64 = 7u64
+pub const QH: u64 = 2u64
+pub const WCOLS: u64 = 16u64 // 2 * (QW + 1)
+pub const WROWS: u64 = 6u64  // 2 * (QH + 1)
+pub const ZW: u64 = 6u64
+pub const ZH: u64 = 3u64
+
+pub const ATTR_BOLD: u16 = 1u16 << 0u16
+pub const ATTR_DIM: u16 = 1u16 << 1u16
+pub const ATTR_REVERSE: u16 = 1u16 << 2u16
+
+/// Packed cell for the clean-room TUI surface (`0` color = default; `1..=256` = 256-palette).
+@derive(Copy, Eq, Hash, Show)
+pub struct DrawCell {
+    pub ch: u32 = 32u32,
+    pub fg: u32 = 0u32,
+    pub bg: u32 = 0u32,
+    pub attrs: u16 = 0u16,
+}
+
+pub struct Surface {
+    pub rows: u64,
+    pub cols: u64,
+    pub cells: Vec<DrawCell>,
+    pub prev: Vec<DrawCell>,
+    pub has_prev: bool = false,
+}
+
+pub fn Surface.new(rows: u64, cols: u64) -> Surface {
+    let n: u64 = rows * cols
+    Surface {
+        rows,
+        cols,
+        cells: Vec.filled<DrawCell>(n, DrawCell {}),
+        prev: Vec.filled<DrawCell>(n, DrawCell {}),
+    }
+}
+
+pub fn Surface.resize(mut s: Surface, rows: u64, cols: u64) {
+    if s.rows == rows && s.cols == cols { return }
+    s.rows = rows
+    s.cols = cols
+    let n: u64 = rows * cols
+    s.cells = Vec.filled<DrawCell>(n, DrawCell {})
+    s.prev = Vec.filled<DrawCell>(n, DrawCell {})
+    s.has_prev = false
+}
+
+pub fn Surface.clear(mut s: Surface, bg: u32) {
+    let blank: DrawCell = DrawCell { ch: 32u32, fg: 0u32, bg, attrs: 0u16 }
+    let i: u64 = 0u64
+    while i < s.cells.len() {
+        s.cells[i] = blank
+        i += 1u64
+    }
+}
+
+pub fn Surface.put_cp(mut s: Surface, row: i64, col: i64, cp: u32, fg: u32, bg: u32, attrs: u16) {
+    if row < 0i64 || col < 0i64 || row.to_u64() >= s.rows || col.to_u64() >= s.cols { return }
+    s.cells[row.to_u64() * s.cols + col.to_u64()] = DrawCell { ch: cp, fg, bg, attrs }
+}
+
+pub fn Surface.fill_rect(mut s: Surface, row: i64, col: i64, h: u64, w: u64, fg: u32, bg: u32, attrs: u16) {
+    let r: u64 = 0u64
+    while r < h {
+        let c: u64 = 0u64
+        while c < w {
+            s.put_cp(row + r.to_i64(), col + c.to_i64(), 32u32, fg, bg, attrs)
+            c += 1u64
+        }
+        r += 1u64
+    }
+}
+
+pub fn Surface.put_str(mut s: Surface, row: i64, col: i64, max_cols: u64, text: str, fg: u32, bg: u32, attrs: u16) -> u64 {
+    if row < 0i64 || row.to_u64() >= s.rows || max_cols == 0u64 { return 0u64 }
+    let pos: u64 = 0u64
+    let written: u64 = 0u64
+    while pos < text.len() && written < max_cols {
+        let cp: u32 = std.text.scalar_at(text, pos)
+        let d: std.text.Decoded = std.text.decode_char_bounded(text, pos, text.len())
+        s.put_cp(row, col + written.to_i64(), cp, fg, bg, attrs)
+        written += 1u64
+        pos += if d.len == 0u64 { 1u64 } else { d.len }
+    }
+    written
+}
+
+pub fn Surface.cell_at(s: Surface, row: u64, col: u64) -> DrawCell {
+    if row >= s.rows || col >= s.cols { return DrawCell {} }
+    s.cells[row * s.cols + col]
+}
+
+/// Emit a synchronized DEC `?2026h ... ?2026l` differential ANSI frame against `s.prev`.
+pub fn Surface.present_ansi_diff(mut s: Surface, cursor_row: u64, cursor_col: u64, cursor_visible: bool) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("\x1b[?2026h\x1b[?25l")
+    let last_fg: u32 = 0xFFFF_FFFFu32
+    let last_bg: u32 = 0xFFFF_FFFFu32
+    let last_at: u16 = 0xFFFFu16
+    let last_r: i64 = -1i64
+    let last_c: i64 = -1i64
+
+    let r: u64 = 0u64
+    while r < s.rows {
+        let c: u64 = 0u64
+        while c < s.cols {
+            let idx: u64 = r * s.cols + c
+            let cell: DrawCell = s.cells[idx]
+            if !s.has_prev || cell != s.prev[idx] {
+                if r.to_i64() != last_r || c.to_i64() != last_c {
+                    out.push_str("\x1b[")
+                    out.push_u64(r + 1u64)
+                    out.push_byte(59u8)
+                    out.push_u64(c + 1u64)
+                    out.push_byte(72u8)
+                }
+                if cell.fg != last_fg || cell.bg != last_bg || cell.attrs != last_at {
+                    out.push_str("\x1b[0")
+                    if (cell.attrs & ATTR_BOLD) != 0u16 { out.push_str(";1") }
+                    if (cell.attrs & ATTR_DIM) != 0u16 { out.push_str(";2") }
+                    if (cell.attrs & ATTR_REVERSE) != 0u16 { out.push_str(";7") }
+                    if cell.fg >= 1u32 && cell.fg <= 256u32 {
+                        out.push_str(";38;5;")
+                        out.push_u64((cell.fg - 1u32).to_u64())
+                    } else if cell.fg > 256u32 {
+                        let rgb: u32 = cell.fg - 257u32
+                        out.push_str(";38;2;")
+                        out.push_u64(((rgb >> 16u32) & 0xFFu32).to_u64())
+                        out.push_byte(59u8)
+                        out.push_u64(((rgb >> 8u32) & 0xFFu32).to_u64())
+                        out.push_byte(59u8)
+                        out.push_u64((rgb & 0xFFu32).to_u64())
+                    }
+                    if cell.bg >= 1u32 && cell.bg <= 256u32 {
+                        out.push_str(";48;5;")
+                        out.push_u64((cell.bg - 1u32).to_u64())
+                    } else if cell.bg > 256u32 {
+                        let rgb: u32 = cell.bg - 257u32
+                        out.push_str(";48;2;")
+                        out.push_u64(((rgb >> 16u32) & 0xFFu32).to_u64())
+                        out.push_byte(59u8)
+                        out.push_u64(((rgb >> 8u32) & 0xFFu32).to_u64())
+                        out.push_byte(59u8)
+                        out.push_u64((rgb & 0xFFu32).to_u64())
+                    }
+                    out.push_byte(109u8)
+                    last_fg = cell.fg
+                    last_bg = cell.bg
+                    last_at = cell.attrs
+                }
+                let cp: u32 = if cell.ch < 32u32 { 32u32 } else { cell.ch }
+                out.push_str(std.text.from_scalar(cp))
+                s.prev[idx] = cell
+                last_r = r.to_i64()
+                last_c = (c + 1u64).to_i64()
+            }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    s.has_prev = true
+    if cursor_visible && cursor_row < s.rows && cursor_col < s.cols {
+        out.push_str("\x1b[")
+        out.push_u64(cursor_row + 1u64)
+        out.push_byte(59u8)
+        out.push_u64(cursor_col + 1u64)
+        out.push_str("H\x1b[?25h")
+    }
+    out.push_str("\x1b[0m\x1b[?2026l")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Draw a floating window titlebar with `[◈/◇]` pin, `[−]` shelve, and `[×]` close (`floatwin.c`).
+pub fn draw_float_title(
+    mut s: Surface,
+    win: FloatWin,
+    title: str,
+    focused: bool,
+    help_tag: str,
+) {
+    let fg: u32 = if focused { 232u32 } else { 253u32 } // 256-idx + 1
+    let bg: u32 = if focused { 26u32 } else { 241u32 }
+    let at: u16 = if focused { ATTR_BOLD } else { 0u16 }
+    s.fill_rect(win.y, win.x, 1u64, win.w, fg, bg, at)
+    let reserve: u64 = if win.w >= 28u64 { 11u64 } else { 5u64 }
+    let max_t: u64 = if win.w > reserve { win.w - reserve } else { 1u64 }
+    let _ = s.put_str(win.y, win.x + 1i64, max_t, title, fg, bg, at)
+    if win.w >= 28u64 {
+        if help_tag.len() > 0u64 && win.w > 11u64 + help_tag.len() {
+            let hx: i64 = win.x + (win.w - 10u64 - help_tag.len()).to_i64()
+            let _ = s.put_str(win.y, hx, help_tag.len(), help_tag, fg, bg, 0u16)
+        }
+        s.put_cp(win.y, win.x + win.w.to_i64() - 8i64, if win.pinned { 0x25C8u32 } else { 0x25C7u32 }, fg, bg, at)
+        s.put_cp(win.y, win.x + win.w.to_i64() - 5i64, 0x2212u32, fg, bg, at)
+    }
+    s.put_cp(win.y, win.x + win.w.to_i64() - 2i64, 0x00D7u32, fg, bg, at)
+}
+
+@derive(Copy, Eq, Show)
+pub struct WindowGrip {
+    pub x: u64,
+    pub y: u64,
+    pub width: u64,
+    pub dx: i8,
+    pub dy: i8,
+}
+
+/// Exact 5 grips on the Window Panel's heavy view box (`mux_map_panel.c`):
+/// 2 adjacent `█` blocks at each corner + 3 `█` blocks centered on the top edge (`██━███━██` at `1×1`).
+pub fn window_panel_grips(vx_in_zone: u64, vy_in_zone: u64, vw: u64, vh: u64, zoomed: bool) -> Vec<WindowGrip> {
+    let out: Vec<WindowGrip> = Vec.with_capacity<WindowGrip>(5u64)
+    if zoomed { return out }
+    let l: u64 = vx_in_zone * (QW + 1u64)
+    let r: u64 = l + vw * (QW + 1u64)
+    let t: u64 = vy_in_zone * (QH + 1u64)
+    let b: u64 = t + vh * (QH + 1u64)
+    out.push(WindowGrip { x: l, y: t, width: 2u64, dx: -1i8, dy: -1i8 })
+    out.push(WindowGrip { x: r - 1u64, y: t, width: 2u64, dx: 1i8, dy: -1i8 })
+    out.push(WindowGrip { x: l, y: b, width: 2u64, dx: -1i8, dy: 1i8 })
+    out.push(WindowGrip { x: r - 1u64, y: b, width: 2u64, dx: 1i8, dy: 1i8 })
+    out.push(WindowGrip { x: (l + r) / 2u64 - 1u64, y: t, width: 3u64, dx: 0i8, dy: 0i8 })
+    out
+}
+
+pub struct WindowSlotInfo {
+    pub name: str = "",
+    pub harness: str = "",
+    pub color: u32 = 0u32,
+}
+
+/// True when `H`/`V` (`[-]`/`[|]`) changes how a 2×2 window divides its resident homes (`mux_window_hv_matters`):
+/// exactly 2 diagonal homes, or 3 homes (where the 4th subquad's owner depends on `H` vs `V`).
+pub fn window_hv_matters(homes: [i64; 4]) -> bool {
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 4u64 {
+        if homes[i] >= 0i64 { n += 1u64 }
+        i += 1u64
+    }
+    if n == 3u64 { return true }
+    if n == 2u64 {
+        return (homes[0u64] >= 0i64 && homes[3u64] >= 0i64) || (homes[1u64] >= 0i64 && homes[2u64] >= 0i64)
+    }
+    false
+}
+
+/// Compute expanded `6×6` subquad ownership (`slot -> resident home index 0..35, or -1 if empty`)
+/// for a zone using `divide_pane_subquads` per 2×2 window (`mux_map_panel.c` / `mux_view_place`).
+pub fn expand_zone_subquads(homes: [i64; 36], pane_horiz: [bool; 9]) -> [i64; 36] {
+    let out: [i64; 36] = [-1i64; 36]
+    let w: u64 = 0u64
+    while w < 9u64 {
+        let wx: u64 = (w % 3u64) * 2u64
+        let wy: u64 = (w / 3u64) * 2u64
+        let s0: u64 = wy * 6u64 + wx
+        let s1: u64 = wy * 6u64 + wx + 1u64
+        let s2: u64 = (wy + 1u64) * 6u64 + wx
+        let s3: u64 = (wy + 1u64) * 6u64 + wx + 1u64
+        let local: [i64; 4] = [homes[s0], homes[s1], homes[s2], homes[s3]]
+        let div: [i64; 4] = divide_pane_subquads(local, pane_horiz[w])
+        out[s0] = div[0u64]
+        out[s1] = div[1u64]
+        out[s2] = div[2u64]
+        out[s3] = div[3u64]
+        w += 1u64
+    }
+    out
+}
+
+priv fn put_centered(mut s: Surface, row: i64, x0: i64, x1: i64, text: str, fg: u32, bg: u32, attrs: u16) {
+    if x1 <= x0 { return }
+    let w: u64 = (x1 - x0).to_u64()
+    let len: u64 = text.len()
+    let sx: i64 = if len < w { x0 + ((w - len) / 2u64).to_i64() } else { x0 }
+    let _ = s.put_str(row, sx, if len < w { len } else { w }, text, fg, bg, attrs)
+}
+
+/// Exact `pane_box` from `mux_map_panel.c:60-83`: top harness banner when `h >= 3`
+/// (or `h == 2 && name.len() <= w`), dark `ST_BOX` body below, centered name (split on `_` if needed).
+priv fn draw_pane_box(
+    mut s: Surface,
+    r0: i64,
+    c0: i64,
+    ty0: u64,
+    ty1: u64,
+    tx0: u64,
+    tx1: u64,
+    info: WindowSlotInfo,
+) {
+    if ty1 <= ty0 || tx1 <= tx0 { return }
+    let h: u64 = ty1 - ty0
+    let w: u64 = tx1 - tx0
+    let agent_bg: u32 = if info.color > 0u32 { info.color } else { 26u32 }
+    let has_top: bool = info.harness.len() > 0u64 && (h >= 3u64 || (h == 2u64 && info.name.len() <= w))
+    let body_fg: u32 = if has_top { 253u32 } else { 232u32 }
+    let body_bg: u32 = if has_top { 237u32 } else { agent_bg }
+    let body_at: u16 = if has_top { 0u16 } else { ATTR_BOLD }
+    s.fill_rect(r0 + ty0.to_i64(), c0 + tx0.to_i64(), h, w, body_fg, body_bg, body_at)
+
+    let name_y: u64 = ty0
+    if has_top {
+        s.fill_rect(r0 + ty0.to_i64(), c0 + tx0.to_i64(), 1u64, w, 232u32, agent_bg, ATTR_BOLD)
+        put_centered(mut s, r0 + ty0.to_i64(), c0 + tx0.to_i64(), c0 + tx1.to_i64(), info.harness, 232u32, agent_bg, ATTR_BOLD)
+        name_y = ty0 + (if h >= 3u64 { 2u64 } else { 1u64 })
+    }
+    if name_y < ty1 && info.name.len() > 0u64 {
+        let avail_h: u64 = ty1 - name_y
+        // Split `word1_word2` across 2 lines when it doesn't fit on 1 line and `avail_h >= 2`
+        let uscore: i64 = -1i64
+        if info.name.len() > w && avail_h >= 2u64 {
+            let k: u64 = 0u64
+            while k < info.name.len() {
+                if info.name.byte(k) == 95u8 { uscore = k.to_i64(); break }
+                k += 1u64
+            }
+        }
+        if uscore > 0i64 {
+            let u: u64 = uscore.to_u64()
+            put_centered(mut s, r0 + name_y.to_i64(), c0 + tx0.to_i64(), c0 + tx1.to_i64(), info.name[0u64..u], body_fg, body_bg, body_at)
+            if name_y + 1u64 < ty1 && u + 1u64 < info.name.len() {
+                put_centered(mut s, r0 + (name_y + 1u64).to_i64(), c0 + tx0.to_i64(), c0 + tx1.to_i64(), info.name[(u + 1u64)..info.name.len()], body_fg, body_bg, body_at)
+            }
+        } else {
+            let at: u64 = if has_top || avail_h <= 1u64 { name_y } else { name_y + (avail_h - 1u64) / 2u64 }
+            put_centered(mut s, r0 + at.to_i64(), c0 + tx0.to_i64(), c0 + tx1.to_i64(), info.name, body_fg, body_bg, body_at)
+        }
+    }
+}
+
+priv fn split_col_for_window(w: u64, grips: Vec<WindowGrip>) -> u64 {
+    let start: u64 = (w % 3u64) * WCOLS
+    let y: u64 = (w / 3u64) * WROWS
+    let x: u64 = start + 2u64
+    while x + 3u64 <= start + WCOLS {
+        let clear: bool = true
+        let i: u64 = 0u64
+        while i < grips.len() {
+            let g: WindowGrip = grips[i]
+            if g.y == y && !(x + 3u64 < g.x || x > g.x + g.width) {
+                clear = false
+                break
+            }
+            i += 1u64
+        }
+        if clear { return x }
+        x += 1u64
+    }
+    start + 2u64
+}
+
+/// Draw the exact `49×19` Window Panel (`mux_map_panel.c`) at `(r0, c0)`:
+/// 9 panes × 4 subquads with residency expansion, internal split lines only where two
+/// panes meet, top harness banner + centered name (`pane_box`), heavy view box + `█` grips,
+/// `ST_SEL` sage-green selected subquad restyle, halftone `▒` cut marker, and conditional `[|]`/`[-]`.
+pub fn draw_window_panel(
+    mut s: Surface,
+    r0: i64,
+    c0: i64,
+    vx_in_zone: u64,
+    vy_in_zone: u64,
+    vw: u64,
+    vh: u64,
+    zoomed: bool,
+    cursor_qx: u64,
+    cursor_qy: u64,
+    slots: [WindowSlotInfo],
+    pane_horiz: [bool; 9],
+    cut_subquad: i64,
+) {
+    let lg: LineGrid = LineGrid.new(WINDOWS_PANEL_W, WINDOWS_PANEL_H)
+    s.fill_rect(r0, c0, WINDOWS_PANEL_H, WINDOWS_PANEL_W, 253u32, 237u32, 0u16)
+
+    // Build home table `homes[0..36]` (slot index if occupied, -1 if free) and expand per window
+    let homes: [i64; 36] = [-1i64; 36]
+    let hi: u64 = 0u64
+    while hi < 36u64 && hi < slots.len() {
+        if slots[hi].name.len() > 0u64 || slots[hi].color > 0u32 {
+            homes[hi] = hi.to_i64()
+        }
+        hi += 1u64
+    }
+    let placed: [i64; 36] = expand_zone_subquads(homes, pane_horiz)
+
+    // Light 3×3 window borders
+    let i: u64 = 0u64
+    while i <= 3u64 {
+        lg.hline((i * WROWS).to_i64(), 0i64, (WINDOWS_PANEL_W - 1u64).to_i64(), LINE_LIGHT)
+        lg.vline((i * WCOLS).to_i64(), 0i64, (WINDOWS_PANEL_H - 1u64).to_i64(), LINE_LIGHT)
+        i += 1u64
+    }
+    // Internal light split lines ONLY where two different resident panes meet inside a 2×2 window
+    let qy: u64 = 0u64
+    while qy < 6u64 {
+        let qx: u64 = 0u64
+        while qx < 6u64 {
+            let a: i64 = placed[qy * 6u64 + qx]
+            if a >= 0i64 {
+                if (qx % 2u64) == 0u64 && a != placed[qy * 6u64 + qx + 1u64] {
+                    lg.vline(((qx + 1u64) * (QW + 1u64)).to_i64(), (qy * (QH + 1u64)).to_i64(), ((qy + 1u64) * (QH + 1u64)).to_i64(), LINE_LIGHT)
+                }
+                if (qy % 2u64) == 0u64 && a != placed[(qy + 1u64) * 6u64 + qx] {
+                    lg.hline(((qy + 1u64) * (QH + 1u64)).to_i64(), (qx * (QW + 1u64)).to_i64(), ((qx + 1u64) * (QW + 1u64)).to_i64(), LINE_LIGHT)
+                }
+            }
+            qx += 1u64
+        }
+        qy += 1u64
+    }
+
+    // Heavy view outline
+    let bx: u64 = vx_in_zone * (QW + 1u64)
+    let by: u64 = vy_in_zone * (QH + 1u64)
+    let bw: u64 = vw * (QW + 1u64) + 1u64
+    let bh: u64 = vh * (QH + 1u64) + 1u64
+    lg.rect(bx.to_i64(), by.to_i64(), bw.to_i64(), bh.to_i64(), LINE_HEAVY)
+
+    // Pass 1: light lines
+    let y: u64 = 0u64
+    while y < WINDOWS_PANEL_H {
+        let x: u64 = 0u64
+        while x < WINDOWS_PANEL_W {
+            if lg.weight(x.to_i64(), y.to_i64()) == LINE_LIGHT {
+                s.put_cp(r0 + y.to_i64(), c0 + x.to_i64(), lg.piece_at(x.to_i64(), y.to_i64()), 247u32, 237u32, 0u16)
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+
+    // Draw each resident pane across its expanded bounding box (`mux_map_panel.c:219-239`)
+    let lx: u64 = bx
+    let ly: u64 = by
+    let lx1: u64 = bx + vw * (QW + 1u64)
+    let ly1: u64 = by + vh * (QH + 1u64)
+    let home: u64 = 0u64
+    while home < 36u64 && home < slots.len() {
+        if homes[home] >= 0i64 {
+            let qx0: u64 = 6u64
+            let qy0: u64 = 6u64
+            let qx1: u64 = 0u64
+            let qy1: u64 = 0u64
+            let found: bool = false
+            let sy: u64 = 0u64
+            while sy < 6u64 {
+                let sx: u64 = 0u64
+                while sx < 6u64 {
+                    if placed[sy * 6u64 + sx] == home.to_i64() {
+                        if sx < qx0 { qx0 = sx }
+                        if sy < qy0 { qy0 = sy }
+                        if sx > qx1 { qx1 = sx }
+                        if sy > qy1 { qy1 = sy }
+                        found = true
+                    }
+                    sx += 1u64
+                }
+                sy += 1u64
+            }
+            if found {
+                let py0: u64 = qy0 * (QH + 1u64) + 1u64
+                let px0: u64 = qx0 * (QW + 1u64) + 1u64
+                let py1: u64 = (qy1 + 1u64) * (QH + 1u64)
+                let px1: u64 = (qx1 + 1u64) * (QW + 1u64)
+                let tx0: u64 = if px0 > lx { px0 } else { lx + 1u64 }
+                let tx1: u64 = if px1 < lx1 { px1 } else { lx1 }
+                let ty0: u64 = if py0 > ly { py0 } else { ly + 1u64 }
+                let ty1: u64 = if py1 < ly1 { py1 } else { ly1 }
+                if tx0 < tx1 && ty0 < ty1 {
+                    draw_pane_box(mut s, r0, c0, ty0, ty1, tx0, tx1, slots[home])
+                } else {
+                    draw_pane_box(mut s, r0, c0, py0, py1, px0, px1, slots[home])
+                }
+            }
+        }
+        home += 1u64
+    }
+
+    // Halftone `▒` on cut pane home
+    if cut_subquad >= 0i64 && cut_subquad < 36i64 {
+        let cu: u64 = cut_subquad.to_u64()
+        let cqx: u64 = cu % 6u64
+        let cqy: u64 = cu / 6u64
+        let cbg: u32 = if cu < slots.len() && slots[cu].color > 0u32 { slots[cu].color } else { 26u32 }
+        let ry: u64 = 0u64
+        while ry < QH {
+            let rx: u64 = 0u64
+            while rx < QW {
+                s.put_cp(r0 + (cqy * (QH + 1u64) + 1u64 + ry).to_i64(), c0 + (cqx * (QW + 1u64) + 1u64 + rx).to_i64(), 0x2592u32, cbg, 237u32, 0u16)
+                rx += 1u64
+            }
+            ry += 1u64
+        }
+    }
+
+    // Pass 2: heavy view lines on top + 5 `█` grips
+    let hy: u64 = 0u64
+    while hy < WINDOWS_PANEL_H {
+        let hx: u64 = 0u64
+        while hx < WINDOWS_PANEL_W {
+            if lg.weight(hx.to_i64(), hy.to_i64()) == LINE_HEAVY {
+                s.put_cp(r0 + hy.to_i64(), c0 + hx.to_i64(), lg.piece_at(hx.to_i64(), hy.to_i64()), 253u32, 237u32, ATTR_BOLD)
+            }
+            hx += 1u64
+        }
+        hy += 1u64
+    }
+    let grips: Vec<WindowGrip> = window_panel_grips(vx_in_zone, vy_in_zone, vw, vh, zoomed)
+    let gi: u64 = 0u64
+    while gi < grips.len() {
+        let g: WindowGrip = grips[gi]
+        let gx: u64 = 0u64
+        while gx < g.width {
+            s.put_cp(r0 + g.y.to_i64(), c0 + (g.x + gx).to_i64(), 0x2588u32, 253u32, 237u32, ATTR_BOLD)
+            gx += 1u64
+        }
+        gi += 1u64
+    }
+
+    // Restyle the selected 7×2 subquad in `ST_SEL` sage-green (`fg=16+1=17, bg=150+1=151`), preserving glyphs!
+    if cursor_qx < 6u64 && cursor_qy < 6u64 {
+        let sy0: i64 = r0 + (cursor_qy * (QH + 1u64) + 1u64).to_i64()
+        let sx0: i64 = c0 + (cursor_qx * (QW + 1u64) + 1u64).to_i64()
+        let ry: u64 = 0u64
+        while ry < QH {
+            let rx: u64 = 0u64
+            while rx < QW {
+                let rr: i64 = sy0 + ry.to_i64()
+                let cc: i64 = sx0 + rx.to_i64()
+                if rr >= 0i64 && cc >= 0i64 && rr.to_u64() < s.rows && cc.to_u64() < s.cols {
+                    let prev_ch: u32 = s.cell_at(rr.to_u64(), cc.to_u64()).ch
+                    s.put_cp(rr, cc, prev_ch, 17u32, 151u32, ATTR_BOLD)
+                }
+                rx += 1u64
+            }
+            ry += 1u64
+        }
+    }
+
+    // Pane top-border `[|]` / `[-]` ONLY when `window_hv_matters` (`mux_map_panel.c:258-262`)
+    let w_idx: u64 = 0u64
+    while w_idx < 9u64 {
+        let wx: u64 = (w_idx % 3u64) * 2u64
+        let wy: u64 = (w_idx / 3u64) * 2u64
+        let wh: [i64; 4] = [
+            homes[wy * 6u64 + wx],
+            homes[wy * 6u64 + wx + 1u64],
+            homes[(wy + 1u64) * 6u64 + wx],
+            homes[(wy + 1u64) * 6u64 + wx + 1u64],
+        ]
+        if window_hv_matters(wh) {
+            let px0: u64 = split_col_for_window(w_idx, grips)
+            let py0: u64 = (w_idx / 3u64) * WROWS
+            let ctrl: str = if pane_horiz[w_idx] { "[-]" } else { "[|]" }
+            let _ = s.put_str(r0 + py0.to_i64(), c0 + px0.to_i64(), 3u64, ctrl, 253u32, 237u32, 0u16)
+        }
+        w_idx += 1u64
+    }
+}
+
+/// Draw the exact `22×13` Terminal zones panel (`mux_zone_panel.c`) at `(r0, c0)`:
+/// 3×3 zones, heavy active-zone box, and `▀` (`0x2580`) upper-half-block subquad cells.
+pub fn draw_zone_panel(
+    mut s: Surface,
+    r0: i64,
+    c0: i64,
+    active_zone: u64,
+    vx_in_zone: u64,
+    vy_in_zone: u64,
+    vw: u64,
+    vh: u64,
+    all_slot_colors: [u32],
+) {
+    let lg: LineGrid = LineGrid.new(ZONE_PANEL_W, ZONE_PANEL_H)
+    let i: u64 = 0u64
+    while i <= 3u64 {
+        lg.hline((i * (ZH + 1u64)).to_i64(), 0i64, (ZONE_PANEL_W - 1u64).to_i64(), LINE_LIGHT)
+        lg.vline((i * (ZW + 1u64)).to_i64(), 0i64, (ZONE_PANEL_H - 1u64).to_i64(), LINE_LIGHT)
+        i += 1u64
+    }
+    let hz_x: i64 = ((active_zone % 3u64) * (ZW + 1u64)).to_i64()
+    let hz_y: i64 = ((active_zone / 3u64) * (ZH + 1u64)).to_i64()
+    lg.rect(hz_x, hz_y, (ZW + 2u64).to_i64(), (ZH + 2u64).to_i64(), LINE_HEAVY)
+
+    let y: u64 = 0u64
+    while y < ZONE_PANEL_H {
+        let x: u64 = 0u64
+        while x < ZONE_PANEL_W {
+            let w: u8 = lg.weight(x.to_i64(), y.to_i64())
+            if w > 0u8 {
+                s.put_cp(r0 + y.to_i64(), c0 + x.to_i64(), lg.piece_at(x.to_i64(), y.to_i64()), 253u32, 236u32, if w == LINE_HEAVY { ATTR_BOLD } else { 0u16 })
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+
+    let z: u64 = 0u64
+    while z < 9u64 {
+        let zy: u64 = (z / 3u64) * (ZH + 1u64)
+        let zx: u64 = (z % 3u64) * (ZW + 1u64)
+        let ry: u64 = 0u64
+        while ry < ZH {
+            let rx: u64 = 0u64
+            while rx < ZW {
+                let top_gy: u64 = (z / 3u64) * 6u64 + 2u64 * ry
+                let gx: u64 = (z % 3u64) * 6u64 + rx
+                let top_idx: u64 = top_gy * 18u64 + gx
+                let bot_idx: u64 = (top_gy + 1u64) * 18u64 + gx
+                let top_seen: bool = z == active_zone && rx >= vx_in_zone && rx < vx_in_zone + vw && (2u64 * ry) >= vy_in_zone && (2u64 * ry) < vy_in_zone + vh
+                let bot_seen: bool = z == active_zone && rx >= vx_in_zone && rx < vx_in_zone + vw && (2u64 * ry + 1u64) >= vy_in_zone && (2u64 * ry + 1u64) < vy_in_zone + vh
+                let top_c: u32 = if top_idx < all_slot_colors.len() && all_slot_colors[top_idx] > 0u32 { all_slot_colors[top_idx] } else if top_seen { 240u32 } else { 237u32 }
+                let bot_c: u32 = if bot_idx < all_slot_colors.len() && all_slot_colors[bot_idx] > 0u32 { all_slot_colors[bot_idx] } else if bot_seen { 240u32 } else { 237u32 }
+                let cp: u32 = if top_c == bot_c { 32u32 } else { 0x2580u32 }
+                s.put_cp(r0 + (zy + ry + 1u64).to_i64(), c0 + (zx + rx + 1u64).to_i64(), cp, top_c, bot_c, 0u16)
+                rx += 1u64
+            }
+            ry += 1u64
+        }
+        z += 1u64
+    }
+}

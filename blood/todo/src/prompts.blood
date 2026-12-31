@@ -1,0 +1,54 @@
+/// Unattended Backmux ticket prompt assembly (`prompts.blood`) preserving prompt
+/// fidelity while strictly enforcing the User-Owned Model/Reasoning Policy guardrail.
+namespace backmux.todo
+
+/// Render the canonical unattended ticket prompt for `t` on attempt `attempt`.
+/// Validates `t.model_policy` first so an unauthorized `xhigh` escalation can never dispatch.
+pub fn render_ticket_prompt(t: Ticket, attempt: u32, project_rules_note: str) -> str fails { Error } {
+    let _checked: ModelPolicy = validate_model_policy(t.id, t.model_policy)?
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
+    out.push_str("You are working on Backmux ticket `${t.identifier}`.\n\n")
+    if attempt > 1u32 {
+        out.push_str("Follow-up context:\n")
+        out.push_str("- This is follow-up attempt #${attempt}. Resume from current workspace state.\n")
+        out.push_str("- Do not repeat already-completed investigation or validation.\n\n")
+    }
+    out.push_str("Issue context:\n")
+    out.push_str("Identifier: ${t.identifier}\n")
+    out.push_str("Title: ${t.title}\n")
+    out.push_str("Current status: ${t.state.as_str()}\n")
+    if t.assigned_place.len() > 0u64 {
+        out.push_str("Assigned pane: ${t.assigned_place}\n")
+    }
+    if t.worktree_branch.len() > 0u64 {
+        out.push_str("Branch: ${t.worktree_branch}\n")
+    }
+    out.push_str("Model policy: ${t.model_policy.reasoning.as_str()}\n\n")
+    out.push_str("Description:\n")
+    if t.description.len() > 0u64 {
+        out.push_str(t.description)
+    } else {
+        out.push_str("No description provided.")
+    }
+    out.push_str("\n\n")
+
+    // Include live unresolved `## Workpad` snapshot if present
+    let i: u64 = 0u64
+    while i < t.comments.len() {
+        if t.comments[i].is_workpad && !t.comments[i].resolved {
+            out.push_str("Live Workpad:\n")
+            out.push_str(t.comments[i].body)
+            out.push_str("\n\n")
+            break
+        }
+        i += 1u64
+    }
+
+    out.push_str("Rules:\n")
+    out.push_str("- Read AGENTS.md and SPEC.md before editing.\n")
+    out.push_str("- Run `blood check && blood test && blood lint` before finishing.\n")
+    if project_rules_note.len() > 0u64 {
+        out.push_str("- ${project_rules_note}\n")
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}

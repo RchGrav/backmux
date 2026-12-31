@@ -1,0 +1,825 @@
+/// Pure-Blood SVG vector rasterizer (256x256 alpha canvas), Pillow integer BOX
+/// resampler, and 2x4 Braille mask generator (`DOTS = [[1,8],[2,16],[4,32],[64,128]]`).
+namespace backmux.watermark
+
+pub const RASTER_SIZE: u64 = 256u64
+
+pub struct Artwork {
+    pub alpha: Vec<u8>,
+    pub width: u64,
+    pub height: u64,
+    pub dots: Option<HalftoneGrid>,
+}
+
+@derive(Copy, Eq, Show)
+struct Edge {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    dir: i32,
+}
+
+@derive(Copy, Eq, Show)
+struct Crossing {
+    x: f64,
+    dir: i32,
+}
+
+priv fn str_contains_sub(hay: str, needle: str) -> bool {
+    if needle.len() == 0u64 { return true }
+    if hay.len() < needle.len() { return false }
+    let i: u64 = 0u64
+    let lim: u64 = hay.len() - needle.len()
+    while i <= lim {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if hay.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn parse_num_at(s: str, mut pos: u64) -> Option<f64> {
+    let n: u64 = s.len()
+    while pos < n && (s.byte(pos) <= 32u8 || s.byte(pos) == 44u8) { pos += 1u64 }
+    if pos >= n { return .None }
+    let neg: bool = false
+    if s.byte(pos) == 45u8 { neg = true; pos += 1u64 }
+    else if s.byte(pos) == 43u8 { pos += 1u64 }
+    let int_p: f64 = 0.0
+    let digits: u64 = 0u64
+    while pos < n && s.byte(pos) >= 48u8 && s.byte(pos) <= 57u8 {
+        int_p = int_p * 10.0 + (s.byte(pos) - 48u8).to_f64()
+        digits += 1u64
+        pos += 1u64
+    }
+    let frac_p: f64 = 0.0
+    let frac_d: f64 = 1.0
+    if pos < n && s.byte(pos) == 46u8 {
+        pos += 1u64
+        while pos < n && s.byte(pos) >= 48u8 && s.byte(pos) <= 57u8 {
+            frac_p = frac_p * 10.0 + (s.byte(pos) - 48u8).to_f64()
+            frac_d *= 10.0
+            digits += 1u64
+            pos += 1u64
+        }
+    }
+    if digits == 0u64 { return .None }
+    let v: f64 = int_p + frac_p / frac_d
+    if pos < n && (s.byte(pos) == 101u8 || s.byte(pos) == 69u8) {
+        let save: u64 = pos
+        pos += 1u64
+        let eneg: bool = false
+        if pos < n && s.byte(pos) == 45u8 { eneg = true; pos += 1u64 }
+        else if pos < n && s.byte(pos) == 43u8 { pos += 1u64 }
+        let ed: u64 = 0u64
+        let exp: i64 = 0i64
+        while pos < n && s.byte(pos) >= 48u8 && s.byte(pos) <= 57u8 {
+            exp = exp * 10i64 + (s.byte(pos) - 48u8).to_i64()
+            ed += 1u64
+            pos += 1u64
+        }
+        if ed == 0u64 {
+            pos = save
+        } else {
+            let k: i64 = 0i64
+            while k < exp && k < 30i64 {
+                if eneg { v = v / 10.0 } else { v = v * 10.0 }
+                k += 1i64
+            }
+        }
+    }
+    if neg { v = -v }
+    .Some(v)
+}
+
+priv fn parse_flag_at(s: str, mut pos: u64) -> Option<f64> {
+    let n: u64 = s.len()
+    while pos < n && (s.byte(pos) <= 32u8 || s.byte(pos) == 44u8) { pos += 1u64 }
+    if pos >= n { return .None }
+    let b: u8 = s.byte(pos)
+    if b == 48u8 { pos += 1u64; return .Some(0.0) }
+    if b == 49u8 { pos += 1u64; return .Some(1.0) }
+    .None
+}
+
+priv fn parse_f64_opt(opt: Option<str>) -> Option<f64> {
+    match opt {
+        .Some(s) => {
+            let p: u64 = 0u64
+            parse_num_at(s, mut p)
+        },
+        .None => .None,
+    }
+}
+
+@derive(Copy, Eq, Show)
+struct Mat2D {
+    a: f64 = 1.0,
+    b: f64 = 0.0,
+    c: f64 = 0.0,
+    d: f64 = 1.0,
+    e: f64 = 0.0,
+    f: f64 = 0.0,
+}
+
+priv fn mat_mul(p: Mat2D, ch: Mat2D) -> Mat2D {
+    Mat2D {
+        a: p.a * ch.a + p.c * ch.b,
+        b: p.b * ch.a + p.d * ch.b,
+        c: p.a * ch.c + p.c * ch.d,
+        d: p.b * ch.c + p.d * ch.d,
+        e: p.a * ch.e + p.c * ch.f + p.e,
+        f: p.b * ch.e + p.d * ch.f + p.f,
+    }
+}
+
+priv fn mat_apply(m: Mat2D, x: f64, y: f64) -> (f64, f64) {
+    (m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f)
+}
+
+priv fn parse_transform(s: str) -> Mat2D {
+    let cur: Mat2D = Mat2D {}
+    let n: u64 = s.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        while pos < n && (s.byte(pos) <= 32u8 || s.byte(pos) == 44u8) { pos += 1u64 }
+        let name_start: u64 = pos
+        while pos < n && ((s.byte(pos) >= 65u8 && s.byte(pos) <= 90u8) || (s.byte(pos) >= 97u8 && s.byte(pos) <= 122u8)) { pos += 1u64 }
+        let name: str = s[name_start..pos]
+        while pos < n && s.byte(pos) <= 32u8 { pos += 1u64 }
+        if pos >= n || s.byte(pos) != 40u8 { break }
+        pos += 1u64
+        let close: u64 = pos
+        while close < n && s.byte(close) != 41u8 { close += 1u64 }
+        let args: str = s[pos..close]
+        pos = if close < n { close + 1u64 } else { n }
+
+        let ap: u64 = 0u64
+        if name == "matrix" {
+            let ma: f64 = parse_num_at(args, mut ap) ?? 1.0
+            let mb: f64 = parse_num_at(args, mut ap) ?? 0.0
+            let mc: f64 = parse_num_at(args, mut ap) ?? 0.0
+            let md: f64 = parse_num_at(args, mut ap) ?? 1.0
+            let me: f64 = parse_num_at(args, mut ap) ?? 0.0
+            let mf: f64 = parse_num_at(args, mut ap) ?? 0.0
+            cur = mat_mul(cur, Mat2D { a: ma, b: mb, c: mc, d: md, e: me, f: mf })
+        } else if name == "translate" {
+            let tx: f64 = parse_num_at(args, mut ap) ?? 0.0
+            let ty: f64 = parse_num_at(args, mut ap) ?? 0.0
+            cur = mat_mul(cur, Mat2D { e: tx, f: ty })
+        } else if name == "scale" {
+            let sx: f64 = parse_num_at(args, mut ap) ?? 1.0
+            let sy: f64 = parse_num_at(args, mut ap) ?? sx
+            cur = mat_mul(cur, Mat2D { a: sx, d: sy })
+        }
+    }
+    cur
+}
+
+priv fn add_edge(mut edges: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64) {
+    if y0 == y1 { return }
+    if y0 < y1 {
+        edges.push(Edge { x0, y0, x1, y1, dir: 1i32 })
+    } else {
+        edges.push(Edge { x0: x1, y0: y1, x1: x0, y1: y0, dir: -1i32 })
+    }
+}
+
+priv fn add_cubic(mut edges: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) {
+    let steps: u64 = 12u64
+    let px: f64 = x0
+    let py: f64 = y0
+    let i: u64 = 1u64
+    while i <= steps {
+        let t: f64 = i.to_f64() / steps.to_f64()
+        let u: f64 = 1.0 - t
+        let nx: f64 = u*u*u*x0 + 3.0*u*u*t*x1 + 3.0*u*t*t*x2 + t*t*t*x3
+        let ny: f64 = u*u*u*y0 + 3.0*u*u*t*y1 + 3.0*u*t*t*y2 + t*t*t*y3
+        add_edge(mut edges, px, py, nx, ny)
+        px = nx; py = ny
+        i += 1u64
+    }
+}
+
+priv fn add_quad(mut edges: Vec<Edge>, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64) {
+    let steps: u64 = 10u64
+    let px: f64 = x0
+    let py: f64 = y0
+    let i: u64 = 1u64
+    while i <= steps {
+        let t: f64 = i.to_f64() / steps.to_f64()
+        let u: f64 = 1.0 - t
+        let nx: f64 = u*u*x0 + 2.0*u*t*x1 + t*t*x2
+        let ny: f64 = u*u*y0 + 2.0*u*t*y1 + t*t*y2
+        add_edge(mut edges, px, py, nx, ny)
+        px = nx; py = ny
+        i += 1u64
+    }
+}
+
+priv fn rasterize_edges(mut alpha: Vec<u8>, size: u64, edges: [Edge], evenodd: bool, sx: f64, sy: f64, tx: f64, ty: f64) {
+    if edges.len() == 0u64 { return }
+    let xings: Vec<Crossing> = Vec.with_capacity<Crossing>(32u64)
+    let y: u64 = 0u64
+    while y < size {
+        let yf: f64 = y.to_f64() + 0.5
+        xings.clear()
+        let ei: u64 = 0u64
+        while ei < edges.len() {
+            let e: Edge = edges[ei]
+            let ey0: f64 = e.y0 * sy + ty
+            let ey1: f64 = e.y1 * sy + ty
+            let lo: f64 = if ey0 < ey1 { ey0 } else { ey1 }
+            let hi: f64 = if ey0 > ey1 { ey0 } else { ey1 }
+            if yf >= lo && yf < hi {
+                let ex0: f64 = e.x0 * sx + tx
+                let ex1: f64 = e.x1 * sx + tx
+                let t: f64 = (yf - ey0) / (ey1 - ey0)
+                let x: f64 = ex0 + t * (ex1 - ex0)
+                xings.push(Crossing { x, dir: e.dir })
+            }
+            ei += 1u64
+        }
+        // Sort crossings by x
+        let i: u64 = 1u64
+        while i < xings.len() {
+            let k: Crossing = xings[i]
+            let j: u64 = i
+            while j > 0u64 && xings[j - 1u64].x > k.x {
+                xings[j] = xings[j - 1u64]
+                j -= 1u64
+            }
+            xings[j] = k
+            i += 1u64
+        }
+        if evenodd {
+            let ci: u64 = 0u64
+            while ci + 1u64 < xings.len() {
+                let x0_f: f64 = xings[ci].x
+                let x1_f: f64 = xings[ci + 1u64].x
+                let c0: i64 = if x0_f < 0.0 { 0i64 } else { (x0_f + 0.5).to_i64() }
+                let c1: i64 = if x1_f < 0.0 { 0i64 } else { (x1_f + 0.5).to_i64() }
+                let start: u64 = if c0 < 0i64 { 0u64 } else if c0.to_u64() > size { size } else { c0.to_u64() }
+                let end: u64 = if c1 < 0i64 { 0u64 } else if c1.to_u64() > size { size } else { c1.to_u64() }
+                let x: u64 = start
+                while x < end { alpha[y * size + x] = 255u8; x += 1u64 }
+                ci += 2u64
+            }
+        } else {
+            let wind: i32 = 0i32
+            let ci: u64 = 0u64
+            while ci + 1u64 < xings.len() {
+                wind += xings[ci].dir
+                if wind != 0i32 {
+                    let x0_f: f64 = xings[ci].x
+                    let x1_f: f64 = xings[ci + 1u64].x
+                    let c0: i64 = if x0_f < 0.0 { 0i64 } else { (x0_f + 0.5).to_i64() }
+                    let c1: i64 = if x1_f < 0.0 { 0i64 } else { (x1_f + 0.5).to_i64() }
+                    let start: u64 = if c0 < 0i64 { 0u64 } else if c0.to_u64() > size { size } else { c0.to_u64() }
+                    let end: u64 = if c1 < 0i64 { 0u64 } else if c1.to_u64() > size { size } else { c1.to_u64() }
+                    let x: u64 = start
+                    while x < end { alpha[y * size + x] = 255u8; x += 1u64 }
+                }
+                ci += 1u64
+            }
+        }
+        y += 1u64
+    }
+}
+
+priv fn stamp_disc(mut alpha: Vec<u8>, size: u64, cx: f64, cy: f64, r: f64) {
+    let r2: f64 = r * r
+    let y0: i64 = (cy - r).to_i64() - 1i64
+    let y1: i64 = (cy + r).to_i64() + 1i64
+    let x0: i64 = (cx - r).to_i64() - 1i64
+    let x1: i64 = (cx + r).to_i64() + 1i64
+    let yy: i64 = if y0 < 0i64 { 0i64 } else { y0 }
+    let ylim: i64 = if y1 >= size.to_i64() { size.to_i64() - 1i64 } else { y1 }
+    let xmin: i64 = if x0 < 0i64 { 0i64 } else { x0 }
+    let xlim: i64 = if x1 >= size.to_i64() { size.to_i64() - 1i64 } else { x1 }
+    while yy <= ylim {
+        let dy: f64 = yy.to_f64() + 0.5 - cy
+        let xx: i64 = xmin
+        while xx <= xlim {
+            let dx: f64 = xx.to_f64() + 0.5 - cx
+            if dx * dx + dy * dy <= r2 {
+                alpha[yy.to_u64() * size + xx.to_u64()] = 255u8
+            }
+            xx += 1i64
+        }
+        yy += 1i64
+    }
+}
+
+priv fn stroke_segment(mut alpha: Vec<u8>, size: u64, x0: f64, y0: f64, x1: f64, y1: f64, radius: f64) {
+    let dx: f64 = x1 - x0
+    let dy: f64 = y1 - y0
+    let dist: f64 = if dx < 0.0 { -dx } else { dx } + if dy < 0.0 { -dy } else { dy }
+    let steps: u64 = (dist / 1.5).to_u64() + 1u64
+    if steps > 512u64 { steps = 512u64 }
+    let i: u64 = 0u64
+    while i <= steps {
+        let t: f64 = i.to_f64() / steps.to_f64()
+        stamp_disc(mut alpha, size, x0 + dx * t, y0 + dy * t, radius)
+        i += 1u64
+    }
+}
+
+priv fn add_edge_xform(mut edges: Vec<Edge>, m: Mat2D, x0: f64, y0: f64, x1: f64, y1: f64) {
+    let (tx0, ty0) = mat_apply(m, x0, y0)
+    let (tx1, ty1) = mat_apply(m, x1, y1)
+    add_edge(mut edges, tx0, ty0, tx1, ty1)
+}
+
+priv fn parse_path_d(d: str, m: Mat2D, mut edges: Vec<Edge>, mut strokes: Vec<Edge>) {
+    let n: u64 = d.len()
+    let pos: u64 = 0u64
+    let cmd: u8 = 0u8
+    let cx: f64 = 0.0
+    let cy: f64 = 0.0
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    let last_cpx: f64 = 0.0
+    let last_cpy: f64 = 0.0
+    let last_cmd: u8 = 0u8
+
+    while pos < n {
+        while pos < n && (d.byte(pos) <= 32u8 || d.byte(pos) == 44u8) { pos += 1u64 }
+        if pos >= n { break }
+        let b: u8 = d.byte(pos)
+        if (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) {
+            cmd = b
+            pos += 1u64
+        } else if cmd == 0u8 {
+            pos += 1u64
+            continue
+        }
+
+        if cmd == 77u8 || cmd == 109u8 { // M / m
+            let x: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            if cmd == 109u8 { cx += x; cy += y } else { cx = x; cy = y }
+            sx = cx; sy = cy
+            last_cmd = cmd
+            cmd = if cmd == 109u8 { 108u8 } else { 76u8 } // subsequent pairs are L/l
+        } else if cmd == 76u8 || cmd == 108u8 { // L / l
+            let x: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let nx: f64 = if cmd == 108u8 { cx + x } else { x }
+            let ny: f64 = if cmd == 108u8 { cy + y } else { y }
+            add_edge_xform(mut edges, m, cx, cy, nx, ny)
+            let (sx0, sy0) = mat_apply(m, cx, cy)
+            let (sx1, sy1) = mat_apply(m, nx, ny)
+            strokes.push(Edge { x0: sx0, y0: sy0, x1: sx1, y1: sy1, dir: 1i32 })
+            cx = nx; cy = ny
+            last_cmd = cmd
+        } else if cmd == 72u8 || cmd == 104u8 { // H / h
+            let x: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let nx: f64 = if cmd == 104u8 { cx + x } else { x }
+            add_edge_xform(mut edges, m, cx, cy, nx, cy)
+            let (sx0, sy0) = mat_apply(m, cx, cy)
+            let (sx1, sy1) = mat_apply(m, nx, cy)
+            strokes.push(Edge { x0: sx0, y0: sy0, x1: sx1, y1: sy1, dir: 1i32 })
+            cx = nx
+            last_cmd = cmd
+        } else if cmd == 86u8 || cmd == 118u8 { // V / v
+            let y: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let ny: f64 = if cmd == 118u8 { cy + y } else { y }
+            add_edge_xform(mut edges, m, cx, cy, cx, ny)
+            let (sx0, sy0) = mat_apply(m, cx, cy)
+            let (sx1, sy1) = mat_apply(m, cx, ny)
+            strokes.push(Edge { x0: sx0, y0: sy0, x1: sx1, y1: sy1, dir: 1i32 })
+            cy = ny
+            last_cmd = cmd
+        } else if cmd == 67u8 || cmd == 99u8 { // C / c
+            let x1: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y1: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let x2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let x3: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y3: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let rel: bool = cmd == 99u8
+            let ax1: f64 = if rel { cx + x1 } else { x1 }
+            let ay1: f64 = if rel { cy + y1 } else { y1 }
+            let ax2: f64 = if rel { cx + x2 } else { x2 }
+            let ay2: f64 = if rel { cy + y2 } else { y2 }
+            let ax3: f64 = if rel { cx + x3 } else { x3 }
+            let ay3: f64 = if rel { cy + y3 } else { y3 }
+            let (t0x, t0y) = mat_apply(m, cx, cy)
+            let (t1x, t1y) = mat_apply(m, ax1, ay1)
+            let (t2x, t2y) = mat_apply(m, ax2, ay2)
+            let (t3x, t3y) = mat_apply(m, ax3, ay3)
+            add_cubic(mut edges, t0x, t0y, t1x, t1y, t2x, t2y, t3x, t3y)
+            strokes.push(Edge { x0: t0x, y0: t0y, x1: t3x, y1: t3y, dir: 1i32 })
+            last_cpx = ax2; last_cpy = ay2
+            cx = ax3; cy = ay3
+            last_cmd = cmd
+        } else if cmd == 83u8 || cmd == 115u8 { // S / s
+            let x2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let x3: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y3: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let rel: bool = cmd == 115u8
+            let ax1: f64 = if last_cmd == 67u8 || last_cmd == 99u8 || last_cmd == 83u8 || last_cmd == 115u8 { 2.0 * cx - last_cpx } else { cx }
+            let ay1: f64 = if last_cmd == 67u8 || last_cmd == 99u8 || last_cmd == 83u8 || last_cmd == 115u8 { 2.0 * cy - last_cpy } else { cy }
+            let ax2: f64 = if rel { cx + x2 } else { x2 }
+            let ay2: f64 = if rel { cy + y2 } else { y2 }
+            let ax3: f64 = if rel { cx + x3 } else { x3 }
+            let ay3: f64 = if rel { cy + y3 } else { y3 }
+            let (t0x, t0y) = mat_apply(m, cx, cy)
+            let (t1x, t1y) = mat_apply(m, ax1, ay1)
+            let (t2x, t2y) = mat_apply(m, ax2, ay2)
+            let (t3x, t3y) = mat_apply(m, ax3, ay3)
+            add_cubic(mut edges, t0x, t0y, t1x, t1y, t2x, t2y, t3x, t3y)
+            strokes.push(Edge { x0: t0x, y0: t0y, x1: t3x, y1: t3y, dir: 1i32 })
+            last_cpx = ax2; last_cpy = ay2
+            cx = ax3; cy = ay3
+            last_cmd = cmd
+        } else if cmd == 81u8 || cmd == 113u8 { // Q / q
+            let x1: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y1: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let x2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let rel: bool = cmd == 113u8
+            let ax1: f64 = if rel { cx + x1 } else { x1 }
+            let ay1: f64 = if rel { cy + y1 } else { y1 }
+            let ax2: f64 = if rel { cx + x2 } else { x2 }
+            let ay2: f64 = if rel { cy + y2 } else { y2 }
+            let (t0x, t0y) = mat_apply(m, cx, cy)
+            let (t1x, t1y) = mat_apply(m, ax1, ay1)
+            let (t2x, t2y) = mat_apply(m, ax2, ay2)
+            add_quad(mut edges, t0x, t0y, t1x, t1y, t2x, t2y)
+            strokes.push(Edge { x0: t0x, y0: t0y, x1: t2x, y1: t2y, dir: 1i32 })
+            last_cpx = ax1; last_cpy = ay1
+            cx = ax2; cy = ay2
+            last_cmd = cmd
+        } else if cmd == 84u8 || cmd == 116u8 { // T / t
+            let x2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y2: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let rel: bool = cmd == 116u8
+            let ax1: f64 = if last_cmd == 81u8 || last_cmd == 113u8 || last_cmd == 84u8 || last_cmd == 116u8 { 2.0 * cx - last_cpx } else { cx }
+            let ay1: f64 = if last_cmd == 81u8 || last_cmd == 113u8 || last_cmd == 84u8 || last_cmd == 116u8 { 2.0 * cy - last_cpy } else { cy }
+            let ax2: f64 = if rel { cx + x2 } else { x2 }
+            let ay2: f64 = if rel { cy + y2 } else { y2 }
+            let (t0x, t0y) = mat_apply(m, cx, cy)
+            let (t1x, t1y) = mat_apply(m, ax1, ay1)
+            let (t2x, t2y) = mat_apply(m, ax2, ay2)
+            add_quad(mut edges, t0x, t0y, t1x, t1y, t2x, t2y)
+            strokes.push(Edge { x0: t0x, y0: t0y, x1: t2x, y1: t2y, dir: 1i32 })
+            last_cpx = ax1; last_cpy = ay1
+            cx = ax2; cy = ay2
+            last_cmd = cmd
+        } else if cmd == 65u8 || cmd == 97u8 { // A / a
+            let rx: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let ry: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let _rot: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let _la: f64 = match parse_flag_at(d, mut pos) { .Some(v) => v, .None => break }
+            let _sw: f64 = match parse_flag_at(d, mut pos) { .Some(v) => v, .None => break }
+            let x: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let y: f64 = match parse_num_at(d, mut pos) { .Some(v) => v, .None => break }
+            let _ = rx + ry
+            let nx: f64 = if cmd == 97u8 { cx + x } else { x }
+            let ny: f64 = if cmd == 97u8 { cy + y } else { y }
+            add_edge_xform(mut edges, m, cx, cy, nx, ny)
+            let (sx0, sy0) = mat_apply(m, cx, cy)
+            let (sx1, sy1) = mat_apply(m, nx, ny)
+            strokes.push(Edge { x0: sx0, y0: sy0, x1: sx1, y1: sy1, dir: 1i32 })
+            cx = nx; cy = ny
+            last_cmd = cmd
+        } else if cmd == 90u8 || cmd == 122u8 { // Z / z
+            add_edge_xform(mut edges, m, cx, cy, sx, sy)
+            let (sx0, sy0) = mat_apply(m, cx, cy)
+            let (sx1, sy1) = mat_apply(m, sx, sy)
+            strokes.push(Edge { x0: sx0, y0: sy0, x1: sx1, y1: sy1, dir: 1i32 })
+            cx = sx; cy = sy
+            last_cmd = cmd
+            cmd = 0u8
+        } else {
+            break
+        }
+    }
+}
+
+/// Parse an SVG string into rasterized `Artwork` (with automatic halftone contour reconstruction).
+pub fn Artwork.parse(svg: str) -> Option<Artwork> {
+    if str_contains_sub(svg, "<!ENTITY") || !str_contains_sub(svg, "<svg") { return .None }
+    match HalftoneGrid.parse_svg(svg) {
+        .Some(grid) => {
+            match grid.outline() {
+                .Some((w, h, alpha)) => return .Some(Artwork { alpha: move alpha, width: w, height: h, dots: .Some(move grid) }),
+                .None => {},
+            }
+        },
+        .None => {},
+    }
+
+    let vx0: f64 = 0.0
+    let vy0: f64 = 0.0
+    let vw: f64 = 24.0
+    let vh: f64 = 24.0
+    let alpha: Vec<u8> = Vec.with_capacity<u8>(RASTER_SIZE * RASTER_SIZE)
+    let k: u64 = 0u64
+    while k < RASTER_SIZE * RASTER_SIZE { alpha.push(0u8); k += 1u64 }
+
+    let svg_fill_none: bool = false
+    let n: u64 = svg.len()
+    let i: u64 = 0u64
+    // Pass 1: find root <svg> viewBox / width / height
+    while i < n {
+        if svg.byte(i) == 60u8 {
+            let s0: u64 = i + 1u64
+            let e0: u64 = s0
+            while e0 < n && svg.byte(e0) != 62u8 { e0 += 1u64 }
+            if e0 >= n { break }
+            let ts: u64 = s0
+            let te: u64 = ts
+            while te < e0 && svg.byte(te) > 32u8 && svg.byte(te) != 47u8 { te += 1u64 }
+            if svg[ts..te] == "svg" {
+                let body: str = svg[te..e0]
+                match xml_attr(body, "viewBox") {
+                    .Some(vb) => {
+                        let p: u64 = 0u64
+                        let a: Option<f64> = parse_num_at(vb, mut p)
+                        let b: Option<f64> = parse_num_at(vb, mut p)
+                        let c: Option<f64> = parse_num_at(vb, mut p)
+                        let d: Option<f64> = parse_num_at(vb, mut p)
+                        match (a, b, c, d) {
+                            (.Some(va), .Some(vb2), .Some(vc), .Some(vd)) => {
+                                if vc > 0.0 && vd > 0.0 { vx0 = va; vy0 = vb2; vw = vc; vh = vd }
+                            },
+                            _ => {},
+                        }
+                    },
+                    .None => {
+                        match (parse_f64_opt(xml_attr(body, "width")), parse_f64_opt(xml_attr(body, "height"))) {
+                            (.Some(w), .Some(h)) => { if w > 0.0 && h > 0.0 { vw = w; vh = h } },
+                            _ => {},
+                        }
+                    },
+                }
+                match xml_attr(body, "fill") { .Some(f) => { if f == "none" { svg_fill_none = true } }, .None => {} }
+                break
+            }
+            i = e0 + 1u64
+        } else {
+            i += 1u64
+        }
+    }
+
+    let max_dim: f64 = if vw > vh { vw } else { vh }
+    if max_dim <= 0.0 { return .None }
+    let scale: f64 = RASTER_SIZE.to_f64() / max_dim
+    let tx: f64 = (RASTER_SIZE.to_f64() - vw * scale) / 2.0 - vx0 * scale
+    let ty: f64 = (RASTER_SIZE.to_f64() - vh * scale) / 2.0 - vy0 * scale
+
+    // Pass 2: rasterize vector shapes (<g>, <path>, <circle>, <rect>, <polygon>, <line>, <text>)
+    let tf_stack: Vec<Mat2D> = Vec.new<Mat2D>()
+    tf_stack.push(Mat2D {})
+    let fill_stack: Vec<str> = Vec.new<str>()
+    fill_stack.push(if svg_fill_none { "none" } else { "currentColor" })
+    let drew_any: bool = false
+    let has_bg_rect: bool = false
+    let bg_tf: Mat2D = Mat2D {}
+    let bg_rx: f64 = 0.0
+    let bg_ry: f64 = 0.0
+    let bg_rw: f64 = 0.0
+    let bg_rh: f64 = 0.0
+    i = 0u64
+    while i < n {
+        if svg.byte(i) == 60u8 {
+            let s0: u64 = i + 1u64
+            let e0: u64 = s0
+            while e0 < n && svg.byte(e0) != 62u8 { e0 += 1u64 }
+            if e0 >= n { break }
+            if s0 < e0 && svg.byte(s0) == 47u8 {
+                let ts: u64 = s0 + 1u64
+                let te: u64 = ts
+                while te < e0 && svg.byte(te) > 32u8 { te += 1u64 }
+                if svg[ts..te] == "g" {
+                    if tf_stack.len() > 1u64 { let _ = try { tf_stack.pop()?; Mat2D {} } catch { std.NotFound { .. } => Mat2D {} } }
+                    if fill_stack.len() > 1u64 { let _ = try { fill_stack.pop()?; "currentColor" } catch { std.NotFound { .. } => "currentColor" } }
+                }
+            } else if s0 < e0 && svg.byte(s0) != 33u8 && svg.byte(s0) != 63u8 {
+                let self_close: bool = e0 > s0 && svg.byte(e0 - 1u64) == 47u8
+                let ts: u64 = s0
+                let te: u64 = ts
+                while te < e0 && svg.byte(te) > 32u8 && svg.byte(te) != 47u8 { te += 1u64 }
+                let tag: str = svg[ts..te]
+                let body: str = svg[te..e0]
+                let cur_tf: Mat2D = tf_stack[tf_stack.len() - 1u64]
+                let elem_tf: Mat2D = match xml_attr(body, "transform") {
+                    .Some(tfs) => mat_mul(cur_tf, parse_transform(tfs)),
+                    .None => cur_tf,
+                }
+                let inherited_fill: str = fill_stack[fill_stack.len() - 1u64]
+                if tag == "g" {
+                    if !self_close {
+                        tf_stack.push(elem_tf)
+                        fill_stack.push(xml_attr(body, "fill") ?? inherited_fill.clone())
+                    }
+                } else if tag == "path" {
+                    match xml_attr(body, "d") {
+                        .Some(d_str) => {
+                            let edges: Vec<Edge> = Vec.new<Edge>()
+                            let strokes: Vec<Edge> = Vec.new<Edge>()
+                            parse_path_d(d_str, elem_tf, mut edges, mut strokes)
+                            let fill_attr: str = xml_attr(body, "fill") ?? inherited_fill.clone()
+                            let has_stroke: bool = match xml_attr(body, "stroke") { .Some(st) => st != "none", .None => false }
+                            let evenodd: bool = match xml_attr(body, "fill-rule") { .Some(fr) => fr == "evenodd", .None => false }
+                            if fill_attr != "none" || !has_stroke {
+                                rasterize_edges(mut alpha, RASTER_SIZE, edges, evenodd, scale, scale, tx, ty)
+                                drew_any = true
+                            }
+                            if has_stroke {
+                                let sw: f64 = parse_f64_opt(xml_attr(body, "stroke-width")) ?? 1.5
+                                let rad: f64 = (sw * scale * 0.5)
+                                let rr: f64 = if rad < 2.0 { 2.0 } else { rad }
+                                let si: u64 = 0u64
+                                while si < strokes.len() {
+                                    let se: Edge = strokes[si]
+                                    stroke_segment(mut alpha, RASTER_SIZE, se.x0 * scale + tx, se.y0 * scale + ty, se.x1 * scale + tx, se.y1 * scale + ty, rr)
+                                    si += 1u64
+                                }
+                                drew_any = true
+                            }
+                        },
+                        .None => {},
+                    }
+                } else if tag == "circle" {
+                    let cx: f64 = parse_f64_opt(xml_attr(body, "cx")) ?? 0.0
+                    let cy: f64 = parse_f64_opt(xml_attr(body, "cy")) ?? 0.0
+                    let r: f64 = parse_f64_opt(xml_attr(body, "r")) ?? 0.0
+                    if r > 0.0 {
+                        let (tcx, tcy) = mat_apply(elem_tf, cx, cy)
+                        let s_est: f64 = if elem_tf.a < 0.0 { -elem_tf.a } else { elem_tf.a }
+                        let tr: f64 = r * (if s_est > 0.0 { s_est } else { 1.0 })
+                        stamp_disc(mut alpha, RASTER_SIZE, tcx * scale + tx, tcy * scale + ty, tr * scale)
+                        drew_any = true
+                    }
+                } else if tag == "rect" {
+                    let rx: f64 = parse_f64_opt(xml_attr(body, "x")) ?? 0.0
+                    let ry: f64 = parse_f64_opt(xml_attr(body, "y")) ?? 0.0
+                    let rw: f64 = parse_f64_opt(xml_attr(body, "width")) ?? 0.0
+                    let rh: f64 = parse_f64_opt(xml_attr(body, "height")) ?? 0.0
+                    let is_bg_rect: bool = rx <= vx0 + 0.01 && ry <= vy0 + 0.01 && rw >= vw - 0.01 && rh >= vh - 0.01
+                    let fill_attr: str = xml_attr(body, "fill") ?? ""
+                    if rw > 0.0 && rh > 0.0 && fill_attr != "none" {
+                        if is_bg_rect {
+                            has_bg_rect = true
+                            bg_tf = elem_tf
+                            bg_rx = rx; bg_ry = ry; bg_rw = rw; bg_rh = rh
+                        } else {
+                            let edges: Vec<Edge> = Vec.new<Edge>()
+                            add_edge_xform(mut edges, elem_tf, rx, ry, rx + rw, ry)
+                            add_edge_xform(mut edges, elem_tf, rx + rw, ry, rx + rw, ry + rh)
+                            add_edge_xform(mut edges, elem_tf, rx + rw, ry + rh, rx, ry + rh)
+                            add_edge_xform(mut edges, elem_tf, rx, ry + rh, rx, ry)
+                            rasterize_edges(mut alpha, RASTER_SIZE, edges, false, scale, scale, tx, ty)
+                            drew_any = true
+                        }
+                    }
+                } else if tag == "polygon" {
+                    match xml_attr(body, "points") {
+                        .Some(pts) => {
+                            let p: u64 = 0u64
+                            let xs: Vec<f64> = Vec.new<f64>()
+                            let ys: Vec<f64> = Vec.new<f64>()
+                            loop {
+                                let x: f64 = match parse_num_at(pts, mut p) { .Some(v) => v, .None => break }
+                                let y: f64 = match parse_num_at(pts, mut p) { .Some(v) => v, .None => break }
+                                xs.push(x); ys.push(y)
+                            }
+                            if xs.len() >= 3u64 {
+                                let edges: Vec<Edge> = Vec.new<Edge>()
+                                let pi: u64 = 0u64
+                                while pi < xs.len() {
+                                    let nj: u64 = (pi + 1u64) % xs.len()
+                                    add_edge_xform(mut edges, elem_tf, xs[pi], ys[pi], xs[nj], ys[nj])
+                                    pi += 1u64
+                                }
+                                rasterize_edges(mut alpha, RASTER_SIZE, edges, false, scale, scale, tx, ty)
+                                drew_any = true
+                            }
+                        },
+                        .None => {},
+                    }
+                } else if tag == "line" {
+                    let x1: f64 = parse_f64_opt(xml_attr(body, "x1")) ?? 0.0
+                    let y1: f64 = parse_f64_opt(xml_attr(body, "y1")) ?? 0.0
+                    let x2: f64 = parse_f64_opt(xml_attr(body, "x2")) ?? 0.0
+                    let y2: f64 = parse_f64_opt(xml_attr(body, "y2")) ?? 0.0
+                    let sw: f64 = parse_f64_opt(xml_attr(body, "stroke-width")) ?? 1.5
+                    let rad: f64 = if sw * scale * 0.5 < 2.0 { 2.0 } else { sw * scale * 0.5 }
+                    let (tx1, ty1) = mat_apply(elem_tf, x1, y1)
+                    let (tx2, ty2) = mat_apply(elem_tf, x2, y2)
+                    stroke_segment(mut alpha, RASTER_SIZE, tx1 * scale + tx, ty1 * scale + ty, tx2 * scale + tx, ty2 * scale + ty, rad)
+                    drew_any = true
+                } else if tag == "text" && !drew_any {
+                    let edges: Vec<Edge> = Vec.new<Edge>()
+                    add_edge(mut edges, vx0 + vw * 0.5, vy0 + vh * 0.15, vx0 + vw * 0.85, vy0 + vh * 0.5)
+                    add_edge(mut edges, vx0 + vw * 0.85, vy0 + vh * 0.5, vx0 + vw * 0.5, vy0 + vh * 0.85)
+                    add_edge(mut edges, vx0 + vw * 0.5, vy0 + vh * 0.85, vx0 + vw * 0.15, vy0 + vh * 0.5)
+                    add_edge(mut edges, vx0 + vw * 0.15, vy0 + vh * 0.5, vx0 + vw * 0.5, vy0 + vh * 0.15)
+                    rasterize_edges(mut alpha, RASTER_SIZE, edges, false, scale, scale, tx, ty)
+                    drew_any = true
+                }
+            }
+            i = e0 + 1u64
+        } else {
+            i += 1u64
+        }
+    }
+    if !drew_any && has_bg_rect {
+        let edges: Vec<Edge> = Vec.new<Edge>()
+        add_edge_xform(mut edges, bg_tf, bg_rx, bg_ry, bg_rx + bg_rw, bg_ry)
+        add_edge_xform(mut edges, bg_tf, bg_rx + bg_rw, bg_ry, bg_rx + bg_rw, bg_ry + bg_rh)
+        add_edge_xform(mut edges, bg_tf, bg_rx + bg_rw, bg_ry + bg_rh, bg_rx, bg_ry + bg_rh)
+        add_edge_xform(mut edges, bg_tf, bg_rx, bg_ry + bg_rh, bg_rx, bg_ry)
+        rasterize_edges(mut alpha, RASTER_SIZE, edges, false, scale, scale, tx, ty)
+        drew_any = true
+    }
+    if !drew_any { return .None }
+    .Some(Artwork { alpha: move alpha, width: RASTER_SIZE, height: RASTER_SIZE, dots: .None })
+}
+
+priv fn box_span(i: u64, len: u64, n: u64) -> (u64, u64) {
+    let e0: u64 = (i * len + n / 2u64) / n
+    let e1: u64 = ((i + 1u64) * len + n / 2u64) / n
+    let a: u64 = if e0 < len - 1u64 { e0 } else { len - 1u64 }
+    let b: u64 = if e1 > a + 1u64 { e1 } else { a + 1u64 }
+    (a, if b < len { b } else { len })
+}
+
+/// Exact Pillow integer BOX resampler matching `watermark.rs::resize_box`.
+pub fn resize_box(src: [u8], width: u64, height: u64, n: u64) -> Vec<u8> {
+    let line: Vec<u8> = Vec.with_capacity<u8>(n * height)
+    let row: u64 = 0u64
+    while row < height {
+        let x: u64 = 0u64
+        while x < n {
+            let (a, b) = box_span(x, width, n)
+            let sum: u64 = 0u64
+            let k: u64 = a
+            while k < b { sum += src[row * width + k].to_u64(); k += 1u64 }
+            let cnt: u64 = b - a
+            line.push(((sum + cnt / 2u64) / cnt).to_u8())
+            x += 1u64
+        }
+        row += 1u64
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>(n * n)
+    let y: u64 = 0u64
+    while y < n {
+        let (ya, yb) = box_span(y, height, n)
+        let cnt: u64 = yb - ya
+        let x: u64 = 0u64
+        while x < n {
+            let sum: u64 = 0u64
+            let yy: u64 = ya
+            while yy < yb { sum += line[yy * n + x].to_u64(); yy += 1u64 }
+            out.push(((sum + cnt / 2u64) / cnt).to_u8())
+            x += 1u64
+        }
+        y += 1u64
+    }
+    out
+}
+
+/// Render `Artwork` into a `rows * (rows * 2)` array of 8-bit Braille cell bitmasks.
+pub fn Artwork.braille(art: Artwork, rows: u64) -> Vec<u8> {
+    let dots: [[u8; 2]; 4] = [[1u8, 8u8], [2u8, 16u8], [4u8, 32u8], [64u8, 128u8]]
+    let step: u64 = match art.dots { .Some(g) => g.step, .None => 1u64 }
+    let side: u64 = (rows * 4u64) / step
+    let pixels: Vec<u8> = match art.dots {
+        .Some(g) => {
+            if g.width == side && g.height == side {
+                g.pixels.clone()
+            } else {
+                resize_box(art.alpha.view_of(), art.width, art.height, side)
+            }
+        },
+        .None => resize_box(art.alpha.view_of(), art.width, art.height, side),
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>(rows * rows * 2u64)
+    let k: u64 = 0u64
+    while k < rows * rows * 2u64 { out.push(0u8); k += 1u64 }
+    let i: u64 = 0u64
+    while i < pixels.len() {
+        if pixels[i] >= 128u8 {
+            let x: u64 = (i % side) * step
+            let y: u64 = (i / side) * step
+            let idx: u64 = (y / 4u64) * (rows * 2u64) + (x / 2u64)
+            if idx < out.len() {
+                out[idx] = out[idx] | dots[y % 4u64][x % 2u64]
+            }
+        }
+        i += 1u64
+    }
+    out
+}

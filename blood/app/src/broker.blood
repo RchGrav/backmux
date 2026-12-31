@@ -1,0 +1,623 @@
+/// Event-driven detached PTY broker actor (`backmux __broker <id> <store_dir>`).
+/// Owns `pty.Pty`, `backmux.screen.Screen` (`vt.Terminal` with 6 hooks enabled),
+/// live `backmux.pinot.PinotRecorder` (PNCH008 + PNBM), parked `WaitClient` entries,
+/// and a loopback control listener multiplexed via `std.sys.Poll` (`kqueue`).
+namespace backmux
+
+struct ParkedWait {
+    fd: std.os.Fd,
+    start_ms: u64,
+    deadline_ms: u64, // 0 = none
+    idle_ms: u64,     // 0 = none
+    has_since: bool,
+    since_seq: u64,
+    want_exit: bool,
+    has_match: bool,
+    match_text: str,
+}
+
+struct BrokerState {
+    store_dir: str,
+    rec: DiskRecord,
+    screen: backmux.screen.Screen,
+    recorder: backmux.pinot.PinotRecorder,
+    mask_stream: backmux.vault.MaskStream,
+    beat_idx: u64 = 1u64,
+    pinot_raw_beats: std.bytes.Bytes,
+    output_seq: u64 = 0u64,
+    last_output_ms: u64 = 0u64,
+    have_mouse: bool = false,
+    mouse_row: u16 = 0u16,
+    mouse_col: u16 = 0u16,
+    size_by_agent: bool = false,
+    was_alt: bool = false,
+    last_alt: Option<Vec<u8>> = .None,
+    target_done: bool = false,
+    exit_code: i32 = 0i32,
+    msg_count: u64 = 0u64,
+}
+
+priv fn mono_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000u64
+}
+
+priv fn write_pty_best_effort(mut proc: pty.Pty, bytes: [u8]) -> bool needs { pty.PtySys, std.os.Libc } {
+    if bytes.len() == 0u64 { return true }
+    try { proc.write_all(bytes)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn flush_screen_replies(mut st: BrokerState, mut proc: pty.Pty) needs { pty.PtySys, std.os.Libc } {
+    let replies: Vec<u8> = st.screen.take_output()
+    let _ = write_pty_best_effort(mut proc, replies)
+}
+
+priv fn make_snapshot(st: BrokerState, now: u64) -> backmux.screen.Snapshot {
+    let snap: backmux.screen.Snapshot = st.screen.snapshot()
+    snap.meta.output_seq = st.output_seq
+    let idle: u64 = if now >= st.last_output_ms { now - st.last_output_ms } else { 0u64 }
+    snap.meta.idle_ms = if idle > 0xFFFF_FFFFu64 { 0xFFFF_FFFFu32 } else { idle.to_u32() }
+    snap.meta.running = !st.target_done
+    snap.meta.size_by_agent = st.size_by_agent
+    snap.meta.has_mouse = st.have_mouse
+    snap.meta.mouse_row = st.mouse_row
+    snap.meta.mouse_col = st.mouse_col
+    if st.target_done {
+        snap.meta.has_exit_code = true
+        snap.meta.exit_code = st.exit_code
+    }
+    snap
+}
+
+/// Seal the current Pinot v8 beats into a valid `PNCH008` + `PNBM` chunk file at `logs/<id>.pinot`.
+priv fn flush_pinot_chunk(st: BrokerState, now: u64) -> bool needs { std.sys.Fs } {
+    if st.pinot_raw_beats.len() == 0u64 { return true }
+    let hdr: backmux.pinot.ChunkHeader = backmux.pinot.ChunkHeader {
+        flags: backmux.pinot.CHUNK_FLAG_ZSTD,
+        rows: st.rec.rows,
+        cols: st.rec.cols,
+        inherited: 0u16,
+        active_thalt: 0u16,
+        session: 1u64,
+        ns: now * 1_000_000u64,
+        window: st.beat_idx / backmux.pinot.WINDOW_BEATS,
+        index: 0u32,
+        base: 0u32,
+    }
+    let bm: [u8; 4] = [0xFFu8, 0x00u8, 0x00u8, 0x00u8]
+    let chunk: Vec<u8> = backmux.pinot.seal_pnch008(hdr, st.pinot_raw_beats.view_of(), bm)
+    write_file_0600_atomic(pinot_path(st.store_dir, st.rec.id), chunk)
+}
+
+priv fn record_pinot_step(mut st: BrokerState, now: u64) needs { std.sys.Fs } {
+    let wire_len: u64 = st.recorder.record_beat(mut st.screen.term, st.beat_idx)
+    st.beat_idx += 1u64
+    if wire_len > 0u64 && st.recorder.beats.len() > 0u64 {
+        let last_b: backmux.pinot.BeatRecord = st.recorder.beats[st.recorder.beats.len() - 1u64]
+        backmux.pinot.put_varint(mut st.pinot_raw_beats, last_b.beat)
+        st.pinot_raw_beats.push_byte(last_b.flags)
+        let payload: [u8] = if last_b.diff_from_kf.len() > 0u64 {
+            last_b.diff_from_kf.view_of()
+        } else {
+            last_b.kf_snapshot.view_of()
+        }
+        backmux.pinot.put_varint(mut st.pinot_raw_beats, payload.len())
+        let i: u64 = 0u64
+        while i < payload.len() { st.pinot_raw_beats.push_byte(payload[i]); i += 1u64 }
+        let _ = flush_pinot_chunk(st, now)
+    }
+}
+
+priv fn screen_contains(st: BrokerState, needle: str) -> bool {
+    let snap: backmux.screen.Snapshot = st.screen.snapshot()
+    str_contains(snap.format_text(false), needle)
+}
+
+priv fn quiet_since(st: BrokerState, w: ParkedWait) -> u64 {
+    if w.has_since || st.last_output_ms > w.start_ms { st.last_output_ms } else { w.start_ms }
+}
+
+priv fn eval_wait(st: BrokerState, w: ParkedWait, now: u64) -> Option<str> {
+    let match_fresh: bool = !w.has_since || st.output_seq > w.since_seq
+    if w.has_match && match_fresh && screen_contains(st, w.match_text) {
+        return .Some("ok reason=match seq=${st.output_seq}\n")
+    }
+    if st.target_done {
+        let asked: bool = w.want_exit || (!w.has_match && w.idle_ms == 0u64)
+        let tag: str = if asked { "ok" } else { "ended" }
+        return .Some("${tag} reason=exit seq=${st.output_seq} exit_code=${st.exit_code}\n")
+    }
+    if w.idle_ms > 0u64 {
+        let fresh: bool = if w.has_since { st.output_seq > w.since_seq } else { st.output_seq > 0u64 }
+        let qs: u64 = quiet_since(st, w)
+        if fresh && now >= qs && (now - qs) >= w.idle_ms {
+            return .Some("ok reason=idle seq=${st.output_seq}\n")
+        }
+    }
+    if w.deadline_ms > 0u64 && now >= w.deadline_ms {
+        return .Some("timeout seq=${st.output_seq}\n")
+    }
+    .None
+}
+
+priv fn compute_poll_timeout_ns(st: BrokerState, waiters: [ParkedWait], now: u64) -> Option<u64> {
+    let best_ms: u64 = 500u64
+    let i: u64 = 0u64
+    while i < waiters.len() {
+        let w: ParkedWait = waiters[i]
+        let fresh: bool = if w.has_since { st.output_seq > w.since_seq } else { st.output_seq > 0u64 }
+        if w.idle_ms > 0u64 && fresh {
+            let target: u64 = quiet_since(st, w) + w.idle_ms
+            let rem: u64 = if target > now { target - now } else { 0u64 }
+            if rem < best_ms { best_ms = rem }
+        }
+        if w.deadline_ms > 0u64 {
+            let rem: u64 = if w.deadline_ms > now { w.deadline_ms - now } else { 0u64 }
+            if rem < best_ms { best_ms = rem }
+        }
+        i += 1u64
+    }
+    .Some(best_ms * 1_000_000u64)
+}
+
+priv fn pump_waiters(st: BrokerState, move waiters: Vec<ParkedWait>, now: u64) -> Vec<ParkedWait> needs { std.sys.Net } {
+    let keep: Vec<ParkedWait> = Vec.with_capacity<ParkedWait>(waiters.len())
+    let empty: [u8; 0] = []
+    for w in move waiters {
+        match eval_wait(st, w, now) {
+            .Some(hdr) => {
+                let _ = write_control_frame(w.fd, std.bytes.of_str(hdr), empty)
+                std.sys.Net.close_quiet(move w.fd)
+            },
+            .None => keep.push(move w),
+        }
+    }
+    keep
+}
+
+priv fn handle_control_client(
+    mut st: BrokerState,
+    mut proc: pty.Pty,
+    mut waiters: Vec<ParkedWait>,
+    move fd: std.os.Fd,
+    now: u64,
+) needs { pty.PtySys, std.sys.Net, std.sys.Fs, std.os.Libc } {
+    let _ = try { std.sys.Net.set_nonblocking(fd, false)?; true } catch { std.sys.IoError { .. } => false }
+    let empty: [u8; 0] = []
+    let raw: Vec<u8> = match read_control_frame(fd) {
+        .Some(v) => v,
+        .None => { std.sys.Net.close_quiet(move fd); return },
+    }
+    let text: str = std.text.from_utf8_lossy(raw)
+    let nl: i64 = -1i64
+    let i: u64 = 0u64
+    while i < text.len() { if text.byte(i) == 10u8 { nl = i.to_i64(); break }; i += 1u64 }
+    let head: str = if nl >= 0i64 { text[0u64..nl.to_u64()] } else { text }
+    let body: str = if nl >= 0i64 && (nl.to_u64() + 1u64) < text.len() { text[(nl.to_u64() + 1u64)..text.len()] } else { "" }
+
+    let sp: i64 = -1i64
+    i = 0u64
+    while i < head.len() { if head.byte(i) == 32u8 { sp = i.to_i64(); break }; i += 1u64 }
+    let verb: str = if sp >= 0i64 { head[0u64..sp.to_u64()] } else { head }
+    let args: str = if sp >= 0i64 && (sp.to_u64() + 1u64) < head.len() { head[(sp.to_u64() + 1u64)..head.len()].clone() } else { "" }
+
+    if verb == "peek" {
+        if str_contains(args, "alt=1") {
+            match st.last_alt {
+                .Some(blob) => { let _ = write_control_frame(fd, std.bytes.of_str("ok\n"), blob) },
+                .None => { let _ = write_control_frame(fd, std.bytes.of_str("error no completed alternate-screen snapshot is available\n"), empty) },
+            }
+        } else {
+            let snap: backmux.screen.Snapshot = make_snapshot(st, now)
+            let blob: Vec<u8> = snap.serialize()
+            let _ = write_control_frame(fd, std.bytes.of_str("ok\n"), blob)
+        }
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+
+    if verb == "search" {
+        let query: str = match kv_get(args, "query") {
+            .Some(hx) => match hex_decode(hx) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" },
+            .None => "",
+        }
+        let snap: backmux.screen.Snapshot = make_snapshot(st, now)
+        let lines: Vec<str> = str_split_lines(snap.format_text(false))
+        let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+        out.push_str("ok\n")
+        let dedup: backmux.pinot.SlidingDedup = backmux.pinot.SlidingDedup.new()
+        let li: u64 = 0u64
+        while li < lines.len() {
+            let clean: str = backmux.pinot.strip_ansi_inline(lines[li])
+            if query.len() == 0u64 || str_contains(clean, query) {
+                dedup.push(now * 1_000_000u64, now * 1_000_000u64, li, clean)
+            }
+            li += 1u64
+        }
+        let spans: Vec<backmux.pinot.SearchHitSpan> = dedup.drain_all()
+        let si: u64 = 0u64
+        while si < spans.len() {
+            out.push_str("row=${spans[si].line_id}: ${spans[si].text}\n")
+            si += 1u64
+        }
+        let _ = write_control_frame(fd, out.view_of(), empty)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+
+    if verb == "send" {
+        if st.target_done {
+            let _ = write_control_frame(fd, std.bytes.of_str("error the process has ended\n"), empty)
+            std.sys.Net.close_quiet(move fd)
+            return
+        }
+        let seq: u64 = st.output_seq
+        let mouse_off: bool = false
+        let mouse_clamped: bool = false
+        let ops: Vec<str> = str_split_lines(body)
+        let oi: u64 = 0u64
+        while oi < ops.len() {
+            let ln: str = ops[oi]
+            let osp: i64 = -1i64
+            let k: u64 = 0u64
+            while k < ln.len() { if ln.byte(k) == 32u8 { osp = k.to_i64(); break }; k += 1u64 }
+            let op: str = if osp >= 0i64 { ln[0u64..osp.to_u64()] } else { ln }
+            let oarg: str = if osp >= 0i64 && (osp.to_u64() + 1u64) < ln.len() { ln[(osp.to_u64() + 1u64)..ln.len()] } else { "" }
+            if op == "text" {
+                match hex_decode(oarg) {
+                    .Some(bytes) => { let _ = write_pty_best_effort(mut proc, bytes) },
+                    .None => {},
+                }
+            } else if op == "paste" {
+                match hex_decode(oarg) {
+                    .Some(bytes) => {
+                        st.screen.send_paste(bytes)
+                        flush_screen_replies(mut st, mut proc)
+                    },
+                    .None => {},
+                }
+            } else if op == "key" {
+                let key_ok: bool = try {
+                    st.screen.send_key(oarg)?
+                    true
+                } catch {
+                    backmux.screen.Error.InvalidMagic => false,
+                    backmux.screen.Error.Truncated => false,
+                    backmux.screen.Error.InvalidDimensions => false,
+                    backmux.screen.Error.InvalidTitleLen => false,
+                    backmux.screen.Error.TrailingBytes => false,
+                    backmux.screen.Error.UnknownKey => false,
+                    backmux.screen.Error.InvalidMouseAction => false,
+                }
+                if key_ok { flush_screen_replies(mut st, mut proc) }
+            } else if op == "mouse" {
+                let parts: Vec<str> = Vec.new<str>()
+                let p0: u64 = 0u64
+                let pi: u64 = 0u64
+                while pi <= oarg.len() {
+                    if pi == oarg.len() || oarg.byte(pi) == 32u8 {
+                        if pi > p0 { parts.push(oarg[p0..pi].clone()) }
+                        p0 = pi + 1u64
+                    }
+                    pi += 1u64
+                }
+                if parts.len() >= 4u64 {
+                    let act: str = parts[0u64]
+                    let btn: i64 = parse_i64_default(parts[1u64], 1i64)
+                    let mrow: i64 = parse_i64_default(parts[2u64], 0i64)
+                    let mcol: i64 = parse_i64_default(parts[3u64], 0i64)
+                    let mr: i64 = st.screen.send_mouse(act, btn, mrow, mcol)
+                    if mr == 1i64 { mouse_off = true }
+                    if mr == 2i64 { mouse_clamped = true }
+                    st.have_mouse = true
+                    st.mouse_row = if mrow < 0i64 { 0u16 } else { mrow.to_u16() }
+                    st.mouse_col = if mcol < 0i64 { 0u16 } else { mcol.to_u16() }
+                    flush_screen_replies(mut st, mut proc)
+                }
+            }
+            oi += 1u64
+        }
+        let mo_s: str = if mouse_off { " mouse=off" } else { "" }
+        let mc_s: str = if mouse_clamped { " mouse=clamped" } else { "" }
+        let _ = write_control_frame(fd, std.bytes.of_str("ok seq=${seq}${mo_s}${mc_s}\n"), empty)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+
+    if verb == "wait" {
+        let idle_ms: u64 = match kv_get(args, "idle") { .Some(v) => parse_u64_default(v, 0u64), .None => 0u64 }
+        let to_ms: u64 = match kv_get(args, "timeout") { .Some(v) => parse_u64_default(v, 0u64), .None => 0u64 }
+        let (has_since, since_seq) = match kv_get(args, "since") {
+            .Some(v) => (true, parse_u64_default(v, 0u64)),
+            .None => (false, 0u64),
+        }
+        let want_exit: bool = match kv_get(args, "exit") { .Some(v) => v == "1", .None => false }
+        let (has_match, match_text) = match kv_get(args, "match") {
+            .Some(hx) => match hex_decode(hx) {
+                .Some(b) => (true, std.text.from_utf8_lossy(b)),
+                .None => (false, ""),
+            },
+            .None => (false, ""),
+        }
+        let w: ParkedWait = ParkedWait {
+            fd: move fd,
+            start_ms: now,
+            deadline_ms: if to_ms > 0u64 { now + to_ms } else { 0u64 },
+            idle_ms,
+            has_since,
+            since_seq,
+            want_exit,
+            has_match,
+            match_text,
+        }
+        match eval_wait(st, w, now) {
+            .Some(hdr) => {
+                let _ = write_control_frame(w.fd, std.bytes.of_str(hdr), empty)
+                std.sys.Net.close_quiet(move w.fd)
+            },
+            .None => waiters.push(move w),
+        }
+        return
+    }
+
+    if verb == "resize" {
+        let rows: u16 = match kv_get(args, "rows") { .Some(v) => parse_u64_default(v, 24u64).to_u16(), .None => st.rec.rows }
+        let cols: u16 = match kv_get(args, "cols") { .Some(v) => parse_u64_default(v, 80u64).to_u16(), .None => st.rec.cols }
+        let _ = try { proc.resize(pty.WinSize.new(rows, cols))?; true } catch { std.sys.IoError { .. } => false }
+        st.screen.resize(rows.to_i64(), cols.to_i64())
+        st.rec.rows = rows
+        st.rec.cols = cols
+        st.size_by_agent = true
+        st.have_mouse = false
+        record_pinot_step(mut st, now)
+        let _ = save_disk_record(st.store_dir, st.rec)
+        let _ = write_control_frame(fd, std.bytes.of_str("ok rows=${rows} cols=${cols}\n"), empty)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+
+    if verb == "signal" {
+        let sig_n: i64 = match kv_get(args, "sig") { .Some(v) => parse_i64_default(v, 15i64), .None => 15i64 }
+        let sig: pty.Signal = if sig_n == 9i64 { .Kill } else if sig_n == 2i64 { .Interrupt } else if sig_n == 1i64 { .Hangup } else { .Terminate }
+        let _ = try { proc.signal(sig)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = write_control_frame(fd, std.bytes.of_str("ok\n"), empty)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+
+    if verb == "msg" {
+        if st.target_done {
+            let _ = write_control_frame(fd, std.bytes.of_str("error the process has ended\n"), empty)
+            std.sys.Net.close_quiet(move fd)
+            return
+        }
+        let from_lbl: str = match kv_get(args, "from") {
+            .Some(hx) => match hex_decode(hx) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" },
+            .None => "",
+        }
+        let submit: bool = match kv_get(args, "submit") { .Some(v) => v != "0", .None => true }
+        let msg_bytes: Vec<u8> = match hex_decode(body) { .Some(b) => b, .None => Vec.new<u8>() }
+        let msg_text: str = std.text.from_utf8_lossy(msg_bytes)
+        st.msg_count += 1u64
+        let mid: str = backmux.store.format_hex_id12(st.msg_count * 0x9E37u64 + now)[0u64..6u64].clone()
+        let from_flag: str = if from_lbl.len() > 0u64 { "1" } else { "0" }
+        let sender_field: str = if from_lbl.len() > 0u64 { from_lbl.clone() } else { "-" }
+        let log_line: str = "${mid} ${now / 1000u64} ${from_flag} ${sender_field} ${hex_encode(msg_bytes)}\n"
+        let _ = append_file_bytes(msgs_path(st.store_dir, st.rec.id), std.bytes.of_str(log_line))
+
+        let hdr: str = if from_lbl.len() > 0u64 {
+            "[msg from ${from_lbl}; reply: backmux msg ${from_lbl} \"...\"] "
+        } else {
+            "[msg from outside backmux] "
+        }
+        let full: str = "${hdr}${msg_text}"
+        let snap_modes: backmux.screen.ScreenModes = st.screen.snapshot().modes
+        if snap_modes.bracketed_paste {
+            st.screen.send_paste(std.bytes.of_str(full))
+            flush_screen_replies(mut st, mut proc)
+        } else {
+            let flat: std.bytes.Bytes = std.bytes.Bytes.with_capacity(full.len())
+            let fi: u64 = 0u64
+            while fi < full.len() {
+                let b: u8 = full.byte(fi)
+                flat.push_byte(if b == 10u8 || b == 13u8 { 32u8 } else { b })
+                fi += 1u64
+            }
+            let _ = write_pty_best_effort(mut proc, flat.view_of())
+        }
+        if submit {
+            let cr: [u8; 1] = [13u8]
+            let _ = write_pty_best_effort(mut proc, cr)
+        }
+        let _ = write_control_frame(fd, std.bytes.of_str("ok delivered id=${mid}\n"), empty)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+
+    let _ = write_control_frame(fd, std.bytes.of_str("error unknown request '${verb}'\n"), empty)
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// Entrypoint for `backmux __broker <id> <store_dir>`.
+pub fn run_broker_daemon(id: str, store_dir: str) -> u8 needs {
+    pty.PtySys,
+    std.sys.Env,
+    std.sys.Poll,
+    std.sys.Net,
+    std.sys.Fs,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Stdio,
+    std.os.Libc,
+} {
+    let rec: DiskRecord = match load_disk_record(store_dir, id) {
+        .Some(r) => r,
+        .None => return EXIT_IO,
+    }
+    let listen_addr: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127u8, 0u8, 0u8, 1u8]), 0u16)
+    let listener: std.os.Fd = try {
+        std.sys.Net.listen(listen_addr, std.sys.ListenOptions {})?
+    } catch {
+        std.sys.IoError { .. } => return EXIT_IO,
+    }
+    let port: u16 = try { std.sys.Net.local_port(listener)? } catch { std.sys.IoError { .. } => 0u16 }
+    let _ = try { std.sys.Net.set_nonblocking(listener, true)?; true } catch { std.sys.IoError { .. } => false }
+
+    let opts: pty.SpawnOptions = pty.SpawnOptions.new(pty.WinSize.new(rec.rows, rec.cols))
+    let proc: pty.Pty = try {
+        pty.Pty.spawn(rec.program, rec.args, opts)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Net.close_quiet(move listener)
+            return EXIT_IO
+        },
+    }
+    rec.pid = proc.process_id().raw()
+    rec.broker_pid = std.sys.Process.pid()
+    rec.control_port = port
+    rec.running = true
+    let _ = save_disk_record(store_dir, rec)
+
+    // Notify parent `backmux detach` over stdout pipe (zero-polling readiness handshake)
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str("READY\n"))?; true } catch { std.sys.IoError { .. } => false }
+
+    let poller: std.sys.Poller = try {
+        std.sys.Poll.open()?
+    } catch {
+        std.sys.IoError { .. } => {
+            let _ = proc.kill_and_close()
+            std.sys.Net.close_quiet(move listener)
+            return EXIT_IO
+        },
+    }
+    let pty_fd: i32 = match proc.wait_handle().as_raw_fd() { .Some(f) => f, .None => -1i32 }
+    let lis_fd: i32 = std.os.Fd.borrow(listener).raw_fd()
+    let rd: std.sys.Interest = std.sys.Interest.of(.Readable)
+    if pty_fd >= 0i32 {
+        let _ = try { std.sys.Poll.register(mut poller, pty_fd, std.sys.Token { raw: 1u64 }, rd)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let _ = try { std.sys.Poll.register(mut poller, lis_fd, std.sys.Token { raw: 2u64 }, rd)?; true } catch { std.sys.IoError { .. } => false }
+
+    let scr: backmux.screen.Screen = backmux.screen.Screen.new(rec.rows.to_i64(), rec.cols.to_i64())
+    scr.term.enable_hooks(true) // Enable all 6 pkg/vt seams for Pinot v8!
+    let vault_entries: Vec<backmux.vault.SecretEntry> = try {
+        backmux.vault.load_vault_file(vault_path(store_dir))?
+    } catch {
+        backmux.vault.VaultError.InvalidArg => Vec.new<backmux.vault.SecretEntry>(),
+        backmux.vault.VaultError.Io => Vec.new<backmux.vault.SecretEntry>(),
+        backmux.vault.VaultError.DecryptionFailed => Vec.new<backmux.vault.SecretEntry>(),
+        backmux.vault.VaultError.Corrupt => Vec.new<backmux.vault.SecretEntry>(),
+        backmux.vault.VaultError.CryptoInternal => Vec.new<backmux.vault.SecretEntry>(),
+    }
+    let masker: backmux.vault.SecretMasker = backmux.vault.SecretMasker.from_entries(vault_entries)
+    let now0: u64 = mono_ms()
+    let st: BrokerState = BrokerState {
+        store_dir: store_dir.clone(),
+        rec,
+        screen: move scr,
+        recorder: backmux.pinot.PinotRecorder.new(rec.rows, rec.cols),
+        mask_stream: backmux.vault.MaskStream.new(move masker),
+        pinot_raw_beats: std.bytes.Bytes.with_capacity(4096u64),
+        last_output_ms: now0,
+    }
+    let waiters: Vec<ParkedWait> = Vec.new<ParkedWait>()
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity<std.sys.PollEvent>(16u64)
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192u64)
+
+    while !st.target_done {
+        let now: u64 = mono_ms()
+        let timeout_ns: Option<u64> = compute_poll_timeout_ns(st, waiters, now)
+        events.clear()
+        let _ = try { std.sys.Poll.wait(mut poller, mut events, timeout_ns)? } catch { std.sys.IoError { .. } => 0u64 }
+        let now_after: u64 = mono_ms()
+
+        let pty_ready: bool = false
+        let ei: u64 = 0u64
+        while ei < events.len() {
+            if events[ei].token.raw == 1u64 { pty_ready = true }
+            ei += 1u64
+        }
+
+        loop {
+            let cfd: std.os.Fd = try {
+                std.sys.Net.accept_nonblocking(listener)?
+            } catch {
+                std.sys.IoError { .. } => break,
+            }
+            handle_control_client(mut st, mut proc, mut waiters, move cfd, now_after)
+        }
+
+        if pty_ready {
+            let reads: u64 = 0u64
+            while reads < 16u64 {
+                buf.clear()
+                let got: u64 = try {
+                    proc.read_within(mut buf, std.time.millis(0i64))?
+                } catch {
+                    std.sys.IoError { .. } => 0u64,
+                }
+                if got == 0u64 { break }
+                let raw_chunk: [u8] = buf.view_of()
+                let masked: Vec<u8> = st.mask_stream.push(raw_chunk)
+                if masked.len() > 0u64 {
+                    let chunk: [u8] = masked.view_of()
+                    let _ = append_file_bytes(log_path(st.store_dir, st.rec.id), chunk)
+                    let prev_alt: bool = st.was_alt
+                    let prev_snap_alt: Option<Vec<u8>> = if prev_alt { .Some(make_snapshot(st, now_after).serialize()) } else { .None }
+                    st.screen.feed(chunk)
+                    flush_screen_replies(mut st, mut proc)
+                    record_pinot_step(mut st, now_after)
+                    let cur_alt: bool = st.screen.snapshot().modes.alt_screen
+                    if prev_alt && !cur_alt {
+                        match prev_snap_alt {
+                            .Some(blob) => {
+                                let _ = write_file_0600_atomic(altscreen_path(st.store_dir, st.rec.id), blob)
+                                st.last_alt = .Some(blob)
+                            },
+                            .None => {},
+                        }
+                    }
+                    st.was_alt = cur_alt
+                    st.output_seq += 1u64
+                    st.last_output_ms = now_after
+                }
+                reads += 1u64
+            }
+        }
+
+        match proc.try_wait() {
+            .Some(exit_st) => {
+                st.target_done = true
+                st.exit_code = match exit_st.code() {
+                    .Some(c) => c.to_i32(),
+                    .None => match exit_st.signal() {
+                        .Some(sig) => 128i32 + sig.to_i32(),
+                        .None => 0i32,
+                    },
+                }
+            },
+            .None => {},
+        }
+        waiters = pump_waiters(st, move waiters, now_after)
+    }
+
+    let tail: Vec<u8> = st.mask_stream.finish()
+    if tail.len() > 0u64 {
+        let _ = append_file_bytes(log_path(st.store_dir, st.rec.id), tail.view_of())
+        st.screen.feed(tail.view_of())
+        record_pinot_step(mut st, mono_ms())
+    }
+    let final_snap: backmux.screen.Snapshot = make_snapshot(st, mono_ms())
+    let _ = write_file_0600_atomic(screen_path(st.store_dir, st.rec.id), final_snap.serialize())
+    let _ = flush_pinot_chunk(st, mono_ms())
+    st.rec.running = false
+    st.rec.has_exit_code = true
+    st.rec.exit_code = st.exit_code
+    let _ = save_disk_record(st.store_dir, st.rec)
+    let rem_waiters: Vec<ParkedWait> = pump_waiters(st, move waiters, mono_ms())
+    for rw in move rem_waiters { std.sys.Net.close_quiet(move rw.fd) }
+
+    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = proc.close()
+    std.sys.Net.close_quiet(move listener)
+    EXIT_OK
+}

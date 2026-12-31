@@ -1,0 +1,154 @@
+/// Backmux Application Entry Point (`main`) in Blood (`backmux.cabi`).
+/// Owns startup initialization, `BACKMUX_ASKPASS` password check, `0..=2` descriptor
+/// sanitization, Thin Shim anti-double-launch guard, worker dispatch, Blood-native
+/// subcommands (`bt`), and full 48-command CLI routing into Backmux's C/Rust subsystems.
+namespace backmux.cabi
+
+extern service BackmuxHost {
+    fn init_resolver() -> i32 = "backmux_platform_init_resolver"
+    fn cli_main(argc: i32, argv_raw: u64) -> i32 = "backmux_cli_main"
+    fn show_help(topic: std.ffi.CStr) -> i32 = "backmux_show_help"
+    fn sanitize_stdio_and_locale() -> () = "bm_rust_sanitize_stdio_and_locale"
+    fn capture_self_bin() -> () = "bm_rust_capture_self_bin"
+    fn init_services() -> () = "bm_rust_init_services"
+    fn try_askpass(argc: i32, argv_raw: u64) -> i32 = "bm_rust_try_askpass"
+    fn try_worker(argc: i32, argv_raw: u64) -> i32 = "bm_rust_try_worker"
+    fn run_export(argc: i32, argv_raw: u64) -> i32 = "bm_rust_run_export_cli"
+    fn run_operations(argc: i32, argv_raw: u64) -> i32 = "bm_rust_run_operations_cli"
+    fn compiled_features() -> u8 = "bm_compiled_features"
+}
+
+/// Pure-Blood ASCII case-insensitive `"password"` substring check for `SSH_ASKPASS`.
+pub fn password_prompt_match(question: [u8]) -> bool {
+    let word: [u8; 8] = [112u8, 97u8, 115u8, 115u8, 119u8, 111u8, 114u8, 100u8]
+    if question.len() < 8u64 { return false }
+    let lim: u64 = question.len() - 8u64
+    let i: u64 = 0u64
+    while i <= lim {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < 8u64 {
+            let b: u8 = question[i + j]
+            let low: u8 = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            if low != word[j] { ok = false; break }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+@export("bm_blood_password_prompt")
+pub fn c_password_prompt(question: [u8]) -> bool {
+    password_prompt_match(question)
+}
+
+priv fn read_argv_str(argv_raw: u64, idx: i32) -> str needs { std.Unsafe } {
+    if argv_raw == 0u64 || idx < 0i32 { return "" }
+    let arr: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw<u64>(argv_raw)
+    let p_u64: u64 = std.ffi.Ptr.read_at(arr, idx.to_u64())
+    if p_u64 == 0u64 { return "" }
+    let bptr: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw<u8>(p_u64)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+    let k: u64 = 0u64
+    while k < 4096u64 {
+        let ch: u8 = std.ffi.Ptr.read_at(bptr, k)
+        if ch == 0u8 { break }
+        out.push_byte(ch)
+        k += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn is_rust_routed_op(arg1: str, arg2: str, argc: i32) -> bool {
+    if arg1 == "todo" || arg1 == "issue" || arg1 == "provider" || arg1 == "models"
+        || arg1 == "api" || arg1 == "web" || arg1 == "peer" || arg1 == "_bmux_relay" {
+        return true
+    }
+    if arg1 == "acp" && argc >= 3i32 && arg2 == "test" { return true }
+    if arg1 == "console" && argc >= 3i32 && arg2 == "search" { return true }
+    false
+}
+
+priv fn has_help_flag_before_dd(argc: i32, argv_raw: u64, start: i32) -> bool needs { std.Unsafe } {
+    let i: i32 = start
+    while i < argc {
+        let a: str = read_argv_str(argv_raw, i)
+        if a == "--" { return false }
+        if a == "-h" || a == "--help" { return true }
+        i += 1i32
+    }
+    false
+}
+
+/// Unified Backmux `main(argc, argv)` owned by Blood.
+/// Preserves 100% of Backmux CLI, TUI, worker, `history-test`, and `SSH_ASKPASS` semantics.
+@export("bm_blood_main")
+pub fn c_main(argc: i32, argv_raw: u64) -> i32 {
+    provide { std.Unsafe, BackmuxHost } {
+        if BackmuxHost.init_resolver() != 0i32 {
+            return 1i32
+        }
+        // SSH_ASKPASS runs before acquiring any other resources (-1 = not askpass mode).
+        let ask_rc: i32 = BackmuxHost.try_askpass(argc, argv_raw)
+        if ask_rc >= 0i32 {
+            return ask_rc
+        }
+        BackmuxHost.sanitize_stdio_and_locale()
+        BackmuxHost.capture_self_bin()
+
+        // Internal worker processes (`argc == 1` matching launch or monty script worker).
+        let wrk_rc: i32 = BackmuxHost.try_worker(argc, argv_raw)
+        if wrk_rc >= 0i32 {
+            return wrk_rc
+        }
+
+        // Register Rust-hosted API services (`launch`, `script`, `process`, `web`, `fluitty`).
+        BackmuxHost.init_services()
+
+        if argc >= 2i32 {
+            let arg1: str = read_argv_str(argv_raw, 1i32)
+            let arg2: str = if argc >= 3i32 { read_argv_str(argv_raw, 2i32) } else { "" }
+
+            // Blood-native behavioral transport quick self-check (`backmux bt --selftest`).
+            if arg1 == "bt" && arg2 == "--selftest" {
+                let pos: bt.BeatPosition = bt.beat_divmod(86_400_000_000_000u64)
+                return if pos.beat == 1_382_400u64 && pos.offset_ns == 0u64 { 0i32 } else { 1i32 }
+            }
+
+            if arg1 == "export" {
+                if has_help_flag_before_dd(argc, argv_raw, 2i32) {
+                    return BackmuxHost.show_help(c"export")
+                }
+                return BackmuxHost.run_export(argc, argv_raw)
+            }
+
+            if is_rust_routed_op(arg1, arg2, argc) {
+                let skip_help: bool = arg1 == "_bmux_relay" || (arg1 == "peer" && argc >= 3i32 && arg2 == "_stdio")
+                if !skip_help && has_help_flag_before_dd(argc, argv_raw, 2i32) {
+                    // Forward to C help topic via backmux_cli_main / show_help
+                    if arg1 == "todo" { return BackmuxHost.show_help(c"todo") }
+                    if arg1 == "issue" { return BackmuxHost.show_help(c"issue") }
+                    if arg1 == "provider" { return BackmuxHost.show_help(c"provider") }
+                    if arg1 == "models" { return BackmuxHost.show_help(c"models") }
+                    if arg1 == "api" { return BackmuxHost.show_help(c"api") }
+                    if arg1 == "web" { return BackmuxHost.show_help(c"web") }
+                    if arg1 == "peer" { return BackmuxHost.show_help(c"peer") }
+                    if arg1 == "acp" { return BackmuxHost.show_help(c"acp") }
+                    if arg1 == "console" { return BackmuxHost.show_help(c"console") }
+                }
+                return BackmuxHost.run_operations(argc, argv_raw)
+            }
+        }
+
+        // All remaining 48 CLI commands, bare `backmux` TUI launch, and `history-test` (`argc == 1`).
+        BackmuxHost.cli_main(argc, argv_raw)
+    }
+}
+
+test "blood password_prompt matches case-insensitively" {
+    assert password_prompt_match(std.bytes.of_str("user@host's PaSsWoRd: "))
+    assert !password_prompt_match(std.bytes.of_str("Enter passphrase for key"))
+    assert !password_prompt_match(std.bytes.of_str("Continue connecting?"))
+}

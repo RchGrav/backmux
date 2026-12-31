@@ -1,0 +1,255 @@
+namespace backmux.screen
+
+// Keyboard, paste, and mouse encoding over `vt.Terminal` modes, preserving
+// Backmux's tmux-style key names and mouse return codes (src/screen/screen.c).
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+priv fn eq_ignore_case(a: view str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0
+    while i < a.len() {
+        if ascii_lower(a.byte(i)) != ascii_lower(b.byte(i)) { return false }
+        i = i + 1
+    }
+    true
+}
+
+priv fn parse_fn_key(key: view str) -> Option<u8> {
+    if key.len() < 2 { return .None }
+    let b0 = key.byte(0)
+    if b0 != 70 && b0 != 102 { return .None }
+    let b1 = key.byte(1)
+    if b1 < 49 || b1 > 57 { return .None }
+    let n: u64 = 0
+    let i: u64 = 1
+    while i < key.len() {
+        let ch = key.byte(i)
+        if ch < 48 || ch > 57 { return .None }
+        n = n * 10 + (ch - 48).to_u64()
+        i = i + 1
+    }
+    if n >= 1 && n <= 24 { .Some(n.to_u8()) } else { .None }
+}
+
+priv fn named_vt_key(key: view str) -> Option<vt.Key> {
+    if eq_ignore_case(key, "Enter") || eq_ignore_case(key, "Return") { return .Some(vt.Key.Enter) }
+    if eq_ignore_case(key, "Tab") { return .Some(vt.Key.Tab) }
+    if eq_ignore_case(key, "Backspace") || eq_ignore_case(key, "BSpace") { return .Some(vt.Key.Backspace) }
+    if eq_ignore_case(key, "Escape") || eq_ignore_case(key, "Esc") { return .Some(vt.Key.Escape) }
+    if eq_ignore_case(key, "Up") { return .Some(vt.Key.Up) }
+    if eq_ignore_case(key, "Down") { return .Some(vt.Key.Down) }
+    if eq_ignore_case(key, "Left") { return .Some(vt.Key.Left) }
+    if eq_ignore_case(key, "Right") { return .Some(vt.Key.Right) }
+    if eq_ignore_case(key, "Insert") { return .Some(vt.Key.Insert) }
+    if eq_ignore_case(key, "Delete") || eq_ignore_case(key, "Del") { return .Some(vt.Key.Delete) }
+    if eq_ignore_case(key, "Home") { return .Some(vt.Key.Home) }
+    if eq_ignore_case(key, "End") { return .Some(vt.Key.End) }
+    if eq_ignore_case(key, "PageUp") || eq_ignore_case(key, "PgUp") { return .Some(vt.Key.PageUp) }
+    if eq_ignore_case(key, "PageDown") || eq_ignore_case(key, "PgDn") { return .Some(vt.Key.PageDown) }
+    if parse_fn_key(key) is .Some(n) { return .Some(vt.Key.F(n)) }
+    .None
+}
+
+priv fn decode_single_utf8(key: view str) -> Option<u32> {
+    let n = key.len()
+    if n == 0 { return .None }
+    let b0 = key.byte(0)
+    let want: u64 = if b0 < 0x80 { 1 }
+        else if (b0 & 0xe0) == 0xc0 { 2 }
+        else if (b0 & 0xf0) == 0xe0 { 3 }
+        else if (b0 & 0xf8) == 0xf0 { 4 }
+        else { return .None }
+    if n != want { return .None }
+    let cp: u32 = if want == 1 { b0.to_u32() }
+        else if want == 2 { (b0 & 0x1f).to_u32() }
+        else if want == 3 { (b0 & 0x0f).to_u32() }
+        else { (b0 & 0x07).to_u32() }
+    let i: u64 = 1
+    while i < want {
+        let bi = key.byte(i)
+        if (bi & 0xc0) != 0x80 { return .None }
+        cp = (cp << 6) | (bi & 0x3f).to_u32()
+        i = i + 1
+    }
+    .Some(cp)
+}
+
+pub fn Screen.send_key(mut s: Screen, name: str) fails { Error } {
+    if name.len() == 0 { fail Error.UnknownKey }
+    let pos: u64 = 0
+    let shift = false
+    let alt = false
+    let ctrl = false
+    while pos + 2 < name.len() && name.byte(pos + 1) == 45 {
+        let p = name.byte(pos)
+        if p == 67 || p == 99 { ctrl = true }
+        else if p == 77 || p == 109 || p == 65 || p == 97 { alt = true }
+        else if p == 83 || p == 115 { shift = true }
+        else { break }
+        pos = pos + 2
+    }
+    let rest: view str = name[pos..name.len()]
+    let mods = vt.KeyMods { shift, alt, ctrl }
+
+    if named_vt_key(rest) is .Some(k) {
+        let ev = vt.KeyEvent { key: k, mods }
+        let encoded = s.term.encode_key(ev, vt.OptionAsAlt.Both)
+        s.push_out_bytes(encoded.view_of())
+        return
+    }
+
+    let cp: u32 = if eq_ignore_case(rest, "Space") {
+        32
+    } else if decode_single_utf8(rest) is .Some(v) {
+        v
+    } else {
+        fail Error.UnknownKey
+    }
+
+    // Backmux classic control bytes (src/screen/screen.c:242-252).
+    if ctrl && !shift &&
+       (cp == 32 || cp == 64 || (cp >= 97 && cp <= 122) || (cp >= 65 && cp <= 90) ||
+        (cp >= 91 && cp <= 95) || cp == 63) {
+        let out = std.bytes.Bytes.new()
+        if alt { out.push_byte(0x1b) }
+        if cp == 63 { out.push_byte(0x7f) }
+        else if cp == 32 || cp == 64 { out.push_byte(0x00) }
+        else {
+            let up = if cp >= 97 && cp <= 122 { cp - 32 } else { cp }
+            out.push_byte((up & 0x1f).to_u8())
+        }
+        s.push_out_bytes(out.view_of())
+        return
+    }
+
+    let txt = std.bytes.Bytes.new()
+    if !ctrl { utf8_encode_into(cp, mut txt) }
+    let ev = vt.KeyEvent {
+        key: vt.Key.Char(cp),
+        mods,
+        text: txt.into_str_lossy(),
+    }
+    let encoded = s.term.encode_key(ev, vt.OptionAsAlt.Both)
+    s.push_out_bytes(encoded.view_of())
+}
+
+pub fn Screen.send_paste(mut s: Screen, text: [u8]) {
+    let bracketed = s.term.modes().bracketed_paste
+    if bracketed {
+        let pre = std.bytes.Bytes.new()
+        pre.push_byte(0x1b)
+        pre.push_str("[200~")
+        s.push_out_bytes(pre.view_of())
+    }
+    s.push_out_bytes(text)
+    if bracketed {
+        let post = std.bytes.Bytes.new()
+        post.push_byte(0x1b)
+        post.push_str("[201~")
+        s.push_out_bytes(post.view_of())
+    }
+}
+
+priv fn vt_button(button: i64) -> vt.MouseButton {
+    if button == 1 { return vt.MouseButton.Left }
+    if button == 2 { return vt.MouseButton.Middle }
+    if button == 3 { return vt.MouseButton.Right }
+    if button == 4 { return vt.MouseButton.WheelUp }
+    if button == 5 { return vt.MouseButton.WheelDown }
+    vt.MouseButton.None
+}
+
+priv fn emit_vt_mouse(mut s: Screen, btn: vt.MouseButton, act: vt.MouseAction, mods: vt.KeyMods, row: i64, col: i64) {
+    let m = s.term.modes()
+    // Legacy X10 clamps coords > 222 to 222 (matching src/screen/screen.c:274).
+    let eff_col = if m.mouse_encoding is vt.MouseEncoding.X10 { std.num.min(col, 222) } else { col }
+    let eff_row = if m.mouse_encoding is vt.MouseEncoding.X10 { std.num.min(row, 222) } else { row }
+    let ev = vt.MouseEvent {
+        button: btn,
+        action: act,
+        mods,
+        col: eff_col.to_u64(),
+        row: eff_row.to_u64(),
+    }
+    let encoded = s.term.encode_mouse(ev)
+    s.push_out_bytes(encoded.view_of())
+}
+
+priv fn mouse_move_internal(mut s: Screen, row: i64, col: i64, mods: vt.KeyMods) {
+    if col == s.mouse_col && row == s.mouse_row { return }
+    s.mouse_col = col
+    s.mouse_row = row
+    let btn = if (s.mouse_buttons & 0x01) != 0 { vt.MouseButton.Left }
+        else if (s.mouse_buttons & 0x02) != 0 { vt.MouseButton.Middle }
+        else if (s.mouse_buttons & 0x04) != 0 { vt.MouseButton.Right }
+        else { vt.MouseButton.None }
+    emit_vt_mouse(mut s, btn, vt.MouseAction.Move, mods, row, col)
+}
+
+priv fn mouse_button_internal(mut s: Screen, button: i64, pressed: bool, mods: vt.KeyMods) {
+    let old = s.mouse_buttons
+    if button >= 1 && button <= 3 {
+        let bit: u8 = (1u64 << (button - 1).to_u64()).to_u8()
+        if pressed { s.mouse_buttons = s.mouse_buttons | bit }
+        else { s.mouse_buttons = s.mouse_buttons & (0xffu8 ^ bit) }
+    }
+    if s.mouse_buttons == old && button < 4 { return }
+    let act = if pressed { vt.MouseAction.Press } else { vt.MouseAction.Release }
+    emit_vt_mouse(mut s, vt_button(button), act, mods, s.mouse_row, s.mouse_col)
+}
+
+pub fn Screen.send_mouse(mut s: Screen, action: str, button_in: i64, row_in: i64, col_in: i64) -> i64 {
+    let m = s.term.modes()
+    if m.mouse_tracking is vt.MouseTracking.None { return 1 }
+    let rows = s.term.rows().to_i64()
+    let cols = s.term.cols().to_i64()
+    let row = std.num.clamp(row_in, 0, rows - 1)
+    let col = std.num.clamp(col_in, 0, cols - 1)
+    let clamped = (m.mouse_encoding is vt.MouseEncoding.X10) && (col > 222 || row > 222)
+    let button = if button_in < 1 || button_in > 3 { 1 } else { button_in }
+    let mods = vt.KeyMods {}
+    if action == "scroll-up" || action == "scroll-down" {
+        mouse_move_internal(mut s, row, col, mods)
+        let b = if action == "scroll-up" { 4 } else { 5 }
+        mouse_button_internal(mut s, b, true, mods)
+        return if clamped { 2 } else { 0 }
+    }
+    mouse_move_internal(mut s, row, col, mods)
+    if action == "press" {
+        mouse_button_internal(mut s, button, true, mods)
+    } else if action == "release" {
+        mouse_button_internal(mut s, button, false, mods)
+    } else if action == "click" {
+        mouse_button_internal(mut s, button, true, mods)
+        mouse_button_internal(mut s, button, false, mods)
+    } else if action == "move" || action == "drag" {
+        // Motion already reported above.
+    } else {
+        return -1
+    }
+    if clamped { 2 } else { 0 }
+}
+
+pub fn Screen.mouse_event(mut s: Screen, ev: MouseEvent, button_in: i64, row_in: i64, col_in: i64, mods_in: u8) {
+    let rows = s.term.rows().to_i64()
+    let cols = s.term.cols().to_i64()
+    let row = std.num.clamp(row_in, 0, rows - 1)
+    let col = std.num.clamp(col_in, 0, cols - 1)
+    let button = if button_in < 1 || button_in > 3 { 1 } else { button_in }
+    let mods = vt.KeyMods {
+        shift: (mods_in & MOD_SHIFT) != 0,
+        alt: (mods_in & MOD_ALT) != 0,
+        ctrl: (mods_in & MOD_CTRL) != 0,
+    }
+    mouse_move_internal(mut s, row, col, mods)
+    match ev {
+        MouseEvent.Press => mouse_button_internal(mut s, button, true, mods),
+        MouseEvent.Release => mouse_button_internal(mut s, button, false, mods),
+        MouseEvent.WheelUp => mouse_button_internal(mut s, 4, true, mods),
+        MouseEvent.WheelDown => mouse_button_internal(mut s, 5, true, mods),
+        MouseEvent.Motion => {}
+    }
+}

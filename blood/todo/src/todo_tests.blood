@@ -1,0 +1,163 @@
+/// Deterministic unit tests for `backmux.todo` (`TicketState` normalization,
+/// User-Owned Model/Reasoning guardrail, DAG cycle detection, supervisor review gate,
+/// workpad upsert, prompt rendering, and `ChatHub` inbox).
+namespace backmux.todo
+
+test "todo state normalization and shorthand hints" {
+    assert normalize_todo_state("In Progress") == .Some(.InProgress)
+    assert normalize_todo_state("in-progress") == .Some(.InProgress)
+    assert normalize_todo_state("in_progress") == .Some(.InProgress)
+    assert normalize_todo_state("Supervisor Review") == .Some(.SupervisorReview)
+    assert normalize_todo_state("supervisor-review") == .Some(.SupervisorReview)
+    assert normalize_todo_state("Canceled") == .Some(.Cancelled)
+    assert normalize_todo_state("Cancelled") == .Some(.Cancelled)
+    assert normalize_todo_state("nonexistent-state") is .None
+
+    let h_sup: Option<str> = shorthand_verb_hint("done", "42", true)
+    assert h_sup is .Some(_)
+    let h_unsup: Option<str> = shorthand_verb_hint("done", "42", false)
+    assert h_unsup is .Some(_)
+    assert h_sup != h_unsup
+}
+
+test "todo model policy blocks unauthorized xhigh escalation" {
+    let def: ModelPolicy = ModelPolicy.inherit_user_toml()
+    assert def.reasoning is .InheritUserConfig
+    assert !def.user_explicitly_set_reasoning
+    let ok: ModelPolicy = validate_model_policy(1u64, def)?
+    assert ok.reasoning is .InheritUserConfig
+
+    // Silent unauthorized xhigh escalation MUST fail with code 5001
+    let bad_policy: ModelPolicy = ModelPolicy {
+        model: "gpt-5.5",
+        reasoning: .XHighExplicitUserOnly,
+        user_explicitly_set_reasoning: false,
+    }
+    let blocked: bool = false
+    let _res: ModelPolicy = validate_model_policy(9u64, bad_policy) catch {
+        e => {
+            assert e.code == 5001u16
+            assert e.kind is .UnauthorizedReasoningEscalation
+            blocked = true
+            ModelPolicy.inherit_user_toml()
+        }
+    }
+    assert blocked
+
+    // Explicit user opt-in is preserved verbatim
+    let user_opt: ModelPolicy = ModelPolicy {
+        model: "gpt-5.5",
+        reasoning: .XHighExplicitUserOnly,
+        user_explicitly_set_reasoning: true,
+    }
+    let passed: ModelPolicy = validate_model_policy(9u64, user_opt)?
+    assert passed.reasoning is .XHighExplicitUserOnly
+}
+
+test "todo dag cycle detection readiness and supervisor gate" {
+    let b: TodoBoard = TodoBoard.new()
+    let t1: u64 = b.create_ticket(NewTicketSpec {
+        title: "Build thin shim",
+        description: "Headless PTY + VT + Pinot",
+        state: .Todo,
+        priority: 1u8,
+        assigned_place: "11A",
+        worktree_branch: "feature/shim",
+        supervised: true,
+        model_policy: ModelPolicy.inherit_user_toml(),
+    })?
+    let t2: u64 = b.create_ticket(NewTicketSpec {
+        title: "Wire web workspace",
+        description: "Connect panes to shim",
+        state: .Todo,
+        priority: 2u8,
+        assigned_place: "11D",
+        worktree_branch: "feature/web",
+        supervised: false,
+        model_policy: ModelPolicy.inherit_user_toml(),
+    })?
+    let t3: u64 = b.create_ticket(NewTicketSpec {
+        title: "Export 3D player",
+        description: "Verify standalone bundle",
+        state: .Todo,
+        priority: 3u8,
+        assigned_place: "12A",
+        worktree_branch: "feature/player",
+        supervised: false,
+        model_policy: ModelPolicy.inherit_user_toml(),
+    })?
+
+    b.add_dependency(t2, t1)?
+    b.add_dependency(t3, t2)?
+
+    // Adding t1 -> t3 creates a 3-node cycle and MUST fail with DependencyCycle (5005)
+    let cyc: bool = false
+    b.add_dependency(t1, t3) catch {
+        e => {
+            assert e.code == 5005u16
+            assert e.kind is .DependencyCycle
+            cyc = true
+        }
+    }
+    assert cyc
+
+    // Only t1 is ready right now
+    let r0: Vec<u64> = b.ready_tickets()
+    assert r0.len() == 1u64 && r0[0u64] == t1
+
+    // Supervised worker cannot jump t1 directly to Done
+    let gate_hit: bool = false
+    b.transition_state(t1, .Done, true) catch {
+        e => {
+            assert e.code == 5006u16
+            assert e.kind is .SupervisedDoneRequiresReview
+            gate_hit = true
+        }
+    }
+    assert gate_hit
+
+    // Supervisor approves -> Done -> unlocks t2!
+    b.transition_state(t1, .SupervisorReview, true)?
+    b.transition_state(t1, .Done, false)?
+    let r1: Vec<u64> = b.ready_tickets()
+    assert r1.len() == 1u64 && r1[0u64] == t2
+
+    // Workpad upsert maintains a single live unresolved `## Workpad`
+    let c1: u64 = b.upsert_comment(t2, "agent-1", "## Codex Workpad\n- step 1", 1000u64)?
+    let c2: u64 = b.upsert_comment(t2, "agent-1", "## Workpad\n- step 1 done\n- step 2", 2000u64)?
+    assert c1 == c2
+    assert b.tickets[1u64].comments.len() == 1u64
+}
+
+test "todo prompt rendering and chat inbox" {
+    let b: TodoBoard = TodoBoard.new()
+    let id: u64 = b.create_ticket(NewTicketSpec {
+        title: "Calibrate Omarchy palette",
+        description: "Ensure readable blue on dark matte surface.",
+        state: .InProgress,
+        priority: 1u8,
+        assigned_place: "11D",
+        worktree_branch: "feature/omarchy",
+        supervised: false,
+        model_policy: ModelPolicy.inherit_user_toml(),
+    })?
+    let _cid: u64 = b.upsert_comment(id, "dev", "## Workpad\n- checked contrast", 500u64)?
+
+    let p1: str = render_ticket_prompt(b.tickets[0u64], 1u32, "Keep files under 750 lines.")?
+    let p2: str = render_ticket_prompt(b.tickets[0u64], 2u32, "Keep files under 750 lines.")?
+    assert p1.len() > 100u64
+    assert p2.len() > p1.len()
+
+    let hub: ChatHub = ChatHub.new()
+    let s1: u64 = hub.post(ChatPost { sender: "user", recipient: "11D", channel: "#general", body: "Check palette contrast", ticket_ref: .Some(id), sent_ms: 100u64 })?
+    let s2: u64 = hub.post(ChatPost { sender: "agent-1", recipient: "11A", channel: "#general", body: "Build green", ticket_ref: .None, sent_ms: 200u64 })?
+    let s3: u64 = hub.post(ChatPost { sender: "supervisor", recipient: "*", channel: "#general", body: "All hands sync", ticket_ref: .Some(id), sent_ms: 300u64 })?
+    assert s1 == 1u64 && s2 == 2u64 && s3 == 3u64
+
+    let unread_11d: Vec<u64> = hub.unread_for("11D", 0u64)
+    assert unread_11d.len() == 2u64
+    assert unread_11d[0u64] == 1u64 && unread_11d[1u64] == 3u64
+
+    let unread_after_1: Vec<u64> = hub.unread_for("11D", 1u64)
+    assert unread_after_1.len() == 1u64 && unread_after_1[0u64] == 3u64
+}

@@ -1,0 +1,489 @@
+/// Pure-Blood port of `watermark/halftone.rs`:
+/// Reconstructs contours from uniform dotted `<circle cx cy r>` SVGs so Braille
+/// resampling never aliases against the source dot grid.
+namespace backmux.watermark
+
+@derive(Copy, Eq, Show)
+pub struct GridPoint {
+    pub x: i32,
+    pub y: i32,
+}
+
+@derive(Copy, Eq, Show)
+struct FPoint {
+    x: f64,
+    y: f64,
+}
+
+@derive(Copy, Eq, Show)
+struct Span {
+    y: u64,
+    left: u64,
+    right: u64,
+}
+
+pub struct HalftoneGrid {
+    pub width: u64,
+    pub height: u64,
+    pub pixels: Vec<u8>,
+    pub step: u64,
+}
+
+priv fn parse_f64_basic(s: str) -> Option<f64> {
+    if s.len() == 0u64 { return .None }
+    let i: u64 = 0u64
+    while i < s.len() && (s.byte(i) == 32u8 || s.byte(i) == 9u8 || s.byte(i) == 10u8 || s.byte(i) == 13u8) { i += 1u64 }
+    if i >= s.len() { return .None }
+    let neg: bool = false
+    if s.byte(i) == 45u8 { neg = true; i += 1u64 }
+    else if s.byte(i) == 43u8 { i += 1u64 }
+    let int_part: f64 = 0.0
+    let digits: u64 = 0u64
+    while i < s.len() && s.byte(i) >= 48u8 && s.byte(i) <= 57u8 {
+        int_part = int_part * 10.0 + (s.byte(i) - 48u8).to_f64()
+        digits += 1u64
+        i += 1u64
+    }
+    let frac_part: f64 = 0.0
+    let frac_div: f64 = 1.0
+    if i < s.len() && s.byte(i) == 46u8 {
+        i += 1u64
+        while i < s.len() && s.byte(i) >= 48u8 && s.byte(i) <= 57u8 {
+            frac_part = frac_part * 10.0 + (s.byte(i) - 48u8).to_f64()
+            frac_div *= 10.0
+            digits += 1u64
+            i += 1u64
+        }
+    }
+    if digits == 0u64 { return .None }
+    let val: f64 = int_part + frac_part / frac_div
+    if i < s.len() && (s.byte(i) == 101u8 || s.byte(i) == 69u8) {
+        i += 1u64
+        let eneg: bool = false
+        if i < s.len() && s.byte(i) == 45u8 { eneg = true; i += 1u64 }
+        else if i < s.len() && s.byte(i) == 43u8 { i += 1u64 }
+        let exp: i64 = 0i64
+        while i < s.len() && s.byte(i) >= 48u8 && s.byte(i) <= 57u8 {
+            exp = exp * 10i64 + (s.byte(i) - 48u8).to_i64()
+            i += 1u64
+        }
+        let k: i64 = 0i64
+        while k < exp && k < 30i64 {
+            if eneg { val = val / 10.0 } else { val = val * 10.0 }
+            k += 1i64
+        }
+    }
+    if neg { val = -val }
+    .Some(val)
+}
+
+pub fn xml_attr(tag_body: str, attr_name: str) -> Option<str> {
+    let n: u64 = tag_body.len()
+    let alen: u64 = attr_name.len()
+    let i: u64 = 0u64
+    while i + alen + 2u64 < n {
+        let prev_ok: bool = i == 0u64 || tag_body.byte(i - 1u64) <= 32u8
+        if prev_ok {
+            let matched: bool = true
+            let k: u64 = 0u64
+            while k < alen {
+                if tag_body.byte(i + k) != attr_name.byte(k) { matched = false; break }
+                k += 1u64
+            }
+            if matched {
+                let p: u64 = i + alen
+                while p < n && tag_body.byte(p) <= 32u8 { p += 1u64 }
+                if p < n && tag_body.byte(p) == 61u8 {
+                    p += 1u64
+                    while p < n && tag_body.byte(p) <= 32u8 { p += 1u64 }
+                    if p < n && (tag_body.byte(p) == 34u8 || tag_body.byte(p) == 39u8) {
+                        let q: u8 = tag_body.byte(p)
+                        p += 1u64
+                        let start: u64 = p
+                        while p < n && tag_body.byte(p) != q { p += 1u64 }
+                        if p < n { return .Some(tag_body[start..p].clone()) }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn sort_f64(mut xs: Vec<f64>) {
+    let i: u64 = 1u64
+    while i < xs.len() {
+        let k: f64 = xs[i]
+        let j: u64 = i
+        while j > 0u64 && xs[j - 1u64] > k {
+            xs[j] = xs[j - 1u64]
+            j -= 1u64
+        }
+        xs[j] = k
+        i += 1u64
+    }
+}
+
+priv fn abs_f64(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+priv fn floor_i64(x: f64) -> i64 {
+    let t: i64 = x.to_i64()
+    if t.to_f64() > x { t - 1i64 } else { t }
+}
+priv fn round_ties_even_u64(x: f64) -> u64 {
+    if x <= 0.0 { return 0u64 }
+    let f: i64 = floor_i64(x)
+    let frac: f64 = x - f.to_f64()
+    if frac > 0.5 { return (f + 1i64).to_u64() }
+    if frac < 0.5 { return f.to_u64() }
+    if (f & 1i64) != 0i64 { (f + 1i64).to_u64() } else { f.to_u64() }
+}
+
+priv fn spacing_stats(values: [f64]) -> (f64, f64, f64) {
+    let axis: Vec<f64> = Vec.with_capacity<f64>(values.len())
+    let i: u64 = 0u64
+    while i < values.len() { axis.push(values[i]); i += 1u64 }
+    sort_f64(mut axis)
+    let pitch: f64 = 1.0e30
+    i = 1u64
+    while i < axis.len() {
+        let d: f64 = axis[i] - axis[i - 1u64]
+        if d > 1.0e-9 && d < pitch { pitch = d }
+        i += 1u64
+    }
+    (axis[0u64], axis[axis.len() - 1u64], pitch)
+}
+
+/// Parse uniform-radius dotted `<circle>` SVGs into a `HalftoneGrid`.
+pub fn HalftoneGrid.parse_svg(svg: str) -> Option<HalftoneGrid> {
+    let xs: Vec<f64> = Vec.new<f64>()
+    let ys: Vec<f64> = Vec.new<f64>()
+    let has_r: bool = false
+    let rad: f64 = 0.0
+    let vb_str: str = ""
+
+    let n: u64 = svg.len()
+    let i: u64 = 0u64
+    while i < n {
+        if svg.byte(i) == 60u8 {
+            let start: u64 = i + 1u64
+            let end: u64 = start
+            while end < n && svg.byte(end) != 62u8 { end += 1u64 }
+            if end >= n { break }
+            if start < end && svg.byte(start) != 47u8 && svg.byte(start) != 33u8 && svg.byte(start) != 63u8 {
+                let ts: u64 = start
+                let te: u64 = ts
+                while te < end && svg.byte(te) > 32u8 && svg.byte(te) != 47u8 { te += 1u64 }
+                let tag: str = svg[ts..te]
+                let body: str = svg[te..end]
+                match xml_attr(body, "transform") { .Some(_) => return .None, .None => {} }
+                if tag == "svg" {
+                    match xml_attr(body, "viewBox") { .Some(v) => { vb_str = v }, .None => {} }
+                } else if tag == "g" || tag == "title" || tag == "desc" || tag == "metadata" {
+                    // allowed container/metadata
+                } else if tag == "circle" {
+                    let r: f64 = match xml_attr(body, "r") { .Some(v) => match parse_f64_basic(v) { .Some(x) => x, .None => return .None }, .None => return .None }
+                    if r <= 0.0 || (has_r && abs_f64(rad - r) > 1.0e-9) { return .None }
+                    has_r = true
+                    rad = r
+                    let cx: f64 = match xml_attr(body, "cx") { .Some(v) => match parse_f64_basic(v) { .Some(x) => x, .None => return .None }, .None => return .None }
+                    let cy: f64 = match xml_attr(body, "cy") { .Some(v) => match parse_f64_basic(v) { .Some(x) => x, .None => return .None }, .None => return .None }
+                    xs.push(cx)
+                    ys.push(cy)
+                } else {
+                    return .None
+                }
+            }
+            i = end + 1u64
+        } else {
+            i += 1u64
+        }
+    }
+
+    if xs.len() < 16u64 || !has_r { return .None }
+    let (xmin, xmax, xp) = spacing_stats(xs)
+    let (ymin, ymax, yp) = spacing_stats(ys)
+    let pitch: f64 = if xp < yp { xp } else { yp }
+    if pitch <= 0.0 || pitch > 1.0e20 { return .None }
+
+    let k: u64 = 0u64
+    while k < xs.len() {
+        let px: f64 = (xs[k] - xmin) / pitch
+        let py: f64 = (ys[k] - ymin) / pitch
+        let rx: f64 = floor_i64(px + 0.5).to_f64()
+        let ry: f64 = floor_i64(py + 0.5).to_f64()
+        if abs_f64(px - rx) > 0.01 || abs_f64(py - ry) > 0.01 { return .None }
+        k += 1u64
+    }
+
+    let x0: f64 = xmin - pitch / 2.0
+    let y0: f64 = ymin - pitch / 2.0
+    let vw: f64 = xmax - xmin + pitch
+    let vh: f64 = ymax - ymin + pitch
+    if vb_str.len() > 0u64 {
+        let nums: Vec<f64> = Vec.new<f64>()
+        let p: u64 = 0u64
+        while p < vb_str.len() {
+            while p < vb_str.len() && (vb_str.byte(p) <= 32u8 || vb_str.byte(p) == 44u8) { p += 1u64 }
+            let s0: u64 = p
+            while p < vb_str.len() && vb_str.byte(p) > 32u8 && vb_str.byte(p) != 44u8 { p += 1u64 }
+            if p > s0 {
+                match parse_f64_basic(vb_str[s0..p]) { .Some(v) => nums.push(v), .None => return .None }
+            }
+        }
+        if nums.len() != 4u64 { return .None }
+        x0 = nums[0u64]; y0 = nums[1u64]; vw = nums[2u64]; vh = nums[3u64]
+    }
+    let width: u64 = round_ties_even_u64(vw / pitch)
+    let height: u64 = round_ties_even_u64(vh / pitch)
+    if width < 1u64 || width > 128u64 || height < 1u64 || height > 128u64 { return .None }
+
+    let pixels: Vec<u8> = Vec.with_capacity<u8>(width * height)
+    let pi: u64 = 0u64
+    while pi < width * height { pixels.push(0u8); pi += 1u64 }
+    k = 0u64
+    while k < xs.len() {
+        let col: i64 = floor_i64((xs[k] - x0) / pitch)
+        let row: i64 = floor_i64((ys[k] - y0) / pitch)
+        if col >= 0i64 && col < width.to_i64() && row >= 0i64 && row < height.to_i64() {
+            pixels[row.to_u64() * width + col.to_u64()] = 255u8
+        }
+        k += 1u64
+    }
+    let step: u64 = if 2.0 * rad / pitch < 0.9 { 2u64 } else { 1u64 }
+    .Some(HalftoneGrid { width, height, pixels: move pixels, step })
+}
+
+priv fn pt_delta(a: GridPoint, b: GridPoint) -> GridPoint {
+    GridPoint { x: b.x - a.x, y: b.y - a.y }
+}
+
+priv fn sign_i32(v: i32) -> i32 {
+    if v > 0i32 { 1i32 } else if v < 0i32 { -1i32 } else { 0i32 }
+}
+
+priv fn abs_i32(v: i32) -> i32 { if v < 0i32 { -v } else { v } }
+
+priv fn fill_contour(mut image: Vec<u8>, w: u64, h: u64, points: [FPoint]) {
+    if points.len() < 3u64 { return }
+    let scan: Vec<Vec<f64>> = Vec.with_capacity<Vec<f64>>(h)
+    let y: u64 = 0u64
+    while y < h { scan.push(Vec.new<f64>()); y += 1u64 }
+    let spans: Vec<Span> = Vec.new<Span>()
+
+    let n: u64 = points.len()
+    let i: u64 = 0u64
+    while i < n {
+        let p0: FPoint = points[i]
+        let p1: FPoint = points[(i + 1u64) % n]
+        let y_min: f64 = if p0.y < p1.y { p0.y } else { p1.y }
+        let y_max: f64 = if p0.y > p1.y { p0.y } else { p1.y }
+        let low: u64 = if y_min < 0.0 { 0u64 } else { y_min.to_u64() }
+        let high: u64 = if y_max < 0.0 { 0u64 } else { y_max.to_u64() }
+        if low == high {
+            if low < h {
+                let x_min: f64 = if p0.x < p1.x { p0.x } else { p1.x }
+                let x_max: f64 = if p0.x > p1.x { p0.x } else { p1.x }
+                let l: u64 = if x_min < 0.0 { 0u64 } else { x_min.to_u64() }
+                let r: u64 = if x_max < 0.0 { 0u64 } else { x_max.to_u64() }
+                spans.push(Span { y: low, left: l, right: r })
+            }
+        } else {
+            let yy: u64 = low
+            let lim: u64 = if high < h { high } else { h }
+            while yy < lim {
+                let x_at: f64 = p0.x + (yy.to_f64() - p0.y) * (p1.x - p0.x) / (p1.y - p0.y)
+                scan[yy].push(x_at)
+                yy += 1u64
+            }
+        }
+        i += 1u64
+    }
+
+    y = 0u64
+    while y < h {
+        if scan[y].len() >= 2u64 {
+            sort_f64(mut scan[y])
+            let ei: u64 = 0u64
+            while ei + 1u64 < scan[y].len() {
+                let l_f: f64 = scan[y][ei] + 0.5
+                let r_raw: f64 = scan[y][ei + 1u64] - 0.5
+                let r_i: i64 = floor_i64(r_raw)
+                let r_ceil: i64 = if r_i.to_f64() < r_raw { r_i + 1i64 } else { r_i }
+                let l: u64 = if l_f < 0.0 { 0u64 } else { l_f.to_u64() }
+                let r: u64 = if r_ceil < 0i64 { 0u64 } else { r_ceil.to_u64() }
+                spans.push(Span { y, left: l, right: r })
+                ei += 2u64
+            }
+        }
+        y += 1u64
+    }
+
+    // Sort spans by (y, left, right)
+    i = 1u64
+    while i < spans.len() {
+        let key: Span = spans[i]
+        let j: u64 = i
+        while j > 0u64 {
+            let prev: Span = spans[j - 1u64]
+            let gt: bool = prev.y > key.y
+                || (prev.y == key.y && prev.left > key.left)
+                || (prev.y == key.y && prev.left == key.left && prev.right > key.right)
+            if !gt { break }
+            spans[j] = prev
+            j -= 1u64
+        }
+        spans[j] = key
+        i += 1u64
+    }
+
+    let end_idx: u64 = 0u64
+    i = 0u64
+    while i < spans.len() {
+        let sp: Span = spans[i]
+        if sp.y < h {
+            let row_off: u64 = sp.y * w
+            let s0: u64 = row_off + sp.left
+            let start: u64 = if s0 > end_idx { s0 } else { end_idx }
+            let r1: u64 = if sp.right + 1u64 < w { sp.right + 1u64 } else { w }
+            let limit: u64 = row_off + r1
+            if start < limit {
+                let p: u64 = start
+                while p < limit {
+                    image[p] = image[p] ^ 255u8
+                    p += 1u64
+                }
+                end_idx = limit
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Trace exterior clockwise loops and render the 16x stair-smoothed contour silhouette.
+pub fn HalftoneGrid.outline(g: HalftoneGrid) -> Option<(u64, u64, Vec<u8>)> {
+    let gw: u64 = g.width + 1u64
+    let gh: u64 = g.height + 1u64
+    let adj: Vec<Vec<GridPoint>> = Vec.with_capacity<Vec<GridPoint>>(gw * gh)
+    let k: u64 = 0u64
+    while k < gw * gh { adj.push(Vec.new<GridPoint>()); k += 1u64 }
+    let starts: Vec<GridPoint> = Vec.new<GridPoint>()
+
+    let y: i32 = 0i32
+    while y < g.height.to_i32() {
+        let x: i32 = 0i32
+        while x < g.width.to_i32() {
+            if g.pixels[y.to_u64() * g.width + x.to_u64()] != 0u8 {
+                let dnx: [i32; 4] = [0i32, 1i32, 0i32, -1i32]
+                let dny: [i32; 4] = [-1i32, 0i32, 1i32, 0i32]
+                let ax: [i32; 4] = [0i32, 1i32, 1i32, 0i32]
+                let ay: [i32; 4] = [0i32, 0i32, 1i32, 1i32]
+                let bx: [i32; 4] = [1i32, 1i32, 0i32, 0i32]
+                let by: [i32; 4] = [0i32, 1i32, 1i32, 0i32]
+                let dir: u64 = 0u64
+                while dir < 4u64 {
+                    let nx: i32 = x + dnx[dir]
+                    let ny: i32 = y + dny[dir]
+                    let n_filled: bool = nx >= 0i32 && ny >= 0i32 && nx < g.width.to_i32() && ny < g.height.to_i32()
+                        && g.pixels[ny.to_u64() * g.width + nx.to_u64()] != 0u8
+                    if !n_filled {
+                        let a: GridPoint = GridPoint { x: x + ax[dir], y: y + ay[dir] }
+                        let b: GridPoint = GridPoint { x: x + bx[dir], y: y + by[dir] }
+                        let a_idx: u64 = a.y.to_u64() * gw + a.x.to_u64()
+                        if adj[a_idx].len() == 0u64 { starts.push(a) }
+                        adj[a_idx].push(b)
+                    }
+                    dir += 1u64
+                }
+            }
+            x += 1i32
+        }
+        y += 1i32
+    }
+
+    let scale: u64 = 16u64
+    let rw: u64 = g.width * scale
+    let rh: u64 = g.height * scale
+    let raster: Vec<u8> = Vec.with_capacity<u8>(rw * rh)
+    k = 0u64
+    while k < rw * rh { raster.push(0u8); k += 1u64 }
+
+    let si: u64 = 0u64
+    while si < starts.len() {
+        let start: GridPoint = starts[si]
+        let s_idx: u64 = start.y.to_u64() * gw + start.x.to_u64()
+        while adj[s_idx].len() > 0u64 {
+            let path: Vec<GridPoint> = Vec.new<GridPoint>()
+            let cur: GridPoint = start
+            loop {
+                path.push(cur)
+                let c_idx: u64 = cur.y.to_u64() * gw + cur.x.to_u64()
+                if adj[c_idx].len() == 0u64 { return .None }
+                let nxt: GridPoint = try { adj[c_idx].pop()? } catch { std.NotFound { .. } => return .None }
+                cur = nxt
+                if cur == start { break }
+            }
+            let pn: u64 = path.len()
+            let corners: Vec<GridPoint> = Vec.new<GridPoint>()
+            let pi: u64 = 0u64
+            while pi < pn {
+                let d0: GridPoint = pt_delta(path[(pi + pn - 1u64) % pn], path[pi])
+                let d1: GridPoint = pt_delta(path[pi], path[(pi + 1u64) % pn])
+                if d0 != d1 { corners.push(path[pi]) }
+                pi += 1u64
+            }
+            let cn: u64 = corners.len()
+            if cn >= 3u64 {
+                let edx: Vec<i32> = Vec.with_capacity<i32>(cn)
+                let edy: Vec<i32> = Vec.with_capacity<i32>(cn)
+                let elen: Vec<f64> = Vec.with_capacity<f64>(cn)
+                let ci: u64 = 0u64
+                while ci < cn {
+                    let d: GridPoint = pt_delta(corners[ci], corners[(ci + 1u64) % cn])
+                    edx.push(sign_i32(d.x))
+                    edy.push(sign_i32(d.y))
+                    elen.push((abs_i32(d.x) + abs_i32(d.y)).to_f64())
+                    ci += 1u64
+                }
+                let fpts: Vec<FPoint> = Vec.new<FPoint>()
+                ci = 0u64
+                while ci < cn {
+                    let dx: i32 = edx[ci]
+                    let dy: i32 = edy[ci]
+                    let len: f64 = elen[ci]
+                    let prev_ci: u64 = (ci + cn - 1u64) % cn
+                    let next_ci: u64 = (ci + 1u64) % cn
+                    let t_prev: i32 = edx[(prev_ci + cn - 1u64) % cn] * edy[prev_ci] - edy[(prev_ci + cn - 1u64) % cn] * edx[prev_ci]
+                    let t_cur: i32 = edx[prev_ci] * edy[ci] - edy[prev_ci] * edx[ci]
+                    let t_next: i32 = edx[ci] * edy[next_ci] - edy[ci] * edx[next_ci]
+                    let t_next2: i32 = edx[next_ci] * edy[(next_ci + 1u64) % cn] - edy[next_ci] * edx[(next_ci + 1u64) % cn]
+
+                    let stair_prev: bool = elen[prev_ci] == 1.0 && t_prev != t_cur
+                    let stair_cur: bool = len == 1.0 && t_cur != t_next
+                    let stair_next: bool = elen[next_ci] == 1.0 && t_next != t_next2
+                    let soft_i: bool = stair_prev || stair_cur
+                    let soft_n: bool = stair_cur || stair_next
+
+                    let reach: f64 = if len / 2.0 < 1.5 { len / 2.0 } else { 1.5 }
+                    let first: f64 = if soft_i { reach } else { 0.0 }
+                    let last: f64 = if soft_n { len - reach } else { len }
+                    let sf: f64 = scale.to_f64()
+                    fpts.push(FPoint {
+                        x: (corners[ci].x.to_f64() + dx.to_f64() * first) * sf,
+                        y: (corners[ci].y.to_f64() + dy.to_f64() * first) * sf,
+                    })
+                    if last > first {
+                        fpts.push(FPoint {
+                            x: (corners[ci].x.to_f64() + dx.to_f64() * last) * sf,
+                            y: (corners[ci].y.to_f64() + dy.to_f64() * last) * sf,
+                        })
+                    }
+                    ci += 1u64
+                }
+                fill_contour(mut raster, rw, rh, fpts)
+            }
+        }
+        si += 1u64
+    }
+    .Some((rw, rh, move raster))
+}

@@ -1,0 +1,108 @@
+/// Deterministic pure-Blood tests for `backmux.receiver`:
+/// - All 5 kinematic rules of `$1/N$` `scrub_motion.blood` ($N=8$ horizontal, $N=2$ vertical)
+/// - Mode 1 single-connection exclusivity, Mode 2 lower-left pinning + full-scrollback scrollbar,
+///   Mode 3 Behavioral Resize (160 -> 80 narrow + left-priority ellipsis + hanging-indent wrap,
+///   160 -> 200 expand) with zero canonical mutation, and `?2026` presenter.
+namespace backmux.receiver
+
+test "scrub_motion: all 5 kinematic rules (N=8 horizontal, N=2 vertical)" {
+    // Rule 1: Directional edge entry (0.0 right, 7/8 left for N=8; 1/2 up for N=2)
+    let sh: ScrubMotion = ScrubMotion.new(SUBDIV_HORIZONTAL, false)
+    sh.on_crossing(10i64, 0u64)
+    let s0: SubCellSample = sh.sample(0u64)
+    assert s0.cell_index == 10i64 && s0.sub_step == 0u32
+
+    // Move right at 20 ms/cell -> Rule 2 alpha-beta predicts ~20..25ms, smooth sub-steps
+    sh.on_crossing(11i64, 20_000u64)
+    let mid: SubCellSample = sh.sample(30_000u64)
+    assert mid.cell_index == 11i64 && mid.sub_step >= 3u32 && mid.sub_step <= 6u32
+
+    // Rule 3: Early crossing (under-prediction at 5ms) bleeds remaining e_pos smoothly into next cell
+    sh.on_crossing(12i64, 35_000u64)
+    assert sh.travel_span > 1.0f64
+
+    // Rule 4: Over-prediction stall clamps at (N-1)/N = 7 and inflates dt_pred_us
+    let dt_before_stall: f64 = sh.dt_pred_us
+    let stalled: SubCellSample = sh.sample(500_000u64)
+    assert stalled.sub_step == 7u32
+    assert sh.dt_pred_us > dt_before_stall
+
+    // Moving left enters at (N-1)/N = 7
+    sh.on_crossing(11i64, 520_000u64)
+    let left_entry: SubCellSample = sh.sample(520_000u64)
+    assert left_entry.sub_step == 7u32
+
+    // Rule 5: Fine-scrub gear shift (> 60 ms/cell -> 1/N gain)
+    let sf: ScrubMotion = ScrubMotion.new(SUBDIV_HORIZONTAL, true)
+    sf.on_crossing(5i64, 0u64)
+    sf.on_crossing(6i64, 100_000u64)
+    let fine_s: SubCellSample = sf.sample(100_000u64)
+    assert fine_s.fine_gear && fine_s.cell_index == 5i64 && fine_s.sub_step == 1u32
+
+    // Vertical N=2 moving up enters at (2-1)/2 -> sub_step == 1
+    let sv: ScrubMotion = ScrubMotion.new(SUBDIV_VERTICAL, false)
+    sv.on_crossing(10i64, 0u64)
+    sv.on_crossing(9i64, 20_000u64)
+    assert sv.sample(20_000u64).sub_step == 1u32
+}
+
+test "Mode 1 single-connection lock, Mode 2 lower-left full-scrollback pinning, and Mode 3 Behavioral Resize" {
+    // Mode 1 allows single client, rejects >1 attached clients with traceable error
+    let ok1: Option<(u64, u64)> = request_upstream_pty_resize(.ResizeToViewport, 1u64, 40u64, 100u64)?
+    assert ok1 == .Some((40u64, 100u64))
+    let rejected: bool = false
+    let _ = request_upstream_pty_resize(.ResizeToViewport, 2u64, 40u64, 100u64) catch {
+        e => {
+            if e.kind is .ExclusiveModeMultiClient && e.actual == 2u64 { rejected = true }
+            .None
+        }
+    }
+    assert rejected
+
+    // Canonical 160x12 terminal with scrollback, hanging-indent bullet, and spatial header/chatbox
+    let t: vt.Terminal = vt.Terminal.new(12u64, 160u64)
+    t.enable_hooks(true)
+    let i: u64 = 0u64
+    while i < 20u64 {
+        t.feed_str("scrollback line ${i}\r\n")
+        i += 1u64
+    }
+    t.feed_str("\x1b[2J\x1b[1;1H")
+    t.feed_str("  - This is a long bullet item that spans well past eighty columns in the canonical 160-column terminal without ever shrinking the PTY.\r\n")
+    t.feed_str("\x1b[8;1H\u{250c}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500} Title \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500} [120 tok] \u{2510}\r\n")
+    t.feed_str("> active prompt\r\n")
+    t.feed_str("\u{2514}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2518}")
+    let canon_row0_before: str = t.row_text(0u64)
+
+    // Mode 2 Lower-Left Pinning into 78x8 viewport: right scrollbar spans full doc + scrollback!
+    let v2: ProjectedView = project_terminal(t, .LowerLeftPinning, 8u64, 78u64, 1000u64, 0u64)
+    assert v2.scrollbars.h_visible && v2.scrollbars.v_visible
+    assert v2.rows == 8u64 && v2.cols == 78u64
+
+    // Mode 3 Behavioral Resize: elastic middle fill collapse (80 -> 30) & expand (40 -> 60) + Left-Priority Ellipsis
+    let hdr: str = "\u{250c}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500} Title \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500} [120 tok] \u{2510}"
+    let narrow: str = project_spatial_row(hdr, 22u64)
+    assert narrow == "\u{250c}\u{2500} Title \u{2500} [120 tok] \u{2510}"
+    let wide: str = project_spatial_row(hdr, 44u64)
+    assert wide.len() > hdr.len()
+    let tiny: str = project_spatial_row("LeftImportantTextRight", 10u64)
+    assert tiny == "LeftImpor\u{2026}"
+
+    // Mode 3 indent-aware hanging-gutter word-wrap (`"  - "` -> 4-space gutter)
+    assert compute_hanging_gutter("  - hello", 80u64) == 4u64
+    let wrapped: Vec<str> = wrap_logical_line(canon_row0_before, 60u64)
+    assert wrapped.len() >= 2u64
+    assert wrapped[1u64][0..4] == "    "
+
+    // Full Mode 3 projection at 80 cols AND 200 cols leaves canonical 160x12 VT 100% untouched!
+    let v3_narrow: ProjectedView = project_terminal(t, .BehavioralResize, 12u64, 80u64, 0u64, 0u64)
+    let v3_wide: ProjectedView = project_terminal(t, .BehavioralResize, 12u64, 200u64, 0u64, 0u64)
+    assert v3_narrow.rows == 12u64 && v3_wide.rows == 12u64
+    assert t.rows() == 12u64 && t.cols() == 160u64 && t.row_text(0u64) == canon_row0_before
+
+    // Presenter emits synchronized ?2026h ... ?2026l on change and 0 B when unchanged!
+    let pres: Presenter = Presenter.new(12u64, 80u64)
+    let frame1: str = pres.present(v3_narrow.lines)
+    assert frame1.len() > 16u64 && frame1[0..8] == "\x1b[?2026h"
+    assert pres.present(v3_narrow.lines).len() == 0u64
+}

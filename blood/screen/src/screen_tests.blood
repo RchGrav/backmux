@@ -1,0 +1,146 @@
+namespace backmux.screen
+
+// Pure unit and capability tests for `backmux.screen` backed by Blood's
+// official first-party `vt` package (vendored in `/Users/rich/callbox/pkg/vt`).
+
+priv fn str_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        out.push(s.byte(i))
+        i = i + 1
+    }
+    out
+}
+
+priv fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+test "official vt sync output, OSC 7 cwd, OSC 8 hyperlink, OSC 133 prompt marks" {
+    let s = Screen.new(6, 40)
+    assert !s.modes().sync_output
+    s.feed(str_bytes("\x1b[?2026h"))
+    assert s.modes().sync_output
+    s.feed(str_bytes("\x1b[?2026l"))
+    assert !s.modes().sync_output
+
+    // OSC 7 current working directory
+    s.feed(str_bytes("\x1b]7;file://host/Users/rich/callbox\x07"))
+    assert s.cwd() == "file://host/Users/rich/callbox"
+
+    // OSC 8 hyperlink on cells
+    s.feed(str_bytes("\x1b]8;;https://example.com\x07Link\x1b]8;;\x07 plain"))
+    assert s.term.cell(0, 0).has_hyperlink()
+    assert s.term.cell(0, 3).has_hyperlink()
+    assert !s.term.cell(0, 5).has_hyperlink()
+
+    // OSC 133 shell integration prompt marks
+    s.feed(str_bytes("\r\n\x1b]133;A\x07$$ \x1b]133;B\x07ls\x1b]133;C\x07\r\nout\r\n\x1b]133;D;0\x07"))
+    let snap = s.snapshot()
+    assert snap.row_text(0) == "Link plain"
+    assert snap.row_text(1) == "$$ ls"
+    assert snap.row_text(2) == "out"
+}
+
+test "official vt paged scrollback, zstd cold compression, and soft-wrap resize reflow" {
+    let s = Screen.new(4, 10)
+    // Emit a wrapped line (14 chars on 10-col screen)
+    s.feed(str_bytes("0123456789ABCD"))
+    assert s.row_continues(1)
+    assert !s.row_continues(0)
+
+    // Widen to 20 cols -> official vt reflows the wrapped line onto 1 row
+    s.resize(4, 20)
+    let snap_wide = s.snapshot()
+    assert snap_wide.row_text(0) == "0123456789ABCD"
+    assert !s.row_continues(1)
+
+    // Push enough lines to populate paged scrollback and exercise cold compression
+    let i: u64 = 0
+    while i < 600 {
+        s.feed(str_bytes("\r\nscrollback line payload 0123456789"))
+        i = i + 1
+    }
+    let stats_before = s.term.scrollback_stats()
+    assert s.term.scrollback_len() > 0u64
+    assert stats_before.live_pages > 0u64
+    let _rep = s.term.compress_cold_scrollback(16)
+    s.term.decompress_all_scrollback()
+    let snap_end = s.snapshot()
+    assert snap_end.row_text(3).len() > 0
+}
+
+test "HSNAP1 roundtrip and negative malformed input errors" {
+    let s = Screen.new(3, 12)
+    s.feed(str_bytes("\x1b]0;BackmuxVT\x07\x1b[1;31mHi\x1b[0m \u{4e2d}"))
+    let snap = s.snapshot()
+    let wire = snap.serialize()
+    let parsed = Snapshot.parse(wire)?
+    assert parsed.rows == snap.rows
+    assert parsed.cols == snap.cols
+    assert parsed.cursor_row == snap.cursor_row
+    assert parsed.cursor_col == snap.cursor_col
+    assert parsed.title == "BackmuxVT"
+    assert parsed.cells.len() == snap.cells.len()
+    assert bytes_eq(parsed.serialize(), wire)
+
+    // 1. InvalidMagic
+    let bad_magic: Vec<u8> = str_bytes("NOPE1234")
+    let saw_magic = false
+    let _ = Snapshot.parse(bad_magic) catch {
+        Error.InvalidMagic => {
+            saw_magic = true
+            Snapshot { rows: 1, cols: 1, cursor_row: 0, cursor_col: 0, modes: ScreenModes {}, meta: ScreenMeta {}, title: "", cells: [] }
+        }
+        _ => ?
+    }
+    assert saw_magic
+
+    // 2. Truncated
+    let trunc: Vec<u8> = [wire[0], wire[1], wire[2], wire[3], wire[4], wire[5], wire[6], wire[7], 3, 0]
+    let saw_trunc = false
+    let _ = Snapshot.parse(trunc) catch {
+        Error.Truncated => {
+            saw_trunc = true
+            Snapshot { rows: 1, cols: 1, cursor_row: 0, cursor_col: 0, modes: ScreenModes {}, meta: ScreenMeta {}, title: "", cells: [] }
+        }
+        _ => ?
+    }
+    assert saw_trunc
+
+    // 3. InvalidDimensions (rows = 0)
+    let bad_dim: Vec<u8> = []
+    for b in wire { bad_dim.push(b) }
+    bad_dim[8] = 0
+    bad_dim[9] = 0
+    let saw_dim = false
+    let _ = Snapshot.parse(bad_dim) catch {
+        Error.InvalidDimensions => {
+            saw_dim = true
+            Snapshot { rows: 1, cols: 1, cursor_row: 0, cursor_col: 0, modes: ScreenModes {}, meta: ScreenMeta {}, title: "", cells: [] }
+        }
+        _ => ?
+    }
+    assert saw_dim
+
+    // 4. TrailingBytes
+    let extra: Vec<u8> = []
+    for b in wire { extra.push(b) }
+    extra.push(0xAA)
+    let saw_trailing = false
+    let _ = Snapshot.parse(extra) catch {
+        Error.TrailingBytes => {
+            saw_trailing = true
+            Snapshot { rows: 1, cols: 1, cursor_row: 0, cursor_col: 0, modes: ScreenModes {}, meta: ScreenMeta {}, title: "", cells: [] }
+        }
+        _ => ?
+    }
+    assert saw_trailing
+}

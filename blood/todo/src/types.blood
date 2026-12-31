@@ -1,0 +1,242 @@
+/// Backmux `todo` domain types, state normalization, shorthand CLI hints,
+/// workpad heading detection, and User-Owned Model/Reasoning Policy guardrail.
+namespace backmux.todo
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ErrorKind {
+    UnauthorizedReasoningEscalation,
+    UnknownState,
+    TicketNotFound,
+    DuplicateTicketId,
+    DependencyCycle,
+    SupervisedDoneRequiresReview,
+    EmptyMessage,
+}
+
+/// Traceable `todo` & `chat` domain error (zero generic string errors).
+@derive(Copy, Eq, Hash, Show)
+pub struct Error {
+    pub code: u16,
+    pub kind: ErrorKind,
+    pub ticket_id: u64,
+    pub related_id: u64,
+}
+
+pub fn todo_err(code: u16, kind: ErrorKind, ticket_id: u64, related_id: u64) -> Error {
+    Error { code, kind, ticket_id, related_id }
+}
+
+/// Canonical Backmux ticket lifecycle states (matching `tickets::STATES`).
+@derive(Copy, Eq, Hash, Show)
+pub enum TicketState {
+    Backlog,
+    Todo,
+    InProgress,
+    AgentReview,
+    SupervisorReview,
+    HumanReview,
+    Rework,
+    PendingCheckin,
+    Merging,
+    Done,
+    Closed,
+    Cancelled,
+    Duplicate,
+}
+
+pub fn TicketState.as_str(s: TicketState) -> str {
+    match s {
+        .Backlog => "Backlog",
+        .Todo => "Todo",
+        .InProgress => "In Progress",
+        .AgentReview => "Agent Review",
+        .SupervisorReview => "Supervisor Review",
+        .HumanReview => "Human Review",
+        .Rework => "Rework",
+        .PendingCheckin => "PendingCheckin",
+        .Merging => "Merging",
+        .Done => "Done",
+        .Closed => "Closed",
+        .Cancelled => "Cancelled",
+        .Duplicate => "Duplicate",
+    }
+}
+
+pub fn TicketState.is_active(s: TicketState) -> bool {
+    match s {
+        .Todo | .InProgress | .Merging | .Rework => true,
+        _ => false,
+    }
+}
+
+pub fn TicketState.is_terminal(s: TicketState) -> bool {
+    match s {
+        .Done | .Closed | .Cancelled | .Duplicate => true,
+        _ => false,
+    }
+}
+
+/// Lowercase ASCII string with spaces, hyphens, underscores, and tabs stripped.
+pub fn compact_ascii_key(raw: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b: u8 = raw.byte(i)
+        if b == 32u8 || b == 45u8 || b == 95u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            i += 1u64
+            continue
+        }
+        let low: u8 = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+        out.push_byte(low)
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Normalize ASCII case, spaces, hyphens, and underscores into an exact canonical `TicketState`.
+pub fn normalize_todo_state(raw: str) -> Option<TicketState> {
+    let k: str = compact_ascii_key(raw)
+    if k.len() == 0u64 { return .None }
+    if k == "backlog" { return .Some(.Backlog) }
+    if k == "todo" { return .Some(.Todo) }
+    if k == "inprogress" { return .Some(.InProgress) }
+    if k == "agentreview" { return .Some(.AgentReview) }
+    if k == "supervisorreview" { return .Some(.SupervisorReview) }
+    if k == "humanreview" { return .Some(.HumanReview) }
+    if k == "rework" { return .Some(.Rework) }
+    if k == "pendingcheckin" { return .Some(.PendingCheckin) }
+    if k == "merging" { return .Some(.Merging) }
+    if k == "done" { return .Some(.Done) }
+    if k == "closed" { return .Some(.Closed) }
+    if k == "cancelled" || k == "canceled" { return .Some(.Cancelled) }
+    if k == "duplicate" { return .Some(.Duplicate) }
+    .None
+}
+
+/// Actionable CLI shorthand verb hints matching Backmux `#132`.
+pub fn shorthand_verb_hint(verb: str, id_str: str, supervised: bool) -> Option<str> {
+    let id: str = if id_str.len() > 0u64 { id_str } else { "<id>" }
+    let low: str = compact_ascii_key(verb)
+    if low == "done" || low == "complete" || low == "finish" || low == "close" {
+        if supervised {
+            return .Some("Unknown todo subcommand '${verb}'. Did you mean: backmux todo state ${id} \"Supervisor Review\"? (Supervised tickets require Supervisor sign-off before \"Done\".)")
+        }
+        return .Some("Unknown todo subcommand '${verb}'. Did you mean: backmux todo state ${id} \"Done\"?")
+    }
+    if low == "start" || low == "begin" || low == "claim" || low == "work" || low == "inprogress" {
+        return .Some("Unknown todo subcommand '${verb}'. Did you mean: backmux todo state ${id} \"In Progress\"?")
+    }
+    if low == "review" || low == "handoff" || low == "submit" || low == "supervisorreview" {
+        return .Some("Unknown todo subcommand '${verb}'. Did you mean: backmux todo state ${id} \"Supervisor Review\"?")
+    }
+    if low == "rework" {
+        return .Some("Unknown todo subcommand '${verb}'. Did you mean: backmux todo state ${id} \"Rework\"?")
+    }
+    .None
+}
+
+/// User-owned reasoning effort policy (`SPEC.md` §8.2):
+/// Defaults to `InheritUserConfig` and NEVER silently escalates to `xhigh`.
+@derive(Copy, Eq, Hash, Show)
+pub enum ReasoningEffort {
+    InheritUserConfig,
+    Low,
+    Medium,
+    High,
+    XHighExplicitUserOnly,
+}
+
+pub fn ReasoningEffort.as_str(r: ReasoningEffort) -> str {
+    match r {
+        .InheritUserConfig => "inherit-user-toml",
+        .Low => "low",
+        .Medium => "medium",
+        .High => "high",
+        .XHighExplicitUserOnly => "xhigh (explicit user opt-in)",
+    }
+}
+
+pub struct ModelPolicy {
+    pub model: str,
+    pub reasoning: ReasoningEffort,
+    pub user_explicitly_set_reasoning: bool,
+}
+
+pub fn ModelPolicy.inherit_user_toml() -> ModelPolicy {
+    ModelPolicy {
+        model: "",
+        reasoning: .InheritUserConfig,
+        user_explicitly_set_reasoning: false,
+    }
+}
+
+/// Hard guardrail: preserve user TOML config verbatim and reject any unauthorized
+/// silent escalation to `XHighExplicitUserOnly` (`code: 5001`).
+pub fn validate_model_policy(ticket_id: u64, p: ModelPolicy) -> ModelPolicy fails { Error } {
+    if (p.reasoning is .XHighExplicitUserOnly) && !p.user_explicitly_set_reasoning {
+        fail todo_err(5001u16, .UnauthorizedReasoningEscalation, ticket_id, 0u64, )
+    }
+    ModelPolicy {
+        model: p.model.clone(),
+        reasoning: p.reasoning,
+        user_explicitly_set_reasoning: p.user_explicitly_set_reasoning,
+    }
+}
+
+priv fn trim_ascii_line(line: str) -> str {
+    let start: u64 = 0u64
+    let end: u64 = line.len()
+    while start < end && (line.byte(start) == 32u8 || line.byte(start) == 9u8 || line.byte(start) == 13u8) {
+        start += 1u64
+    }
+    while end > start && (line.byte(end - 1u64) == 32u8 || line.byte(end - 1u64) == 9u8 || line.byte(end - 1u64) == 13u8) {
+        end -= 1u64
+    }
+    line[start..end].clone()
+}
+
+priv fn eq_ascii_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        let ca: u8 = a.byte(i)
+        let cb: u8 = b.byte(i)
+        let la: u8 = if ca >= 65u8 && ca <= 90u8 { ca + 32u8 } else { ca }
+        let lb: u8 = if cb >= 65u8 && cb <= 90u8 { cb + 32u8 } else { cb }
+        if la != lb { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Match harness-neutral level-2 workpad headings: `## Workpad` or `## <Harness> Workpad`
+/// (case-insensitive on `Workpad`, preserving compatibility with `## Codex Workpad`).
+pub fn is_workpad_comment(body: str) -> bool {
+    let i: u64 = 0u64
+    while i <= body.len() {
+        let line_start: u64 = i
+        while i < body.len() && body.byte(i) != 10u8 { i += 1u64 }
+        let trimmed: str = trim_ascii_line(body[line_start..i])
+        if trimmed.len() >= 3u64 && trimmed.byte(0u64) == 35u8 && trimmed.byte(1u64) == 35u8 && trimmed.byte(2u64) == 32u8 {
+            let heading: str = trim_ascii_line(trimmed[3..trimmed.len()])
+            if eq_ascii_ci(heading, "workpad") { return true }
+            // Check 2-word `<Harness> Workpad`
+            let sp: i64 = -1i64
+            let k: u64 = 0u64
+            while k < heading.len() {
+                if heading.byte(k) == 32u8 || heading.byte(k) == 9u8 {
+                    sp = k.to_i64()
+                    break
+                }
+                k += 1u64
+            }
+            if sp > 0i64 {
+                let rest: str = trim_ascii_line(heading[(sp + 1i64).to_u64()..heading.len()])
+                if eq_ascii_ci(rest, "workpad") { return true }
+            }
+        }
+        if i == body.len() { break }
+        i += 1u64
+    }
+    false
+}

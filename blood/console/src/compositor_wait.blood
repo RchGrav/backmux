@@ -1,0 +1,63 @@
+/// Pure-Blood port of `crates/backmux-app/src/compositor.rs` `Wait::timeout()`.
+namespace backmux.console
+
+/// Compute the compositor poll timeout in milliseconds (`-1` when no deadline is armed).
+pub fn compositor_wait_timeout(
+    refresh: i64,
+    scroll: i64,
+    link: i64,
+    flash: i64,
+    chat: i64,
+    hold: i64,
+    bus: i64,
+    approval: i64,
+    effect: i64,
+    motion: i64,
+    requested_zone: i32,
+    zone_deadline: i64,
+    now_ms: i64,
+) -> i32 {
+    let has_delay: bool = refresh >= 0i64
+    let delay: i64 = if has_delay { refresh } else { 0i64 }
+
+    // Timers that expire strictly after their final displayed millisecond.
+    let plus_one: [i64; 4] = [scroll, flash, bus, approval]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let due: i64 = plus_one[i]
+        if due >= 0i64 && (!has_delay || due < delay) {
+            delay = due + 1i64
+            has_delay = true
+        }
+        i += 1u64
+    }
+    let exact: [i64; 5] = [link, chat, hold, effect, motion]
+    i = 0u64
+    while i < 5u64 {
+        let due: i64 = exact[i]
+        if due >= 0i64 {
+            if !has_delay || due < delay {
+                delay = due
+                has_delay = true
+            }
+        }
+        i += 1u64
+    }
+    if requested_zone > 0i32 {
+        let z: i64 = if zone_deadline > now_ms { zone_deadline - now_ms } else { 0i64 }
+        if !has_delay || z < delay {
+            delay = z
+            has_delay = true
+        }
+    }
+    if !has_delay { return -1i32 }
+    if delay > 2_147_483_647i64 { return 2_147_483_647i32 }
+    delay.to_i32()
+}
+
+test "compositor_wait_timeout matches exact Rust semantics" {
+    assert compositor_wait_timeout(-1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, 0i32, 0i64, 100i64) == -1i32
+    assert compositor_wait_timeout(16i64, 10i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, 0i32, 0i64, 100i64) == 11i32
+    assert compositor_wait_timeout(16i64, 20i64, 5i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, 0i32, 0i64, 100i64) == 5i32
+    assert compositor_wait_timeout(-1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, 2i32, 140i64, 100i64) == 40i32
+}

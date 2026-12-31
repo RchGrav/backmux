@@ -1,0 +1,267 @@
+/// Backmux `todo` ticket board, DAG dependency cycle checker, supervisor gate,
+/// single-live-workpad comment store, and ready-ticket scheduler (`caps: []`).
+namespace backmux.todo
+
+pub struct TodoComment {
+    pub id: u64,
+    pub author: str,
+    pub body: str,
+    pub is_workpad: bool,
+    pub resolved: bool,
+    pub updated_ms: u64,
+}
+
+pub struct Ticket {
+    pub id: u64,
+    pub identifier: str,
+    pub title: str,
+    pub description: str,
+    pub state: TicketState,
+    pub priority: u8,
+    pub labels: Vec<str>,
+    pub blocked_by: Vec<u64>,
+    pub assigned_place: str,
+    pub worktree_branch: str,
+    pub supervised: bool,
+    pub model_policy: ModelPolicy,
+    pub comments: Vec<TodoComment>,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct TodoBarSummary {
+    pub attention_count: u64,
+    pub active_count: u64,
+    pub ready_count: u64,
+    pub done_count: u64,
+}
+
+pub struct NewTicketSpec {
+    pub title: str,
+    pub description: str,
+    pub state: TicketState,
+    pub priority: u8,
+    pub assigned_place: str,
+    pub worktree_branch: str,
+    pub supervised: bool,
+    pub model_policy: ModelPolicy,
+}
+
+pub struct TodoBoard {
+    pub next_ticket_id: u64 = 1u64,
+    pub next_comment_id: u64 = 1u64,
+    pub tickets: Vec<Ticket>,
+}
+
+pub fn TodoBoard.new() -> TodoBoard {
+    TodoBoard {
+        tickets: Vec.new<Ticket>(),
+    }
+}
+
+priv fn find_ticket_idx(b: TodoBoard, id: u64) -> i64 {
+    let i: u64 = 0u64
+    while i < b.tickets.len() {
+        if b.tickets[i].id == id { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+pub fn TodoBoard.create_ticket(mut b: TodoBoard, spec: NewTicketSpec) -> u64 fails { Error } {
+    let id: u64 = b.next_ticket_id
+    let valid_policy: ModelPolicy = validate_model_policy(id, spec.model_policy)?
+    b.next_ticket_id += 1u64
+    let ident: str = "BMX-${id}"
+    b.tickets.push(Ticket {
+        id,
+        identifier: ident,
+        title: spec.title.clone(),
+        description: spec.description.clone(),
+        state: spec.state,
+        priority: spec.priority,
+        labels: Vec.new<str>(),
+        blocked_by: Vec.new<u64>(),
+        assigned_place: spec.assigned_place.clone(),
+        worktree_branch: spec.worktree_branch.clone(),
+        supervised: spec.supervised,
+        model_policy: move valid_policy,
+        comments: Vec.new<TodoComment>(),
+    })
+    id
+}
+
+/// Transition a ticket's state, enforcing Supervisor Review sign-off for supervised workers.
+pub fn TodoBoard.transition_state(
+    mut b: TodoBoard,
+    id: u64,
+    next: TicketState,
+    actor_is_worker: bool,
+) fails { Error } {
+    let idx: i64 = find_ticket_idx(b, id)
+    if idx < 0i64 {
+        fail todo_err(5003u16, .TicketNotFound, id, 0u64)
+    }
+    let u: u64 = idx.to_u64()
+    if b.tickets[u].supervised && actor_is_worker && (next is .Done) {
+        fail todo_err(5006u16, .SupervisedDoneRequiresReview, id, 0u64)
+    }
+    b.tickets[u].state = next
+}
+
+/// Depth-first reachability check: does `start_id` transitively depend on `target_id`?
+priv fn depends_transitively(b: TodoBoard, start_id: u64, target_id: u64) -> bool {
+    if start_id == target_id { return true }
+    let stack: Vec<u64> = Vec.new<u64>()
+    let visited: Vec<u64> = Vec.new<u64>()
+    stack.push(start_id)
+    while stack.len() > 0u64 {
+        let cur: u64 = stack.pop() catch { std.NotFound { .. } => break }
+        let already: bool = false
+        let vi: u64 = 0u64
+        while vi < visited.len() {
+            if visited[vi] == cur { already = true; break }
+            vi += 1u64
+        }
+        if already { continue }
+        visited.push(cur)
+        let idx: i64 = find_ticket_idx(b, cur)
+        if idx < 0i64 { continue }
+        let deps: [u64] = b.tickets[idx.to_u64()].blocked_by
+        let di: u64 = 0u64
+        while di < deps.len() {
+            if deps[di] == target_id { return true }
+            stack.push(deps[di])
+            di += 1u64
+        }
+    }
+    false
+}
+
+/// Add a `ticket_id` blocked-by `depends_on_id` edge; rejects cycles (`DependencyCycle`).
+pub fn TodoBoard.add_dependency(mut b: TodoBoard, ticket_id: u64, depends_on_id: u64) fails { Error } {
+    let idx: i64 = find_ticket_idx(b, ticket_id)
+    if idx < 0i64 { fail todo_err(5003u16, .TicketNotFound, ticket_id, depends_on_id) }
+    if find_ticket_idx(b, depends_on_id) < 0i64 {
+        fail todo_err(5003u16, .TicketNotFound, depends_on_id, ticket_id)
+    }
+    if ticket_id == depends_on_id || depends_transitively(b, depends_on_id, ticket_id) {
+        fail todo_err(5005u16, .DependencyCycle, ticket_id, depends_on_id)
+    }
+    let u: u64 = idx.to_u64()
+    let i: u64 = 0u64
+    while i < b.tickets[u].blocked_by.len() {
+        if b.tickets[u].blocked_by[i] == depends_on_id { return }
+        i += 1u64
+    }
+    b.tickets[u].blocked_by.push(depends_on_id)
+}
+
+/// Upsert a ticket comment, enforcing the unique live unresolved workpad index per ticket.
+pub fn TodoBoard.upsert_comment(
+    mut b: TodoBoard,
+    ticket_id: u64,
+    author: str,
+    body: str,
+    now_ms: u64,
+) -> u64 fails { Error } {
+    if body.len() == 0u64 {
+        fail todo_err(5007u16, .EmptyMessage, ticket_id, 0u64)
+    }
+    let idx: i64 = find_ticket_idx(b, ticket_id)
+    if idx < 0i64 {
+        fail todo_err(5003u16, .TicketNotFound, ticket_id, 0u64)
+    }
+    let u: u64 = idx.to_u64()
+    let wp: bool = is_workpad_comment(body)
+    if wp {
+        let ci: u64 = 0u64
+        while ci < b.tickets[u].comments.len() {
+            if b.tickets[u].comments[ci].is_workpad && !b.tickets[u].comments[ci].resolved {
+                b.tickets[u].comments[ci].body = body.clone()
+                b.tickets[u].comments[ci].author = author.clone()
+                b.tickets[u].comments[ci].updated_ms = now_ms
+                return b.tickets[u].comments[ci].id
+            }
+            ci += 1u64
+        }
+    }
+    let cid: u64 = b.next_comment_id
+    b.next_comment_id += 1u64
+    b.tickets[u].comments.push(TodoComment {
+        id: cid,
+        author: author.clone(),
+        body: body.clone(),
+        is_workpad: wp,
+        resolved: false,
+        updated_ms: now_ms,
+    })
+    cid
+}
+
+priv fn all_deps_terminal(b: TodoBoard, deps: [u64]) -> bool {
+    let i: u64 = 0u64
+    while i < deps.len() {
+        let idx: i64 = find_ticket_idx(b, deps[i])
+        if idx < 0i64 { return false }
+        if !b.tickets[idx.to_u64()].state.is_terminal() { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Return `.Todo` ticket IDs whose dependencies are all terminal, sorted by `(priority, id)`.
+pub fn TodoBoard.ready_tickets(b: TodoBoard) -> Vec<u64> {
+    let ids: Vec<u64> = Vec.new<u64>()
+    let pris: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < b.tickets.len() {
+        if (b.tickets[i].state is .Todo) && all_deps_terminal(b, b.tickets[i].blocked_by) {
+            ids.push(b.tickets[i].id)
+            pris.push(b.tickets[i].priority)
+        }
+        i += 1u64
+    }
+    // Insertion sort by (priority asc, id asc)
+    let k: u64 = 1u64
+    while k < ids.len() {
+        let key_id: u64 = ids[k]
+        let key_p: u8 = pris[k]
+        let j: i64 = k.to_i64() - 1i64
+        while j >= 0i64 {
+            let ju: u64 = j.to_u64()
+            if pris[ju] > key_p || (pris[ju] == key_p && ids[ju] > key_id) {
+                ids[ju + 1u64] = ids[ju]
+                pris[ju + 1u64] = pris[ju]
+                j -= 1i64
+            } else {
+                break
+            }
+        }
+        ids[(j + 1i64).to_u64()] = key_id
+        pris[(j + 1i64).to_u64()] = key_p
+        k += 1u64
+    }
+    ids
+}
+
+pub fn TodoBoard.bar_summary(b: TodoBoard) -> TodoBarSummary {
+    let attention: u64 = 0u64
+    let active: u64 = 0u64
+    let ready: u64 = 0u64
+    let done: u64 = 0u64
+    let i: u64 = 0u64
+    while i < b.tickets.len() {
+        let st: TicketState = b.tickets[i].state
+        if st is .SupervisorReview || st is .HumanReview || st is .Rework { attention += 1u64 }
+        if st.is_active() { active += 1u64 }
+        if (st is .Todo) && all_deps_terminal(b, b.tickets[i].blocked_by) { ready += 1u64 }
+        if st.is_terminal() { done += 1u64 }
+        i += 1u64
+    }
+    TodoBarSummary {
+        attention_count: attention,
+        active_count: active,
+        ready_count: ready,
+        done_count: done,
+    }
+}

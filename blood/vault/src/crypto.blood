@@ -1,0 +1,467 @@
+/// Encrypted Backmux secrets vault (`BMV1` format):
+/// - Bytes 0..4:   magic `"BMV1"`
+/// - Bytes 4..20:  16-byte random salt
+/// - Bytes 20..44: 24-byte random nonce
+/// - Bytes 44..:   XChaCha20-Poly1305 ciphertext + 16-byte Poly1305 tag
+///   with AAD = `"BMV1" || salt[16]` and linear `std.crypto.Secret<[u8; 32]>` keys.
+namespace backmux.vault
+
+pub const SALT_LEN: u64 = 16u64
+pub const NONCE_LEN: u64 = 24u64
+pub const KEY_LEN: u64 = 32u64
+pub const TAG_LEN: u64 = 16u64
+pub const MIN_VAULT_LEN: u64 = 4u64 + SALT_LEN + NONCE_LEN + TAG_LEN
+pub const DOMAIN_SEPARATOR: str = "backmux-vault-v1"
+
+@derive(Copy, Eq, Show)
+pub enum VaultError {
+    InvalidArg,
+    Io,
+    DecryptionFailed,
+    Corrupt,
+    CryptoInternal,
+}
+
+@derive(Eq, Show)
+pub struct SecretEntry {
+    pub name: str,
+    pub value: str,
+}
+
+@derive(Eq, Show)
+pub struct AccountIdentity {
+    pub uid: u32,
+    pub username: str,
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rotl32(v: u32, n: u32) -> u32 {
+    (v << n) | (v >> (32u32 - n))
+}
+
+@inline(always)
+priv fn load_u32_le(b: [u8], off: u64) -> u32 {
+    b[off].to_u32()
+        | (b[off + 1u64].to_u32() << 8u32)
+        | (b[off + 2u64].to_u32() << 16u32)
+        | (b[off + 3u64].to_u32() << 24u32)
+}
+
+@inline(always)
+priv fn store_u32_le(mut out: [u8], off: u64, v: u32) {
+    out[off] = (v & 0xFFu32).to_u8()
+    out[off + 1u64] = ((v >> 8u32) & 0xFFu32).to_u8()
+    out[off + 2u64] = ((v >> 16u32) & 0xFFu32).to_u8()
+    out[off + 3u64] = ((v >> 24u32) & 0xFFu32).to_u8()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn quarter_round(mut s: [u32; 16], a: u64, b: u64, c: u64, d: u64) {
+    s[a] = s[a] + s[b]; s[d] = rotl32(s[d] ^ s[a], 16u32)
+    s[c] = s[c] + s[d]; s[b] = rotl32(s[b] ^ s[c], 12u32)
+    s[a] = s[a] + s[b]; s[d] = rotl32(s[d] ^ s[a], 8u32)
+    s[c] = s[c] + s[d]; s[b] = rotl32(s[b] ^ s[c], 7u32)
+}
+
+/// RFC draft-irtf-cfrg-xchacha HChaCha20 subkey derivation (20 rounds, no final addition).
+pub fn hchacha20(key: [u8; 32], nonce16: [u8; 16]) -> [u8; 32] {
+    let s: [u32; 16] = [
+        0x61707865u32, 0x3320646eu32, 0x79622d32u32, 0x6b206574u32,
+        load_u32_le(key, 0u64),  load_u32_le(key, 4u64),  load_u32_le(key, 8u64),  load_u32_le(key, 12u64),
+        load_u32_le(key, 16u64), load_u32_le(key, 20u64), load_u32_le(key, 24u64), load_u32_le(key, 28u64),
+        load_u32_le(nonce16, 0u64), load_u32_le(nonce16, 4u64), load_u32_le(nonce16, 8u64), load_u32_le(nonce16, 12u64),
+    ]
+    let r: u64 = 0u64
+    while r < 10u64 {
+        quarter_round(mut s, 0u64, 4u64, 8u64, 12u64)
+        quarter_round(mut s, 1u64, 5u64, 9u64, 13u64)
+        quarter_round(mut s, 2u64, 6u64, 10u64, 14u64)
+        quarter_round(mut s, 3u64, 7u64, 11u64, 15u64)
+        quarter_round(mut s, 0u64, 5u64, 10u64, 15u64)
+        quarter_round(mut s, 1u64, 6u64, 11u64, 12u64)
+        quarter_round(mut s, 2u64, 7u64, 8u64, 13u64)
+        quarter_round(mut s, 3u64, 4u64, 9u64, 14u64)
+        r += 1u64
+    }
+    let out: [u8; 32] = [0u8; 32]
+    store_u32_le(mut out, 0u64, s[0u64])
+    store_u32_le(mut out, 4u64, s[1u64])
+    store_u32_le(mut out, 8u64, s[2u64])
+    store_u32_le(mut out, 12u64, s[3u64])
+    store_u32_le(mut out, 16u64, s[12u64])
+    store_u32_le(mut out, 20u64, s[13u64])
+    store_u32_le(mut out, 24u64, s[14u64])
+    store_u32_le(mut out, 28u64, s[15u64])
+    out
+}
+
+priv fn secret_to_array32(s: std.crypto.Secret<[u8; 32]>) -> [u8; 32] {
+    let view: [u8] = std.crypto.Secret.expose_bytes(s)
+    let out: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 32u64 { out[i] = view[i]; i += 1u64 }
+    out
+}
+
+priv fn wipe_arr32(mut a: [u8; 32]) {
+    let i: u64 = 0u64
+    while i < 32u64 { a[i] = 0u8; i += 1u64 }
+}
+
+/// Derive the linear 32-byte vault key with HKDF-SHA256 from machine ID, UID, username, and 16-byte salt.
+pub fn derive_vault_key(
+    machine_id: str,
+    account: AccountIdentity,
+    salt: [u8; 16],
+) -> std.crypto.Secret<[u8; 32]> fails { VaultError } {
+    let mb: [u8] = std.bytes.of_str(machine_id)
+    let ub: [u8] = std.bytes.of_str(account.username)
+    let ikm: std.bytes.Bytes = std.bytes.Bytes.with_capacity(12u64 + mb.len() + ub.len())
+    let len_buf: [u8; 4] = [0u8; 4]
+    store_u32_le(mut len_buf, 0u64, mb.len().to_u32())
+    ikm.push_bytes(len_buf)
+    ikm.push_bytes(mb)
+    store_u32_le(mut len_buf, 0u64, account.uid)
+    ikm.push_bytes(len_buf)
+    store_u32_le(mut len_buf, 0u64, ub.len().to_u32())
+    ikm.push_bytes(len_buf)
+    ikm.push_bytes(ub)
+
+    let prk: [u8; 32] = std.crypto.hkdf_sha256_extract(salt, ikm.view_of())
+    let okm: [u8; 32] = [0u8; 32]
+    let ok: bool = try {
+        std.crypto.hkdf_sha256_expand_into(prk, std.bytes.of_str(DOMAIN_SEPARATOR), mut okm)?
+        true
+    } catch {
+        std.crypto.HkdfError.OutputTooLong => false,
+    }
+    wipe_arr32(mut prk)
+    if !ok {
+        wipe_arr32(mut okm)
+        fail VaultError.CryptoInternal
+    }
+    std.crypto.Secret.new<[u8; 32]>(move okm)
+}
+
+priv fn header_aad(salt: [u8; 16]) -> [u8; 20] {
+    let aad: [u8; 20] = [0u8; 20]
+    aad[0u64] = 66u8 // 'B'
+    aad[1u64] = 77u8 // 'M'
+    aad[2u64] = 86u8 // 'V'
+    aad[3u64] = 49u8 // '1'
+    let i: u64 = 0u64
+    while i < 16u64 { aad[4u64 + i] = salt[i]; i += 1u64 }
+    aad
+}
+
+/// XChaCha20-Poly1305 seal using a linear `Secret<[u8; 32]>` key and 24-byte nonce.
+pub fn xchacha20_poly1305_seal(
+    key: std.crypto.Secret<[u8; 32]>,
+    nonce24: [u8; 24],
+    aad: [u8],
+    plaintext: [u8],
+) -> Vec<u8> fails { VaultError } {
+    let k_raw: [u8; 32] = secret_to_array32(key)
+    let n16: [u8; 16] = [0u8; 16]
+    let i: u64 = 0u64
+    while i < 16u64 { n16[i] = nonce24[i]; i += 1u64 }
+    let sub_raw: [u8; 32] = hchacha20(k_raw, n16)
+    wipe_arr32(mut k_raw)
+    let sub: std.crypto.Secret<[u8; 32]> = std.crypto.Secret.new<[u8; 32]>(move sub_raw)
+
+    let n12: [u8; 12] = [0u8; 12]
+    i = 0u64
+    while i < 8u64 { n12[4u64 + i] = nonce24[16u64 + i]; i += 1u64 }
+    let sub_k: [u8; 32] = secret_to_array32(sub)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(plaintext.len() + TAG_LEN)
+    let ok: bool = try {
+        std.crypto.chacha20_poly1305_seal(sub_k, n12, aad, plaintext, mut out)?
+        true
+    } catch {
+        std.crypto.AeadSealError.InputTooLong => false,
+    }
+    wipe_arr32(mut sub_k)
+    std.crypto.Secret.wipe(move sub)
+    if !ok { fail VaultError.CryptoInternal }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// XChaCha20-Poly1305 open using a linear `Secret<[u8; 32]>` key and 24-byte nonce.
+pub fn xchacha20_poly1305_open(
+    key: std.crypto.Secret<[u8; 32]>,
+    nonce24: [u8; 24],
+    aad: [u8],
+    ciphertext: [u8],
+) -> Vec<u8> fails { VaultError } {
+    let k_raw: [u8; 32] = secret_to_array32(key)
+    let n16: [u8; 16] = [0u8; 16]
+    let i: u64 = 0u64
+    while i < 16u64 { n16[i] = nonce24[i]; i += 1u64 }
+    let sub_raw: [u8; 32] = hchacha20(k_raw, n16)
+    wipe_arr32(mut k_raw)
+    let sub: std.crypto.Secret<[u8; 32]> = std.crypto.Secret.new<[u8; 32]>(move sub_raw)
+
+    let n12: [u8; 12] = [0u8; 12]
+    i = 0u64
+    while i < 8u64 { n12[4u64 + i] = nonce24[16u64 + i]; i += 1u64 }
+    let sub_k: [u8; 32] = secret_to_array32(sub)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(if ciphertext.len() > TAG_LEN { ciphertext.len() - TAG_LEN } else { 0u64 })
+    let ok: bool = try {
+        std.crypto.chacha20_poly1305_open(sub_k, n12, aad, ciphertext, mut out)?
+        true
+    } catch {
+        std.crypto.AeadOpenError.BadTag => false,
+        std.crypto.AeadOpenError.InputTooLong => false,
+    }
+    wipe_arr32(mut sub_k)
+    std.crypto.Secret.wipe(move sub)
+    if !ok { fail VaultError.DecryptionFailed }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Seal a `BMV1` vault blob (`"BMV1" || salt[16] || nonce[24] || XChaCha20-Poly1305`).
+pub fn seal_bmv1(
+    key: std.crypto.Secret<[u8; 32]>,
+    salt: [u8; 16],
+    nonce: [u8; 24],
+    plaintext: [u8],
+) -> Vec<u8> fails { VaultError } {
+    let aad: [u8; 20] = header_aad(salt)
+    let ct: Vec<u8> = xchacha20_poly1305_seal(key, nonce, aad, plaintext)?
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(44u64 + ct.len())
+    out.push_bytes(aad)
+    out.push_bytes(nonce)
+    out.push_bytes(ct.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Open a `BMV1` vault blob using `machine_id` + `account`, wiping the derived linear key before return.
+pub fn open_bmv1(
+    machine_id: str,
+    account: AccountIdentity,
+    blob: [u8],
+) -> Vec<u8> fails { VaultError } {
+    if blob.len() < MIN_VAULT_LEN { fail VaultError.Corrupt }
+    if blob[0u64] != 66u8 || blob[1u64] != 77u8 || blob[2u64] != 86u8 || blob[3u64] != 49u8 {
+        fail VaultError.Corrupt
+    }
+    let salt: [u8; 16] = [0u8; 16]
+    let i: u64 = 0u64
+    while i < 16u64 { salt[i] = blob[4u64 + i]; i += 1u64 }
+    let nonce: [u8; 24] = [0u8; 24]
+    i = 0u64
+    while i < 24u64 { nonce[i] = blob[20u64 + i]; i += 1u64 }
+    let aad: [u8; 20] = header_aad(salt)
+    let key: std.crypto.Secret<[u8; 32]> = derive_vault_key(machine_id, account, salt)?
+    let res: Option<Vec<u8>> = try {
+        Option.Some(xchacha20_poly1305_open(key, nonce, aad, blob[44u64..blob.len()])?)
+    } catch {
+        VaultError.DecryptionFailed => Option.None,
+        VaultError.Corrupt => Option.None,
+        VaultError.CryptoInternal => Option.None,
+        VaultError.InvalidArg => Option.None,
+        VaultError.Io => Option.None,
+    }
+    std.crypto.Secret.wipe(move key)
+    match move res {
+        .Some(pt) => pt,
+        .None => fail VaultError.DecryptionFailed,
+    }
+}
+
+priv fn starts_with_str(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if s.byte(i) != prefix.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+pub fn resembles_key(name: str) -> bool {
+    if starts_with_str(name, "sk-or-v1-") { return true }
+    if name.len() >= 24u64 {
+        if starts_with_str(name, "sk-") || starts_with_str(name, "VCE_") || starts_with_str(name, "VCE-") || starts_with_str(name, "vce_") || starts_with_str(name, "vce-") {
+            return true
+        }
+    }
+    false
+}
+
+pub fn validate_secret_name(name: str) fails { VaultError } {
+    if name.len() == 0u64 || resembles_key(name) { fail VaultError.InvalidArg }
+    let i: u64 = 0u64
+    while i < name.len() {
+        let b: u8 = name.byte(i)
+        let ok: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+            || b == 46u8 || b == 95u8 || b == 58u8 || b == 45u8
+        if !ok { fail VaultError.InvalidArg }
+        i += 1u64
+    }
+}
+
+priv fn push_json_escaped(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34u8)
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 34u8 { out.push_str("\\\"") }
+        else if b == 92u8 { out.push_str("\\\\") }
+        else if b == 10u8 { out.push_str("\\n") }
+        else if b == 13u8 { out.push_str("\\r") }
+        else if b == 9u8 { out.push_str("\\t") }
+        else { out.push_byte(b) }
+        i += 1u64
+    }
+    out.push_byte(34u8)
+}
+
+pub fn encode_secrets_json(entries: [SecretEntry]) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    out.push_byte(123u8)
+    let i: u64 = 0u64
+    while i < entries.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_escaped(mut out, entries[i].name)
+        out.push_byte(58u8)
+        push_json_escaped(mut out, entries[i].value)
+        i += 1u64
+    }
+    out.push_byte(125u8)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn skip_ws(b: [u8], mut pos: u64) {
+    while pos < b.len() && (b[pos] == 32u8 || b[pos] == 9u8 || b[pos] == 10u8 || b[pos] == 13u8) {
+        pos += 1u64
+    }
+}
+
+priv fn parse_json_str(b: [u8], mut pos: u64) -> str fails { VaultError } {
+    skip_ws(b, mut pos)
+    if pos >= b.len() || b[pos] != 34u8 { fail VaultError.Corrupt }
+    pos += 1u64
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+    while pos < b.len() {
+        let ch: u8 = b[pos]
+        pos += 1u64
+        if ch == 34u8 { return std.bytes.Bytes.into_str_lossy(move out) }
+        if ch == 92u8 {
+            if pos >= b.len() { fail VaultError.Corrupt }
+            let esc: u8 = b[pos]
+            pos += 1u64
+            if esc == 34u8 { out.push_byte(34u8) }
+            else if esc == 92u8 { out.push_byte(92u8) }
+            else if esc == 47u8 { out.push_byte(47u8) }
+            else if esc == 110u8 { out.push_byte(10u8) }
+            else if esc == 114u8 { out.push_byte(13u8) }
+            else if esc == 116u8 { out.push_byte(9u8) }
+            else { out.push_byte(esc) }
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    fail VaultError.Corrupt
+}
+
+pub fn decode_secrets_json(raw: [u8]) -> Vec<SecretEntry> fails { VaultError } {
+    let entries: Vec<SecretEntry> = Vec.new<SecretEntry>()
+    let pos: u64 = 0u64
+    skip_ws(raw, mut pos)
+    if pos >= raw.len() || raw[pos] != 123u8 { fail VaultError.Corrupt }
+    pos += 1u64
+    loop {
+        skip_ws(raw, mut pos)
+        if pos >= raw.len() { fail VaultError.Corrupt }
+        if raw[pos] == 125u8 { break }
+        let k: str = parse_json_str(raw, mut pos)?
+        skip_ws(raw, mut pos)
+        if pos >= raw.len() || raw[pos] != 58u8 { fail VaultError.Corrupt }
+        pos += 1u64
+        let v: str = parse_json_str(raw, mut pos)?
+        entries.push(SecretEntry { name: k, value: v })
+        skip_ws(raw, mut pos)
+        if pos < raw.len() && raw[pos] == 44u8 { pos += 1u64 }
+        else if pos < raw.len() && raw[pos] == 125u8 { break }
+        else { fail VaultError.Corrupt }
+    }
+    entries
+}
+
+pub fn default_identity() -> (str, AccountIdentity) needs { std.sys.Env } {
+    let mid: str = std.sys.Env.var_non_empty("BACKMUX_MACHINE_ID")
+        ?? (std.sys.Env.var_non_empty("HOSTNAME") ?? "local-host")
+    let user: str = std.sys.Env.var_non_empty("USER") ?? "user"
+    (mid, AccountIdentity { uid: 501u32, username: user })
+}
+
+/// Load all secrets from a `BMV1` vault file (returns empty Vec if file does not exist).
+pub fn load_vault_file(path: str) -> Vec<SecretEntry> needs { std.sys.Fs, std.sys.Env } fails { VaultError } {
+    let data: Vec<u8> = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => return Vec.new<SecretEntry>(),
+    }
+    if data.len() == 0u64 { return Vec.new<SecretEntry>() }
+    let (mid, acct) = default_identity()
+    let pt: Vec<u8> = open_bmv1(mid, acct, data.view_of())?
+    decode_secrets_json(pt.view_of())?
+}
+
+/// Atomically persist all secrets into a `0600` `BMV1` vault file using fresh random salt/nonce and wiped linear key.
+pub fn save_vault_file(path: str, entries: [SecretEntry]) needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { VaultError } {
+    let (mid, acct) = default_identity()
+    let salt: [u8; 16] = [0u8; 16]
+    let nonce: [u8; 24] = [0u8; 24]
+    let rand_v: Vec<u8> = try {
+        std.sys.Random.bytes(40u64)?
+    } catch {
+        std.os.Errno { .. } => fail VaultError.CryptoInternal,
+    }
+    if rand_v.len() < 40u64 { fail VaultError.CryptoInternal }
+    let ri: u64 = 0u64
+    while ri < 16u64 { salt[ri] = rand_v[ri]; ri += 1u64 }
+    ri = 0u64
+    while ri < 24u64 { nonce[ri] = rand_v[16u64 + ri]; ri += 1u64 }
+    let key: std.crypto.Secret<[u8; 32]> = derive_vault_key(mid, acct, salt)?
+    let pt: Vec<u8> = encode_secrets_json(entries)
+    let sealed: Option<Vec<u8>> = try {
+        Option.Some(seal_bmv1(key, salt, nonce, pt.view_of())?)
+    } catch {
+        VaultError.CryptoInternal => Option.None,
+        VaultError.DecryptionFailed => Option.None,
+        VaultError.Corrupt => Option.None,
+        VaultError.InvalidArg => Option.None,
+        VaultError.Io => Option.None,
+    }
+    std.crypto.Secret.wipe(move key)
+    let blob: Vec<u8> = match move sealed {
+        .Some(v) => v,
+        .None => fail VaultError.CryptoInternal,
+    }
+    let af: std.sys.AtomicFile = try {
+        std.sys.AtomicFile.create(path, 0o600u32)?
+    } catch {
+        std.sys.IoError { .. } => fail VaultError.Io,
+    }
+    let write_ok: bool = try {
+        af.write_all(blob.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !write_ok {
+        std.sys.AtomicFile.abort(move af)
+        fail VaultError.Io
+    }
+    let committed: bool = try {
+        std.sys.AtomicFile.commit(move af)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !committed { fail VaultError.Io }
+}

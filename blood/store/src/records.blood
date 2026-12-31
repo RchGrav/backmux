@@ -1,0 +1,171 @@
+/// Backmux Process-First Store Model (`src/store/*` clean-room Blood port):
+/// - 12-hex process IDs & deterministic `adj_noun` names (`silent_tower`, `timely_magnet`)
+/// - `Running` / `Ended` / `Saved` / `Service` lifecycle + `multi=on` (`NAME-2`)
+/// - 4-point signal safety (`boot_id`, `start_ns`, `exe_path`, `pgid`) so recycled PIDs
+///   are never signaled.
+namespace backmux.store
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ErrorKind {
+    RecordNotFound,
+    DuplicateId,
+    SignalIdentityMismatch,
+    UnknownCommand,
+    InvalidFlag,
+    MissingArgument,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Error {
+    pub code: u16,
+    pub kind: ErrorKind,
+    pub detail: u64,
+}
+
+pub fn store_err(code: u16, kind: ErrorKind, detail: u64) -> Error {
+    Error { code, kind, detail }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProcState {
+    Running,
+    Ended,
+    Service,
+}
+
+pub fn ProcState.as_str(s: ProcState) -> str {
+    match s {
+        .Running => "Running",
+        .Ended => "Ended",
+        .Service => "Service",
+    }
+}
+
+/// 4-point PID identity chain (`docs/general-spec.md` §1) preventing recycled PID signaling.
+pub struct PidIdentity {
+    pub pid: u32,
+    pub pgid: u32,
+    pub boot_id: str,
+    pub start_ns: u64,
+    pub exe_path: str,
+}
+
+pub fn verify_pid_identity(expected: PidIdentity, actual: PidIdentity) fails { Error } {
+    if expected.pid != actual.pid || expected.pgid != actual.pgid
+        || expected.start_ns != actual.start_ns
+        || expected.boot_id != actual.boot_id
+        || expected.exe_path != actual.exe_path {
+        fail store_err(6001u16, .SignalIdentityMismatch, actual.pid.to_u64())
+    }
+}
+
+pub struct ProcessRecord {
+    pub id: str,
+    pub name: str,
+    pub program: str,
+    pub cwd: str,
+    pub state: ProcState,
+    pub saved: bool = false,
+    pub keep_running: bool = false,
+    pub multi: bool = false,
+    pub pid_id: PidIdentity,
+    pub exit_code: i32 = -1i32,
+}
+
+/// Format a 12-hex lowercase process ID from `seed`.
+pub fn format_hex_id12(seed: u64) -> str {
+    let hex: str = "0123456789abcdef"
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(12u64)
+    let i: u64 = 0u64
+    while i < 12u64 {
+        let shift: u64 = (11u64 - i) * 4u64
+        let nib: u64 = (seed >> shift) & 15u64
+        out.push_byte(hex.byte(nib))
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Deterministic `adj_noun` process name generator (`silent_tower`, `clear_harbor`, ...).
+pub fn generate_proc_name(seed: u64) -> str {
+    let adjs: [str; 16] = [
+        "silent", "clear", "steady", "bright", "calm", "swift", "bold", "crisp",
+        "warm", "amber", "silver", "quiet", "solid", "brisk", "noble", "keen",
+    ]
+    let nouns: [str; 16] = [
+        "tower", "harbor", "ridge", "cedar", "beacon", "anvil", "lantern", "forge",
+        "bridge", "summit", "canyon", "meadow", "compass", "quartz", "vector", "anchor",
+    ]
+    let a: str = adjs[seed % 16u64]
+    let n: str = nouns[(seed / 16u64) % 16u64]
+    "${a}_${n}"
+}
+
+pub struct ProcessStore {
+    pub records: Vec<ProcessRecord>,
+    pub next_seed: u64 = 1u64,
+}
+
+pub fn ProcessStore.new() -> ProcessStore {
+    ProcessStore { records: Vec.new<ProcessRecord>() }
+}
+
+/// Pick the next unique `multi=on` name (`base`, `base-2`, `base-3`, ...).
+pub fn ProcessStore.next_multi_name(st: ProcessStore, base: str) -> str {
+    let n: u64 = 1u64
+    loop {
+        let cand: str = if n == 1u64 { base.clone() } else { "${base}-${n}" }
+        let exists: bool = false
+        let i: u64 = 0u64
+        while i < st.records.len() {
+            if st.records[i].name == cand { exists = true; break }
+            i += 1u64
+        }
+        if !exists { return cand }
+        n += 1u64
+    }
+}
+
+@overflow(wrap)
+priv fn mix_id_seed(seed: u64) -> u64 {
+    seed * 0x9E37_79B9_7F4A_7C15u64
+}
+
+pub fn ProcessStore.register(
+    mut st: ProcessStore,
+    name_in: str,
+    program: str,
+    cwd: str,
+    state: ProcState,
+    move pid_id: PidIdentity,
+) -> str {
+    let seed: u64 = st.next_seed
+    st.next_seed += 1u64
+    let id: str = format_hex_id12(mix_id_seed(seed))
+    let raw_name: str = if name_in.len() > 0u64 { name_in.clone() } else { generate_proc_name(seed - 1u64) }
+    let final_name: str = st.next_multi_name(raw_name)
+    st.records.push(ProcessRecord {
+        id: id.clone(),
+        name: final_name,
+        program: program.clone(),
+        cwd: cwd.clone(),
+        state,
+        pid_id: move pid_id,
+    })
+    id
+}
+
+/// Purge ended unsaved records (or all unsaved without `keep_running` when `include_running`).
+pub fn ProcessStore.purge(mut st: ProcessStore, include_running: bool) -> u64 {
+    let removed: u64 = 0u64
+    let old: Vec<ProcessRecord> = std.mem.take(mut st.records)
+    let kept: Vec<ProcessRecord> = Vec.with_capacity<ProcessRecord>(old.len())
+    for rec in move old {
+        let drop_it: bool = !rec.saved && (
+            (rec.state is .Ended) || (include_running && !rec.keep_running)
+        )
+        if drop_it { removed += 1u64 } else { kept.push(move rec) }
+    }
+    st.records = move kept
+    removed
+}

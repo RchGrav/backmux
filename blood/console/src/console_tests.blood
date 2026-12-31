@@ -1,0 +1,192 @@
+/// Deterministic unit tests for `backmux.console`:
+/// - 81-entry `LineGrid` light/heavy junctions (`src/screen/lines.c` parity)
+/// - Subquad division + all 511 non-empty 9-pane `fill_panes` covers (`fill.rs` parity)
+/// - Recursive `compute_band_parts` equal & custom splits (`mux_band.c` parity)
+/// - Stationary `FloatMgr` (ZERO jumping/dodging on pane focus, WindowPanel != LayoutPanel, latched Help)
+/// - Exact `49×19` Window Panel (`██━███━██` 5-block grips), `22×13` Terminal zones (`▀`), Braille mini-maps.
+namespace backmux.console
+
+test "lines 4-arm light and heavy junctions match unicode box-drawing table" {
+    assert line_piece(0u8, 0u8, 1u8, 1u8) == 0x2500u32 // ─
+    assert line_piece(0u8, 0u8, 2u8, 2u8) == 0x2501u32 // ━
+    assert line_piece(1u8, 1u8, 0u8, 0u8) == 0x2502u32 // │
+    assert line_piece(2u8, 2u8, 0u8, 0u8) == 0x2503u32 // ┃
+    assert line_piece(2u8, 2u8, 2u8, 2u8) == 0x254Bu32 // ╋
+
+    // Heavy box laid over light grid resolves mixed T-junction cleanly
+    let g: LineGrid = LineGrid.new(10u64, 6u64)
+    g.hline(2i64, 0i64, 9i64, LINE_LIGHT)
+    g.rect(3i64, 0i64, 5i64, 5i64, LINE_HEAVY)
+    assert g.arm(3i64, 2i64, DIR_LEFT) == LINE_LIGHT
+    assert g.arm(3i64, 2i64, DIR_RIGHT) == LINE_LIGHT
+    assert g.arm(3i64, 2i64, DIR_UP) == LINE_HEAVY
+    assert g.arm(3i64, 2i64, DIR_DOWN) == LINE_HEAVY
+    assert g.piece_at(3i64, 2i64) == 0x2542u32 // ╂ (light hline crossing heavy vline)
+
+    let g2: LineGrid = LineGrid.new(10u64, 6u64)
+    g2.hline(2i64, 0i64, 3i64, LINE_LIGHT)
+    g2.rect(3i64, 0i64, 5i64, 5i64, LINE_HEAVY)
+    assert g2.piece_at(3i64, 2i64) == 0x2528u32 // ┨ (light hline meeting heavy edge)
+}
+
+test "residency subquads and all 511 non-empty 9-pane covers succeed" {
+    // Homes at A(0), B(1), D(3) -> C(2) goes to A under V, D under H
+    let h3: [i64; 4] = [10i64, 20i64, -1i64, 30i64]
+    let v_res: [i64; 4] = divide_pane_subquads(h3, false)
+    let h_res: [i64; 4] = divide_pane_subquads(h3, true)
+    assert v_res[2u64] == 10i64
+    assert h_res[2u64] == 30i64
+
+    // Clipped home regression from fill.rs: window at (1,1) 3x3
+    let clipped: [u8; 36] = fill_panes(1u64, 1u64, 3u64, 3u64, PaneFillInput {
+        occupied: 0b1011u32,
+        homes: 0b1001u32,
+        solo: 0b1001u32,
+        horizontal: 0u32,
+    })
+    assert clipped[0u64] == 0u8 && clipped[3u64] == 3u8 && clipped[4u64] == 3u8 && clipped[5u64] == 3u8
+    assert clipped[6u64] == 6u8 && clipped[7u64] == 6u8 && clipped[8u64] == 6u8
+
+    // Exhaustive check: every one of the 511 non-empty 9-pane subsets has a valid rectangular cover
+    let occ: u32 = 1u32
+    while occ < 512u32 {
+        let got: Option<[u8; 9]> = assign_pane_owners(511u32, PaneFillInput {
+            occupied: occ,
+            homes: occ,
+            solo: 0u32,
+            horizontal: 0u32,
+        })
+        assert got is .Some(_)
+        occ += 1u32
+    }
+}
+
+test "recursive band dividers split equal and custom ratios cleanly" {
+    // 2x2 viewport with pane 1 on left column and pane 2 on right column
+    let owners: [i64; 4] = [1i64, 2i64, 1i64, 2i64]
+    let owned: [bool; 4] = [true, true, true, true]
+    let eq_parts: Vec<BandPart> = compute_band_parts(0u64, 0u64, 2u64, 2u64, owners, owned, WindowSplits {}, 24u64, 81u64)
+    assert eq_parts.len() == 2u64
+    assert eq_parts[0u64].c1 - eq_parts[0u64].c0 == 40u64
+    assert eq_parts[1u64].c0 == 41u64 // 1-cell shared divider at col 40
+    assert eq_parts[1u64].c1 - eq_parts[1u64].c0 == 40u64
+
+    // Custom 2:1 ratio
+    let custom: WindowSplits = WindowSplits {
+        equal_mode: false,
+        col_ratios: [2000u32, 1000u32, 1000u32, 1000u32, 1000u32, 1000u32],
+        row_ratios: [1000u32; 6],
+    }
+    let cu_parts: Vec<BandPart> = compute_band_parts(0u64, 0u64, 2u64, 2u64, owners, owned, custom, 24u64, 91u64)
+    assert cu_parts.len() == 2u64
+    assert cu_parts[0u64].c1 - cu_parts[0u64].c0 == 60u64
+    assert cu_parts[1u64].c1 - cu_parts[1u64].c0 == 30u64
+}
+
+test "stationary floating windows never jump on pane focus and keep panels separate" {
+    let fm: FloatMgr = FloatMgr.new()
+    fm.open(.WindowPanel, 10i64, 4i64, WINDOWS_PANEL_W, WINDOWS_PANEL_H + 1u64, 40u64, 140u64)
+    fm.open(.LayoutPanel, 64i64, 4i64, 36u64, 14u64, 40u64, 140u64)
+    fm.open_help("windows", 40u64, 140u64)
+    fm.drag_move(.WindowPanel, 18i64, 6i64, 40u64, 140u64)
+
+    // Focus switches across panes MUST NOT move, dodge, shelve, or change Help topic
+    assert !fm.on_pane_focus(1i64, 40u64, 140u64)
+    assert !fm.on_pane_focus(2i64, 40u64, 140u64)
+    assert fm.wins[FloatKind.WindowPanel.index()].open
+    assert fm.wins[FloatKind.LayoutPanel.index()].open
+    assert fm.wins[FloatKind.WindowPanel.index()].x == 18i64
+    assert fm.wins[FloatKind.WindowPanel.index()].y == 6i64
+    assert !fm.wins[FloatKind.WindowPanel.index()].shelved
+    assert fm.help_topic == "windows"
+}
+
+test "window panel grips terminal zones half-blocks and braille minimap" {
+    // 1x1 window top edge grips: 2 corner + 3 center + 2 corner = ██━███━██
+    let g1: Vec<WindowGrip> = window_panel_grips(0u64, 0u64, 1u64, 1u64, false)
+    assert g1.len() == 5u64
+    assert g1[0u64].x == 0u64 && g1[0u64].width == 2u64
+    assert g1[4u64].x == 3u64 && g1[4u64].width == 3u64
+    assert g1[1u64].x == 7u64 && g1[1u64].width == 2u64
+    assert window_panel_grips(0u64, 0u64, 2u64, 2u64, true).len() == 0u64
+
+    // Braille mini-map for zone 0 (top-left dot = U+2801)
+    let (b0, b1) = braille_minimap(1u32)
+    assert b0 == 0x2801u32 && b1 == 0x2800u32
+
+    // Smoke render Window Panel (single pane in 1D expands across all 4 subquads of window 1,
+    // top harness banner "Antigravity" + centered "timely_magnet" + sage-green ST_SEL block at 1D,
+    // and ZERO `[|]` clutter on empty windows!) + Terminal zones + Chat float + Bottom bar
+    let s: Surface = Surface.new(30u64, 110u64)
+    let slots: Vec<WindowSlotInfo> = Vec.filled<WindowSlotInfo>(36u64, WindowSlotInfo {})
+    slots[7u64] = WindowSlotInfo { name: "timely_magnet", harness: "Antigravity", color: 26u32 } // 1D = (qx=1, qy=1)
+    let horiz: [bool; 9] = [false; 9]
+    draw_window_panel(mut s, 2i64, 2i64, 0u64, 0u64, 2u64, 2u64, false, 1u64, 1u64, slots, horiz, -1i64)
+    assert s.cell_at(2u64, 2u64).ch == 0x2588u32 // top-left █ grip
+    // Selected 1D subquad at (qx=1, qy=1) -> row = 2 + 1*3 + 1 = 6, col = 2 + 1*8 + 1 = 11 must have ST_SEL bg=151
+    assert s.cell_at(6u64, 11u64).bg == 151u32
+    // Empty window 2 must NOT draw `[|]` clutter on its top border
+    assert s.cell_at(2u64, 20u64).ch == 0x2500u32
+
+    // 2-pane diagonal window (1A + 1D) MUST trigger `window_hv_matters`
+    assert window_hv_matters([0i64, -1i64, -1i64, 3i64])
+    assert !window_hv_matters([0i64, -1i64, -1i64, -1i64])
+
+    let all_cols: Vec<u32> = Vec.filled<u32>(324u64, 0u32)
+    all_cols[19u64] = 26u32 // 1D = (gx=1, gy=1) on 18x18 map
+    draw_zone_panel(mut s, 2i64, 54i64, 0u64, 0u64, 0u64, 2u64, 2u64, all_cols)
+    assert s.cell_at(3u64, 56u64).ch == 0x2580u32 // ▀ half-block
+
+    let fm: FloatMgr = FloatMgr.new()
+    fm.open(.WindowPanel, 2i64, 1i64, WINDOWS_PANEL_W, WINDOWS_PANEL_H + 1u64, 30u64, 110u64)
+    fm.open(.Chat, 55i64, 1i64, 48u64, 14u64, 30u64, 110u64)
+    let chat_msgs: Vec<ChatLine> = Vec.new<ChatLine>()
+    chat_msgs.push(ChatLine {
+        sender: "leeward_bridge",
+        time_hm: "04:54",
+        status: "delivered",
+        text: "how about the messaging system is that ported yet?",
+    })
+    draw_chat_float(
+        mut s,
+        fm.wins[FloatKind.Chat.index()],
+        ChatFloatOpts { self_name: "leeward_bridge", target_name: "timely_magnet" },
+        chat_msgs,
+    )
+    assert s.cell_at(14u64, 102u64).ch == 0x25E2u32 // ◢ resize corner
+
+    draw_bottom_bar(mut s, BottomBarOpts { zone: 0u64, vw: 2u64, vh: 2u64, zoomed: false, equal_mode: true, tty_count: 1u64, todo_attention: 0u64, win_lit_mask: 1u32 }, fm)
+    // Verify green ST_WIN_CUR Braille mini-map box for open WindowPanel (`bg == 151`)
+    assert s.cell_at(29u64, 18u64).bg == 151u32
+    let frame: Vec<u8> = s.present_ansi_diff(0u64, 0u64, true)
+    assert frame.len() > 50u64
+}
+
+test "unified ConsoleView state transitions, multi-pane residency, and stationary floats" {
+    let view: ConsoleView = ConsoleView.new()
+    view.apply(.TogglePanel(.WindowPanel), 29u64, 110u64)
+    view.apply(.TogglePanel(.TerminalZones), 29u64, 110u64)
+    view.apply(.TogglePanel(.Chat), 29u64, 110u64)
+    assert view.floats.wins[FloatKind.WindowPanel.index()].open
+    assert view.floats.wins[FloatKind.TerminalZones.index()].open
+    assert view.floats.wins[FloatKind.Chat.index()].open
+
+    // Focusing another pane MUST NOT move or shelve open floats
+    let wx0: i64 = view.floats.wins[FloatKind.WindowPanel.index()].x
+    view.apply(.FocusPane(2i64), 29u64, 110u64)
+    assert view.floats.wins[FloatKind.WindowPanel.index()].x == wx0
+    assert !view.floats.wins[FloatKind.WindowPanel.index()].shelved
+
+    // Two panes in 1A (subquad 0) and 1D (subquad 7) split the 2x2 view cleanly
+    let panes: Vec<PaneSummary> = Vec.new<PaneSummary>()
+    panes.push(PaneSummary { id: 1i64, zone: 0u64, subquad: 0u64, name: "timely_magnet", program: "zsh", harness: "Antigravity", color: 26u32 })
+    panes.push(PaneSummary { id: 2i64, zone: 0u64, subquad: 7u64, name: "leeward_bridge", program: "zsh", harness: "Codex", color: 30u32 })
+    let parts: Vec<BandPart> = view.layout_parts(panes, 29u64, 110u64)
+    assert parts.len() == 2u64
+
+    let s: Surface = Surface.new(30u64, 110u64)
+    let clines: Vec<ChatLine> = Vec.new<ChatLine>()
+    clines.push(ChatLine { sender: "leeward_bridge", time_hm: "05:00", status: "delivered", text: "unified pipeline check" })
+    compose_workspace_chrome(mut s, view, panes, parts, clines, "operator")
+    assert s.cell_at(29u64, 18u64).bg == 151u32 // green ST_WIN_CUR Window Panel mini-map
+}

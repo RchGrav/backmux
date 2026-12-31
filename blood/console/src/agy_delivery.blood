@@ -1,0 +1,314 @@
+/// Pure-Blood port of `crates/backmux-app/src/agy.rs` (`caps: []`):
+/// Detects Antigravity CLI mid-turn queued message previews so Backmux sends `Alt+M`
+/// immediately within the 2-second submission window without triggering on drafts or stale rows.
+namespace backmux.console
+
+priv const AGY_ITEM: str = "\u{25B8} "
+priv const AGY_SEND: str = " (alt+m to send immediately)"
+priv const AGY_EDIT: str = "Press up to edit queued messages"
+priv const AGY_MSG_FROM: str = "[msg from "
+
+priv fn agy_starts_with(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if s.byte(i) != prefix.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn agy_ends_with(s: str, suffix: str) -> bool {
+    if s.len() < suffix.len() { return false }
+    let off: u64 = s.len() - suffix.len()
+    let i: u64 = 0u64
+    while i < suffix.len() {
+        if s.byte(off + i) != suffix.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn agy_contains(s: str, needle: str) -> bool {
+    if needle.len() == 0u64 { return true }
+    if s.len() < needle.len() { return false }
+    let lim: u64 = s.len() - needle.len()
+    let i: u64 = 0u64
+    while i <= lim {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if s.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn agy_trim_ascii_ws(s: str) -> str {
+    let a: u64 = 0u64
+    let b: u64 = s.len()
+    while a < b && (s.byte(a) == 32u8 || s.byte(a) == 9u8 || s.byte(a) == 13u8) { a += 1u64 }
+    while b > a && (s.byte(b - 1u64) == 32u8 || s.byte(b - 1u64) == 9u8 || s.byte(b - 1u64) == 13u8) { b -= 1u64 }
+    s[a..b].clone()
+}
+
+priv fn agy_divider(row: str) -> bool {
+    // At least 4 U+2500 (`\xe2\x94\x80`) box-drawing horizontal chars and nothing else.
+    if row.len() < 12u64 || (row.len() % 3u64) != 0u64 { return false }
+    let i: u64 = 0u64
+    while i < row.len() {
+        if row.byte(i) != 0xE2u8 || row.byte(i + 1u64) != 0x94u8 || row.byte(i + 2u64) != 0x80u8 {
+            return false
+        }
+        i += 3u64
+    }
+    true
+}
+
+priv fn agy_find_sub(s: str, needle: str, from: u64) -> i64 {
+    if needle.len() == 0u64 || s.len() < needle.len() || from > s.len() - needle.len() { return -1i64 }
+    let lim: u64 = s.len() - needle.len()
+    let i: u64 = from
+    while i <= lim {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if s.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+priv fn agy_rfind_sub(s: str, needle: str) -> i64 {
+    if needle.len() == 0u64 || s.len() < needle.len() { return -1i64 }
+    let i: i64 = (s.len() - needle.len()).to_i64()
+    while i >= 0i64 {
+        let u: u64 = i.to_u64()
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if s.byte(u + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return i }
+        i -= 1i64
+    }
+    -1i64
+}
+
+priv fn agy_task_strip(row: str) -> bool {
+    let p_swarm: str = "\u{25CF} Swarm("
+    let p_task: str = "\u{25CF} Task("
+    if agy_starts_with(row, p_swarm) {
+        let close: i64 = agy_find_sub(row, ") ", p_swarm.len())
+        if close >= 0i64 && (close.to_u64() + 2u64) < row.len() { return true }
+    }
+    if agy_starts_with(row, p_task) {
+        let close: i64 = agy_find_sub(row, ") ", p_task.len())
+        if close >= 0i64 && (close.to_u64() + 2u64) < row.len() { return true }
+    }
+    let p_time: str = "\u{25CF} ["
+    if !agy_starts_with(row, p_time) { return false }
+    let close: i64 = agy_find_sub(row, "] ", p_time.len())
+    if close < 0i64 { return false }
+    let t_start: u64 = p_time.len()
+    let t_end: u64 = close.to_u64()
+    if t_end - t_start != 8u64 || (t_end + 2u64) >= row.len() { return false }
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let b: u8 = row.byte(t_start + i)
+        if i == 2u64 || i == 5u64 {
+            if b != 58u8 { return false }
+        } else {
+            if b < 48u8 || b > 57u8 { return false }
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn agy_footer(row: str) -> bool {
+    if row.len() == 0u64 { return true }
+    if agy_starts_with(row, AGY_EDIT)
+        || agy_starts_with(row, "? for shortcuts")
+        || agy_starts_with(row, "esc to ")
+        || agy_starts_with(row, "Esc to ")
+        || agy_starts_with(row, "Goal ")
+        || agy_starts_with(row, "\u{2190} for agents")
+        || agy_contains(row, "(/goal")
+        || agy_task_strip(row) {
+        return true
+    }
+    false
+}
+
+priv fn agy_unclipped(row: str) -> Option<str> {
+    if agy_ends_with(row, "...") {
+        return .Some(row[0u64..(row.len() - 3u64)].clone())
+    }
+    if agy_ends_with(row, "\u{2026}") {
+        return .Some(row[0u64..(row.len() - 3u64)].clone())
+    }
+    .None
+}
+
+priv fn agy_newest_preview(row: str) -> Option<str> {
+    if agy_ends_with(row, AGY_SEND) {
+        return .Some(row[0u64..(row.len() - AGY_SEND.len())].clone())
+    }
+    let clipped: str = match agy_unclipped(row) {
+        .Some(c) => c,
+        .None => return .None,
+    }
+    let idx: i64 = agy_rfind_sub(clipped, " (")
+    if idx >= 0i64 {
+        let tail: str = clipped[idx.to_u64()..clipped.len()]
+        if agy_starts_with(AGY_SEND, tail) {
+            return .Some(clipped[0u64..idx.to_u64()].clone())
+        }
+    }
+    .Some(row.clone())
+}
+
+priv fn agy_transient(row: str) -> bool {
+    if row.len() == 0u64 { return true }
+    if agy_starts_with(row, "\u{2514} ") || agy_starts_with(row, "\u{251C} ") { return true }
+    if row.len() >= 4u64 {
+        let cp: u32 = std.text.scalar_at(row, 0u64)
+        let d: std.text.Decoded = std.text.decode_char_bounded(row, 0u64, row.len())
+        if cp >= 0x2800u32 && cp <= 0x28FFu32 && d.len < row.len() && row.byte(d.len) == 32u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn agy_split_trimmed_lines(screen: str) -> Vec<str> {
+    let lines: Vec<str> = Vec.new<str>()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < screen.len() {
+        if screen.byte(i) == 10u8 {
+            lines.push(agy_trim_ascii_ws(screen[start..i]))
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < screen.len() {
+        lines.push(agy_trim_ascii_ws(screen[start..screen.len()]))
+    }
+    lines
+}
+
+priv fn agy_queue_items(screen: str) -> Option<Vec<str>> {
+    let lines: Vec<str> = agy_split_trimmed_lines(screen)
+    let idx: i64 = lines.len().to_i64() - 1i64
+    while idx >= 0i64 && agy_footer(lines[idx.to_u64()]) { idx -= 1i64 }
+    if idx < 0i64 || !agy_divider(lines[idx.to_u64()]) { return .None }
+    idx -= 1i64
+
+    loop {
+        let prompt: bool = false
+        let status: bool = false
+        loop {
+            if idx < 0i64 { return .None }
+            let row: str = lines[idx.to_u64()]
+            idx -= 1i64
+            if agy_divider(row) { break }
+            if row.len() == 0u64 { continue }
+            if row == ">" && !prompt && !status {
+                prompt = true
+            } else if !prompt && !agy_starts_with(row, ">") && agy_footer(row) {
+                status = true
+            } else {
+                return .None
+            }
+        }
+        if prompt { break }
+    }
+
+    while idx >= 0i64 && agy_transient(lines[idx.to_u64()]) { idx -= 1i64 }
+    if idx < 0i64 { return .None }
+    let newest_row: str = lines[idx.to_u64()]
+    if !agy_starts_with(newest_row, AGY_ITEM) { return .None }
+    let newest_body: str = newest_row[AGY_ITEM.len()..newest_row.len()].clone()
+    let newest: str = match agy_newest_preview(newest_body) {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    idx -= 1i64
+
+    let out: Vec<str> = Vec.new<str>()
+    out.push(newest)
+    while idx >= 0i64 {
+        let r: str = lines[idx.to_u64()]
+        if !agy_starts_with(r, AGY_ITEM) { break }
+        out.push(r[AGY_ITEM.len()..r.len()].clone())
+        idx -= 1i64
+    }
+    .Some(move out)
+}
+
+pub struct AgyDelivery {
+    pub header: str,
+    pub prior: u64,
+    pub submitted_ns: u64,
+}
+
+pub fn AgyDelivery.new(header: str, screen: str, now_ns: u64) -> AgyDelivery {
+    let prior: u64 = match agy_queue_items(screen) {
+        .Some(items) => items.len(),
+        .None => 0u64,
+    }
+    AgyDelivery { header: header.clone(), prior, submitted_ns: now_ns }
+}
+
+pub fn AgyDelivery.matches(d: AgyDelivery, screen: str) -> bool {
+    let items: Vec<str> = match agy_queue_items(screen) {
+        .Some(v) => v,
+        .None => return false,
+    }
+    let found_idx: i64 = -1i64
+    let i: u64 = 0u64
+    while i < items.len() {
+        let text: str = items[i]
+        let ok: bool = agy_starts_with(text, d.header)
+        if !ok {
+            match agy_unclipped(text) {
+                .Some(prefix) => {
+                    if prefix.len() > AGY_MSG_FROM.len() && agy_starts_with(d.header, prefix) {
+                        ok = true
+                    }
+                },
+                .None => {},
+            }
+        }
+        if ok {
+            found_idx = i.to_i64()
+            break
+        }
+        i += 1u64
+    }
+    if found_idx < 0i64 { return false }
+    let remaining: u64 = items.len() - (found_idx.to_u64() + 1u64)
+    remaining >= d.prior
+}
+
+test "AgyDelivery matches active queue previews and rejects drafts and stale rows" {
+    let hdr: str = "[msg from ariel to wing; reply: backmux msg ariel] "
+    let one: str = "Working\n\u{25B8} [msg from ariel to wing; rep... (alt+m to send immediately)\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n  Press up to edit queued messages    auto\n\n"
+    let d0: AgyDelivery = AgyDelivery.new(hdr, "", 1000u64)
+    assert d0.matches(one)
+    let d1: AgyDelivery = AgyDelivery.new(hdr, one, 2000u64)
+    assert !d1.matches(one)
+    let draft: str = "Working\n\u{25B8} [msg from ariel to wing; rep... (alt+m to send immediately)\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n> draft\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n  Press up to edit queued messages\n"
+    assert !d0.matches(draft)
+    let spinner: str = "\u{25B8} My next task\n\u{25B8} [msg from ariel to wing... (alt+m to send immediately)\n\u{283F} Reading file...\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n\u{25CF} Swarm(worker) Done \u{00B7} 95 posts\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\nGoal active (/goal pause)\nesc to cancel\n"
+    assert d0.matches(spinner)
+}

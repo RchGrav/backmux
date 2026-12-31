@@ -1,0 +1,174 @@
+/// Pure-Blood port of `crates/backmux-app/src/viewport.rs` (FluiTTY 1.0 RC2 §5):
+/// Lower-left viewport pinning, cropped wide-glyph guard, transient scrollbar thumb math,
+/// and minimal cursor-reveal panning (`caps: []`).
+namespace backmux.receiver
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ViewportMap {
+    pub visible_cols: u16 = 0u16,
+    pub visible_rows: u16 = 0u16,
+    pub max_x: u16 = 0u16,
+    pub max_y: u16 = 0u16,
+    pub src_x: u16 = 0u16,
+    pub src_y: u16 = 0u16,
+    pub dst_x: u16 = 0u16,
+    pub dst_y: u16 = 0u16,
+}
+
+priv fn sat_sub_u16(a: u16, b: u16) -> u16 {
+    if a > b { a - b } else { 0u16 }
+}
+
+priv fn min_u16(a: u16, b: u16) -> u16 {
+    if a < b { a } else { b }
+}
+
+priv fn round_ties_away_i64(v: f64) -> i64 {
+    if v >= 0.0f64 { (v + 0.5f64).floor().to_i64() } else { (v - 0.5f64).ceil().to_i64() }
+}
+
+pub fn ViewportMap.compute(
+    source_cols: u16,
+    source_rows: u16,
+    pane_cols: u16,
+    pane_rows: u16,
+    pan_right: u16,
+    pan_up: u16,
+) -> ViewportMap {
+    let visible_cols: u16 = min_u16(source_cols, pane_cols)
+    let visible_rows: u16 = min_u16(source_rows, pane_rows)
+    let max_x: u16 = sat_sub_u16(source_cols, pane_cols)
+    let max_y: u16 = sat_sub_u16(source_rows, pane_rows)
+    let src_x: u16 = min_u16(pan_right, max_x)
+    let src_y: u16 = max_y - min_u16(pan_up, max_y)
+    let dst_x: u16 = 0u16
+    let dst_y: u16 = sat_sub_u16(pane_rows, source_rows)
+    ViewportMap { visible_cols, visible_rows, max_x, max_y, src_x, src_y, dst_x, dst_y }
+}
+
+pub fn ViewportMap.pane_to_mouse_cell(vp: ViewportMap, pane_col: i32, pane_row: i32) -> Option<(u16, u16)> {
+    if vp.visible_cols == 0u16 || vp.visible_rows == 0u16 { return .None }
+    let dx0: i32 = vp.dst_x.to_i32()
+    let dy0: i32 = vp.dst_y.to_i32()
+    let dx1: i32 = dx0 + vp.visible_cols.to_i32()
+    let dy1: i32 = dy0 + vp.visible_rows.to_i32()
+    if pane_col < dx0 || pane_col >= dx1 || pane_row < dy0 || pane_row >= dy1 {
+        return .None
+    }
+    let sc: u16 = vp.src_x + (pane_col - dx0).to_u16()
+    let sr: u16 = vp.src_y + (pane_row - dy0).to_u16()
+    .Some((sc, sr))
+}
+
+pub fn ViewportMap.source_to_pane(vp: ViewportMap, src_col: i32, src_row: i32) -> Option<(u16, u16)> {
+    if vp.visible_cols == 0u16 || vp.visible_rows == 0u16 { return .None }
+    let sx0: i32 = vp.src_x.to_i32()
+    let sy0: i32 = vp.src_y.to_i32()
+    let sx1: i32 = sx0 + vp.visible_cols.to_i32()
+    let sy1: i32 = sy0 + vp.visible_rows.to_i32()
+    if src_col < sx0 || src_col >= sx1 || src_row < sy0 || src_row >= sy1 {
+        return .None
+    }
+    let pc: u16 = vp.dst_x + (src_col - sx0).to_u16()
+    let pr: u16 = vp.dst_y + (src_row - sy0).to_u16()
+    .Some((pc, pr))
+}
+
+pub fn is_cropped_wide_cell(rel_col: u16, visible_cols: u16, cell_width: u8) -> bool {
+    if visible_cols == 0u16 { return false }
+    (rel_col == 0u16 && cell_width == 0u8) || (rel_col + 1u16 == visible_cols && cell_width == 2u8)
+}
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ScrollbarThumb {
+    pub thumb: u16 = 0u16,
+    pub offset: u16 = 0u16,
+    pub visible: bool = false,
+}
+
+pub fn ScrollbarThumb.compute(
+    track_len: u16,
+    visible_extent: u16,
+    source_extent: u16,
+    source_origin: u16,
+) -> Option<ScrollbarThumb> {
+    if track_len == 0u16 || visible_extent == 0u16 || source_extent <= visible_extent {
+        return .None
+    }
+    let t: f64 = track_len.to_f64()
+    let v: f64 = visible_extent.to_f64()
+    let s: f64 = source_extent.to_f64()
+    let raw_thumb: i64 = round_ties_away_i64(t * v / s)
+    let clamped_t: i64 = if raw_thumb < 1i64 { 1i64 } else if raw_thumb > track_len.to_i64() { track_len.to_i64() } else { raw_thumb }
+    let thumb: u16 = clamped_t.to_u16()
+    let travel: u16 = track_len - thumb
+    let max_origin: u16 = source_extent - visible_extent
+    let origin: u16 = min_u16(source_origin, max_origin)
+    let offset: u16 = if travel == 0u16 {
+        0u16
+    } else {
+        let ro: i64 = round_ties_away_i64((travel.to_f64() * origin.to_f64()) / max_origin.to_f64())
+        let co: i64 = if ro < 0i64 { 0i64 } else if ro > travel.to_i64() { travel.to_i64() } else { ro }
+        co.to_u16()
+    }
+    .Some(ScrollbarThumb { thumb, offset, visible: true })
+}
+
+pub fn ScrollbarThumb.drag_offset_to_origin(
+    track_len: u16,
+    visible_extent: u16,
+    source_extent: u16,
+    thumb_offset: i32,
+) -> Option<u16> {
+    let geom: ScrollbarThumb = match ScrollbarThumb.compute(track_len, visible_extent, source_extent, 0u16) {
+        .Some(g) => g,
+        .None => return .None,
+    }
+    let travel: i32 = (track_len - geom.thumb).to_i32()
+    let max_origin: u16 = source_extent - visible_extent
+    if travel <= 0i32 { return .Some(0u16) }
+    let clamped: i32 = if thumb_offset < 0i32 { 0i32 } else if thumb_offset > travel { travel } else { thumb_offset }
+    let origin: i64 = round_ties_away_i64((clamped.to_f64() * max_origin.to_f64()) / travel.to_f64())
+    let co: i64 = if origin < 0i64 { 0i64 } else if origin > max_origin.to_i64() { max_origin.to_i64() } else { origin }
+    .Some(co.to_u16())
+}
+
+pub fn reveal_cursor_minimal_pan(
+    source_cols: u16,
+    source_rows: u16,
+    pane_cols: u16,
+    pane_rows: u16,
+    cursor_col: u16,
+    cursor_row: u16,
+    mut pan_right: u16,
+    mut pan_up: u16,
+) {
+    let vp: ViewportMap = ViewportMap.compute(source_cols, source_rows, pane_cols, pane_rows, pan_right, pan_up)
+    if vp.visible_cols == 0u16 || vp.visible_rows == 0u16 { return }
+    let cc: u16 = min_u16(cursor_col, sat_sub_u16(source_cols, 1u16))
+    let cr: u16 = min_u16(cursor_row, sat_sub_u16(source_rows, 1u16))
+    let new_src_x: u16 = if cc < vp.src_x { cc }
+        else if cc >= vp.src_x + vp.visible_cols { cc + 1u16 - vp.visible_cols }
+        else { vp.src_x }
+    pan_right = min_u16(new_src_x, vp.max_x)
+    let new_src_y: u16 = if cr < vp.src_y { cr }
+        else if cr >= vp.src_y + vp.visible_rows { cr + 1u16 - vp.visible_rows }
+        else { vp.src_y }
+    let clamped_y: u16 = min_u16(new_src_y, vp.max_y)
+    pan_up = vp.max_y - clamped_y
+}
+
+test "viewport lower-left pinning and scrollbar math" {
+    let vp: ViewportMap = ViewportMap.compute(100u16, 40u16, 80u16, 24u16, 5u16, 3u16)
+    assert vp.visible_cols == 80u16 && vp.visible_rows == 24u16
+    assert vp.max_x == 20u16 && vp.max_y == 16u16
+    assert vp.src_x == 5u16 && vp.src_y == 13u16
+    assert vp.pane_to_mouse_cell(0i32, 0i32) == .Some((5u16, 13u16))
+    assert vp.source_to_pane(5i32, 13i32) == .Some((0u16, 0u16))
+    assert is_cropped_wide_cell(0u16, 10u16, 0u8)
+    assert is_cropped_wide_cell(9u16, 10u16, 2u8)
+    let sb: ScrollbarThumb = ScrollbarThumb.compute(20u16, 10u16, 40u16, 15u16) ?? ScrollbarThumb {}
+    assert sb.visible && sb.thumb == 5u16
+}

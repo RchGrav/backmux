@@ -1,0 +1,43 @@
+/// Synchronized `?2026h ... ?2026l` TUI presenter rendering `backmux.map` pane layouts
+/// and projected views with minimal row-level diff emission (no ambient visual effects).
+namespace backmux.receiver
+
+pub struct Presenter {
+    pub rows: u64,
+    pub cols: u64,
+    pub prev_rows: Vec<str>,
+}
+
+pub fn Presenter.new(rows: u64, cols: u64) -> Presenter {
+    Presenter {
+        rows,
+        cols,
+        prev_rows: Vec.filled<str>(rows, ""),
+    }
+}
+
+/// Emit a synchronized `\x1b[?2026h ... \x1b[?2026l` ANSI frame containing ONLY rows that
+/// changed since the previous presented frame. Returns empty `str` when unchanged (`0 B`).
+pub fn Presenter.present(mut p: Presenter, next_rows: [str]) -> str {
+    let any_changed: bool = false
+    let n: u64 = if p.rows < next_rows.len() { p.rows } else { next_rows.len() }
+    let i: u64 = 0u64
+    while i < n {
+        if next_rows[i] != p.prev_rows[i] { any_changed = true; break }
+        i += 1u64
+    }
+    if !any_changed { return "" }
+    let out: str = "\x1b[?2026h"
+    let r: u64 = 0u64
+    while r < n {
+        if next_rows[r] != p.prev_rows[r] {
+            let row1: u64 = r + 1u64
+            out.push("\x1b[${row1};1H\x1b[2K")
+            out.push(next_rows[r])
+            p.prev_rows[r] = next_rows[r].clone()
+        }
+        r += 1u64
+    }
+    out.push("\x1b[?2026l")
+    out
+}

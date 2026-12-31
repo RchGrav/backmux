@@ -20,13 +20,9 @@ struct Logo {
 }
 impl Logo {
     fn new(art: Artwork) -> Self {
-        let natural = art
-            .dots
-            .as_ref()
-            .map(|dots| (dots.height * dots.step).div_ceil(4));
         Self {
-            masks: (1..=MAX_ROWS).map(|n| art.braille(n)).collect(),
-            natural,
+            masks: art.masks,
+            natural: art.natural,
         }
     }
 

@@ -1,0 +1,134 @@
+namespace backmux.vault
+
+test "rfc_hchacha20_test_vector" {
+    let key: [u8; 32] = [
+        0x00u8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8,
+        0x08u8, 0x09u8, 0x0au8, 0x0bu8, 0x0cu8, 0x0du8, 0x0eu8, 0x0fu8,
+        0x10u8, 0x11u8, 0x12u8, 0x13u8, 0x14u8, 0x15u8, 0x16u8, 0x17u8,
+        0x18u8, 0x19u8, 0x1au8, 0x1bu8, 0x1cu8, 0x1du8, 0x1eu8, 0x1fu8,
+    ]
+    let nonce: [u8; 16] = [
+        0x00u8, 0x00u8, 0x00u8, 0x09u8, 0x00u8, 0x00u8, 0x00u8, 0x4au8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x31u8, 0x41u8, 0x59u8, 0x27u8,
+    ]
+    let expected: [u8; 32] = [
+        0x82u8, 0x41u8, 0x3bu8, 0x42u8, 0x27u8, 0xb2u8, 0x7bu8, 0xfeu8,
+        0xd3u8, 0x0eu8, 0x42u8, 0x50u8, 0x8au8, 0x87u8, 0x7du8, 0x73u8,
+        0xa0u8, 0xf9u8, 0xe4u8, 0xd5u8, 0x8au8, 0x74u8, 0xa8u8, 0x53u8,
+        0xc1u8, 0x2eu8, 0xc4u8, 0x13u8, 0x26u8, 0xd3u8, 0xecu8, 0xdcu8,
+    ]
+    let got: [u8; 32] = hchacha20(key, nonce)
+    let i: u64 = 0u64
+    while i < 32u64 {
+        assert got[i] == expected[i]
+        i += 1u64
+    }
+}
+
+test "hkdf_key_derivation_changes_with_every_input" {
+    let salt_a: [u8; 16] = [1u8; 16]
+    let salt_b: [u8; 16] = [2u8; 16]
+    let a1: AccountIdentity = AccountIdentity { uid: 1000u32, username: "alice" }
+    let a_uid: AccountIdentity = AccountIdentity { uid: 1001u32, username: "alice" }
+    let a_usr: AccountIdentity = AccountIdentity { uid: 1000u32, username: "bob" }
+
+    let k1: std.crypto.Secret<[u8; 32]> = try { derive_vault_key("machine-1", a1, salt_a)? } catch { _ => { assert false; return } }
+    let k1b: std.crypto.Secret<[u8; 32]> = try { derive_vault_key("machine-1", a1, salt_a)? } catch { _ => { std.crypto.Secret.wipe(move k1); assert false; return } }
+    let km: std.crypto.Secret<[u8; 32]> = try { derive_vault_key("machine-2", a1, salt_a)? } catch { _ => { std.crypto.Secret.wipe(move k1); std.crypto.Secret.wipe(move k1b); assert false; return } }
+    let ku: std.crypto.Secret<[u8; 32]> = try { derive_vault_key("machine-1", a_uid, salt_a)? } catch { _ => { std.crypto.Secret.wipe(move k1); std.crypto.Secret.wipe(move k1b); std.crypto.Secret.wipe(move km); assert false; return } }
+    let kn: std.crypto.Secret<[u8; 32]> = try { derive_vault_key("machine-1", a_usr, salt_a)? } catch { _ => { std.crypto.Secret.wipe(move k1); std.crypto.Secret.wipe(move k1b); std.crypto.Secret.wipe(move km); std.crypto.Secret.wipe(move ku); assert false; return } }
+    let ks: std.crypto.Secret<[u8; 32]> = try { derive_vault_key("machine-1", a1, salt_b)? } catch { _ => { std.crypto.Secret.wipe(move k1); std.crypto.Secret.wipe(move k1b); std.crypto.Secret.wipe(move km); std.crypto.Secret.wipe(move ku); std.crypto.Secret.wipe(move kn); assert false; return } }
+
+    assert std.crypto.ct_eq(std.crypto.Secret.expose_bytes(k1), std.crypto.Secret.expose_bytes(k1b))
+    assert !std.crypto.ct_eq(std.crypto.Secret.expose_bytes(k1), std.crypto.Secret.expose_bytes(km))
+    assert !std.crypto.ct_eq(std.crypto.Secret.expose_bytes(k1), std.crypto.Secret.expose_bytes(ku))
+    assert !std.crypto.ct_eq(std.crypto.Secret.expose_bytes(k1), std.crypto.Secret.expose_bytes(kn))
+    assert !std.crypto.ct_eq(std.crypto.Secret.expose_bytes(k1), std.crypto.Secret.expose_bytes(ks))
+
+    std.crypto.Secret.wipe(move k1)
+    std.crypto.Secret.wipe(move k1b)
+    std.crypto.Secret.wipe(move km)
+    std.crypto.Secret.wipe(move ku)
+    std.crypto.Secret.wipe(move kn)
+    std.crypto.Secret.wipe(move ks)
+}
+
+test "bmv1_round_trip_tamper_and_name_validation" {
+    let salt: [u8; 16] = [7u8; 16]
+    let nonce: [u8; 24] = [9u8; 24]
+    let acct: AccountIdentity = AccountIdentity { uid: 501u32, username: "rich" }
+    let k: std.crypto.Secret<[u8; 32]> = try { derive_vault_key("mac-studio", acct, salt)? } catch { _ => { assert false; return } }
+    let entries: Vec<SecretEntry> = Vec.new<SecretEntry>()
+    entries.push(SecretEntry { name: "OPENAI_KEY", value: "sk-live-secret-99887766" })
+    let pt: Vec<u8> = encode_secrets_json(entries)
+    let blob: Vec<u8> = try { seal_bmv1(k, salt, nonce, pt.view_of())? } catch { _ => { std.crypto.Secret.wipe(move k); assert false; return } }
+    std.crypto.Secret.wipe(move k)
+
+    assert blob.len() >= MIN_VAULT_LEN
+    assert blob[0u64] == 66u8 && blob[1u64] == 77u8 && blob[2u64] == 86u8 && blob[3u64] == 49u8
+
+    let opened: Vec<u8> = try { open_bmv1("mac-studio", acct, blob.view_of())? } catch { _ => { assert false; return } }
+    let dec: Vec<SecretEntry> = try { decode_secrets_json(opened.view_of())? } catch { _ => { assert false; return } }
+    assert dec.len() == 1u64
+    assert dec[0u64].name == "OPENAI_KEY"
+    assert dec[0u64].value == "sk-live-secret-99887766"
+
+    // 1-bit tamper in ciphertext must fail decryption
+    blob[44u64] = blob[44u64] ^ 1u8
+    let tampered_ok: bool = try {
+        let _ = open_bmv1("mac-studio", acct, blob.view_of())?
+        true
+    } catch {
+        VaultError.DecryptionFailed => false,
+        VaultError.InvalidArg => true,
+        VaultError.Io => true,
+        VaultError.Corrupt => true,
+        VaultError.CryptoInternal => true,
+    }
+    assert !tampered_ok
+
+    // API key pasted as secret name must be rejected
+    let key_as_name_ok: bool = try {
+        validate_secret_name("sk-or-v1-00000000000000000000000000000000")?
+        true
+    } catch {
+        VaultError.InvalidArg => false,
+        VaultError.DecryptionFailed => true,
+        VaultError.Io => true,
+        VaultError.Corrupt => true,
+        VaultError.CryptoInternal => true,
+    }
+    assert !key_as_name_ok
+}
+
+test "overlapping_onlcr_and_streaming_1byte_masking" {
+    let entries: Vec<SecretEntry> = Vec.new<SecretEntry>()
+    entries.push(SecretEntry { name: "ALPHA", value: "abcdefgh1234" })
+    entries.push(SecretEntry { name: "BETA", value: "efgh12345678" })
+    entries.push(SecretEntry { name: "PEM", value: "LINE_ONE\nLINE_TWO" })
+    entries.push(SecretEntry { name: "SHORT", value: "1234567" }) // < 8 bytes ignored
+
+    let masker: SecretMasker = SecretMasker.from_entries(entries)
+    // Overlapping merge: abcdefgh12345678 -> single [secret:ALPHA] (no tail leak!)
+    assert masker.mask_str("pre abcdefgh12345678 post") == "pre [secret:ALPHA] post"
+    // Short secret (< 8B) is not masked
+    assert masker.mask_str("keep 1234567 plain") == "keep 1234567 plain"
+    // PTY ONLCR \r\n form of multi-line secret is masked
+    assert masker.mask_str("hdr LINE_ONE\r\nLINE_TWO ftr") == "hdr [secret:PEM] ftr"
+
+    // 1-byte-at-a-time streaming across chunk boundaries + >=4B EOF partial prefix masking
+    let stream: MaskStream = MaskStream.new(move masker)
+    let input: str = "hello abcdefgh1234 world abcd"
+    let ib: [u8] = std.bytes.of_str(input)
+    let acc: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    let i: u64 = 0u64
+    while i < ib.len() {
+        let piece: Vec<u8> = stream.push(ib[i..(i + 1u64)])
+        acc.push_bytes(piece.view_of())
+        i += 1u64
+    }
+    let tail: Vec<u8> = stream.finish()
+    acc.push_bytes(tail.view_of())
+    let result: str = std.bytes.Bytes.into_str_lossy(move acc)
+    assert result == "hello [secret:ALPHA] world [secret:ALPHA]"
+}

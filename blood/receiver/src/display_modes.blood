@@ -1,0 +1,429 @@
+/// Receiving-Side Stream Decoding & Three Display Modes (`SPEC.md` §6):
+/// 1. `ResizeToViewport` — Exclusive single-connection lock (`attached_clients == 1`) driving PTY `SIGWINCH`.
+/// 2. `LowerLeftPinning` — Multi-stream lower-left origin with bottom/right scrollbars (primary right
+///    scrollbar spans the entire buffer including full scrollback history) + `motion.WheelEase`.
+/// 3. `BehavioralResize` — Multi-stream mirrored clients with independent font scale & `(rows, cols)`:
+///    - Anchored Top Header
+///    - Indent-aware deterministic wrapping (`gutter_cols` clamped to `viewer_cols / 2`)
+///    - Bidirectional elastic fill-run collapse/expansion (`' '`, `'─'`, `'━'`, `'═'`, `'-'`, `'_'`)
+///    - Left-Priority Ellipsis (`…`) bringing in right-pinned info only when horizontal room remains.
+namespace backmux.receiver
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ErrorKind {
+    ExclusiveModeMultiClient,
+    InvalidViewport,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Error {
+    pub code: u16,
+    pub kind: ErrorKind,
+    pub expected: u64,
+    pub actual: u64,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum DisplayMode {
+    ResizeToViewport,
+    LowerLeftPinning,
+    BehavioralResize,
+}
+
+@derive(Copy, Eq, Show)
+pub struct ScrollbarGeometry {
+    pub h_visible: bool,
+    pub h_thumb_start: u64,
+    pub h_thumb_len: u64,
+    pub v_visible: bool,
+    pub v_thumb_start: u64,
+    pub v_thumb_len: u64,
+}
+
+pub struct ProjectedView {
+    pub rows: u64,
+    pub cols: u64,
+    pub lines: Vec<str>,
+    pub scrollbars: ScrollbarGeometry,
+}
+
+/// Enforce Mode 1 single-connection exclusivity (`SPEC.md` §6).
+pub fn request_upstream_pty_resize(mode: DisplayMode, attached_clients: u64, view_rows: u64, view_cols: u64) -> Option<(u64, u64)> fails { Error } {
+    if view_rows == 0u64 || view_cols == 0u64 {
+        fail Error { code: 3001u16, kind: .InvalidViewport, expected: 1u64, actual: 0u64 }
+    }
+    match mode {
+        .ResizeToViewport => {
+            if attached_clients != 1u64 {
+                fail Error { code: 3002u16, kind: .ExclusiveModeMultiClient, expected: 1u64, actual: attached_clients }
+            }
+            .Some((view_rows, view_cols))
+        },
+        .LowerLeftPinning | .BehavioralResize => .None,
+    }
+}
+
+/// Compute proportional scrollbar thumb geometry for Mode 2 Lower-Left Pinning.
+pub fn compute_scrollbars(
+    total_rows: u64,
+    total_cols: u64,
+    view_rows: u64,
+    view_cols: u64,
+    cam_row: u64,
+    cam_col: u64,
+) -> ScrollbarGeometry {
+    let v_vis: bool = total_rows > view_rows && view_rows > 1u64
+    let h_vis: bool = total_cols > view_cols && view_cols > 1u64
+    let v_len: u64 = if v_vis {
+        let raw: u64 = (view_rows * view_rows) / total_rows
+        if raw < 1u64 { 1u64 } else if raw > view_rows { view_rows } else { raw }
+    } else { 0u64 }
+    let v_start: u64 = if v_vis && total_rows > view_rows {
+        let max_cam: u64 = total_rows - view_rows
+        let c: u64 = if cam_row > max_cam { max_cam } else { cam_row }
+        (c * (view_rows - v_len)) / max_cam
+    } else { 0u64 }
+    let h_len: u64 = if h_vis {
+        let raw: u64 = (view_cols * view_cols) / total_cols
+        if raw < 1u64 { 1u64 } else if raw > view_cols { view_cols } else { raw }
+    } else { 0u64 }
+    let h_start: u64 = if h_vis && total_cols > view_cols {
+        let max_cam: u64 = total_cols - view_cols
+        let c: u64 = if cam_col > max_cam { max_cam } else { cam_col }
+        (c * (view_cols - h_len)) / max_cam
+    } else { 0u64 }
+    ScrollbarGeometry {
+        h_visible: h_vis,
+        h_thumb_start: h_start,
+        h_thumb_len: h_len,
+        v_visible: v_vis,
+        v_thumb_start: v_start,
+        v_thumb_len: v_len,
+    }
+}
+
+/// Extract scalars of a UTF-8 string into `Vec<u32>`.
+priv fn str_scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new<u32>()
+    let pos: u64 = 0u64
+    while pos < s.len() {
+        let cp: u32 = std.text.scalar_at(s, pos)
+        out.push(cp)
+        let d: std.text.Decoded = std.text.decode_char_bounded(s, pos, s.len())
+        pos += if d.len == 0u64 { 1u64 } else { d.len }
+    }
+    out
+}
+
+priv fn scalars_to_str(xs: [u32]) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < xs.len() {
+        out.push(std.text.from_scalar(xs[i]))
+        i += 1u64
+    }
+    out
+}
+
+priv fn is_elastic_fill(cp: u32) -> bool {
+    cp == 32u32 || cp == 0x2500u32 || cp == 0x2501u32 || cp == 0x2550u32 || cp == 45u32 || cp == 95u32
+}
+
+/// Mode 3 §6.2: Bidirectional Spatial Fill Collapse & Expansion with Left-Priority Ellipsis (`…`).
+/// - Narrowing (`viewer_cols < line_cols`): collapses repeating fill runs (`>= 3` identical fill scalars)
+///   first so right-pinned indicators slide inward; if still too wide once fill runs reach 0,
+///   prioritizes left-anchored text, inserts `…` (U+2026), and keeps right-pinned info only when room remains.
+/// - Widening (`viewer_cols > line_cols`): expands repeating fill runs by `+(viewer_cols - line_cols)`
+///   so right-pinned indicators stay flush at `viewer_cols - 1`.
+pub fn project_spatial_row(line: str, viewer_cols: u64) -> str {
+    if viewer_cols == 0u64 { return "" }
+    let sc: Vec<u32> = str_scalars(line)
+    let cur_len: u64 = sc.len()
+    if cur_len == viewer_cols { return line.clone() }
+
+    // Locate elastic fill runs of length >= 3
+    let run_starts: Vec<u64> = Vec.new<u64>()
+    let run_lens: Vec<u64> = Vec.new<u64>()
+    let run_cps: Vec<u32> = Vec.new<u32>()
+    let i: u64 = 0u64
+    while i < cur_len {
+        if is_elastic_fill(sc[i]) {
+            let j: u64 = i + 1u64
+            while j < cur_len && sc[j] == sc[i] { j += 1u64 }
+            if j - i >= 3u64 {
+                run_starts.push(i)
+                run_lens.push(j - i)
+                run_cps.push(sc[i])
+            }
+            i = j
+        } else {
+            i += 1u64
+        }
+    }
+
+    // Widening: expand elastic fill runs so right-pinned cluster stays flush at `viewer_cols - 1`
+    if viewer_cols > cur_len {
+        let extra: u64 = viewer_cols - cur_len
+        if run_starts.len() == 0u64 {
+            let out: Vec<u32> = Vec.with_capacity<u32>(viewer_cols)
+            let k: u64 = 0u64
+            while k < cur_len { out.push(sc[k]); k += 1u64 }
+            let p: u64 = 0u64
+            while p < extra { out.push(32u32); p += 1u64 }
+            return scalars_to_str(out)
+        }
+        let nruns: u64 = run_starts.len()
+        let per: u64 = extra / nruns
+        let rem: u64 = extra % nruns
+        let out: Vec<u32> = Vec.with_capacity<u32>(viewer_cols)
+        let pos: u64 = 0u64
+        let ri: u64 = 0u64
+        while ri < nruns {
+            while pos < run_starts[ri] { out.push(sc[pos]); pos += 1u64 }
+            let add: u64 = per + (if ri == nruns - 1u64 { rem } else { 0u64 })
+            let total_r: u64 = run_lens[ri] + add
+            let c: u64 = 0u64
+            while c < total_r { out.push(run_cps[ri]); c += 1u64 }
+            pos = run_starts[ri] + run_lens[ri]
+            ri += 1u64
+        }
+        while pos < cur_len { out.push(sc[pos]); pos += 1u64 }
+        return scalars_to_str(out)
+    }
+
+    // Narrowing: collapse elastic fill runs first
+    let need_cut: u64 = cur_len - viewer_cols
+    let nruns: u64 = run_starts.len()
+    let cuts: Vec<u64> = Vec.filled<u64>(nruns, 0u64)
+    let cut_done: u64 = 0u64
+    // Pass 1: shrink runs keeping >= 1 char per run
+    let ri: u64 = 0u64
+    while ri < nruns && cut_done < need_cut {
+        let avail: u64 = if run_lens[ri] > 1u64 { run_lens[ri] - 1u64 } else { 0u64 }
+        let take: u64 = if avail < need_cut - cut_done { avail } else { need_cut - cut_done }
+        cuts[ri] = take
+        cut_done += take
+        ri += 1u64
+    }
+    // Pass 2: collapse remaining fill runs all the way to 0 if still needed
+    let ri2: u64 = 0u64
+    while ri2 < nruns && cut_done < need_cut {
+        let avail: u64 = run_lens[ri2] - cuts[ri2]
+        let take: u64 = if avail < need_cut - cut_done { avail } else { need_cut - cut_done }
+        cuts[ri2] += take
+        cut_done += take
+        ri2 += 1u64
+    }
+    let collapsed: Vec<u32> = Vec.with_capacity<u32>(cur_len - cut_done)
+    let pos: u64 = 0u64
+    let rj: u64 = 0u64
+    while rj < nruns {
+        while pos < run_starts[rj] { collapsed.push(sc[pos]); pos += 1u64 }
+        let keep: u64 = run_lens[rj] - cuts[rj]
+        let c: u64 = 0u64
+        while c < keep { collapsed.push(run_cps[rj]); c += 1u64 }
+        pos = run_starts[rj] + run_lens[rj]
+        rj += 1u64
+    }
+    while pos < cur_len { collapsed.push(sc[pos]); pos += 1u64 }
+    if collapsed.len() <= viewer_cols {
+        return scalars_to_str(collapsed)
+    }
+
+    // Left-Priority Ellipsis (`…`, U+2026): prioritize left text, insert `…`
+    if viewer_cols == 1u64 {
+        return std.text.from_scalar(0x2026u32)
+    }
+    let out: Vec<u32> = Vec.with_capacity<u32>(viewer_cols)
+    let k: u64 = 0u64
+    while k < viewer_cols - 1u64 {
+        out.push(collapsed[k])
+        k += 1u64
+    }
+    out.push(0x2026u32)
+    scalars_to_str(out)
+}
+
+/// Mode 3 §6.1: Compute indent-aware hanging gutter (`gutter_cols` clamped to `viewer_cols / 2`)
+/// for whitespace indents, bullets (`- `, `* `, `+ `, `[ ] `), numbered lists (`1. `, `12) `),
+/// and blockquotes (`> `, `│ `).
+pub fn compute_hanging_gutter(line: str, viewer_cols: u64) -> u64 {
+    let sc: Vec<u32> = str_scalars(line)
+    let n: u64 = sc.len()
+    let i: u64 = 0u64
+    while i < n && sc[i] == 32u32 { i += 1u64 }
+    let gutter: u64 = i
+    if i < n {
+        let c0: u32 = sc[i]
+        // Bullet or blockquote: `- `, `* `, `+ `, `> `, `│ `
+        if (c0 == 45u32 || c0 == 42u32 || c0 == 43u32 || c0 == 62u32 || c0 == 0x2502u32)
+            && i + 1u64 < n && sc[i + 1u64] == 32u32 {
+            gutter = i + 2u64
+        } else if c0 == 91u32 && i + 3u64 < n && sc[i + 2u64] == 93u32 && sc[i + 3u64] == 32u32 {
+            // Checkbox `[ ] ` or `[x] `
+            gutter = i + 4u64
+        } else if c0 >= 48u32 && c0 <= 57u32 {
+            // Numbered list `1. ` or `12) `
+            let d: u64 = i
+            while d < n && sc[d] >= 48u32 && sc[d] <= 57u32 { d += 1u64 }
+            if d + 1u64 < n && (sc[d] == 46u32 || sc[d] == 41u32) && sc[d + 1u64] == 32u32 {
+                gutter = d + 2u64
+            }
+        }
+    }
+    let max_g: u64 = viewer_cols / 2u64
+    if gutter > max_g { max_g } else { gutter }
+}
+
+/// Mode 3 §6.1: Word-wrap a logical line to `viewer_cols` with virtual hanging-gutter padding
+/// on continuation rows `1..N` without mutating the source line.
+pub fn wrap_logical_line(line: str, viewer_cols: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    if viewer_cols == 0u64 { return out }
+    let sc: Vec<u32> = str_scalars(line)
+    if sc.len() <= viewer_cols {
+        out.push(line.clone())
+        return out
+    }
+    let gutter: u64 = compute_hanging_gutter(line, viewer_cols)
+    let pos: u64 = 0u64
+    let first: bool = true
+    while pos < sc.len() {
+        let prefix: u64 = if first { 0u64 } else { gutter }
+        let avail: u64 = if viewer_cols > prefix { viewer_cols - prefix } else { 1u64 }
+        let rem: u64 = sc.len() - pos
+        let take: u64 = if rem <= avail {
+            rem
+        } else {
+            let cut: u64 = avail
+            while cut > 0u64 && sc[pos + cut] != 32u32 { cut -= 1u64 }
+            if cut == 0u64 { avail } else { cut }
+        }
+        let row_sc: Vec<u32> = Vec.with_capacity<u32>(prefix + take)
+        let p: u64 = 0u64
+        while p < prefix { row_sc.push(32u32); p += 1u64 }
+        let k: u64 = 0u64
+        while k < take { row_sc.push(sc[pos + k]); k += 1u64 }
+        out.push(scalars_to_str(row_sc))
+        pos += take
+        if pos < sc.len() && sc[pos] == 32u32 { pos += 1u64 }
+        first = false
+    }
+    out
+}
+
+/// Project a canonical `vt.Terminal` through Mode 1, Mode 2, or Mode 3 into `(view_rows, view_cols)`
+/// without mutating a single cell of `t`.
+pub fn project_terminal(
+    t: vt.Terminal,
+    mode: DisplayMode,
+    view_rows: u64,
+    view_cols: u64,
+    cam_row_in: u64,
+    cam_col_in: u64,
+) -> ProjectedView {
+    let canon_rows: u64 = t.rows()
+    let canon_cols: u64 = t.cols()
+    let sb_len: u64 = if t.is_alt_screen() { 0u64 } else { t.scrollback_len() }
+    let doc_rows: u64 = sb_len + canon_rows
+
+    match mode {
+        .ResizeToViewport => {
+            let lines: Vec<str> = Vec.with_capacity<str>(view_rows)
+            let r: u64 = 0u64
+            while r < view_rows {
+                if r < canon_rows { lines.push(t.row_text(r)) } else { lines.push("") }
+                r += 1u64
+            }
+            ProjectedView {
+                rows: view_rows,
+                cols: view_cols,
+                lines: move lines,
+                scrollbars: compute_scrollbars(canon_rows, canon_cols, view_rows, view_cols, 0u64, 0u64),
+            }
+        },
+        .LowerLeftPinning => {
+            // Origin anchored at lower-left: primary right scrollbar spans full buffer + scrollback!
+            let max_r: u64 = if doc_rows > view_rows { doc_rows - view_rows } else { 0u64 }
+            let cam_r: u64 = if cam_row_in > max_r { max_r } else { cam_row_in }
+            let max_c: u64 = if canon_cols > view_cols { canon_cols - view_cols } else { 0u64 }
+            let cam_c: u64 = if cam_col_in > max_c { max_c } else { cam_col_in }
+            let lines: Vec<str> = Vec.with_capacity<str>(view_rows)
+            let vr: u64 = 0u64
+            while vr < view_rows {
+                let doc_r: u64 = cam_r + vr
+                let raw: str = if doc_r < sb_len {
+                    t.scrollback_row_text(doc_r)
+                } else if doc_r < doc_rows {
+                    t.row_text(doc_r - sb_len)
+                } else { "" }
+                let sc: Vec<u32> = str_scalars(raw)
+                let slice: Vec<u32> = Vec.new<u32>()
+                let vc: u64 = 0u64
+                while vc < view_cols && cam_c + vc < sc.len() {
+                    slice.push(sc[cam_c + vc])
+                    vc += 1u64
+                }
+                lines.push(scalars_to_str(slice))
+                vr += 1u64
+            }
+            ProjectedView {
+                rows: view_rows,
+                cols: view_cols,
+                lines: move lines,
+                scrollbars: compute_scrollbars(doc_rows, canon_cols, view_rows, view_cols, cam_r, cam_c),
+            }
+        },
+        .BehavioralResize => {
+            let zones: backmux.pinot.ThreeZones = backmux.pinot.classify_zones(t, 0u64)
+            let top_lines: Vec<str> = Vec.new<str>()
+            let r_top: u64 = 0u64
+            while r_top < zones.top_header_rows {
+                top_lines.push(project_spatial_row(t.row_text(r_top), view_cols))
+                r_top += 1u64
+            }
+            let bot_lines: Vec<str> = Vec.new<str>()
+            let r_bot: u64 = zones.spatial_start
+            while r_bot < canon_rows {
+                bot_lines.push(project_spatial_row(t.row_text(r_bot), view_cols))
+                r_bot += 1u64
+            }
+            let mid_wrapped: Vec<str> = Vec.new<str>()
+            let r_mid: u64 = zones.logical_start
+            while r_mid < zones.logical_end {
+                let txt: str = t.row_text(r_mid)
+                let wrapped: Vec<str> = wrap_logical_line(txt, view_cols)
+                for wl in move wrapped { mid_wrapped.push(move wl) }
+                r_mid += 1u64
+            }
+            let lines: Vec<str> = Vec.with_capacity<str>(view_rows)
+            for tl in move top_lines {
+                if lines.len() < view_rows { lines.push(move tl) }
+            }
+            let bot_cap: u64 = if bot_lines.len() < view_rows - lines.len() { bot_lines.len() } else { view_rows - lines.len() }
+            let mid_cap: u64 = view_rows - lines.len() - bot_cap
+            let mid_start: u64 = if mid_wrapped.len() > mid_cap { mid_wrapped.len() - mid_cap } else { 0u64 }
+            let mi: u64 = mid_start
+            while mi < mid_wrapped.len() && lines.len() < view_rows - bot_cap {
+                lines.push(mid_wrapped[mi].clone())
+                mi += 1u64
+            }
+            if lines.len() < view_rows - bot_cap {
+                let pad_n: u64 = (view_rows - bot_cap) - lines.len()
+                lines.reserve(pad_n)
+                while lines.len() < view_rows - bot_cap { lines.push("") }
+            }
+            let bi: u64 = 0u64
+            while bi < bot_cap {
+                lines.push(bot_lines[bi].clone())
+                bi += 1u64
+            }
+            ProjectedView {
+                rows: view_rows,
+                cols: view_cols,
+                lines: move lines,
+                scrollbars: compute_scrollbars(mid_wrapped.len(), view_cols, view_rows, view_cols, mid_start, 0u64),
+            }
+        },
+    }
+}

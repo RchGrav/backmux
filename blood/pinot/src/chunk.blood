@@ -1,0 +1,451 @@
+/// Pinot v8 `PNCH008` chunk rotation/sealing (`3,840`-beat / `64 KiB..256 KiB` Zstd sweet spot
+/// + uncompressed `PNBM` bitmap footer + Spare Keyframe `M.1`), `PNSTRM02` pure-`LIVE_STEP`
+/// live wire framing, `PinotRecorder` (driven by `pkg/vt`'s 6 seams), and bidirectional `PinotPlayer`.
+namespace backmux.pinot
+
+/// Chunk sealing action decided at beat `beat` with current accumulated raw `body_bytes`.
+@derive(Copy, Eq, Show)
+pub enum ChunkAction {
+    KeepOpen,
+    SplitRemainder,
+    RotateAtBoundary,
+}
+
+/// Exact `PNCH008` rotation/split policy (`SPEC.md` §5.1):
+/// - Under `3,360` beats (`3.5 min`) and `>= 256 KiB`: split immediately.
+/// - At or past `3,360` beats: ride to `3,840`-beat boundary regardless of size.
+/// - At `3,840` boundary with `< 64 KiB`: keep appending across boundary (no spare KF).
+pub fn decide_chunk_action(beat_in_window: u64, body_bytes: u64, at_window_boundary: bool) -> ChunkAction {
+    if at_window_boundary {
+        if body_bytes >= MIN_ROTATE_BYTES { return .RotateAtBoundary }
+        return .KeepOpen
+    }
+    if beat_in_window < SPLIT_BEAT_CUTOFF && body_bytes >= SPLIT_BYTES {
+        return .SplitRemainder
+    }
+    .KeepOpen
+}
+
+@derive(Copy)
+pub struct ChunkHeader {
+    pub flags: u8,
+    pub rows: u16,
+    pub cols: u16,
+    pub inherited: u16,
+    pub active_thalt: u16,
+    pub session: u64,
+    pub ns: u64,
+    pub window: u64,
+    pub index: u32,
+    pub base: u32,
+}
+
+/// Seal a `PNCH008` chunk: 48-byte header + Zstd-compressed body (when smaller) +
+/// uncompressed `PNBM` bitmap footer (`[0x00][bitmap][len: u16 LE]["PNBM"]`).
+pub fn seal_pnch008(hdr_in: ChunkHeader, raw_body: [u8], active_bitmap: [u8]) -> Vec<u8> {
+    let comp: Vec<u8> = std.compress.zstd.compress(raw_body)
+    let use_zstd: bool = comp.len() < raw_body.len()
+    let flags: u8 = if use_zstd { hdr_in.flags | CHUNK_FLAG_ZSTD } else { hdr_in.flags & ~CHUNK_FLAG_ZSTD }
+    let body: [u8] = if use_zstd { comp } else { raw_body }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(48u64 + body.len() + active_bitmap.len() + 7u64)
+    out.push_str("PNCH008")
+    out.push_byte(flags)
+    put_u16_le(mut out, hdr_in.rows)
+    put_u16_le(mut out, hdr_in.cols)
+    put_u16_le(mut out, hdr_in.inherited)
+    put_u16_le(mut out, hdr_in.active_thalt)
+    put_u64_le(mut out, hdr_in.session)
+    put_u64_le(mut out, hdr_in.ns)
+    put_u64_le(mut out, hdr_in.window)
+    put_u32_le(mut out, hdr_in.index)
+    put_u32_le(mut out, hdr_in.base)
+    let i: u64 = 0u64
+    while i < body.len() { out.push_byte(body[i]); i += 1u64 }
+    // Uncompressed PNBM bitmap footer
+    out.push_byte(0x00u8)
+    let bi: u64 = 0u64
+    while bi < active_bitmap.len() { out.push_byte(active_bitmap[bi]); bi += 1u64 }
+    put_u16_le(mut out, active_bitmap.len().to_u16())
+    out.push_str("PNBM")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub struct DecodedChunk {
+    pub header: ChunkHeader,
+    pub body: Vec<u8>,
+    pub bitmap: Vec<u8>,
+}
+
+/// Strictly decode a `PNCH008` chunk (rejecting any non-`PNCH008` or missing `PNBM` footer).
+pub fn decode_pnch008(data: [u8]) -> DecodedChunk fails { Error } {
+    if data.len() < 55u64 {
+        fail pinot_err(2301u16, .Truncated, 0u64, 55u64, data.len())
+    }
+    let m: [u8; 7] = [80u8, 78u8, 67u8, 72u8, 48u8, 48u8, 56u8]
+    let i: u64 = 0u64
+    while i < 7u64 {
+        if data[i] != m[i] { fail pinot_err(2302u16, .InvalidMagic, i, m[i].to_u64(), data[i].to_u64()) }
+        i += 1u64
+    }
+    let n: u64 = data.len()
+    if data[n - 4u64] != 80u8 || data[n - 3u64] != 78u8 || data[n - 2u64] != 66u8 || data[n - 1u64] != 77u8 {
+        fail pinot_err(2303u16, .InvalidMagic, n - 4u64, 0x504E424Du64, data[n - 4u64].to_u64())
+    }
+    let bm_pos: u64 = n - 6u64
+    let bm_len: u64 = read_u16_le(data, mut bm_pos)?.to_u64()
+    if 48u64 + 1u64 + bm_len + 6u64 > n {
+        fail pinot_err(2304u16, .CorruptPayload, n - 6u64, bm_len, n - 55u64)
+    }
+    let body_end: u64 = n - 6u64 - bm_len - 1u64
+    let pos: u64 = 7u64
+    let flags: u8 = data[pos]; pos += 1u64
+    let rows: u16 = read_u16_le(data, mut pos)?
+    let cols: u16 = read_u16_le(data, mut pos)?
+    let inherited: u16 = read_u16_le(data, mut pos)?
+    let active_thalt: u16 = read_u16_le(data, mut pos)?
+    let session: u64 = read_u64_le(data, mut pos)?
+    let ns: u64 = read_u64_le(data, mut pos)?
+    let window: u64 = read_u64_le(data, mut pos)?
+    let index: u32 = read_u32_le(data, mut pos)?
+    let base: u32 = read_u32_le(data, mut pos)?
+    let hdr: ChunkHeader = ChunkHeader { flags, rows, cols, inherited, active_thalt, session, ns, window, index, base }
+
+    let raw_slice: [u8] = data[48..body_end]
+    let body: Vec<u8> = Vec.new<u8>()
+    if (flags & CHUNK_FLAG_ZSTD) != 0u8 {
+        let dec: std.compress.zstd.Decoder = std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions.standard())
+        dec.push(raw_slice, mut body) catch {
+            _ => fail pinot_err(2305u16, .ZstdFailed, 48u64, raw_slice.len(), 0u64)
+        }
+    } else {
+        let bi: u64 = 0u64
+        while bi < raw_slice.len() { body.push(raw_slice[bi]); bi += 1u64 }
+    }
+    let bitmap: Vec<u8> = Vec.with_capacity<u8>(bm_len)
+    let k: u64 = 0u64
+    while k < bm_len {
+        bitmap.push(data[body_end + 1u64 + k])
+        k += 1u64
+    }
+    DecodedChunk { header: hdr, body: move body, bitmap: move bitmap }
+}
+
+/// Convert a single `vt.Terminal` cell at `(row, col)` into a lossless `PinotCell`.
+pub fn pinot_cell_from_vt(t: vt.Terminal, mut gt: GlyphTable, row: u64, col: u64) -> PinotCell {
+    let vc: vt.Cell = t.cell(row, col)
+    let st: vt.Style = t.style_at(row, col)
+    let width: u8 = match vc.width() {
+        .Wide => 2u8,
+        .WideTail => 0u8,
+        _ => 1u8,
+    }
+    let glyph: u32 = 0u32
+    let bg_color: vt.Color = st.bg()
+    match vc.content() {
+        .Empty => { glyph = 0u32 },
+        .Scalar(cp) => {
+            if cp >= 0x20u32 && cp <= 0x7Eu32 {
+                glyph = (cp - 0x20u32) + ASCII_GLYPH_BASE
+            } else {
+                glyph = gt.intern(std.text.from_scalar(cp))
+            }
+        },
+        .Grapheme(_) => {
+            glyph = gt.intern(t.grapheme_at(row, col))
+        },
+        .BgPalette(idx) => { bg_color = .Indexed(idx) },
+        .BgRgb { r, g, b } => { bg_color = .Rgb { r, g, b } },
+    }
+    PinotCell {
+        glyph,
+        fg: encode_vt_color(st.fg()),
+        bg: encode_vt_color(bg_color),
+        ul_color: st.underline_color.raw(),
+        attrs: st.attrs,
+        underline: st.underline().to_u64().to_u8(),
+        width,
+    }
+}
+
+/// Split-plane Pinot v8 recorder driven directly by `pkg/vt`'s 6 low-level seams.
+pub struct PinotRecorder {
+    pub rows: u16,
+    pub cols: u16,
+    pub kf_major: u32 = 0u32,
+    pub kf_minor: u32 = 0u32,
+    pub kf_rle_len: u64 = 0u64,
+    pub stream_bytes_since_anchor: u64 = 0u64,
+    pub active_thalt: u8 = 0u8,
+    pub spatial_kf: Vec<PinotCell>,
+    pub spatial_curr: Vec<PinotCell>,
+    pub glyphs: GlyphTable,
+    pub spinner: SpinnerTracker,
+    pub clear_hold: ClearHoldState,
+    pub logical_lines: Vec<LineRecord>,
+    pub beats: Vec<BeatRecord>,
+    pub last_live_wire_bytes: u64 = 0u64,
+}
+
+pub fn PinotRecorder.new(rows: u16, cols: u16) -> PinotRecorder {
+    let n: u64 = rows.to_u64() * cols.to_u64()
+    PinotRecorder {
+        rows,
+        cols,
+        spatial_kf: Vec.filled<PinotCell>(n, PinotCell.empty()),
+        spatial_curr: Vec.filled<PinotCell>(n, PinotCell.empty()),
+        glyphs: GlyphTable.new(),
+        spinner: SpinnerTracker.new(),
+        clear_hold: ClearHoldState {},
+        logical_lines: Vec.new<LineRecord>(),
+        beats: Vec.new<BeatRecord>(),
+    }
+}
+
+/// Record one `16 Hz` beat from `t` (must have `t.enable_hooks(true)`).
+/// Returns `0` bytes on silent / fake-damage beats (`0 B` silence invariant).
+pub fn PinotRecorder.record_beat(mut rec: PinotRecorder, mut t: vt.Terminal, beat: u64) -> u64 {
+    let rows: u16 = t.rows().to_u16()
+    let cols: u16 = t.cols().to_u16()
+    let total: u64 = rows.to_u64() * cols.to_u64()
+    let resized: bool = rows != rec.rows || cols != rec.cols
+
+    // Drain pre-mutations (ED 3 clear hold & evicted scrollback lines)
+    let pms: Vec<vt.PreMutation> = Vec.new<vt.PreMutation>()
+    t.drain_pre_mutations(mut pms)
+    for pm in move pms {
+        if pm.kind is .EraseScrollback {
+            rec.clear_hold.begin_hold(rec.logical_lines.len())
+        }
+    }
+
+    // Drain explicit ScrollMove events for SpatialRotate `0xF4`
+    let moves: Vec<vt.ScrollMove> = Vec.new<vt.ScrollMove>()
+    t.drain_scroll_moves(mut moves)
+
+    if resized {
+        rec.rows = rows
+        rec.cols = cols
+        rec.spatial_curr = Vec.filled<PinotCell>(total, PinotCell.empty())
+        rec.spatial_kf = Vec.filled<PinotCell>(total, PinotCell.empty())
+    }
+
+    // Build next grid snapshot using `pkg/vt`'s 1-bit-per-cell dirty bitmaps when not resized
+    let next_grid: Vec<PinotCell> = Vec.with_capacity<PinotCell>(total)
+    let i: u64 = 0u64
+    while i < total { next_grid.push(rec.spatial_curr[i]); i += 1u64 }
+
+    let now_us: u64 = beat * (BEAT_NS / 1_000u64)
+    let buf_id: u8 = if t.is_alt_screen() { 1u8 } else { 0u8 }
+    let any_mutated: bool = resized
+    let r: u64 = 0u64
+    while r < rows.to_u64() {
+        if resized {
+            let c: u64 = 0u64
+            while c < cols.to_u64() {
+                next_grid[r * cols.to_u64() + c] = pinot_cell_from_vt(t, mut rec.glyphs, r, c)
+                c += 1u64
+            }
+        } else {
+            let words: [u64] = t.row_cell_dirty(r)
+            let wi: u64 = 0u64
+            while wi < words.len() {
+                let w: u64 = words[wi]
+                while w != 0u64 {
+                    let bit: u64 = w.trailing_zeros()
+                    let c: u64 = (wi << 6u64) + bit
+                    if c < cols.to_u64() {
+                        let idx: u64 = r * cols.to_u64() + c
+                        let old_c: PinotCell = rec.spatial_curr[idx]
+                        let new_c: PinotCell = pinot_cell_from_vt(t, mut rec.glyphs, r, c)
+                        if new_c != old_c {
+                            // Behavioral spinner check for single-width same-style overwrites
+                            if new_c.width == 1u8 && old_c.glyph != 0u32 && old_c.glyph != new_c.glyph
+                                && old_c.fg == new_c.fg && old_c.bg == new_c.bg && old_c.attrs == new_c.attrs {
+                                let skey: u64 = new_c.fg.to_u64() | (new_c.bg.to_u64() << 24u64) | (new_c.attrs.to_u64() << 48u64)
+                                let txt: str = rec.glyphs.resolve(new_c.glyph)
+                                match rec.spinner.observe(mut rec.glyphs, buf_id, r.to_u32(), c.to_u32(), skey, new_c.glyph, txt, now_us) {
+                                    .AbsorbedZeroBytes => {
+                                        // Steady state 0 B: keep promoted spinner glyph pinned
+                                        next_grid[idx] = old_c
+                                    },
+                                    .Promoted(sgid) => {
+                                        let pc: PinotCell = PinotCell { glyph: sgid, ..new_c }
+                                        next_grid[idx] = pc
+                                        any_mutated = true
+                                    },
+                                    .PassThrough | .Retired => {
+                                        next_grid[idx] = new_c
+                                        any_mutated = true
+                                    },
+                                }
+                            } else {
+                                next_grid[idx] = new_c
+                                any_mutated = true
+                            }
+                        }
+                    }
+                    w = w & (w - 1u64)
+                }
+                wi += 1u64
+            }
+        }
+        r += 1u64
+    }
+    t.clear_dirty()
+
+    // Zero-cost silence / fake-damage invariance: emit 0 bytes!
+    if !any_mutated && moves.len() == 0u64 {
+        rec.last_live_wire_bytes = 0u64
+        return 0u64
+    }
+
+    // Build reversible BeatOp (prefer SpatialRotate + residual XOR on single full-width scroll)
+    let ops: Vec<BeatOp> = Vec.new<BeatOp>()
+    let live_bytes: u64 = 0u64
+    if !resized && moves.len() == 1u64 && moves[0u64].full_width {
+        let mv: vt.ScrollMove = moves[0u64]
+        let rotated: Vec<PinotCell> = Vec.with_capacity<PinotCell>(total)
+        let ri: u64 = 0u64
+        while ri < total { rotated.push(rec.spatial_curr[ri]); ri += 1u64 }
+        rotate_rows_circular(mut rotated, rows.to_u64(), cols.to_u64(), mv.top_row.to_u64(), mv.bottom_row.to_u64(), mv.delta_rows)
+        let residual: Vec<u8> = encode_spatial_xor(rotated, next_grid)
+        live_bytes = residual.len() + 8u64
+        ops.push(.SpatialRotate { top: mv.top_row.to_u16(), bot: mv.bottom_row.to_u16(), k: mv.delta_rows, residual: move residual })
+    } else {
+        let step_xor: Vec<u8> = encode_spatial_xor(rec.spatial_curr, next_grid)
+        if step_xor.len() == 0u64 && !resized {
+            rec.last_live_wire_bytes = 0u64
+            return 0u64
+        }
+        live_bytes = step_xor.len()
+        ops.push(.SpatialXor { delta: move step_xor })
+    }
+
+    // Two-buffer cascade (`spatial_kf` + `spatial_curr`, > 50% promotion to Full Keyframe `M.0`)
+    let blank: Vec<PinotCell> = Vec.filled<PinotCell>(total, PinotCell.empty())
+    let direct: Vec<u8> = encode_spatial_xor(rec.spatial_kf, next_grid)
+    let flags: u8 = FLAG_LIVE_STEP
+    let diff_from_kf: Vec<u8> = Vec.new<u8>()
+    let kf_snapshot: Vec<u8> = Vec.new<u8>()
+
+    let promote_kf: bool = rec.kf_major == 0u32 || resized || (2u64 * direct.len() > rec.kf_rle_len)
+    if promote_kf {
+        rec.kf_major += 1u32
+        rec.kf_minor = 0u32
+        let snap: Vec<u8> = encode_spatial_xor(blank, next_grid)
+        rec.kf_rle_len = snap.len()
+        rec.spatial_kf = Vec.with_capacity<PinotCell>(total)
+        let ki: u64 = 0u64
+        while ki < total { rec.spatial_kf.push(next_grid[ki]); ki += 1u64 }
+        let _freed: u64 = rec.glyphs.on_full_keyframe(next_grid)
+        rec.stream_bytes_since_anchor = 0u64
+        flags = FLAG_KEYFRAME | (if resized { FLAG_RESIZE_BARRIER } else { 0u8 })
+        kf_snapshot = move snap
+    } else {
+        rec.stream_bytes_since_anchor += live_bytes
+        if direct.len() < rec.stream_bytes_since_anchor {
+            flags = FLAG_DIFFERENTIAL
+            diff_from_kf = move direct
+            rec.stream_bytes_since_anchor = 0u64
+        }
+    }
+
+    rec.spatial_curr = move next_grid
+    let cur: vt.Cursor = t.cursor()
+    rec.beats.push(BeatRecord {
+        beat,
+        flags,
+        kf_major: rec.kf_major,
+        kf_minor: rec.kf_minor,
+        rows,
+        cols,
+        cursor_row: cur.row.to_u16(),
+        cursor_col: cur.col.to_u16(),
+        active_thalt: rec.active_thalt,
+        diff_from_kf: move diff_from_kf,
+        kf_snapshot: move kf_snapshot,
+        ops: move ops,
+    })
+    rec.last_live_wire_bytes = live_bytes
+    live_bytes
+}
+
+/// Promote the final beat of a `>= 64 KiB` chunk with no keyframe into Spare Keyframe `M.1`
+/// (preserving all reversible `ops` and freeing ZERO glyph slots).
+pub fn PinotRecorder.promote_spare_keyframe(mut rec: PinotRecorder) -> bool {
+    if rec.beats.len() == 0u64 { return false }
+    let last_i: u64 = rec.beats.len() - 1u64
+    if (rec.beats[last_i].flags & FLAG_KEYFRAME) != 0u8 { return false }
+    rec.kf_minor += 1u32
+    let blank: Vec<PinotCell> = Vec.filled<PinotCell>(rec.spatial_curr.len(), PinotCell.empty())
+    rec.beats[last_i].kf_snapshot = encode_spatial_xor(blank, rec.spatial_curr)
+    rec.beats[last_i].flags = rec.beats[last_i].flags | FLAG_KEYFRAME | FLAG_SPARE_KEYFRAME
+    rec.beats[last_i].kf_minor = rec.kf_minor
+    true
+}
+
+/// Bidirectional Pinot v8 player: steps forward and rewinds backward using self-inverse ops.
+pub struct PinotPlayer {
+    pub rows: u16,
+    pub cols: u16,
+    pub grid: Vec<PinotCell>,
+    pub beat_idx: i64 = -1i64,
+}
+
+pub fn PinotPlayer.new(rows: u16, cols: u16) -> PinotPlayer {
+    PinotPlayer {
+        rows,
+        cols,
+        grid: Vec.filled<PinotCell>(rows.to_u64() * cols.to_u64(), PinotCell.empty()),
+    }
+}
+
+priv fn apply_beat_ops(mut grid: [PinotCell], rows: u64, cols: u64, ops: [BeatOp], forward: bool) fails { Error } {
+    let n: u64 = ops.len()
+    let step: u64 = 0u64
+    while step < n {
+        let idx: u64 = if forward { step } else { n - 1u64 - step }
+        match ops[idx] {
+            .SpatialXor { delta } => {
+                apply_spatial_xor(mut grid, delta)?
+            },
+            .SpatialRotate { top, bot, k, residual } => {
+                if forward {
+                    rotate_rows_circular(mut grid, rows, cols, top.to_u64(), bot.to_u64(), k)
+                    apply_spatial_xor(mut grid, residual)?
+                } else {
+                    apply_spatial_xor(mut grid, residual)?
+                    rotate_rows_circular(mut grid, rows, cols, top.to_u64(), bot.to_u64(), 0i32 - k)
+                }
+            },
+            .SubBeat { is_run: _, payload } => {
+                apply_spatial_xor(mut grid, payload)?
+            },
+            .LogicalLine { .. } => {},
+            .ThaltSwitch { .. } => {},
+        }
+        step += 1u64
+    }
+}
+
+pub fn PinotPlayer.step_forward(mut p: PinotPlayer, beats: [BeatRecord]) -> bool fails { Error } {
+    let next: i64 = p.beat_idx + 1i64
+    if next < 0i64 || next.to_u64() >= beats.len() { return false }
+    let b: BeatRecord = beats[next.to_u64()]
+    if b.rows != p.rows || b.cols != p.cols {
+        p.rows = b.rows
+        p.cols = b.cols
+        p.grid = Vec.filled<PinotCell>(b.rows.to_u64() * b.cols.to_u64(), PinotCell.empty())
+    }
+    apply_beat_ops(mut p.grid, p.rows.to_u64(), p.cols.to_u64(), b.ops, true)?
+    p.beat_idx = next
+    true
+}
+
+pub fn PinotPlayer.step_backward(mut p: PinotPlayer, beats: [BeatRecord]) -> bool fails { Error } {
+    if p.beat_idx < 0i64 || p.beat_idx.to_u64() >= beats.len() { return false }
+    let b: BeatRecord = beats[p.beat_idx.to_u64()]
+    apply_beat_ops(mut p.grid, p.rows.to_u64(), p.cols.to_u64(), b.ops, false)?
+    p.beat_idx -= 1i64
+    true
+}

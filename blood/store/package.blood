@@ -1,0 +1,7 @@
+Package {
+    name: "backmux.store"
+    caps: []
+    deps: [
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

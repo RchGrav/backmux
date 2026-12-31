@@ -1,0 +1,354 @@
+/// C11 ABI exports for `ZoomPeek`, `PaneMenu`, and `AgyDelivery` (`bm_zoom_*`, `bm_pane_menu_*`, `bm_agy_*`).
+namespace backmux.cabi
+
+priv fn cstr_opt_to_str(cs: Option<std.ffi.CStr>) -> str {
+    let parsed: Option<str> = match cs {
+        .Some(c) => try { Option.Some(c.to_str()?) } catch { std.Malformed { .. } => Option.None },
+        .None => Option.None,
+    }
+    parsed ?? ""
+}
+
+priv fn write_cstr_buf(dst: Option<std.ffi.MutPtr<u8>>, cap: u64, value: str) needs { std.Unsafe } {
+    if cap == 0u64 { return }
+    match dst {
+        .None => {},
+        .Some(p) => {
+            if std.ffi.MutPtr.is_null(p) { return }
+            let b: [u8] = std.bytes.of_str(value)
+            let n: u64 = if b.len() < cap - 1u64 { b.len() } else { cap - 1u64 }
+            let i: u64 = 0u64
+            while i < n {
+                std.ffi.MutPtr.write_at(p, i, b[i])
+                i += 1u64
+            }
+            std.ffi.MutPtr.write_at(p, n, 0u8)
+        },
+    }
+}
+
+priv fn copy_str_slice(s: str, mut out_buf: [u8]) -> u64 {
+    if out_buf.len() == 0u64 { return 0u64 }
+    let b: [u8] = std.bytes.of_str(s)
+    let n: u64 = if b.len() < out_buf.len() - 1u64 { b.len() } else { out_buf.len() - 1u64 }
+    let i: u64 = 0u64
+    while i < n { out_buf[i] = b[i]; i += 1u64 }
+    out_buf[n] = 0u8
+    n
+}
+
+@export("bm_zoom_peek_open")
+pub fn c_zoom_peek_open() -> u64 {
+    match std.hot.try_box_new_shared(backmux.console.ZoomPeek.new()) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_zoom_peek_close")
+pub fn c_zoom_peek_close(h: u64) {
+    if h != 0u64 { let _ = std.hot.try_box_drop<backmux.console.ZoomPeek>(h) }
+}
+
+@export("bm_zoom_active")
+pub fn c_zoom_active(h: u64) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box<backmux.console.ZoomPeek, bool>(h, |z| z.zoomed_id.len() > 0u64) ?? false
+}
+
+@export("bm_blood_zoom_pane_id_copy")
+pub fn c_zoom_pane_id_copy(h: u64, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 { return 0u64 }
+    let s: str = std.hot.try_with_box<backmux.console.ZoomPeek, str>(h, |z| z.zoomed_id.clone()) ?? ""
+    copy_str_slice(s, mut out_buf)
+}
+
+@export("bm_zoom_toggle")
+pub fn c_zoom_toggle(
+    h: u64,
+    target_id: Option<std.ffi.CStr>,
+    current_focus_id: Option<std.ffi.CStr>,
+    allow_single: bool,
+    restore_focus: Option<std.ffi.MutPtr<u8>>,
+    cap: u64,
+) -> i8 {
+    if h == 0u64 { return -1i8 }
+    let tid: str = cstr_opt_to_str(target_id)
+    let cid: str = cstr_opt_to_str(current_focus_id)
+    let (st, ret) = std.hot.try_with_box_mut<backmux.console.ZoomPeek, (i8, str)>(h, |mut z| {
+        z.toggle_zoom(tid, cid, allow_single)
+    }) ?? (-1i8, "")
+    provide { std.Unsafe } { write_cstr_buf(restore_focus, cap, ret) }
+    st
+}
+
+@export("bm_zoom_exit")
+pub fn c_zoom_exit(h: u64, restore_focus: Option<std.ffi.MutPtr<u8>>, cap: u64) -> bool {
+    if h == 0u64 { return false }
+    let (ok, ret) = std.hot.try_with_box_mut<backmux.console.ZoomPeek, (bool, str)>(h, |mut z| {
+        z.exit_zoom()
+    }) ?? (false, "")
+    provide { std.Unsafe } { write_cstr_buf(restore_focus, cap, ret) }
+    ok
+}
+
+@export("bm_zoom_follow")
+pub fn c_zoom_follow(h: u64, pane_id: Option<std.ffi.CStr>) {
+    if h == 0u64 { return }
+    let pid: str = cstr_opt_to_str(pane_id)
+    let _ = std.hot.try_with_box_mut<backmux.console.ZoomPeek, bool>(h, |mut z| {
+        z.follow_zoom(pid); true
+    })
+}
+
+@export("bm_zoom_on_pane_gone")
+pub fn c_zoom_on_pane_gone(h: u64, pane_id: Option<std.ffi.CStr>, restore_focus: Option<std.ffi.MutPtr<u8>>, cap: u64) -> bool {
+    if h == 0u64 { return false }
+    let pid: str = cstr_opt_to_str(pane_id)
+    let (exited, ret) = std.hot.try_with_box_mut<backmux.console.ZoomPeek, (bool, str)>(h, |mut z| {
+        z.on_pane_gone(pid)
+    }) ?? (false, "")
+    provide { std.Unsafe } { write_cstr_buf(restore_focus, cap, ret) }
+    exited
+}
+
+@export("bm_zoom_bar_has")
+pub fn c_zoom_bar_has(h: u64, pane_id: Option<std.ffi.CStr>) -> bool {
+    if h == 0u64 { return false }
+    let pid: str = cstr_opt_to_str(pane_id)
+    std.hot.try_with_box<backmux.console.ZoomPeek, bool>(h, |z| z.has_bar_pane(pid)) ?? false
+}
+
+@export("bm_zoom_bar_toggle")
+pub fn c_zoom_bar_toggle(h: u64, pane_id: Option<std.ffi.CStr>) -> bool {
+    if h == 0u64 { return false }
+    let pid: str = cstr_opt_to_str(pane_id)
+    std.hot.try_with_box_mut<backmux.console.ZoomPeek, bool>(h, |mut z| z.toggle_bar_pane(pid)) ?? false
+}
+
+@export("bm_zoom_bar_count")
+pub fn c_zoom_bar_count(h: u64) -> u8 {
+    if h == 0u64 { return 0u8 }
+    std.hot.try_with_box<backmux.console.ZoomPeek, u8>(h, |z| {
+        if z.bar_panes.len() > 255u64 { 255u8 } else { z.bar_panes.len().to_u8() }
+    }) ?? 0u8
+}
+
+@export("bm_blood_zoom_bar_at_copy")
+pub fn c_zoom_bar_at_copy(h: u64, index: u8, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 { return 0u64 }
+    let s: str = std.hot.try_with_box<backmux.console.ZoomPeek, str>(h, |z| {
+        if index.to_u64() < z.bar_panes.len() { z.bar_panes[index.to_u64()].clone() } else { "" }
+    }) ?? ""
+    copy_str_slice(s, mut out_buf)
+}
+
+@export("bm_zoom_panel_click")
+pub fn c_zoom_panel_click(h: u64, pane_id: Option<std.ffi.CStr>, now_ms: i64) -> bool {
+    if h == 0u64 { return false }
+    let pid: str = cstr_opt_to_str(pane_id)
+    std.hot.try_with_box_mut<backmux.console.ZoomPeek, bool>(h, |mut z| z.panel_click(pid, now_ms)) ?? false
+}
+
+@export("bm_pane_menu_open")
+pub fn c_pane_menu_open(
+    h: u64,
+    pane_id: Option<std.ffi.CStr>,
+    title: Option<std.ffi.CStr>,
+    flags: u8,
+    free_slot: i16,
+    row: i16,
+    col: i16,
+) {
+    if h == 0u64 { return }
+    let pid: str = cstr_opt_to_str(pane_id)
+    let ttl: str = cstr_opt_to_str(title)
+    let _ = std.hot.try_with_box_mut<backmux.console.ZoomPeek, bool>(h, |mut z| {
+        z.open_menu(pid, ttl, flags, free_slot, row, col); true
+    })
+}
+
+@export("bm_pane_menu_close")
+pub fn c_pane_menu_close(h: u64) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.ZoomPeek, bool>(h, |mut z| { z.close_menu(); true })
+}
+
+@export("bm_pane_menu_is_open")
+pub fn c_pane_menu_is_open(h: u64) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box<backmux.console.ZoomPeek, bool>(h, |z| z.menu_open) ?? false
+}
+
+@export("bm_blood_pane_menu_title_copy")
+pub fn c_pane_menu_title_copy(h: u64, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 { return 0u64 }
+    let s: str = std.hot.try_with_box<backmux.console.ZoomPeek, str>(h, |z| z.menu_title.clone()) ?? ""
+    copy_str_slice(s, mut out_buf)
+}
+
+@export("bm_blood_pane_menu_target_id_copy")
+pub fn c_pane_menu_target_id_copy(h: u64, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 { return 0u64 }
+    let s: str = std.hot.try_with_box<backmux.console.ZoomPeek, str>(h, |z| z.menu_pane_id.clone()) ?? ""
+    copy_str_slice(s, mut out_buf)
+}
+
+@export("bm_pane_menu_target_slot")
+pub fn c_pane_menu_target_slot(h: u64) -> i16 {
+    if h == 0u64 { return -1i16 }
+    std.hot.try_with_box<backmux.console.ZoomPeek, i16>(h, |z| z.menu_target_slot) ?? -1i16
+}
+
+@export("bm_pane_menu_count")
+pub fn c_pane_menu_count(h: u64) -> u8 {
+    if h == 0u64 { return 0u8 }
+    std.hot.try_with_box<backmux.console.ZoomPeek, u8>(h, |z| z.menu_items.len().to_u8()) ?? 0u8
+}
+
+@export("bm_blood_pane_menu_label_copy")
+pub fn c_pane_menu_label_copy(h: u64, index: u8, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 { return 0u64 }
+    let s: str = std.hot.try_with_box<backmux.console.ZoomPeek, str>(h, |z| {
+        if index.to_u64() < z.menu_items.len() { z.menu_items[index.to_u64()].label.clone() } else { "" }
+    }) ?? ""
+    copy_str_slice(s, mut out_buf)
+}
+
+@export("bm_pane_menu_usable")
+pub fn c_pane_menu_usable(h: u64, index: u8) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box<backmux.console.ZoomPeek, bool>(h, |z| {
+        index.to_u64() < z.menu_items.len() && z.menu_items[index.to_u64()].usable
+    }) ?? false
+}
+
+@export("bm_pane_menu_action")
+pub fn c_pane_menu_action(h: u64, index: u8) -> u8 {
+    if h == 0u64 { return backmux.console.MENU_ACT_NONE }
+    std.hot.try_with_box<backmux.console.ZoomPeek, u8>(h, |z| {
+        if index.to_u64() < z.menu_items.len() { z.menu_items[index.to_u64()].action } else { backmux.console.MENU_ACT_NONE }
+    }) ?? backmux.console.MENU_ACT_NONE
+}
+
+@export("bm_pane_menu_selected")
+pub fn c_pane_menu_selected(h: u64) -> u8 {
+    if h == 0u64 { return 0u8 }
+    std.hot.try_with_box<backmux.console.ZoomPeek, u8>(h, |z| z.menu_sel) ?? 0u8
+}
+
+@export("bm_pane_menu_set_selected")
+pub fn c_pane_menu_set_selected(h: u64, sel: u8) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.ZoomPeek, bool>(h, |mut z| {
+        if sel.to_u64() < z.menu_items.len() && z.menu_items[sel.to_u64()].usable {
+            z.menu_sel = sel
+        }
+        true
+    })
+}
+
+@export("bm_pane_menu_place")
+pub fn c_pane_menu_place(
+    h: u64,
+    arows: u16,
+    tcols: u16,
+    py: Option<std.ffi.MutPtr<u16>>,
+    px: Option<std.ffi.MutPtr<u16>>,
+    ph: Option<std.ffi.MutPtr<u16>>,
+    pw: Option<std.ffi.MutPtr<u16>>,
+) {
+    if h == 0u64 { return }
+    let (oy, ox, oh, ow) = std.hot.try_with_box<backmux.console.ZoomPeek, (u16, u16, u16, u16)>(h, |z| {
+        z.place_menu(arows, tcols)
+    }) ?? (0u16, 0u16, 0u16, 0u16)
+    provide { std.Unsafe } {
+        match py { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, oy) }, .None => {} }
+        match px { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, ox) }, .None => {} }
+        match ph { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, oh) }, .None => {} }
+        match pw { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, ow) }, .None => {} }
+    }
+}
+
+@export("bm_pane_menu_key")
+pub fn c_pane_menu_key(
+    h: u64,
+    key: [u8],
+    out_close: Option<std.ffi.MutPtr<bool>>,
+) -> u8 {
+    if h == 0u64 { return backmux.console.MENU_ACT_NONE }
+    let (act, closed) = std.hot.try_with_box_mut<backmux.console.ZoomPeek, (u8, bool)>(h, |mut z| {
+        z.menu_key(key)
+    }) ?? (backmux.console.MENU_ACT_NONE, false)
+    provide { std.Unsafe } {
+        match out_close { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, closed) }, .None => {} }
+    }
+    act
+}
+
+// --- Antigravity CLI mid-turn Alt+M delivery detector (`bm_agy_submit` / `bm_agy_update`) ---
+
+@export("bm_agy_submit")
+pub fn c_agy_submit(header: Option<std.ffi.CStr>, screen: Option<std.ffi.CStr>) -> u64 {
+    let hdr: str = cstr_opt_to_str(header)
+    let scr: str = cstr_opt_to_str(screen)
+    let now_ns: u64 = std.perf.now_ns()
+    let d: backmux.console.AgyDelivery = backmux.console.AgyDelivery.new(hdr, scr, now_ns)
+    match std.hot.try_box_new_shared(move d) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_agy_update")
+pub fn c_agy_update(slot_ptr: Option<std.ffi.MutPtr<u64>>, screen: Option<std.ffi.CStr>) -> bool {
+    let p: std.ffi.MutPtr<u64> = match slot_ptr {
+        .Some(mp) => mp,
+        .None => return false,
+    }
+    if std.ffi.MutPtr.is_null(p) { return false }
+    let h: u64 = 0u64
+    provide { std.Unsafe } { h = std.ffi.MutPtr.read(p) }
+    if h == 0u64 { return false }
+    let has_screen: bool = match screen { .Some(_) => true, .None => false }
+    let now_ns: u64 = std.perf.now_ns()
+    let within_2s: bool = std.hot.try_with_box<backmux.console.AgyDelivery, bool>(h, |d| {
+        now_ns >= d.submitted_ns && (now_ns - d.submitted_ns) < 2_000_000_000u64
+    }) ?? false
+    let send: bool = has_screen && within_2s
+    if send {
+        let scr: str = cstr_opt_to_str(screen)
+        let matched: bool = std.hot.try_with_box<backmux.console.AgyDelivery, bool>(h, |d| {
+            d.matches(scr)
+        }) ?? false
+        if !matched { return false }
+    }
+    provide { std.Unsafe } { std.ffi.MutPtr.write(p, 0u64) }
+    let _ = std.hot.try_box_drop<backmux.console.AgyDelivery>(h)
+    send
+}
+
+@export("bm_blood_agy_submit_expired")
+pub fn c_agy_submit_expired(header: Option<std.ffi.CStr>, screen: Option<std.ffi.CStr>) -> u64 {
+    let hdr: str = cstr_opt_to_str(header)
+    let scr: str = cstr_opt_to_str(screen)
+    let now_ns: u64 = std.perf.now_ns()
+    let past_ns: u64 = if now_ns > 3_000_000_000u64 { now_ns - 3_000_000_000u64 } else { 0u64 }
+    let d: backmux.console.AgyDelivery = backmux.console.AgyDelivery.new(hdr, scr, past_ns)
+    match std.hot.try_box_new_shared(move d) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_blood_agy_matches")
+pub fn c_agy_matches(h: u64, screen: Option<std.ffi.CStr>) -> bool {
+    if h == 0u64 { return false }
+    let scr: str = cstr_opt_to_str(screen)
+    std.hot.try_with_box<backmux.console.AgyDelivery, bool>(h, |d| d.matches(scr)) ?? false
+}
+
+@export("bm_blood_agy_free")
+pub fn c_agy_free(h: u64) {
+    if h != 0u64 { let _ = std.hot.try_box_drop<backmux.console.AgyDelivery>(h) }
+}

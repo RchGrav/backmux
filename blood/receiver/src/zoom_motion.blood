@@ -1,0 +1,182 @@
+/// Pure-Blood port of `crates/backmux-app/src/zoom_motion.rs` (FluiTTY 1.0 RC2 §5 & §8.2):
+/// `C^1`-continuous Hermite zoom pose & maximize policy (`KeepResolution` vs `FitApplication`).
+namespace backmux.receiver
+
+pub const ZOOM_POLICY_KEEP_RESOLUTION: u8 = 0u8
+pub const ZOOM_POLICY_FIT_APPLICATION: u8 = 1u8
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ZoomRect {
+    pub r0: i32 = 0i32,
+    pub c0: i32 = 0i32,
+    pub r1: i32 = 0i32,
+    pub c1: i32 = 0i32,
+}
+
+pub fn ZoomRect.cols(r: ZoomRect) -> u16 {
+    let d: i32 = r.c1 - r.c0
+    if d < 1i32 { 1u16 } else { d.to_u16() }
+}
+
+pub fn ZoomRect.rows(r: ZoomRect) -> u16 {
+    let d: i32 = r.r1 - r.r0
+    if d < 1i32 { 1u16 } else { d.to_u16() }
+}
+
+@derive(Copy)
+struct Hermite1D {
+    p0: f64 = 0.0f64,
+    v0: f64 = 0.0f64,
+    p1: f64 = 0.0f64,
+}
+
+priv fn hermite_eval(h: Hermite1D, elapsed_ms: f64, duration_ms: f64) -> (f64, f64) {
+    if duration_ms <= 0.0f64 || elapsed_ms >= duration_ms {
+        return (h.p1, 0.0f64)
+    }
+    if elapsed_ms <= 0.0f64 {
+        return (h.p0, h.v0)
+    }
+    let u_raw: f64 = elapsed_ms / duration_ms
+    let u: f64 = if u_raw < 0.0f64 { 0.0f64 } else if u_raw > 1.0f64 { 1.0f64 } else { u_raw }
+    let u2: f64 = u * u
+    let u3: f64 = u2 * u
+    let h00: f64 = 2.0f64 * u3 - 3.0f64 * u2 + 1.0f64
+    let h10: f64 = u3 - 2.0f64 * u2 + u
+    let h01: f64 = -2.0f64 * u3 + 3.0f64 * u2
+    let m0: f64 = h.v0 * duration_ms
+    let pos: f64 = h00 * h.p0 + h10 * m0 + h01 * h.p1
+    let dh00: f64 = 6.0f64 * u2 - 6.0f64 * u
+    let dh10: f64 = 3.0f64 * u2 - 4.0f64 * u + 1.0f64
+    let dh01: f64 = -6.0f64 * u2 + 6.0f64 * u
+    let vel: f64 = (dh00 * h.p0 + dh10 * m0 + dh01 * h.p1) / duration_ms
+    (pos, vel)
+}
+
+priv fn round_i32(v: f64) -> i32 {
+    if v >= 0.0f64 { (v + 0.5f64).floor().to_i32() } else { (v - 0.5f64).ceil().to_i32() }
+}
+
+pub struct ZoomMotion {
+    pub policy: u8 = ZOOM_POLICY_FIT_APPLICATION,
+    pub pane_id: str = "",
+    tracks: [Hermite1D; 4],
+    pub target: ZoomRect = ZoomRect {},
+    pub start_ms: i64 = 0i64,
+    pub duration_ms: f64 = 0.0f64,
+    pub active: bool = false,
+    pub pending_settle: bool = false,
+}
+
+pub fn ZoomMotion.new(policy: u8) -> ZoomMotion {
+    ZoomMotion {
+        policy: if policy == 1u8 { 1u8 } else { 0u8 },
+        tracks: [Hermite1D {}; 4],
+    }
+}
+
+pub fn ZoomMotion.set_policy(mut z: ZoomMotion, policy: u8) {
+    z.policy = if policy == 1u8 { 1u8 } else { 0u8 }
+}
+
+pub fn ZoomMotion.cancel(mut z: ZoomMotion) {
+    z.active = false
+    z.pending_settle = false
+    z.pane_id = ""
+}
+
+pub fn ZoomMotion.begin(
+    mut z: ZoomMotion,
+    pane_id: str,
+    from_if_idle: ZoomRect,
+    target: ZoomRect,
+    now_ms: i64,
+    duration_ms: f64,
+) {
+    if pane_id.len() == 0u64 {
+        z.cancel()
+        return
+    }
+    let targets: [f64; 4] = [
+        target.r0.to_f64(),
+        target.c0.to_f64(),
+        target.r1.to_f64(),
+        target.c1.to_f64(),
+    ]
+    if z.active && z.pane_id == pane_id {
+        let elapsed: f64 = if now_ms > z.start_ms { (now_ms - z.start_ms).to_f64() } else { 0.0f64 }
+        let i: u64 = 0u64
+        while i < 4u64 {
+            let (p_cur, v_cur) = hermite_eval(z.tracks[i], elapsed, z.duration_ms)
+            z.tracks[i] = Hermite1D { p0: p_cur, v0: v_cur, p1: targets[i] }
+            i += 1u64
+        }
+    } else {
+        let starts: [f64; 4] = [
+            from_if_idle.r0.to_f64(),
+            from_if_idle.c0.to_f64(),
+            from_if_idle.r1.to_f64(),
+            from_if_idle.c1.to_f64(),
+        ]
+        let i: u64 = 0u64
+        while i < 4u64 {
+            z.tracks[i] = Hermite1D { p0: starts[i], v0: 0.0f64, p1: targets[i] }
+            i += 1u64
+        }
+    }
+    z.pane_id = pane_id.clone()
+    z.target = target
+    z.start_ms = now_ms
+    z.duration_ms = if duration_ms > 0.0f64 { duration_ms } else { 0.0f64 }
+    let same_pose: bool = !z.active && from_if_idle == target
+    z.active = z.duration_ms > 0.0f64 && !same_pose
+    z.pending_settle = true
+}
+
+pub fn ZoomMotion.sample_f64(z: ZoomMotion, now_ms: i64) -> ([f64; 4], [f64; 4]) {
+    let elapsed: f64 = if now_ms > z.start_ms { (now_ms - z.start_ms).to_f64() } else { 0.0f64 }
+    let (p0, v0) = hermite_eval(z.tracks[0u64], elapsed, z.duration_ms)
+    let (p1, v1) = hermite_eval(z.tracks[1u64], elapsed, z.duration_ms)
+    let (p2, v2) = hermite_eval(z.tracks[2u64], elapsed, z.duration_ms)
+    let (p3, v3) = hermite_eval(z.tracks[3u64], elapsed, z.duration_ms)
+    ([p0, p1, p2, p3], [v0, v1, v2, v3])
+}
+
+pub fn ZoomMotion.sample(mut z: ZoomMotion, now_ms: i64) -> Option<ZoomRect> {
+    if !z.active { return .None }
+    let elapsed: f64 = if now_ms > z.start_ms { (now_ms - z.start_ms).to_f64() } else { 0.0f64 }
+    if elapsed >= z.duration_ms {
+        z.active = false
+        return .None
+    }
+    let (p0, _) = hermite_eval(z.tracks[0u64], elapsed, z.duration_ms)
+    let (p1, _) = hermite_eval(z.tracks[1u64], elapsed, z.duration_ms)
+    let (p2, _) = hermite_eval(z.tracks[2u64], elapsed, z.duration_ms)
+    let (p3, _) = hermite_eval(z.tracks[3u64], elapsed, z.duration_ms)
+    .Some(ZoomRect { r0: round_i32(p0), c0: round_i32(p1), r1: round_i32(p2), c1: round_i32(p3) })
+}
+
+pub fn ZoomMotion.take_settled_fit(mut z: ZoomMotion, cur_cols: u16, cur_rows: u16) -> Option<(u16, u16)> {
+    if z.active || !z.pending_settle { return .None }
+    z.pending_settle = false
+    if z.policy == ZOOM_POLICY_KEEP_RESOLUTION { return .None }
+    let cols: u16 = z.target.cols()
+    let rows: u16 = z.target.rows()
+    if cols == cur_cols && rows == cur_rows { return .None }
+    .Some((cols, rows))
+}
+
+test "zoom_motion C1 hermite retarget and settle policy" {
+    let zm: ZoomMotion = ZoomMotion.new(ZOOM_POLICY_FIT_APPLICATION)
+    let a: ZoomRect = ZoomRect { r0: 0i32, c0: 0i32, r1: 12i32, c1: 40i32 }
+    let b: ZoomRect = ZoomRect { r0: 0i32, c0: 0i32, r1: 24i32, c1: 80i32 }
+    zm.begin("abc", a, b, 1000i64, 200.0f64)
+    assert zm.active
+    let mid: ZoomRect = zm.sample(1100i64) ?? ZoomRect {}
+    assert mid.c1 == 60i32 && mid.r1 == 18i32
+    assert zm.sample(1200i64) is .None
+    assert !zm.active
+    assert zm.take_settled_fit(40u16, 12u16) == .Some((80u16, 24u16))
+    assert zm.take_settled_fit(40u16, 12u16) is .None
+}

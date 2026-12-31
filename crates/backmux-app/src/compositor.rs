@@ -41,23 +41,24 @@ struct Wait {
 
 impl Wait {
     fn timeout(&self) -> c_int {
-        let mut delay = (self.refresh >= 0).then_some(self.refresh);
-        // These timers expire strictly after their final displayed millisecond.
-        for due in [self.scroll, self.flash, self.bus, self.approval] {
-            if due >= 0 && delay.is_none_or(|d| due < d) {
-                delay = Some(due + 1);
-            }
+        let now_ms = if self.requested_zone > 0 { monotonic_ms() } else { 0 };
+        unsafe {
+            crate::blood_abi::bm_compositor_wait_timeout(
+                self.refresh,
+                self.scroll,
+                self.link,
+                self.flash,
+                self.chat,
+                self.hold,
+                self.bus,
+                self.approval,
+                self.effect,
+                self.motion,
+                self.requested_zone,
+                self.zone_deadline,
+                now_ms,
+            )
         }
-        for due in [self.link, self.chat, self.hold, self.effect, self.motion] {
-            if due >= 0 {
-                delay = Some(delay.map_or(due, |d| d.min(due)));
-            }
-        }
-        if self.requested_zone > 0 {
-            let z = (self.zone_deadline - monotonic_ms()).max(0);
-            delay = Some(delay.map_or(z, |d| d.min(z)));
-        }
-        delay.map_or(-1, |d| d.min(c_int::MAX as i64) as c_int)
     }
 }
 

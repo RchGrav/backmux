@@ -1,16 +1,16 @@
-//! Backmux executable. The platform linker supplies the startup code.
-//! Exporting the C ABI entry preserves argv bytes, signal dispositions and
-//! closed descriptors until Backmux handles them.
+//! Backmux executable. Blood (`blood/cabi/src/entry.blood`) owns `main` and
+//! core state machines; this crate supplies the Rust host callbacks, C ABI
+//! integration glue, and unit tests exercising the Blood exports.
 extern crate backmux;
 
 mod agy;
 mod bar;
-mod bar_spot;
 mod bar_menu;
+mod bar_spot;
+mod blood_abi;
 #[cfg(unix)]
 mod broker_tap;
 mod cell;
-mod live_rows;
 #[cfg(feature = "ai")]
 mod changes;
 mod chat;
@@ -22,56 +22,56 @@ mod compositor;
 mod execution;
 mod features;
 mod feedback;
-pub mod fluitty;
 mod fill;
-mod fixed_id;
 mod float_mgr;
 mod float_shelf;
+pub mod fluitty;
 #[cfg(feature = "api-core")]
 mod help;
 mod identity;
-#[cfg(feature = "ai")]
-mod launcher;
-mod links;
-mod message;
-mod receipts;
-#[cfg(any(not(feature = "ai"), not(feature = "web"), not(feature = "fx")))]
-mod stubs;
-mod terminal_messages;
-#[cfg(feature = "ai")]
-mod todo;
-#[cfg(feature = "web")]
-mod web_server;
 #[cfg(all(not(test), feature = "api-core"))]
 mod launch;
+#[cfg(feature = "ai")]
+mod launcher;
 #[cfg(all(not(test), feature = "api-core"))]
 mod layout;
+mod links;
+mod live_rows;
 #[cfg(all(not(test), feature = "api-core"))]
 mod log_reader;
 #[cfg(all(not(test), feature = "api-core"))]
+mod machines;
+mod message;
+#[cfg(all(not(test), feature = "api-core"))]
 mod pane_launch;
+mod pipe_lines;
+mod prefix_picker;
 #[cfg(all(not(test), feature = "api-core"))]
 mod process;
 mod pty_msg;
+mod receipts;
 mod record_index;
 #[cfg(all(not(test), feature = "api-core"))]
 mod recordings;
 #[cfg(all(not(test), feature = "monty"))]
 mod script;
 #[cfg(all(not(test), feature = "api-core"))]
-mod machines;
-mod pipe_lines;
-mod prefix_picker;
-#[cfg(all(not(test), feature = "api-core"))]
 mod settings;
-#[cfg(all(not(test), feature = "api-core"))]
-mod workspace;
+#[cfg(any(not(feature = "ai"), not(feature = "web"), not(feature = "fx")))]
+mod stubs;
+mod terminal_messages;
+#[cfg(feature = "ai")]
+mod todo;
+mod viewport;
 #[cfg(feature = "fx")]
 mod watermark;
+#[cfg(feature = "web")]
+mod web_server;
+#[cfg(all(not(test), feature = "api-core"))]
+mod workspace;
 mod zones;
 mod zoom_motion;
 mod zoom_peek;
-mod viewport;
 
 #[no_mangle]
 pub extern "C" fn bm_console_use_fifo() -> bool {
@@ -79,22 +79,12 @@ pub extern "C" fn bm_console_use_fifo() -> bool {
 }
 
 fn password_prompt(question: &[u8]) -> bool {
-    question
-        .windows(8)
-        .any(|word| word.eq_ignore_ascii_case(b"password"))
+    unsafe { blood_abi::bm_blood_password_prompt(question.as_ptr(), question.len()) }
 }
 
-#[cfg(not(test))]
 mod entry {
     use libc::{c_char, c_int};
     use std::ffi::CStr;
-
-    extern "C" {
-        fn backmux_platform_init_resolver() -> c_int;
-        fn backmux_cli_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
-        #[cfg(feature = "api-core")]
-        fn backmux_show_help(topic: *const c_char) -> c_int;
-    }
 
     const RC_SHOW_HELP: c_int = 1000;
 
@@ -169,60 +159,71 @@ mod entry {
     }
 
     #[no_mangle]
-    unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
-        if backmux_platform_init_resolver() != 0 {
-            eprintln!("backmux: failed to initialize the static name resolver");
-            return 1;
-        }
-        // SSH_ASKPASS runs before the CLI acquires any other resources.
+    pub unsafe extern "C" fn bm_rust_try_askpass(argc: c_int, argv_raw: u64) -> c_int {
         let from = libc::getenv(c"BACKMUX_ASKPASS".as_ptr());
-        if argc == 2 && !from.is_null() {
+        if argc == 2 && !from.is_null() && argv_raw != 0 {
+            let argv = argv_raw as *mut *mut c_char;
             return askpass(from, *argv.add(1));
         }
-        // Keep files opened by the CLI from taking a closed standard descriptor.
+        -1
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bm_rust_sanitize_stdio_and_locale() {
         for fd in 0..=2 {
             if libc::fcntl(fd, libc::F_GETFD) == -1
                 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBADF)
             {
-                let mode = if fd == 0 {
-                    libc::O_RDONLY
-                } else {
-                    libc::O_WRONLY
-                };
+                let mode = if fd == 0 { libc::O_RDONLY } else { libc::O_WRONLY };
                 let opened = libc::open(c"/dev/null".as_ptr(), mode);
                 if opened >= 0 && opened != fd {
                     libc::close(opened);
                 }
             }
         }
-        backmux::executable::capture_startup_self_bin();
         #[cfg(unix)]
-        {
-            for loc in [c"C.UTF-8", c"UTF-8", c"en_US.UTF-8", c""] {
-                let p = libc::setlocale(libc::LC_CTYPE, loc.as_ptr());
-                if !p.is_null() {
-                    let cs = libc::nl_langinfo(libc::CODESET);
-                    if !cs.is_null()
-                        && CStr::from_ptr(cs)
-                            .to_bytes()
-                            .eq_ignore_ascii_case(b"UTF-8")
-                    {
-                        break;
-                    }
+        for loc in [c"C.UTF-8", c"UTF-8", c"en_US.UTF-8", c""] {
+            let p = libc::setlocale(libc::LC_CTYPE, loc.as_ptr());
+            if !p.is_null() {
+                let cs = libc::nl_langinfo(libc::CODESET);
+                if !cs.is_null()
+                    && CStr::from_ptr(cs)
+                        .to_bytes()
+                        .eq_ignore_ascii_case(b"UTF-8")
+                {
+                    break;
                 }
             }
         }
-        #[cfg(feature = "api-core")]
-        {
-            if argc == 1
-                && CStr::from_ptr(*argv).to_bytes() == backmux::api::launch::WORKER.as_bytes()
-            {
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bm_rust_capture_self_bin() {
+        backmux::executable::capture_startup_self_bin();
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bm_rust_try_worker(argc: c_int, argv_raw: u64) -> c_int {
+        #[cfg(all(not(test), feature = "api-core"))]
+        if argc == 1 && argv_raw != 0 {
+            let argv = argv_raw as *mut *mut c_char;
+            let arg0 = CStr::from_ptr(*argv).to_bytes();
+            if arg0 == backmux::api::launch::WORKER.as_bytes() {
                 return super::launch::worker();
             }
             #[cfg(feature = "monty")]
-            if argc == 1 && CStr::from_ptr(*argv).to_bytes() == backmux::api::script::WORKER.as_bytes() {
+            if arg0 == backmux::api::script::WORKER.as_bytes() {
                 return super::script::worker();
             }
+        }
+        let _ = (argc, argv_raw);
+        -1
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bm_rust_init_services() {
+        #[cfg(all(not(test), feature = "api-core"))]
+        {
             #[cfg(feature = "monty")]
             let _ = backmux::api::script::install_worker(super::script::start);
             let _ = backmux::api::launch::install_worker(super::launch::start);
@@ -241,59 +242,134 @@ mod entry {
             #[cfg(all(feature = "web", feature = "fx"))]
             let _ = backmux::web::install_behavior_renderer(super::fluitty::render_archive);
         }
-        if argc >= 2 {
-            let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();
-            if arg(1) == b"export" {
-                if (2..argc as usize).any(|i| matches!(arg(i), b"-h" | b"--help")) {
-                    extern "C" { fn backmux_show_help(topic: *const c_char) -> c_int; }
-                    return backmux_show_help(*argv.add(1));
-                }
-                let args: Vec<_> = (2..argc as usize)
-                    .map(|i| String::from_utf8_lossy(arg(i)).into_owned())
-                    .collect();
-                return backmux::export::run_cli(&args).unwrap_or_else(|e| {
-                    eprintln!("backmux: {e}");
-                    1
-                });
-            }
-            if matches!(arg(1), b"todo" | b"issue" | b"provider" | b"models" | b"api" | b"web" | b"peer" | b"_bmux_relay")
-                || (arg(1) == b"acp" && argc >= 3 && arg(2) == b"test")
-                || (arg(1) == b"console" && argc >= 3 && arg(2) == b"search")
-            {
-                #[cfg(not(feature = "api-core"))]
-                {
-                    let name = String::from_utf8_lossy(arg(1));
-                    eprintln!("backmux: '{name}' is not enabled in this build.");
-                    return 1;
-                }
-                #[cfg(feature = "api-core")]
-                {
-                    let skip_help = arg(1) == b"_bmux_relay"
-                        || (arg(1) == b"peer" && argc >= 3 && arg(2) == b"_stdio");
-                    if !skip_help
-                        && (2..argc as usize)
-                            .take_while(|&i| arg(i) != b"--")
-                            .any(|i| matches!(arg(i), b"-h" | b"--help"))
-                    {
-                        return backmux_show_help(*argv.add(1));
-                    }
-                    let args: Vec<_> = (1..argc as usize)
-                        .map(|i| String::from_utf8_lossy(arg(i)).into_owned())
-                        .collect();
-                    return backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
-                        eprintln!("backmux: {e}");
-                        1
-                    });
-                }
-            }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bm_rust_run_export_cli(argc: c_int, argv_raw: u64) -> c_int {
+        if argc < 2 || argv_raw == 0 {
+            return 1;
         }
-        backmux_cli_main(argc, argv)
+        let argv = argv_raw as *mut *mut c_char;
+        let args: Vec<_> = (2..argc as usize)
+            .map(|i| CStr::from_ptr(*argv.add(i)).to_string_lossy().into_owned())
+            .collect();
+        backmux::export::run_cli(&args).unwrap_or_else(|e| {
+            eprintln!("backmux: {e}");
+            1
+        })
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bm_rust_run_operations_cli(argc: c_int, argv_raw: u64) -> c_int {
+        if argc < 2 || argv_raw == 0 {
+            return 1;
+        }
+        let argv = argv_raw as *mut *mut c_char;
+        #[cfg(not(feature = "api-core"))]
+        {
+            let name = CStr::from_ptr(*argv.add(1)).to_string_lossy();
+            eprintln!("backmux: '{name}' is not enabled in this build.");
+            1
+        }
+        #[cfg(feature = "api-core")]
+        {
+            let args: Vec<_> = (1..argc as usize)
+                .map(|i| CStr::from_ptr(*argv.add(i)).to_string_lossy().into_owned())
+                .collect();
+            backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
+                eprintln!("backmux: {e}");
+                1
+            })
+        }
+    }
+
+    /// Executable entry point: delegates immediately to Blood's `bm_blood_main`.
+    #[cfg(not(test))]
+    #[no_mangle]
+    unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
+        super::blood_abi::bm_blood_main(argc, argv as usize as u64)
+    }
+
+    // In `cargo test`, C host objects are not linked; satisfy `BackmuxHost` externs.
+    #[cfg(test)]
+    #[no_mangle]
+    extern "C" fn backmux_platform_init_resolver() -> c_int {
+        0
+    }
+    #[cfg(test)]
+    #[no_mangle]
+    extern "C" fn backmux_cli_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
+        0
+    }
+    #[cfg(test)]
+    #[no_mangle]
+    extern "C" fn backmux_show_help(_topic: *const c_char) -> c_int {
+        0
     }
 }
 
-#[test]
-fn askpass_only_answers_password_questions() {
-    assert!(password_prompt(b"user@host's PaSsWoRd: "));
-    assert!(!password_prompt(b"Enter passphrase for key"));
-    assert!(!password_prompt(b"Continue connecting?"));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn askpass_only_answers_password_questions() {
+        assert!(password_prompt(b"user@host's PaSsWoRd: "));
+        assert!(!password_prompt(b"Enter passphrase for key"));
+        assert!(!password_prompt(b"Continue connecting?"));
+    }
+
+    #[test]
+    fn blood_bt_selftest_and_vault_roundtrip() {
+        let mut beat = 0u64;
+        assert_eq!(unsafe { blood_abi::bm_blood_bt_selftest(&mut beat) }, 0);
+        assert_eq!(beat, 1_382_400);
+
+        let mid = b"test-machine-id-0123456789abcdef";
+        let user = b"rich";
+        let salt = [7u8; 16];
+        let nonce = [9u8; 24];
+        let pt = b"sk-ant-api03-super-secret-token";
+        let mut blob = [0u8; 256];
+        let mut blob_len = 0u64;
+        let rc = unsafe {
+            blood_abi::bm_blood_vault_seal(
+                mid.as_ptr(),
+                mid.len(),
+                501,
+                user.as_ptr(),
+                user.len(),
+                salt.as_ptr(),
+                salt.len(),
+                nonce.as_ptr(),
+                nonce.len(),
+                pt.as_ptr(),
+                pt.len(),
+                blob.as_mut_ptr(),
+                blob.len(),
+                &mut blob_len,
+            )
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(&blob[..4], b"BMV1");
+
+        let mut out = [0u8; 256];
+        let mut out_len = 0u64;
+        let rc_open = unsafe {
+            blood_abi::bm_blood_vault_open(
+                mid.as_ptr(),
+                mid.len(),
+                501,
+                user.as_ptr(),
+                user.len(),
+                blob.as_ptr(),
+                blob_len as usize,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+            )
+        };
+        assert_eq!(rc_open, 0);
+        assert_eq!(&out[..out_len as usize], pt);
+    }
 }

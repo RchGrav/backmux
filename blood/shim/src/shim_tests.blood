@@ -1,0 +1,191 @@
+/// Deterministic unit tests for `backmux.shim` (`Thin Shim Law`, `PNSTRM02` framing,
+/// offline spool + WSS takeover catch-up, Display Mode 1–3 topology, OAuth localhost
+/// reverse-tunnel extraction, and Guided Zero-Friction Networking).
+namespace backmux.shim
+
+test "shim blocks nested full backmux double launch" {
+    // Active shim MUST reject launching full `backmux` or `bloodmux` TUI/workspace
+    let bad1: [str; 1] = ["backmux"]
+    let blocked1: bool = false
+    validate_shim_child_argv(101u64, bad1, true) catch {
+        e => {
+            assert e.code == 4001u16
+            assert e.kind is .NestedFullBackmuxForbidden
+            blocked1 = true
+        }
+    }
+    assert blocked1
+
+    let bad2: [str; 2] = ["/usr/local/bin/backmux", "open"]
+    let blocked2: bool = false
+    validate_shim_child_argv(101u64, bad2, true) catch {
+        e => {
+            assert e.code == 4001u16
+            blocked2 = true
+        }
+    }
+    assert blocked2
+
+    // Allowed: normal shells, AI harnesses, `backmux-shim`, and headless CLI subcommands
+    let ok1: [str; 1] = ["/bin/zsh"]
+    validate_shim_child_argv(101u64, ok1, true)?
+    let ok2: [str; 2] = ["backmux", "todo"]
+    validate_shim_child_argv(101u64, ok2, true)?
+    let ok3: [str; 1] = ["backmux-shim"]
+    validate_shim_child_argv(101u64, ok3, true)?
+}
+
+test "shim pnstrm02 zero byte silence and wss takeover catchup" {
+    let argv: [str; 1] = ["zsh"]
+    let s: ShimSession = ShimSession.new(77u64, 24u16, 80u16, argv, true, "secret-session-token-77")?
+    assert s.child_title == "zsh"
+    assert !s.ssh_detached
+
+    // Beat 1: real PTY output -> emits PNSTRM02 frame seq 1
+    let f1: Option<Vec<u8>> = s.ingest_pty_and_beat(std.bytes.of_str("hello shim\r\n"), 1u64)
+    assert f1 is .Some(_)
+    match move f1 {
+        .Some(pkt) => {
+            let dec: DecodedStreamFrame = decode_pnstrm02_frame(pkt)?
+            assert dec.session_id == 77u64
+            assert dec.version == 2u8
+            assert dec.frame.seq == 1u64
+            assert dec.frame.beat == 1u64
+            assert (dec.frame.flags & backmux.pinot.FLAG_LIVE_STEP) != 0u8
+        },
+        .None => assert false,
+    }
+
+    // Beat 2: silent idle beat -> 0 B wire emission
+    let empty: [u8; 0] = []
+    let f2: Option<Vec<u8>> = s.ingest_pty_and_beat(empty, 2u64)
+    assert f2 is .None
+
+    // Beats 3 & 4 buffered offline while client is disconnected
+    let f3: Option<Vec<u8>> = s.ingest_pty_and_beat(std.bytes.of_str("line 2\r\n"), 3u64)
+    let f4: Option<Vec<u8>> = s.ingest_pty_and_beat(std.bytes.of_str("line 3\r\n"), 4u64)
+    assert f3 is .Some(_)
+    assert f4 is .Some(_)
+    assert s.spool.len() == 3u64
+
+    // Bad takeover token must fail with TakeoverTokenMismatch (4004)
+    let rejected: bool = false
+    let _bad: Vec<Vec<u8>> = s.takeover_wss(9u64, "wrong-token", 1u64) catch {
+        e => {
+            assert e.code == 4004u16
+            assert e.kind is .TakeoverTokenMismatch
+            rejected = true
+            Vec.new<Vec<u8>>()
+        }
+    }
+    assert rejected
+    assert !s.ssh_detached
+
+    // Valid takeover detaches SSH, keeps process alive, and replays missed seq 2 & 3 in order
+    let catchup: Vec<Vec<u8>> = s.takeover_wss(9u64, "secret-session-token-77", 1u64)?
+    assert s.ssh_detached
+    assert s.alive
+    assert catchup.len() == 2u64
+    let c0: DecodedStreamFrame = decode_pnstrm02_frame(catchup[0u64])?
+    let c1: DecodedStreamFrame = decode_pnstrm02_frame(catchup[1u64])?
+    assert c0.frame.seq == 2u64
+    assert c1.frame.seq == 3u64
+}
+
+test "shim display mode exclusivity and multi attach" {
+    let argv: [str; 1] = ["claude"]
+    let s: ShimSession = ShimSession.new(88u64, 48u16, 160u16, argv, true, "tok88")?
+
+    // Single client in Mode 1 drives upstream PTY resize
+    let r1: Option<(u16, u16)> = s.attach_client(1u64, .ResizeToViewport, 30u16, 100u16)?
+    assert r1 == .Some((30u16, 100u16))
+    assert s.term.rows() == 30u64 && s.term.cols() == 100u64
+
+    // Attaching a 2nd client while Mode 1 is active MUST fail with ExclusiveResizeDenied (4006)
+    let denied: bool = false
+    let _r2: Option<(u16, u16)> = s.attach_client(2u64, .BehavioralResize, 40u16, 78u16) catch {
+        e => {
+            assert e.code == 4006u16
+            assert e.kind is .ExclusiveResizeDenied
+            denied = true
+            .None
+        }
+    }
+    assert denied
+
+    // Switch client 1 to Mode 2 (LowerLeftPinning) and attach client 2 in Mode 3 (BehavioralResize)
+    let r1b: Option<(u16, u16)> = s.attach_client(1u64, .LowerLeftPinning, 24u16, 80u16)?
+    let r2b: Option<(u16, u16)> = s.attach_client(2u64, .BehavioralResize, 40u16, 78u16)?
+    assert r1b is .None
+    assert r2b is .None
+    // Canonical VT stays untouched at 30x100 while both clients project independently
+    assert s.term.rows() == 30u64 && s.term.cols() == 100u64
+    assert s.clients.len() == 2u64
+}
+
+test "shim oauth localhost callback tunnel extraction" {
+    let url1: str = "https://auth.example.com/authorize?client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&scope=openid"
+    let spec1: OAuthTunnelSpec = detect_oauth_tunnel(5u64, url1)?
+    assert spec1.callback_host == "127.0.0.1"
+    assert spec1.callback_port == 1455u16
+    assert spec1.callback_path == "/auth/callback"
+
+    let url2: str = "https://auth.example.com/oauth?redirect_uri=http://localhost:8765/cb&state=1"
+    let spec2: OAuthTunnelSpec = detect_oauth_tunnel(5u64, url2)?
+    assert spec2.callback_host == "127.0.0.1"
+    assert spec2.callback_port == 8765u16
+    assert spec2.callback_path == "/cb"
+
+    // Non-loopback redirect_uri must be rejected
+    let rejected: bool = false
+    let _bad: OAuthTunnelSpec = detect_oauth_tunnel(5u64, "https://auth.example.com/oauth?redirect_uri=https://evil.example.com/cb") catch {
+        e => {
+            assert e.code == 4011u16
+            assert e.kind is .InvalidOAuthCallbackUrl
+            rejected = true
+            OAuthTunnelSpec { auth_url: "", callback_host: "", callback_port: 0u16, callback_path: "" }
+        }
+    }
+    assert rejected
+}
+
+test "net wizard recommends short lease ip acme and haproxy" {
+    assert recommend_net_route(NetProfile { needs_internet: false, behind_existing_lb: false, same_lan_only: false }) is .LocalhostZeroConfig
+    assert recommend_net_route(NetProfile { needs_internet: false, behind_existing_lb: false, same_lan_only: true }) is .LanSpake2Pairing
+    assert recommend_net_route(NetProfile { needs_internet: true, behind_existing_lb: false, same_lan_only: false }) is .ExposedIpShortLeaseAcme
+    assert recommend_net_route(NetProfile { needs_internet: true, behind_existing_lb: true, same_lan_only: false }) is .HaProxyReverseProxy
+
+    // IPv4 short-lease ACME plan
+    let plan4: ShortLeaseAcmePlan = plan_exposed_ip_short_lease_acme("203.0.113.42", 443u16, 8443u16, 8080u16)?
+    assert plan4.ip_kind is .Ipv4
+    assert plan4.https_url == "https://203.0.113.42"
+    assert plan4.lease_hours == 144u64
+    assert plan4.renew_after_hours == 96u64
+    assert plan4.probe_url == "http://203.0.113.42/.well-known/backmux-http01"
+    assert plan4.steps.len() == 5u64
+
+    // IPv6 short-lease ACME plan brackets address automatically
+    let plan6: ShortLeaseAcmePlan = plan_exposed_ip_short_lease_acme("2001:db8::42", 9443u16, 8443u16, 8080u16)?
+    assert plan6.ip_kind is .Ipv6
+    assert plan6.https_url == "https://[2001:db8::42]:9443"
+
+    // Port 80 is reserved for HTTP-01
+    let port80_err: bool = false
+    let _p80: ShortLeaseAcmePlan = plan_exposed_ip_short_lease_acme("203.0.113.42", 80u16, 8443u16, 8080u16) catch {
+        e => {
+            assert e.code == 4031u16
+            assert e.kind is .ReservedHttp01Port
+            port80_err = true
+            plan4
+        }
+    }
+    assert port80_err
+
+    // HAProxy configs + LAN pairing code
+    let tcp_cfg: str = generate_haproxy_config(.TcpPassthrough, "203.0.113.42", 443u16, 8443u16)?
+    assert tcp_cfg.len() > 80u64
+    let http_cfg: str = generate_haproxy_config(.HttpWssTerminate, "203.0.113.42", 443u16, 8443u16)?
+    assert http_cfg.len() > 100u64
+    let code: str = format_lan_pairing_code(0x1234_5678_9ABC_DEF0u64)
+    assert code.len() == 13u64
+}

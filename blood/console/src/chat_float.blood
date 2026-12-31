@@ -1,0 +1,88 @@
+/// Exact clean-room Blood port of Backmux's floating Chat window (`src/console/chat.c`):
+/// `<self> chat -> <target> ·   ◇  -  ×`, message history (`ST_PEER`/`ST_YOU`), `[ > ]` input,
+/// and `[ ] Assist  Ctrl-S  Tab To  Enter Send  Esc Back ◢` footer.
+namespace backmux.console
+
+pub struct ChatLine {
+    pub sender: str,
+    pub time_hm: str,
+    pub status: str, // "delivered", "sending", "failed", ""
+    pub text: str,
+    pub is_self: bool = false,
+}
+
+pub struct ChatFloatOpts {
+    pub self_name: str,
+    pub target_name: str,
+    pub focused: bool = true,
+    pub assist: bool = false,
+    pub draft: str = "",
+}
+
+/// Draw the authentic floating Chat window (`chat.c`) inside `win`.
+pub fn draw_chat_float(mut s: Surface, win: FloatWin, opts: ChatFloatOpts, msgs: [ChatLine]) {
+    if win.w < 20u64 || win.h < 6u64 { return }
+    let title: str = "${opts.self_name} chat -> ${opts.target_name} \u{00B7}"
+    draw_float_title(mut s, win, title, opts.focused, "")
+
+    let footer_y: i64 = win.y + win.h.to_i64() - 1i64
+    let input_y: i64 = footer_y - 1i64
+    let rule_y: i64 = input_y - 1i64
+    let body_top: i64 = win.y + 1i64
+    let body_h: u64 = if rule_y > body_top { (rule_y - body_top).to_u64() } else { 0u64 }
+
+    // Body (`ST_BODY`: fg=252+1=253, bg=235+1=236)
+    s.fill_rect(body_top, win.x, body_h, win.w, 253u32, 236u32, 0u16)
+
+    // Render newest messages bottom-aligned above `rule_y`
+    let cur_y: i64 = rule_y - 1i64
+    let mi: i64 = msgs.len().to_i64() - 1i64
+    while mi >= 0i64 && cur_y >= body_top {
+        let m: ChatLine = msgs[mi.to_u64()]
+        // Wrap message body text (1 line for concise messages, 2 lines if wider than `win.w - 3`)
+        let max_w: u64 = if win.w > 4u64 { win.w - 3u64 } else { 1u64 }
+        if m.text.len() > max_w && cur_y >= body_top + 1i64 {
+            let cut: u64 = max_w
+            while cut > 1u64 && m.text.byte(cut) != 32u8 { cut -= 1u64 }
+            if cut <= 1u64 { cut = max_w }
+            let tail_start: u64 = if m.text.byte(cut) == 32u8 { cut + 1u64 } else { cut }
+            let _ = s.put_str(cur_y, win.x + 2i64, max_w, m.text[tail_start..m.text.len()], 253u32, 236u32, 0u16)
+            cur_y -= 1i64
+            let _ = s.put_str(cur_y, win.x + 2i64, max_w, m.text[0u64..cut], 253u32, 236u32, 0u16)
+            cur_y -= 1i64
+        } else {
+            let _ = s.put_str(cur_y, win.x + 2i64, max_w, m.text, 253u32, 236u32, 0u16)
+            cur_y -= 1i64
+        }
+        if cur_y >= body_top {
+            let sfg: u32 = if m.is_self { 111u32 } else { 151u32 } // ST_YOU=110, ST_PEER=150
+            let used: u64 = s.put_str(cur_y, win.x + 1i64, win.w - 2u64, m.sender, sfg, 236u32, ATTR_BOLD)
+            let meta: str = if m.status.len() > 0u64 { "  ${m.time_hm} \u{00B7} ${m.status}" } else { "  ${m.time_hm}" }
+            let rem: u64 = if win.w > used + 2u64 { win.w - used - 2u64 } else { 0u64 }
+            let _ = s.put_str(cur_y, win.x + 1i64 + used.to_i64(), rem, meta, 246u32, 236u32, 0u16)
+            cur_y -= 1i64
+        }
+        mi -= 1i64
+    }
+
+    // Rule row (`─` across width)
+    let rx: u64 = 0u64
+    while rx < win.w {
+        s.put_cp(rule_y, win.x + rx.to_i64(), 0x2500u32, 245u32, 236u32, 0u16)
+        rx += 1u64
+    }
+
+    // Input row (`ST_INPUT`: fg=255+1=256, bg=238+1=239)
+    s.fill_rect(input_y, win.x, 1u64, win.w, 256u32, 239u32, 0u16)
+    let _ = s.put_str(input_y, win.x, 5u64, "[ > ]", 247u32, 239u32, 0u16)
+    if win.w > 6u64 && opts.draft.len() > 0u64 {
+        let _ = s.put_str(input_y, win.x + 6i64, win.w - 6u64, opts.draft, 256u32, 239u32, 0u16)
+    }
+
+    // Footer row (`[ ] Assist  Ctrl-S  Tab To  Enter Send  Esc Back ◢`)
+    s.fill_rect(footer_y, win.x, 1u64, win.w, 246u32, 236u32, 0u16)
+    let box_txt: str = if opts.assist { "[x] Assist" } else { "[ ] Assist" }
+    let hint: str = "${box_txt}  Ctrl-S  Tab To  Enter Send  Esc Back"
+    let _ = s.put_str(footer_y, win.x + 1i64, if win.w > 3u64 { win.w - 3u64 } else { 1u64 }, hint, 246u32, 236u32, 0u16)
+    s.put_cp(footer_y, win.x + win.w.to_i64() - 1i64, 0x25E2u32, 247u32, 236u32, 0u16) // ◢ resize corner
+}

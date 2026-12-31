@@ -1,0 +1,146 @@
+/// C11 ABI exports for pure-Blood SVG Braille watermarks (`backmux.watermark`)
+/// and linear-`Secret` `BMV1` vault + Aho-Corasick masking (`backmux.vault`).
+namespace backmux.cabi
+
+/// Total byte size of 16 Braille masks (`sum(2 * r * r for r = 1..=16) = 2992`).
+pub const WATERMARK_MASKS_TOTAL: u64 = 2992u64
+
+/// Rasterize an SVG document into 16 Braille masks (`rows = 1..=16`, concatenated in order)
+/// using pure-Blood `Artwork.parse` (with halftone contour reconstruction & Pillow BOX resampling).
+/// Returns `0` on success, `-1` if SVG could not be parsed or `out_masks.len() < 2992`.
+@export("bm_blood_watermark_braille_svg")
+pub fn c_watermark_braille_svg(
+    svg_utf8: [u8],
+    mut out_masks: [u8],
+    mut out_has_natural: u8,
+    mut out_natural: u64,
+) -> i32 {
+    if out_masks.len() < WATERMARK_MASKS_TOTAL { return -1i32 }
+    let svg: str = std.text.from_utf8_lossy(svg_utf8)
+    let art: backmux.watermark.Artwork = match backmux.watermark.Artwork.parse(svg) {
+        .Some(a) => a,
+        .None => return -1i32,
+    }
+    let logo: backmux.watermark.Logo = backmux.watermark.Logo.from_artwork(art)
+    match logo.natural {
+        .Some(n) => { out_has_natural = 1u8; out_natural = n },
+        .None => { out_has_natural = 0u8; out_natural = 0u64 },
+    }
+    let off: u64 = 0u64
+    let r: u64 = 0u64
+    while r < logo.masks.len() {
+        let m: [u8] = logo.masks[r].view_of()
+        let i: u64 = 0u64
+        while i < m.len() {
+            out_masks[off + i] = m[i]
+            i += 1u64
+        }
+        off += m.len()
+        r += 1u64
+    }
+    0i32
+}
+
+/// Convert xterm 256-color index into packed `0x00RRGGBB` matching `indexed_rgb.h`.
+@export("bm_blood_indexed_rgb")
+pub fn c_indexed_rgb(idx: u8) -> u32 {
+    let rgb: [u8; 3] = backmux.watermark.indexed_rgb(idx)
+    (rgb[0u64].to_u32() << 16u32) | (rgb[1u64].to_u32() << 8u32) | rgb[2u64].to_u32()
+}
+
+/// Seal a `BMV1` vault blob using Blood's linear `std.crypto.Secret<[u8; 32]>` key derivation
+/// (`HKDF-SHA256`) + `HChaCha20` + `XChaCha20-Poly1305`.
+/// Writes sealed blob into `out_buf` and stores its length in `out_len`. Returns `0` on success.
+@export("bm_blood_vault_seal")
+pub fn c_vault_seal(
+    machine_id: [u8],
+    uid: u32,
+    username: [u8],
+    salt_in: [u8],
+    nonce_in: [u8],
+    plaintext: [u8],
+    mut out_buf: [u8],
+    mut out_len: u64,
+) -> i32 {
+    if salt_in.len() != 16u64 || nonce_in.len() != 24u64 { return -1i32 }
+    let salt: [u8; 16] = [0u8; 16]
+    let i: u64 = 0u64
+    while i < 16u64 { salt[i] = salt_in[i]; i += 1u64 }
+    let nonce: [u8; 24] = [0u8; 24]
+    i = 0u64
+    while i < 24u64 { nonce[i] = nonce_in[i]; i += 1u64 }
+    let mid: str = std.text.from_utf8_lossy(machine_id)
+    let acct: backmux.vault.AccountIdentity = backmux.vault.AccountIdentity {
+        uid,
+        username: std.text.from_utf8_lossy(username),
+    }
+    let key: std.crypto.Secret<[u8; 32]> = try {
+        backmux.vault.derive_vault_key(mid, acct, salt)?
+    } catch {
+        backmux.vault.VaultError.InvalidArg => return -2i32,
+        backmux.vault.VaultError.Io => return -2i32,
+        backmux.vault.VaultError.DecryptionFailed => return -2i32,
+        backmux.vault.VaultError.Corrupt => return -2i32,
+        backmux.vault.VaultError.CryptoInternal => return -2i32,
+    }
+    let sealed: Option<Vec<u8>> = try {
+        Option.Some(backmux.vault.seal_bmv1(key, salt, nonce, plaintext)?)
+    } catch {
+        backmux.vault.VaultError.InvalidArg => Option.None,
+        backmux.vault.VaultError.Io => Option.None,
+        backmux.vault.VaultError.DecryptionFailed => Option.None,
+        backmux.vault.VaultError.Corrupt => Option.None,
+        backmux.vault.VaultError.CryptoInternal => Option.None,
+    }
+    std.crypto.Secret.wipe(move key)
+    match move sealed {
+        .None => -3i32,
+        .Some(blob) => {
+            if blob.len() > out_buf.len() { return -4i32 }
+            let k: u64 = 0u64
+            while k < blob.len() { out_buf[k] = blob[k]; k += 1u64 }
+            out_len = blob.len()
+            0i32
+        },
+    }
+}
+
+/// Open a `BMV1` vault blob using Blood's linear `std.crypto.Secret<[u8; 32]>` key derivation.
+/// Writes decrypted plaintext into `out_buf` and stores its length in `out_len`. Returns `0` on success.
+@export("bm_blood_vault_open")
+pub fn c_vault_open(
+    machine_id: [u8],
+    uid: u32,
+    username: [u8],
+    blob: [u8],
+    mut out_buf: [u8],
+    mut out_len: u64,
+) -> i32 {
+    let mid: str = std.text.from_utf8_lossy(machine_id)
+    let acct: backmux.vault.AccountIdentity = backmux.vault.AccountIdentity {
+        uid,
+        username: std.text.from_utf8_lossy(username),
+    }
+    let pt: Vec<u8> = try {
+        backmux.vault.open_bmv1(mid, acct, blob)?
+    } catch {
+        backmux.vault.VaultError.InvalidArg => return -1i32,
+        backmux.vault.VaultError.Io => return -1i32,
+        backmux.vault.VaultError.DecryptionFailed => return -1i32,
+        backmux.vault.VaultError.Corrupt => return -1i32,
+        backmux.vault.VaultError.CryptoInternal => return -1i32,
+    }
+    if pt.len() > out_buf.len() { return -2i32 }
+    let k: u64 = 0u64
+    while k < pt.len() { out_buf[k] = pt[k]; k += 1u64 }
+    out_len = pt.len()
+    0i32
+}
+
+/// Pure-Blood `bt` behavioral transport self-test / benchmark entry (`bt` §T1–§T3).
+@export("bm_blood_bt_selftest")
+pub fn c_bt_selftest(mut out_beat: u64) -> i32 {
+    let pos: bt.BeatPosition = bt.beat_divmod(86_400_000_000_000u64)
+    out_beat = pos.beat
+    if pos.beat == 1_382_400u64 && pos.offset_ns == 0u64 { 0i32 } else { -1i32 }
+}

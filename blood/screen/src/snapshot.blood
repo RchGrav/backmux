@@ -1,0 +1,453 @@
+namespace backmux.screen
+
+// HSNAP1 binary snapshot wire codec, UTF-8 encoding, plain/ruler text,
+// single-row ANSI export, and full terminal repaint sequences.
+// Byte-for-byte compatible with Backmux src/screen/screen.c.
+
+priv const SNAP_MAGIC_LEN: u64 = 8
+priv const SNAP_CELL_BYTES: u64 = 21
+
+pub fn utf8_encode_into(cp_in: u32, mut out: std.bytes.Bytes) -> u64 {
+    let cp = if cp_in > 0x10ffff || (cp_in >= 0xd800 && cp_in <= 0xdfff) { 0xfffdu32 } else { cp_in }
+    if cp < 0x80 {
+        out.push_byte(cp.to_u8())
+        return 1
+    }
+    if cp < 0x800 {
+        out.push_byte((0xc0 | (cp >> 6)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+        return 2
+    }
+    if cp < 0x10000 {
+        out.push_byte((0xe0 | (cp >> 12)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3f)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+        return 3
+    }
+    out.push_byte((0xf0 | (cp >> 18)).to_u8())
+    out.push_byte((0x80 | ((cp >> 12) & 0x3f)).to_u8())
+    out.push_byte((0x80 | ((cp >> 6) & 0x3f)).to_u8())
+    out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+    4
+}
+
+pub fn Screen.snapshot(s: Screen) -> Snapshot {
+    let rows = s.term.rows().to_i64()
+    let cols = s.term.cols().to_i64()
+    let total = (rows * cols).to_u64()
+    let cells: Vec<Cell> = Vec.with_capacity<Cell>(total)
+    let r: i64 = 0
+    while r < rows {
+        let c: i64 = 0
+        while c < cols {
+            cells.push(s.cell_at(r, c))
+            c = c + 1
+        }
+        r = r + 1
+    }
+    let cur = s.term.cursor()
+    let cur_r = std.num.clamp(cur.row.to_i64(), 0, rows - 1).to_u16()
+    let cur_c = std.num.clamp(cur.col.to_i64(), 0, cols - 1).to_u16()
+    Snapshot {
+        rows: rows.to_u16(),
+        cols: cols.to_u16(),
+        cursor_row: cur_r,
+        cursor_col: cur_c,
+        modes: s.modes(),
+        meta: ScreenMeta {},
+        title: s.title(),
+        cells: move cells,
+    }
+}
+
+pub fn Snapshot.serialize(snap: Snapshot) -> Vec<u8> {
+    let title_len = std.num.min(snap.title.len(), 255u64)
+    let ncells = snap.rows.to_u64() * snap.cols.to_u64()
+    let cap = SNAP_MAGIC_LEN + 8 + 2 + 8 + 4 + 1 + 4 + 4 + 2 + title_len + ncells * SNAP_CELL_BYTES
+    let w = std.bytes.Bytes.with_capacity(cap)
+    w.push_str("HSNAP1")
+    w.push_byte(0)
+    w.push_byte(0)
+    w.push_u16_le(snap.rows)
+    w.push_u16_le(snap.cols)
+    w.push_u16_le(snap.cursor_row)
+    w.push_u16_le(snap.cursor_col)
+    let m = snap.modes
+    let mb: u8 = (if m.cursor_visible { 1u8 } else { 0u8 }) |
+        (if m.alt_screen { 2u8 } else { 0u8 }) |
+        (if m.app_cursor_keys { 4u8 } else { 0u8 }) |
+        (if m.app_keypad { 8u8 } else { 0u8 }) |
+        (if m.bracketed_paste { 16u8 } else { 0u8 }) |
+        (if m.focus_report { 32u8 } else { 0u8 }) |
+        (if m.mouse_sgr { 64u8 } else { 0u8 })
+    w.push_byte(mb)
+    w.push_byte(m.mouse)
+    let mt = snap.meta
+    w.push_u64_le(mt.output_seq)
+    w.push_u32_le(mt.idle_ms)
+    let xb: u8 = (if mt.running { 1u8 } else { 0u8 }) |
+        (if mt.has_exit_code { 2u8 } else { 0u8 }) |
+        (if mt.has_mouse { 4u8 } else { 0u8 }) |
+        (if mt.size_by_agent { 8u8 } else { 0u8 })
+    w.push_byte(xb)
+    w.push_u32_le(mt.exit_code.to_u32())
+    w.push_u16_le(mt.mouse_row)
+    w.push_u16_le(mt.mouse_col)
+    w.push_u16_le(title_len.to_u16())
+    let ti: u64 = 0
+    while ti < title_len {
+        w.push_byte(snap.title.byte(ti))
+        ti = ti + 1
+    }
+    let i: u64 = 0
+    while i < ncells {
+        let c = snap.cells[i]
+        w.push_u32_le(c.ch0)
+        w.push_u32_le(c.ch1)
+        w.push_u32_le(c.ch2)
+        w.push_byte(c.width)
+        w.push_byte(c.attrs)
+        w.push_byte(c.flags & (CELL_FG_DEFAULT | CELL_BG_DEFAULT))
+        w.push_byte(c.fg_r)
+        w.push_byte(c.fg_g)
+        w.push_byte(c.fg_b)
+        w.push_byte(c.bg_r)
+        w.push_byte(c.bg_g)
+        w.push_byte(c.bg_b)
+        i = i + 1
+    }
+    std.bytes.Bytes.into_vec(move w)
+}
+
+priv fn read_u16_le(buf: [u8], pos: u64) -> u16 {
+    buf[pos].to_u16() | (buf[pos + 1].to_u16() << 8)
+}
+
+priv fn read_u32_le(buf: [u8], pos: u64) -> u32 {
+    buf[pos].to_u32() |
+    (buf[pos + 1].to_u32() << 8) |
+    (buf[pos + 2].to_u32() << 16) |
+    (buf[pos + 3].to_u32() << 24)
+}
+
+priv fn read_u64_le(buf: [u8], pos: u64) -> u64 {
+    read_u32_le(buf, pos).to_u64() | (read_u32_le(buf, pos + 4).to_u64() << 32)
+}
+
+pub fn Snapshot.parse(buf: [u8]) -> Snapshot fails { Error } {
+    if buf.len() < SNAP_MAGIC_LEN { fail Error.InvalidMagic }
+    if buf[0] != 72 || buf[1] != 83 || buf[2] != 78 || buf[3] != 65 ||
+       buf[4] != 80 || buf[5] != 49 || buf[6] != 0 || buf[7] != 0 {
+        fail Error.InvalidMagic
+    }
+    if buf.len() < 41 { fail Error.Truncated }
+    let rows = read_u16_le(buf, 8)
+    let cols = read_u16_le(buf, 10)
+    let cursor_row = read_u16_le(buf, 12)
+    let cursor_col = read_u16_le(buf, 14)
+    let mb = buf[16]
+    let mouse = buf[17]
+    let output_seq = read_u64_le(buf, 18)
+    let idle_ms = read_u32_le(buf, 26)
+    let xb = buf[30]
+    let exit_code = read_u32_le(buf, 31).to_i32()
+    let mouse_row = read_u16_le(buf, 35)
+    let mouse_col = read_u16_le(buf, 37)
+    let title_len = read_u16_le(buf, 39).to_u64()
+
+    if rows == 0 || cols == 0 || rows > MAX_DIM || cols > MAX_DIM {
+        fail Error.InvalidDimensions
+    }
+    if title_len >= 256 { fail Error.InvalidTitleLen }
+    if 41 + title_len > buf.len() { fail Error.Truncated }
+
+    let tb = std.bytes.Bytes.with_capacity(title_len)
+    tb.push_bytes(buf[41..(41 + title_len)])
+    let title = tb.into_str_lossy()
+    let pos = 41 + title_len
+    let ncells = rows.to_u64() * cols.to_u64()
+    let expected = ncells * SNAP_CELL_BYTES
+    if buf.len() - pos < expected { fail Error.Truncated }
+    if buf.len() - pos > expected { fail Error.TrailingBytes }
+
+    let cells: Vec<Cell> = Vec.with_capacity<Cell>(ncells)
+    let i: u64 = 0
+    while i < ncells {
+        let base = pos + i * SNAP_CELL_BYTES
+        cells.push(Cell {
+            ch0: read_u32_le(buf, base),
+            ch1: read_u32_le(buf, base + 4),
+            ch2: read_u32_le(buf, base + 8),
+            width: buf[base + 12],
+            attrs: buf[base + 13],
+            flags: buf[base + 14],
+            fg_r: buf[base + 15],
+            fg_g: buf[base + 16],
+            fg_b: buf[base + 17],
+            bg_r: buf[base + 18],
+            bg_g: buf[base + 19],
+            bg_b: buf[base + 20],
+            fg_idx: 0,
+            bg_idx: 0,
+        })
+        i = i + 1
+    }
+
+    let clamped_r = if cursor_row >= rows { rows - 1 } else { cursor_row }
+    let clamped_c = if cursor_col >= cols { cols - 1 } else { cursor_col }
+
+    Snapshot {
+        rows,
+        cols,
+        cursor_row: clamped_r,
+        cursor_col: clamped_c,
+        modes: ScreenModes {
+            cursor_visible: (mb & 1) != 0,
+            alt_screen: (mb & 2) != 0,
+            app_cursor_keys: (mb & 4) != 0,
+            app_keypad: (mb & 8) != 0,
+            bracketed_paste: (mb & 16) != 0,
+            focus_report: (mb & 32) != 0,
+            mouse,
+            mouse_sgr: (mb & 64) != 0,
+            sync_output: false,
+        },
+        meta: ScreenMeta {
+            output_seq,
+            idle_ms,
+            running: (xb & 1) != 0,
+            has_exit_code: (xb & 2) != 0,
+            exit_code,
+            has_mouse: (xb & 4) != 0,
+            mouse_row,
+            mouse_col,
+            size_by_agent: (xb & 8) != 0,
+        },
+        title: move title,
+        cells: move cells,
+    }
+}
+
+pub fn Snapshot.row_text(snap: Snapshot, row: i64) -> str {
+    if row < 0 || row >= snap.rows.to_i64() { return "" }
+    let cols = snap.cols.to_u64()
+    let base = row.to_u64() * cols
+    let out = std.bytes.Bytes.new()
+    let keep: u64 = 0
+    let c: u64 = 0
+    while c < cols {
+        let cell = snap.cells[base + c]
+        if cell.width == 0 { c = c + 1; continue }
+        if cell.ch0 == 0 { out.push_byte(32); c = c + 1; continue }
+        utf8_encode_into(cell.ch0, mut out)
+        if cell.ch1 != 0 { utf8_encode_into(cell.ch1, mut out) }
+        if cell.ch2 != 0 { utf8_encode_into(cell.ch2, mut out) }
+        if cell.ch0 != 32 { keep = out.len() }
+        c = c + 1
+    }
+    let trimmed = std.bytes.Bytes.with_capacity(keep)
+    if keep > 0 { trimmed.push_bytes(out.view_of()[0..keep]) }
+    trimmed.into_str_lossy()
+}
+
+priv fn push_padded_int(mut out: std.bytes.Bytes, v: u64, width: u64) {
+    let s = "${v}"
+    let pad = if width > s.len() { width - s.len() } else { 0 }
+    let i: u64 = 0
+    while i < pad { out.push_byte(32); i = i + 1 }
+    out.push_str(s)
+}
+
+pub fn Snapshot.format_text(snap: Snapshot, ruler: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let rows = snap.rows.to_u64()
+    let cols = snap.cols.to_u64()
+    let digits: u64 = if rows > 100 { 3 } else { 2 }
+    if ruler {
+        let p: u64 = 0
+        while p < digits + 1 { out.push_byte(32); p = p + 1 }
+        let c: u64 = 0
+        while c < cols {
+            if c % 10 == 0 { out.push_byte((48 + (c / 10) % 10).to_u8()) } else { out.push_byte(32) }
+            c = c + 1
+        }
+        out.push_byte(10)
+        p = 0
+        while p < digits + 1 { out.push_byte(32); p = p + 1 }
+        c = 0
+        while c < cols {
+            out.push_byte((48 + c % 10).to_u8())
+            c = c + 1
+        }
+        out.push_byte(10)
+    }
+    let r: u64 = 0
+    while r < rows {
+        if ruler {
+            push_padded_int(mut out, r, digits)
+            out.push_byte(124)
+        }
+        out.push_str(snap.row_text(r.to_i64()))
+        out.push_byte(10)
+        r = r + 1
+    }
+    out.into_str_lossy()
+}
+
+priv fn same_pen(a: Cell, b: Cell) -> bool {
+    let kind: u8 = CELL_FG_DEFAULT | CELL_BG_DEFAULT | CELL_FG_INDEXED | CELL_BG_INDEXED
+    a.attrs == b.attrs && (a.flags & kind) == (b.flags & kind) &&
+    a.fg_r == b.fg_r && a.fg_g == b.fg_g && a.fg_b == b.fg_b &&
+    a.bg_r == b.bg_r && a.bg_g == b.bg_g && a.bg_b == b.bg_b &&
+    a.fg_idx == b.fg_idx && a.bg_idx == b.bg_idx
+}
+
+priv fn emit_pen(c: Cell, mut out: std.bytes.Bytes) {
+    out.push_byte(0x1b)
+    out.push_str("[0")
+    if (c.attrs & ATTR_BOLD) != 0 { out.push_str(";1") }
+    if (c.attrs & ATTR_DIM) != 0 { out.push_str(";2") }
+    if (c.attrs & ATTR_ITALIC) != 0 { out.push_str(";3") }
+    if (c.attrs & ATTR_UNDERLINE) != 0 { out.push_str(";4") }
+    if (c.attrs & ATTR_BLINK) != 0 { out.push_str(";5") }
+    if (c.attrs & ATTR_REVERSE) != 0 { out.push_str(";7") }
+    if (c.attrs & ATTR_CONCEAL) != 0 { out.push_str(";8") }
+    if (c.attrs & ATTR_STRIKE) != 0 { out.push_str(";9") }
+    if (c.flags & CELL_FG_INDEXED) != 0 {
+        let idx = c.fg_idx.to_u64()
+        if idx < 8 { out.push_str(";3"); out.push_u64(idx) }
+        else if idx < 16 { out.push_str(";9"); out.push_u64(idx - 8) }
+        else { out.push_str(";38;5;"); out.push_u64(idx) }
+    } else if (c.flags & CELL_FG_DEFAULT) == 0 {
+        out.push_str(";38;2;")
+        out.push_u64(c.fg_r.to_u64())
+        out.push_byte(59)
+        out.push_u64(c.fg_g.to_u64())
+        out.push_byte(59)
+        out.push_u64(c.fg_b.to_u64())
+    }
+    if (c.flags & CELL_BG_INDEXED) != 0 {
+        let idx = c.bg_idx.to_u64()
+        if idx < 8 { out.push_str(";4"); out.push_u64(idx) }
+        else if idx < 16 { out.push_str(";10"); out.push_u64(idx - 8) }
+        else { out.push_str(";48;5;"); out.push_u64(idx) }
+    } else if (c.flags & CELL_BG_DEFAULT) == 0 {
+        out.push_str(";48;2;")
+        out.push_u64(c.bg_r.to_u64())
+        out.push_byte(59)
+        out.push_u64(c.bg_g.to_u64())
+        out.push_byte(59)
+        out.push_u64(c.bg_b.to_u64())
+    }
+    out.push_byte(109)
+}
+
+pub fn Snapshot.row_ansi(snap: Snapshot, row: i64) -> Vec<u8> {
+    if row < 0 || row >= snap.rows.to_i64() { return [] }
+    let cols = snap.cols.to_u64()
+    let base = row.to_u64() * cols
+    let end = cols
+    while end > 0 {
+        let c = snap.cells[base + end - 1]
+        let blank = (c.ch0 == 0 || c.ch0 == 32) && c.width != 0 &&
+            (c.flags & CELL_BG_DEFAULT) != 0 &&
+            (c.attrs & (ATTR_REVERSE | ATTR_UNDERLINE | ATTR_STRIKE)) == 0
+        if !blank { break }
+        end = end - 1
+    }
+    let out = std.bytes.Bytes.new()
+    let has_pen = false
+    let pen_cell = Cell {}
+    let col: u64 = 0
+    while col < end {
+        let c = snap.cells[base + col]
+        if c.width == 0 { col = col + 1; continue }
+        if !has_pen || !same_pen(pen_cell, c) {
+            emit_pen(c, mut out)
+            pen_cell = c
+            has_pen = true
+        }
+        if c.ch0 == 0 {
+            out.push_byte(32)
+        } else {
+            utf8_encode_into(c.ch0, mut out)
+            if c.ch1 != 0 { utf8_encode_into(c.ch1, mut out) }
+            if c.ch2 != 0 { utf8_encode_into(c.ch2, mut out) }
+        }
+        col = col + 1
+    }
+    out.push_byte(0x1b)
+    out.push_str("[0m")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn Snapshot.repaint(snap: Snapshot) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(0x1b); out.push_str("[0m")
+    out.push_byte(0x1b); out.push_str("[H")
+    out.push_byte(0x1b); out.push_str("[2J")
+    let rows = snap.rows.to_u64()
+    let cols = snap.cols.to_u64()
+    let r: u64 = 0
+    while r < rows {
+        let base = r * cols
+        let last: i64 = cols.to_i64() - 1
+        while last >= 0 {
+            let c = snap.cells[base + last.to_u64()]
+            if c.ch0 != 0 || c.width == 0 || c.attrs != 0 || (c.flags & CELL_BG_DEFAULT) == 0 { break }
+            last = last - 1
+        }
+        if last >= 0 {
+            out.push_byte(0x1b)
+            out.push_byte(91)
+            out.push_u64(r + 1)
+            out.push_str(";1H")
+            let has_pen = false
+            let pen_cell = Cell {}
+            let col: i64 = 0
+            while col <= last {
+                let c = snap.cells[base + col.to_u64()]
+                if c.width == 0 { col = col + 1; continue }
+                if !has_pen || !same_pen(pen_cell, c) {
+                    emit_pen(c, mut out)
+                    pen_cell = c
+                    has_pen = true
+                }
+                if c.ch0 == 0 {
+                    out.push_byte(32)
+                } else {
+                    utf8_encode_into(c.ch0, mut out)
+                    if c.ch1 != 0 { utf8_encode_into(c.ch1, mut out) }
+                    if c.ch2 != 0 { utf8_encode_into(c.ch2, mut out) }
+                }
+                col = col + 1
+            }
+            if has_pen {
+                out.push_byte(0x1b)
+                out.push_str("[0m")
+            }
+        }
+        r = r + 1
+    }
+    let m = snap.modes
+    out.push_byte(0x1b); out.push_str(if m.app_cursor_keys { "[?1h" } else { "[?1l" })
+    out.push_byte(0x1b); out.push_str(if m.app_keypad { "=" } else { ">" })
+    out.push_byte(0x1b); out.push_str(if m.bracketed_paste { "[?2004h" } else { "[?2004l" })
+    out.push_byte(0x1b); out.push_str(if m.focus_report { "[?1004h" } else { "[?1004l" })
+    out.push_byte(0x1b); out.push_str("[?1000l")
+    out.push_byte(0x1b); out.push_str("[?1002l")
+    out.push_byte(0x1b); out.push_str("[?1003l")
+    out.push_byte(0x1b); out.push_str("[?1006l")
+    if m.mouse != MOUSE_NONE {
+        let code: u64 = if m.mouse == MOUSE_MOVE { 1003 } else if m.mouse == MOUSE_DRAG { 1002 } else { 1000 }
+        out.push_byte(0x1b); out.push_str("[?"); out.push_u64(code); out.push_byte(104)
+        if m.mouse_sgr { out.push_byte(0x1b); out.push_str("[?1006h") }
+    }
+    out.push_byte(0x1b); out.push_byte(91)
+    out.push_u64(snap.cursor_row.to_u64() + 1)
+    out.push_byte(59)
+    out.push_u64(snap.cursor_col.to_u64() + 1)
+    out.push_byte(72)
+    out.push_byte(0x1b); out.push_str(if m.cursor_visible { "[?25h" } else { "[?25l" })
+    std.bytes.Bytes.into_vec(move out)
+}

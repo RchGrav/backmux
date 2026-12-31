@@ -1,0 +1,20 @@
+Workspace {
+    members: [
+        "vt",
+        "pinot",
+        "receiver",
+        "screen",
+        "map",
+        "console",
+        "store",
+        "watermark",
+        "vault",
+        "shim",
+        "todo",
+        "app",
+        "cabi",
+        "behavioral_transport/core",
+        "behavioral_transport/cabi",
+        "behavioral_transport/cli",
+    ]
+}

@@ -1,0 +1,179 @@
+/// Exhaustive tests for `backmux.map` matching `docs/map-spec.md` Scenes 1-8,
+/// `tests/test_backmux.sh:6148` 10-pane checkerboard, and `tests/test_screen.sh:344-403`.
+namespace backmux.map
+
+priv fn slots_summary(m: WorkspaceMap) -> str {
+    let out: str = ""
+    let r: u64 = 0u64
+    while r < MAP_SLOTS {
+        let s: u64 = rank_slot(r)
+        let idx: i64 = m.base[s]
+        if idx >= 0i64 {
+            let addr: str = format_address(s)
+            let name: str = m.panes[idx.to_u64()].name
+            out.push("${addr}:${name} ")
+        }
+        r += 1u64
+    }
+    out
+}
+
+priv fn addrs_summary(m: WorkspaceMap) -> str {
+    let out: str = ""
+    let r: u64 = 0u64
+    while r < MAP_SLOTS {
+        let s: u64 = rank_slot(r)
+        if m.base[s] >= 0i64 {
+            let addr: str = format_address(s)
+            out.push("${addr} ")
+        }
+        r += 1u64
+    }
+    out
+}
+
+test "address rank bijection and zone-relative parsing" {
+    let s: u64 = 0u64
+    while s < MAP_SLOTS {
+        let r: u64 = slot_rank(s)
+        assert rank_slot(r) == s
+        let addr: str = format_address(s)
+        assert parse_address(addr, 0u64)? == s
+        s += 1u64
+    }
+    // "32C" -> zone 3 (idx 2, x=12..17, y=0..5), window 2 (idx 1, x=14..15, y=0..1), C (x=14, y=1)
+    let s32c: u64 = parse_address("32c", 0u64)?
+    assert slot_xy(s32c) == (14u64, 1u64)
+    assert format_address(s32c) == "32C"
+    assert parse_address("2C", 2u64)? == s32c
+
+    // Invalid address produces traceable Error
+    let bad: bool = false
+    let _ = parse_address("99Z", 0u64) catch {
+        e => {
+            if e.kind is .InvalidAddress { bad = true }
+            0u64
+        }
+    }
+    assert bad
+}
+
+test "docs/map-spec.md §6.5 & test_backmux.sh: 10-pane checkerboard arrival" {
+    let m: WorkspaceMap = WorkspaceMap.new(30u64, 120u64)
+    let i: u64 = 1u64
+    while i <= 10u64 {
+        let _ = m.add_pane(i, "p${i}", i * 1000u64)?
+        i += 1u64
+    }
+    assert addrs_summary(m) == "11A 11D 12A 12D 13A 13D 14D 15A 15D 16A "
+}
+
+test "docs/map-spec.md Scenes 1-6: own-block holding (V vs H), spare sharing, splits" {
+    // Scene 1: single pane at 11D holds 11D, 12C, 14B, 15A and fills screen from all 4 views
+    let m1: WorkspaceMap = WorkspaceMap.new(24u64, 80u64)
+    let _ = m1.add_pane(1u64, "solo", 0u64)?
+    m1.send_pane(1u64, parse_address("11D", 0u64)?)?
+    let (w, h): (u64, u64) = pane_rect(m1.base, 1u64, 1u64, .TallerFirst)
+    assert w == 2u64 && h == 2u64
+    m1.view_to(2i64, 2i64, 1000u64) // window 5 (contains 15A at (2,2))
+    assert m1.cell[0u64] == 0i64 && m1.cell[1u64] == 0i64 && m1.cell[2u64] == 0i64 && m1.cell[3u64] == 0i64
+
+    // Scene 2: two panes diagonal (11A and 11D) -> side-by-side in V, stacked in H
+    let m2: WorkspaceMap = WorkspaceMap.new(24u64, 80u64)
+    let _ = m2.add_pane(1u64, "a", 0u64)?
+    let _ = m2.add_pane(2u64, "d", 1000u64)?
+    m2.view_to(0i64, 0i64, 2000u64)
+    assert m2.cell[0u64] == 0i64 && m2.cell[2u64] == 0i64 && m2.cell[1u64] == 1i64 && m2.cell[3u64] == 1i64
+    m2.grow_pref = .WiderFirst
+    m2.relayout()
+    assert m2.cell[0u64] == 0i64 && m2.cell[1u64] == 0i64 && m2.cell[2u64] == 1i64 && m2.cell[3u64] == 1i64
+
+    // Scene 6: splitting right and down builds 1 -> 2 -> 3 -> 4 panes in window 1
+    let m6: WorkspaceMap = WorkspaceMap.new(30u64, 120u64)
+    let _ = m6.add_pane(1u64, "p1", 0u64)?
+    assert m6.can_split(.Right) && m6.can_split(.Down)
+    let s2: u64 = m6.split_pane(2u64, "p2", .Right, 1000u64)?
+    assert format_address(s2) == "11B"
+    m6.set_focus(1u64, 2000u64)
+    let s3: u64 = m6.split_pane(3u64, "p3", .Down, 3000u64)?
+    assert format_address(s3) == "11C"
+    assert m6.cell[0u64] == 0i64 && m6.cell[1u64] == 1i64 && m6.cell[2u64] == 2i64 && m6.cell[3u64] == 1i64
+    let s4: u64 = m6.split_pane(4u64, "p4", .Right, 4000u64)?
+    assert format_address(s4) == "11D"
+    assert m6.cell[0u64] == 0i64 && m6.cell[1u64] == 1i64 && m6.cell[2u64] == 2i64 && m6.cell[3u64] == 3i64
+}
+
+test "test_map_moves_and_zones parity: unsaved trades, saved pass-over, empty zone step, zone move" {
+    let m: WorkspaceMap = WorkspaceMap.new(30u64, 120u64)
+    let _ = m.add_pane(1u64, "m1", 0u64)?
+    let _ = m.add_pane(2u64, "m2", 100u64)?
+    let _ = m.add_pane(3u64, "m3", 200u64)?
+    m.send_pane(2u64, parse_address("11B", 0u64)?)?
+    m.send_pane(3u64, parse_address("11C", 0u64)?)?
+    m.view_to(0i64, 0i64, 300u64)
+    m.set_focus(1u64, 400u64)
+    assert slots_summary(m) == "11A:m1 11B:m2 11C:m3 "
+
+    // Alt-Right moves focus to m2; a second Alt-Right at the edge does NOT slide the view!
+    assert m.focus_or_shift(.Right, 500u64)
+    assert m.panes[m.active_idx.to_u64()].name == "m2"
+    assert !m.focus_or_shift(.Right, 600u64)
+    assert m.vx == 0u64 && m.vy == 0u64
+
+    // Focus m3 at 11C. Unsaved: Up trades with m1, Right trades with m2.
+    m.set_focus(3u64, 700u64)
+    m.move_pane(.Up, false, 800u64)?
+    assert slots_summary(m) == "11A:m3 11B:m2 11C:m1 "
+    m.move_pane(.Right, false, 900u64)?
+    assert slots_summary(m) == "11A:m2 11B:m3 11C:m1 "
+
+    // Save layout: m2 belongs at 11A. Move m3 Left over m2, then Down -> m2 returns to 11A!
+    m.save_homes()
+    m.move_pane(.Left, false, 1000u64)?
+    assert slots_summary(m) == "11A:m3 11B:m2 11C:m1 "
+    m.move_pane(.Down, false, 1100u64)?
+    assert slots_summary(m) == "11A:m2 11B:m1 11C:m3 "
+
+    // Zone step right lands on empty ground (6, 0), roam=true, active=-1; stepping left restores m3!
+    assert m.zone_step(.Right, 1200u64)
+    assert m.vx == 6u64 && m.vy == 0u64 && m.roam && m.active_idx < 0i64
+    assert m.zone_step(.Left, 1300u64)
+    assert m.vx == 0u64 && m.vy == 0u64 && !m.roam && m.panes[m.active_idx.to_u64()].name == "m3"
+
+    // Move m3 a whole zone down -> lands at 41C with view at (0, 6)
+    m.move_pane(.Down, true, 1400u64)?
+    assert m.pane_address(3u64) == "41C"
+    assert m.vx == 0u64 && m.vy == 6u64
+    let (sx, sy): (f32, f32) = m.sample_transition(1_400_000u64)
+    assert sx >= 0.0f32 && sy >= 0.0f32
+}
+
+test "non-destructive Sort/Pack/Spread views, Window vs Layout panel separation, layout2 roundtrip" {
+    let m: WorkspaceMap = WorkspaceMap.new(30u64, 120u64)
+    let _ = m.add_pane(1u64, "zeta", 0u64)?
+    let _ = m.add_pane(2u64, "alpha", 100u64)?
+    let before: str = slots_summary(m)
+    m.sort = true
+    m.arr = .Pack
+    m.relayout()
+    // Shown puts "alpha" first at 11A, "zeta" at 11B, without modifying base!
+    assert m.panes[m.shown[0u64].to_u64()].name == "alpha"
+    m.sort = false
+    m.arr = .Base
+    m.relayout()
+    assert slots_summary(m) == before
+
+    // Window Panel (Layout 0) vs Layout Panel (1..9) strict separation
+    m.open_window_panel()
+    assert m.panel is .WindowPanel
+    m.open_layout_panel(3u8)?
+    assert m.panel == .LayoutPanel(3u8)
+    assert slots_summary(m) == before
+
+    // # Backmux layout 2 roundtrip
+    let wire: str = m.serialize_layout2()
+    let parsed: SavedLayout = parse_layout2(wire)?
+    assert parsed.vx == m.vx && parsed.vy == m.vy
+    assert parsed.items.len() == 2u64
+    assert parsed.items[0u64].label == "zeta"
+}

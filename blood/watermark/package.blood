@@ -1,0 +1,9 @@
+Package {
+    name: "backmux.watermark"
+    caps: []
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "backmux.console", caps: [] }
+        Dep { name: "backmux.screen", caps: [] }
+    ]
+}

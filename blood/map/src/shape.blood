@@ -1,0 +1,147 @@
+/// Own-block rectangle holding (`V` taller-wins / `H` wider-wins), 3-pass auto-placement,
+/// splitting, saved-home pass-over stepping, and non-destructive `Sort`/`Pack`/`Spread` views.
+/// Clean-room Blood implementation of `docs/map-spec.md` §§2, 3, 6, 7 and `src/console/mux_shape.c`.
+namespace backmux.map
+
+pub struct PaneEntry {
+    pub id: u64,
+    pub name: str,
+    pub is_agent: bool = false,
+    pub saved_slot: i64 = -1i64,
+    pub order: u64 = 0u64,
+    pub visible: bool = false,
+    pub row: u64 = 0u64,
+    pub col: u64 = 0u64,
+    pub rows: u64 = 0u64,
+    pub cols: u64 = 0u64,
+    pub bar_row: u64 = 0u64,
+}
+
+pub fn PaneEntry.new(id: u64, name: str) -> PaneEntry {
+    PaneEntry { id, name: name.clone() }
+}
+
+@inline(always)
+priv fn grid_home_at(g: [i64], x: i64, y: i64) -> i64 {
+    if !on_map_i64(x, y) { return -1i64 }
+    g[(y * MAP_DIM.to_i64() + x).to_u64()]
+}
+
+@inline(always)
+priv fn grid_is_free(g: [i64], x: i64, y: i64) -> bool {
+    on_map_i64(x, y) && g[(y * MAP_DIM.to_i64() + x).to_u64()] < 0i64
+}
+
+/// Rectangle `(w, h)` (`1..=2` x `1..=2`) held by a pane whose home is `(x, y)` (docs/map-spec.md §3).
+/// With `TallerFirst` (`V`, default), taller wins; with `WiderFirst` (`H`), wider wins.
+pub fn pane_rect(g: [i64], x: u64, y: u64, pref: GrowPref) -> (u64, u64) {
+    let xi: i64 = x.to_i64()
+    let yi: i64 = y.to_i64()
+    let wide: bool = pref is .WiderFirst
+    let below: bool = grid_is_free(g, xi, yi + 1i64) && !(wide && grid_home_at(g, xi - 1i64, yi + 1i64) >= 0i64)
+    let right: bool = grid_is_free(g, xi + 1i64, yi) && !(!wide && grid_home_at(g, xi + 1i64, yi - 1i64) >= 0i64)
+    let diag: bool = below && right && grid_is_free(g, xi + 1i64, yi + 1i64)
+    if diag { return (2u64, 2u64) }
+    if wide {
+        if right { return (2u64, 1u64) }
+        if below { return (1u64, 2u64) }
+    } else {
+        if below { return (1u64, 2u64) }
+        if right { return (2u64, 1u64) }
+    }
+    (1u64, 1u64)
+}
+
+/// Pane index (`>= 0`) whose rectangle covers `(x, y)`, or `-1` when spare/off-map.
+pub fn place_owner(g: [i64], x: i64, y: i64, pref: GrowPref) -> i64 {
+    if !on_map_i64(x, y) { return -1i64 }
+    let p0: i64 = grid_home_at(g, x, y)
+    if p0 >= 0i64 { return p0 }
+    let p_up: i64 = grid_home_at(g, x, y - 1i64)
+    if p_up >= 0i64 {
+        let (_w, h): (u64, u64) = pane_rect(g, x.to_u64(), (y - 1i64).to_u64(), pref)
+        if h == 2u64 { return p_up }
+    }
+    let p_left: i64 = grid_home_at(g, x - 1i64, y)
+    if p_left >= 0i64 {
+        let (w, _h): (u64, u64) = pane_rect(g, (x - 1i64).to_u64(), y.to_u64(), pref)
+        if w == 2u64 { return p_left }
+    }
+    let p_diag: i64 = grid_home_at(g, x - 1i64, y - 1i64)
+    if p_diag >= 0i64 {
+        let (w, h): (u64, u64) = pane_rect(g, (x - 1i64).to_u64(), (y - 1i64).to_u64(), pref)
+        if w == 2u64 && h == 2u64 { return p_diag }
+    }
+    -1i64
+}
+
+priv fn beside_a_home(g: [i64], x: i64, y: i64) -> bool {
+    grid_home_at(g, x - 1i64, y) >= 0i64
+        || grid_home_at(g, x + 1i64, y) >= 0i64
+        || grid_home_at(g, x, y - 1i64) >= 0i64
+        || grid_home_at(g, x, y + 1i64) >= 0i64
+}
+
+/// ASCII case-insensitive comparison matching `strcasecmp` for `Sort` view.
+priv fn ascii_casecmp(a: str, b: str) -> i64 {
+    let n: u64 = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0u64
+    while i < n {
+        let ba: u8 = a.byte(i)
+        let bb: u8 = b.byte(i)
+        let la: u8 = if ba >= 65u8 && ba <= 90u8 { ba + 32u8 } else { ba }
+        let lb: u8 = if bb >= 65u8 && bb <= 90u8 { bb + 32u8 } else { bb }
+        if la != lb { return la.to_i64() - lb.to_i64() }
+        i += 1u64
+    }
+    a.len().to_i64() - b.len().to_i64()
+}
+
+/// Two-pass spare-cell sharing in a `2x2` view (`cells[0..4]` = TL, TR, BL, BR).
+/// `TallerFirst` (`V`) expands taller first, then wider; `WiderFirst` (`H`) runs wider first.
+pub fn share_spare(mut cells: [i64; 4], pref: GrowPref) {
+    let pass_first: u64 = if pref is .WiderFirst { 1u64 } else { 0u64 }
+    let step: u64 = 0u64
+    while step < 2u64 {
+        let pass: u64 = if step == 0u64 { pass_first } else { 1u64 - pass_first }
+        let seen: [i64; 4] = [-1i64; 4]
+        let ns: u64 = 0u64
+        let c: u64 = 0u64
+        while c < 4u64 {
+            let p: i64 = cells[c]
+            let skip: bool = p < 0i64
+            let si: u64 = 0u64
+            while si < ns && !skip {
+                if seen[si] == p { skip = true }
+                si += 1u64
+            }
+            if !skip {
+                seen[ns] = p
+                ns += 1u64
+                let r0: bool = cells[0u64] == p || cells[1u64] == p
+                let r1: bool = cells[2u64] == p || cells[3u64] == p
+                let c0: bool = cells[0u64] == p || cells[2u64] == p
+                let c1: bool = cells[1u64] == p || cells[3u64] == p
+                if pass == 0u64 && r0 != r1 {
+                    let other: u64 = if r0 { 1u64 } else { 0u64 }
+                    let ok0: bool = !(c0 && cells[other * 2u64] >= 0i64)
+                    let ok1: bool = !(c1 && cells[other * 2u64 + 1u64] >= 0i64)
+                    if ok0 && ok1 {
+                        if c0 { cells[other * 2u64] = p }
+                        if c1 { cells[other * 2u64 + 1u64] = p }
+                    }
+                } else if pass == 1u64 && c0 != c1 {
+                    let other: u64 = if c0 { 1u64 } else { 0u64 }
+                    let ok0: bool = !(r0 && cells[other] >= 0i64)
+                    let ok1: bool = !(r1 && cells[2u64 + other] >= 0i64)
+                    if ok0 && ok1 {
+                        if r0 { cells[other] = p }
+                        if r1 { cells[2u64 + other] = p }
+                    }
+                }
+            }
+            c += 1u64
+        }
+        step += 1u64
+    }
+}

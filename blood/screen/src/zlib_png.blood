@@ -1,0 +1,231 @@
+/// Self-contained 24-bit RGB PNG + fixed-Huffman LZ77 zlib encoder matching
+/// `/Users/rich/callbox/src/screen/render.c:471-646` (zero external deps, `caps: []`).
+namespace backmux.screen
+
+priv fn make_crc_table() -> [u32; 256] {
+    let tbl: [u32; 256] = [0u32; 256]
+    let n: u64 = 0u64
+    while n < 256u64 {
+        let c: u32 = n.to_u32()
+        let k: u64 = 0u64
+        while k < 8u64 {
+            c = if (c & 1u32) != 0u32 { 0xEDB8_8320u32 ^ (c >> 1u32) } else { c >> 1u32 }
+            k += 1u64
+        }
+        tbl[n] = c
+        n += 1u64
+    }
+    tbl
+}
+
+priv fn crc_update(tbl: [u32; 256], crc_in: u32, data: [u8]) -> u32 {
+    let crc: u32 = crc_in
+    let i: u64 = 0u64
+    while i < data.len() {
+        crc = tbl[((crc ^ data[i].to_u32()) & 0xFFu32).to_u64()] ^ (crc >> 8u32)
+        i += 1u64
+    }
+    crc
+}
+
+struct BitWriter {
+    out: std.bytes.Bytes,
+    acc: u32 = 0u32,
+    nbits: u32 = 0u32,
+}
+
+priv fn BitWriter.bits(mut w: BitWriter, v: u32, n: u32) {
+    w.acc = w.acc | (v << w.nbits)
+    w.nbits += n
+    while w.nbits >= 8u32 {
+        w.out.push_byte((w.acc & 0xFFu32).to_u8())
+        w.acc = w.acc >> 8u32
+        w.nbits -= 8u32
+    }
+}
+
+priv fn BitWriter.huff(mut w: BitWriter, code: u32, n: u32) {
+    let rev: u32 = 0u32
+    let i: u32 = 0u32
+    while i < n {
+        rev = rev | (((code >> i) & 1u32) << (n - 1u32 - i))
+        i += 1u32
+    }
+    w.bits(rev, n)
+}
+
+priv fn BitWriter.emit_literal(mut w: BitWriter, sym: u32) {
+    if sym < 144u32 {
+        w.huff(0x30u32 + sym, 8u32)
+    } else if sym < 256u32 {
+        w.huff(0x190u32 + sym - 144u32, 9u32)
+    } else if sym < 280u32 {
+        w.huff(sym - 256u32, 7u32)
+    } else {
+        w.huff(0xC0u32 + sym - 280u32, 8u32)
+    }
+}
+
+priv fn BitWriter.emit_match(mut w: BitWriter, mlen: u32, dist: u32) {
+    let len_base: [u32; 29] = [
+        3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 13u32, 15u32, 17u32, 19u32, 23u32, 27u32, 31u32,
+        35u32, 43u32, 51u32, 59u32, 67u32, 83u32, 99u32, 115u32, 131u32, 163u32, 195u32, 227u32, 258u32,
+    ]
+    let len_extra: [u32; 29] = [
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 1u32, 1u32, 1u32, 1u32, 2u32, 2u32, 2u32, 2u32,
+        3u32, 3u32, 3u32, 3u32, 4u32, 4u32, 4u32, 4u32, 5u32, 5u32, 5u32, 5u32, 0u32,
+    ]
+    let dist_base: [u32; 30] = [
+        1u32, 2u32, 3u32, 4u32, 5u32, 7u32, 9u32, 13u32, 17u32, 25u32, 33u32, 49u32, 65u32, 97u32, 129u32, 193u32,
+        257u32, 385u32, 513u32, 769u32, 1025u32, 1537u32, 2049u32, 3073u32, 4097u32, 6145u32, 8193u32, 12289u32, 16385u32, 24577u32,
+    ]
+    let dist_extra: [u32; 30] = [
+        0u32, 0u32, 0u32, 0u32, 1u32, 1u32, 2u32, 2u32, 3u32, 3u32, 4u32, 4u32, 5u32, 5u32, 6u32, 6u32,
+        7u32, 7u32, 8u32, 8u32, 9u32, 9u32, 10u32, 10u32, 11u32, 11u32, 12u32, 12u32, 13u32, 13u32,
+    ]
+    let li: u64 = 28u64
+    while len_base[li] > mlen { li -= 1u64 }
+    w.emit_literal(257u32 + li.to_u32())
+    if len_extra[li] > 0u32 {
+        w.bits(mlen - len_base[li], len_extra[li])
+    }
+    let di: u64 = 29u64
+    while dist_base[di] > dist { di -= 1u64 }
+    w.huff(di.to_u32(), 5u32)
+    if dist_extra[di] > 0u32 {
+        w.bits(dist - dist_base[di], dist_extra[di])
+    }
+}
+
+/// Exact fixed-Huffman greedy LZ77 zlib compressor (`src/screen/render.c:553-619`).
+pub fn zlib_compress_fixed(input: [u8]) -> Vec<u8> {
+    let n: u64 = input.len()
+    let w: BitWriter = BitWriter { out: std.bytes.Bytes.with_capacity(n / 4u64 + 64u64) }
+    let head: Vec<i32> = Vec.filled<i32>(32768u64, -1i32)
+    let prev: Vec<i32> = Vec.filled<i32>(32768u64, -1i32)
+
+    w.out.push_byte(0x78u8)
+    w.out.push_byte(0x01u8)
+    w.bits(1u32, 1u32) // BFINAL
+    w.bits(1u32, 2u32) // fixed Huffman
+
+    let i: u64 = 0u64
+    while i < n {
+        let best_len: u64 = 0u64
+        let best_dist: u64 = 0u64
+        if i + 3u64 <= n {
+            let h: u64 = (((input[i].to_u32() << 10u32) ^ (input[i + 1u64].to_u32() << 5u32) ^ input[i + 2u64].to_u32()) & 0x7FFFu32).to_u64()
+            let cand: i32 = head[h]
+            let chain: u64 = 48u64
+            while cand >= 0i32 && chain > 0u64 && i - cand.to_u64() <= 32767u64 {
+                chain -= 1u64
+                let cu: u64 = cand.to_u64()
+                let max_l: u64 = if n - i < 258u64 { n - i } else { 258u64 }
+                let l: u64 = 0u64
+                while l < max_l && input[cu + l] == input[i + l] { l += 1u64 }
+                if l > best_len {
+                    best_len = l
+                    best_dist = i - cu
+                    if l == max_l { break }
+                }
+                cand = prev[cu & 32767u64]
+            }
+            prev[i & 32767u64] = head[h]
+            head[h] = i.to_i32()
+        }
+        if best_len >= 3u64 {
+            w.emit_match(best_len.to_u32(), best_dist.to_u32())
+            let k: u64 = 1u64
+            while k < best_len && i + k + 3u64 <= n {
+                let p: u64 = i + k
+                let h: u64 = (((input[p].to_u32() << 10u32) ^ (input[p + 1u64].to_u32() << 5u32) ^ input[p + 2u64].to_u32()) & 0x7FFFu32).to_u64()
+                prev[p & 32767u64] = head[h]
+                head[h] = p.to_i32()
+                k += 1u64
+            }
+            i += best_len
+        } else {
+            w.emit_literal(input[i].to_u32())
+            i += 1u64
+        }
+    }
+    w.emit_literal(256u32)
+    if w.nbits > 0u32 { w.bits(0u32, 8u32 - w.nbits) }
+
+    // Adler-32
+    let a: u32 = 1u32
+    let b: u32 = 0u32
+    let ai: u64 = 0u64
+    while ai < n {
+        a = (a + input[ai].to_u32()) % 65521u32
+        b = (b + a) % 65521u32
+        ai += 1u64
+    }
+    let adler: u32 = (b << 16u32) | a
+    w.out.push_byte(((adler >> 24u32) & 0xFFu32).to_u8())
+    w.out.push_byte(((adler >> 16u32) & 0xFFu32).to_u8())
+    w.out.push_byte(((adler >> 8u32) & 0xFFu32).to_u8())
+    w.out.push_byte((adler & 0xFFu32).to_u8())
+    std.bytes.Bytes.into_vec(move w.out)
+}
+
+priv fn push_be32(mut out: std.bytes.Bytes, v: u32) {
+    out.push_byte(((v >> 24u32) & 0xFFu32).to_u8())
+    out.push_byte(((v >> 16u32) & 0xFFu32).to_u8())
+    out.push_byte(((v >> 8u32) & 0xFFu32).to_u8())
+    out.push_byte((v & 0xFFu32).to_u8())
+}
+
+priv fn push_bytes(mut out: std.bytes.Bytes, data: [u8]) {
+    let i: u64 = 0u64
+    while i < data.len() {
+        out.push_byte(data[i])
+        i += 1u64
+    }
+}
+
+priv fn push_chunk(mut out: std.bytes.Bytes, tbl: [u32; 256], tag: [u8; 4], data: [u8]) {
+    push_be32(mut out, data.len().to_u32())
+    push_bytes(mut out, tag)
+    if data.len() > 0u64 { push_bytes(mut out, data) }
+    let crc0: u32 = crc_update(tbl, 0xFFFF_FFFFu32, tag)
+    let crc: u32 = crc_update(tbl, crc0, data) ^ 0xFFFF_FFFFu32
+    push_be32(mut out, crc)
+}
+
+@overflow(wrap)
+priv fn sub_u8(a: u8, b: u8) -> u8 { a - b }
+
+/// Encode a PNG scanline buffer (`h` rows of `1 + w * 3` bytes, filter byte at start of each row)
+/// using PNG `Sub` filter (type 1) in-place (`docs/SPEC.md` §4.2).
+pub fn encode_rgb_scanlines_to_png(w: u64, h: u64, mut px: Vec<u8>) -> Vec<u8> {
+    let tbl: [u32; 256] = make_crc_table()
+    let stride: u64 = w * 3u64 + 1u64
+    let y: u64 = 0u64
+    while y < h {
+        let base: u64 = y * stride
+        px[base] = 1u8 // Sub filter
+        let i: u64 = w * 3u64
+        while i > 3u64 {
+            i -= 1u64
+            px[base + 1u64 + i] = sub_u8(px[base + 1u64 + i], px[base + 1u64 + i - 3u64])
+        }
+        y += 1u64
+    }
+    let z: Vec<u8> = zlib_compress_fixed(px)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(z.len() + 64u64)
+    let sig: [u8; 8] = [0x89u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    push_bytes(mut out, sig)
+    let ihdr: [u8; 13] = [
+        ((w >> 24u64) & 0xFFu64).to_u8(), ((w >> 16u64) & 0xFFu64).to_u8(),
+        ((w >> 8u64) & 0xFFu64).to_u8(), (w & 0xFFu64).to_u8(),
+        ((h >> 24u64) & 0xFFu64).to_u8(), ((h >> 16u64) & 0xFFu64).to_u8(),
+        ((h >> 8u64) & 0xFFu64).to_u8(), (h & 0xFFu64).to_u8(),
+        8u8, 2u8, 0u8, 0u8, 0u8,
+    ]
+    push_chunk(mut out, tbl, [73u8, 72u8, 68u8, 82u8], ihdr) // IHDR
+    push_chunk(mut out, tbl, [73u8, 68u8, 65u8, 84u8], z)    // IDAT
+    let empty: [u8; 0] = []
+    push_chunk(mut out, tbl, [73u8, 69u8, 78u8, 68u8], empty) // IEND
+    std.bytes.Bytes.into_vec(move out)
+}

@@ -1,0 +1,136 @@
+/// Exact clean-room Blood port of `src/screen/lines.c`:
+/// 4-arm (`up, down, left, right`) 2-bit weight grid (`None=0, Light=1, Heavy=2`)
+/// resolving every light/heavy junction into its exact Unicode U+2500..U+257F piece
+/// so shared pane dividers draw once, active panes carry heavy edges, and heavy
+/// Window Panel view outlines cross light grid lines cleanly.
+namespace backmux.console
+
+pub const LINE_NONE: u8 = 0u8
+pub const LINE_LIGHT: u8 = 1u8
+pub const LINE_HEAVY: u8 = 2u8
+
+pub const DIR_UP: u8 = 1u8
+pub const DIR_DOWN: u8 = 2u8
+pub const DIR_LEFT: u8 = 4u8
+pub const DIR_RIGHT: u8 = 8u8
+
+priv fn arm_shift(dir: u8) -> u8 {
+    if dir == DIR_UP { return 6u8 }
+    if dir == DIR_DOWN { return 4u8 }
+    if dir == DIR_LEFT { return 2u8 }
+    0u8
+}
+
+/// Exact 81-entry Unicode box-drawing piece table (`up*27 + down*9 + left*3 + right`).
+pub fn line_piece(up: u8, down: u8, left: u8, right: u8) -> u32 {
+    if up > 2u8 || down > 2u8 || left > 2u8 || right > 2u8 { return 0u32 }
+    let table: [u32; 81] = [
+        0x0000u32, 0x2576u32, 0x257Au32, 0x2574u32, 0x2500u32, 0x257Cu32, 0x2578u32, 0x257Eu32, 0x2501u32,
+        0x2577u32, 0x250Cu32, 0x250Du32, 0x2510u32, 0x252Cu32, 0x252Eu32, 0x2511u32, 0x252Du32, 0x252Fu32,
+        0x257Bu32, 0x250Eu32, 0x250Fu32, 0x2512u32, 0x2530u32, 0x2532u32, 0x2513u32, 0x2531u32, 0x2533u32,
+        0x2575u32, 0x2514u32, 0x2515u32, 0x2518u32, 0x2534u32, 0x2536u32, 0x2519u32, 0x2535u32, 0x2537u32,
+        0x2502u32, 0x251Cu32, 0x251Du32, 0x2524u32, 0x253Cu32, 0x253Eu32, 0x2525u32, 0x253Du32, 0x253Fu32,
+        0x257Du32, 0x251Fu32, 0x2522u32, 0x2527u32, 0x2541u32, 0x2546u32, 0x252Au32, 0x2545u32, 0x2548u32,
+        0x2579u32, 0x2516u32, 0x2517u32, 0x251Au32, 0x2538u32, 0x253Au32, 0x251Bu32, 0x2539u32, 0x253Bu32,
+        0x257Fu32, 0x251Eu32, 0x2521u32, 0x2526u32, 0x2540u32, 0x2544u32, 0x2529u32, 0x2543u32, 0x2547u32,
+        0x2503u32, 0x2520u32, 0x2523u32, 0x2528u32, 0x2542u32, 0x254Au32, 0x252Bu32, 0x2549u32, 0x254Bu32,
+    ]
+    let idx: u64 = up.to_u64() * 27u64 + down.to_u64() * 9u64 + left.to_u64() * 3u64 + right.to_u64()
+    table[idx]
+}
+
+pub struct LineGrid {
+    pub w: u64,
+    pub h: u64,
+    pub cells: Vec<u8>,
+}
+
+pub fn LineGrid.new(w: u64, h: u64) -> LineGrid {
+    LineGrid { w, h, cells: Vec.filled<u8>(w * h, 0u8) }
+}
+
+pub fn LineGrid.arm(g: LineGrid, x: i64, y: i64, dir: u8) -> u8 {
+    if x < 0i64 || y < 0i64 || x.to_u64() >= g.w || y.to_u64() >= g.h { return 0u8 }
+    let v: u8 = g.cells[y.to_u64() * g.w + x.to_u64()]
+    (v >> arm_shift(dir)) & 3u8
+}
+
+priv fn raise_arm(mut g: LineGrid, x: i64, y: i64, dir: u8, w: u8) {
+    if x < 0i64 || y < 0i64 || x.to_u64() >= g.w || y.to_u64() >= g.h { return }
+    let idx: u64 = y.to_u64() * g.w + x.to_u64()
+    let s: u8 = arm_shift(dir)
+    let cur: u8 = (g.cells[idx] >> s) & 3u8
+    if cur < w {
+        let mask: u8 = ~(3u8 << s)
+        g.cells[idx] = (g.cells[idx] & mask) | ((w & 3u8) << s)
+    }
+}
+
+pub fn LineGrid.hline(mut g: LineGrid, y: i64, x0_in: i64, x1_in: i64, weight: u8) {
+    let x0: i64 = if x0_in <= x1_in { x0_in } else { x1_in }
+    let x1: i64 = if x0_in <= x1_in { x1_in } else { x0_in }
+    let x: i64 = if x0 < 0i64 { 0i64 } else { x0 }
+    while x <= x1 && x.to_u64() < g.w {
+        if x > x0 { raise_arm(mut g, x, y, DIR_LEFT, weight) }
+        if x < x1 { raise_arm(mut g, x, y, DIR_RIGHT, weight) }
+        x += 1i64
+    }
+}
+
+pub fn LineGrid.vline(mut g: LineGrid, x: i64, y0_in: i64, y1_in: i64, weight: u8) {
+    let y0: i64 = if y0_in <= y1_in { y0_in } else { y1_in }
+    let y1: i64 = if y0_in <= y1_in { y1_in } else { y0_in }
+    let y: i64 = if y0 < 0i64 { 0i64 } else { y0 }
+    while y <= y1 && y.to_u64() < g.h {
+        if y > y0 { raise_arm(mut g, x, y, DIR_UP, weight) }
+        if y < y1 { raise_arm(mut g, x, y, DIR_DOWN, weight) }
+        y += 1i64
+    }
+}
+
+pub fn LineGrid.rect(mut g: LineGrid, x: i64, y: i64, w: i64, h: i64, weight: u8) {
+    if w < 2i64 || h < 2i64 { return }
+    g.hline(y, x, x + w - 1i64, weight)
+    g.hline(y + h - 1i64, x, x + w - 1i64, weight)
+    g.vline(x, y, y + h - 1i64, weight)
+    g.vline(x + w - 1i64, y, y + h - 1i64, weight)
+}
+
+pub fn LineGrid.cut(mut g: LineGrid, x: i64, y: i64, w: i64, h: i64) {
+    let cy: i64 = y
+    while cy < y + h {
+        let cx: i64 = x
+        while cx < x + w {
+            if cx >= 0i64 && cy >= 0i64 && cx.to_u64() < g.w && cy.to_u64() < g.h {
+                let idx: u64 = cy.to_u64() * g.w + cx.to_u64()
+                let v: u8 = g.cells[idx]
+                if cy > y { v = v & ~(3u8 << 6u8) }
+                if cy < y + h - 1i64 { v = v & ~(3u8 << 4u8) }
+                if cx > x { v = v & ~(3u8 << 2u8) }
+                if cx < x + w - 1i64 { v = v & ~3u8 }
+                g.cells[idx] = v
+            }
+            cx += 1i64
+        }
+        cy += 1i64
+    }
+}
+
+pub fn LineGrid.weight(g: LineGrid, x: i64, y: i64) -> u8 {
+    let u: u8 = g.arm(x, y, DIR_UP)
+    let d: u8 = g.arm(x, y, DIR_DOWN)
+    let l: u8 = g.arm(x, y, DIR_LEFT)
+    let r: u8 = g.arm(x, y, DIR_RIGHT)
+    let m1: u8 = if u > d { u } else { d }
+    let m2: u8 = if l > r { l } else { r }
+    if m1 > m2 { m1 } else { m2 }
+}
+
+pub fn LineGrid.piece_at(g: LineGrid, x: i64, y: i64) -> u32 {
+    line_piece(
+        g.arm(x, y, DIR_UP),
+        g.arm(x, y, DIR_DOWN),
+        g.arm(x, y, DIR_LEFT),
+        g.arm(x, y, DIR_RIGHT),
+    )
+}

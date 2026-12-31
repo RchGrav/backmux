@@ -1,0 +1,256 @@
+/// Three-Zone Viewport Classifier (`Pinned Top Header`, `Middle LOGICAL_ARENA`,
+/// `Pinned Bottom SPATIAL_ARENA` incl. `chatline_floor`) and Primary-Buffer Clear
+/// Interception (`ED 3` / `?2026h` hold, fake-damage cancellation, move-right skip,
+/// widen backwrap / longest-line retention, and 64-bit `FNV-1a` 3-line seam alignment).
+namespace backmux.pinot
+
+@derive(Copy, Eq, Hash, Show)
+pub struct ThreeZones {
+    pub top_header_rows: u64,
+    pub logical_start: u64,
+    pub logical_end: u64,
+    pub spatial_start: u64,
+    pub total_rows: u64,
+}
+
+priv fn is_rule_scalar(cp: u32) -> bool {
+    cp == 0x2500u32 || cp == 0x2501u32 || cp == 0x2550u32 || cp == 45u32 || cp == 95u32
+}
+
+priv fn is_prompt_scalar(cp: u32) -> bool {
+    cp == 62u32 || cp == 0x276Fu32 || cp == 0x203Au32
+}
+
+priv fn is_activity_scalar(cp: u32) -> bool {
+    (cp >= 0x2800u32 && cp <= 0x28FFu32)
+        || cp == 0x2514u32 || cp == 0x251Cu32 || cp == 0x2502u32
+        || cp == 0x2713u32 || cp == 0x2714u32 || cp == 0x25CFu32
+        || cp == 0x25CBu32 || cp == 0x25D0u32 || cp == 0x2715u32 || cp == 0x2717u32
+}
+
+priv fn row_is_divider(t: vt.Terminal, row: u64) -> bool {
+    let cols: u64 = t.cols()
+    let need: u64 = std.num.clamp(cols / 2u64, 4u64, 16u64)
+    let count: u64 = 0u64
+    let c: u64 = 0u64
+    while c < cols {
+        let cell: vt.Cell = t.cell(row, c)
+        if cell.content() is .Scalar(cp) {
+            if is_rule_scalar(cp) { count += 1u64 }
+        }
+        c += 1u64
+    }
+    count >= need
+}
+
+priv fn row_has_prompt(t: vt.Terminal, row: u64) -> bool {
+    let cols: u64 = t.cols()
+    let c: u64 = 0u64
+    while c < cols {
+        if t.cell(row, c).content() is .Scalar(cp) {
+            if is_prompt_scalar(cp) { return true }
+        }
+        c += 1u64
+    }
+    false
+}
+
+priv fn row_has_activity_header(t: vt.Terminal, row: u64) -> bool {
+    let cols: u64 = t.cols()
+    let c: u64 = 0u64
+    while c < cols {
+        if t.cell(row, c).content() is .Scalar(cp) {
+            if is_activity_scalar(cp) { return true }
+        }
+        c += 1u64
+    }
+    false
+}
+
+priv fn row_is_nonempty(t: vt.Terminal, row: u64) -> bool {
+    let cols: u64 = t.cols()
+    let c: u64 = 0u64
+    while c < cols {
+        if !t.cell(row, c).is_empty() { return true }
+        c += 1u64
+    }
+    false
+}
+
+/// Framed chatbox heuristic (`chatline_floor`, SPEC.md §3.2):
+/// scans bottom 4 used rows for a horizontal rule, searches up to 24 rows up for a
+/// matching top rule, verifies prompt/cursor presence, walks up to 12 rows further
+/// for attached activity headers, and anchors a minimum 5-row spatial band.
+pub fn detect_chatline_floor(t: vt.Terminal) -> Option<u64> {
+    let rows: u64 = t.rows()
+    if rows < 5u64 { return .None }
+    let last_used: i64 = -1i64
+    let r: i64 = rows.to_i64() - 1i64
+    while r >= 0i64 {
+        if row_is_nonempty(t, r.to_u64()) { last_used = r; break }
+        r -= 1i64
+    }
+    if last_used < 0i64 { return .None }
+    let bot_rule: i64 = -1i64
+    let scan_lo: i64 = if last_used >= 3i64 { last_used - 3i64 } else { 0i64 }
+    let rb: i64 = last_used
+    while rb >= scan_lo {
+        if row_is_divider(t, rb.to_u64()) { bot_rule = rb; break }
+        rb -= 1i64
+    }
+    if bot_rule < 0i64 { return .None }
+    let top_rule: i64 = -1i64
+    let up_lo: i64 = if bot_rule >= 24i64 { bot_rule - 24i64 } else { 0i64 }
+    let rt: i64 = bot_rule - 1i64
+    while rt >= up_lo {
+        if row_is_divider(t, rt.to_u64()) { top_rule = rt; break }
+        rt -= 1i64
+    }
+    if top_rule < 0i64 { return .None }
+    let cur_r: i64 = t.cursor().row.to_i64()
+    let has_prompt: bool = cur_r >= top_rule && cur_r <= last_used
+    let rp: i64 = top_rule
+    while rp <= bot_rule && !has_prompt {
+        if row_has_prompt(t, rp.to_u64()) { has_prompt = true }
+        rp += 1i64
+    }
+    if !has_prompt { return .None }
+    let floor_row: i64 = top_rule
+    let act_lo: i64 = if top_rule >= 12i64 { top_rule - 12i64 } else { 0i64 }
+    let ra: i64 = top_rule - 1i64
+    while ra >= act_lo {
+        if row_has_activity_header(t, ra.to_u64()) { floor_row = ra } else { break }
+        ra -= 1i64
+    }
+    // Enforce minimum 5-row spatial band
+    let max_floor: i64 = rows.to_i64() - 5i64
+    if floor_row > max_floor { floor_row = max_floor }
+    if floor_row < 0i64 { floor_row = 0i64 }
+    .Some(floor_row.to_u64())
+}
+
+/// Deterministic Three-Zone partition of active terminal rows (`SPEC.md` §3.2).
+pub fn classify_zones(t: vt.Terminal, existing_band_depth: u64) -> ThreeZones {
+    let rows: u64 = t.rows()
+    if t.is_alt_screen() {
+        return ThreeZones {
+            top_header_rows: 0u64,
+            logical_start: 0u64,
+            logical_end: 0u64,
+            spatial_start: 0u64,
+            total_rows: rows,
+        }
+    }
+    let top_header: u64 = t.primary.scroll_top
+    let spatial_depth: u64 = existing_band_depth
+    if t.primary.scroll_bottom + 1u64 < rows {
+        let margin_bot: u64 = rows - (t.primary.scroll_bottom + 1u64)
+        if margin_bot > spatial_depth { spatial_depth = margin_bot }
+    }
+    let reach: u64 = t.upward_reach()
+    if reach > spatial_depth { spatial_depth = reach }
+    if detect_chatline_floor(t) is .Some(floor_r) {
+        let chat_depth: u64 = rows - floor_r
+        if chat_depth > spatial_depth { spatial_depth = chat_depth }
+    }
+    if spatial_depth > rows - top_header { spatial_depth = rows - top_header }
+    let spatial_start: u64 = rows - spatial_depth
+    ThreeZones {
+        top_header_rows: top_header,
+        logical_start: top_header,
+        logical_end: spatial_start,
+        spatial_start,
+        total_rows: rows,
+    }
+}
+
+/// 64-bit `FNV-1a` 3-line seam alignment (`SPEC.md` §3.3): finds where `incoming_lines`
+/// reconnects to the tail of `history` (returning the index of the first genuinely new line).
+pub fn match_tail_seam(history: [LineRecord], incoming_lines: [str]) -> u64 {
+    if history.len() == 0u64 || incoming_lines.len() == 0u64 { return 0u64 }
+    // Collect up to the last 3 non-truncated logical lines from history
+    let anchor_idxs: Vec<u64> = Vec.with_capacity<u64>(3u64)
+    let hi: i64 = history.len().to_i64() - 1i64
+    while hi >= 0i64 && anchor_idxs.len() < 3u64 {
+        if !history[hi.to_u64()].truncated {
+            anchor_idxs.push(hi.to_u64())
+        }
+        hi -= 1i64
+    }
+    let k: u64 = anchor_idxs.len()
+    if k == 0u64 || incoming_lines.len() < k { return 0u64 }
+    // Anchors in chronological order: anchor_idxs[k-1] .. anchor_idxs[0]
+    let inc_hashes: Vec<u64> = Vec.with_capacity<u64>(incoming_lines.len())
+    let ii: u64 = 0u64
+    while ii < incoming_lines.len() {
+        inc_hashes.push(fnv1a_64_str(incoming_lines[ii]))
+        ii += 1u64
+    }
+    // Walk backward from the end of incoming_lines to find the matching k-line seam
+    let start_max: u64 = incoming_lines.len() - k
+    let cand: i64 = start_max.to_i64()
+    while cand >= 0i64 {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < k {
+            let h_rec: LineRecord = history[anchor_idxs[k - 1u64 - j]]
+            let inc_i: u64 = cand.to_u64() + j
+            if inc_hashes[inc_i] != h_rec.hash64 || incoming_lines[inc_i] != h_rec.text {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok { return cand.to_u64() + k }
+        cand -= 1i64
+    }
+    0u64
+}
+
+/// Primary-buffer clear-hold state (`SPEC.md` §3.3): holds logical lines across `ED 3` /
+/// `?2026h`-held `ED 2`, cancels fake damage, and emits a relative move-right skip offset
+/// on the first genuine cell mutation.
+@derive(Copy)
+pub struct ClearHoldState {
+    pub active: bool = false,
+    pub held_lines: u64 = 0u64,
+    pub suppressed_fake_writes: u64 = 0u64,
+    pub first_real_skip_col: Option<u64> = .None,
+}
+
+pub fn ClearHoldState.begin_hold(mut ch: ClearHoldState, logical_count: u64) {
+    ch.active = true
+    ch.held_lines = logical_count
+    ch.first_real_skip_col = .None
+}
+
+/// Compare a redrawn row against its held prior text; returns `.None` if 100% fake damage,
+/// or `.Some(skip_col)` giving the relative move-right skip offset to the first genuine diff.
+pub fn ClearHoldState.reconcile_row(mut ch: ClearHoldState, old_row: [PinotCell], new_row: [PinotCell]) -> Option<u64> {
+    let n: u64 = if old_row.len() < new_row.len() { old_row.len() } else { new_row.len() }
+    let c: u64 = 0u64
+    while c < n {
+        if old_row[c] != new_row[c] {
+            ch.first_real_skip_col = .Some(c)
+            return .Some(c)
+        }
+        c += 1u64
+    }
+    ch.suppressed_fake_writes += 1u64
+    .None
+}
+
+/// Retain the most complete (longest) version of a logical line across shorten/lengthen resizes.
+pub fn reconcile_longest_line(mut rec: LineRecord, observed: str) {
+    if observed.len() < rec.text.len() && rec.text[0..observed.len()] == observed {
+        rec.concealed_tail = rec.text[observed.len()..rec.text.len()].clone()
+        rec.truncated = true
+        return
+    }
+    if observed.len() > rec.text.len() {
+        rec.text = observed.clone()
+        rec.concealed_tail = ""
+        rec.truncated = false
+        rec.hash64 = fnv1a_64_str(observed)
+    }
+}

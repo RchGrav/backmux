@@ -1,0 +1,151 @@
+/// Pure-Blood port of `crates/backmux-app/src/zones.rs` & `links.rs`:
+/// Terminal zone confirmation state, `[0, 3, 1, 2]` diagonal-first subquad allocation,
+/// visible-first Record Manager home pull, per-zone remembered window geometry, and
+/// 8-slot linked-machine foreground palette (`caps: []`).
+namespace backmux.map
+
+pub const ZONE_EV_SELECT: i32 = 0i32
+pub const ZONE_EV_TOGGLE: i32 = 1i32
+pub const ZONE_EV_ACCEPT: i32 = 2i32
+pub const ZONE_EV_YES: i32 = 3i32
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ZoneChoice {
+    pub source: i32 = 0i32,
+    pub target: i32 = 0i32,
+    pub owner: i32 = 0i32,
+    pub pane: i32 = 0i32,
+    pub open_panel: bool = false,
+    pub yes: bool = false,
+    pub apply: bool = false,
+}
+
+pub fn zone_decide(choice_in: ZoneChoice, event: i32, current: i32, owner: i32, _local: bool) -> ZoneChoice {
+    if choice_in.target < 0i32 || choice_in.target >= 9i32 || choice_in.source != current {
+        return ZoneChoice {}
+    }
+    let out: ZoneChoice = ZoneChoice { apply: false, ..choice_in }
+    if event == ZONE_EV_SELECT {
+        out.yes = true
+        out.owner = 0i32
+        out.apply = true
+        return out
+    }
+    if event == ZONE_EV_TOGGLE && out.owner != 0i32 {
+        out.yes = !out.yes
+        return out
+    }
+    if (event == ZONE_EV_ACCEPT || event == ZONE_EV_YES) && out.owner != 0i32 && out.owner == owner {
+        out.apply = event == ZONE_EV_YES || out.yes
+        out.owner = 0i32
+        return out
+    }
+    ZoneChoice {}
+}
+
+/// Splits and drops use diagonal first (`A=0, D=3, B=1, C=2`).
+pub fn free_subquad(occupied: u32) -> i32 {
+    let order: [i32; 4] = [0i32, 3i32, 1i32, 2i32]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let q: i32 = order[i]
+        if (occupied & (1u32 << q.to_u32())) == 0u32 {
+            return q
+        }
+        i += 1u64
+    }
+    -1i32
+}
+
+/// Search visible free homes first, then the remaining homes in this zone.
+pub fn pull_home(free_homes: u64, visible: u64) -> i32 {
+    let mask36: u64 = (1u64 << 36u64) - 1u64
+    let free: u64 = free_homes & mask36
+    let available: u64 = if (free & visible) != 0u64 { free & visible } else { free }
+    let pane: i32 = 0i32
+    while pane < 9i32 {
+        let start: i32 = pane * 4i32
+        let occ: u32 = (~(available >> start.to_u64())).to_u32() & 0xFu32
+        let q: i32 = free_subquad(occ)
+        if q >= 0i32 {
+            return start + q
+        }
+        pane += 1i32
+    }
+    -1i32
+}
+
+/// Zone-relative remembered window geometry (exact `#[repr(C)]` match of `zones::Window`).
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ZoneWindow {
+    pub x: i32 = 0i32,
+    pub y: i32 = 0i32,
+    pub width: i32 = 0i32,
+    pub height: i32 = 0i32,
+    pub cols: i32 = 0i32,
+    pub rows: i32 = 0i32,
+    pub pid: i32 = 0i32,
+    pub shown_w: i32 = 0i32,
+    pub shown_h: i32 = 0i32,
+    pub grid: bool = false,
+}
+
+pub struct ZoneWindows {
+    pub items: Vec<ZoneWindow>,
+}
+
+pub fn ZoneWindows.new() -> ZoneWindows {
+    ZoneWindows { items: Vec.filled<ZoneWindow>(9u64, ZoneWindow {}) }
+}
+
+pub fn ZoneWindows.get(t: ZoneWindows, zone: i32) -> ZoneWindow {
+    if zone < 0i32 || zone >= 9i32 { return ZoneWindow {} }
+    t.items[zone.to_u64()]
+}
+
+pub fn ZoneWindows.remember(mut t: ZoneWindows, zone: i32, w: ZoneWindow) -> bool {
+    if zone < 0i32 || zone >= 9i32 { return false }
+    if w.x < 0i32 || w.x >= 6i32 || w.y < 0i32 || w.y >= 6i32 { return false }
+    if w.width < 1i32 || w.width > 6i32 || w.height < 1i32 || w.height > 6i32 { return false }
+    if w.shown_w < 0i32 || w.shown_w > 6i32 || w.shown_h < 0i32 || w.shown_h > 6i32 { return false }
+    if w.cols < 0i32 || w.rows < 0i32 { return false }
+    let idx: u64 = zone.to_u64()
+    if t.items[idx] == w { return false }
+    t.items[idx] = w
+    true
+}
+
+/// Readable 256-color foregrounds for linked machines (out-of-range falls back to blue 75).
+pub fn link_color_fg(color: u8) -> u8 {
+    let pal: [u8; 8] = [75u8, 209u8, 177u8, 44u8, 203u8, 114u8, 212u8, 180u8]
+    if color < 8u8 { pal[color.to_u64()] } else { pal[0u64] }
+}
+
+test "zones_cabi matches backmux zones and links contracts" {
+    assert pull_home(0u64, std.u64.MAX) == -1i32
+    assert pull_home(1u64 << 36u64, 0u64) == -1i32
+    assert pull_home(0b1111_0001u64 | (1u64 << 8u64), 0b1110_0000u64) == 7i32
+    assert pull_home(0b1110_0000u64 | (1u64 << 8u64), 0b1111u64) == 7i32
+    assert pull_home(1u64 << 35u64, 0u64) == 35i32
+
+    let occ: u32 = 0u32
+    let exp: [i32; 4] = [0i32, 3i32, 1i32, 2i32]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        assert free_subquad(occ) == exp[i]
+        occ = occ | (1u32 << exp[i].to_u32())
+        i += 1u64
+    }
+    assert free_subquad(occ) == -1i32
+
+    let zw: ZoneWindows = ZoneWindows.new()
+    let wide: ZoneWindow = ZoneWindow { x: 1i32, width: 5i32, height: 2i32, shown_w: 3i32 }
+    assert zw.remember(0i32, wide)
+    assert !zw.remember(0i32, wide)
+    assert zw.get(0i32) == wide
+    assert link_color_fg(0u8) == 75u8
+    assert link_color_fg(7u8) == 180u8
+    assert link_color_fg(99u8) == 75u8
+}

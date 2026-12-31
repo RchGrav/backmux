@@ -1,0 +1,846 @@
+/// `WorkspaceMap`: complete `18x18` place map, `2x2` half-window view, pane splitting,
+/// zone travel, saved-home pass-over stepping, `motion`-backed slide/glide transitions,
+/// Window Panel vs Layout Panel separation, and `# Backmux layout 2` serialization.
+namespace backmux.map
+
+@derive(Copy, Eq, Show)
+pub enum TransitionKind {
+    None,
+    SlideView,
+    GlidePane(u64),
+}
+
+pub struct MapMotion {
+    pub kind: TransitionKind = .None,
+    pub start_us: u64 = 0u64,
+    pub seg_x: motion.Segment,
+    pub seg_y: motion.Segment,
+}
+
+pub struct SavedLayoutItem {
+    pub slot: u64,
+    pub is_session: bool,
+    pub ref_id: str,
+    pub label: str,
+}
+
+pub struct SavedLayout {
+    pub vx: u64,
+    pub vy: u64,
+    pub colpct: i64,
+    pub rowpct: i64,
+    pub items: Vec<SavedLayoutItem>,
+}
+
+pub struct WorkspaceMap {
+    pub panes: Vec<PaneEntry>,
+    pub base: Vec<i64>,
+    pub shown: Vec<i64>,
+    pub cell: [i64; 4],
+    pub vx: u64 = 0u64,
+    pub vy: u64 = 0u64,
+    pub trows: u64 = 24u64,
+    pub tcols: u64 = 80u64,
+    pub arows: u64 = 24u64,
+    pub colpct: i64 = 0i64,
+    pub rowpct: i64 = 0i64,
+    pub gx: u64 = 0u64,
+    pub gy: u64 = 0u64,
+    pub active_idx: i64 = -1i64,
+    pub prev_idx: i64 = -1i64,
+    pub zoom_idx: i64 = -1i64,
+    pub mover_idx: i64 = -1i64,
+    pub displaced_idx: i64 = -1i64,
+    pub roam: bool = false,
+    pub sort: bool = false,
+    pub arr: Arrangement = .Base,
+    pub grow_pref: GrowPref = .TallerFirst,
+    pub resident: bool = false,
+    pub bar_enabled: bool = true,
+    pub info_enabled: bool = true,
+    pub layout_dirty: bool = false,
+    pub panel: OverlayPanel = .None,
+    pub transition: MapMotion,
+}
+
+pub fn WorkspaceMap.new(trows: u64, tcols: u64) -> WorkspaceMap {
+    let sp: motion.Spring = motion.CAMERA.enter
+    let m: WorkspaceMap = WorkspaceMap {
+        panes: Vec.new<PaneEntry>(),
+        base: Vec.filled<i64>(MAP_SLOTS, -1i64),
+        shown: Vec.filled<i64>(MAP_SLOTS, -1i64),
+        cell: [-1i64; 4],
+        trows,
+        tcols,
+        arows: trows,
+        transition: MapMotion {
+            seg_x: motion.segment(sp, 0.0f32, 0.0f32, 0.0f32),
+            seg_y: motion.segment(sp, 0.0f32, 0.0f32, 0.0f32),
+        },
+    }
+    m.relayout()
+    m
+}
+
+pub fn WorkspaceMap.view_window(m: WorkspaceMap) -> u64 {
+    ((m.vy % ZONE_DIM) / 2u64) * 3u64 + (m.vx % ZONE_DIM) / 2u64
+}
+
+pub fn WorkspaceMap.view_zone(m: WorkspaceMap) -> u64 {
+    (m.vy / ZONE_DIM) * 3u64 + (m.vx / ZONE_DIM)
+}
+
+pub fn WorkspaceMap.view_aligned(m: WorkspaceMap) -> bool {
+    (m.vx & 1u64) == 0u64 && (m.vy & 1u64) == 0u64
+}
+
+pub fn WorkspaceMap.pane_total(m: WorkspaceMap) -> u64 {
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < MAP_SLOTS {
+        if m.base[i] >= 0i64 { n += 1u64 }
+        i += 1u64
+    }
+    n
+}
+
+pub fn WorkspaceMap.decorated(m: WorkspaceMap) -> bool {
+    m.resident || m.pane_total() > 1u64
+}
+
+pub fn WorkspaceMap.bar_on(m: WorkspaceMap) -> bool {
+    m.bar_enabled && m.decorated() && m.trows > 3u64
+}
+
+pub fn WorkspaceMap.info_on(m: WorkspaceMap) -> bool {
+    m.info_enabled && m.decorated()
+}
+
+pub fn WorkspaceMap.find_pane(m: WorkspaceMap, id: u64) -> i64 {
+    let i: u64 = 0u64
+    while i < m.panes.len() {
+        if m.panes[i].id == id { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+pub fn WorkspaceMap.base_slot(m: WorkspaceMap, pidx: i64) -> i64 {
+    if pidx < 0i64 { return -1i64 }
+    let i: u64 = 0u64
+    while i < MAP_SLOTS {
+        if m.base[i] == pidx { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+pub fn WorkspaceMap.shown_slot(m: WorkspaceMap, pidx: i64) -> i64 {
+    if pidx < 0i64 { return -1i64 }
+    let i: u64 = 0u64
+    while i < MAP_SLOTS {
+        if m.shown[i] == pidx { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+pub fn WorkspaceMap.pane_address(m: WorkspaceMap, id: u64) -> str {
+    let idx: i64 = m.find_pane(id)
+    let s: i64 = m.base_slot(idx)
+    if s < 0i64 { "?" } else { format_address(s.to_u64()) }
+}
+
+/// Strictly separate Window Panel (`Layout 0`) from Layout Panel (`1..9`).
+/// Opening either panel never mutates `active_idx`, `vx`, `vy`, or pane homes.
+pub fn WorkspaceMap.open_window_panel(mut m: WorkspaceMap) {
+    m.panel = .WindowPanel
+}
+
+pub fn WorkspaceMap.open_layout_panel(mut m: WorkspaceMap, slot: u8) fails { Error } {
+    if slot < 1u8 || slot > 9u8 {
+        fail err(1101u16, .InvalidPanel, slot.to_i64(), 0i64)
+    }
+    m.panel = .LayoutPanel(slot)
+}
+
+pub fn WorkspaceMap.close_panel(mut m: WorkspaceMap) {
+    m.panel = .None
+}
+
+/// Recompute `shown` from `base` through `sort` and `arr` (`Base` / `Pack` / `Spread`).
+/// Never writes back to `base`, so untoggling restores `base` identically.
+pub fn WorkspaceMap.view_compute(mut m: WorkspaceMap) {
+    let list: Vec<i64> = Vec.with_capacity<i64>(m.panes.len())
+    let ranks: Vec<u64> = Vec.with_capacity<u64>(m.panes.len())
+    let r: u64 = 0u64
+    while r < MAP_SLOTS {
+        let idx: i64 = m.base[rank_slot(r)]
+        if idx >= 0i64 {
+            m.panes[idx.to_u64()].order = list.len()
+            ranks.push(r)
+            list.push(idx)
+        }
+        r += 1u64
+    }
+    if m.sort && list.len() > 1u64 {
+        // Stable insertion sort by ASCII case-insensitive name, tie-breaking on base order.
+        let i: u64 = 1u64
+        while i < list.len() {
+            let key: i64 = list[i]
+            let j: u64 = i
+            while j > 0u64 {
+                let prev: i64 = list[j - 1u64]
+                let cmp: i64 = ascii_casecmp(m.panes[prev.to_u64()].name, m.panes[key.to_u64()].name)
+                let after: bool = cmp > 0i64 || (cmp == 0i64 && m.panes[prev.to_u64()].order > m.panes[key.to_u64()].order)
+                if !after { break }
+                list[j] = prev
+                j -= 1u64
+            }
+            list[j] = key
+            i += 1u64
+        }
+    }
+    let si: u64 = 0u64
+    while si < MAP_SLOTS {
+        m.shown[si] = -1i64
+        si += 1u64
+    }
+    let k: u64 = 0u64
+    while k < list.len() {
+        let dest_rank: u64 = match m.arr {
+            .Base => ranks[k],
+            .Pack => k,
+            .Spread => k * 4u64,
+        }
+        if dest_rank < MAP_SLOTS {
+            m.shown[rank_slot(dest_rank)] = list[k]
+        }
+        k += 1u64
+    }
+}
+
+priv fn pct_or_half(pct: i64) -> i64 {
+    if pct == 0i64 { 50i64 } else { pct }
+}
+
+priv fn clamp_line(v: i64, max_dim: u64) -> u64 {
+    let hi: i64 = if max_dim > 2u64 { (max_dim - 2u64).to_i64() } else { 1i64 }
+    if v < 1i64 { 1u64 } else if v > hi { hi.to_u64() } else { v.to_u64() }
+}
+
+pub fn WorkspaceMap.relayout(mut m: WorkspaceMap) {
+    m.view_compute()
+    m.arows = if m.bar_on() { m.trows - 1u64 } else { m.trows }
+    let rows: u64 = m.arows
+    let cols: u64 = m.tcols
+    let pi: u64 = 0u64
+    while pi < m.panes.len() {
+        m.panes[pi].visible = false
+        pi += 1u64
+    }
+    let c: u64 = 0u64
+    while c < 4u64 {
+        let qx: u64 = m.vx + (c % 2u64)
+        let qy: u64 = m.vy + (c / 2u64)
+        m.cell[c] = if m.arr is .Pack {
+            m.shown[qy * MAP_DIM + qx]
+        } else {
+            place_owner(m.shown, qx.to_i64(), qy.to_i64(), m.grow_pref)
+        }
+        c += 1u64
+    }
+    if !(m.arr is .Pack) {
+        share_spare(mut m.cell, m.grow_pref)
+    }
+    if m.zoom_idx >= 0i64 && m.base_slot(m.zoom_idx) >= 0i64 && m.zoom_idx == m.active_idx {
+        let zc: u64 = 0u64
+        while zc < 4u64 { m.cell[zc] = m.zoom_idx; zc += 1u64 }
+    }
+    if cols < 3u64 || rows < 3u64 {
+        let solo: i64 = if m.active_idx >= 0i64 { m.active_idx } else { m.cell[0u64] }
+        let sc: u64 = 0u64
+        while sc < 4u64 { m.cell[sc] = solo; sc += 1u64 }
+    }
+    let cp: i64 = pct_or_half(m.colpct)
+    let rp: i64 = pct_or_half(m.rowpct)
+    let gx: u64 = clamp_line(((cols - 1u64).to_i64() * cp) / 100i64, cols)
+    let gy: u64 = clamp_line(((rows - 1u64).to_i64() * rp) / 100i64, rows)
+    m.gx = gx
+    m.gy = gy
+    let info: bool = m.info_on()
+    let ci: u64 = 0u64
+    while ci < 4u64 {
+        let p: i64 = m.cell[ci]
+        if p >= 0i64 && !m.panes[p.to_u64()].visible {
+            let tl: bool = m.cell[0u64] == p
+            let tr: bool = m.cell[1u64] == p
+            let bl: bool = m.cell[2u64] == p
+            let br: bool = m.cell[3u64] == p
+            let left: bool = tl || bl
+            let right: bool = tr || br
+            let top: bool = tl || tr
+            let bottom: bool = bl || br
+            let r0: u64 = if top { 0u64 } else { gy + 1u64 }
+            let r1: u64 = if bottom { rows } else { gy }
+            let c0: u64 = if left { 0u64 } else { gx + 1u64 }
+            let c1: u64 = if right { cols } else { gx }
+            if cols < 3u64 || rows < 3u64 {
+                r0 = 0u64; r1 = rows; c0 = 0u64; c1 = cols
+            }
+            let brow: u64 = if r0 > 0u64 { r0 - 1u64 } else { 0u64 }
+            if info && r0 == 0u64 && r1 - r0 > 1u64 { r0 += 1u64 }
+            let pu: u64 = p.to_u64()
+            m.panes[pu].visible = true
+            m.panes[pu].row = r0
+            m.panes[pu].col = c0
+            m.panes[pu].rows = if r1 > r0 { r1 - r0 } else { 0u64 }
+            m.panes[pu].cols = if c1 > c0 { c1 - c0 } else { 0u64 }
+            m.panes[pu].bar_row = brow
+        }
+        ci += 1u64
+    }
+}
+
+priv fn map_begin_slide(mut m: WorkspaceMap, nx: u64, ny: u64, now_us: u64) {
+    let sp: motion.Spring = motion.CAMERA.enter
+    let dt_s: f32 = if now_us > m.transition.start_us { (now_us - m.transition.start_us).to_f32() / 1_000_000.0f32 } else { 0.0f32 }
+    let sx: motion.Segment = if m.transition.kind is .SlideView {
+        motion.retarget_at(sp, m.transition.seg_x, dt_s, nx.to_f32())
+    } else {
+        motion.segment(sp, m.vx.to_f32(), 0.0f32, nx.to_f32())
+    }
+    let sy: motion.Segment = if m.transition.kind is .SlideView {
+        motion.retarget_at(sp, m.transition.seg_y, dt_s, ny.to_f32())
+    } else {
+        motion.segment(sp, m.vy.to_f32(), 0.0f32, ny.to_f32())
+    }
+    m.transition = MapMotion { kind: .SlideView, start_us: now_us, seg_x: sx, seg_y: sy }
+}
+
+priv fn map_begin_glide(mut m: WorkspaceMap, pane_id: u64, from_x: u64, from_y: u64, to_x: u64, to_y: u64, now_us: u64) {
+    let sp: motion.Spring = motion.GLIDE.enter
+    m.transition = MapMotion {
+        kind: .GlidePane(pane_id),
+        start_us: now_us,
+        seg_x: motion.segment(sp, from_x.to_f32(), 0.0f32, to_x.to_f32()),
+        seg_y: motion.segment(sp, from_y.to_f32(), 0.0f32, to_y.to_f32()),
+    }
+}
+
+pub fn WorkspaceMap.sample_transition(m: WorkspaceMap, now_us: u64) -> (f32, f32) {
+    let dt_s: f32 = if now_us > m.transition.start_us { (now_us - m.transition.start_us).to_f32() / 1_000_000.0f32 } else { 0.0f32 }
+    (motion.pose(m.transition.seg_x, dt_s).x, motion.pose(m.transition.seg_y, dt_s).x)
+}
+
+pub fn WorkspaceMap.view_to(mut m: WorkspaceMap, nx_in: i64, ny_in: i64, now_us: u64) {
+    let nx: u64 = if nx_in < 0i64 { 0u64 } else if nx_in > VIEW_MAX.to_i64() { VIEW_MAX } else { nx_in.to_u64() }
+    let ny: u64 = if ny_in < 0i64 { 0u64 } else if ny_in > VIEW_MAX.to_i64() { VIEW_MAX } else { ny_in.to_u64() }
+    if nx != m.vx || ny != m.vy {
+        map_begin_slide(mut m, nx, ny, now_us)
+    }
+    m.vx = nx
+    m.vy = ny
+    m.relayout()
+}
+
+pub fn WorkspaceMap.view_show(mut m: WorkspaceMap, slot: u64, now_us: u64) {
+    if slot >= MAP_SLOTS { return }
+    let (x, y): (u64, u64) = slot_xy(slot)
+    let nx: i64 = m.vx.to_i64()
+    let ny: i64 = m.vy.to_i64()
+    if x.to_i64() < nx { nx = x.to_i64() }
+    if x.to_i64() > nx + 1i64 { nx = x.to_i64() - 1i64 }
+    if y.to_i64() < ny { ny = y.to_i64() }
+    if y.to_i64() > ny + 1i64 { ny = y.to_i64() - 1i64 }
+    m.view_to(nx, ny, now_us)
+}
+
+pub fn WorkspaceMap.set_focus_idx(mut m: WorkspaceMap, pidx: i64, now_us: u64) {
+    if pidx < 0i64 || m.base_slot(pidx) < 0i64 { return }
+    m.active_idx = pidx
+    m.roam = false
+    if !m.panes[pidx.to_u64()].visible {
+        let s: i64 = m.shown_slot(pidx)
+        if s >= 0i64 {
+            let (sx, sy): (u64, u64) = slot_xy(s.to_u64())
+            m.view_to((sx & ~1u64).to_i64(), (sy & ~1u64).to_i64(), now_us)
+        }
+    }
+}
+
+pub fn WorkspaceMap.set_focus(mut m: WorkspaceMap, id: u64, now_us: u64) {
+    m.set_focus_idx(m.find_pane(id), now_us)
+}
+
+/// 3-pass auto-placement (`mux_base_add` + `mux_add_pane`, docs/map-spec.md §6).
+pub fn WorkspaceMap.add_pane(mut m: WorkspaceMap, id: u64, name: str, now_us: u64) -> u64 fails { Error } {
+    let a: i64 = m.base_slot(m.active_idx)
+    let ax: i64 = if a >= 0i64 { (a.to_u64() % MAP_DIM).to_i64() } else { m.vx.to_i64() }
+    let ay: i64 = if a >= 0i64 { (a.to_u64() / MAP_DIM).to_i64() } else { m.vy.to_i64() }
+    let to: i64 = -1i64
+    let pass: u64 = 0u64
+    while pass < 3u64 && to < 0i64 {
+        let best: i64 = std.i64.MAX
+        let s: u64 = 0u64
+        while s < MAP_SLOTS {
+            if m.base[s] < 0i64 {
+                let x: i64 = (s % MAP_DIM).to_i64()
+                let y: i64 = (s / MAP_DIM).to_i64()
+                let blocked: bool = false
+                if pass == 0u64 && beside_a_home(m.base, x, y) { blocked = true }
+                if pass == 1u64 {
+                    let pi: u64 = 0u64
+                    while pi < m.panes.len() && !blocked {
+                        if m.panes[pi].saved_slot == s.to_i64() { blocked = true }
+                        pi += 1u64
+                    }
+                }
+                if !blocked {
+                    let dx: i64 = x - ax
+                    let dy: i64 = y - ay
+                    let key: i64 = (dx * dx + dy * dy) * MAP_SLOTS.to_i64() + slot_rank(s).to_i64()
+                    if key < best { best = key; to = s.to_i64() }
+                }
+            }
+            s += 1u64
+        }
+        pass += 1u64
+    }
+    if to < 0i64 {
+        fail err(1201u16, .MapFull, MAP_SLOTS.to_i64(), m.pane_total().to_i64())
+    }
+    let idx: i64 = m.panes.len().to_i64()
+    m.panes.push(PaneEntry.new(id, name))
+    m.base[to.to_u64()] = idx
+    m.layout_dirty = true
+    m.relayout()
+    m.view_show(to.to_u64(), now_us)
+    m.active_idx = -1i64
+    m.set_focus_idx(idx, now_us)
+    m.relayout()
+    to.to_u64()
+}
+
+pub fn WorkspaceMap.can_split(m: WorkspaceMap, dir: SplitDir) -> bool {
+    let s: i64 = m.base_slot(m.active_idx)
+    if s < 0i64 { return false }
+    let x: i64 = (s.to_u64() % MAP_DIM).to_i64() + (if dir is .Right { 1i64 } else { 0i64 })
+    let y: i64 = (s.to_u64() / MAP_DIM).to_i64() + (if dir is .Down { 1i64 } else { 0i64 })
+    grid_is_free(m.base, x, y)
+}
+
+pub fn WorkspaceMap.split_pane(mut m: WorkspaceMap, id: u64, name: str, dir: SplitDir, now_us: u64) -> u64 fails { Error } {
+    let s: i64 = m.base_slot(m.active_idx)
+    if s < 0i64 { fail err(1202u16, .NoActivePane, -1i64, 0i64) }
+    let x: i64 = (s.to_u64() % MAP_DIM).to_i64() + (if dir is .Right { 1i64 } else { 0i64 })
+    let y: i64 = (s.to_u64() / MAP_DIM).to_i64() + (if dir is .Down { 1i64 } else { 0i64 })
+    if !on_map_i64(x, y) { fail err(1203u16, .OutOfMap, x, y) }
+    let to: u64 = xy_slot(x.to_u64(), y.to_u64())
+    if m.base[to] >= 0i64 { fail err(1204u16, .SplitOccupied, to.to_i64(), m.base[to]) }
+    let idx: i64 = m.panes.len().to_i64()
+    m.panes.push(PaneEntry.new(id, name))
+    m.base[to] = idx
+    m.layout_dirty = true
+    m.relayout()
+    m.view_show(to, now_us)
+    m.set_focus_idx(idx, now_us)
+    m.relayout()
+    to
+}
+
+pub fn WorkspaceMap.remove_pane(mut m: WorkspaceMap, id: u64, now_us: u64) {
+    let idx: i64 = m.find_pane(id)
+    let s: i64 = m.base_slot(idx)
+    if s < 0i64 { return }
+    m.base[s.to_u64()] = -1i64
+    if m.zoom_idx == idx { m.zoom_idx = -1i64 }
+    if m.active_idx == idx { m.active_idx = -1i64 }
+    m.layout_dirty = true
+    m.relayout()
+    if m.active_idx < 0i64 {
+        let c: u64 = 0u64
+        while c < 4u64 && m.active_idx < 0i64 {
+            if m.cell[c] >= 0i64 { m.active_idx = m.cell[c] }
+            c += 1u64
+        }
+        let r: u64 = 0u64
+        while r < MAP_SLOTS && m.active_idx < 0i64 && !m.roam {
+            let candidate: i64 = m.shown[rank_slot(r)]
+            if candidate >= 0i64 { m.active_idx = candidate }
+            r += 1u64
+        }
+        if m.active_idx >= 0i64 { m.set_focus_idx(m.active_idx, now_us) }
+    }
+}
+
+/// Swap/send pane `id` to explicit map slot `to` (`mux_base_send`).
+pub fn WorkspaceMap.send_pane(mut m: WorkspaceMap, id: u64, to: u64) fails { Error } {
+    let idx: i64 = m.find_pane(id)
+    let from: i64 = m.base_slot(idx)
+    if from < 0i64 { fail err(1205u16, .NoSuchPane, id.to_i64(), -1i64) }
+    if to >= MAP_SLOTS { fail err(1206u16, .OutOfMap, to.to_i64(), MAP_SLOTS.to_i64()) }
+    if from.to_u64() == to { return }
+    m.base[from.to_u64()] = m.base[to]
+    m.base[to] = idx
+    m.layout_dirty = true
+    m.relayout()
+}
+
+/// Record current `base` homes as saved homes (enabling saved-home pass-over restoration).
+pub fn WorkspaceMap.save_homes(mut m: WorkspaceMap) {
+    if m.sort || !(m.arr is .Base) {
+        let i: u64 = 0u64
+        while i < MAP_SLOTS { m.base[i] = m.shown[i]; i += 1u64 }
+        m.sort = false
+        m.arr = .Base
+    }
+    let pi: u64 = 0u64
+    while pi < m.panes.len() { m.panes[pi].saved_slot = -1i64; pi += 1u64 }
+    let s: u64 = 0u64
+    while s < MAP_SLOTS {
+        let idx: i64 = m.base[s]
+        if idx >= 0i64 { m.panes[idx.to_u64()].saved_slot = s.to_i64() }
+        s += 1u64
+    }
+    m.mover_idx = -1i64
+    m.displaced_idx = -1i64
+    m.layout_dirty = false
+}
+
+/// Move active pane 1 place (or 6 places when `by_zone` is true) with saved-home pass-over restoration.
+pub fn WorkspaceMap.move_pane(mut m: WorkspaceMap, dir: Dir, by_zone: bool, now_us: u64) fails { Error } {
+    let f: i64 = m.active_idx
+    let a: i64 = m.base_slot(f)
+    if a < 0i64 { fail err(1301u16, .NoActivePane, -1i64, 0i64) }
+    if m.sort || !(m.arr is .Base) { fail err(1302u16, .ViewLocked, 0i64, 0i64) }
+    let n: i64 = if by_zone { ZONE_DIM.to_i64() } else { 1i64 }
+    let dx: i64 = match dir { .Right => n, .Left => -n, _ => 0i64 }
+    let dy: i64 = match dir { .Down => n, .Up => -n, _ => 0i64 }
+    let ax: i64 = (a.to_u64() % MAP_DIM).to_i64()
+    let ay: i64 = (a.to_u64() / MAP_DIM).to_i64()
+    let bx: i64 = ax + dx
+    let by: i64 = ay + dy
+    if !on_map_i64(bx, by) { fail err(1303u16, .OutOfMap, bx, by) }
+    let b: u64 = xy_slot(bx.to_u64(), by.to_u64())
+    let nx: i64 = m.vx.to_i64() + (if by_zone { dx } else { 0i64 })
+    let ny: i64 = m.vy.to_i64() + (if by_zone { dy } else { 0i64 })
+    if bx < nx { nx = bx }
+    if bx > nx + 1i64 { nx = bx - 1i64 }
+    if by < ny { ny = by }
+    if by > ny + 1i64 { ny = by - 1i64 }
+    if nx < 0i64 { nx = 0i64 }
+    if ny < 0i64 { ny = 0i64 }
+    if nx > VIEW_MAX.to_i64() { nx = VIEW_MAX.to_i64() }
+    if ny > VIEW_MAX.to_i64() { ny = VIEW_MAX.to_i64() }
+    if m.zoom_idx == f { m.zoom_idx = -1i64 }
+    if nx.to_u64() != m.vx || ny.to_u64() != m.vy {
+        map_begin_slide(mut m, nx.to_u64(), ny.to_u64(), now_us)
+    } else {
+        map_begin_glide(mut m, m.panes[f.to_u64()].id, ax.to_u64(), ay.to_u64(), bx.to_u64(), by.to_u64(), now_us)
+    }
+    // Saved-home pass-over step (`mux_base_step`, docs/map-spec.md §7.4).
+    let hole: u64 = a.to_u64()
+    let z: i64 = m.base[b]
+    let back: i64 = -1i64
+    if m.mover_idx == f && m.displaced_idx >= 0i64 && m.base_slot(m.displaced_idx) >= 0i64
+        && m.panes[m.displaced_idx.to_u64()].saved_slot == a {
+        back = m.displaced_idx
+    }
+    m.mover_idx = f
+    m.displaced_idx = if z >= 0i64 && m.panes[z.to_u64()].saved_slot == b.to_i64() { z } else { -1i64 }
+    m.base[a.to_u64()] = -1i64
+    if back >= 0i64 && back != z {
+        let bs: i64 = m.base_slot(back)
+        if bs >= 0i64 {
+            hole = bs.to_u64()
+            m.base[hole] = -1i64
+            m.base[a.to_u64()] = back
+        }
+    }
+    if z >= 0i64 { m.base[hole] = z }
+    m.base[b] = f
+    m.layout_dirty = true
+    m.vx = nx.to_u64()
+    m.vy = ny.to_u64()
+    m.relayout()
+    m.set_focus_idx(f, now_us)
+}
+
+/// Visible pane adjacent to `active_idx` in `dir`, or `-1` if none.
+pub fn WorkspaceMap.neighbor_idx(m: WorkspaceMap, dir: Dir) -> i64 {
+    let f: i64 = m.active_idx
+    if f < 0i64 || !m.panes[f.to_u64()].visible || (m.zoom_idx >= 0i64 && m.zoom_idx == f) { return -1i64 }
+    let fp: PaneEntry = m.panes[f.to_u64()]
+    let best: i64 = -1i64
+    let bestd: i64 = std.i64.MAX
+    let c: u64 = 0u64
+    while c < 4u64 {
+        let p: i64 = m.cell[c]
+        if p >= 0i64 && p != f {
+            let pp: PaneEntry = m.panes[p.to_u64()]
+            let rows_ov: bool = pp.row < fp.row + fp.rows && fp.row < pp.row + pp.rows
+            let cols_ov: bool = pp.col < fp.col + fp.cols && fp.col < pp.col + pp.cols
+            let d: i64 = std.i64.MAX
+            match dir {
+                .Left => { if rows_ov && pp.col + pp.cols <= fp.col { d = (fp.col - (pp.col + pp.cols)).to_i64() } },
+                .Right => { if rows_ov && pp.col >= fp.col + fp.cols { d = (pp.col - (fp.col + fp.cols)).to_i64() } },
+                .Up => { if cols_ov && pp.row + pp.rows <= fp.row { d = (fp.row - (pp.row + pp.rows)).to_i64() } },
+                .Down => { if cols_ov && pp.row >= fp.row + fp.rows { d = (pp.row - (fp.row + fp.rows)).to_i64() } },
+            }
+            if d < bestd { bestd = d; best = p }
+        }
+        c += 1u64
+    }
+    best
+}
+
+priv fn map_incoming(m: WorkspaceMap, qx: u64, qy: u64) -> bool {
+    let p: i64 = place_owner(m.shown, qx.to_i64(), qy.to_i64(), m.grow_pref)
+    p >= 0i64 && !m.panes[p.to_u64()].visible
+}
+
+/// Half-window travel past the view's edge toward an incoming off-screen pane (`mux_shift`).
+pub fn WorkspaceMap.shift(mut m: WorkspaceMap, dir: Dir, now_us: u64) -> bool {
+    let nx: i64 = m.vx.to_i64()
+    let ny: i64 = m.vy.to_i64()
+    let found: bool = false
+    match dir {
+        .Right => {
+            let x: i64 = m.vx.to_i64() + 1i64
+            while x <= VIEW_MAX.to_i64() && !found {
+                if map_incoming(m, (x + 1i64).to_u64(), m.vy) || map_incoming(m, (x + 1i64).to_u64(), m.vy + 1u64) {
+                    nx = x; found = true
+                }
+                x += 1i64
+            }
+        },
+        .Left => {
+            let x: i64 = m.vx.to_i64() - 1i64
+            while x >= 0i64 && !found {
+                if map_incoming(m, x.to_u64(), m.vy) || map_incoming(m, x.to_u64(), m.vy + 1u64) {
+                    nx = x; found = true
+                }
+                x -= 1i64
+            }
+        },
+        .Down => {
+            let y: i64 = m.vy.to_i64() + 1i64
+            while y <= VIEW_MAX.to_i64() && !found {
+                if map_incoming(m, m.vx, (y + 1i64).to_u64()) || map_incoming(m, m.vx + 1u64, (y + 1i64).to_u64()) {
+                    ny = y; found = true
+                }
+                y += 1i64
+            }
+        },
+        .Up => {
+            let y: i64 = m.vy.to_i64() - 1i64
+            while y >= 0i64 && !found {
+                if map_incoming(m, m.vx, y.to_u64()) || map_incoming(m, m.vx + 1u64, y.to_u64()) {
+                    ny = y; found = true
+                }
+                y -= 1i64
+            }
+        },
+    }
+    if !found { return false }
+    let old_mid: i64 = if m.active_idx >= 0i64 {
+        let a: PaneEntry = m.panes[m.active_idx.to_u64()]
+        (a.row + a.rows / 2u64).to_i64()
+    } else { 0i64 }
+    let old_cmid: i64 = if m.active_idx >= 0i64 {
+        let a: PaneEntry = m.panes[m.active_idx.to_u64()]
+        (a.col + a.cols / 2u64).to_i64()
+    } else { 0i64 }
+    m.view_to(nx, ny, now_us)
+    let best: i64 = -1i64
+    let bestd: i64 = std.i64.MAX
+    let c: u64 = 0u64
+    while c < 4u64 {
+        let on_edge: bool = match dir {
+            .Right => (c % 2u64) == 1u64,
+            .Left => (c % 2u64) == 0u64,
+            .Down => (c / 2u64) == 1u64,
+            .Up => (c / 2u64) == 0u64,
+        }
+        let p: i64 = m.cell[c]
+        if on_edge && p >= 0i64 {
+            let pp: PaneEntry = m.panes[p.to_u64()]
+            let d: i64 = match dir {
+                .Right | .Left => {
+                    let mid: i64 = (pp.row + pp.rows / 2u64).to_i64()
+                    if mid >= old_mid { mid - old_mid } else { old_mid - mid }
+                },
+                .Up | .Down => {
+                    let cmid: i64 = (pp.col + pp.cols / 2u64).to_i64()
+                    if cmid >= old_cmid { cmid - old_cmid } else { old_cmid - cmid }
+                },
+            }
+            if d < bestd { bestd = d; best = p }
+        }
+        c += 1u64
+    }
+    if best >= 0i64 { m.set_focus_idx(best, now_us) }
+    true
+}
+
+/// Arrow key navigation: focus adjacent visible pane, else shift view toward incoming pane.
+pub fn WorkspaceMap.focus_or_shift(mut m: WorkspaceMap, dir: Dir, now_us: u64) -> bool {
+    let nb: i64 = m.neighbor_idx(dir)
+    if nb >= 0i64 {
+        m.set_focus_idx(nb, now_us)
+        return true
+    }
+    m.shift(dir, now_us)
+}
+
+/// Step the view a full zone (6 places), landing on empty ground (`roam = true`) if empty.
+pub fn WorkspaceMap.zone_step(mut m: WorkspaceMap, dir: Dir, now_us: u64) -> bool {
+    let nx: i64 = m.vx.to_i64() + match dir { .Right => ZONE_DIM.to_i64(), .Left => -ZONE_DIM.to_i64(), _ => 0i64 }
+    let ny: i64 = m.vy.to_i64() + match dir { .Down => ZONE_DIM.to_i64(), .Up => -ZONE_DIM.to_i64(), _ => 0i64 }
+    if nx < 0i64 || ny < 0i64 || nx > VIEW_MAX.to_i64() || ny > VIEW_MAX.to_i64() { return false }
+    let was: i64 = -1i64
+    m.zoom_idx = -1i64
+    let c: u64 = 0u64
+    while c < 4u64 && was < 0i64 {
+        if m.active_idx >= 0i64 && m.cell[c] == m.active_idx { was = c.to_i64() }
+        c += 1u64
+    }
+    let prev: i64 = if m.active_idx >= 0i64 { m.active_idx } else { m.prev_idx }
+    m.view_to(nx, ny, now_us)
+    let to: i64 = if was >= 0i64 { m.cell[was.to_u64()] } else { -1i64 }
+    if to < 0i64 && prev >= 0i64 && m.base_slot(prev) >= 0i64 && m.panes[prev.to_u64()].visible {
+        to = prev
+    }
+    let c2: u64 = 0u64
+    while c2 < 4u64 && to < 0i64 {
+        if m.cell[c2] >= 0i64 { to = m.cell[c2] }
+        c2 += 1u64
+    }
+    if to >= 0i64 {
+        m.set_focus_idx(to, now_us)
+    } else {
+        m.prev_idx = prev
+        m.active_idx = -1i64
+        m.roam = true
+    }
+    true
+}
+
+/// Resize the active pane by moving the screen divider line (`colpct`/`rowpct`).
+pub fn WorkspaceMap.resize_toward(mut m: WorkspaceMap, dir: Dir, grow: bool) -> bool {
+    let f: i64 = m.active_idx
+    if f < 0i64 || !m.panes[f.to_u64()].visible || (m.zoom_idx >= 0i64 && m.zoom_idx == f) { return false }
+    let fp: PaneEntry = m.panes[f.to_u64()]
+    let left: bool = fp.col == 0u64
+    let top: bool = fp.row == 0u64 || fp.bar_row == 0u64
+    let right: bool = fp.col + fp.cols >= m.tcols
+    let bottom: bool = fp.row + fp.rows >= m.arows
+    if (dir is .Right && right) || (dir is .Left && left) || (dir is .Up && top) || (dir is .Down && bottom) {
+        return false
+    }
+    let step: i64 = if grow { RESIZE_STEP } else { -RESIZE_STEP }
+    match dir {
+        .Right => { m.colpct = std.num.clamp(pct_or_half(m.colpct) + step, PCT_MIN, PCT_MAX) },
+        .Left => { m.colpct = std.num.clamp(pct_or_half(m.colpct) - step, PCT_MIN, PCT_MAX) },
+        .Down => { m.rowpct = std.num.clamp(pct_or_half(m.rowpct) + step, PCT_MIN, PCT_MAX) },
+        .Up => { m.rowpct = std.num.clamp(pct_or_half(m.rowpct) - step, PCT_MIN, PCT_MAX) },
+    }
+    m.layout_dirty = true
+    m.relayout()
+    true
+}
+
+/// Serialize current map into `# Backmux layout 2` format (`src/console/mux_layouts.c:94-110`).
+pub fn WorkspaceMap.serialize_layout2(m: WorkspaceMap) -> str {
+    let out: str = "# Backmux layout 2\nview ${m.vx} ${m.vy}\n"
+    if m.colpct != 0i64 || m.rowpct != 0i64 {
+        out.push("lines ${m.colpct} ${m.rowpct}\n")
+    }
+    let r: u64 = 0u64
+    while r < MAP_SLOTS {
+        let s: u64 = rank_slot(r)
+        let idx: i64 = m.base[s]
+        if idx >= 0i64 {
+            let p: PaneEntry = m.panes[idx.to_u64()]
+            let addr: str = format_address(s)
+            out.push("session ${addr} ${p.id} ${p.name}\n")
+        }
+        r += 1u64
+    }
+    out
+}
+
+priv fn parse_i64_tok(tok: str, line_no: i64) -> i64 fails { Error } {
+    if tok.len() == 0u64 { fail err(1401u16, .LayoutSyntax, line_no, 0i64) }
+    let neg: bool = tok.byte(0u64) == 45u8
+    let i: u64 = if neg { 1u64 } else { 0u64 }
+    if i >= tok.len() { fail err(1402u16, .LayoutSyntax, line_no, 0i64) }
+    let v: i64 = 0i64
+    while i < tok.len() {
+        let b: u8 = tok.byte(i)
+        if b < 48u8 || b > 57u8 { fail err(1403u16, .LayoutSyntax, line_no, b.to_i64()) }
+        v = v * 10i64 + (b - 48u8).to_i64()
+        i += 1u64
+    }
+    if neg { -v } else { v }
+}
+
+/// Parse `# Backmux layout 2` text; rejects unknown versions with traceable `Error`.
+pub fn parse_layout2(text: str) -> SavedLayout fails { Error } {
+    let vx: u64 = 0u64
+    let vy: u64 = 0u64
+    let colpct: i64 = 0i64
+    let rowpct: i64 = 0i64
+    let items: Vec<SavedLayoutItem> = Vec.new<SavedLayoutItem>()
+    let saw_header: bool = false
+    let line_no: i64 = 0i64
+    let pos: u64 = 0u64
+    while pos < text.len() {
+        let end: u64 = pos
+        while end < text.len() && text.byte(end) != 10u8 { end += 1u64 }
+        let line: str = text[pos..end]
+        pos = if end < text.len() { end + 1u64 } else { end }
+        line_no += 1i64
+        if line.len() == 0u64 { continue }
+        if !saw_header {
+            if line != "# Backmux layout 2" {
+                fail err(1404u16, .LayoutSyntax, line_no, 2i64)
+            }
+            saw_header = true
+            continue
+        }
+        let toks: Vec<str> = Vec.new<str>()
+        let ti: u64 = 0u64
+        while ti < line.len() {
+            while ti < line.len() && line.byte(ti) == 32u8 { ti += 1u64 }
+            let ts: u64 = ti
+            while ti < line.len() && line.byte(ti) != 32u8 { ti += 1u64 }
+            if ti > ts { toks.push(line[ts..ti].clone()) }
+        }
+        if toks.len() == 0u64 { continue }
+        let cmd: str = toks[0u64]
+        if cmd == "view" && toks.len() == 3u64 {
+            let x: i64 = parse_i64_tok(toks[1u64], line_no)?
+            let y: i64 = parse_i64_tok(toks[2u64], line_no)?
+            if x < 0i64 || y < 0i64 || x > VIEW_MAX.to_i64() || y > VIEW_MAX.to_i64() {
+                fail err(1405u16, .OutOfMap, x, y)
+            }
+            vx = x.to_u64()
+            vy = y.to_u64()
+        } else if cmd == "lines" && toks.len() == 3u64 {
+            colpct = parse_i64_tok(toks[1u64], line_no)?
+            rowpct = parse_i64_tok(toks[2u64], line_no)?
+        } else if cmd == "session" && toks.len() >= 4u64 {
+            let slot: u64 = parse_address(toks[1u64], 0u64)?
+            items.push(SavedLayoutItem { slot, is_session: true, ref_id: toks[2u64].clone(), label: toks[3u64].clone() })
+        } else if cmd == "recipe" && toks.len() >= 3u64 {
+            let slot: u64 = parse_address(toks[1u64], 0u64)?
+            items.push(SavedLayoutItem { slot, is_session: false, ref_id: toks[2u64].clone(), label: "" })
+        } else {
+            fail err(1406u16, .LayoutSyntax, line_no, toks.len().to_i64())
+        }
+    }
+    if !saw_header { fail err(1407u16, .LayoutSyntax, 0i64, 2i64) }
+    SavedLayout { vx, vy, colpct, rowpct, items: move items }
+}

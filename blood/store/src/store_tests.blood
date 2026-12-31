@@ -1,0 +1,61 @@
+/// Deterministic unit tests for `backmux.store` (4-point PID identity, `adj_noun` naming,
+/// `multi=on` numbering, purge protection, and 48-command CLI parser).
+namespace backmux.store
+
+test "store 4-point signal safety rejects recycled pid" {
+    let p1: PidIdentity = PidIdentity { pid: 4242u32, pgid: 4242u32, boot_id: "boot-1", start_ns: 1000u64, exe_path: "/bin/zsh" }
+    let p1_same: PidIdentity = PidIdentity { pid: 4242u32, pgid: 4242u32, boot_id: "boot-1", start_ns: 1000u64, exe_path: "/bin/zsh" }
+    verify_pid_identity(p1, p1_same)?
+
+    let p2_recycled: PidIdentity = PidIdentity { pid: 4242u32, pgid: 4242u32, boot_id: "boot-1", start_ns: 9999u64, exe_path: "/bin/zsh" }
+    let refused: bool = false
+    verify_pid_identity(p1, p2_recycled) catch {
+        e => {
+            assert e.code == 6001u16
+            assert e.kind is .SignalIdentityMismatch
+            refused = true
+        }
+    }
+    assert refused
+}
+
+test "store registration multi naming and purge respect saved and keep running" {
+    let st: ProcessStore = ProcessStore.new()
+    let id1: str = st.register("dev", "zsh", "/tmp", .Running, PidIdentity { pid: 10u32, pgid: 10u32, boot_id: "b", start_ns: 1u64, exe_path: "/bin/zsh" })
+    let id2: str = st.register("dev", "zsh", "/tmp", .Ended, PidIdentity { pid: 11u32, pgid: 11u32, boot_id: "b", start_ns: 2u64, exe_path: "/bin/zsh" })
+    let id3: str = st.register("", "zsh", "/tmp", .Ended, PidIdentity { pid: 12u32, pgid: 12u32, boot_id: "b", start_ns: 3u64, exe_path: "/bin/zsh" })
+    assert id1.len() == 12u64 && id2.len() == 12u64 && id3.len() == 12u64
+    assert st.records[0u64].name == "dev"
+    assert st.records[1u64].name == "dev-2"
+    assert st.records[2u64].name.contains("_")
+
+    st.records[1u64].saved = true
+    let purged: u64 = st.purge(false)
+    assert purged == 1u64 // only unsaved Ended id3 dropped; saved id2 and Running id1 remain
+    assert st.records.len() == 2u64
+}
+
+test "cli parser normalizes aliases parses flags and rejects unknown commands" {
+    let a1: [str; 2] = ["screenshot", "emacs"]
+    let p1: ParsedCli = parse_cli_args(a1)?
+    assert p1.command == "peek" && p1.operands.len() == 1u64 && p1.operands[0u64] == "emacs"
+
+    let a2: [str; 2] = ["console", "1A"]
+    let p2: ParsedCli = parse_cli_args(a2)?
+    assert p2.command == "attach" && p2.operands.len() == 1u64 && p2.operands[0u64] == "1A"
+
+    let a3: [str; 3] = ["send", "--mux", "hello"]
+    let p3: ParsedCli = parse_cli_args(a3)?
+    assert p3.command == "send" && p3.mux_target && p3.operands[0u64] == "hello"
+
+    let bad: [str; 1] = ["not_a_cmd"]
+    let failed: bool = false
+    let _ = parse_cli_args(bad) catch {
+        e => {
+            assert e.code == 6010u16
+            failed = true
+            ParsedCli { command: "", operands: Vec.new<str>() }
+        }
+    }
+    assert failed
+}

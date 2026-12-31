@@ -1,0 +1,101 @@
+namespace backmux.watermark
+
+test "dot_order_and_holes" {
+    let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 4\"><path fill-rule=\"evenodd\" d=\"M0 0H4V4H0Z M1 1H3V3H1Z\"/></svg>"
+    let art: Artwork = match Artwork.parse(svg) { .Some(a) => a, .None => { assert false; return } }
+    let b: Vec<u8> = art.braille(1u64)
+    assert b.len() == 2u64
+    assert b[0u64] == (255u8 - 16u8 - 32u8)
+    assert b[1u64] == (255u8 - 2u8 - 4u8)
+}
+
+test "regular_dots_keep_spacing" {
+    let svg_b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
+    svg_b.push_str("<svg viewBox=\"0 0 8 8\">")
+    let i: u64 = 0u64
+    while i < 16u64 {
+        let cx: u64 = 2u64 * (i % 4u64) + 1u64
+        let cy: u64 = 2u64 * (i / 4u64) + 1u64
+        svg_b.push_str("<circle cx=\"${cx}\" cy=\"${cy}\" r=\"0.75\"/>")
+        i += 1u64
+    }
+    svg_b.push_str("</svg>")
+    let svg: str = std.bytes.Bytes.into_str_lossy(move svg_b)
+    let art: Artwork = match Artwork.parse(svg) { .Some(a) => a, .None => { assert false; return } }
+    let b2: Vec<u8> = art.braille(2u64)
+    assert b2.len() == 8u64
+    i = 0u64
+    while i < 8u64 { assert b2[i] == 5u8; i += 1u64 }
+    let b4: Vec<u8> = art.braille(4u64)
+    assert b4.len() == 32u64
+    i = 0u64
+    while i < 32u64 { assert b4[i] == 5u8; i += 1u64 }
+}
+
+test "all_47_curated_harnesses_render_nonempty_braille_offline" {
+    provide { std.sys.SystemFs } {
+        let raw: Vec<u8> = try {
+            std.sys.Fs.read("watermark/assets/harness_icons.json")?
+        } catch {
+            std.sys.IoError { .. } => try {
+                std.sys.Fs.read("blood/watermark/assets/harness_icons.json")?
+            } catch {
+                std.sys.IoError { .. } => { assert false; return },
+            },
+        }
+        let cache: WatermarkCache = WatermarkCache.from_icons_json(std.text.from_utf8_lossy(raw.view_of()))
+        assert cache.icons.len() == 47u64
+        let i: u64 = 0u64
+        while i < cache.icons.len() {
+            let art: Artwork = match Artwork.parse(cache.icons[i].svg) {
+                .Some(a) => a,
+                .None => { assert false; return },
+            }
+            let mask: Vec<u8> = art.braille(8u64)
+            let nonzero: u64 = 0u64
+            let all_solid: bool = true
+            let j: u64 = 0u64
+            while j < mask.len() {
+                if mask[j] != 0u8 { nonzero += 1u64 }
+                if mask[j] != 255u8 { all_solid = false }
+                j += 1u64
+            }
+            assert nonzero > 0u64
+            assert !all_solid
+            i += 1u64
+        }
+        // Verify Antigravity alias resolves to "agy"
+        let agy_logo: Option<Logo> = cache.logo_for("antigravity")
+        assert match agy_logo { .Some(_) => true, .None => false }
+    }
+}
+
+test "preserves_text_chrome_and_shaded_backgrounds" {
+    let svg: str = "<svg viewBox=\"0 0 4 4\"><path d=\"M0 0H4V4H0Z\"/></svg>"
+    let art: Artwork = match Artwork.parse(svg) { .Some(a) => a, .None => { assert false; return } }
+    let logo: Logo = Logo.from_artwork(art)
+
+    let surf: backmux.console.Surface = backmux.console.Surface.new(6u64, 12u64)
+    // Put text on (2, 5), shaded RGB bg on (2, 6), indexed bg on (3, 5)
+    surf.put_cp(2i64, 5i64, 65u32, 0u32, 0u32, 0u16) // 'A' must stay untouched
+    let shaded_bg: u32 = 257u32 + ((40u32 << 16u32) | (50u32 << 8u32) | 60u32)
+    surf.put_cp(2i64, 6i64, 32u32, 0u32, shaded_bg, 0u16)
+    let chrome: Vec<bool> = Vec.with_capacity<bool>(72u64)
+    let k: u64 = 0u64
+    while k < 72u64 { chrome.push(false); k += 1u64 }
+    chrome[3u64 * 12u64 + 6u64] = true // chrome cell must stay untouched
+
+    let theme: ThemeRgb = ThemeRgb { fg_r: 200u8, fg_g: 210u8, fg_b: 220u8, bg_r: 20u8, bg_g: 20u8, bg_b: 20u8 }
+    composite_logo_surface(logo, mut surf, PaneRect { x: 0i64, y: 0i64, width: 12i64, height: 6i64 }, theme, chrome.view_of())
+
+    // Text cell untouched
+    assert surf.cells[2u64 * 12u64 + 5u64].ch == 65u32
+    // Chrome cell untouched
+    assert surf.cells[3u64 * 12u64 + 6u64].ch == 32u32
+    // Shaded RGB empty cell got Braille glyph with exact 4:1 blend: (40*4+200+2)/5=72, (50*4+210+2)/5=82, (60*4+220+2)/5=92
+    let sc: backmux.console.DrawCell = surf.cells[2u64 * 12u64 + 6u64]
+    assert sc.ch >= 0x2801u32 && sc.ch <= 0x28FFu32
+    assert sc.bg == shaded_bg
+    let expected_fg: u32 = 257u32 + ((72u32 << 16u32) | (82u32 << 8u32) | 92u32)
+    assert sc.fg == expected_fg
+}

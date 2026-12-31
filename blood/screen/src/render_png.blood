@@ -1,0 +1,686 @@
+/// Exact 1:1 Blood port of `/Users/rich/callbox/src/screen/render.c` (lines 1–756):
+/// Unifont `font_data.bin`, Noto Emoji 32×32 bilinear alpha, procedural rounded arcs/boxes/blocks/Braille,
+/// coordinate ruler, red cursor ticks (`#ff3b30`), cyan mouse targeting reticle (`#00e5ff`),
+/// optional cursor ring, and wrapped `CURSOR / SIZE / MOUSE` footer (`caps: []`).
+namespace backmux.screen
+
+pub struct FontAtlas {
+    pub font_cp: Vec<u32>,
+    pub font_off: Vec<u32>,
+    pub font_bits: Vec<u8>,
+    pub emoji_cp: Vec<u32>,
+    pub emoji_mask: Vec<u8>,
+}
+
+priv fn load_u32_le(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+}
+
+pub fn FontAtlas.empty() -> FontAtlas {
+    FontAtlas {
+        font_cp: Vec.new<u32>(),
+        font_off: Vec.new<u32>(),
+        font_bits: Vec.new<u8>(),
+        emoji_cp: Vec.new<u32>(),
+        emoji_mask: Vec.new<u8>(),
+    }
+}
+
+/// Parse `BMFONT01` binary font atlas packed from `src/screen/font_data.h`.
+pub fn FontAtlas.from_bytes(blob: [u8]) -> FontAtlas fails { Error } {
+    if blob.len() < 24u64 { fail .Truncated }
+    let magic: [u8; 8] = [66u8, 77u8, 70u8, 79u8, 78u8, 84u8, 48u8, 49u8] // BMFONT01
+    let mi: u64 = 0u64
+    while mi < 8u64 {
+        if blob[mi] != magic[mi] { fail .InvalidMagic }
+        mi += 1u64
+    }
+    let n_glyphs: u64 = load_u32_le(blob, 8u64).to_u64()
+    let n_bits: u64 = load_u32_le(blob, 12u64).to_u64()
+    let n_emoji: u64 = load_u32_le(blob, 16u64).to_u64()
+    let n_mask: u64 = load_u32_le(blob, 20u64).to_u64()
+    let need: u64 = 24u64 + n_glyphs * 8u64 + n_bits + n_emoji * 4u64 + n_mask
+    if blob.len() < need { fail .Truncated }
+
+    let off: u64 = 24u64
+    let font_cp: Vec<u32> = Vec.with_capacity<u32>(n_glyphs)
+    let i: u64 = 0u64
+    while i < n_glyphs { font_cp.push(load_u32_le(blob, off)); off += 4u64; i += 1u64 }
+    let font_off: Vec<u32> = Vec.with_capacity<u32>(n_glyphs)
+    i = 0u64
+    while i < n_glyphs { font_off.push(load_u32_le(blob, off)); off += 4u64; i += 1u64 }
+    let font_bits: Vec<u8> = Vec.with_capacity<u8>(n_bits)
+    i = 0u64
+    while i < n_bits { font_bits.push(blob[off]); off += 1u64; i += 1u64 }
+    let emoji_cp: Vec<u32> = Vec.with_capacity<u32>(n_emoji)
+    i = 0u64
+    while i < n_emoji { emoji_cp.push(load_u32_le(blob, off)); off += 4u64; i += 1u64 }
+    let emoji_mask: Vec<u8> = Vec.with_capacity<u8>(n_mask)
+    i = 0u64
+    while i < n_mask { emoji_mask.push(blob[off]); off += 1u64; i += 1u64 }
+
+    FontAtlas { font_cp, font_off, font_bits, emoji_cp, emoji_mask }
+}
+
+@derive(Copy, Eq, Show)
+pub struct RenderOptions {
+    pub ruler: bool = true,
+    pub cursor_ring: bool = false,
+    pub mouse_marker: bool = true,
+    pub footer: bool = true,
+    pub scale: u32 = 0u32,
+    pub cursor_shape: u8 = 0u8,
+}
+
+@derive(Copy, Eq, Show)
+struct Rgb {
+    r: u8,
+    g: u8,
+    b: u8,
+}
+
+pub struct Framebuffer {
+    pub w: u64,
+    pub h: u64,
+    pub px: Vec<u8>, // PNG scanlines: per row, 1 filter byte + w*3 RGB bytes
+}
+
+priv fn fb_put(mut fb: Framebuffer, x: i64, y: i64, c: Rgb) {
+    if x < 0i64 || y < 0i64 || x.to_u64() >= fb.w || y.to_u64() >= fb.h { return }
+    let p: u64 = y.to_u64() * (fb.w * 3u64 + 1u64) + 1u64 + x.to_u64() * 3u64
+    fb.px[p] = c.r
+    fb.px[p + 1u64] = c.g
+    fb.px[p + 2u64] = c.b
+}
+
+priv fn fb_blend(mut fb: Framebuffer, x: i64, y: i64, c: Rgb, a_in: f64) {
+    if x < 0i64 || y < 0i64 || x.to_u64() >= fb.w || y.to_u64() >= fb.h || a_in <= 0.0f64 { return }
+    let a: f64 = if a_in > 1.0f64 { 1.0f64 } else { a_in }
+    let p: u64 = y.to_u64() * (fb.w * 3u64 + 1u64) + 1u64 + x.to_u64() * 3u64
+    let r0: f64 = fb.px[p].to_f64()
+    let g0: f64 = fb.px[p + 1u64].to_f64()
+    let b0: f64 = fb.px[p + 2u64].to_f64()
+    fb.px[p] = (r0 + (c.r.to_f64() - r0) * a + 0.5f64).to_u8()
+    fb.px[p + 1u64] = (g0 + (c.g.to_f64() - g0) * a + 0.5f64).to_u8()
+    fb.px[p + 2u64] = (b0 + (c.b.to_f64() - b0) * a + 0.5f64).to_u8()
+}
+
+priv fn fb_fill(mut fb: Framebuffer, x: i64, y: i64, w: i64, h: i64, c: Rgb) {
+    let j: i64 = y
+    while j < y + h {
+        let i: i64 = x
+        while i < x + w { fb_put(mut fb, i, j, c); i += 1i64 }
+        j += 1i64
+    }
+}
+
+priv fn fb_fill_alpha(mut fb: Framebuffer, x: i64, y: i64, w: i64, h: i64, c: Rgb, a: f64) {
+    let j: i64 = y
+    while j < y + h {
+        let i: i64 = x
+        while i < x + w { fb_blend(mut fb, i, j, c, a); i += 1i64 }
+        j += 1i64
+    }
+}
+
+priv fn font_find(atlas: FontAtlas, cp: u32) -> i64 {
+    if atlas.font_cp.len() == 0u64 { return -1i64 }
+    let lo: i64 = 0i64
+    let hi: i64 = atlas.font_cp.len().to_i64() - 1i64
+    while lo <= hi {
+        let mid: i64 = (lo + hi) / 2i64
+        let v: u32 = atlas.font_cp[mid.to_u64()]
+        if v == cp { return mid }
+        if v < cp { lo = mid + 1i64 } else { hi = mid - 1i64 }
+    }
+    -1i64
+}
+
+priv fn glyph_ink_rows(atlas: FontAtlas, g: i64) -> (bool, i64, i64) {
+    let off_raw: u32 = atlas.font_off[g.to_u64()]
+    let off: u64 = (off_raw & 0x7FFF_FFFFu32).to_u64()
+    let bpr: u64 = if (off_raw & 0x8000_0000u32) != 0u32 { 2u64 } else { 1u64 }
+    let top: i64 = -1i64
+    let bot: i64 = -1i64
+    let row: u64 = 0u64
+    while row < 16u64 {
+        let ink: bool = false
+        let k: u64 = 0u64
+        while k < bpr {
+            if atlas.font_bits[off + row * bpr + k] != 0u8 { ink = true }
+            k += 1u64
+        }
+        if ink {
+            if top < 0i64 { top = row.to_i64() }
+            bot = row.to_i64()
+        }
+        row += 1u64
+    }
+    (top >= 0i64, top, bot)
+}
+
+priv fn combining_shift(atlas: FontAtlas, base: u32, mark: u32) -> i64 {
+    let gb: i64 = font_find(atlas, base)
+    let gm: i64 = font_find(atlas, mark)
+    if gb < 0i64 || gm < 0i64 { return 0i64 }
+    let (bok, btop, _) = glyph_ink_rows(atlas, gb)
+    let (mok, _, mbot) = glyph_ink_rows(atlas, gm)
+    if !bok || !mok || mbot >= 8i64 { return 0i64 }
+    let shift: i64 = (btop - 2i64) - mbot
+    if shift > 0i64 { shift } else { 0i64 }
+}
+
+priv fn draw_font_glyph(mut fb: Framebuffer, atlas: FontAtlas, x: i64, y: i64, s: i64, cells: i64, cp: u32, fg: Rgb, bold: bool) -> bool {
+    let g: i64 = font_find(atlas, cp)
+    if g < 0i64 { return false }
+    let off_raw: u32 = atlas.font_off[g.to_u64()]
+    let off: u64 = (off_raw & 0x7FFF_FFFFu32).to_u64()
+    let wide: bool = (off_raw & 0x8000_0000u32) != 0u32
+    let bpr: u64 = if wide { 2u64 } else { 1u64 }
+    let squeeze: bool = wide && cells == 1i64
+    let ox: i64 = if !wide && cells == 2i64 { x + 4i64 * s } else { x }
+    let out_w: u64 = if wide && !squeeze { 16u64 } else { 8u64 }
+    let row: u64 = 0u64
+    while row < 16u64 {
+        let rb: u64 = off + row * bpr
+        let col: u64 = 0u64
+        while col < out_w {
+            let sc: u64 = if squeeze { col * 2u64 } else { col }
+            let mask1: u8 = (0x80u32 >> (sc % 8u64).to_u32()).to_u8()
+            let ink: bool = (atlas.font_bits[rb + sc / 8u64] & mask1) != 0u8
+            if squeeze {
+                let sc2: u64 = sc + 1u64
+                let mask2: u8 = (0x80u32 >> (sc2 % 8u64).to_u32()).to_u8()
+                if (atlas.font_bits[rb + sc2 / 8u64] & mask2) != 0u8 { ink = true }
+            }
+            if ink {
+                fb_fill(mut fb, ox + col.to_i64() * s, y + row.to_i64() * s, s, s, fg)
+                if bold { fb_fill(mut fb, ox + col.to_i64() * s + s, y + row.to_i64() * s, s, s, fg) }
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+    true
+}
+
+priv fn emoji_find(atlas: FontAtlas, cp: u32) -> i64 {
+    if atlas.emoji_cp.len() == 0u64 { return -1i64 }
+    let lo: i64 = 0i64
+    let hi: i64 = atlas.emoji_cp.len().to_i64() - 1i64
+    while lo <= hi {
+        let mid: i64 = (lo + hi) / 2i64
+        let v: u32 = atlas.emoji_cp[mid.to_u64()]
+        if v == cp { return mid }
+        if v < cp { lo = mid + 1i64 } else { hi = mid - 1i64 }
+    }
+    -1i64
+}
+
+priv fn emoji_alpha(atlas: FontAtlas, e: i64, x: i64, y: i64) -> f64 {
+    if x < 0i64 || y < 0i64 || x >= 32i64 || y >= 32i64 { return 0.0f64 }
+    let idx: u64 = e.to_u64() * 1024u64 + y.to_u64() * 32u64 + x.to_u64()
+    let b: u8 = atlas.emoji_mask[idx / 2u64]
+    let nib: u8 = if (idx & 1u64) != 0u64 { b & 15u8 } else { b >> 4u8 }
+    nib.to_f64() / 15.0f64
+}
+
+priv fn draw_emoji(mut fb: Framebuffer, atlas: FontAtlas, x: i64, y: i64, w: i64, h: i64, e: i64, fg: Rgb) {
+    let ty: i64 = 0i64
+    while ty < h {
+        let fy: f64 = (ty.to_f64() + 0.5f64) * 32.0f64 / h.to_f64() - 0.5f64
+        let y0: i64 = (if fy < 0.0f64 { fy - 1.0f64 } else { fy }).to_i64()
+        let wy: f64 = fy - y0.to_f64()
+        let tx: i64 = 0i64
+        while tx < w {
+            let fx: f64 = (tx.to_f64() + 0.5f64) * 32.0f64 / w.to_f64() - 0.5f64
+            let x0: i64 = (if fx < 0.0f64 { fx - 1.0f64 } else { fx }).to_i64()
+            let wx: f64 = fx - x0.to_f64()
+            let a0: f64 = (1.0f64 - wx) * emoji_alpha(atlas, e, x0, y0) + wx * emoji_alpha(atlas, e, x0 + 1i64, y0)
+            let a1: f64 = (1.0f64 - wx) * emoji_alpha(atlas, e, x0, y0 + 1i64) + wx * emoji_alpha(atlas, e, x0 + 1i64, y0 + 1i64)
+            fb_blend(mut fb, x + tx, y + ty, fg, (1.0f64 - wy) * a0 + wy * a1)
+            tx += 1i64
+        }
+        ty += 1i64
+    }
+}
+
+priv fn default_ignorable(cp: u32) -> bool {
+    cp == 0x034Fu32 || cp == 0x061Cu32 || (cp >= 0x115Fu32 && cp <= 0x1160u32) || (cp >= 0x17B4u32 && cp <= 0x17B5u32) ||
+    (cp >= 0x180Bu32 && cp <= 0x180Fu32) || (cp >= 0x200Bu32 && cp <= 0x200Fu32) || (cp >= 0x202Au32 && cp <= 0x202Eu32) ||
+    (cp >= 0x2060u32 && cp <= 0x206Fu32) || cp == 0x3164u32 || (cp >= 0xFE00u32 && cp <= 0xFE0Fu32) || cp == 0xFEFFu32 ||
+    cp == 0xFFA0u32 || (cp >= 0xFFF0u32 && cp <= 0xFFF8u32) || (cp >= 0x1BCA0u32 && cp <= 0x1BCA3u32) ||
+    (cp >= 0x1D173u32 && cp <= 0x1D17Au32) || (cp >= 0xE0000u32 && cp <= 0xE0FFFu32)
+}
+
+priv fn sqrt_newton(v: f64) -> f64 {
+    if v <= 0.0f64 { return 0.0f64 }
+    let x: f64 = if v > 1.0f64 { v } else { 1.0f64 }
+    let i: u64 = 0u64
+    while i < 30u64 { x = 0.5f64 * (x + v / x); i += 1u64 }
+    x
+}
+
+priv fn box_weights_of(idx: u64) -> str {
+    let tbl: [str; 128] = [
+        "0011", "0022", "1100", "2200", "0011", "0022", "1100", "2200", "0011", "0022", "1100", "2200",
+        "0101", "0102", "0201", "0202", "0110", "0120", "0210", "0220", "1001", "1002", "2001", "2002",
+        "1010", "1020", "2010", "2020", "1101", "1102", "2101", "1201", "2201", "2102", "1202", "2202",
+        "1110", "1120", "2110", "1210", "2210", "2120", "1220", "2220", "0111", "0121", "0112", "0122",
+        "0211", "0221", "0212", "0222", "1011", "1021", "1012", "1022", "2011", "2021", "2012", "2022",
+        "1111", "1121", "1112", "1122", "2111", "1211", "2211", "2121", "2112", "1221", "1212", "2122",
+        "1222", "2221", "2212", "2222", "0011", "0022", "1100", "2200", "0033", "3300", "0103", "0301",
+        "0303", "0130", "0310", "0330", "1003", "3001", "3003", "1030", "3010", "3030", "1103", "3301",
+        "3303", "1130", "3310", "3330", "0133", "0311", "0333", "1033", "3011", "3033", "1133", "3311",
+        "3333", "0101", "0110", "1010", "1001", "",     "",     "",     "0010", "1000", "0001", "0100",
+        "0020", "2000", "0002", "0200", "0012", "1200", "0021", "2100",
+    ]
+    tbl[idx].clone()
+}
+
+priv fn box_segment(mut fb: Framebuffer, x: i64, y: i64, cw: i64, ch: i64, s: i64, dir: u64, weight: i64, fg: Rgb) {
+    if weight == 0i64 { return }
+    let t: i64 = if weight == 2i64 { 2i64 * s } else { s }
+    let cx: i64 = x + (cw - t) / 2i64
+    let cy: i64 = y + (ch - t) / 2i64
+    let offs: [i64; 2] = if weight == 3i64 { [-s, s] } else { [0i64, 0i64] }
+    let nlines: u64 = if weight == 3i64 { 2u64 } else { 1u64 }
+    let k: u64 = 0u64
+    while k < nlines {
+        let o: i64 = offs[k]
+        if dir == 0u64 { fb_fill(mut fb, cx + o, y, t, cy - y + t, fg) }
+        else if dir == 1u64 { fb_fill(mut fb, cx + o, cy, t, y + ch - cy, fg) }
+        else if dir == 2u64 { fb_fill(mut fb, x, cy + o, cx - x + t, t, fg) }
+        else { fb_fill(mut fb, cx, cy + o, x + cw - cx, t, fg) }
+        k += 1u64
+    }
+}
+
+priv fn draw_arc(mut fb: Framebuffer, x: i64, y: i64, cw: i64, ch: i64, s: i64, cp: u32, fg: Rgb) {
+    let right: bool = cp == 0x256Du32 || cp == 0x2570u32
+    let down: bool = cp == 0x256Du32 || cp == 0x256Eu32
+    let t: i64 = s
+    let lx: i64 = x + (cw - t) / 2i64
+    let ly: i64 = y + (ch - t) / 2i64
+    let xc: f64 = lx.to_f64() + t.to_f64() / 2.0f64
+    let yc: f64 = ly.to_f64() + t.to_f64() / 2.0f64
+    let r: f64 = if right { (x + cw).to_f64() - xc } else { xc - x.to_f64() }
+    let ax: f64 = if right { xc + r } else { xc - r }
+    let ay: f64 = if down { yc + r } else { yc - r }
+    let ay_i: i64 = (ay + 0.5f64).to_i64()
+    if down { fb_fill(mut fb, lx, ay_i, t, y + ch - ay_i, fg) }
+    else { fb_fill(mut fb, lx, y, t, ay_i - y, fg) }
+    let x0: i64 = (if right { xc - t.to_f64() } else { ax - 1.0f64 }).to_i64()
+    let x1: i64 = (if right { ax + 1.0f64 } else { xc + t.to_f64() }).to_i64()
+    let y0: i64 = (if down { yc - t.to_f64() } else { ay - 1.0f64 }).to_i64()
+    let y1: i64 = (if down { ay + 1.0f64 } else { yc + t.to_f64() }).to_i64()
+    let py: i64 = y0
+    while py <= y1 {
+        let px: i64 = x0
+        while px <= x1 {
+            let dx: f64 = px.to_f64() + 0.5f64 - ax
+            let dy: f64 = py.to_f64() + 0.5f64 - ay
+            let skip: bool = (if right { dx > 0.5f64 } else { dx < -0.5f64 }) || (if down { dy > 0.5f64 } else { dy < -0.5f64 })
+            if !skip {
+                let off: f64 = sqrt_newton(dx * dx + dy * dy) - r
+                let abs_off: f64 = if off < 0.0f64 { -off } else { off }
+                let a: f64 = t.to_f64() / 2.0f64 + 0.5f64 - abs_off
+                if a > 0.0f64 { fb_blend(mut fb, px, py, fg, if a > 1.0f64 { 1.0f64 } else { a }) }
+            }
+            px += 1i64
+        }
+        py += 1i64
+    }
+}
+
+priv fn draw_procedural(mut fb: Framebuffer, x: i64, y: i64, cw: i64, ch: i64, s: i64, cp: u32, fg: Rgb) -> bool {
+    if cp >= 0x256Du32 && cp <= 0x2570u32 {
+        draw_arc(mut fb, x, y, cw, ch, s, cp, fg)
+        return true
+    }
+    if cp >= 0x2500u32 && cp <= 0x257Fu32 {
+        let w: str = box_weights_of((cp - 0x2500u32).to_u64())
+        if w.len() == 4u64 {
+            let d: u64 = 0u64
+            while d < 4u64 {
+                box_segment(mut fb, x, y, cw, ch, s, d, (w.byte(d) - 48u8).to_i64(), fg)
+                d += 1u64
+            }
+            return true
+        }
+    }
+    if cp >= 0x2580u32 && cp <= 0x259Fu32 {
+        let hw: i64 = cw / 2i64
+        let hh: i64 = ch / 2i64
+        if cp == 0x2580u32 { fb_fill(mut fb, x, y, cw, hh, fg); return true }
+        if cp == 0x2588u32 { fb_fill(mut fb, x, y, cw, ch, fg); return true }
+        if cp == 0x2590u32 { fb_fill(mut fb, x + hw, y, cw - hw, ch, fg); return true }
+        if cp == 0x2591u32 { fb_fill_alpha(mut fb, x, y, cw, ch, fg, 0.25f64); return true }
+        if cp == 0x2592u32 { fb_fill_alpha(mut fb, x, y, cw, ch, fg, 0.50f64); return true }
+        if cp == 0x2593u32 { fb_fill_alpha(mut fb, x, y, cw, ch, fg, 0.75f64); return true }
+        if cp == 0x2594u32 { fb_fill(mut fb, x, y, cw, ch / 8i64, fg); return true }
+        if cp == 0x2595u32 { fb_fill(mut fb, x + cw - cw / 8i64, y, cw / 8i64, ch, fg); return true }
+        if cp >= 0x2581u32 && cp <= 0x2587u32 {
+            let h: i64 = ch * (cp - 0x2580u32).to_i64() / 8i64
+            fb_fill(mut fb, x, y + ch - h, cw, h, fg)
+            return true
+        }
+        if cp >= 0x2589u32 && cp <= 0x258Fu32 {
+            let w: i64 = cw * (0x2590u32 - cp).to_i64() / 8i64
+            fb_fill(mut fb, x, y, w, ch, fg)
+            return true
+        }
+        let quad: [u8; 10] = [0x2u8, 0x1u8, 0x8u8, 0xBu8, 0x9u8, 0xEu8, 0xDu8, 0x4u8, 0x6u8, 0x7u8]
+        let q: u8 = quad[(cp - 0x2596u32).to_u64()]
+        if (q & 0x8u8) != 0u8 { fb_fill(mut fb, x, y, hw, hh, fg) }
+        if (q & 0x4u8) != 0u8 { fb_fill(mut fb, x + hw, y, cw - hw, hh, fg) }
+        if (q & 0x2u8) != 0u8 { fb_fill(mut fb, x, y + hh, hw, ch - hh, fg) }
+        if (q & 0x1u8) != 0u8 { fb_fill(mut fb, x + hw, y + hh, cw - hw, ch - hh, fg) }
+        return true
+    }
+    if cp >= 0x2800u32 && cp <= 0x28FFu32 {
+        let dot_col: [i64; 8] = [0i64, 0i64, 0i64, 1i64, 1i64, 1i64, 0i64, 1i64]
+        let dot_row: [i64; 8] = [0i64, 1i64, 2i64, 0i64, 1i64, 2i64, 3i64, 3i64]
+        let d: i64 = if cw / 4i64 > 0i64 { cw / 4i64 } else { 1i64 }
+        let colw: i64 = cw / 2i64
+        let rowh: i64 = ch / 4i64
+        let bits: u32 = cp - 0x2800u32
+        let b: u64 = 0u64
+        while b < 8u64 {
+            if (bits & (1u32 << b.to_u32())) != 0u32 {
+                let dx: i64 = x + dot_col[b] * colw + (colw - d) / 2i64
+                let dy: i64 = y + dot_row[b] * rowh + (rowh - d) / 2i64
+                fb_fill(mut fb, dx, dy, d, d, fg)
+            }
+            b += 1u64
+        }
+        return true
+    }
+    false
+}
+
+priv fn draw_missing(mut fb: Framebuffer, x: i64, y: i64, cw: i64, ch: i64, s: i64, fg: Rgb) {
+    fb_fill(mut fb, x + s, y + 2i64 * s, cw - 2i64 * s, s, fg)
+    fb_fill(mut fb, x + s, y + ch - 3i64 * s, cw - 2i64 * s, s, fg)
+    fb_fill(mut fb, x + s, y + 2i64 * s, s, ch - 4i64 * s, fg)
+    fb_fill(mut fb, x + cw - 2i64 * s, y + 2i64 * s, s, ch - 4i64 * s, fg)
+}
+
+priv fn draw_text(mut fb: Framebuffer, atlas: FontAtlas, x_in: i64, y: i64, s: i64, txt: str, fg: Rgb) {
+    let x: i64 = x_in
+    let i: u64 = 0u64
+    while i < txt.len() {
+        let _ = draw_font_glyph(mut fb, atlas, x, y, s, 1i64, txt.byte(i).to_u32(), fg, false)
+        x += 8i64 * s
+        i += 1u64
+    }
+}
+
+priv fn draw_cell(mut fb: Framebuffer, atlas: FontAtlas, snap: Snapshot, r: u64, c: u64, ox: i64, oy: i64, s: i64, cursor: u8) {
+    let cell: Cell = snap.cells[r * snap.cols.to_u64() + c]
+    if cell.width == 0u8 { return }
+    let cw: i64 = 8i64 * s
+    let ch: i64 = 16i64 * s
+    let span: i64 = if cell.width == 2u8 && c + 1u64 < snap.cols.to_u64() { 2i64 } else { 1i64 }
+    let theme_fg: Rgb = Rgb { r: 0xD8u8, g: 0xDAu8, b: 0xDFu8 }
+    let theme_bg: Rgb = Rgb { r: 0x16u8, g: 0x18u8, b: 0x1Du8 }
+    let fg: Rgb = if (cell.flags & CELL_FG_DEFAULT) != 0u8 { theme_fg } else { Rgb { r: cell.fg_r, g: cell.fg_g, b: cell.fg_b } }
+    let bg: Rgb = if (cell.flags & CELL_BG_DEFAULT) != 0u8 { theme_bg } else { Rgb { r: cell.bg_r, g: cell.bg_g, b: cell.bg_b } }
+    if (cell.attrs & ATTR_DIM) != 0u8 {
+        fg = Rgb {
+            r: ((fg.r.to_u16() + bg.r.to_u16() + 1u16) / 2u16).to_u8(),
+            g: ((fg.g.to_u16() + bg.g.to_u16() + 1u16) / 2u16).to_u8(),
+            b: ((fg.b.to_u16() + bg.b.to_u16() + 1u16) / 2u16).to_u8(),
+        }
+    }
+    if (cell.attrs & ATTR_REVERSE) != 0u8 { let t: Rgb = fg; fg = bg; bg = t }
+    if cursor == 1u8 { let t: Rgb = fg; fg = bg; bg = t }
+    if (cell.attrs & ATTR_CONCEAL) != 0u8 { fg = bg }
+    let x: i64 = ox + c.to_i64() * cw
+    let y: i64 = oy + r.to_i64() * ch
+    fb_fill(mut fb, x, y, cw * span, ch, bg)
+    let cp: u32 = cell.ch0
+    let em: i64 = if span == 2i64 { emoji_find(atlas, cp) } else { -1i64 }
+    if em >= 0i64 {
+        draw_emoji(mut fb, atlas, x, y, cw * 2i64, ch, em, fg)
+    } else if cp != 0u32 && cp != 32u32 && !default_ignorable(cp) {
+        let bold: bool = (cell.attrs & ATTR_BOLD) != 0u8
+        if !draw_procedural(mut fb, x, y, cw * span, ch, s, cp, fg) {
+            if draw_font_glyph(mut fb, atlas, x, y, s, span, cp, fg, bold) {
+                if cell.ch1 != 0u32 && !default_ignorable(cell.ch1) {
+                    let _ = draw_font_glyph(mut fb, atlas, x, y + combining_shift(atlas, cp, cell.ch1) * s, s, span, cell.ch1, fg, bold)
+                }
+                if cell.ch2 != 0u32 && !default_ignorable(cell.ch2) {
+                    let _ = draw_font_glyph(mut fb, atlas, x, y + combining_shift(atlas, cp, cell.ch2) * s, s, span, cell.ch2, fg, bold)
+                }
+            } else {
+                draw_missing(mut fb, x, y, cw * span, ch, s, fg)
+            }
+        }
+    }
+    if (cell.attrs & ATTR_UNDERLINE) != 0u8 { fb_fill(mut fb, x, y + ch - 2i64 * s, cw * span, s, fg) }
+    if (cell.attrs & ATTR_STRIKE) != 0u8 { fb_fill(mut fb, x, y + ch / 2i64, cw * span, s, fg) }
+    if cursor == 2u8 { fb_fill(mut fb, x, y + ch - 2i64 * s, cw, 2i64 * s, fg) }
+    if cursor == 3u8 { fb_fill(mut fb, x, y, 2i64 * s, ch, fg) }
+}
+
+priv fn draw_ring(mut fb: Framebuffer, cx: f64, cy: f64, radius: f64, stroke: f64, c: Rgb) {
+    let x0: i64 = (cx - radius - stroke - 1.0f64).to_i64()
+    let x1: i64 = (cx + radius + stroke + 1.0f64).to_i64()
+    let y0: i64 = (cy - radius - stroke - 1.0f64).to_i64()
+    let y1: i64 = (cy + radius + stroke + 1.0f64).to_i64()
+    let y: i64 = y0
+    while y <= y1 {
+        let x: i64 = x0
+        while x <= x1 {
+            let dx: f64 = x.to_f64() + 0.5f64 - cx
+            let dy: f64 = y.to_f64() + 0.5f64 - cy
+            let e: f64 = sqrt_newton(dx * dx + dy * dy) - radius
+            let abs_e: f64 = if e < 0.0f64 { -e } else { e }
+            let a: f64 = stroke / 2.0f64 + 0.5f64 - abs_e
+            fb_blend(mut fb, x, y, c, a)
+            x += 1i64
+        }
+        y += 1i64
+    }
+}
+
+/// Exact cyan mouse targeting reticle (`src/screen/render.c:390-401`):
+/// `s`-thick cell outline + `4*s` outer crosshair arms at all 4 midpoints.
+priv fn draw_reticle(mut fb: Framebuffer, x: i64, y: i64, cw: i64, ch: i64, s: i64, c: Rgb) {
+    fb_fill(mut fb, x - s, y - s, cw + 2i64 * s, s, c)
+    fb_fill(mut fb, x - s, y + ch, cw + 2i64 * s, s, c)
+    fb_fill(mut fb, x - s, y - s, s, ch + 2i64 * s, c)
+    fb_fill(mut fb, x + cw, y - s, s, ch + 2i64 * s, c)
+    let arm: i64 = 4i64 * s
+    fb_fill(mut fb, x + cw / 2i64 - s / 2i64, y - s - arm, s, arm, c)
+    fb_fill(mut fb, x + cw / 2i64 - s / 2i64, y + ch + s, s, arm, c)
+    fb_fill(mut fb, x - s - arm, y + ch / 2i64 - s / 2i64, arm, s, c)
+    fb_fill(mut fb, x + cw + s, y + ch / 2i64 - s / 2i64, arm, s, c)
+}
+
+priv fn digits_of(n_in: i64) -> i64 {
+    let n: i64 = n_in
+    let d: i64 = 1i64
+    while n >= 10i64 { n /= 10i64; d += 1i64 }
+    d
+}
+
+priv fn draw_ruler(mut fb: Framebuffer, atlas: FontAtlas, snap: Snapshot, lm: i64, tm: i64, bl: i64, bt: i64, s: i64, mouse: bool) {
+    let cw: i64 = 8i64 * s
+    let ch: i64 = 16i64 * s
+    let tick: i64 = 8i64 * s
+    let ruler_bg: Rgb = Rgb { r: 0x2Au8, g: 0x2Eu8, b: 0x37u8 }
+    let ruler_fg: Rgb = Rgb { r: 0xF2u8, g: 0xF2u8, b: 0xF2u8 }
+    let cursor_mark: Rgb = Rgb { r: 0xFFu8, g: 0x3Bu8, b: 0x30u8 }
+    let mouse_mark: Rgb = Rgb { r: 0x00u8, g: 0xE5u8, b: 0xFFu8 }
+    let scols: i64 = snap.cols.to_i64()
+    let srows: i64 = snap.rows.to_i64()
+
+    fb_fill(mut fb, 0i64, 0i64, lm + scols * cw, bt, ruler_bg)
+    fb_fill(mut fb, 0i64, 0i64, bl, tm + srows * ch, ruler_bg)
+    let axis_y: i64 = bt - tick - s
+    let axis_x: i64 = bl - tick - s
+    fb_fill(mut fb, lm, axis_y, scols * cw, s, ruler_fg)
+    fb_fill(mut fb, axis_x, tm, s, srows * ch, ruler_fg)
+
+    let c: i64 = 0i64
+    while c < scols {
+        let tlen: i64 = if (c % 10i64) == 0i64 { tick } else if (c % 5i64) == 0i64 { tick * 3i64 / 4i64 } else { tick / 2i64 }
+        let tx: i64 = lm + c * cw + cw / 2i64 - s / 2i64
+        fb_fill(mut fb, tx, axis_y, s, tlen + s, ruler_fg)
+        if (c % 10i64) == 0i64 {
+            draw_text(mut fb, atlas, lm + c * cw, axis_y - ch, s, "${c}", ruler_fg)
+        }
+        c += 1i64
+    }
+    let r: i64 = 0i64
+    while r < srows {
+        let tlen: i64 = if (r % 10i64) == 0i64 { tick } else if (r % 5i64) == 0i64 { tick * 3i64 / 4i64 } else { tick / 2i64 }
+        let ty: i64 = tm + r * ch + ch / 2i64 - s / 2i64
+        fb_fill(mut fb, axis_x, ty, tlen + s, s, ruler_fg)
+        let num: str = "${r}"
+        draw_text(mut fb, atlas, axis_x - s - num.len().to_i64() * cw, tm + r * ch, s, num, ruler_fg)
+        r += 1i64
+    }
+
+    let m_idx: u64 = 0u64
+    while m_idx < 2u64 {
+        let on: bool = if m_idx == 0u64 { mouse } else { true }
+        if on {
+            let mc: Rgb = if m_idx == 0u64 { mouse_mark } else { cursor_mark }
+            let raw_row: i64 = if m_idx == 0u64 { snap.meta.mouse_row.to_i64() } else { snap.cursor_row.to_i64() }
+            let raw_col: i64 = if m_idx == 0u64 { snap.meta.mouse_col.to_i64() } else { snap.cursor_col.to_i64() }
+            let col: i64 = if raw_col < scols { raw_col } else { scols - 1i64 }
+            let row: i64 = if raw_row < srows { raw_row } else { srows - 1i64 }
+            let tx: i64 = lm + col * cw + cw / 2i64 - s
+            fb_fill(mut fb, tx, axis_y - s, 2i64 * s, tick + 2i64 * s, mc)
+            let cnum: str = "${col}"
+            let lw: i64 = cnum.len().to_i64() * cw
+            let lx0: i64 = lm + col * cw + cw / 2i64 - lw / 2i64
+            let lx: i64 = if lx0 < lm { lm } else if lx0 + lw > fb.w.to_i64() { fb.w.to_i64() - lw } else { lx0 }
+            let k: i64 = 0i64
+            while k < scols {
+                let kx: i64 = lm + k * cw
+                let kw: i64 = digits_of(k) * cw
+                if kx < lx + lw + s && kx + kw > lx - s {
+                    fb_fill(mut fb, kx, axis_y - ch, kw, ch - s, ruler_bg)
+                }
+                k += 10i64
+            }
+            fb_fill(mut fb, lx - s, axis_y - ch, lw + 2i64 * s, ch - s, ruler_bg)
+            draw_text(mut fb, atlas, lx, axis_y - ch, s, cnum, mc)
+
+            let ty: i64 = tm + row * ch + ch / 2i64 - s
+            fb_fill(mut fb, axis_x - s, ty, tick + 2i64 * s, 2i64 * s, mc)
+            let rnum: str = "${row}"
+            let rlw: i64 = rnum.len().to_i64() * cw
+            fb_fill(mut fb, 0i64, tm + row * ch, axis_x - s, ch, ruler_bg)
+            draw_text(mut fb, atlas, axis_x - s - rlw, tm + row * ch, s, rnum, mc)
+        }
+        m_idx += 1u64
+    }
+}
+
+/// Render `Snapshot` into an unfiltered RGB PNG scanline `Framebuffer` matching `src/screen/render.c`.
+pub fn render_snapshot_rgb(snap: Snapshot, opts: RenderOptions, atlas: FontAtlas) -> Framebuffer {
+    let s: i64 = if opts.scale >= 1u32 && opts.scale <= 4u32 { opts.scale.to_i64() } else if snap.cols <= 100u16 { 2i64 } else { 1i64 }
+    let cw: i64 = 8i64 * s
+    let ch: i64 = 16i64 * s
+    let bl: i64 = if opts.ruler { digits_of(if snap.rows > 0u16 { snap.rows.to_i64() - 1i64 } else { 0i64 }) * cw + 10i64 * s } else { 0i64 }
+    let bt: i64 = if opts.ruler { ch + 10i64 * s } else { 0i64 }
+    let lm: i64 = if opts.ruler { bl + cw } else { 0i64 }
+    let tm: i64 = if opts.ruler { bt + ch } else { 0i64 }
+
+    let segs: Vec<str> = Vec.with_capacity<str>(3u64)
+    let seg_line: [i64; 3] = [0i64; 3]
+    let seg_col: [i64; 3] = [0i64; 3]
+    let lines: i64 = 0i64
+    let foot_chars: i64 = 0i64
+    if opts.footer {
+        segs.push("CURSOR: col ${snap.cursor_col}, row ${snap.cursor_row}")
+        segs.push("SIZE: ${snap.cols}x${snap.rows}")
+        if opts.mouse_marker && snap.meta.has_mouse {
+            segs.push("MOUSE: col ${snap.meta.mouse_col}, row ${snap.meta.mouse_row}")
+        }
+        let avail: i64 = snap.cols.to_i64()
+        let i: u64 = 0u64
+        while i < segs.len() {
+            if segs[i].len().to_i64() > avail { avail = segs[i].len().to_i64() }
+            i += 1u64
+        }
+        lines = 1i64
+        let col: i64 = 0i64
+        i = 0u64
+        while i < segs.len() {
+            let slen: i64 = segs[i].len().to_i64()
+            if col > 0i64 && col + 3i64 + slen > avail { lines += 1i64; col = 0i64 }
+            if col > 0i64 { col += 3i64 }
+            seg_line[i] = lines - 1i64
+            seg_col[i] = col
+            col += slen
+            if col > foot_chars { foot_chars = col }
+            i += 1u64
+        }
+    }
+
+    let view_w: i64 = lm + snap.cols.to_i64() * cw
+    let foot_w: i64 = lm + foot_chars * cw
+    let w: u64 = (if view_w > foot_w { view_w } else { foot_w }).to_u64()
+    let h: u64 = (tm + snap.rows.to_i64() * ch + (if opts.footer { (1i64 + lines) * ch } else { 0i64 })).to_u64()
+    let fb: Framebuffer = Framebuffer { w, h, px: Vec.filled<u8>((w * 3u64 + 1u64) * h, 0u8) }
+    fb_fill(mut fb, 0i64, 0i64, w.to_i64(), h.to_i64(), Rgb { r: 0x16u8, g: 0x18u8, b: 0x1Du8 })
+
+    let show_cur: bool = snap.modes.cursor_visible
+    let r: u64 = 0u64
+    while r < snap.rows.to_u64() {
+        let c: u64 = 0u64
+        while c < snap.cols.to_u64() {
+            let cur_mode: u8 = if show_cur && r == snap.cursor_row.to_u64() && c == snap.cursor_col.to_u64() { opts.cursor_shape + 1u8 } else { 0u8 }
+            draw_cell(mut fb, atlas, snap, r, c, lm, tm, s, cur_mode)
+            c += 1u64
+        }
+        r += 1u64
+    }
+
+    let mouse: bool = opts.mouse_marker && snap.meta.has_mouse
+    let mouse_mark: Rgb = Rgb { r: 0x00u8, g: 0xE5u8, b: 0xFFu8 }
+    let cursor_mark: Rgb = Rgb { r: 0xFFu8, g: 0x3Bu8, b: 0x30u8 }
+    let ruler_fg: Rgb = Rgb { r: 0xF2u8, g: 0xF2u8, b: 0xF2u8 }
+    if mouse {
+        let mr: i64 = if snap.meta.mouse_row < snap.rows { snap.meta.mouse_row.to_i64() } else { snap.rows.to_i64() - 1i64 }
+        let mc: i64 = if snap.meta.mouse_col < snap.cols { snap.meta.mouse_col.to_i64() } else { snap.cols.to_i64() - 1i64 }
+        draw_reticle(mut fb, lm + mc * cw, tm + mr * ch, cw, ch, s, mouse_mark)
+    }
+    if opts.cursor_ring {
+        draw_ring(
+            mut fb,
+            lm.to_f64() + (snap.cursor_col.to_f64() + 0.5f64) * cw.to_f64(),
+            tm.to_f64() + (snap.cursor_row.to_f64() + 0.5f64) * ch.to_f64(),
+            0.75f64 * ch.to_f64(),
+            2.5f64 * s.to_f64(),
+            cursor_mark,
+        )
+    }
+    if opts.ruler { draw_ruler(mut fb, atlas, snap, lm, tm, bl, bt, s, mouse) }
+    let si: u64 = 0u64
+    while si < segs.len() {
+        draw_text(
+            mut fb,
+            atlas,
+            lm + seg_col[si] * cw,
+            tm + snap.rows.to_i64() * ch + (1i64 + seg_line[si]) * ch,
+            s,
+            segs[si],
+            if si == 2u64 { mouse_mark } else { ruler_fg },
+        )
+        si += 1u64
+    }
+    fb
+}
+
+/// Render `Snapshot` directly into a complete 24-bit RGB PNG file (`Vec<u8>`).
+pub fn render_snapshot_png(snap: Snapshot, opts: RenderOptions, atlas: FontAtlas) -> Vec<u8> {
+    let fb: Framebuffer = render_snapshot_rgb(snap, opts, atlas)
+    encode_rgb_scanlines_to_png(fb.w, fb.h, mut fb.px)
+}

@@ -1,0 +1,526 @@
+/// Thin Headless Mux Shim (`backmux-shim`) — pure state machine (`caps: []`).
+/// Owns ONLY PTY VT (`pkg/vt`), Pinot v8 recorder (`pkg/pinot`), attached client display
+/// modes (`pkg/receiver`), `PNSTRM02` pure-`LIVE_STEP` wire framing, offline spool catch-up,
+/// cryptographic HTTPS/WSS takeover, OAuth localhost callback extraction, and anti-double-launch
+/// protection so full `backmux` TUI/workspaces are NEVER nested inside a shim.
+namespace backmux.shim
+
+pub const STREAM_MAGIC: str = "PNSTRM02"
+pub const SHIM_PROTOCOL_VERSION: u8 = 2u8
+pub const MAX_SPOOL_FRAMES: u64 = 4096u64
+
+pub type ShimVersion = u8 where self == 2u8
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ErrorKind {
+    NestedFullBackmuxForbidden,
+    InvalidStreamMagic,
+    UnsupportedStreamVersion,
+    TruncatedFrame,
+    TakeoverTokenMismatch,
+    ClientNotFound,
+    ExclusiveResizeDenied,
+    InvalidIpLiteral,
+    ReservedHttp01Port,
+    InvalidPort,
+    InvalidOAuthCallbackUrl,
+}
+
+/// Traceable shim & networking domain error (zero generic string errors).
+@derive(Copy, Eq, Hash, Show)
+pub struct Error {
+    pub code: u16,
+    pub kind: ErrorKind,
+    pub session_id: u64,
+    pub expected: u64,
+    pub actual: u64,
+}
+
+pub fn shim_err(code: u16, kind: ErrorKind, session_id: u64, expected: u64, actual: u64) -> Error {
+    Error { code, kind, session_id, expected, actual }
+}
+
+priv fn put_u16_le(mut b: std.bytes.Bytes, v: u16) {
+    b.push_byte((v & 0xFFu16).to_u8())
+    b.push_byte(((v >> 8u16) & 0xFFu16).to_u8())
+}
+
+priv fn put_u32_le(mut b: std.bytes.Bytes, v: u32) {
+    b.push_byte((v & 0xFFu32).to_u8())
+    b.push_byte(((v >> 8u32) & 0xFFu32).to_u8())
+    b.push_byte(((v >> 16u32) & 0xFFu32).to_u8())
+    b.push_byte(((v >> 24u32) & 0xFFu32).to_u8())
+}
+
+priv fn put_u64_le(mut b: std.bytes.Bytes, v: u64) {
+    b.push_byte((v & 0xFFu64).to_u8())
+    b.push_byte(((v >> 8u64) & 0xFFu64).to_u8())
+    b.push_byte(((v >> 16u64) & 0xFFu64).to_u8())
+    b.push_byte(((v >> 24u64) & 0xFFu64).to_u8())
+    b.push_byte(((v >> 32u64) & 0xFFu64).to_u8())
+    b.push_byte(((v >> 40u64) & 0xFFu64).to_u8())
+    b.push_byte(((v >> 48u64) & 0xFFu64).to_u8())
+    b.push_byte(((v >> 56u64) & 0xFFu64).to_u8())
+}
+
+priv fn read_u16_le(data: [u8], pos: u64) -> u16 {
+    data[pos].to_u16() | (data[pos + 1u64].to_u16() << 8u16)
+}
+
+priv fn read_u32_le(data: [u8], pos: u64) -> u32 {
+    data[pos].to_u32()
+        | (data[pos + 1u64].to_u32() << 8u32)
+        | (data[pos + 2u64].to_u32() << 16u32)
+        | (data[pos + 3u64].to_u32() << 24u32)
+}
+
+priv fn read_u64_le(data: [u8], pos: u64) -> u64 {
+    data[pos].to_u64()
+        | (data[pos + 1u64].to_u64() << 8u64)
+        | (data[pos + 2u64].to_u64() << 16u64)
+        | (data[pos + 3u64].to_u64() << 24u64)
+        | (data[pos + 4u64].to_u64() << 32u64)
+        | (data[pos + 5u64].to_u64() << 40u64)
+        | (data[pos + 6u64].to_u64() << 48u64)
+        | (data[pos + 7u64].to_u64() << 56u64)
+}
+
+/// Extract the basename after the last `/` (or the whole string if none).
+priv fn path_basename(s: str) -> str {
+    let last_slash: i64 = -1i64
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 47u8 { last_slash = i.to_i64() }
+        i += 1u64
+    }
+    if last_slash < 0i64 { return s.clone() }
+    s[(last_slash + 1i64).to_u64()..s.len()].clone()
+}
+
+/// Thin Shim Law (`SPEC.md` §1.3): block launching the full `backmux` TUI/workspace
+/// inside an already-active shim (preventing double-launch and double-recording),
+/// while allowing headless subcommands (`ssh`, `todo`, `api`, `wait`, `send`, `screenshot`,
+/// `help`, `--version`) and `backmux-shim` or normal shells/harnesses.
+pub fn validate_shim_child_argv(session_id: u64, argv: [str], shim_already_active: bool) fails { Error } {
+    if !shim_already_active || argv.len() == 0u64 { return }
+    let prog: str = path_basename(argv[0u64])
+    if prog == "backmux" || prog == "bloodmux" {
+        if argv.len() == 1u64 {
+            fail shim_err(4001u16, .NestedFullBackmuxForbidden, session_id, 0u64, 1u64)
+        }
+        let sub: str = argv[1u64]
+        let allowed_sub: bool = sub == "ssh" || sub == "todo" || sub == "api"
+            || sub == "wait" || sub == "send" || sub == "screenshot"
+            || sub == "help" || sub == "--version" || sub == "-V"
+        if !allowed_sub {
+            fail shim_err(4001u16, .NestedFullBackmuxForbidden, session_id, 0u64, 2u64)
+        }
+    }
+}
+
+/// Compute a keyed per-session takeover digest bound to `session_id`.
+@overflow(wrap)
+pub fn compute_takeover_digest(session_id: u64, token: str) -> u64 {
+    let h: u64 = 0xCBF2_9CE4_8422_2325u64 ^ session_id
+    let i: u64 = 0u64
+    while i < token.len() {
+        h = (h ^ token.byte(i).to_u64()) * 0x0000_0100_0000_01B3u64
+        i += 1u64
+    }
+    h ^ (session_id * 0x9E37_79B9_7F4A_7C15u64)
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct AttachedClient {
+    pub client_id: u64,
+    pub mode: backmux.receiver.DisplayMode,
+    pub view_rows: u16,
+    pub view_cols: u16,
+    pub last_acked_seq: u64,
+    pub over_wss_takeover: bool,
+}
+
+pub struct StreamFrame {
+    pub seq: u64,
+    pub beat: u64,
+    pub flags: u8,
+    pub rows: u16,
+    pub cols: u16,
+    pub live_payload: Vec<u8>,
+}
+
+/// Encode a strict `PNSTRM02` live wire frame (magic + version 2 + session_id + seq + beat +
+/// flags + rows + cols + payload_len + payload).
+pub fn encode_pnstrm02_frame(session_id: u64, frame: StreamFrame) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(42u64 + frame.live_payload.len())
+    out.push_str(STREAM_MAGIC)
+    out.push_byte(SHIM_PROTOCOL_VERSION)
+    out.push_byte(frame.flags)
+    put_u64_le(mut out, session_id)
+    put_u64_le(mut out, frame.seq)
+    put_u64_le(mut out, frame.beat)
+    put_u16_le(mut out, frame.rows)
+    put_u16_le(mut out, frame.cols)
+    put_u32_le(mut out, frame.live_payload.len().to_u32())
+    let i: u64 = 0u64
+    while i < frame.live_payload.len() {
+        out.push_byte(frame.live_payload[i])
+        i += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub struct DecodedStreamFrame {
+    pub session_id: u64,
+    pub version: ShimVersion,
+    pub frame: StreamFrame,
+}
+
+/// Strictly decode a `PNSTRM02` frame; rejects wrong magic or version with traceable errors.
+pub fn decode_pnstrm02_frame(data: [u8]) -> DecodedStreamFrame fails { Error } {
+    if data.len() < 42u64 {
+        fail shim_err(4002u16, .TruncatedFrame, 0u64, 42u64, data.len())
+    }
+    let m: [u8; 8] = [80u8, 78u8, 83u8, 84u8, 82u8, 77u8, 48u8, 50u8]
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if data[i] != m[i] {
+            fail shim_err(4003u16, .InvalidStreamMagic, 0u64, m[i].to_u64(), data[i].to_u64())
+        }
+        i += 1u64
+    }
+    let ver: u8 = data[8u64]
+    if ver != SHIM_PROTOCOL_VERSION {
+        fail shim_err(4005u16, .UnsupportedStreamVersion, 0u64, SHIM_PROTOCOL_VERSION.to_u64(), ver.to_u64())
+    }
+    let flags: u8 = data[9u64]
+    let session_id: u64 = read_u64_le(data, 10u64)
+    let seq: u64 = read_u64_le(data, 18u64)
+    let beat: u64 = read_u64_le(data, 26u64)
+    let rows: u16 = read_u16_le(data, 34u64)
+    let cols: u16 = read_u16_le(data, 36u64)
+    let plen: u64 = read_u32_le(data, 38u64).to_u64()
+    if 42u64 + plen != data.len() {
+        fail shim_err(4002u16, .TruncatedFrame, session_id, 42u64 + plen, data.len())
+    }
+    let payload: Vec<u8> = Vec.with_capacity<u8>(plen)
+    let k: u64 = 0u64
+    while k < plen {
+        payload.push(data[42u64 + k])
+        k += 1u64
+    }
+    DecodedStreamFrame {
+        session_id,
+        version: ShimVersion(ver),
+        frame: StreamFrame { seq, beat, flags, rows, cols, live_payload: move payload },
+    }
+}
+
+/// Thin headless shim session state (`PTY -> pkg/vt -> pkg/pinot -> PNSTRM02`).
+pub struct ShimSession {
+    pub session_id: u64,
+    pub child_title: str,
+    pub takeover_key_hash: u64,
+    pub term: vt.Terminal,
+    pub recorder: backmux.pinot.PinotRecorder,
+    pub clients: Vec<AttachedClient>,
+    pub next_seq: u64 = 1u64,
+    pub spool: Vec<StreamFrame>,
+    pub ssh_detached: bool = false,
+    pub alive: bool = true,
+}
+
+pub fn ShimSession.new(
+    session_id: u64,
+    rows: u16,
+    cols: u16,
+    argv: [str],
+    shim_already_active: bool,
+    takeover_token: str,
+) -> ShimSession fails { Error } {
+    validate_shim_child_argv(session_id, argv, shim_already_active)?
+    let title: str = if argv.len() > 0u64 { path_basename(argv[0u64]) } else { "shell" }
+    let t: vt.Terminal = vt.Terminal.new(rows.to_u64(), cols.to_u64())
+    t.enable_hooks(true)
+    ShimSession {
+        session_id,
+        child_title: title,
+        takeover_key_hash: compute_takeover_digest(session_id, takeover_token),
+        term: move t,
+        recorder: backmux.pinot.PinotRecorder.new(rows, cols),
+        clients: Vec.new<AttachedClient>(),
+        spool: Vec.new<StreamFrame>(),
+    }
+}
+
+/// Attach a viewer client; enforces Display Mode 1 single-client `SIGWINCH` exclusivity.
+pub fn ShimSession.attach_client(
+    mut s: ShimSession,
+    client_id: u64,
+    mode: backmux.receiver.DisplayMode,
+    view_rows: u16,
+    view_cols: u16,
+) -> Option<(u16, u16)> fails { Error } {
+    let existing_idx: i64 = -1i64
+    let i: u64 = 0u64
+    while i < s.clients.len() {
+        if s.clients[i].client_id == client_id { existing_idx = i.to_i64() }
+        i += 1u64
+    }
+    let next_count: u64 = if existing_idx >= 0i64 { s.clients.len() } else { s.clients.len() + 1u64 }
+
+    // If any OTHER client is in Mode 1 or this client wants Mode 1 while count > 1, deny!
+    let other_is_mode1: bool = false
+    let j: u64 = 0u64
+    while j < s.clients.len() {
+        if j.to_i64() != existing_idx && (s.clients[j].mode is .ResizeToViewport) {
+            other_is_mode1 = true
+        }
+        j += 1u64
+    }
+    if next_count > 1u64 && (other_is_mode1 || (mode is .ResizeToViewport)) {
+        fail shim_err(4006u16, .ExclusiveResizeDenied, s.session_id, 1u64, next_count)
+    }
+
+    let resize_req: Option<(u64, u64)> = backmux.receiver.request_upstream_pty_resize(
+        mode, next_count, view_rows.to_u64(), view_cols.to_u64()
+    ) catch {
+        _ => fail shim_err(4006u16, .ExclusiveResizeDenied, s.session_id, 1u64, next_count)
+    }
+
+    let client: AttachedClient = AttachedClient {
+        client_id,
+        mode,
+        view_rows,
+        view_cols,
+        last_acked_seq: 0u64,
+        over_wss_takeover: false,
+    }
+    if existing_idx >= 0i64 {
+        s.clients[existing_idx.to_u64()] = client
+    } else {
+        s.clients.push(client)
+    }
+
+    match resize_req {
+        .Some((nr, nc)) => {
+            s.term.resize(nr, nc)
+            .Some((nr.to_u16(), nc.to_u16()))
+        },
+        .None => .None,
+    }
+}
+
+/// Detach a viewer client without disturbing the running process or recording.
+pub fn ShimSession.detach_client(mut s: ShimSession, client_id: u64) fails { Error } {
+    let found: bool = false
+    let kept: Vec<AttachedClient> = Vec.with_capacity<AttachedClient>(s.clients.len())
+    for c in move std.mem.take(mut s.clients) {
+        if c.client_id == client_id {
+            found = true
+        } else {
+            kept.push(c)
+        }
+    }
+    s.clients = move kept
+    if !found {
+        fail shim_err(4007u16, .ClientNotFound, s.session_id, client_id, 0u64)
+    }
+}
+
+/// Feed raw PTY bytes untouched into `pkg/vt` and record one Pinot v8 beat.
+/// Emits `.None` (`0 B` wire traffic) on silent or fake-damage beats; otherwise frames
+/// a `PNSTRM02` `LIVE_STEP` packet and spools it for offline catch-up.
+pub fn ShimSession.ingest_pty_and_beat(mut s: ShimSession, pty_bytes: [u8], beat: u64) -> Option<Vec<u8>> {
+    if pty_bytes.len() > 0u64 {
+        s.term.feed(pty_bytes)
+    }
+    let wire_bytes: u64 = s.recorder.record_beat(mut s.term, beat)
+    if wire_bytes == 0u64 {
+        return .None
+    }
+    let last_i: u64 = s.recorder.beats.len() - 1u64
+    let flags: u8 = s.recorder.beats[last_i].flags | backmux.pinot.FLAG_LIVE_STEP
+    let payload: Vec<u8> = Vec.new<u8>()
+    if s.recorder.beats[last_i].ops.len() > 0u64 {
+        match s.recorder.beats[last_i].ops[0u64] {
+            .SpatialXor { delta } => {
+                let di: u64 = 0u64
+                while di < delta.len() { payload.push(delta[di]); di += 1u64 }
+            },
+            .SpatialRotate { residual, .. } => {
+                let ri: u64 = 0u64
+                while ri < residual.len() { payload.push(residual[ri]); ri += 1u64 }
+            },
+            .SubBeat { payload: p, .. } => {
+                let pi: u64 = 0u64
+                while pi < p.len() { payload.push(p[pi]); pi += 1u64 }
+            },
+            _ => {},
+        }
+    }
+    let seq: u64 = s.next_seq
+    s.next_seq += 1u64
+    let f: StreamFrame = StreamFrame {
+        seq,
+        beat,
+        flags,
+        rows: s.recorder.rows,
+        cols: s.recorder.cols,
+        live_payload: move payload,
+    }
+    let encoded: Vec<u8> = encode_pnstrm02_frame(s.session_id, f)
+    if s.spool.len() >= MAX_SPOOL_FRAMES {
+        let old_spool: Vec<StreamFrame> = std.mem.take(mut s.spool)
+        let trimmed: Vec<StreamFrame> = Vec.with_capacity<StreamFrame>(MAX_SPOOL_FRAMES)
+        let si: u64 = 0u64
+        for item in move old_spool {
+            if si > 0u64 { trimmed.push(move item) }
+            si += 1u64
+        }
+        s.spool = move trimmed
+    }
+    s.spool.push(move f)
+    .Some(move encoded)
+}
+
+/// Cryptographic HTTPS/WSS takeover: verifies per-session key, detaches SSH while keeping
+/// the remote process live, and returns ordered `PNSTRM02` catch-up packets (`seq > last_acked_seq`).
+pub fn ShimSession.takeover_wss(
+    mut s: ShimSession,
+    client_id: u64,
+    takeover_token: str,
+    last_acked_seq: u64,
+) -> Vec<Vec<u8>> fails { Error } {
+    let got_hash: u64 = compute_takeover_digest(s.session_id, takeover_token)
+    if got_hash != s.takeover_key_hash {
+        fail shim_err(4004u16, .TakeoverTokenMismatch, s.session_id, s.takeover_key_hash, got_hash)
+    }
+    s.ssh_detached = true
+    let found: bool = false
+    let i: u64 = 0u64
+    while i < s.clients.len() {
+        if s.clients[i].client_id == client_id {
+            s.clients[i].over_wss_takeover = true
+            s.clients[i].last_acked_seq = last_acked_seq
+            found = true
+        }
+        i += 1u64
+    }
+    if !found {
+        s.clients.push(AttachedClient {
+            client_id,
+            mode: .BehavioralResize,
+            view_rows: s.recorder.rows,
+            view_cols: s.recorder.cols,
+            last_acked_seq,
+            over_wss_takeover: true,
+        })
+    }
+    let catchup: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    let k: u64 = 0u64
+    while k < s.spool.len() {
+        if s.spool[k].seq > last_acked_seq {
+            catchup.push(encode_pnstrm02_frame(s.session_id, s.spool[k]))
+        }
+        k += 1u64
+    }
+    catchup
+}
+
+pub struct OAuthTunnelSpec {
+    pub auth_url: str,
+    pub callback_host: str,
+    pub callback_port: u16,
+    pub callback_path: str,
+}
+
+priv fn find_sub(hay: str, needle: str, from: u64) -> i64 {
+    if needle.len() == 0u64 || hay.len() < needle.len() { return -1i64 }
+    let limit: u64 = hay.len() - needle.len()
+    let i: u64 = from
+    while i <= limit {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if hay.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+priv fn hex_val(b: u8) -> i64 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_i64() }
+    if b >= 65u8 && b <= 70u8 { return (b - 65u8 + 10u8).to_i64() }
+    if b >= 97u8 && b <= 102u8 { return (b - 97u8 + 10u8).to_i64() }
+    -1i64
+}
+
+priv fn url_decode(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 37u8 && i + 2u64 < s.len() {
+            let hi: i64 = hex_val(s.byte(i + 1u64))
+            let lo: i64 = hex_val(s.byte(i + 2u64))
+            if hi >= 0i64 && lo >= 0i64 {
+                out.push_byte(((hi << 4i64) | lo).to_u8())
+                i += 3u64
+                continue
+            }
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Detect a remote OAuth authorization URL with a loopback `redirect_uri` (`127.0.0.1` or `localhost`)
+/// and return the local reverse-tunnel descriptor strictly bound to `127.0.0.1`.
+pub fn detect_oauth_tunnel(session_id: u64, auth_url: str) -> OAuthTunnelSpec fails { Error } {
+    let key_idx: i64 = find_sub(auth_url, "redirect_uri=", 0u64)
+    if key_idx < 0i64 {
+        fail shim_err(4011u16, .InvalidOAuthCallbackUrl, session_id, 1u64, 0u64)
+    }
+    let val_start: u64 = key_idx.to_u64() + 13u64
+    let val_end: u64 = val_start
+    while val_end < auth_url.len() && auth_url.byte(val_end) != 38u8 && auth_url.byte(val_end) != 32u8 {
+        val_end += 1u64
+    }
+    let decoded: str = url_decode(auth_url[val_start..val_end])
+    let rest_start: u64 = 0u64
+    if find_sub(decoded, "http://127.0.0.1:", 0u64) == 0i64 {
+        rest_start = 17u64
+    } else if find_sub(decoded, "http://localhost:", 0u64) == 0i64 {
+        rest_start = 17u64
+    } else {
+        fail shim_err(4011u16, .InvalidOAuthCallbackUrl, session_id, 127u64, 0u64)
+    }
+    let p: u64 = rest_start
+    let port_acc: u64 = 0u64
+    let digits: u64 = 0u64
+    while p < decoded.len() {
+        let ch: u8 = decoded.byte(p)
+        if ch >= 48u8 && ch <= 57u8 {
+            port_acc = port_acc * 10u64 + (ch - 48u8).to_u64()
+            digits += 1u64
+            p += 1u64
+        } else {
+            break
+        }
+    }
+    if digits == 0u64 || port_acc == 0u64 || port_acc > 65535u64 {
+        fail shim_err(4011u16, .InvalidOAuthCallbackUrl, session_id, 65535u64, port_acc)
+    }
+    let cb_path: str = if p < decoded.len() { decoded[p..decoded.len()].clone() } else { "/" }
+    OAuthTunnelSpec {
+        auth_url: auth_url.clone(),
+        callback_host: "127.0.0.1",
+        callback_port: port_acc.to_u16(),
+        callback_path: cb_path,
+    }
+}

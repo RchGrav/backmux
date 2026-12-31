@@ -1,0 +1,257 @@
+/// Stationary Floating Window Manager (`FloatMgr`) — Zero Jumping / Zero Auto-Dodge.
+/// Replaces the broken auto-dodging (`F_DODGED` / `F_AUTO_SHELVED`) behavior so every
+/// floating tool window (`Chat`, `Window Panel`, `Terminal zones`, `Layout Panel`,
+/// `Zoom bar`, `Todo`, `Agents`, `Server`, `Launch Agent`, `Record Manager`, `Help`)
+/// stays strictly where the user opened, dragged, or resized it.
+namespace backmux.console
+
+pub const FLOAT_COUNT: u64 = 11u64
+
+pub const WINDOWS_PANEL_W: u64 = 49u64 // 3 * (2 * (7 + 1)) + 1 = 49
+pub const WINDOWS_PANEL_H: u64 = 19u64 // 3 * (2 * (2 + 1)) + 1 = 19
+pub const ZONE_PANEL_W: u64 = 22u64    // 3 * (6 + 1) + 1 = 22
+pub const ZONE_PANEL_H: u64 = 13u64    // 3 * (3 + 1) + 1 = 13
+pub const ZOOM_PANEL_W: u64 = 18u64
+pub const ZOOM_PANEL_H: u64 = 3u64
+
+@derive(Copy, Eq, Hash, Show)
+pub enum FloatKind {
+    Chat,
+    WindowPanel,
+    TerminalZones,
+    LayoutPanel,
+    ZoomBar,
+    Todo,
+    Agents,
+    Server,
+    LaunchAgent,
+    RecordManager,
+    Help,
+}
+
+pub fn FloatKind.index(k: FloatKind) -> u64 {
+    match k {
+        .Chat => 0u64,
+        .WindowPanel => 1u64,
+        .TerminalZones => 2u64,
+        .LayoutPanel => 3u64,
+        .ZoomBar => 4u64,
+        .Todo => 5u64,
+        .Agents => 6u64,
+        .Server => 7u64,
+        .LaunchAgent => 8u64,
+        .RecordManager => 9u64,
+        .Help => 10u64,
+    }
+}
+
+pub fn FloatKind.label(k: FloatKind) -> str {
+    match k {
+        .Chat => "Chat",
+        .WindowPanel => "Window Panel",
+        .TerminalZones => "Terminal zones",
+        .LayoutPanel => "Layout Panel",
+        .ZoomBar => "Zoom bar",
+        .Todo => "Todo",
+        .Agents => "Agents",
+        .Server => "Server",
+        .LaunchAgent => "Launch Agent",
+        .RecordManager => "Records",
+        .Help => "Help",
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum FloatPart {
+    None,
+    Title,
+    HelpBtn,
+    Pin,
+    Shelve,
+    Close,
+    Body,
+    Resize,
+}
+
+@derive(Eq, Show)
+pub struct FloatWin {
+    pub open: bool = false,
+    pub pinned: bool = false,
+    pub shelved: bool = false,
+    pub placed: bool = false,
+    pub temporary: bool = false,
+    pub x: i64 = 0i64,
+    pub y: i64 = 0i64,
+    pub w: u64 = 0u64,
+    pub h: u64 = 0u64,
+    pub ux: i64 = 0i64,
+    pub uy: i64 = 0i64,
+    pub uw: u64 = 0u64,
+    pub uh: u64 = 0u64,
+    pub min_w: u64 = 16u64,
+    pub min_h: u64 = 4u64,
+    pub z_order: u64 = 0u64,
+}
+
+priv fn clamp_rect(x: i64, y: i64, w: u64, h: u64, area_rows: u64, area_cols: u64) -> (i64, i64, u64, u64) {
+    let max_c: u64 = if area_cols < 1u64 { 1u64 } else { area_cols }
+    let max_r: u64 = if area_rows < 1u64 { 1u64 } else { area_rows }
+    let fw: u64 = if w < 1u64 { 1u64 } else if w > max_c { max_c } else { w }
+    let fh: u64 = if h < 1u64 { 1u64 } else if h > max_r { max_r } else { h }
+    let max_x: i64 = (max_c - fw).to_i64()
+    let max_y: i64 = (max_r - fh).to_i64()
+    let fx: i64 = if x < 0i64 { 0i64 } else if x > max_x { max_x } else { x }
+    let fy: i64 = if y < 0i64 { 0i64 } else if y > max_y { max_y } else { y }
+    (fx, fy, fw, fh)
+}
+
+pub struct FloatMgr {
+    pub wins: Vec<FloatWin>,
+    pub z_counter: u64 = 1u64,
+    pub focused: Option<FloatKind> = .None,
+    pub help_topic: str = "panes",
+}
+
+pub fn FloatMgr.new() -> FloatMgr {
+    FloatMgr {
+        wins: Vec.filled<FloatWin>(FLOAT_COUNT, FloatWin {}),
+    }
+}
+
+/// Open a floating window at its deterministic anchor (or user's remembered `(ux, uy, uw, uh)`).
+/// Never closes `WindowPanel` when opening `LayoutPanel` (or vice-versa).
+pub fn FloatMgr.open(
+    mut m: FloatMgr,
+    kind: FloatKind,
+    default_x: i64,
+    default_y: i64,
+    w: u64,
+    h: u64,
+    area_rows: u64,
+    area_cols: u64,
+) {
+    let idx: u64 = kind.index()
+    let win: FloatWin = m.wins[idx]
+    let tx: i64 = if win.placed { win.ux } else { default_x }
+    let ty: i64 = if win.placed { win.uy } else { default_y }
+    let tw: u64 = if win.placed && win.uw > 0u64 { win.uw } else { w }
+    let th: u64 = if win.placed && win.uh > 0u64 { win.uh } else { h }
+    let (fx, fy, fw, fh) = clamp_rect(tx, ty, tw, th, area_rows, area_cols)
+    m.z_counter += 1u64
+    m.wins[idx].open = true
+    m.wins[idx].shelved = false
+    m.wins[idx].temporary = false
+    m.wins[idx].x = fx
+    m.wins[idx].y = fy
+    m.wins[idx].w = fw
+    m.wins[idx].h = fh
+    m.wins[idx].ux = fx
+    m.wins[idx].uy = fy
+    m.wins[idx].uw = fw
+    m.wins[idx].uh = fh
+    m.wins[idx].z_order = m.z_counter
+    m.focused = .Some(kind)
+}
+
+/// Open Help latched to `topic`; stays latched across pane clicks until explicitly switched.
+pub fn FloatMgr.open_help(mut m: FloatMgr, topic: str, area_rows: u64, area_cols: u64) {
+    m.help_topic = topic.clone()
+    let w: u64 = if area_cols > 68u64 { 64u64 } else if area_cols > 24u64 { area_cols - 4u64 } else { area_cols }
+    let h: u64 = if area_rows > 22u64 { 18u64 } else if area_rows > 8u64 { area_rows - 4u64 } else { area_rows }
+    let x: i64 = ((area_cols - w) / 2u64).to_i64()
+    let y: i64 = ((area_rows - h) / 2u64).to_i64()
+    m.open(.Help, x, y, w, h, area_rows, area_cols)
+}
+
+/// Stationary Floating Window Law: changing pane focus NEVER moves, dodges, or auto-shelves
+/// any open floating window, and NEVER changes the latched Help topic.
+pub fn FloatMgr.on_pane_focus(mut m: FloatMgr, _pane_id: i64, _area_rows: u64, _area_cols: u64) -> bool {
+    m.focused = .None
+    false
+}
+
+/// Explicit user drag by titlebar: updates and remembers `(ux, uy)`.
+pub fn FloatMgr.drag_move(mut m: FloatMgr, kind: FloatKind, new_x: i64, new_y: i64, area_rows: u64, area_cols: u64) {
+    let idx: u64 = kind.index()
+    if !m.wins[idx].open { return }
+    let (fx, fy, fw, fh) = clamp_rect(new_x, new_y, m.wins[idx].w, m.wins[idx].h, area_rows, area_cols)
+    m.wins[idx].x = fx
+    m.wins[idx].y = fy
+    m.wins[idx].ux = fx
+    m.wins[idx].uy = fy
+    m.wins[idx].w = fw
+    m.wins[idx].h = fh
+    m.wins[idx].placed = true
+}
+
+/// Explicit user resize from bottom-right grip: updates and remembers `(uw, uh)`.
+pub fn FloatMgr.drag_resize(mut m: FloatMgr, kind: FloatKind, new_w: u64, new_h: u64, area_rows: u64, area_cols: u64) {
+    let idx: u64 = kind.index()
+    if !m.wins[idx].open { return }
+    let rw: u64 = if new_w < m.wins[idx].min_w { m.wins[idx].min_w } else { new_w }
+    let rh: u64 = if new_h < m.wins[idx].min_h { m.wins[idx].min_h } else { new_h }
+    let (fx, fy, fw, fh) = clamp_rect(m.wins[idx].x, m.wins[idx].y, rw, rh, area_rows, area_cols)
+    m.wins[idx].x = fx
+    m.wins[idx].y = fy
+    m.wins[idx].w = fw
+    m.wins[idx].h = fh
+    m.wins[idx].uw = fw
+    m.wins[idx].uh = fh
+    m.wins[idx].placed = true
+}
+
+pub fn FloatMgr.toggle_pin(mut m: FloatMgr, kind: FloatKind) -> bool {
+    let idx: u64 = kind.index()
+    m.wins[idx].pinned = !m.wins[idx].pinned
+    m.wins[idx].pinned
+}
+
+pub fn FloatMgr.shelve(mut m: FloatMgr, kind: FloatKind) {
+    let idx: u64 = kind.index()
+    if m.wins[idx].open {
+        m.wins[idx].shelved = true
+        if m.focused == .Some(kind) { m.focused = .None }
+    }
+}
+
+pub fn FloatMgr.unshelve(mut m: FloatMgr, kind: FloatKind) {
+    let idx: u64 = kind.index()
+    if m.wins[idx].open {
+        m.wins[idx].shelved = false
+        m.z_counter += 1u64
+        m.wins[idx].z_order = m.z_counter
+        m.focused = .Some(kind)
+    }
+}
+
+pub fn FloatMgr.close(mut m: FloatMgr, kind: FloatKind) {
+    let idx: u64 = kind.index()
+    m.wins[idx].open = false
+    m.wins[idx].shelved = false
+    m.wins[idx].temporary = false
+    if m.focused == .Some(kind) { m.focused = .None }
+}
+
+pub fn FloatMgr.part_at(m: FloatMgr, kind: FloatKind, row: i64, col: i64) -> FloatPart {
+    let w: FloatWin = m.wins[kind.index()]
+    if !w.open || w.shelved { return .None }
+    if row < w.y || row >= w.y + w.h.to_i64() || col < w.x || col >= w.x + w.w.to_i64() {
+        return .None
+    }
+    if row > w.y {
+        if row == w.y + w.h.to_i64() - 1i64 && col >= w.x + w.w.to_i64() - 2i64 {
+            return .Resize
+        }
+        return .Body
+    }
+    let rx: i64 = col - w.x
+    let wi: i64 = w.w.to_i64()
+    if wi >= 28i64 {
+        if rx >= wi - 3i64 { return .Close }
+        if rx >= wi - 6i64 { return .Shelve }
+        if rx >= wi - 9i64 { return .Pin }
+        return .Title
+    }
+    if rx >= wi - 3i64 { return .Close }
+    .Title
+}

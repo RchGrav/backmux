@@ -1,176 +1,36 @@
 //! Antigravity CLI queues Enter during a turn. Alt+M sends the entire queue.
-use std::ffi::{c_char, CStr};
-use std::time::{Duration, Instant};
-
-const ITEM: &str = "▸ ";
-const SEND: &str = " (alt+m to send immediately)";
-const EDIT: &str = "Press up to edit queued messages";
-
-pub struct Delivery {
-    header: String,
-    prior: usize,
-    submitted: Instant,
-}
-
-fn divider(row: &str) -> bool {
-    row.starts_with("────") && row.chars().all(|c| c == '─')
-}
-
-fn footer(row: &str) -> bool {
-    row.is_empty()
-        || [
-            EDIT,
-            "? for shortcuts",
-            "esc to ",
-            "Esc to ",
-            "Goal ",
-            "← for agents",
-        ]
-        .iter()
-        .any(|hint| row.starts_with(hint))
-        || row.contains("(/goal")
-        || task_strip(row)
-}
-
-fn task_strip(row: &str) -> bool {
-    if ["● Swarm(", "● Task("].iter().any(|prefix| {
-        row.strip_prefix(prefix)
-            .and_then(|task| task.split_once(") "))
-            .is_some_and(|(_, status)| !status.is_empty())
-    }) {
-        return true;
-    }
-    let Some((time, status)) = row.strip_prefix("● [").and_then(|s| s.split_once("] ")) else {
-        return false;
-    };
-    time.len() == 8
-        && !status.is_empty()
-        && time.bytes().enumerate().all(|(i, byte)| {
-            if i == 2 || i == 5 {
-                byte == b':'
-            } else {
-                byte.is_ascii_digit()
-            }
-        })
-}
-
-fn unclipped(row: &str) -> Option<&str> {
-    row.strip_suffix("...").or_else(|| row.strip_suffix('…'))
-}
-
-// The newest row carries the shortcut. On narrow screens agy can elide
-// the end of the shortcut or truncate the preview before it even begins.
-fn newest_preview(row: &str) -> Option<&str> {
-    if let Some(text) = row.strip_suffix(SEND) {
-        return Some(text);
-    }
-    let clipped = unclipped(row)?;
-    if let Some(i) = clipped.rfind(" (") {
-        if SEND.starts_with(&clipped[i..]) {
-            return Some(&clipped[..i]);
-        }
-    }
-    Some(row)
-}
-
-fn transient(row: &str) -> bool {
-    row.is_empty()
-        || row.starts_with("└ ")
-        || row.starts_with("├ ")
-        || row
-            .strip_prefix(|c| ('\u{2800}'..='\u{28ff}').contains(&c))
-            .is_some_and(|s| s.starts_with(' '))
-}
-
-fn queue(screen: &str) -> Option<impl Iterator<Item = &str>> {
-    // Walk only the active UI from the bottom. A task strip may have its
-    // own divider, but arbitrary output or a nonempty draft stops the scan.
-    let mut rows = screen.lines().rev().map(str::trim);
-    if !divider(rows.find(|row| !footer(row))?) {
-        return None;
-    }
-    loop {
-        let mut prompt = false;
-        let mut status = false;
-        loop {
-            let row = rows.next()?;
-            if divider(row) {
-                break;
-            }
-            if row.is_empty() {
-                continue;
-            }
-            if row == ">" && !prompt && !status {
-                prompt = true;
-            } else if !prompt && !row.starts_with('>') && footer(row) {
-                status = true;
-            } else {
-                return None;
-            }
-        }
-        if prompt {
-            break;
-        }
-    }
-    let newest = newest_preview(rows.find(|row| !transient(row))?.strip_prefix(ITEM)?)?;
-    Some(std::iter::once(newest).chain(rows.map_while(|row| row.strip_prefix(ITEM))))
-}
-
-impl Delivery {
-    fn new(header: &str, screen: &str) -> Self {
-        Self {
-            header: header.to_owned(),
-            prior: queue(screen).map_or(0, Iterator::count),
-            submitted: Instant::now(),
-        }
-    }
-
-    fn matches(&self, screen: &str) -> bool {
-        let Some(mut items) = queue(screen) else {
-            return false;
-        };
-        // Newest first. A matched preview must still have at least the
-        // entire pre-submission queue behind it, even on a batched redraw.
-        let found = items.any(|text| {
-            text.starts_with(&self.header)
-                || unclipped(text).is_some_and(|prefix| {
-                    prefix.len() > "[msg from ".len() && self.header.starts_with(prefix)
-                })
-        });
-        found && items.take(self.prior).count() == self.prior
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_agy_submit(
-    header: *const c_char,
-    screen: *const c_char,
-) -> *mut Delivery {
-    let header = unsafe { CStr::from_ptr(header) }.to_string_lossy();
-    let screen = unsafe { CStr::from_ptr(screen) }.to_string_lossy();
-    Box::into_raw(Box::new(Delivery::new(&header, &screen)))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bm_agy_update(slot: &mut *mut Delivery, screen: *const c_char) -> bool {
-    let Some(delivery) = (unsafe { slot.as_ref() }) else {
-        return false;
-    };
-    // No timer. Only a redraw during submission can trigger the shortcut.
-    let send = !screen.is_null() && delivery.submitted.elapsed() < Duration::from_secs(2);
-    if send && !delivery.matches(&unsafe { CStr::from_ptr(screen) }.to_string_lossy()) {
-        return false;
-    }
-    drop(unsafe { Box::from_raw(std::mem::replace(slot, std::ptr::null_mut())) });
-    send
-}
+//! Implemented in Blood (`blood/console/src/agy_delivery.blood` + `blood/cabi/src/zoom_peek_abi.blood`).
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::blood_abi;
     use std::ffi::CString;
 
+    const SEND: &str = " (alt+m to send immediately)";
+    const EDIT: &str = "Press up to edit queued messages";
     const HEADER: &str = "[msg from ariel to wing; reply: backmux msg ariel] ";
+
+    struct Delivery(u64);
+
+    impl Delivery {
+        fn new(header: &str, screen: &str) -> Self {
+            let h = CString::new(header).unwrap();
+            let s = CString::new(screen).unwrap();
+            Self(unsafe { blood_abi::bm_agy_submit(h.as_ptr(), s.as_ptr()) })
+        }
+
+        fn matches(&self, screen: &str) -> bool {
+            let s = CString::new(screen).unwrap();
+            unsafe { blood_abi::bm_blood_agy_matches(self.0, s.as_ptr()) }
+        }
+    }
+
+    impl Drop for Delivery {
+        fn drop(&mut self) {
+            unsafe { blood_abi::bm_blood_agy_free(self.0) };
+        }
+    }
+
     fn frame(items: &str) -> String {
         format!("Working\n{items}{SEND}\n────────\n>\n────────\n  {EDIT}    auto\n\n")
     }
@@ -314,20 +174,24 @@ mod tests {
 
     #[test]
     fn cancelled_expired_and_consumed_submissions_cannot_trigger_a_key() {
+        let header = CString::new(HEADER).unwrap();
+        let empty = CString::new("").unwrap();
         let screen = CString::new(frame("▸ [msg from ariel to wing; rep...")).unwrap();
         for mode in ["cancel", "expire", "send"] {
-            let mut d = Delivery::new(HEADER, "");
-            if mode == "expire" {
-                d.submitted -= Duration::from_secs(3);
-            }
-            let mut ptr = Box::into_raw(Box::new(d));
+            let mut slot = unsafe {
+                if mode == "expire" {
+                    blood_abi::bm_blood_agy_submit_expired(header.as_ptr(), empty.as_ptr())
+                } else {
+                    blood_abi::bm_agy_submit(header.as_ptr(), empty.as_ptr())
+                }
+            };
             unsafe {
                 if mode == "cancel" {
-                    assert!(!bm_agy_update(&mut ptr, std::ptr::null()));
+                    assert!(!blood_abi::bm_agy_update(&mut slot, std::ptr::null()));
                 }
-                assert_eq!(bm_agy_update(&mut ptr, screen.as_ptr()), mode == "send");
-                assert!(ptr.is_null());
-                assert!(!bm_agy_update(&mut ptr, screen.as_ptr()));
+                assert_eq!(blood_abi::bm_agy_update(&mut slot, screen.as_ptr()), mode == "send");
+                assert_eq!(slot, 0);
+                assert!(!blood_abi::bm_agy_update(&mut slot, screen.as_ptr()));
             }
         }
     }

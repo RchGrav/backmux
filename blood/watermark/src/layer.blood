@@ -1,0 +1,293 @@
+/// Watermark logo cache, harness alias resolution, and empty-cell-only 2x4 Braille
+/// compositing (`fg = (bg * 4 + theme_fg + 2) / 5`) with 0-byte VT/Pinot impact.
+namespace backmux.watermark
+
+pub const MAX_ROWS: u64 = 16u64
+
+@derive(Copy, Eq, Show)
+pub struct ThemeRgb {
+    pub fg_r: u8 = 216u8,
+    pub fg_g: u8 = 222u8,
+    pub fg_b: u8 = 233u8,
+    pub bg_r: u8 = 26u8,
+    pub bg_g: u8 = 29u8,
+    pub bg_b: u8 = 36u8,
+}
+
+@derive(Copy, Eq, Show)
+pub struct PaneRect {
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+pub struct Logo {
+    pub masks: Vec<Vec<u8>>, // index `rows - 1` for `rows` in `1..=MAX_ROWS`
+    pub natural: Option<u64>,
+}
+
+pub fn Logo.from_artwork(art: Artwork) -> Logo {
+    let natural: Option<u64> = match art.dots {
+        .Some(g) => .Some((g.height * g.step + 3u64) / 4u64),
+        .None => .None,
+    }
+    let masks: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(MAX_ROWS)
+    let r: u64 = 1u64
+    while r <= MAX_ROWS {
+        masks.push(art.braille(r))
+        r += 1u64
+    }
+    Logo { masks: move masks, natural }
+}
+
+/// Convert an xterm 256-color palette index into `[r, g, b]`.
+pub fn indexed_rgb(idx: u8) -> [u8; 3] {
+    let ansi16: [[u8; 3]; 16] = [
+        [0u8, 0u8, 0u8],       [205u8, 49u8, 49u8],   [13u8, 188u8, 121u8],  [229u8, 229u8, 16u8],
+        [36u8, 114u8, 200u8],  [188u8, 63u8, 188u8],  [17u8, 168u8, 205u8],  [216u8, 218u8, 223u8],
+        [102u8, 102u8, 102u8], [241u8, 76u8, 76u8],   [35u8, 209u8, 139u8],  [245u8, 245u8, 67u8],
+        [59u8, 142u8, 234u8],  [214u8, 112u8, 214u8], [41u8, 184u8, 219u8],  [255u8, 255u8, 255u8],
+    ]
+    if idx < 16u8 { return ansi16[idx.to_u64()] }
+    if idx >= 232u8 {
+        let g: u8 = 8u8 + (idx - 232u8) * 10u8
+        return [g, g, g]
+    }
+    let n: u64 = (idx - 16u8).to_u64()
+    let levels: [u8; 6] = [0u8, 95u8, 135u8, 175u8, 215u8, 255u8]
+    [levels[n / 36u64], levels[(n / 6u64) % 6u64], levels[n % 6u64]]
+}
+
+priv fn blend_4_to_1(bg: [u8; 3], theme: ThemeRgb) -> [u8; 3] {
+    [
+        ((bg[0u64].to_u16() * 4u16 + theme.fg_r.to_u16() + 2u16) / 5u16).to_u8(),
+        ((bg[1u64].to_u16() * 4u16 + theme.fg_g.to_u16() + 2u16) / 5u16).to_u8(),
+        ((bg[2u64].to_u16() * 4u16 + theme.fg_b.to_u16() + 2u16) / 5u16).to_u8(),
+    ]
+}
+
+priv fn choose_logo_height(logo: Logo, pane: PaneRect) -> u64 {
+    let avail: u64 = if (pane.width.to_u64() / 2u64) < pane.height.to_u64() {
+        pane.width.to_u64() / 2u64
+    } else {
+        pane.height.to_u64()
+    }
+    let fit_raw: u64 = (avail * 2u64) / 3u64
+    let fit: u64 = if fit_raw < 1u64 { 1u64 } else if fit_raw > MAX_ROWS { MAX_ROWS } else { fit_raw }
+    match logo.natural {
+        .Some(nat) => if nat > 0u64 && nat <= fit && (fit - nat) <= 1u64 { nat } else { fit },
+        .None => fit,
+    }
+}
+
+priv fn surface_bg_rgb(bg_enc: u32, theme: ThemeRgb) -> [u8; 3] {
+    if bg_enc == 0u32 { return [theme.bg_r, theme.bg_g, theme.bg_b] }
+    if bg_enc <= 256u32 { return indexed_rgb((bg_enc - 1u32).to_u8()) }
+    let rgb: u32 = bg_enc - 257u32
+    [((rgb >> 16u32) & 0xFFu32).to_u8(), ((rgb >> 8u32) & 0xFFu32).to_u8(), (rgb & 0xFFu32).to_u8()]
+}
+
+/// Composite `logo` onto empty, non-chrome cells of a `backmux.console.Surface`.
+pub fn composite_logo_surface(
+    logo: Logo,
+    mut surf: backmux.console.Surface,
+    pane: PaneRect,
+    theme: ThemeRgb,
+    chrome: [bool],
+) {
+    if pane.width < 2i64 || pane.height < 1i64 { return }
+    let height: u64 = choose_logo_height(logo, pane)
+    let width: u64 = height * 2u64
+    let left: i64 = pane.x + (pane.width - width.to_i64()) / 2i64
+    let top: i64 = pane.y + (pane.height - height.to_i64()) / 2i64
+    let mask: [u8] = logo.masks[height - 1u64].view_of()
+
+    let i: u64 = 0u64
+    while i < mask.len() {
+        let bits: u8 = mask[i]
+        if bits != 0u8 {
+            let x: i64 = left + (i % width).to_i64()
+            let y: i64 = top + (i / width).to_i64()
+            if x >= 0i64 && y >= 0i64 && x < surf.cols.to_i64() && y < surf.rows.to_i64() {
+                let idx: u64 = y.to_u64() * surf.cols + x.to_u64()
+                let is_chrome: bool = idx < chrome.len() && chrome[idx]
+                if !is_chrome {
+                    let cell: backmux.console.DrawCell = surf.cells[idx]
+                    if (cell.ch == 0u32 || cell.ch == 32u32) && cell.attrs == 0u16 {
+                        let bg: [u8; 3] = surface_bg_rgb(cell.bg, theme)
+                        let fg: [u8; 3] = blend_4_to_1(bg, theme)
+                        let fg_enc: u32 = 257u32 + ((fg[0u64].to_u32() << 16u32) | (fg[1u64].to_u32() << 8u32) | fg[2u64].to_u32())
+                        surf.cells[idx].ch = 0x2800u32 + bits.to_u32()
+                        surf.cells[idx].fg = fg_enc
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Composite `logo` onto empty, non-chrome cells of a `backmux.screen.Snapshot` (for PNG / oracle verification).
+pub fn composite_logo_snapshot(
+    logo: Logo,
+    mut snap: backmux.screen.Snapshot,
+    pane: PaneRect,
+    theme: ThemeRgb,
+    chrome: [bool],
+) {
+    if pane.width < 2i64 || pane.height < 1i64 { return }
+    let height: u64 = choose_logo_height(logo, pane)
+    let width: u64 = height * 2u64
+    let left: i64 = pane.x + (pane.width - width.to_i64()) / 2i64
+    let top: i64 = pane.y + (pane.height - height.to_i64()) / 2i64
+    let mask: [u8] = logo.masks[height - 1u64].view_of()
+
+    let i: u64 = 0u64
+    while i < mask.len() {
+        let bits: u8 = mask[i]
+        if bits != 0u8 {
+            let x: i64 = left + (i % width).to_i64()
+            let y: i64 = top + (i / width).to_i64()
+            if x >= 0i64 && y >= 0i64 && x < snap.cols.to_i64() && y < snap.rows.to_i64() {
+                let idx: u64 = y.to_u64() * snap.cols.to_u64() + x.to_u64()
+                let is_chrome: bool = idx < chrome.len() && chrome[idx]
+                if !is_chrome {
+                    let cell: backmux.screen.Cell = snap.cells[idx]
+                    if (cell.ch0 == 0u32 || cell.ch0 == 32u32) && cell.width <= 1u8 && cell.attrs == 0u16 {
+                        let bg: [u8; 3] = if (cell.flags & backmux.screen.CELL_BG_DEFAULT) != 0u8 {
+                            [theme.bg_r, theme.bg_g, theme.bg_b]
+                        } else if (cell.flags & backmux.screen.CELL_BG_INDEXED) != 0u8 && cell.bg_r == 0u8 && cell.bg_g == 0u8 && cell.bg_b == 0u8 {
+                            indexed_rgb(cell.bg_idx)
+                        } else {
+                            [cell.bg_r, cell.bg_g, cell.bg_b]
+                        }
+                        let fg: [u8; 3] = blend_4_to_1(bg, theme)
+                        snap.cells[idx].ch0 = 0x2800u32 + bits.to_u32()
+                        let mask_fg: u8 = backmux.screen.CELL_FG_DEFAULT | backmux.screen.CELL_FG_INDEXED
+                        snap.cells[idx].flags = snap.cells[idx].flags & (mask_fg ^ 0xFFu8)
+                        snap.cells[idx].fg_r = fg[0u64]
+                        snap.cells[idx].fg_g = fg[1u64]
+                        snap.cells[idx].fg_b = fg[2u64]
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+pub struct IconEntry {
+    pub id: str,
+    pub svg: str,
+}
+
+pub struct WatermarkCache {
+    pub icons: Vec<IconEntry>,
+}
+
+pub fn normalize_harness_id(raw: str) -> str {
+    // Strip path prefix (e.g. "/usr/local/bin/agy" -> "agy") and lowercase ASCII
+    let slash: i64 = -1i64
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if raw.byte(i) == 47u8 { slash = i.to_i64() }
+        i += 1u64
+    }
+    let base: str = if slash >= 0i64 && (slash.to_u64() + 1u64) < raw.len() {
+        raw[(slash.to_u64() + 1u64)..raw.len()]
+    } else {
+        raw
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(base.len())
+    i = 0u64
+    while i < base.len() {
+        let b: u8 = base.byte(i)
+        if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+        i += 1u64
+    }
+    let id: str = std.bytes.Bytes.into_str_lossy(move out)
+    if id == "antigravity" { return "agy" }
+    if id == "claude-code" { return "claude" }
+    if id == "copilot" { return "github-copilot-cli" }
+    if id == "qwen" { return "qwen-code" }
+    id
+}
+
+priv fn parse_json_string(raw: [u8], mut pos: u64) -> Option<str> {
+    while pos < raw.len() && raw[pos] <= 32u8 { pos += 1u64 }
+    if pos >= raw.len() || raw[pos] != 34u8 { return .None }
+    pos += 1u64
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    while pos < raw.len() {
+        let b: u8 = raw[pos]
+        pos += 1u64
+        if b == 34u8 { return .Some(std.bytes.Bytes.into_str_lossy(move out)) }
+        if b == 92u8 {
+            if pos >= raw.len() { return .None }
+            let e: u8 = raw[pos]
+            pos += 1u64
+            if e == 34u8 { out.push_byte(34u8) }
+            else if e == 92u8 { out.push_byte(92u8) }
+            else if e == 47u8 { out.push_byte(47u8) }
+            else if e == 110u8 { out.push_byte(10u8) }
+            else if e == 114u8 { out.push_byte(13u8) }
+            else if e == 116u8 { out.push_byte(9u8) }
+            else if e == 117u8 && pos + 4u64 <= raw.len() {
+                // \uXXXX -> ASCII fallback
+                let v: u32 = 0u32
+                let k: u64 = 0u64
+                while k < 4u64 {
+                    let h: u8 = raw[pos + k]
+                    let d: u32 = if h >= 48u8 && h <= 57u8 { (h - 48u8).to_u32() }
+                                 else if h >= 97u8 && h <= 102u8 { (h - 87u8).to_u32() }
+                                 else if h >= 65u8 && h <= 70u8 { (h - 55u8).to_u32() }
+                                 else { 0u32 }
+                    v = (v << 4u32) | d
+                    k += 1u64
+                }
+                pos += 4u64
+                if v < 128u32 { out.push_byte(v.to_u8()) } else { out.push_byte(32u8) }
+            } else {
+                out.push_byte(e)
+            }
+        } else {
+            out.push_byte(b)
+        }
+    }
+    .None
+}
+
+/// Parse `harness_icons.json` (`{"agy": "<svg...>", ...}`) into an offline `WatermarkCache`.
+pub fn WatermarkCache.from_icons_json(json_str: str) -> WatermarkCache {
+    let icons: Vec<IconEntry> = Vec.new<IconEntry>()
+    let raw: [u8] = std.bytes.of_str(json_str)
+    let pos: u64 = 0u64
+    while pos < raw.len() && raw[pos] != 123u8 { pos += 1u64 }
+    if pos >= raw.len() { return WatermarkCache { icons: move icons } }
+    pos += 1u64
+    loop {
+        while pos < raw.len() && (raw[pos] <= 32u8 || raw[pos] == 44u8) { pos += 1u64 }
+        if pos >= raw.len() || raw[pos] == 125u8 { break }
+        let key: str = match parse_json_string(raw, mut pos) { .Some(k) => k, .None => break }
+        while pos < raw.len() && (raw[pos] <= 32u8 || raw[pos] == 58u8) { pos += 1u64 }
+        let val: str = match parse_json_string(raw, mut pos) { .Some(v) => v, .None => break }
+        icons.push(IconEntry { id: key, svg: val })
+    }
+    WatermarkCache { icons: move icons }
+}
+
+pub fn WatermarkCache.logo_for(cache: WatermarkCache, harness: str) -> Option<Logo> {
+    let norm: str = normalize_harness_id(harness)
+    let i: u64 = 0u64
+    while i < cache.icons.len() {
+        if cache.icons[i].id == norm {
+            return match Artwork.parse(cache.icons[i].svg) {
+                .Some(art) => .Some(Logo.from_artwork(art)),
+                .None => .None,
+            }
+        }
+        i += 1u64
+    }
+    .None
+}

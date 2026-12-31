@@ -1,0 +1,146 @@
+/// Tests for the 6 low-level `libth` & FluiTTY seams in vendored `pkg/vt`.
+namespace vt
+
+priv fn hk_count_bits(words: [u64]) -> u64 {
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < words.len() {
+        let w: u64 = words[i]
+        while w != 0u64 {
+            w = w & (w - 1u64)
+            total += 1u64
+        }
+        i += 1u64
+    }
+    total
+}
+
+priv fn hk_bit_set(words: [u64], col: u64) -> bool {
+    let idx: u64 = col >> 6u64
+    if idx >= words.len() { return false }
+    (words[idx] & (1u64 << (col & 63u64))) != 0u64
+}
+
+test "seam 1 & 2: raw cell slice, 1-bit-per-cell dirty bitmap, per-plane flags, and XOR fake-damage suppression" {
+    let t: Terminal = Terminal.new(6u64, 80u64)
+    t.enable_hooks(true)
+    t.feed_str("Status: Ready   \r\nLine1")
+    let raw0: [u64] = t.active_row_raw(0u64)
+    assert raw0.len() == 80u64
+    assert (raw0[0u64] & CELL_SCALAR_MASK) == 83u64
+    assert t.row_key(0u64).id.raw() != 0u64
+    t.clear_dirty()
+    assert hk_count_bits(t.row_cell_dirty(0u64)) == 0u64
+    assert t.row_plane_dirty(0u64) == PLANE_NONE
+
+    // Fake-damage overwrite: identical text at row 0 -> 0 dirty cell bits, 0 dirty planes!
+    t.feed_str("\x1b[1;1HStatus: Ready   ")
+    assert hk_count_bits(t.row_cell_dirty(0u64)) == 0u64
+    assert t.row_plane_dirty(0u64) == PLANE_NONE
+
+    // Mutate only 2 scattered characters on row 0 (col 8 'R'->'B', col 12 'y'->'!')
+    t.feed_str("\x1b[1;9HB\x1b[1;13H!")
+    assert hk_count_bits(t.row_cell_dirty(0u64)) == 2u64
+    assert hk_bit_set(t.row_cell_dirty(0u64), 8u64)
+    assert hk_bit_set(t.row_cell_dirty(0u64), 12u64)
+    assert !hk_bit_set(t.row_cell_dirty(0u64), 0u64)
+    assert t.row_plane_dirty(0u64) == PLANE_GLYPH
+    t.clear_dirty()
+
+    // Change only FG color of col 0 ('S' stays 'S') -> PLANE_FG only (no PLANE_GLYPH, no PLANE_BG)
+    t.feed_str("\x1b[1;1H\x1b[31mS\x1b[0m")
+    assert hk_count_bits(t.row_cell_dirty(0u64)) == 1u64
+    assert hk_bit_set(t.row_cell_dirty(0u64), 0u64)
+    assert (t.row_plane_dirty(0u64) & PLANE_FG) != 0u8
+    assert (t.row_plane_dirty(0u64) & PLANE_GLYPH) == 0u8
+    assert (t.row_plane_dirty(0u64) & PLANE_BG) == 0u8
+}
+
+test "seam 3: cached 64-bit glyph_hash and full_hash with scroll rotation preservation" {
+    let t: Terminal = Terminal.new(6u64, 20u64)
+    t.enable_hooks(true)
+    t.feed_str("Row0\r\nRow1\r\nRow2\r\nRow3\r\nRow4\r\nRow5")
+    let (g1, f1): (u64, u64) = t.row_hashes(1u64)
+    let (g2, f2): (u64, u64) = t.row_hashes(2u64)
+    assert g1 != g2 && f1 != f2
+
+    // Scroll region rows 2..5 (1-based) up by 1 -> old row 2 moves to row 1 keeping exact hash!
+    t.feed_str("\x1b[2;5r\x1b[1S")
+    let (g1_after, f1_after): (u64, u64) = t.row_hashes(1u64)
+    assert g1_after == g2 && f1_after == f2
+
+    // Changing only FG color on row 1 keeps glyph_hash identical while changing full_hash!
+    t.feed_str("\x1b[2;1H\x1b[32mR\x1b[0m")
+    let (g1_recolor, f1_recolor): (u64, u64) = t.row_hashes(1u64)
+    assert g1_recolor == g2
+    assert f1_recolor != f2
+}
+
+test "seam 4 & 5: ScrollMove (primary, alt, DECSLRM) and PreMutation capture hooks" {
+    let t: Terminal = Terminal.new(6u64, 20u64)
+    t.enable_hooks(true)
+    t.feed_str("R0\r\nR1\r\nR2\r\nR3\r\nR4\r\nR5")
+    let moves0: Vec<ScrollMove> = Vec.new<ScrollMove>()
+    t.drain_scroll_moves(mut moves0)
+    assert moves0.len() == 0u64
+
+    // Natural LF scroll at bottom
+    t.feed_str("\r\nR6")
+    let moves1: Vec<ScrollMove> = Vec.new<ScrollMove>()
+    t.drain_scroll_moves(mut moves1)
+    assert moves1.len() == 1u64
+    assert moves1[0u64].buffer == 0u8
+    assert moves1[0u64].kind is .NaturalLf
+    assert moves1[0u64].delta_rows == -1i32
+    assert moves1[0u64].full_width
+    assert moves1[0u64].th_source_dest_count() == .Some((1u32, 0u32, 5u32))
+
+    let pm1: Vec<PreMutation> = Vec.new<PreMutation>()
+    t.drain_pre_mutations(mut pm1)
+    assert pm1.len() == 1u64
+    assert pm1[0u64].kind is .ScrollEvictTop
+    assert pm1[0u64].rows.len() == 1u64
+    assert (pm1[0u64].rows[0u64].cells[0u64].raw & CELL_SCALAR_MASK) == 82u64
+    assert (pm1[0u64].rows[0u64].cells[1u64].raw & CELL_SCALAR_MASK) == 48u64
+
+    // DECSLRM (?69h) partial-width scroll + ED 3 scrollback clear + alt screen BufferSwitch + CSI S on alt
+    t.feed_str("\x1b[?69h\x1b[3;10s\x1b[2;5r\x1b[1S\x1b[?69l")
+    let moves2: Vec<ScrollMove> = Vec.new<ScrollMove>()
+    t.drain_scroll_moves(mut moves2)
+    assert moves2.len() == 1u64
+    assert !moves2[0u64].full_width
+    assert moves2[0u64].left_col == 2u32 && moves2[0u64].right_col == 9u32
+    assert moves2[0u64].th_source_dest_count() is .None
+
+    let pm_drop: Vec<PreMutation> = Vec.new<PreMutation>()
+    t.drain_pre_mutations(mut pm_drop)
+
+    // ED 3 + EL + EnterAlt + CSI S on alt
+    t.feed_str("\x1b[3J\x1b[2K\x1b[?1049h\x1b[1S")
+    let moves3: Vec<ScrollMove> = Vec.new<ScrollMove>()
+    t.drain_scroll_moves(mut moves3)
+    assert moves3.len() == 1u64
+    assert moves3[0u64].buffer == 1u8
+    assert moves3[0u64].kind is .ScrollUp
+
+    let pm3: Vec<PreMutation> = Vec.new<PreMutation>()
+    t.drain_pre_mutations(mut pm3)
+    let saw_ed3: bool = false
+    let saw_el: bool = false
+    let saw_switch: bool = false
+    for pm in move pm3 {
+        if pm.kind is .EraseScrollback { saw_ed3 = true }
+        if pm.kind is .EraseLine { saw_el = true }
+        if pm.kind is .BufferSwitch { saw_switch = true }
+    }
+    assert saw_ed3 && saw_el && saw_switch
+}
+
+test "seam 6: boundary-independent inline-TUI upward cursor reach" {
+    let t: Terminal = Terminal.new(20u64, 40u64)
+    t.feed_str("\x1b[15;1HBottomRow\x1b[10;1HTopOfBox")
+    // max_touched_row = 14, cursor_row = 9 -> reach = 14 - 9 + 1 = 6
+    assert t.upward_reach() == 6u64
+    t.reset_upward_reach()
+    assert t.upward_reach() == 0u64
+}

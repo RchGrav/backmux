@@ -1,0 +1,85 @@
+/// Backmux Unified CLI, Detached PTY Broker & Interactive TUI Entrypoint.
+namespace backmux
+
+pub const VERSION: str = "1.0.0-blood"
+
+pub fn main() -> u8 needs {
+    std.sys.Env,
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Poll,
+    std.sys.Net,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Random,
+    std.os.Libc,
+    std.os.ExitCleanup,
+} {
+    provide { pty.PtySys, terminal.HostSys } {
+        let raw_args: Vec<str> = std.os.args()
+        if raw_args.len() == 0u64 {
+            let ws: LiveWorkspace = LiveWorkspace.new(resolve_store_dir())
+            return run_interactive_tui(mut ws, "")
+        }
+        let cmd: str = raw_args[0u64]
+        let rest: Vec<str> = Vec.with_capacity<str>(raw_args.len() - 1u64)
+        let i: u64 = 1u64
+        while i < raw_args.len() { rest.push(raw_args[i].clone()); i += 1u64 }
+
+        if cmd == "__broker" && rest.len() >= 2u64 {
+            return run_broker_daemon(rest[0u64], rest[1u64])
+        }
+        if cmd == "--version" || cmd == "-V" || cmd == "version" {
+            let _ = try { std.sys.Stdio.write_out(std.bytes.of_str("backmux ${VERSION}\n"))?; true } catch { std.sys.IoError { .. } => false }
+            return EXIT_OK
+        }
+        if cmd == "-h" || cmd == "--help" || cmd == "help" {
+            let topic: str = if rest.len() > 0u64 { rest[0u64] } else { "" }
+            let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(backmux.store.help_text(topic)))?; true } catch { std.sys.IoError { .. } => false }
+            return EXIT_OK
+        }
+        if cmd == "detach" || cmd == "run" || cmd == "call" || cmd == "server" {
+            return cmd_detach(rest)
+        }
+        if cmd == "list" || cmd == "ps" {
+            return cmd_list(rest)
+        }
+        if cmd == "send" {
+            return cmd_send(rest)
+        }
+        if cmd == "wait" {
+            return cmd_wait(rest)
+        }
+        if cmd == "peek" || cmd == "screenshot" {
+            return cmd_peek(rest)
+        }
+        if cmd == "search" {
+            return cmd_search(rest)
+        }
+        if cmd == "msg" {
+            return cmd_msg(rest)
+        }
+        if cmd == "inbox" {
+            return cmd_inbox(rest)
+        }
+        if cmd == "vault" {
+            return cmd_vault(rest)
+        }
+        if cmd == "resize" {
+            return cmd_resize(rest)
+        }
+        if cmd == "end" || cmd == "stop" {
+            return cmd_signal(rest, 15i64)
+        }
+        if cmd == "kill" {
+            return cmd_signal(rest, 9i64)
+        }
+        if cmd == "shell" || cmd == "attach" || cmd == "console" {
+            let target: str = if rest.len() > 0u64 { rest[0u64] } else { "" }
+            let ws: LiveWorkspace = LiveWorkspace.new(resolve_store_dir())
+            return run_interactive_tui(mut ws, target)
+        }
+        std.sys.Stdio.eprintln("backmux: unknown command '${cmd}'. Run `backmux help`.")
+        EXIT_USAGE
+    }
+}

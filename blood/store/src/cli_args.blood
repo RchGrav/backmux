@@ -1,0 +1,94 @@
+/// Complete Backmux CLI command table & strict option parser (`src/cli/specs.c` parity).
+namespace backmux.store
+
+pub struct ParsedCli {
+    pub command: str,
+    pub json: bool = false,
+    pub all: bool = false,
+    pub force: bool = false,
+    pub mux_target: bool = false,
+    pub port: u16 = 1420u16,
+    pub operands: Vec<str>,
+}
+
+/// Canonicalize aliases (`console` -> `attach`, `prune`/`drop` -> `purge`) and validate
+/// known Backmux CLI commands matching `src/cli/specs.c`.
+pub fn canonical_command(cmd: str) -> Option<str> {
+    if cmd == "console" { return .Some("attach") }
+    if cmd == "prune" || cmd == "drop" { return .Some("purge") }
+    if cmd == "screenshot" { return .Some("peek") }
+    if cmd == "__broker" { return .Some("__broker") }
+    let known: [str; 48] = [
+        "shell", "run", "create", "call", "server", "detach", "open", "attach",
+        "list", "ps", "info", "inspect", "recall", "start", "restart", "end",
+        "stop", "kill", "rm", "delete", "purge", "save", "rename", "set",
+        "unset", "swap", "layout", "manager", "send", "wait", "peek",
+        "logs", "tail", "top", "exec", "ports", "stats", "resize", "msg",
+        "inbox", "monitor", "todo", "issue", "agents", "vault", "remote",
+        "config", "help",
+    ]
+    let i: u64 = 0u64
+    while i < 48u64 {
+        if known[i] == cmd { return .Some(known[i].clone()) }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn parse_cli_args(args: [str]) -> ParsedCli fails { Error } {
+    if args.len() == 0u64 {
+        return ParsedCli { command: "shell", operands: Vec.new<str>() }
+    }
+    if args[0u64] == "--version" || args[0u64] == "-V" {
+        return ParsedCli { command: "version", operands: Vec.new<str>() }
+    }
+    if args[0u64] == "-h" || args[0u64] == "--help" {
+        return ParsedCli { command: "help", operands: Vec.new<str>() }
+    }
+    let canon: str = match canonical_command(args[0u64]) {
+        .Some(c) => c,
+        .None => fail store_err(6010u16, .UnknownCommand, args[0u64].len()),
+    }
+    let out: ParsedCli = ParsedCli { command: canon, operands: Vec.new<str>() }
+    let literal: bool = false
+    let i: u64 = 1u64
+    while i < args.len() {
+        let a: str = args[i]
+        if !literal && a == "--" {
+            literal = true
+            i += 1u64
+            continue
+        }
+        if !literal && a == "--json" {
+            out.json = true
+        } else if !literal && (a == "-a" || a == "--all") {
+            out.all = true
+        } else if !literal && (a == "-f" || a == "--force") {
+            out.force = true
+        } else if !literal && a == "--mux" {
+            out.mux_target = true
+        } else if !literal && (a == "--port" || a == "-p") && i + 1u64 < args.len() {
+            i += 1u64
+            let parsed_p: u64 = try { std.num.parse_u64(args[i])? } catch {
+                std.Malformed { .. } => fail store_err(6011u16, .InvalidFlag, i),
+                std.Overflow {} => fail store_err(6011u16, .InvalidFlag, i),
+            }
+            if parsed_p == 0u64 || parsed_p > 65535u64 {
+                fail store_err(6011u16, .InvalidFlag, parsed_p)
+            }
+            out.port = parsed_p.to_u16()
+        } else {
+            out.operands.push(a.clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Synchronized help text matching Phase-1 core Backmux CLI and TUI (`docs/SPEC.md`).
+pub fn help_text(topic: str) -> str {
+    if topic == "panes" || topic == "windows" {
+        return "Backmux TUI Controls (Prefix: Ctrl-Space)\n  Ctrl-Space Enter   Open new shell in active pane\n  Ctrl-Space w       Toggle Window Panel (9 panes x 4 subquads)\n  Ctrl-Space t       Toggle Terminal zones (3x3 zones)\n  Ctrl-Space z       Toggle Zoom\n  Ctrl-Space =       Toggle Equal / Custom band splits\n  Ctrl-Space c       Toggle Chat floating window (stationary)\n  Ctrl-Space ] / x   Detach pane / Detach all (processes keep running)\n  Ctrl-Space k       End active process\n  Ctrl-Space ?       Toggle Help\n"
+    }
+    "Backmux (Pure Blood Core)\n\nUsage:\n  backmux                         Open interactive Backmux TUI\n  backmux detach [OPTS] CMD...    Start a detached PTY process\n  backmux list [--json]           List managed processes\n  backmux send TARGET [OPS]...    Send text, keys, paste, or --mouse ACTION,COL,ROW\n  backmux wait TARGET [COND]...   Wait for --idle, --match, --exit, or --timeout\n  backmux peek TARGET [OPTS]...   Inspect screen text, JSON, or --image FILE.png\n  backmux msg TARGET TEXT...      Send inter-pane message (or --received)\n  backmux resize TARGET C R       Resize target PTY\n  backmux end|kill TARGET...      Signal target process\n  backmux help [topic]            Show help\n  backmux --version               Print version\n"
+}

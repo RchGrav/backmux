@@ -1,0 +1,345 @@
+/// Unified pure-Blood (`caps: []`) TUI state-and-view pipeline combining:
+/// - `18×18` / `6×6` zone subquad residency (`residency.blood`: `divide_pane_subquads`, `fill_panes`, `compute_band_parts`)
+/// - `2×2` / `W×H` sliding view with joined 4-arm light/heavy borders (`LineGrid`) and authentic name bars
+/// - Stationary non-jumping floating windows (`Window Panel`, `Terminal zones`, `Chat`)
+/// - Authentic bottom status bar with green `ST_WIN_CUR` 2-cell Braille mini-maps.
+namespace backmux.console
+
+@derive(Eq, Show)
+pub struct PaneSummary {
+    pub id: i64,
+    pub zone: u64,
+    pub subquad: u64, // 0..35 inside zone (`qy * 6 + qx`)
+    pub name: str,
+    pub program: str,
+    pub harness: str,
+    pub color: u32,
+    pub locked: bool = false,
+    pub queued_msgs: u64 = 0u64,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ConsoleEvent {
+    TogglePanel(FloatKind),
+    ToggleZoom,
+    ToggleEqualSplits,
+    ToggleWindowOrientation(u64), // window 0..8 in active zone
+    SelectZone(u64),              // zone 0..8
+    StepView(i64, i64),           // (dx, dy) in subquads inside active zone
+    ResizeView(u64, u64),         // (vw, vh) clamped 1..=6
+    FocusPane(i64),               // pane id (NEVER jumps/dodges open floats!)
+}
+
+pub struct ConsoleView {
+    pub active_zone: u64 = 0u64,
+    pub active_pane_id: i64 = 0i64,
+    pub vx: u64 = 0u64,
+    pub vy: u64 = 0u64,
+    pub vw: u64 = 2u64,
+    pub vh: u64 = 2u64,
+    pub zoomed: bool = false,
+    pub pane_horiz: [bool; 81] = [false; 81],
+    pub splits: WindowSplits = WindowSplits {},
+    pub floats: FloatMgr,
+}
+
+pub fn ConsoleView.new() -> ConsoleView {
+    ConsoleView { floats: FloatMgr.new() }
+}
+
+/// Format subquad `0..35` inside a zone as Backmux's `1A..9D` label.
+pub fn format_subquad_label(subquad: u64) -> str {
+    let qx: u64 = subquad % 6u64
+    let qy: u64 = subquad / 6u64
+    let pane_num: u64 = 1u64 + (qy / 2u64) * 3u64 + (qx / 2u64)
+    let sub_i: u64 = (qy % 2u64) * 2u64 + (qx % 2u64)
+    let letter: str = if sub_i == 0u64 { "A" } else if sub_i == 1u64 { "B" } else if sub_i == 2u64 { "C" } else { "D" }
+    "${pane_num}${letter}"
+}
+
+/// Pure deterministic state transition `(ConsoleView, ConsoleEvent) -> ConsoleView`.
+pub fn ConsoleView.apply(mut v: ConsoleView, ev: ConsoleEvent, arows: u64, tcols: u64) {
+    match ev {
+        .TogglePanel(kind) => {
+            let cur: FloatWin = v.floats.wins[kind.index()]
+            if cur.open && !cur.shelved {
+                v.floats.close(kind)
+            } else if kind is .WindowPanel {
+                v.floats.open(.WindowPanel, 1i64, 1i64, WINDOWS_PANEL_W, WINDOWS_PANEL_H + 1u64, arows, tcols)
+            } else if kind is .TerminalZones {
+                v.floats.open(.TerminalZones, 22i64, 10i64, ZONE_PANEL_W, ZONE_PANEL_H + 1u64, arows, tcols)
+            } else if kind is .Chat {
+                v.floats.open(.Chat, 54i64, 1i64, 50u64, 15u64, arows, tcols)
+            } else {
+                v.floats.open(kind, 4i64, 2i64, 44u64, 16u64, arows, tcols)
+            }
+        },
+        .ToggleZoom => { v.zoomed = !v.zoomed },
+        .ToggleEqualSplits => { v.splits.equal_mode = !v.splits.equal_mode },
+        .ToggleWindowOrientation(win) => {
+            if win < 9u64 {
+                let idx: u64 = v.active_zone * 9u64 + win
+                v.pane_horiz[idx] = !v.pane_horiz[idx]
+            }
+        },
+        .SelectZone(z) => {
+            if z < 9u64 { v.active_zone = z }
+        },
+        .StepView(dx, dy) => {
+            let nx: i64 = v.vx.to_i64() + dx
+            let ny: i64 = v.vy.to_i64() + dy
+            let max_x: i64 = (6u64 - v.vw).to_i64()
+            let max_y: i64 = (6u64 - v.vh).to_i64()
+            v.vx = (if nx < 0i64 { 0i64 } else if nx > max_x { max_x } else { nx }).to_u64()
+            v.vy = (if ny < 0i64 { 0i64 } else if ny > max_y { max_y } else { ny }).to_u64()
+        },
+        .ResizeView(w, h) => {
+            v.vw = if w < 1u64 { 1u64 } else if w > 6u64 { 6u64 } else { w }
+            v.vh = if h < 1u64 { 1u64 } else if h > 6u64 { 6u64 } else { h }
+            if v.vx + v.vw > 6u64 { v.vx = 6u64 - v.vw }
+            if v.vy + v.vh > 6u64 { v.vy = 6u64 - v.vh }
+        },
+        .FocusPane(pid) => {
+            v.active_pane_id = pid
+            let _ = v.floats.on_pane_focus(pid, arows, tcols)
+        },
+    }
+}
+
+/// Compute the visible `BandPart` screen rectangles for the active zone's `vx..vx+vw` × `vy..vy+vh` view.
+pub fn ConsoleView.layout_parts(v: ConsoleView, panes: [PaneSummary], arows: u64, tcols: u64) -> Vec<BandPart> {
+    if v.zoomed && v.active_pane_id > 0i64 {
+        let out: Vec<BandPart> = Vec.with_capacity<BandPart>(1u64)
+        out.push(BandPart { r0: 0u64, c0: 0u64, r1: arows, c1: tcols, pane_id: v.active_pane_id })
+        return out
+    }
+    let homes: [i64; 36] = [-1i64; 36]
+    let pi: u64 = 0u64
+    while pi < panes.len() {
+        if panes[pi].zone == v.active_zone && panes[pi].subquad < 36u64 {
+            homes[panes[pi].subquad] = panes[pi].id
+        }
+        pi += 1u64
+    }
+    let z_horiz: [bool; 9] = [false; 9]
+    let wi: u64 = 0u64
+    while wi < 9u64 { z_horiz[wi] = v.pane_horiz[v.active_zone * 9u64 + wi]; wi += 1u64 }
+    let expanded: [i64; 36] = expand_zone_subquads(homes, z_horiz)
+
+    // Whole-pane expansion across empty 2×2 windows in the visible viewport via `fill_panes`
+    let occ_mask: u32 = 0u32
+    let home_mask: u32 = 0u32
+    let horiz_mask: u32 = 0u32
+    let w: u64 = 0u64
+    while w < 9u64 {
+        let wx: u64 = (w % 3u64) * 2u64
+        let wy: u64 = (w / 3u64) * 2u64
+        let has_any: bool = homes[wy * 6u64 + wx] >= 0i64 || homes[wy * 6u64 + wx + 1u64] >= 0i64 ||
+                            homes[(wy + 1u64) * 6u64 + wx] >= 0i64 || homes[(wy + 1u64) * 6u64 + wx + 1u64] >= 0i64
+        if has_any {
+            occ_mask = occ_mask | (1u32 << w.to_u32())
+            home_mask = home_mask | (1u32 << w.to_u32())
+        }
+        if z_horiz[w] { horiz_mask = horiz_mask | (1u32 << w.to_u32()) }
+        w += 1u64
+    }
+    let filled_src: [u8; 36] = fill_panes(v.vx, v.vy, v.vw, v.vh, PaneFillInput {
+        occupied: occ_mask,
+        homes: home_mask,
+        solo: 0u32,
+        horizontal: horiz_mask,
+    })
+
+    let view_n: u64 = v.vw * v.vh
+    let owners: Vec<i64> = Vec.filled<i64>(view_n, -1i64)
+    let owned: Vec<bool> = Vec.filled<bool>(view_n, false)
+    let r: u64 = 0u64
+    while r < v.vh {
+        let c: u64 = 0u64
+        while c < v.vw {
+            let idx: u64 = r * v.vw + c
+            let src_idx: u64 = filled_src[idx].to_u64()
+            let sr: u64 = v.vy + src_idx / v.vw
+            let sc: u64 = v.vx + src_idx % v.vw
+            let pid: i64 = expanded[sr * 6u64 + sc]
+            owners[idx] = pid
+            owned[idx] = pid >= 0i64
+            c += 1u64
+        }
+        r += 1u64
+    }
+    compute_band_parts(v.vx, v.vy, v.vw, v.vh, owners, owned, v.splits, arows, tcols)
+}
+
+/// Draw tiled pane borders, authentic name bars, stationary floats (`Window Panel`,
+/// `Terminal zones`, `Chat`), and the bottom bar onto `Surface`.
+pub fn compose_workspace_chrome(
+    mut s: Surface,
+    v: ConsoleView,
+    panes: [PaneSummary],
+    parts: [BandPart],
+    chat_lines: [ChatLine],
+    self_chat_name: str,
+) {
+    let arows: u64 = if s.rows > 1u64 { s.rows - 1u64 } else { 1u64 }
+    let tcols: u64 = s.cols
+    let lg: LineGrid = LineGrid.new(tcols, arows)
+
+    // Draw shared 1-cell split borders between adjacent BandParts
+    let pi: u64 = 0u64
+    while pi < parts.len() {
+        let pt: BandPart = parts[pi]
+        let is_active: bool = pt.pane_id == v.active_pane_id
+        let wt: u8 = if is_active { LINE_HEAVY } else { LINE_LIGHT }
+        if pt.r0 == 0u64 && pt.c1 > pt.c0 {
+            lg.hline(0i64, pt.c0.to_i64(), (pt.c1 - 1u64).to_i64(), wt)
+        } else if pt.r0 > 0u64 && pt.c1 > pt.c0 {
+            lg.hline((pt.r0 - 1u64).to_i64(), pt.c0.to_i64(), (pt.c1 - 1u64).to_i64(), wt)
+        }
+        if pt.c0 > 0u64 && pt.r1 > pt.r0 {
+            lg.vline((pt.c0 - 1u64).to_i64(), pt.r0.to_i64(), (pt.r1 - 1u64).to_i64(), wt)
+        }
+        pi += 1u64
+    }
+
+    // Blit joined box-drawing lines onto Surface
+    let y: u64 = 0u64
+    while y < arows {
+        let x: u64 = 0u64
+        while x < tcols {
+            let w: u8 = lg.weight(x.to_i64(), y.to_i64())
+            if w > 0u8 {
+                let fg: u32 = if w == LINE_HEAVY { 253u32 } else { 245u32 }
+                let at: u16 = if w == LINE_HEAVY { ATTR_BOLD } else { 0u16 }
+                s.put_cp(y.to_i64(), x.to_i64(), lg.piece_at(x.to_i64(), y.to_i64()), fg, 0u32, at)
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+
+    // Draw pane name bars on each BandPart
+    pi = 0u64
+    while pi < parts.len() {
+        let pt: BandPart = parts[pi]
+        let brow: i64 = if pt.r0 > 0u64 { (pt.r0 - 1u64).to_i64() } else { 0i64 }
+        let pw: u64 = if pt.c1 > pt.c0 { pt.c1 - pt.c0 } else { 0u64 }
+        let found: i64 = -1i64
+        let k: u64 = 0u64
+        while k < panes.len() {
+            if panes[k].id == pt.pane_id { found = k.to_i64(); break }
+            k += 1u64
+        }
+        if found >= 0i64 && pw >= 6u64 {
+            let p: PaneSummary = panes[found.to_u64()]
+            draw_pane_name_bar(
+                mut s,
+                lg,
+                brow,
+                pt.c0.to_i64(),
+                pw,
+                PaneMeta {
+                    id: p.id,
+                    name: p.name.clone(),
+                    program: p.program.clone(),
+                    label: format_subquad_label(p.subquad),
+                    color: p.color,
+                    locked: p.locked,
+                    queued_msgs: p.queued_msgs,
+                },
+                NameBarOpts {
+                    active: p.id == v.active_pane_id,
+                    zoomed: v.zoomed,
+                    show_hv: false,
+                    horizontal: false,
+                },
+            )
+        }
+        pi += 1u64
+    }
+
+    // Draw stationary floating windows (`Window Panel`, `Terminal zones`, `Chat`)
+    let wp: FloatWin = v.floats.wins[FloatKind.WindowPanel.index()]
+    if wp.open && !wp.shelved {
+        draw_float_title(mut s, wp, "Window Panel \u{00B7} zone ${v.active_zone + 1u64}", true, "(?) Help")
+        let slots: Vec<WindowSlotInfo> = Vec.filled<WindowSlotInfo>(36u64, WindowSlotInfo {})
+        let sel_qx: u64 = 0u64
+        let sel_qy: u64 = 0u64
+        let i: u64 = 0u64
+        while i < panes.len() {
+            if panes[i].zone == v.active_zone && panes[i].subquad < 36u64 {
+                slots[panes[i].subquad] = WindowSlotInfo {
+                    name: panes[i].name.clone(),
+                    harness: if panes[i].harness.len() > 0u64 { panes[i].harness.clone() } else { panes[i].program.clone() },
+                    color: panes[i].color,
+                }
+                if panes[i].id == v.active_pane_id {
+                    sel_qx = panes[i].subquad % 6u64
+                    sel_qy = panes[i].subquad / 6u64
+                }
+            }
+            i += 1u64
+        }
+        let z_horiz: [bool; 9] = [false; 9]
+        let hi: u64 = 0u64
+        while hi < 9u64 { z_horiz[hi] = v.pane_horiz[v.active_zone * 9u64 + hi]; hi += 1u64 }
+        draw_window_panel(mut s, wp.y + 1i64, wp.x, v.vx, v.vy, v.vw, v.vh, v.zoomed, sel_qx, sel_qy, slots, z_horiz, -1i64)
+    }
+
+    let zp: FloatWin = v.floats.wins[FloatKind.TerminalZones.index()]
+    if zp.open && !zp.shelved {
+        draw_float_title(mut s, zp, "Terminal zones", false, "")
+        let all_cols: Vec<u32> = Vec.filled<u32>(324u64, 0u32)
+        let i: u64 = 0u64
+        while i < panes.len() {
+            let gx: u64 = (panes[i].zone % 3u64) * 6u64 + (panes[i].subquad % 6u64)
+            let gy: u64 = (panes[i].zone / 3u64) * 6u64 + (panes[i].subquad / 6u64)
+            all_cols[gy * 18u64 + gx] = panes[i].color
+            i += 1u64
+        }
+        draw_zone_panel(mut s, zp.y + 1i64, zp.x, v.active_zone, v.vx, v.vy, v.vw, v.vh, all_cols)
+    }
+
+    let cf: FloatWin = v.floats.wins[FloatKind.Chat.index()]
+    if cf.open && !cf.shelved {
+        let target_nm: str = "shell"
+        let i: u64 = 0u64
+        while i < panes.len() {
+            if panes[i].id == v.active_pane_id { target_nm = panes[i].name.clone(); break }
+            i += 1u64
+        }
+        draw_chat_float(
+            mut s,
+            cf,
+            ChatFloatOpts { self_name: self_chat_name.clone(), target_name: target_nm },
+            chat_lines,
+        )
+    }
+
+    // Compute visible window lit mask for bottom bar Braille mini-map
+    let win_mask: u32 = 0u32
+    let wy: u64 = v.vy
+    while wy < v.vy + v.vh {
+        let wx: u64 = v.vx
+        while wx < v.vx + v.vw {
+            let w_id: u32 = ((wy / 2u64) * 3u64 + (wx / 2u64)).to_u32()
+            win_mask = win_mask | (1u32 << w_id)
+            wx += 1u64
+        }
+        wy += 1u64
+    }
+    draw_bottom_bar(
+        mut s,
+        BottomBarOpts {
+            zone: v.active_zone,
+            vw: v.vw,
+            vh: v.vh,
+            zoomed: v.zoomed,
+            equal_mode: v.splits.equal_mode,
+            tty_count: panes.len(),
+            todo_attention: 0u64,
+            win_lit_mask: win_mask,
+        },
+        v.floats,
+    )
+}

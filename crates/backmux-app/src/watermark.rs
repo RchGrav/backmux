@@ -1,105 +1,53 @@
 //! A registry icon rendered as a compact array of Braille masks.
-//! Rasterize ordinary artwork once. For dotted artwork reconstruct the
-//! silhouette before resampling so the two dot grids cannot cancel out.
-mod halftone;
+//! Implemented in pure Blood (`blood/watermark` — zero `resvg`/`usvg`/`tiny-skia` dependency!).
 mod layer;
 
-use resvg::{tiny_skia, usvg};
+use crate::blood_abi;
 
-const RASTER: usize = 256;
-const DOTS: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
+const MAX_ROWS: usize = 16;
+const TOTAL_MASKS_LEN: usize = 2992;
 
-struct Artwork {
-    alpha: Vec<u8>,
-    width: usize,
-    height: usize,
-    dots: Option<halftone::Grid>,
+pub(super) struct Artwork {
+    pub(super) masks: Vec<Vec<u8>>,
+    pub(super) natural: Option<usize>,
 }
 
 impl Artwork {
-    fn parse(svg: &str) -> Option<Self> {
-        // Some registry icons declare SVG 1.1. No external DTD is loaded.
-        if svg.contains("<!ENTITY") {
+    pub(super) fn parse(svg: &str) -> Option<Self> {
+        let bytes = svg.as_bytes();
+        let mut flat = vec![0u8; TOTAL_MASKS_LEN];
+        let mut has_natural = 0u8;
+        let mut natural = 0u64;
+        let rc = unsafe {
+            blood_abi::bm_blood_watermark_braille_svg(
+                bytes.as_ptr(),
+                bytes.len(),
+                flat.as_mut_ptr(),
+                flat.len(),
+                &mut has_natural,
+                &mut natural,
+            )
+        };
+        if rc != 0 {
             return None;
         }
-        let options = usvg::roxmltree::ParsingOptions {
-            allow_dtd: true,
-            nodes_limit: 20_000,
-        };
-        let doc = usvg::roxmltree::Document::parse_with_options(svg, options).ok()?;
-        if let Some(grid) = halftone::Grid::parse(&doc) {
-            let (width, height, alpha) = grid.outline()?;
-            return Some(Self {
-                width,
-                height,
-                alpha,
-                dots: Some(grid),
-            });
+        let mut masks = Vec::with_capacity(MAX_ROWS);
+        let mut off = 0usize;
+        for rows in 1..=MAX_ROWS {
+            let len = rows * rows * 2;
+            masks.push(flat[off..off + len].to_vec());
+            off += len;
         }
-        // Registry artwork is self-contained. Never open external images.
-        let options = usvg::Options {
-            image_href_resolver: usvg::ImageHrefResolver {
-                resolve_data: Box::new(|_, _, _| None),
-                resolve_string: Box::new(|_, _| None),
-            },
-            ..Default::default()
-        };
-        let tree = usvg::Tree::from_xmltree(&doc, &options).ok()?;
-        let mut image = tiny_skia::Pixmap::new(RASTER as u32, RASTER as u32)?;
-        let scale = RASTER as f32 / tree.size().width().max(tree.size().height());
-        let mut transform = tiny_skia::Transform::from_scale(scale, scale);
-        transform.tx = (RASTER as f32 - tree.size().width() * scale) / 2.;
-        transform.ty = (RASTER as f32 - tree.size().height() * scale) / 2.;
-        resvg::render(&tree, transform, &mut image.as_mut());
-        let alpha = image.pixels().iter().map(|pixel| pixel.alpha()).collect();
         Some(Self {
-            alpha,
-            width: RASTER,
-            height: RASTER,
-            dots: None,
+            masks,
+            natural: (has_natural != 0).then_some(natural as usize),
         })
     }
 
+    #[cfg(test)]
     fn braille(&self, rows: usize) -> Vec<u8> {
-        let step = self.dots.as_ref().map_or(1, |dots| dots.step);
-        let side = rows * 4 / step;
-        let pixels = match &self.dots {
-            Some(grid) if (grid.width, grid.height) == (side, side) => &grid.pixels,
-            _ => &resize_box(&self.alpha, self.width, self.height, side),
-        };
-        let mut out = vec![0; rows * rows * 2];
-        for (i, &value) in pixels.iter().enumerate() {
-            if value < 128 {
-                continue;
-            }
-            let (x, y) = (i % side * step, i / side * step);
-            out[y / 4 * rows * 2 + x / 2] |= DOTS[y % 4][x % 2];
-        }
-        out
+        self.masks[rows - 1].clone()
     }
-}
-
-// The reference uses Pillow's BOX filter. Round once on each axis.
-// For a destination interval [a,b), sample source centers in (a,b].
-fn resize_box(src: &[u8], width: usize, height: usize, n: usize) -> Vec<u8> {
-    fn span(i: usize, len: usize, n: usize) -> std::ops::Range<usize> {
-        let edge = |x| (x * len + n / 2) / n;
-        let a = edge(i).min(len - 1);
-        a..edge(i + 1).max(a + 1)
-    }
-    fn mean(values: impl ExactSizeIterator<Item = u8>) -> u8 {
-        let count = values.len();
-        ((values.map(usize::from).sum::<usize>() + count / 2) / count) as u8
-    }
-    let mut line = vec![0; n * height];
-    for (row, chunk) in src.chunks_exact(width).enumerate() {
-        for x in 0..n {
-            line[row * n + x] = mean(chunk[span(x, width, n)].iter().copied());
-        }
-    }
-    (0..n * n)
-        .map(|i| mean(span(i / n, height, n).map(|y| line[y * n + i % n])))
-        .collect()
 }
 
 #[cfg(test)]

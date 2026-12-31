@@ -1,0 +1,490 @@
+/// Client-only Backmux TUI Workspace (`backmux` / `backmux shell` / `backmux attach`):
+/// Every pane is an independent detached broker process (`spawn_detached_broker`), never an
+/// in-process PTY. Detaching or closing the TUI leaves all managed processes running untouched.
+namespace backmux
+
+pub struct RemotePane {
+    pub id: i64,
+    pub rec_id: str,
+    pub name: str,
+    pub program: str,
+    pub harness: str,
+    pub zone: u64,
+    pub subquad: u64,
+    pub control_port: u16,
+    pub snap: Option<backmux.screen.Snapshot> = .None,
+    pub alive: bool = true,
+}
+
+pub struct LiveWorkspace {
+    pub store_dir: str,
+    pub panes: Vec<RemotePane>,
+    pub next_pane_id: i64 = 1i64,
+    pub view: backmux.console.ConsoleView,
+}
+
+pub fn LiveWorkspace.new(store_dir: str) -> LiveWorkspace {
+    LiveWorkspace {
+        store_dir: store_dir.clone(),
+        panes: Vec.new<RemotePane>(),
+        view: backmux.console.ConsoleView.new(),
+    }
+}
+
+priv fn subquad_occupied(ws: LiveWorkspace, zone: u64, subquad: u64) -> bool {
+    let i: u64 = 0u64
+    while i < ws.panes.len() {
+        if ws.panes[i].alive && ws.panes[i].zone == zone && ws.panes[i].subquad == subquad { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Pick next free subquad in `zone` following Backmux's `A, D, B, C` pane order.
+pub fn LiveWorkspace.next_free_subquad(ws: LiveWorkspace, zone: u64) -> Option<u64> {
+    let order_dx: [u64; 4] = [0u64, 1u64, 1u64, 0u64]
+    let order_dy: [u64; 4] = [0u64, 1u64, 0u64, 1u64]
+    let p: u64 = 0u64
+    while p < 9u64 {
+        let px: u64 = (p % 3u64) * 2u64
+        let py: u64 = (p / 3u64) * 2u64
+        let k: u64 = 0u64
+        while k < 4u64 {
+            let sq: u64 = (py + order_dy[k]) * 6u64 + (px + order_dx[k])
+            if !subquad_occupied(ws, zone, sq) { return .Some(sq) }
+            k += 1u64
+        }
+        p += 1u64
+    }
+    .None
+}
+
+/// Attach an existing detached broker record as a pane in `ws.view.active_zone`.
+pub fn LiveWorkspace.attach_record(mut ws: LiveWorkspace, rec: DiskRecord) -> i64 {
+    let sq: u64 = match ws.next_free_subquad(ws.view.active_zone) { .Some(v) => v, .None => 0u64 }
+    let pid: i64 = ws.next_pane_id
+    ws.next_pane_id += 1i64
+    ws.panes.push(RemotePane {
+        id: pid,
+        rec_id: rec.id.clone(),
+        name: rec.name.clone(),
+        program: rec.program.clone(),
+        harness: rec.program.clone(),
+        zone: ws.view.active_zone,
+        subquad: sq,
+        control_port: rec.control_port,
+        alive: rec.running,
+    })
+    ws.view.active_pane_id = pid
+    pid
+}
+
+/// Spawn a new detached broker shell (`spawn_detached_broker`) and attach to it as a socket client.
+pub fn LiveWorkspace.spawn_shell(
+    mut ws: LiveWorkspace,
+    shell_override: str,
+    rows: u16,
+    cols: u16,
+) -> i64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let prog: str = if shell_override.len() > 0u64 {
+        shell_override.clone()
+    } else {
+        std.sys.Env.var_non_empty("SHELL") ?? "/bin/zsh"
+    }
+    let args: Vec<str> = Vec.new<str>()
+    args.push("-i")
+    match spawn_detached_broker(ws.store_dir, "", cols, rows, prog, move args) {
+        .Some(rec) => ws.attach_record(rec),
+        .None => 0i64,
+    }
+}
+
+priv fn fetch_pane_snap(port: u16) -> Option<backmux.screen.Snapshot> needs { std.sys.Net } {
+    let rep: Vec<u8> = match broker_rpc(port, std.bytes.of_str("peek")) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let nl: i64 = -1i64
+    let k: u64 = 0u64
+    while k < rep.len() { if rep[k] == 10u8 { nl = k.to_i64(); break }; k += 1u64 }
+    if nl < 2i64 || rep[0u64] != 111u8 || rep[1u64] != 107u8 { return .None }
+    let blob: Vec<u8> = Vec.with_capacity<u8>(rep.len() - nl.to_u64() - 1u64)
+    let b0: u64 = nl.to_u64() + 1u64
+    while b0 < rep.len() { blob.push(rep[b0]); b0 += 1u64 }
+    try {
+        Option.Some(backmux.screen.Snapshot.parse(blob)?)
+    } catch {
+        backmux.screen.Error.InvalidMagic => Option.None,
+        backmux.screen.Error.Truncated => Option.None,
+        backmux.screen.Error.InvalidDimensions => Option.None,
+        backmux.screen.Error.InvalidTitleLen => Option.None,
+        backmux.screen.Error.TrailingBytes => Option.None,
+        backmux.screen.Error.UnknownKey => Option.None,
+        backmux.screen.Error.InvalidMouseAction => Option.None,
+    }
+}
+
+priv fn send_pane_bytes(port: u16, bytes: [u8]) needs { std.sys.Net } {
+    if port == 0u16 || bytes.len() == 0u64 { return }
+    let req: str = "send\ntext ${hex_encode(bytes)}\n"
+    let _ = broker_rpc(port, std.bytes.of_str(req))
+}
+
+priv fn blit_snapshot_into_surface(mut s: backmux.console.Surface, snap: backmux.screen.Snapshot, r0: u64, c0: u64, r1: u64, c1: u64) {
+    let h: u64 = if r1 > r0 { r1 - r0 } else { 0u64 }
+    let w: u64 = if c1 > c0 { c1 - c0 } else { 0u64 }
+    let max_r: u64 = if h < snap.rows.to_u64() { h } else { snap.rows.to_u64() }
+    let max_c: u64 = if w < snap.cols.to_u64() { w } else { snap.cols.to_u64() }
+    let r: u64 = 0u64
+    while r < max_r {
+        let c: u64 = 0u64
+        while c < max_c {
+            let cell: backmux.screen.Cell = snap.cells[r * snap.cols.to_u64() + c]
+            let cp: u32 = if cell.ch0 < 32u32 { 32u32 } else { cell.ch0 }
+            let fg: u32 = if (cell.flags & backmux.screen.CELL_FG_DEFAULT) != 0u8 { 0u32 }
+                          else if (cell.flags & backmux.screen.CELL_FG_INDEXED) != 0u8 { cell.fg_idx.to_u32() + 1u32 }
+                          else { 257u32 + ((cell.fg_r.to_u32() << 16u32) | (cell.fg_g.to_u32() << 8u32) | cell.fg_b.to_u32()) }
+            let bg: u32 = if (cell.flags & backmux.screen.CELL_BG_DEFAULT) != 0u8 { 0u32 }
+                          else if (cell.flags & backmux.screen.CELL_BG_INDEXED) != 0u8 { cell.bg_idx.to_u32() + 1u32 }
+                          else { 257u32 + ((cell.bg_r.to_u32() << 16u32) | (cell.bg_g.to_u32() << 8u32) | cell.bg_b.to_u32()) }
+            s.put_cp((r0 + r).to_i64(), (c0 + c).to_i64(), cp, fg, bg, cell.attrs.to_u16())
+            c += 1u64
+        }
+        r += 1u64
+    }
+}
+
+priv fn load_watermark_cache() -> backmux.watermark.WatermarkCache needs { std.sys.Fs } {
+    let paths: [str; 2] = [
+        "blood/watermark/assets/harness_icons.json",
+        "watermark/assets/harness_icons.json",
+    ]
+    let i: u64 = 0u64
+    while i < 2u64 {
+        let raw: Vec<u8> = try { std.sys.Fs.read(paths[i])? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
+        if raw.len() > 16u64 {
+            return backmux.watermark.WatermarkCache.from_icons_json(std.text.from_utf8_lossy(raw.view_of()))
+        }
+        i += 1u64
+    }
+    backmux.watermark.WatermarkCache { icons: Vec.new<backmux.watermark.IconEntry>() }
+}
+
+/// Convert a composed `console.Surface` into a `screen.Snapshot` for headless PNG rendering.
+priv fn surface_to_snapshot(surf: backmux.console.Surface) -> backmux.screen.Snapshot {
+    let total: u64 = surf.rows * surf.cols
+    let cells: Vec<backmux.screen.Cell> = Vec.with_capacity<backmux.screen.Cell>(total)
+    let i: u64 = 0u64
+    while i < total {
+        let dc: backmux.console.DrawCell = surf.cells[i]
+        let c: backmux.screen.Cell = backmux.screen.Cell {
+            ch0: dc.ch,
+            width: 1u8,
+            attrs: dc.attrs.to_u8(),
+            flags: 0u8,
+        }
+        if dc.fg == 0u32 {
+            c.flags = c.flags | backmux.screen.CELL_FG_DEFAULT
+        } else if dc.fg <= 256u32 {
+            c.flags = c.flags | backmux.screen.CELL_FG_INDEXED
+            c.fg_idx = (dc.fg - 1u32).to_u8()
+        } else {
+            let rgb: u32 = dc.fg - 257u32
+            c.fg_r = ((rgb >> 16u32) & 0xFFu32).to_u8()
+            c.fg_g = ((rgb >> 8u32) & 0xFFu32).to_u8()
+            c.fg_b = (rgb & 0xFFu32).to_u8()
+        }
+        if dc.bg == 0u32 {
+            c.flags = c.flags | backmux.screen.CELL_BG_DEFAULT
+        } else if dc.bg <= 256u32 {
+            c.flags = c.flags | backmux.screen.CELL_BG_INDEXED
+            c.bg_idx = (dc.bg - 1u32).to_u8()
+        } else {
+            let rgb: u32 = dc.bg - 257u32
+            c.bg_r = ((rgb >> 16u32) & 0xFFu32).to_u8()
+            c.bg_g = ((rgb >> 8u32) & 0xFFu32).to_u8()
+            c.bg_b = (rgb & 0xFFu32).to_u8()
+        }
+        cells.push(c)
+        i += 1u64
+    }
+    backmux.screen.Snapshot {
+        rows: surf.rows.to_u16(),
+        cols: surf.cols.to_u16(),
+        cursor_row: 0u16,
+        cursor_col: 0u16,
+        modes: backmux.screen.ScreenModes {},
+        meta: backmux.screen.ScreenMeta {},
+        title: "Backmux",
+        cells: move cells,
+    }
+}
+
+/// Headless TUI preview snapshot (dogfoods `ConsoleView` + `WatermarkCache` + live detached panes + floats).
+pub fn render_tui_preview_snapshot(store_dir: str, trows: u64, tcols: u64) -> backmux.screen.Snapshot needs {
+    std.sys.Fs, std.sys.Net, std.sys.Env,
+} {
+    let ws: LiveWorkspace = LiveWorkspace.new(store_dir)
+    let recs: Vec<DiskRecord> = list_disk_records(store_dir)
+    let ri: u64 = 0u64
+    while ri < recs.len() {
+        if recs[ri].running { let _ = ws.attach_record(recs[ri].clone()) }
+        ri += 1u64
+    }
+    let arows: u64 = if trows > 1u64 { trows - 1u64 } else { 1u64 }
+    ws.view.apply(.TogglePanel(.WindowPanel), arows, tcols)
+    ws.view.apply(.TogglePanel(.TerminalZones), arows, tcols)
+    ws.view.apply(.TogglePanel(.Chat), arows, tcols)
+
+    let surf: backmux.console.Surface = backmux.console.Surface.new(trows, tcols)
+    surf.clear(0u32)
+    let wm_cache: backmux.watermark.WatermarkCache = load_watermark_cache()
+    let empty_chrome: [bool; 0] = []
+    let theme: backmux.watermark.ThemeRgb = backmux.watermark.ThemeRgb {}
+
+    let summaries: Vec<backmux.console.PaneSummary> = Vec.with_capacity<backmux.console.PaneSummary>(ws.panes.len())
+    let i: u64 = 0u64
+    while i < ws.panes.len() {
+        if ws.panes[i].control_port > 0u16 {
+            match fetch_pane_snap(ws.panes[i].control_port) {
+                .Some(sn) => { ws.panes[i].snap = .Some(sn) },
+                .None => {},
+            }
+        }
+        summaries.push(backmux.console.PaneSummary {
+            id: ws.panes[i].id,
+            zone: ws.panes[i].zone,
+            subquad: ws.panes[i].subquad,
+            name: ws.panes[i].name.clone(),
+            program: ws.panes[i].program.clone(),
+            harness: ws.panes[i].name.clone(),
+            color: 26u32,
+        })
+        i += 1u64
+    }
+    let parts: Vec<backmux.console.BandPart> = ws.view.layout_parts(summaries, arows, tcols)
+    let pi: u64 = 0u64
+    while pi < parts.len() {
+        let pt: backmux.console.BandPart = parts[pi]
+        let body_r0: u64 = if pt.r0 == 0u64 { 1u64 } else { pt.r0 }
+        let k: u64 = 0u64
+        while k < ws.panes.len() {
+            if ws.panes[k].id == pt.pane_id {
+                match ws.panes[k].snap {
+                    .Some(sn) => { blit_snapshot_into_surface(mut surf, sn, body_r0, pt.c0, pt.r1, pt.c1) },
+                    .None => {},
+                }
+                let h_id: str = std.sys.Env.var_non_empty("BACKMUX_HARNESS") ?? ws.panes[k].name
+                match wm_cache.logo_for(h_id) {
+                    .Some(logo) => {
+                        let prect: backmux.watermark.PaneRect = backmux.watermark.PaneRect {
+                            x: pt.c0.to_i64(),
+                            y: body_r0.to_i64(),
+                            width: (pt.c1 - pt.c0).to_i64(),
+                            height: (pt.r1 - body_r0).to_i64(),
+                        }
+                        backmux.watermark.composite_logo_surface(logo, mut surf, prect, theme, empty_chrome)
+                    },
+                    .None => {},
+                }
+                break
+            }
+            k += 1u64
+        }
+        pi += 1u64
+    }
+    let clines: Vec<backmux.console.ChatLine> = Vec.new<backmux.console.ChatLine>()
+    if ws.panes.len() > 0u64 {
+        let raw_m: Vec<u8> = try { std.sys.Fs.read(msgs_path(store_dir, ws.panes[0u64].rec_id))? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
+        let mls: Vec<str> = str_split_lines(std.text.from_utf8_lossy(raw_m))
+        let mi: u64 = 0u64
+        while mi < mls.len() {
+            let mparts: Vec<str> = Vec.new<str>()
+            let p0: u64 = 0u64
+            let mk: u64 = 0u64
+            while mk <= mls[mi].len() {
+                if mk == mls[mi].len() || mls[mi].byte(mk) == 32u8 {
+                    if mk > p0 { mparts.push(mls[mi][p0..mk].clone()) }
+                    p0 = mk + 1u64
+                }
+                mk += 1u64
+            }
+            if mparts.len() >= 5u64 {
+                let txt: str = match hex_decode(mparts[4u64]) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" }
+                clines.push(backmux.console.ChatLine { sender: mparts[3u64].clone(), time_hm: "live", status: "delivered", text: txt })
+            }
+            mi += 1u64
+        }
+    }
+    backmux.console.compose_workspace_chrome(mut surf, ws.view, summaries, parts, clines, "operator")
+    surface_to_snapshot(surf)
+}
+
+/// Run the client-only interactive Backmux TUI (`backmux`, `backmux shell`, `backmux attach <target>`).
+/// Closing or detaching (`Ctrl-Space ]` / `Ctrl-Space x`) leaves all detached brokers running.
+pub fn run_interactive_tui(mut ws: LiveWorkspace, attach_target: str) -> u8 needs {
+    terminal.HostSys, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.os.Libc, std.os.ExitCleanup,
+} {
+    let host: terminal.Host = terminal.Host.open()
+    let sz: terminal.Winsize = host.size()
+    let trows: u64 = if sz.ws_row > 4u16 { sz.ws_row.to_u64() } else { 24u64 }
+    let tcols: u64 = if sz.ws_col > 20u16 { sz.ws_col.to_u64() } else { 80u64 }
+    if attach_target.len() > 0u64 {
+        match resolve_disk_target(ws.store_dir, attach_target) {
+            .Some(rec) => { let _ = ws.attach_record(rec) },
+            .None => { let _ = ws.spawn_shell("", (trows - 2u64).to_u16(), tcols.to_u16()) },
+        }
+    } else if ws.panes.len() == 0u64 {
+        let _ = ws.spawn_shell("", (trows - 2u64).to_u16(), tcols.to_u16())
+    }
+
+    let surf: backmux.console.Surface = backmux.console.Surface.new(trows, tcols)
+    let wm_cache: backmux.watermark.WatermarkCache = load_watermark_cache()
+    let wm_theme: backmux.watermark.ThemeRgb = backmux.watermark.ThemeRgb {}
+    let empty_chrome: [bool; 0] = []
+    let _ = host.write(std.bytes.of_str("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h"))
+    let prefix_armed: bool = false
+    let in_buf: [u8; 256] = [0u8; 256]
+
+    loop {
+        let arows: u64 = if trows > 1u64 { trows - 1u64 } else { 1u64 }
+        surf.clear(0u32)
+
+        // Refresh live snapshots from detached brokers
+        let summaries: Vec<backmux.console.PaneSummary> = Vec.with_capacity<backmux.console.PaneSummary>(ws.panes.len())
+        let i: u64 = 0u64
+        while i < ws.panes.len() {
+            if ws.panes[i].alive && ws.panes[i].control_port > 0u16 {
+                match fetch_pane_snap(ws.panes[i].control_port) {
+                    .Some(sn) => { ws.panes[i].snap = .Some(sn) },
+                    .None => { ws.panes[i].alive = false },
+                }
+            }
+            summaries.push(backmux.console.PaneSummary {
+                id: ws.panes[i].id,
+                zone: ws.panes[i].zone,
+                subquad: ws.panes[i].subquad,
+                name: ws.panes[i].name.clone(),
+                program: ws.panes[i].program.clone(),
+                harness: ws.panes[i].harness.clone(),
+                color: 26u32,
+            })
+            i += 1u64
+        }
+
+        let parts: Vec<backmux.console.BandPart> = ws.view.layout_parts(summaries, arows, tcols)
+        let cur_r: u64 = 1u64
+        let cur_c: u64 = 0u64
+        let pi: u64 = 0u64
+        while pi < parts.len() {
+            let pt: backmux.console.BandPart = parts[pi]
+            let body_r0: u64 = if pt.r0 == 0u64 { 1u64 } else { pt.r0 }
+            let k: u64 = 0u64
+            while k < ws.panes.len() {
+                if ws.panes[k].id == pt.pane_id {
+                    match ws.panes[k].snap {
+                        .Some(sn) => {
+                            blit_snapshot_into_surface(mut surf, sn, body_r0, pt.c0, pt.r1, pt.c1)
+                            if ws.panes[k].id == ws.view.active_pane_id {
+                                cur_r = body_r0 + sn.cursor_row.to_u64()
+                                cur_c = pt.c0 + sn.cursor_col.to_u64()
+                            }
+                        },
+                        .None => {},
+                    }
+                    let h_id: str = std.sys.Env.var_non_empty("BACKMUX_HARNESS") ?? ws.panes[k].harness
+                    match wm_cache.logo_for(h_id) {
+                        .Some(logo) => {
+                            let prect: backmux.watermark.PaneRect = backmux.watermark.PaneRect {
+                                x: pt.c0.to_i64(),
+                                y: body_r0.to_i64(),
+                                width: (pt.c1 - pt.c0).to_i64(),
+                                height: (pt.r1 - body_r0).to_i64(),
+                            }
+                            backmux.watermark.composite_logo_surface(logo, mut surf, prect, wm_theme, empty_chrome)
+                        },
+                        .None => {},
+                    }
+                    break
+                }
+                k += 1u64
+            }
+            pi += 1u64
+        }
+
+        // Load real delivered messages for the active pane into the Chat float
+        let clines: Vec<backmux.console.ChatLine> = Vec.new<backmux.console.ChatLine>()
+        let ai: u64 = 0u64
+        while ai < ws.panes.len() {
+            if ws.panes[ai].id == ws.view.active_pane_id {
+                let raw_m: Vec<u8> = try { std.sys.Fs.read(msgs_path(ws.store_dir, ws.panes[ai].rec_id))? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
+                let mls: Vec<str> = str_split_lines(std.text.from_utf8_lossy(raw_m))
+                let mi: u64 = 0u64
+                while mi < mls.len() {
+                    let mparts: Vec<str> = Vec.new<str>()
+                    let p0: u64 = 0u64
+                    let mk: u64 = 0u64
+                    while mk <= mls[mi].len() {
+                        if mk == mls[mi].len() || mls[mi].byte(mk) == 32u8 {
+                            if mk > p0 { mparts.push(mls[mi][p0..mk].clone()) }
+                            p0 = mk + 1u64
+                        }
+                        mk += 1u64
+                    }
+                    if mparts.len() >= 5u64 {
+                        let txt: str = match hex_decode(mparts[4u64]) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" }
+                        clines.push(backmux.console.ChatLine {
+                            sender: mparts[3u64].clone(),
+                            time_hm: "live",
+                            status: "delivered",
+                            text: txt,
+                        })
+                    }
+                    mi += 1u64
+                }
+                break
+            }
+            ai += 1u64
+        }
+        backmux.console.compose_workspace_chrome(mut surf, ws.view, summaries, parts, clines, "operator")
+        let frame: Vec<u8> = surf.present_ansi_diff(cur_r, cur_c, true)
+        let _ = host.write(frame)
+
+        let n: i64 = host.read(host.now() + 25_000_000u64, mut in_buf)
+        if n > 0i64 {
+            let b0: u8 = in_buf[0u64]
+            if prefix_armed {
+                prefix_armed = false
+                if b0 == 120u8 || b0 == 93u8 || b0 == 113u8 { break } // detach cleanly; brokers stay alive!
+                if b0 == 13u8 || b0 == 10u8 {
+                    let _ = ws.spawn_shell("", (arows - 1u64).to_u16(), tcols.to_u16())
+                } else if b0 == 119u8 {
+                    ws.view.apply(.TogglePanel(.WindowPanel), arows, tcols)
+                } else if b0 == 116u8 {
+                    ws.view.apply(.TogglePanel(.TerminalZones), arows, tcols)
+                } else if b0 == 99u8 {
+                    ws.view.apply(.TogglePanel(.Chat), arows, tcols)
+                } else if b0 == 122u8 {
+                    ws.view.apply(.ToggleZoom, arows, tcols)
+                } else if b0 == 61u8 {
+                    ws.view.apply(.ToggleEqualSplits, arows, tcols)
+                }
+            } else if b0 == 0u8 {
+                prefix_armed = true
+            } else {
+                let slice: [u8] = in_buf[0..n.to_u64()]
+                let pi2: u64 = 0u64
+                while pi2 < ws.panes.len() {
+                    if ws.panes[pi2].id == ws.view.active_pane_id {
+                        send_pane_bytes(ws.panes[pi2].control_port, slice)
+                        break
+                    }
+                    pi2 += 1u64
+                }
+            }
+        }
+    }
+    let _ = host.write(std.bytes.of_str("\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?1049l"))
+    let _ = host.close()
+    EXIT_OK
+}

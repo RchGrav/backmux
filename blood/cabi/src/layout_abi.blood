@@ -1,0 +1,118 @@
+/// C11 ABI exports for `fill_panes`, `zones`, `links`, and `compositor_wait_timeout`.
+namespace backmux.cabi
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CFill {
+    pub source: [u8; 36],
+}
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CPanes {
+    pub occupied: u32,
+    pub homes: u32,
+    pub solo: u32,
+    pub horizontal: u32,
+}
+
+@export("bm_fill_panes")
+pub fn c_fill_panes(x: u32, y: u32, w: u32, h: u32, move input: CPanes) -> CFill {
+    let pi: backmux.console.PaneFillInput = backmux.console.PaneFillInput {
+        occupied: input.occupied,
+        homes: input.homes,
+        solo: input.solo,
+        horizontal: input.horizontal,
+    }
+    CFill {
+        source: backmux.console.fill_panes(x.to_u64(), y.to_u64(), w.to_u64(), h.to_u64(), pi),
+    }
+}
+
+@export("bm_zone_decide")
+pub fn c_zone_decide(
+    move choice: backmux.map.ZoneChoice,
+    event: i32,
+    current: i32,
+    owner: i32,
+    local: bool,
+) -> backmux.map.ZoneChoice {
+    backmux.map.zone_decide(choice, event, current, owner, local)
+}
+
+@export("bm_free_subquad")
+pub fn c_free_subquad(occupied: u32) -> i32 {
+    backmux.map.free_subquad(occupied)
+}
+
+@export("bm_pull_home")
+pub fn c_pull_home(free_homes: u64, visible: u64) -> i32 {
+    backmux.map.pull_home(free_homes, visible)
+}
+
+@export("bm_zone_window")
+pub fn c_zone_window(table: Option<std.ffi.Ptr<backmux.map.ZoneWindow>>, zone: i32) -> backmux.map.ZoneWindow {
+    if zone < 0i32 || zone >= 9i32 { return backmux.map.ZoneWindow {} }
+    match table {
+        .None => backmux.map.ZoneWindow {},
+        .Some(p) => {
+            if std.ffi.Ptr.is_null(p) { return backmux.map.ZoneWindow {} }
+            provide { std.Unsafe } {
+                std.ffi.Ptr.read_at(p, zone.to_u64())
+            }
+        },
+    }
+}
+
+@export("bm_zone_remember")
+pub fn c_zone_remember(
+    table: Option<std.ffi.MutPtr<backmux.map.ZoneWindow>>,
+    zone: i32,
+    move window: backmux.map.ZoneWindow,
+) -> bool {
+    if zone < 0i32 || zone >= 9i32 { return false }
+    if window.x < 0i32 || window.x >= 6i32 || window.y < 0i32 || window.y >= 6i32 { return false }
+    if window.width < 1i32 || window.width > 6i32 || window.height < 1i32 || window.height > 6i32 { return false }
+    if window.shown_w < 0i32 || window.shown_w > 6i32 || window.shown_h < 0i32 || window.shown_h > 6i32 { return false }
+    if window.cols < 0i32 || window.rows < 0i32 { return false }
+    match table {
+        .None => false,
+        .Some(p) => {
+            if std.ffi.MutPtr.is_null(p) { return false }
+            provide { std.Unsafe } {
+                let idx: u64 = zone.to_u64()
+                let cur: backmux.map.ZoneWindow = std.ffi.MutPtr.read_at(p, idx)
+                if cur == window { return false }
+                std.ffi.MutPtr.write_at(p, idx, move window)
+                true
+            }
+        },
+    }
+}
+
+@export("bm_link_color_fg")
+pub fn c_link_color_fg(color: u8) -> u8 {
+    backmux.map.link_color_fg(color)
+}
+
+@export("bm_compositor_wait_timeout")
+pub fn c_compositor_wait_timeout(
+    refresh: i64,
+    scroll: i64,
+    link: i64,
+    flash: i64,
+    chat: i64,
+    hold: i64,
+    bus: i64,
+    approval: i64,
+    effect: i64,
+    motion: i64,
+    requested_zone: i32,
+    zone_deadline: i64,
+    now_ms: i64,
+) -> i32 {
+    backmux.console.compositor_wait_timeout(
+        refresh, scroll, link, flash, chat, hold, bus, approval, effect, motion,
+        requested_zone, zone_deadline, now_ms,
+    )
+}

@@ -1,0 +1,199 @@
+/// Clean-room Backmux TUI Compositor (`MuxConsole`) rendering joined light/heavy
+/// pane borders, authentic `DESIGN.md` name bars, live pane VT grids, stationary
+/// floating windows, and the exact bottom bar with 2-cell Braille mini-maps.
+namespace backmux.console
+
+/// Exact 2-cell Braille (`U+2800`) 3×3 mini-map encoder from `src/console/mux_bar.c`.
+/// `lit_mask` bit `w` (`0..=8`) lights cell `(w % 3, w / 3)` in the 3×3 grid.
+pub fn braille_minimap(lit_mask: u32) -> (u32, u32) {
+    let d0: u32 = 0u32
+    let d1: u32 = 0u32
+    let bits: [u32; 6] = [0x01u32, 0x02u32, 0x04u32, 0x08u32, 0x10u32, 0x20u32]
+    let w: u32 = 0u32
+    while w < 9u32 {
+        if (lit_mask & (1u32 << w)) != 0u32 {
+            let col_in_3: u32 = w % 3u32
+            let row_in_3: u32 = w / 3u32
+            let cell: u32 = col_in_3 / 2u32
+            let subcol: u32 = col_in_3 % 2u32
+            let b: u32 = bits[(subcol * 3u32 + row_in_3).to_u64()]
+            if cell == 0u32 { d0 = d0 | b } else { d1 = d1 | b }
+        }
+        w += 1u32
+    }
+    (0x2800u32 + d0, 0x2800u32 + d1)
+}
+
+pub struct PaneMeta {
+    pub id: i64,
+    pub name: str,
+    pub program: str,
+    pub label: str,
+    pub color: u32,
+    pub locked: bool = false,
+    pub queued_msgs: u64 = 0u64,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NameBarOpts {
+    pub active: bool = false,
+    pub zoomed: bool = false,
+    pub show_hv: bool = false,
+    pub horizontal: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+pub struct BottomBarOpts {
+    pub zone: u64 = 0u64,
+    pub vw: u64 = 2u64,
+    pub vh: u64 = 2u64,
+    pub zoomed: bool = false,
+    pub equal_mode: bool = true,
+    pub tty_count: u64 = 0u64,
+    pub todo_attention: u64 = 0u64,
+    pub win_lit_mask: u32 = 1u32,
+}
+
+/// Draw a single pane's authentic `DESIGN.md` name bar on row `row`, cols `[col..col+w)`:
+/// `─ [|] ─ 1A ─────┤ silent_tower ├──────[x]─` (or heavy `┥ selected_pane ┝` when active).
+pub fn draw_pane_name_bar(
+    mut s: Surface,
+    lg: LineGrid,
+    row: i64,
+    col: i64,
+    w: u64,
+    meta: PaneMeta,
+    opts: NameBarOpts,
+) {
+    let active: bool = opts.active
+    let zoomed: bool = opts.zoomed
+    let show_hv: bool = opts.show_hv
+    let horizontal: bool = opts.horizontal
+    if w < 6u64 || row < 0i64 || row.to_u64() >= s.rows { return }
+    let border_fg: u32 = if active { 253u32 } else { 245u32 }
+    let border_at: u16 = if active { ATTR_BOLD } else { 0u16 }
+    let name_len: u64 = meta.name.len()
+    let bw_raw: u64 = name_len + 4u64
+    let bw: u64 = if bw_raw > w - 2u64 { w - 2u64 } else if bw_raw < 4u64 { 4u64 } else { bw_raw }
+    let bx: i64 = col + ((w - bw) / 2u64).to_i64()
+
+    let left_heavy: bool = active || lg.arm(bx, row, DIR_LEFT) == LINE_HEAVY
+    let right_heavy: bool = active || lg.arm(bx + bw.to_i64() - 1i64, row, DIR_RIGHT) == LINE_HEAVY
+    s.put_cp(row, bx, if left_heavy { 0x2525u32 } else { 0x2524u32 }, border_fg, 0u32, border_at)
+    s.fill_rect(row, bx + 1i64, 1u64, bw - 2u64, meta.color, 0u32, if active { ATTR_BOLD } else { 0u16 })
+    if bw > 4u64 {
+        let _ = s.put_str(row, bx + 2i64, bw - 4u64, meta.name, meta.color, 0u32, if active { ATTR_BOLD } else { 0u16 })
+    }
+    s.put_cp(row, bx + bw.to_i64() - 1i64, if right_heavy { 0x251Du32 } else { 0x251Cu32 }, border_fg, 0u32, border_at)
+
+    // Left controls: optional `[|]` / `[-]` + subquad label `1A` + status chips
+    let lx: i64 = col + 1i64
+    let lend: i64 = bx - 1i64
+    if show_hv && lx + 6i64 < lend {
+        let hv: str = if horizontal { " [-] " } else { " [|] " }
+        let _ = s.put_str(row, lx, 5u64, hv, 250u32, 0u32, 0u16)
+        lx += 6i64
+    }
+    if meta.label.len() > 0u64 && lx + meta.label.len().to_i64() + 2i64 < lend {
+        let chip: str = " ${meta.label} "
+        let _ = s.put_str(row, lx, chip.len(), chip, 253u32, 0u32, ATTR_BOLD)
+        lx += chip.len().to_i64() + 1i64
+    }
+    if zoomed && active && lx + 6i64 < lend {
+        let _ = s.put_str(row, lx, 6u64, " ZOOM ", 232u32, 29u32, ATTR_BOLD)
+        lx += 7i64
+    }
+    if meta.locked && lx + 8i64 < lend {
+        let _ = s.put_str(row, lx, 8u64, " LOCKED ", 232u32, 215u32, ATTR_BOLD)
+    }
+
+    // Right `[x]` close control
+    let rend: i64 = col + w.to_i64() - 1i64
+    if rend - 3i64 >= bx + bw.to_i64() + 1i64 {
+        let _ = s.put_str(row, rend - 3i64, 3u64, "[x]", 249u32, 0u32, 0u16)
+    }
+}
+
+/// Draw Backmux's authentic bottom bar (`mux_bar.c`) on row `s.rows - 1`:
+/// ` ≡ ` -> ` Chat ` -> ` Todo ` -> two green 2-cell Braille mini-maps (`ST_WIN_CUR` / `ST_WIN`) -> right controls.
+pub fn draw_bottom_bar(mut s: Surface, opts: BottomBarOpts, floats: FloatMgr) {
+    let zone: u64 = opts.zone
+    let zoomed: bool = opts.zoomed
+    let equal_mode: bool = opts.equal_mode
+    let todo_attention: u64 = opts.todo_attention
+    let win_lit_mask: u32 = opts.win_lit_mask
+    if s.rows == 0u64 || s.cols < 20u64 { return }
+    let row: i64 = (s.rows - 1u64).to_i64()
+    s.fill_rect(row, 0i64, 1u64, s.cols, 251u32, 236u32, 0u16) // ST_BAR: fg=250, bg=235
+    let x: i64 = 0i64
+
+    // Far-left non-optional anchor: ` ≡ ` Menu (green ST_BTN_ZOOM while zoomed, ST_BTN_OFF otherwise)
+    let menu_fg: u32 = if zoomed { 232u32 } else { 249u32 }
+    let menu_bg: u32 = if zoomed { 30u32 } else { 239u32 }
+    let _ = s.put_str(row, x, 3u64, " \u{2261} ", menu_fg, menu_bg, if zoomed { ATTR_BOLD } else { 0u16 })
+    x += 4i64
+
+    let chat_open: bool = floats.wins[FloatKind.Chat.index()].open && !floats.wins[FloatKind.Chat.index()].shelved
+    let chat_fg: u32 = if chat_open { 232u32 } else { 249u32 }
+    let chat_bg: u32 = if chat_open { 26u32 } else { 239u32 } // ST_BTN_CHAT: fg=231, bg=25
+    let _ = s.put_str(row, x, 6u64, " Chat ", chat_fg, chat_bg, if chat_open { ATTR_BOLD } else { 0u16 })
+    x += 7i64
+
+    let todo_lbl: str = if todo_attention > 0u64 { " Todo \u{25CF}${todo_attention} " } else { " Todo " }
+    let todo_open: bool = floats.wins[FloatKind.Todo.index()].open
+    let todo_fg: u32 = if todo_open { 17u32 } else if todo_attention > 0u64 { 232u32 } else { 249u32 }
+    let todo_bg: u32 = if todo_open { 180u32 } else if todo_attention > 0u64 { 125u32 } else { 239u32 }
+    let _ = s.put_str(row, x, todo_lbl.len(), todo_lbl, todo_fg, todo_bg, if todo_open || todo_attention > 0u64 { ATTR_BOLD } else { 0u16 })
+    x += todo_lbl.len().to_i64() + 1i64
+
+    // Two 2-cell Braille mini-maps (`ST_WIN_CUR`: bold fg=16, bg=150 sage-green when open; `ST_WIN`: fg=250, bg=237)
+    let (wm0, wm1) = braille_minimap(win_lit_mask)
+    let wp_open: bool = floats.wins[FloatKind.WindowPanel.index()].open && !floats.wins[FloatKind.WindowPanel.index()].shelved
+    let wp_fg: u32 = if wp_open { 17u32 } else { 251u32 }
+    let wp_bg: u32 = if wp_open { 151u32 } else { 238u32 }
+    let wp_at: u16 = if wp_open { ATTR_BOLD } else { 0u16 }
+    s.put_cp(row, x, wm0, wp_fg, wp_bg, wp_at)
+    s.put_cp(row, x + 1i64, wm1, wp_fg, wp_bg, wp_at)
+    x += 3i64
+
+    let (zm0, zm1) = braille_minimap(1u32 << zone.to_u32())
+    let zp_open: bool = floats.wins[FloatKind.TerminalZones.index()].open && !floats.wins[FloatKind.TerminalZones.index()].shelved
+    let zp_fg: u32 = if zp_open { 17u32 } else { 251u32 }
+    let zp_bg: u32 = if zp_open { 151u32 } else { 238u32 }
+    let zp_at: u16 = if zp_open { ATTR_BOLD } else { 0u16 }
+    s.put_cp(row, x, zm0, zp_fg, zp_bg, zp_at)
+    s.put_cp(row, x + 1i64, zm1, zp_fg, zp_bg, zp_at)
+    x += 3i64
+
+    // Right-side controls: Records, `=`, `?`
+    let right_txt: str = if equal_mode { " Records  =  ? " } else { " Records  =  ? " }
+    if s.cols.to_i64() > x + right_txt.len().to_i64() {
+        let rx: i64 = s.cols.to_i64() - right_txt.len().to_i64()
+        let _ = s.put_str(row, rx, right_txt.len(), right_txt, 249u32, 239u32, 0u16)
+    }
+}
+
+/// Blit a `vt.Terminal` screen directly into `Surface` inside `[r0..r1) x [c0..c1)`.
+pub fn blit_vt_into_surface(mut s: Surface, t: vt.Terminal, r0: u64, c0: u64, r1: u64, c1: u64) {
+    let h: u64 = if r1 > r0 { r1 - r0 } else { 0u64 }
+    let w: u64 = if c1 > c0 { c1 - c0 } else { 0u64 }
+    let max_r: u64 = if h < t.rows() { h } else { t.rows() }
+    let max_c: u64 = if w < t.cols() { w } else { t.cols() }
+    let r: u64 = 0u64
+    while r < max_r {
+        let c: u64 = 0u64
+        while c < max_c {
+            let vc: vt.Cell = t.cell(r, c)
+            let st: vt.Style = t.style_at(r, c)
+            let cp: u32 = match vc.content() {
+                .Scalar(u) => u,
+                _ => 32u32,
+            }
+            let fg: u32 = backmux.pinot.encode_vt_color(st.fg())
+            let bg: u32 = backmux.pinot.encode_vt_color(st.bg())
+            s.put_cp((r0 + r).to_i64(), (c0 + c).to_i64(), cp, fg, bg, st.attrs)
+            c += 1u64
+        }
+        r += 1u64
+    }
+}

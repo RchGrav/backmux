@@ -1,0 +1,168 @@
+/// Isolated `$1/N$` Sub-Cell Velocity & Position Prediction Module (`SPEC.md` §7.2, Deep Scrutiny).
+/// Pure math (`needs` nothing): plugs into timeline scrubbers, scrollbars, and split controls
+/// without altering layout or rendering.
+///
+/// Five Protected Kinematic Rules:
+/// 1. Directional Edge Entry (`0.0` right/down; `(N - 1) / N` left/up).
+/// 2. Damped Alpha-Beta Prediction (`alpha = 0.4`, `beta = 0.15`) of traversal duration `dt_pred`.
+/// 3. Error Bleed-In (Under-Prediction): early crossing carries remaining `e_pos` into `(1.0 + e_pos)`
+///    across `dt_pred` so sequential `1/N` steps never skip.
+/// 4. Soft Clamp & Stall Decay (Over-Prediction): clamp at `(N - 1) / N`, decay velocity smoothly
+///    toward zero, and continuously inflate `dt_pred` while stalled.
+/// 5. Optional Fine-Scrub Gear Shift: when `dt_actual > 60 ms`, scale input gain to `1/N` relative
+///    to a virtual anchor for single-step sub-cell precision.
+namespace backmux.receiver
+
+pub type SubdivN = u32 where self >= 2u32 && self <= 16u32
+
+pub const SUBDIV_HORIZONTAL: u32 = 8u32
+pub const SUBDIV_VERTICAL: u32 = 2u32
+pub const FINE_SCRUB_THRESHOLD_US: u64 = 60_000u64
+
+priv const ALPHA: f64 = 0.4f64
+priv const BETA: f64 = 0.15f64
+priv const DEFAULT_DT_US: f64 = 25_000.0f64
+priv const MIN_DT_US: f64 = 1_000.0f64
+priv const MAX_DT_US: f64 = 2_000_000.0f64
+
+@derive(Copy, Eq, Show)
+pub struct SubCellSample {
+    pub cell_index: i64,
+    pub sub_step: u32,
+    pub fine_gear: bool,
+}
+
+pub struct ScrubMotion {
+    pub n: u32,
+    pub initialized: bool = false,
+    pub cell_index: i64 = 0i64,
+    pub dir: i64 = 1i64,
+    pub last_cross_us: u64 = 0u64,
+    pub dt_pred_us: f64 = DEFAULT_DT_US,
+    pub accel_us: f64 = 0.0f64,
+    pub entry_offset: f64 = 0.0f64,
+    pub travel_span: f64 = 1.0f64,
+    pub current_frac: f64 = 0.0f64,
+    pub velocity_cells_per_s: f64 = 0.0f64,
+    pub fine_scrub_enabled: bool = false,
+    pub fine_gear_active: bool = false,
+    pub virtual_anchor: f64 = 0.0f64,
+}
+
+pub fn ScrubMotion.new(n_in: u32, fine_scrub_enabled: bool) -> ScrubMotion {
+    let n: u32 = if n_in < 2u32 { 2u32 } else if n_in > 16u32 { 16u32 } else { n_in }
+    ScrubMotion { n, fine_scrub_enabled }
+}
+
+priv fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Process an integer cell-crossing event `(cell_index, timestamp_us)`.
+pub fn ScrubMotion.on_crossing(mut m: ScrubMotion, new_cell: i64, now_us: u64) {
+    let nf: f64 = m.n.to_f64()
+    let max_frac: f64 = (nf - 1.0f64) / nf
+    if !m.initialized {
+        m.initialized = true
+        m.cell_index = new_cell
+        m.dir = 1i64
+        m.last_cross_us = now_us
+        m.entry_offset = 0.0f64
+        m.travel_span = 1.0f64
+        m.current_frac = 0.0f64
+        m.virtual_anchor = new_cell.to_f64()
+        return
+    }
+    let delta_cells: i64 = new_cell - m.cell_index
+    if delta_cells == 0i64 { return }
+    let new_dir: i64 = if delta_cells > 0i64 { 1i64 } else { -1i64 }
+    let dt_actual: f64 = if now_us > m.last_cross_us {
+        clamp_f64((now_us - m.last_cross_us).to_f64(), MIN_DT_US, MAX_DT_US)
+    } else {
+        MIN_DT_US
+    }
+
+    // Rule 5: Optional fine-scrub gear shift (> 60 ms per cell -> 1/N gain relative to virtual anchor)
+    if m.fine_scrub_enabled && dt_actual > FINE_SCRUB_THRESHOLD_US.to_f64() {
+        if !m.fine_gear_active {
+            m.fine_gear_active = true
+            m.virtual_anchor = m.cell_index.to_f64() + m.current_frac
+        }
+        let step: f64 = delta_cells.to_f64() / nf
+        m.virtual_anchor = m.virtual_anchor + step
+        let whole: i64 = m.virtual_anchor.floor().to_i64()
+        m.cell_index = whole
+        m.current_frac = clamp_f64(m.virtual_anchor - whole.to_f64(), 0.0f64, max_frac)
+        m.dir = new_dir
+        m.last_cross_us = now_us
+        m.dt_pred_us = dt_actual
+        m.velocity_cells_per_s = (new_dir.to_f64() * 1_000_000.0f64) / (dt_actual * nf)
+        return
+    }
+    m.fine_gear_active = false
+
+    // Rule 3: Error bleed-in when crossing arrives earlier than `dt_pred_us` in the same direction
+    let e_pos: f64 = 0.0f64
+    if new_dir == m.dir {
+        let elapsed: f64 = if now_us > m.last_cross_us { (now_us - m.last_cross_us).to_f64() } else { 0.0f64 }
+        if elapsed < m.dt_pred_us {
+            let u_now: f64 = elapsed / m.dt_pred_us
+            let walked_now: f64 = u_now * m.travel_span
+            let cur_now: f64 = if m.dir > 0i64 {
+                clamp_f64(m.entry_offset + walked_now, 0.0f64, 1.0f64)
+            } else {
+                clamp_f64(m.entry_offset - walked_now, 0.0f64, 1.0f64)
+            }
+            let remaining: f64 = if m.dir > 0i64 {
+                clamp_f64(1.0f64 - cur_now, 0.0f64, 1.0f64)
+            } else {
+                clamp_f64(cur_now, 0.0f64, 1.0f64)
+            }
+            e_pos = remaining
+        }
+    }
+
+    // Rule 2: Damped alpha-beta prediction (`alpha = 0.4`, `beta = 0.15`)
+    let residual: f64 = dt_actual - m.dt_pred_us
+    m.accel_us = m.accel_us * 0.7f64 + BETA * residual
+    m.dt_pred_us = clamp_f64(m.dt_pred_us + ALPHA * residual + m.accel_us, MIN_DT_US, MAX_DT_US)
+
+    // Rule 1: Directional edge entry (`0.0` moving right/down, `(N-1)/N` moving left/up)
+    m.cell_index = new_cell
+    m.dir = new_dir
+    m.last_cross_us = now_us
+    m.entry_offset = if new_dir > 0i64 { 0.0f64 } else { max_frac }
+    m.travel_span = 1.0f64 + e_pos
+    m.current_frac = m.entry_offset
+    m.velocity_cells_per_s = (new_dir.to_f64() * 1_000_000.0f64) / m.dt_pred_us
+}
+
+/// Sample continuous sub-cell position at UI tick `now_us` and quantize to `1/N` increments.
+pub fn ScrubMotion.sample(mut m: ScrubMotion, now_us: u64) -> SubCellSample {
+    let nf: f64 = m.n.to_f64()
+    let max_frac: f64 = (nf - 1.0f64) / nf
+    if !m.initialized || m.fine_gear_active {
+        let q: u32 = clamp_f64((m.current_frac * nf).floor(), 0.0f64, nf - 1.0f64).to_u32()
+        return SubCellSample { cell_index: m.cell_index, sub_step: q, fine_gear: m.fine_gear_active }
+    }
+    let elapsed: f64 = if now_us > m.last_cross_us { (now_us - m.last_cross_us).to_f64() } else { 0.0f64 }
+    if elapsed <= m.dt_pred_us {
+        let u: f64 = elapsed / m.dt_pred_us
+        let walked: f64 = u * m.travel_span
+        let frac: f64 = if m.dir > 0i64 {
+            clamp_f64(m.entry_offset + walked, 0.0f64, max_frac)
+        } else {
+            clamp_f64(m.entry_offset - walked, 0.0f64, max_frac)
+        }
+        m.current_frac = frac
+    } else {
+        // Rule 4: Soft clamp at `(N-1)/N` (or `0.0` moving left/up), stall decay & duration inflation
+        let overshoot: f64 = elapsed - m.dt_pred_us
+        let decay: f64 = 1.0f64 / (1.0f64 + overshoot / m.dt_pred_us)
+        m.velocity_cells_per_s = m.velocity_cells_per_s * decay
+        m.dt_pred_us = clamp_f64(m.dt_pred_us + overshoot * 0.25f64, MIN_DT_US, MAX_DT_US)
+        m.current_frac = if m.dir > 0i64 { max_frac } else { 0.0f64 }
+    }
+    let q: u32 = clamp_f64((m.current_frac * nf).floor(), 0.0f64, nf - 1.0f64).to_u32()
+    SubCellSample { cell_index: m.cell_index, sub_step: q, fine_gear: false }
+}

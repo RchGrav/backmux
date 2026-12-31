@@ -1,0 +1,22 @@
+Package {
+    name: "backmux"
+    entry: "backmux.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "vt", caps: [] }
+        Dep { name: "backmux.screen", caps: [] }
+        Dep { name: "backmux.map", caps: [] }
+        Dep { name: "backmux.pinot", caps: [] }
+        Dep { name: "backmux.receiver", caps: [] }
+        Dep { name: "backmux.shim", caps: [] }
+        Dep { name: "backmux.todo", caps: [] }
+        Dep { name: "backmux.console", caps: [] }
+        Dep { name: "backmux.store", caps: [] }
+        Dep { name: "backmux.watermark", caps: [] }
+        Dep { name: "backmux.vault", caps: [.Fs, .Random, .Env] }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

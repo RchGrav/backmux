@@ -1,0 +1,321 @@
+/// Pinot v8 lossless reversible spatial & logical codec:
+/// - Adaptive 1-bit `Cell-XOR | 6-Layer Byte-Plane XOR` (`varint((payload.len() << 1) | mode)`)
+/// - Short skip `0x80..=0xBF` (1..=64), extended skip `0xF1` (u16 LE)
+/// - Orthogonal relational cursor `0xF2` (`dir` 2 bits + distance)
+/// - Self-inverse `SpatialRotate` `0xF4` (`[top..=bot]`, signed `k` + residual XOR)
+/// - Unindexed `SubBeat` `0x13` (`[varint((len << 1) | is_run)][payload]`)
+/// - Two-buffer cascade (`spatial_kf` + `spatial_curr`, `> 50%` Full Keyframe `M.0` promotion)
+namespace backmux.pinot
+
+/// Encode a single self-inverse XOR delta between `prev` and `curr` using Cell-XOR (mode 0).
+priv fn encode_cell_xor(prev: [PinotCell], curr: [PinotCell]) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let n: u64 = if prev.len() < curr.len() { prev.len() } else { curr.len() }
+    let i: u64 = 0u64
+    let skip: u64 = 0u64
+    while i < n {
+        let d: PinotCell = prev[i].xor_with(curr[i])
+        if d.is_zero() {
+            skip += 1u64
+        } else {
+            while skip > 0u64 {
+                if skip <= 64u64 {
+                    out.push_byte((OP_SHORT_SKIP_BASE + (skip - 1u64).to_u8()))
+                    skip = 0u64
+                } else {
+                    let chunk: u64 = if skip > 65535u64 { 65535u64 } else { skip }
+                    out.push_byte(OP_EXT_SKIP)
+                    put_u16_le(mut out, chunk.to_u16())
+                    skip -= chunk
+                }
+            }
+            // Bitmask of non-zero XOR fields (bits 0..6)
+            let mask: u8 = (if d.glyph != 0u32 { 1u8 } else { 0u8 })
+                | (if d.fg != 0u32 { 2u8 } else { 0u8 })
+                | (if d.bg != 0u32 { 4u8 } else { 0u8 })
+                | (if d.ul_color != 0u32 { 8u8 } else { 0u8 })
+                | (if d.attrs != 0u16 { 16u8 } else { 0u8 })
+                | (if d.underline != 0u8 { 32u8 } else { 0u8 })
+                | (if d.width != 0u8 { 64u8 } else { 0u8 })
+            out.push_byte(mask)
+            if (mask & 1u8) != 0u8 { put_varint(mut out, d.glyph.to_u64()) }
+            if (mask & 2u8) != 0u8 { put_varint(mut out, d.fg.to_u64()) }
+            if (mask & 4u8) != 0u8 { put_varint(mut out, d.bg.to_u64()) }
+            if (mask & 8u8) != 0u8 { put_varint(mut out, d.ul_color.to_u64()) }
+            if (mask & 16u8) != 0u8 { put_varint(mut out, d.attrs.to_u64()) }
+            if (mask & 32u8) != 0u8 { out.push_byte(d.underline) }
+            if (mask & 64u8) != 0u8 { out.push_byte(d.width) }
+        }
+        i += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn push_rle_u32_plane(mut out: std.bytes.Bytes, vals: [u32]) {
+    let i: u64 = 0u64
+    let zeros: u64 = 0u64
+    while i < vals.len() {
+        if vals[i] == 0u32 {
+            zeros += 1u64
+        } else {
+            while zeros > 0u64 {
+                if zeros <= 64u64 {
+                    out.push_byte((OP_SHORT_SKIP_BASE + (zeros - 1u64).to_u8()))
+                    zeros = 0u64
+                } else {
+                    let ch: u64 = if zeros > 65535u64 { 65535u64 } else { zeros }
+                    out.push_byte(OP_EXT_SKIP)
+                    put_u16_le(mut out, ch.to_u16())
+                    zeros -= ch
+                }
+            }
+            out.push_byte(0x01u8)
+            put_varint(mut out, vals[i].to_u64())
+        }
+        i += 1u64
+    }
+    out.push_byte(0x00u8)
+}
+
+/// Encode a single self-inverse XOR delta using 6-Layer Byte-Plane XOR (mode 1).
+priv fn encode_plane_xor(prev: [PinotCell], curr: [PinotCell]) -> Vec<u8> {
+    let n: u64 = if prev.len() < curr.len() { prev.len() } else { curr.len() }
+    let g_p: Vec<u32> = Vec.with_capacity<u32>(n)
+    let fg_p: Vec<u32> = Vec.with_capacity<u32>(n)
+    let bg_p: Vec<u32> = Vec.with_capacity<u32>(n)
+    let ul_p: Vec<u32> = Vec.with_capacity<u32>(n)
+    let at_p: Vec<u32> = Vec.with_capacity<u32>(n)
+    let wd_p: Vec<u32> = Vec.with_capacity<u32>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let d: PinotCell = prev[i].xor_with(curr[i])
+        g_p.push(d.glyph)
+        fg_p.push(d.fg)
+        bg_p.push(d.bg)
+        ul_p.push(d.ul_color)
+        at_p.push(d.attrs.to_u32() | (d.underline.to_u32() << 16u32))
+        wd_p.push(d.width.to_u32())
+        i += 1u64
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    push_rle_u32_plane(mut out, g_p)
+    push_rle_u32_plane(mut out, fg_p)
+    push_rle_u32_plane(mut out, bg_p)
+    push_rle_u32_plane(mut out, ul_p)
+    push_rle_u32_plane(mut out, at_p)
+    push_rle_u32_plane(mut out, wd_p)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// 1-bit adaptive spatial delta encoder: chooses Cell-XOR (mode 0) vs 6-Layer Byte-Plane XOR (mode 1)
+/// with header `varint((payload.len() << 1) | mode)`. Emits `0 B` when `prev == curr`.
+pub fn encode_spatial_xor(prev: [PinotCell], curr: [PinotCell]) -> Vec<u8> {
+    let cell_buf: Vec<u8> = encode_cell_xor(prev, curr)
+    if cell_buf.len() == 0u64 { return Vec.new<u8>() }
+    let plane_buf: Vec<u8> = encode_plane_xor(prev, curr)
+    let use_plane: bool = plane_buf.len() < cell_buf.len()
+    let payload: [u8] = if use_plane { plane_buf } else { cell_buf }
+    let mode: u64 = if use_plane { 1u64 } else { 0u64 }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(payload.len() + 4u64)
+    put_varint(mut out, (payload.len() << 1u64) | mode)
+    let k: u64 = 0u64
+    while k < payload.len() {
+        out.push_byte(payload[k])
+        k += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn apply_rle_u32_plane(data: [u8], mut pos: u64, end: u64, mut out: [u32]) fails { Error } {
+    let idx: u64 = 0u64
+    while pos < end {
+        let tag: u8 = data[pos]
+        pos += 1u64
+        if tag == 0x00u8 { return }
+        if tag >= OP_SHORT_SKIP_BASE && tag <= 0xBFu8 {
+            idx += (tag - OP_SHORT_SKIP_BASE).to_u64() + 1u64
+        } else if tag == OP_EXT_SKIP {
+            idx += read_u16_le(data, mut pos)?.to_u64()
+        } else if tag == 0x01u8 {
+            let v: u32 = read_varint(data, mut pos)?.to_u32()
+            if idx < out.len() { out[idx] = v }
+            idx += 1u64
+        } else {
+            fail pinot_err(2101u16, .CorruptPayload, pos - 1u64, 1u64, tag.to_u64())
+        }
+    }
+}
+
+/// Self-inverse spatial XOR apply: `apply(prev, delta) == curr` AND `apply(curr, delta) == prev`.
+pub fn apply_spatial_xor(mut grid: [PinotCell], delta: [u8]) fails { Error } {
+    if delta.len() == 0u64 { return }
+    let pos: u64 = 0u64
+    let hdr: u64 = read_varint(delta, mut pos)?
+    let mode: u64 = hdr & 1u64
+    let plen: u64 = hdr >> 1u64
+    if pos + plen > delta.len() {
+        fail pinot_err(2102u16, .Truncated, pos, plen, delta.len() - pos)
+    }
+    let end: u64 = pos + plen
+    if mode == 0u64 {
+        let idx: u64 = 0u64
+        while pos < end {
+            let b: u8 = delta[pos]
+            pos += 1u64
+            if b >= OP_SHORT_SKIP_BASE && b <= 0xBFu8 {
+                idx += (b - OP_SHORT_SKIP_BASE).to_u64() + 1u64
+            } else if b == OP_EXT_SKIP {
+                idx += read_u16_le(delta, mut pos)?.to_u64()
+            } else {
+                let d: PinotCell = PinotCell { width: 0u8 }
+                if (b & 1u8) != 0u8 { d.glyph = read_varint(delta, mut pos)?.to_u32() }
+                if (b & 2u8) != 0u8 { d.fg = read_varint(delta, mut pos)?.to_u32() }
+                if (b & 4u8) != 0u8 { d.bg = read_varint(delta, mut pos)?.to_u32() }
+                if (b & 8u8) != 0u8 { d.ul_color = read_varint(delta, mut pos)?.to_u32() }
+                if (b & 16u8) != 0u8 { d.attrs = read_varint(delta, mut pos)?.to_u16() }
+                if (b & 32u8) != 0u8 {
+                    if pos >= end { fail pinot_err(2103u16, .Truncated, pos, 1u64, 0u64) }
+                    d.underline = delta[pos]; pos += 1u64
+                }
+                if (b & 64u8) != 0u8 {
+                    if pos >= end { fail pinot_err(2104u16, .Truncated, pos, 1u64, 0u64) }
+                    d.width = delta[pos]; pos += 1u64
+                }
+                if idx < grid.len() {
+                    grid[idx] = grid[idx].xor_with(d)
+                }
+                idx += 1u64
+            }
+        }
+    } else {
+        let n: u64 = grid.len()
+        let g_p: Vec<u32> = Vec.filled<u32>(n, 0u32)
+        let fg_p: Vec<u32> = Vec.filled<u32>(n, 0u32)
+        let bg_p: Vec<u32> = Vec.filled<u32>(n, 0u32)
+        let ul_p: Vec<u32> = Vec.filled<u32>(n, 0u32)
+        let at_p: Vec<u32> = Vec.filled<u32>(n, 0u32)
+        let wd_p: Vec<u32> = Vec.filled<u32>(n, 0u32)
+        apply_rle_u32_plane(delta, mut pos, end, mut g_p)?
+        apply_rle_u32_plane(delta, mut pos, end, mut fg_p)?
+        apply_rle_u32_plane(delta, mut pos, end, mut bg_p)?
+        apply_rle_u32_plane(delta, mut pos, end, mut ul_p)?
+        apply_rle_u32_plane(delta, mut pos, end, mut at_p)?
+        apply_rle_u32_plane(delta, mut pos, end, mut wd_p)?
+        let i: u64 = 0u64
+        while i < n {
+            let d: PinotCell = PinotCell {
+                glyph: g_p[i],
+                fg: fg_p[i],
+                bg: bg_p[i],
+                ul_color: ul_p[i],
+                attrs: (at_p[i] & 0xFFFFu32).to_u16(),
+                underline: ((at_p[i] >> 16u32) & 0xFFu32).to_u8(),
+                width: (wd_p[i] & 0xFFu32).to_u8(),
+            }
+            if !d.is_zero() {
+                grid[i] = grid[i].xor_with(d)
+            }
+            i += 1u64
+        }
+    }
+}
+
+/// Bijective circular row rotation `[top..=bot]` by signed `k` rows (`OP_SPATIAL_ROTATE` `0xF4`).
+/// Applying `+k` then `-k` is an exact inverse with zero cell loss.
+pub fn rotate_rows_circular(mut grid: [PinotCell], rows: u64, cols: u64, top: u64, bot: u64, k_signed: i32) {
+    if rows == 0u64 || cols == 0u64 || top > bot || bot >= rows || k_signed == 0i32 { return }
+    let span: u64 = bot - top + 1u64
+    let raw_k: i64 = k_signed.to_i64() % span.to_i64()
+    if raw_k == 0i64 { return }
+    let shift: u64 = if raw_k < 0i64 { (span.to_i64() + raw_k).to_u64() } else { raw_k.to_u64() }
+    let tmp: Vec<PinotCell> = Vec.with_capacity<PinotCell>(span * cols)
+    let r: u64 = 0u64
+    while r < span {
+        let src_r: u64 = top + ((r + span - shift) % span)
+        let c: u64 = 0u64
+        while c < cols {
+            tmp.push(grid[src_r * cols + c])
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let wr: u64 = 0u64
+    while wr < span {
+        let c: u64 = 0u64
+        while c < cols {
+            grid[(top + wr) * cols + c] = tmp[wr * cols + c]
+            c += 1u64
+        }
+        wr += 1u64
+    }
+}
+
+/// Encode orthogonal relational cursor move (`0xF2`, 2-bit dir + distance):
+/// 0 = Up, 1 = Down, 2 = Left, 3 = Right.
+pub fn encode_rel_cursor(dr: i32, dc: i32, mut out: std.bytes.Bytes) {
+    if dr < 0i32 {
+        out.push_byte(OP_REL_CURSOR)
+        put_varint(mut out, ((0i32 - dr).to_u64() << 2u64) | 0u64)
+    } else if dr > 0i32 {
+        out.push_byte(OP_REL_CURSOR)
+        put_varint(mut out, (dr.to_u64() << 2u64) | 1u64)
+    }
+    if dc < 0i32 {
+        out.push_byte(OP_REL_CURSOR)
+        put_varint(mut out, ((0i32 - dc).to_u64() << 2u64) | 2u64)
+    } else if dc > 0i32 {
+        out.push_byte(OP_REL_CURSOR)
+        put_varint(mut out, (dc.to_u64() << 2u64) | 3u64)
+    }
+}
+
+/// Reversible beat operation retained on every beat (including Diff and Keyframe anchors)
+/// so forward replay and backward rewind work symmetrically.
+pub enum BeatOp {
+    SpatialXor { delta: Vec<u8> },
+    SpatialRotate { top: u16, bot: u16, k: i32, residual: Vec<u8> },
+    SubBeat { is_run: bool, payload: Vec<u8> },
+    LogicalLine { line_id: u64, text: str, hard_newline: bool },
+    ThaltSwitch { delta: u8 },
+}
+
+pub struct BeatRecord {
+    pub beat: u64,
+    pub flags: u8,
+    pub kf_major: u32,
+    pub kf_minor: u32,
+    pub rows: u16,
+    pub cols: u16,
+    pub cursor_row: u16,
+    pub cursor_col: u16,
+    pub active_thalt: u8,
+    pub diff_from_kf: Vec<u8>,
+    pub kf_snapshot: Vec<u8>,
+    pub ops: Vec<BeatOp>,
+}
+
+/// Encode strict `"PINOT002"` v8 standalone header (zero legacy fallback).
+pub fn write_pinot_header(mut out: std.bytes.Bytes) {
+    out.push_str("PINOT002")
+    out.push_byte(FORMAT_VERSION)
+}
+
+/// Validate `"PINOT002"` magic and exact version `8` with traceable error context.
+pub fn check_pinot_header(data: [u8]) -> u64 fails { Error } {
+    if data.len() < 9u64 {
+        fail pinot_err(2201u16, .Truncated, 0u64, 9u64, data.len())
+    }
+    let magic: [u8; 8] = [80u8, 73u8, 78u8, 79u8, 84u8, 48u8, 48u8, 50u8]
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if data[i] != magic[i] {
+            fail pinot_err(2202u16, .InvalidMagic, i, magic[i].to_u64(), data[i].to_u64())
+        }
+        i += 1u64
+    }
+    let ver: u8 = data[8u64]
+    if ver != FORMAT_VERSION {
+        fail pinot_err(2203u16, .UnsupportedVersion, 8u64, FORMAT_VERSION.to_u64(), ver.to_u64())
+    }
+    9u64
+}

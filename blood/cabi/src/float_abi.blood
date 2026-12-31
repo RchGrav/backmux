@@ -1,0 +1,389 @@
+/// C11 ABI exports for `HostFloatMgr` (`bm_float_*` & `bm_shelf_*`).
+namespace backmux.cabi
+
+@export("bm_float_mgr_open")
+pub fn c_float_mgr_open() -> u64 {
+    match std.hot.try_box_new_shared(backmux.console.HostFloatMgr.new()) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_float_mgr_close")
+pub fn c_float_mgr_close(h: u64) {
+    if h != 0u64 { let _ = std.hot.try_box_drop<backmux.console.HostFloatMgr>(h) }
+}
+
+@export("bm_float_open")
+pub fn c_float_open(h: u64, id: u8, x: i16, y: i16, w: u16, hh: u16, min_w: u16, min_h: u16) {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        let win: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        win.open_at(x, y, w, hh, min_w, min_h)
+        m.wins[id.to_u64()] = win
+        true
+    })
+}
+
+@export("bm_float_close")
+pub fn c_float_close(h: u64, id: u8) {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        let win: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        win.set_flag(
+            backmux.console.HF_OPEN | backmux.console.HF_SHELVED | backmux.console.HF_AUTO_SHELVED
+                | backmux.console.HF_DODGED | backmux.console.HF_MOVING,
+            false,
+        )
+        win.grab = 0u8
+        m.wins[id.to_u64()] = win
+        true
+    })
+}
+
+@export("bm_float_set_user_rect")
+pub fn c_float_set_user_rect(h: u64, id: u8, x: i16, y: i16, w: u16, hh: u16, min_w: u16, min_h: u16) {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        let win: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        win.ux = x; win.uy = y; win.uw = w; win.uh = hh; win.min_w = min_w; win.min_h = min_h
+        win.set_flag(backmux.console.HF_PLACED, true)
+        win.set_flag(backmux.console.HF_DODGED | backmux.console.HF_MOVING, false)
+        m.wins[id.to_u64()] = win
+        true
+    })
+}
+
+@export("bm_float_fit")
+pub fn c_float_fit(h: u64, id: u8, w: u16, hh: u16, rows: u16, cols: u16) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        m.last_rows = rows
+        m.last_cols = cols
+        if id.to_u64() < backmux.console.HOST_FLOAT_COUNT {
+            let win: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+            win.fit(w, hh, rows, cols)
+            m.wins[id.to_u64()] = win
+        }
+        true
+    })
+}
+
+priv fn write_rect_ptrs(
+    px: Option<std.ffi.MutPtr<i16>>,
+    py: Option<std.ffi.MutPtr<i16>>,
+    pw: Option<std.ffi.MutPtr<u16>>,
+    ph: Option<std.ffi.MutPtr<u16>>,
+    x: i16,
+    y: i16,
+    w: u16,
+    h: u16,
+) needs { std.Unsafe } {
+    match px { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, x) }, .None => {} }
+    match py { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, y) }, .None => {} }
+    match pw { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, w) }, .None => {} }
+    match ph { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, h) }, .None => {} }
+}
+
+@export("bm_float_step")
+pub fn c_float_step(
+    h: u64,
+    id: u8,
+    now_ms: i64,
+    motion_ms: f64,
+    px: Option<std.ffi.MutPtr<i16>>,
+    py: Option<std.ffi.MutPtr<i16>>,
+    pw: Option<std.ffi.MutPtr<u16>>,
+    ph: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return false }
+    let res: (bool, i16, i16, u16, u16) = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, (bool, i16, i16, u16, u16)>(h, |mut m| {
+        m.step(id, now_ms, motion_ms)
+    }) ?? (false, 0i16, 0i16, 0u16, 0u16)
+    let (anim, rx, ry, rw, rh) = res
+    provide { std.Unsafe } { write_rect_ptrs(px, py, pw, ph, rx, ry, rw, rh) }
+    anim
+}
+
+@export("bm_float_rect")
+pub fn c_float_rect(
+    h: u64,
+    id: u8,
+    px: Option<std.ffi.MutPtr<i16>>,
+    py: Option<std.ffi.MutPtr<i16>>,
+    pw: Option<std.ffi.MutPtr<u16>>,
+    ph: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return false }
+    let res: (bool, i16, i16, u16, u16) = std.hot.try_with_box<backmux.console.HostFloatMgr, (bool, i16, i16, u16, u16)>(h, |m| {
+        let w: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        if !w.has(backmux.console.HF_OPEN) || w.has(backmux.console.HF_SHELVED) {
+            return (false, 0i16, 0i16, 0u16, 0u16)
+        }
+        (true, w.x, w.y, w.w, w.h)
+    }) ?? (false, 0i16, 0i16, 0u16, 0u16)
+    let (ok, rx, ry, rw, rh) = res
+    if !ok { return false }
+    provide { std.Unsafe } { write_rect_ptrs(px, py, pw, ph, rx, ry, rw, rh) }
+    true
+}
+
+@export("bm_float_is_open")
+pub fn c_float_is_open(h: u64, id: u8) -> bool {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return false }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, bool>(h, |m| {
+        let w: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        w.has(backmux.console.HF_OPEN) && !w.has(backmux.console.HF_SHELVED)
+    }) ?? false
+}
+
+@export("bm_float_is_shelved")
+pub fn c_float_is_shelved(h: u64, id: u8) -> bool {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return false }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, bool>(h, |m| {
+        let w: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        w.has(backmux.console.HF_OPEN) && w.has(backmux.console.HF_SHELVED)
+    }) ?? false
+}
+
+@export("bm_float_is_pinned")
+pub fn c_float_is_pinned(h: u64, id: u8) -> bool {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return false }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, bool>(h, |m| {
+        m.wins[id.to_u64()].has(backmux.console.HF_PINNED)
+    }) ?? false
+}
+
+@export("bm_float_toggle_pin")
+pub fn c_float_toggle_pin(h: u64, id: u8) -> bool {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return false }
+    std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        let w: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        let pinned: bool = !w.has(backmux.console.HF_PINNED)
+        w.set_flag(backmux.console.HF_PINNED, pinned)
+        if pinned { w.set_flag(backmux.console.HF_DODGED | backmux.console.HF_MOVING, false) }
+        m.wins[id.to_u64()] = w
+        pinned
+    }) ?? false
+}
+
+@export("bm_float_set_pinned")
+pub fn c_float_set_pinned(h: u64, id: u8, pinned: bool) {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        let w: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        w.set_flag(backmux.console.HF_PINNED, pinned)
+        if pinned { w.set_flag(backmux.console.HF_DODGED | backmux.console.HF_MOVING, false) }
+        m.wins[id.to_u64()] = w
+        true
+    })
+}
+
+@export("bm_float_shelve_anim")
+pub fn c_float_shelve_anim(
+    h: u64,
+    now_ms: i64,
+    motion_ms: f64,
+    px: Option<std.ffi.MutPtr<i16>>,
+    py: Option<std.ffi.MutPtr<i16>>,
+    pw: Option<std.ffi.MutPtr<u16>>,
+    ph: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    if h == 0u64 { return false }
+    let res: (bool, i16, i16, u16, u16) = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, (bool, i16, i16, u16, u16)>(h, |mut m| {
+        m.shelve_anim(now_ms, motion_ms)
+    }) ?? (false, 0i16, 0i16, 0u16, 0u16)
+    let (anim, rx, ry, rw, rh) = res
+    if !anim { return false }
+    provide { std.Unsafe } { write_rect_ptrs(px, py, pw, ph, rx, ry, rw, rh) }
+    true
+}
+
+@export("bm_float_set_shelf_anchor")
+pub fn c_float_set_shelf_anchor(h: u64, anchor_x: i16, bar_row: u16) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        m.shelf_anchor_x = if anchor_x > 0i16 { anchor_x } else { 0i16 }
+        m.bar_row = bar_row
+        true
+    })
+}
+
+@export("bm_float_shelve")
+pub fn c_float_shelve(h: u64, id: u8) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        m.shelve(id)
+        true
+    })
+}
+
+@export("bm_float_unshelve")
+pub fn c_float_unshelve(h: u64, id: u8, now_ms: i64) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        m.unshelve(id, now_ms)
+        true
+    })
+}
+
+@export("bm_float_shelf_count")
+pub fn c_float_shelf_count(h: u64) -> u8 {
+    if h == 0u64 { return 0u8 }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, u8>(h, |m| m.shelf_ids().len().to_u8()) ?? 0u8
+}
+
+@export("bm_float_shelf_id_at")
+pub fn c_float_shelf_id_at(h: u64, index: u8) -> u8 {
+    if h == 0u64 { return backmux.console.HOST_FLOAT_NONE }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, u8>(h, |m| {
+        let ids: Vec<u8> = m.shelf_ids()
+        if index.to_u64() < ids.len() { ids[index.to_u64()] } else { backmux.console.HOST_FLOAT_NONE }
+    }) ?? backmux.console.HOST_FLOAT_NONE
+}
+
+@export("bm_float_shelf_label")
+pub fn c_float_shelf_label(id: u8) -> u64 {
+    match id {
+        0u8 => c"Chat".as_ptr(),
+        1u8 => c"Window Panel".as_ptr(),
+        2u8 => c"Terminal zones".as_ptr(),
+        3u8 => c"Zoom bar".as_ptr(),
+        4u8 => c"Todo".as_ptr(),
+        5u8 => c"Agents".as_ptr(),
+        6u8 => c"Server".as_ptr(),
+        7u8 => c"Launch Agent".as_ptr(),
+        8u8 => c"Records".as_ptr(),
+        _ => c"Window".as_ptr(),
+    }
+}
+
+@export("bm_float_part_at")
+pub fn c_float_part_at(h: u64, id: u8, row: i16, col: i16) -> u8 {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return backmux.console.HFP_NONE }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, u8>(h, |m| {
+        m.wins[id.to_u64()].part_at(row, col)
+    }) ?? backmux.console.HFP_NONE
+}
+
+@export("bm_float_pointer")
+pub fn c_float_pointer(
+    h: u64,
+    id: u8,
+    b: u8,
+    row: i16,
+    col: i16,
+    release: bool,
+    rows: u16,
+    cols: u16,
+) -> u8 {
+    if h == 0u64 || id.to_u64() >= backmux.console.HOST_FLOAT_COUNT { return backmux.console.HFE_NONE }
+    std.hot.try_with_box_mut<backmux.console.HostFloatMgr, u8>(h, |mut m| {
+        let win: backmux.console.HostFloatWin = m.wins[id.to_u64()]
+        let ox: i16 = win.x; let oy: i16 = win.y; let ow: u16 = win.w; let oh: u16 = win.h
+        let ev: u8 = win.pointer(b, row, col, release, rows, cols)
+        if ev == backmux.console.HFE_SHELVED {
+            m.shelve_fx = backmux.console.ShelveFx { active: true, fx: ox, fy: oy, fw: ow, fh: oh, start_ms: 0i64 }
+        }
+        m.wins[id.to_u64()] = win
+        ev
+    }) ?? backmux.console.HFE_NONE
+}
+
+@export("bm_float_on_pane_focus")
+pub fn c_float_on_pane_focus(
+    h: u64,
+    _pane_id: Option<std.ffi.CStr>,
+    _pane_row: i16,
+    _pane_col: i16,
+    _pane_rows: u16,
+    _pane_cols: u16,
+    arows: u16,
+    tcols: u16,
+    _now_ms: i64,
+    _active_float: u8,
+) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        m.on_pane_focus(arows, tcols)
+    }) ?? false
+}
+
+@export("bm_shelf_open")
+pub fn c_shelf_open(h: u64, anchor_x: i16) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        m.shelf_open = true; m.shelf_anchor_x = anchor_x; m.shelf_sel = 0u8; true
+    })
+}
+
+@export("bm_shelf_close")
+pub fn c_shelf_close(h: u64) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        m.shelf_open = false; true
+    })
+}
+
+@export("bm_shelf_is_open")
+pub fn c_shelf_is_open(h: u64) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, bool>(h, |m| {
+        m.shelf_open && m.shelf_ids().len() > 0u64
+    }) ?? false
+}
+
+@export("bm_shelf_selected")
+pub fn c_shelf_selected(h: u64) -> u8 {
+    if h == 0u64 { return 0u8 }
+    std.hot.try_with_box<backmux.console.HostFloatMgr, u8>(h, |m| m.shelf_sel) ?? 0u8
+}
+
+@export("bm_shelf_set_selected")
+pub fn c_shelf_set_selected(h: u64, sel: u8) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, bool>(h, |mut m| {
+        if sel.to_u64() < m.shelf_ids().len() { m.shelf_sel = sel }
+        true
+    })
+}
+
+@export("bm_shelf_place")
+pub fn c_shelf_place(
+    h: u64,
+    arows: u16,
+    tcols: u16,
+    py: Option<std.ffi.MutPtr<u16>>,
+    px: Option<std.ffi.MutPtr<u16>>,
+    ph: Option<std.ffi.MutPtr<u16>>,
+    pw: Option<std.ffi.MutPtr<u16>>,
+) {
+    if h == 0u64 { return }
+    let (oy, ox, oh, ow) = std.hot.try_with_box<backmux.console.HostFloatMgr, (u16, u16, u16, u16)>(h, |m| {
+        m.shelf_place(arows, tcols)
+    }) ?? (0u16, 0u16, 0u16, 0u16)
+    provide { std.Unsafe } {
+        match py { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, oy) }, .None => {} }
+        match px { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, ox) }, .None => {} }
+        match ph { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, oh) }, .None => {} }
+        match pw { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, ow) }, .None => {} }
+    }
+}
+
+@export("bm_shelf_key")
+pub fn c_shelf_key(
+    h: u64,
+    key: [u8],
+    out_pin: Option<std.ffi.MutPtr<bool>>,
+    out_close: Option<std.ffi.MutPtr<bool>>,
+) -> u8 {
+    if h == 0u64 { return backmux.console.HOST_FLOAT_NONE }
+    let (id, pin, closed) = std.hot.try_with_box_mut<backmux.console.HostFloatMgr, (u8, bool, bool)>(h, |mut m| {
+        m.shelf_key(key)
+    }) ?? (backmux.console.HOST_FLOAT_NONE, false, false)
+    provide { std.Unsafe } {
+        match out_pin { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, pin) }, .None => {} }
+        match out_close { .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, closed) }, .None => {} }
+    }
+    id
+}

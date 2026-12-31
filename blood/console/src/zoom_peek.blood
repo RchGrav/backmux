@@ -1,0 +1,300 @@
+/// Pure-Blood port of `crates/backmux-app/src/zoom_peek.rs` (`caps: []`):
+/// Non-destructive zoom/peek state, centered `"Add to bar"` quick-peek buttons,
+/// 400ms Window Panel double-click detection, and right-click `PaneMenu` model.
+namespace backmux.console
+
+pub const ZP_DOUBLE_CLICK_MS: i64 = 400i64
+pub const PM_F_HAS_RECORD: u8 = 1u8 << 0u8
+pub const PM_F_IS_REMOTE: u8 = 1u8 << 1u8
+pub const PM_F_IS_ZOOMED: u8 = 1u8 << 2u8
+
+pub const MENU_ACT_NONE: u8 = 0u8
+pub const MENU_ACT_ZOOM: u8 = 1u8
+pub const MENU_ACT_BAR_TOGGLE: u8 = 2u8
+pub const MENU_ACT_NEW_TERM: u8 = 3u8
+pub const MENU_ACT_ATTACH: u8 = 4u8
+pub const MENU_ACT_INFO: u8 = 5u8
+pub const MENU_ACT_EDIT: u8 = 6u8
+pub const MENU_ACT_SAVE: u8 = 7u8
+pub const MENU_ACT_DETACH: u8 = 8u8
+pub const MENU_ACT_KILL: u8 = 9u8
+pub const MENU_ACT_FIT_SIZE: u8 = 10u8
+
+pub struct PaneMenuItem {
+    pub label: str,
+    pub usable: bool,
+    pub action: u8,
+    pub shortcut: u8,
+}
+
+pub struct ZoomPeek {
+    pub zoomed_id: str = "",
+    pub return_focus_id: str = "",
+    pub last_click_id: str = "",
+    pub menu_pane_id: str = "",
+    pub bar_panes: Vec<str>,
+    pub last_click_ms: i64 = 0i64,
+    pub menu_open: bool = false,
+    pub menu_sel: u8 = 0u8,
+    pub menu_target_slot: i16 = -1i16,
+    pub menu_row: i16 = 0i16,
+    pub menu_col: i16 = 0i16,
+    pub menu_title: str = "",
+    pub menu_items: Vec<PaneMenuItem>,
+}
+
+pub fn ZoomPeek.new() -> ZoomPeek {
+    ZoomPeek {
+        bar_panes: Vec.new<str>(),
+        menu_items: Vec.new<PaneMenuItem>(),
+    }
+}
+
+priv fn zp_take_return(mut z: ZoomPeek) -> str {
+    let out: str = z.return_focus_id.clone()
+    z.return_focus_id = ""
+    out
+}
+
+pub fn ZoomPeek.toggle_zoom(mut z: ZoomPeek, target_id: str, current_focus_id: str, allow_single: bool) -> (i8, str) {
+    if target_id.len() == 0u64 { return (-1i8, "") }
+    if z.zoomed_id.len() > 0u64 {
+        if z.zoomed_id == target_id {
+            z.zoomed_id = ""
+            return (0i8, zp_take_return(mut z))
+        }
+        z.zoomed_id = target_id.clone()
+        return (1i8, "")
+    }
+    if !allow_single { return (-1i8, "") }
+    z.zoomed_id = target_id.clone()
+    z.return_focus_id = current_focus_id.clone()
+    (1i8, "")
+}
+
+pub fn ZoomPeek.exit_zoom(mut z: ZoomPeek) -> (bool, str) {
+    if z.zoomed_id.len() == 0u64 { return (false, "") }
+    z.zoomed_id = ""
+    (true, zp_take_return(mut z))
+}
+
+pub fn ZoomPeek.follow_zoom(mut z: ZoomPeek, pane_id: str) {
+    if z.zoomed_id.len() > 0u64 && pane_id.len() > 0u64 {
+        z.zoomed_id = pane_id.clone()
+    }
+}
+
+pub fn ZoomPeek.on_pane_gone(mut z: ZoomPeek, pane_id: str) -> (bool, str) {
+    let old: Vec<str> = std.mem.take(mut z.bar_panes)
+    let kept: Vec<str> = Vec.with_capacity<str>(old.len())
+    for p in move old {
+        if p != pane_id { kept.push(move p) }
+    }
+    z.bar_panes = move kept
+    if z.last_click_id == pane_id {
+        z.last_click_id = ""
+        z.last_click_ms = 0i64
+    }
+    if z.return_focus_id == pane_id { z.return_focus_id = "" }
+    if z.zoomed_id == pane_id {
+        z.zoomed_id = ""
+        return (true, zp_take_return(mut z))
+    }
+    (false, "")
+}
+
+pub fn ZoomPeek.has_bar_pane(z: ZoomPeek, pane_id: str) -> bool {
+    let i: u64 = 0u64
+    while i < z.bar_panes.len() {
+        if z.bar_panes[i] == pane_id { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn ZoomPeek.toggle_bar_pane(mut z: ZoomPeek, pane_id: str) -> bool {
+    if pane_id.len() == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < z.bar_panes.len() {
+        if z.bar_panes[i] == pane_id {
+            let old: Vec<str> = std.mem.take(mut z.bar_panes)
+            let kept: Vec<str> = Vec.with_capacity<str>(old.len() - 1u64)
+            let k: u64 = 0u64
+            for p in move old {
+                if k != i { kept.push(move p) }
+                k += 1u64
+            }
+            z.bar_panes = move kept
+            return false
+        }
+        i += 1u64
+    }
+    z.bar_panes.push(pane_id.clone())
+    true
+}
+
+pub fn ZoomPeek.panel_click(mut z: ZoomPeek, pane_id: str, now_ms: i64) -> bool {
+    if pane_id.len() == 0u64 {
+        z.last_click_id = ""
+        z.last_click_ms = 0i64
+        return false
+    }
+    let twice: bool = z.last_click_id == pane_id
+        && z.last_click_ms > 0i64
+        && now_ms >= z.last_click_ms
+        && (now_ms - z.last_click_ms) < ZP_DOUBLE_CLICK_MS
+    if twice {
+        z.last_click_id = ""
+        z.last_click_ms = 0i64
+        return true
+    }
+    z.last_click_id = pane_id.clone()
+    z.last_click_ms = now_ms
+    false
+}
+
+pub fn ZoomPeek.open_menu(
+    mut z: ZoomPeek,
+    pane_id: str,
+    title: str,
+    flags: u8,
+    free_slot: i16,
+    row: i16,
+    col: i16,
+) {
+    let has_record: bool = (flags & PM_F_HAS_RECORD) != 0u8
+    let is_remote: bool = (flags & PM_F_IS_REMOTE) != 0u8
+    let is_zoomed: bool = (flags & PM_F_IS_ZOOMED) != 0u8
+    z.menu_items.clear()
+    if pane_id.len() > 0u64 {
+        z.menu_items.push(PaneMenuItem { label: if is_zoomed { "Zoom off" } else { "Zoom" }, usable: true, action: MENU_ACT_ZOOM, shortcut: 122u8 })
+        let pinned: bool = z.has_bar_pane(pane_id)
+        z.menu_items.push(PaneMenuItem { label: if pinned { "Remove from bar" } else { "Add to bar" }, usable: has_record, action: MENU_ACT_BAR_TOGGLE, shortcut: 98u8 })
+        z.menu_items.push(PaneMenuItem { label: "Fit pane", usable: true, action: MENU_ACT_FIT_SIZE, shortcut: 102u8 })
+        if free_slot >= 0i16 {
+            z.menu_items.push(PaneMenuItem { label: "New terminal", usable: true, action: MENU_ACT_NEW_TERM, shortcut: 110u8 })
+            z.menu_items.push(PaneMenuItem { label: "Attach...", usable: true, action: MENU_ACT_ATTACH, shortcut: 97u8 })
+        }
+        z.menu_items.push(PaneMenuItem { label: "Info", usable: has_record, action: MENU_ACT_INFO, shortcut: 105u8 })
+        z.menu_items.push(PaneMenuItem { label: "Edit", usable: has_record && !is_remote, action: MENU_ACT_EDIT, shortcut: 101u8 })
+        z.menu_items.push(PaneMenuItem { label: "Save", usable: has_record, action: MENU_ACT_SAVE, shortcut: 115u8 })
+        z.menu_items.push(PaneMenuItem { label: "Detach", usable: true, action: MENU_ACT_DETACH, shortcut: 100u8 })
+        z.menu_items.push(PaneMenuItem { label: "Kill", usable: has_record, action: MENU_ACT_KILL, shortcut: 107u8 })
+    } else {
+        let can_create: bool = free_slot >= 0i16
+        z.menu_items.push(PaneMenuItem { label: "New terminal", usable: can_create, action: MENU_ACT_NEW_TERM, shortcut: 110u8 })
+        z.menu_items.push(PaneMenuItem { label: "Attach...", usable: can_create, action: MENU_ACT_ATTACH, shortcut: 97u8 })
+    }
+    z.menu_open = true
+    z.menu_pane_id = pane_id.clone()
+    z.menu_title = title.clone()
+    z.menu_target_slot = free_slot
+    z.menu_row = row
+    z.menu_col = col
+    z.menu_sel = 0u8
+    let i: u64 = 0u64
+    while i < z.menu_items.len() {
+        if z.menu_items[i].usable { z.menu_sel = i.to_u8(); break }
+        i += 1u64
+    }
+}
+
+pub fn ZoomPeek.close_menu(mut z: ZoomPeek) {
+    z.menu_open = false
+    z.menu_pane_id = ""
+    z.menu_items.clear()
+    z.menu_sel = 0u8
+    z.menu_target_slot = -1i16
+}
+
+priv fn zp_step_menu(mut z: ZoomPeek, by: i64) {
+    let len: u64 = z.menu_items.len()
+    if len == 0u64 { return }
+    let n: i64 = len.to_i64()
+    let k: u64 = 0u64
+    while k < len {
+        let raw: i64 = (z.menu_sel.to_i64() + by) % n
+        let next: u64 = (if raw < 0i64 { raw + n } else { raw }).to_u64()
+        z.menu_sel = next.to_u8()
+        if z.menu_items[next].usable { return }
+        k += 1u64
+    }
+}
+
+priv fn utf8_char_count(s: str) -> i32 {
+    let n: i32 = 0i32
+    let pos: u64 = 0u64
+    while pos < s.len() {
+        let d: std.text.Decoded = std.text.decode_char_bounded(s, pos, s.len())
+        pos += if d.len == 0u64 { 1u64 } else { d.len }
+        n += 1i32
+    }
+    n
+}
+
+pub fn ZoomPeek.place_menu(z: ZoomPeek, arows: u16, tcols: u16) -> (u16, u16, u16, u16) {
+    let max_c: i32 = utf8_char_count(z.menu_title)
+    let i: u64 = 0u64
+    while i < z.menu_items.len() {
+        let c: i32 = utf8_char_count(z.menu_items[i].label)
+        if c > max_c { max_c = c }
+        i += 1u64
+    }
+    let w0: i32 = max_c + 6i32
+    let w: i32 = if w0 < 16i32 { 16i32 } else if w0 > 30i32 { 30i32 } else { w0 }
+    let h: i32 = z.menu_items.len().to_i32() + 2i32
+    let y: i32 = z.menu_row.to_i32()
+    let x: i32 = z.menu_col.to_i32()
+    if y + h > arows.to_i32() { y = arows.to_i32() - h }
+    if x + w > tcols.to_i32() { x = tcols.to_i32() - w }
+    let oy: u16 = if y < 0i32 { 0u16 } else { y.to_u16() }
+    let ox: u16 = if x < 0i32 { 0u16 } else { x.to_u16() }
+    let oh: u16 = if h < 0i32 { 0u16 } else { h.to_u16() }
+    let ow: u16 = if w < 0i32 { 0u16 } else { w.to_u16() }
+    (oy, ox, oh, ow)
+}
+
+pub fn ZoomPeek.menu_key(mut z: ZoomPeek, key: [u8]) -> (u8, bool) {
+    let up: bool = key.len() == 3u64 && key[0u64] == 27u8 && (key[1u64] == 91u8 || key[1u64] == 79u8) && key[2u64] == 65u8
+    let dn: bool = key.len() == 3u64 && key[0u64] == 27u8 && (key[1u64] == 91u8 || key[1u64] == 79u8) && key[2u64] == 66u8
+    if up || dn {
+        zp_step_menu(mut z, if up { -1i64 } else { 1i64 })
+        return (MENU_ACT_NONE, false)
+    }
+    if key.len() == 1u64 && (key[0u64] == 13u8 || key[0u64] == 10u8) {
+        if z.menu_sel.to_u64() < z.menu_items.len() && z.menu_items[z.menu_sel.to_u64()].usable {
+            return (z.menu_items[z.menu_sel.to_u64()].action, true)
+        }
+        return (MENU_ACT_NONE, false)
+    }
+    if key.len() == 1u64 {
+        let b: u8 = key[0u64]
+        let lower: u8 = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+        let i: u64 = 0u64
+        while i < z.menu_items.len() {
+            if z.menu_items[i].usable && z.menu_items[i].shortcut == lower {
+                return (z.menu_items[i].action, true)
+            }
+            i += 1u64
+        }
+    }
+    z.close_menu()
+    (MENU_ACT_NONE, true)
+}
+
+test "ZoomPeek toggle, bar list, double click, and menu actions" {
+    let z: ZoomPeek = ZoomPeek.new()
+    let (st1, _) = z.toggle_zoom("p1", "p0", true)
+    assert st1 == 1i8 && z.zoomed_id == "p1"
+    let (st2, ret) = z.toggle_zoom("p1", "p1", true)
+    assert st2 == 0i8 && ret == "p0"
+    assert z.toggle_bar_pane("p1")
+    assert z.has_bar_pane("p1")
+    assert !z.panel_click("p1", 1000i64)
+    assert z.panel_click("p1", 1250i64)
+    z.open_menu("p1", "pane_one", PM_F_HAS_RECORD, 2i16, 4i16, 6i16)
+    assert z.menu_open && z.menu_items.len() == 10u64
+    let k_z: [u8; 1] = [122u8]
+    let (act, closed) = z.menu_key(k_z)
+    assert act == MENU_ACT_ZOOM && closed
+}

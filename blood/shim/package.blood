@@ -1,0 +1,10 @@
+Package {
+    name: "backmux.shim"
+    caps: []
+    deps: [
+        Dep { name: "vt", caps: [] }
+        Dep { name: "backmux.pinot", caps: [] }
+        Dep { name: "backmux.receiver", caps: [] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

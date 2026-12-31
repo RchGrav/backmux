@@ -1,0 +1,297 @@
+/// C11 ABI exports for `viewport` (FluiTTY RC2 §5) and `zoom_motion` (`Hermite1D`).
+namespace backmux.cabi
+
+@export("bm_viewport_compute")
+pub fn c_viewport_compute(
+    source_cols: u16,
+    source_rows: u16,
+    pane_cols: u16,
+    pane_rows: u16,
+    pan_right: u16,
+    pan_up: u16,
+) -> backmux.receiver.ViewportMap {
+    backmux.receiver.ViewportMap.compute(source_cols, source_rows, pane_cols, pane_rows, pan_right, pan_up)
+}
+
+@export("bm_viewport_pane_to_mouse")
+pub fn c_viewport_pane_to_mouse(
+    move vp: backmux.receiver.ViewportMap,
+    pane_col: i32,
+    pane_row: i32,
+    out_src_col: Option<std.ffi.MutPtr<u16>>,
+    out_src_row: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    match vp.pane_to_mouse_cell(pane_col, pane_row) {
+        .None => false,
+        .Some((sc, sr)) => {
+            provide { std.Unsafe } {
+                match out_src_col {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, sc) },
+                    .None => {},
+                }
+                match out_src_row {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, sr) },
+                    .None => {},
+                }
+            }
+            true
+        },
+    }
+}
+
+@export("bm_viewport_source_to_pane")
+pub fn c_viewport_source_to_pane(
+    move vp: backmux.receiver.ViewportMap,
+    src_col: i32,
+    src_row: i32,
+    out_pane_col: Option<std.ffi.MutPtr<u16>>,
+    out_pane_row: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    match vp.source_to_pane(src_col, src_row) {
+        .None => false,
+        .Some((pc, pr)) => {
+            provide { std.Unsafe } {
+                match out_pane_col {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, pc) },
+                    .None => {},
+                }
+                match out_pane_row {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, pr) },
+                    .None => {},
+                }
+            }
+            true
+        },
+    }
+}
+
+@export("bm_viewport_is_cropped_wide")
+pub fn c_viewport_is_cropped_wide(rel_col: u16, visible_cols: u16, cell_width: u8) -> bool {
+    backmux.receiver.is_cropped_wide_cell(rel_col, visible_cols, cell_width)
+}
+
+@export("bm_viewport_scrollbar")
+pub fn c_viewport_scrollbar(
+    track_len: u16,
+    visible_extent: u16,
+    source_extent: u16,
+    source_origin: u16,
+) -> backmux.receiver.ScrollbarThumb {
+    backmux.receiver.ScrollbarThumb.compute(track_len, visible_extent, source_extent, source_origin)
+        ?? backmux.receiver.ScrollbarThumb {}
+}
+
+@export("bm_viewport_scrollbar_drag")
+pub fn c_viewport_scrollbar_drag(
+    track_len: u16,
+    visible_extent: u16,
+    source_extent: u16,
+    thumb_offset: i32,
+    out_origin: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    match backmux.receiver.ScrollbarThumb.drag_offset_to_origin(track_len, visible_extent, source_extent, thumb_offset) {
+        .None => false,
+        .Some(orig) => {
+            provide { std.Unsafe } {
+                match out_origin {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, orig) },
+                    .None => {},
+                }
+            }
+            true
+        },
+    }
+}
+
+@export("bm_viewport_reveal_cursor")
+pub fn c_viewport_reveal_cursor(
+    source_cols: u16,
+    source_rows: u16,
+    pane_cols: u16,
+    pane_rows: u16,
+    cursor_col: u16,
+    cursor_row: u16,
+    pan_right_ptr: Option<std.ffi.MutPtr<u16>>,
+    pan_up_ptr: Option<std.ffi.MutPtr<u16>>,
+) {
+    let pr: u16 = 0u16
+    let pu: u16 = 0u16
+    provide { std.Unsafe } {
+        match pan_right_ptr {
+            .Some(p) => if !std.ffi.MutPtr.is_null(p) { pr = std.ffi.MutPtr.read(p) },
+            .None => {},
+        }
+        match pan_up_ptr {
+            .Some(p) => if !std.ffi.MutPtr.is_null(p) { pu = std.ffi.MutPtr.read(p) },
+            .None => {},
+        }
+    }
+    backmux.receiver.reveal_cursor_minimal_pan(
+        source_cols, source_rows, pane_cols, pane_rows, cursor_col, cursor_row, mut pr, mut pu,
+    )
+    provide { std.Unsafe } {
+        match pan_right_ptr {
+            .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, pr) },
+            .None => {},
+        }
+        match pan_up_ptr {
+            .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, pu) },
+            .None => {},
+        }
+    }
+}
+
+@export("bm_zoom_motion_new")
+pub fn c_zoom_motion_new() -> u64 {
+    match std.hot.try_box_new_shared(backmux.receiver.ZoomMotion.new(backmux.receiver.ZOOM_POLICY_FIT_APPLICATION)) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_zoom_motion_free")
+pub fn c_zoom_motion_free(h: u64) {
+    if h != 0u64 {
+        let _ = std.hot.try_box_drop<backmux.receiver.ZoomMotion>(h)
+    }
+}
+
+@export("bm_zoom_motion_set_policy")
+pub fn c_zoom_motion_set_policy(h: u64, policy: u8) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.receiver.ZoomMotion, bool>(h, |mut z| {
+        z.set_policy(policy)
+        true
+    })
+}
+
+@export("bm_zoom_motion_policy")
+pub fn c_zoom_motion_policy(h: u64) -> u8 {
+    if h == 0u64 { return backmux.receiver.ZOOM_POLICY_FIT_APPLICATION }
+    std.hot.try_with_box<backmux.receiver.ZoomMotion, u8>(h, |z| z.policy)
+        ?? backmux.receiver.ZOOM_POLICY_FIT_APPLICATION
+}
+
+@export("bm_zoom_motion_begin")
+pub fn c_zoom_motion_begin(
+    h: u64,
+    pane_id_c: Option<std.ffi.CStr>,
+    move from_if_idle: backmux.receiver.ZoomRect,
+    move target: backmux.receiver.ZoomRect,
+    now_ms: i64,
+    duration_ms: f64,
+) {
+    if h == 0u64 { return }
+    let pid_opt: Option<str> = match pane_id_c {
+        .Some(cs) => try { Option.Some(cs.to_str()?) } catch { std.Malformed { .. } => Option.None },
+        .None => Option.None,
+    }
+    let pid: str = pid_opt ?? ""
+    let _ = std.hot.try_with_box_mut<backmux.receiver.ZoomMotion, bool>(h, |mut z| {
+        z.begin(pid, from_if_idle, target, now_ms, duration_ms)
+        true
+    })
+}
+
+@export("bm_zoom_motion_sample")
+pub fn c_zoom_motion_sample(
+    h: u64,
+    now_ms: i64,
+    out_rect: Option<std.ffi.MutPtr<backmux.receiver.ZoomRect>>,
+) -> bool {
+    if h == 0u64 { return false }
+    let sampled: Option<backmux.receiver.ZoomRect> = std.hot.try_with_box_mut<backmux.receiver.ZoomMotion, Option<backmux.receiver.ZoomRect>>(h, |mut z| {
+        z.sample(now_ms)
+    }) ?? .None
+    match sampled {
+        .None => false,
+        .Some(r) => {
+            provide { std.Unsafe } {
+                match out_rect {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, r) },
+                    .None => {},
+                }
+            }
+            true
+        },
+    }
+}
+
+@export("bm_zoom_motion_active")
+pub fn c_zoom_motion_active(h: u64) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box<backmux.receiver.ZoomMotion, bool>(h, |z| z.active) ?? false
+}
+
+@export("bm_zoom_motion_cancel")
+pub fn c_zoom_motion_cancel(h: u64) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<backmux.receiver.ZoomMotion, bool>(h, |mut z| {
+        z.cancel()
+        true
+    })
+}
+
+@export("bm_zoom_motion_take_settled_fit")
+pub fn c_zoom_motion_take_settled_fit(
+    h: u64,
+    cur_cols: u16,
+    cur_rows: u16,
+    out_cols: Option<std.ffi.MutPtr<u16>>,
+    out_rows: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    if h == 0u64 { return false }
+    let fit: Option<(u16, u16)> = std.hot.try_with_box_mut<backmux.receiver.ZoomMotion, Option<(u16, u16)>>(h, |mut z| {
+        z.take_settled_fit(cur_cols, cur_rows)
+    }) ?? .None
+    match fit {
+        .None => false,
+        .Some((c, r)) => {
+            provide { std.Unsafe } {
+                match out_cols {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, c) },
+                    .None => {},
+                }
+                match out_rows {
+                    .Some(p) => if !std.ffi.MutPtr.is_null(p) { std.ffi.MutPtr.write(p, r) },
+                    .None => {},
+                }
+            }
+            true
+        },
+    }
+}
+
+/// Copy `ZoomMotion.pane_id` into caller buffer (NUL-terminated) and return byte length.
+@export("bm_blood_zoom_motion_pane_id_copy")
+pub fn c_zoom_motion_pane_id_copy(h: u64, mut out_buf: [u8]) -> u64 {
+    if h == 0u64 || out_buf.len() == 0u64 { return 0u64 }
+    let s: str = std.hot.try_with_box<backmux.receiver.ZoomMotion, str>(h, |z| z.pane_id.clone()) ?? ""
+    let b: [u8] = std.bytes.of_str(s)
+    let n: u64 = if b.len() < out_buf.len() - 1u64 { b.len() } else { out_buf.len() - 1u64 }
+    let i: u64 = 0u64
+    while i < n { out_buf[i] = b[i]; i += 1u64 }
+    out_buf[n] = 0u8
+    n
+}
+
+/// Sample continuous `(pos[4], vel[4])` from `ZoomMotion` at `now_ms`.
+@export("bm_blood_zoom_motion_sample_f64")
+pub fn c_zoom_motion_sample_f64(
+    h: u64,
+    now_ms: i64,
+    mut out_pos: [f64],
+    mut out_vel: [f64],
+) -> bool {
+    if h == 0u64 || out_pos.len() < 4u64 || out_vel.len() < 4u64 { return false }
+    let (p, v) = std.hot.try_with_box<backmux.receiver.ZoomMotion, ([f64; 4], [f64; 4])>(h, |z| {
+        z.sample_f64(now_ms)
+    }) ?? ([0.0f64; 4], [0.0f64; 4])
+    let i: u64 = 0u64
+    while i < 4u64 {
+        out_pos[i] = p[i]
+        out_vel[i] = v[i]
+        i += 1u64
+    }
+    true
+}

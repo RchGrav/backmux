@@ -1,0 +1,576 @@
+/// Low-level `libth` & FluiTTY hooks for `pkg/vt`:
+/// 1. Direct raw cell & row-slot indirection access (`active_row_raw`, `row_key`)
+/// 2. Per-row 1-bit-per-cell mutation bitmaps + per-plane dirty flags with XOR fake-damage suppression
+/// 3. Cached 64-bit FNV-1a `glyph_hash` and `full_hash` per viewport row
+/// 4. Explicit structural scroll events (`ScrollMove`, unified across primary & alternate buffers)
+/// 5. Opt-in pre-mutation capture hooks (`PreMutation` before ED/ED3/EL/DL/IL/scroll/resize/alt-switch)
+/// 6. Boundary-independent inline-TUI upward cursor reach counter (`max_touched_row`, `upward_reach`)
+namespace vt
+
+pub const PLANE_NONE: u8 = 0u8
+pub const PLANE_GLYPH: u8 = 1u8
+pub const PLANE_FG: u8 = 2u8
+pub const PLANE_BG: u8 = 4u8
+pub const PLANE_ATTR: u8 = 8u8
+pub const PLANE_ALL: u8 = 15u8
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ScrollMoveKind {
+    NaturalLf,
+    ReverseIndex,
+    ScrollUp,
+    ScrollDown,
+    InsertLines,
+    DeleteLines,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct ScrollMove {
+    pub buffer: u8,
+    pub kind: ScrollMoveKind,
+    pub top_row: u32,
+    pub bottom_row: u32,
+    pub left_col: u32,
+    pub right_col: u32,
+    pub delta_rows: i32,
+    pub full_width: bool,
+}
+
+/// Map a full-width `ScrollMove` into `libth`'s `th_record_scroll(source, destination, count)`.
+pub fn ScrollMove.th_source_dest_count(m: ScrollMove) -> Option<(u32, u32, u32)> {
+    if !m.full_width || m.bottom_row < m.top_row { return .None }
+    let region_len: u32 = m.bottom_row - m.top_row + 1u32
+    let k: u32 = if m.delta_rows < 0i32 { (0i32 - m.delta_rows).to_u32() } else { m.delta_rows.to_u32() }
+    if k == 0u32 || k >= region_len { return .None }
+    let count: u32 = region_len - k
+    if m.delta_rows < 0i32 {
+        .Some((m.top_row + k, m.top_row, count))
+    } else {
+        .Some((m.top_row, m.top_row + k, count))
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum PreMutationKind {
+    ScrollEvictTop,
+    ScrollEvictBottom,
+    EraseDisplay,
+    EraseScrollback,
+    EraseLine,
+    ResizeTruncate,
+    BufferSwitch,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct CapturedCell {
+    pub raw: u64,
+    pub style: Style,
+}
+
+pub struct CapturedRow {
+    pub viewport_row: u32,
+    pub start_col: u32,
+    pub end_col: u32,
+    pub row_id: u64,
+    pub row_gen: u32,
+    pub wrapped: bool,
+    pub cells: Vec<CapturedCell>,
+    pub graphemes: Vec<(u32, Vec<u32>)>,
+}
+
+pub struct PreMutation {
+    pub kind: PreMutationKind,
+    pub buffer: u8,
+    pub param: u32,
+    pub rows: Vec<CapturedRow>,
+}
+
+@inline(always)
+priv fn hooks_buffer_id(s: Screen) -> u8 {
+    if s.is_alt_buffer { 1u8 } else { 0u8 }
+}
+
+@inline(always)
+priv fn hooks_diff_planes(p: Page, old_raw: u64, new_raw: u64) -> u8 {
+    if old_raw == new_raw { return PLANE_NONE }
+    let planes: u8 = PLANE_NONE
+    let payload_mask: u64 = 0xFFFF_FFFFu64
+    if (old_raw & payload_mask) != (new_raw & payload_mask) {
+        let old_tag: u64 = (old_raw >> CELL_TAG_SHIFT) & CELL_TAG_MASK
+        let new_tag: u64 = (new_raw >> CELL_TAG_SHIFT) & CELL_TAG_MASK
+        if old_tag >= TAG_BG_PALETTE || new_tag >= TAG_BG_PALETTE {
+            planes = planes | PLANE_BG
+            if old_tag < TAG_BG_PALETTE || new_tag < TAG_BG_PALETTE {
+                planes = planes | PLANE_GLYPH
+            }
+        } else {
+            planes = planes | PLANE_GLYPH
+        }
+    }
+    let old_sid: u16 = ((old_raw >> CELL_STYLE_SHIFT) & CELL_STYLE_MASK).to_u16()
+    let new_sid: u16 = ((new_raw >> CELL_STYLE_SHIFT) & CELL_STYLE_MASK).to_u16()
+    if old_sid != new_sid {
+        let os: Style = p.styles.get(old_sid)
+        let ns: Style = p.styles.get(new_sid)
+        if os.fg != ns.fg { planes = planes | PLANE_FG }
+        if os.bg != ns.bg { planes = planes | PLANE_BG }
+        if os.attrs != ns.attrs || os.underline != ns.underline || os.underline_color != ns.underline_color {
+            planes = planes | PLANE_ATTR
+        }
+    }
+    if planes == PLANE_NONE { PLANE_GLYPH } else { planes }
+}
+
+@inline(always)
+priv fn hooks_invalidate_row_hash(mut s: Screen, row: u64) {
+    if row >= s.rows { return }
+    let w: u64 = row >> 6u64
+    if w < s.row_hash_valid.len() {
+        s.row_hash_valid[w] = s.row_hash_valid[w] & ~(1u64 << (row & 63u64))
+    }
+}
+
+@inline(always)
+priv fn hooks_invalidate_all_hashes(mut s: Screen) {
+    let i: u64 = 0u64
+    while i < s.row_hash_valid.len() {
+        s.row_hash_valid[i] = 0u64
+        i += 1u64
+    }
+}
+
+@inline(always)
+priv fn hooks_touch_row(mut s: Screen, row: u64) {
+    if row < s.rows && row > s.max_touched_row {
+        s.max_touched_row = row
+    }
+}
+
+@inline(always)
+priv fn hooks_note_cursor_move(mut s: Screen) {
+    if s.cursor.row < s.max_touched_row {
+        let reach: u64 = s.max_touched_row - s.cursor.row + 1u64
+        if reach > s.upward_reach {
+            s.upward_reach = reach
+        }
+    }
+}
+
+@inline(always)
+pub fn Screen.mark_cell_dirty(mut s: Screen, row: u64, col: u64, planes: u8) {
+    if row >= s.rows || col >= s.cols || planes == PLANE_NONE { return }
+    hooks_touch_row(mut s, row)
+    let wpr: u64 = s.cell_dirty_words_per_row
+    let idx: u64 = row * wpr + (col >> 6u64)
+    if idx < s.cell_dirty.len() {
+        s.cell_dirty[idx] = s.cell_dirty[idx] | (1u64 << (col & 63u64))
+    }
+    if row < s.plane_dirty.len() {
+        s.plane_dirty[row] = s.plane_dirty[row] | planes
+    }
+    hooks_invalidate_row_hash(mut s, row)
+}
+
+@inline(always)
+pub fn Screen.mark_cell_span_dirty(mut s: Screen, row: u64, start_col: u64, count: u64, planes: u8) {
+    if row >= s.rows || count == 0u64 || start_col >= s.cols || planes == PLANE_NONE { return }
+    hooks_touch_row(mut s, row)
+    let end_col: u64 = if start_col + count > s.cols { s.cols } else { start_col + count }
+    let wpr: u64 = s.cell_dirty_words_per_row
+    let base: u64 = row * wpr
+    let c: u64 = start_col
+    while c < end_col {
+        let word_idx: u64 = c >> 6u64
+        let bit_lo: u64 = c & 63u64
+        let word_end: u64 = (word_idx + 1u64) << 6u64
+        let seg_end: u64 = if end_col < word_end { end_col } else { word_end }
+        let bits: u64 = seg_end - c
+        let mask: u64 = if bits >= 64u64 { std.u64.MAX } else { ((1u64 << bits) - 1u64) << bit_lo }
+        if base + word_idx < s.cell_dirty.len() {
+            s.cell_dirty[base + word_idx] = s.cell_dirty[base + word_idx] | mask
+        }
+        c = seg_end
+    }
+    if row < s.plane_dirty.len() {
+        s.plane_dirty[row] = s.plane_dirty[row] | planes
+    }
+    hooks_invalidate_row_hash(mut s, row)
+}
+
+priv fn hooks_resize_tracking(mut s: Screen, new_rows: u64, new_cols: u64) {
+    let wpr: u64 = (new_cols + 63u64) / 64u64
+    s.cell_dirty_words_per_row = wpr
+    s.max_touched_row = 0u64
+    s.upward_reach = 0u64
+    if !s.hooks_enabled {
+        return
+    }
+    let hwords: u64 = (new_rows + 63u64) / 64u64
+    s.cell_dirty = Vec.filled<u64>(new_rows * wpr, 0u64)
+    s.plane_dirty = Vec.filled<u8>(new_rows, 0u8)
+    s.row_glyph_hash = Vec.filled<u64>(new_rows, 0u64)
+    s.row_full_hash = Vec.filled<u64>(new_rows, 0u64)
+    s.row_hash_valid = Vec.filled<u64>(hwords, 0u64)
+}
+
+priv fn hooks_mark_all_cells_dirty(mut s: Screen) {
+    let wpr: u64 = s.cell_dirty_words_per_row
+    let full_w: u64 = s.cols >> 6u64
+    let rem: u64 = s.cols & 63u64
+    let tail_mask: u64 = if rem > 0u64 { (1u64 << rem) - 1u64 } else { 0u64 }
+    let r: u64 = 0u64
+    while r < s.rows {
+        let base: u64 = r * wpr
+        let w: u64 = 0u64
+        while w < full_w && base + w < s.cell_dirty.len() {
+            s.cell_dirty[base + w] = std.u64.MAX
+            w += 1u64
+        }
+        if rem > 0u64 && base + full_w < s.cell_dirty.len() {
+            s.cell_dirty[base + full_w] = tail_mask
+        }
+        if r < s.plane_dirty.len() {
+            s.plane_dirty[r] = PLANE_ALL
+        }
+        r += 1u64
+    }
+    hooks_invalidate_all_hashes(mut s)
+}
+
+priv fn hooks_clear_all_cells_dirty(mut s: Screen) {
+    let i: u64 = 0u64
+    while i < s.cell_dirty.len() {
+        s.cell_dirty[i] = 0u64
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    while j < s.plane_dirty.len() {
+        s.plane_dirty[j] = 0u8
+        j += 1u64
+    }
+}
+
+priv fn hooks_move_row_tracking(mut sc: Screen, dst: u64, src: u64) {
+    let wpr: u64 = sc.cell_dirty_words_per_row
+    let db: u64 = dst * wpr
+    let sb: u64 = src * wpr
+    let w: u64 = 0u64
+    while w < wpr {
+        sc.cell_dirty[db + w] = sc.cell_dirty[sb + w]
+        w += 1u64
+    }
+    sc.plane_dirty[dst] = sc.plane_dirty[src]
+    sc.row_glyph_hash[dst] = sc.row_glyph_hash[src]
+    sc.row_full_hash[dst] = sc.row_full_hash[src]
+    let src_valid: bool = (sc.row_hash_valid[src >> 6u64] & (1u64 << (src & 63u64))) != 0u64
+    let dw: u64 = dst >> 6u64
+    let dbit: u64 = 1u64 << (dst & 63u64)
+    if src_valid {
+        sc.row_hash_valid[dw] = sc.row_hash_valid[dw] | dbit
+    } else {
+        sc.row_hash_valid[dw] = sc.row_hash_valid[dw] & ~dbit
+    }
+}
+
+priv fn hooks_mark_fresh_row(mut sc: Screen, r: u64, full_w: u64, rem: u64, tail_mask: u64) {
+    let b: u64 = r * sc.cell_dirty_words_per_row
+    let w: u64 = 0u64
+    while w < full_w {
+        sc.cell_dirty[b + w] = std.u64.MAX
+        w += 1u64
+    }
+    if rem > 0u64 {
+        sc.cell_dirty[b + full_w] = tail_mask
+    }
+    sc.plane_dirty[r] = PLANE_ALL
+    hooks_invalidate_row_hash(mut sc, r)
+}
+
+/// Rotate per-row dirty bitmaps, plane flags, and cached row hashes in-place for a whole-width vertical scroll.
+priv fn hooks_rotate_rows(mut s: Screen, top: u64, bottom: u64, n: u64, up: bool) {
+    if !s.hooks_enabled || n == 0u64 || top > bottom || bottom >= s.rows { return }
+    let reg_len: u64 = bottom - top + 1u64
+    let shift: u64 = if n > reg_len { reg_len } else { n }
+    let full_w: u64 = s.cols >> 6u64
+    let rem: u64 = s.cols & 63u64
+    let tail_mask: u64 = if rem > 0u64 { (1u64 << rem) - 1u64 } else { 0u64 }
+    if up {
+        let r: u64 = top
+        while r + shift <= bottom {
+            hooks_move_row_tracking(mut s, r, r + shift)
+            r += 1u64
+        }
+        let fr: u64 = bottom + 1u64 - shift
+        while fr <= bottom {
+            hooks_mark_fresh_row(mut s, fr, full_w, rem, tail_mask)
+            fr += 1u64
+        }
+    } else {
+        let r: u64 = bottom
+        while r >= top + shift {
+            hooks_move_row_tracking(mut s, r, r - shift)
+            if r == 0u64 { break }
+            r -= 1u64
+        }
+        let fr: u64 = top
+        while fr < top + shift {
+            hooks_mark_fresh_row(mut s, fr, full_w, rem, tail_mask)
+            fr += 1u64
+        }
+    }
+}
+
+priv fn hooks_record_scroll(
+    mut s: Screen,
+    kind: ScrollMoveKind,
+    top: u64,
+    bottom: u64,
+    left: u64,
+    right: u64,
+    count: u64,
+    up: bool,
+) {
+    if !s.hooks_enabled || count == 0u64 || top > bottom || bottom >= s.rows { return }
+    let reg_len: u64 = bottom - top + 1u64
+    let n: u64 = if count > reg_len { reg_len } else { count }
+    let delta: i32 = if up { 0i32 - n.to_i32() } else { n.to_i32() }
+    s.scroll_moves.push(ScrollMove {
+        buffer: hooks_buffer_id(s),
+        kind,
+        top_row: top.to_u32(),
+        bottom_row: bottom.to_u32(),
+        left_col: left.to_u32(),
+        right_col: right.to_u32(),
+        delta_rows: delta,
+        full_width: left == 0u64 && right + 1u64 == s.cols,
+    })
+}
+
+priv fn hooks_capture_row(s: Screen, row: u64, start_col: u64, end_col: u64) -> CapturedRow {
+    let sc: u64 = if start_col > s.cols { s.cols } else { start_col }
+    let ec: u64 = if end_col > s.cols { s.cols } else { end_col }
+    let n: u64 = if ec > sc { ec - sc } else { 0u64 }
+    let abs_r: u64 = s.live_abs_row(row)
+    let loc: RowLoc = s.pages.locate(abs_r)
+    let pid: u64 = loc.page_id.to_u64()
+    let m: RowMeta = std.buf.get<RowMeta>(s.pages.pages[pid].meta, loc.row_in_page.to_u64())
+    let cells: Vec<CapturedCell> = Vec.with_capacity<CapturedCell>(n)
+    let graphemes: Vec<(u32, Vec<u32>)> = Vec.new<(u32, Vec<u32>)>()
+    let c: u64 = sc
+    while c < ec {
+        let raw: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, loc.cell_off + c)
+        let cell: Cell = Cell.from_raw(raw)
+        let sid: u16 = cell.style_id()
+        let st: Style = s.pages.pages[pid].styles.get(sid)
+        cells.push(CapturedCell { raw, style: st })
+        if cell.tag_bits() == TAG_GRAPHEME {
+            let gidx: u32 = (raw & CELL_SCALAR_MASK).to_u32()
+            let gslice: [u32] = s.pages.pages[pid].graphemes.get(gidx)
+            let gvec: Vec<u32> = Vec.with_capacity<u32>(gslice.len())
+            let gi: u64 = 0u64
+            while gi < gslice.len() {
+                gvec.push(gslice[gi])
+                gi += 1u64
+            }
+            graphemes.push((c.to_u32(), move gvec))
+        }
+        c += 1u64
+    }
+    CapturedRow {
+        viewport_row: row.to_u32(),
+        start_col: sc.to_u32(),
+        end_col: ec.to_u32(),
+        row_id: m.id,
+        row_gen: m.gen,
+        wrapped: m.is_wrapped(),
+        cells: move cells,
+        graphemes: move graphemes,
+    }
+}
+
+priv fn hooks_capture_rows(
+    mut s: Screen,
+    kind: PreMutationKind,
+    param: u32,
+    row_start: u64,
+    row_end: u64,
+    col_start: u64,
+    col_end: u64,
+) {
+    if !s.hooks_enabled { return }
+    let rs: u64 = if row_start > s.rows { s.rows } else { row_start }
+    let re: u64 = if row_end > s.rows { s.rows } else { row_end }
+    let rows: Vec<CapturedRow> = Vec.with_capacity<CapturedRow>(if re > rs { re - rs } else { 0u64 })
+    let r: u64 = rs
+    while r < re {
+        rows.push(hooks_capture_row(s, r, col_start, col_end))
+        r += 1u64
+    }
+    s.pre_mutations.push(PreMutation {
+        kind,
+        buffer: hooks_buffer_id(s),
+        param,
+        rows: move rows,
+    })
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn fnv1a_mix(h: u64, v: u64) -> u64 {
+    (h ^ v) * 0x0000_0100_0000_01B3u64
+}
+
+@overflow(wrap)
+priv fn hooks_compute_row_hashes(mut s: Screen, row: u64) -> (u64, u64) {
+    if row >= s.rows { return (0u64, 0u64) }
+    if s.row_glyph_hash.len() < s.rows {
+        let hwords: u64 = (s.rows + 63u64) / 64u64
+        s.row_glyph_hash = Vec.filled<u64>(s.rows, 0u64)
+        s.row_full_hash = Vec.filled<u64>(s.rows, 0u64)
+        s.row_hash_valid = Vec.filled<u64>(hwords, 0u64)
+    }
+    let w: u64 = row >> 6u64
+    let bit: u64 = 1u64 << (row & 63u64)
+    if (s.row_hash_valid[w] & bit) != 0u64 {
+        return (s.row_glyph_hash[row], s.row_full_hash[row])
+    }
+    let abs_r: u64 = s.live_abs_row(row)
+    let loc: RowLoc = s.pages.locate(abs_r)
+    let pid: u64 = loc.page_id.to_u64()
+    let gh: u64 = 0xCBF2_9CE4_8422_2325u64
+    let fh: u64 = 0xCBF2_9CE4_8422_2325u64
+    let c: u64 = 0u64
+    while c < s.cols {
+        let raw: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, loc.cell_off + c)
+        let cell: Cell = Cell.from_raw(raw)
+        let tag: u64 = cell.tag_bits()
+        if tag == TAG_GRAPHEME {
+            let gidx: u32 = (raw & CELL_SCALAR_MASK).to_u32()
+            let g: [u32] = s.pages.pages[pid].graphemes.get(gidx)
+            gh = fnv1a_mix(gh, cell.width_bits() | (g.len() << 8u64))
+            fh = fnv1a_mix(fh, cell.width_bits() | (g.len() << 8u64))
+            let bi: u64 = 0u64
+            while bi < g.len() {
+                let b: u64 = g[bi].to_u64()
+                gh = fnv1a_mix(gh, b)
+                fh = fnv1a_mix(fh, b)
+                bi += 1u64
+            }
+        } else if tag == TAG_CODEPOINT {
+            let cp: u64 = raw & CELL_SCALAR_MASK
+            let gword: u64 = cp | (cell.width_bits() << 24u64)
+            gh = fnv1a_mix(gh, gword)
+            fh = fnv1a_mix(fh, gword)
+        } else {
+            gh = fnv1a_mix(gh, 0u64)
+            fh = fnv1a_mix(fh, raw & 0x0FFF_FFFFu64)
+        }
+        let sid: u16 = cell.style_id()
+        if sid == 0u16 {
+            fh = fnv1a_mix(fh, 0u64)
+        } else {
+            let st: Style = s.pages.pages[pid].styles.get(sid)
+            fh = fnv1a_mix(fh, st.fg.raw().to_u64() | (st.bg.raw().to_u64() << 32u64))
+            fh = fnv1a_mix(fh, st.attrs.to_u64() | (st.underline.to_u64() << 16u64) | (st.underline_color.raw().to_u64() << 32u64))
+        }
+        c += 1u64
+    }
+    s.row_glyph_hash[row] = gh
+    s.row_full_hash[row] = fh
+    s.row_hash_valid[w] = s.row_hash_valid[w] | bit
+    (gh, fh)
+}
+
+/// Enable or disable opt-in `ScrollMove` and `PreMutation` capture hooks on both buffers.
+pub fn Terminal.enable_hooks(mut t: Terminal, enabled: bool) {
+    t.primary.hooks_enabled = enabled
+    t.alt.hooks_enabled = enabled
+    if enabled {
+        hooks_resize_tracking(mut t.primary, t.primary.rows, t.primary.cols)
+        hooks_resize_tracking(mut t.alt, t.alt.rows, t.alt.cols)
+    } else {
+        t.primary.scroll_moves.clear()
+        t.primary.pre_mutations.clear()
+        t.alt.scroll_moves.clear()
+        t.alt.pre_mutations.clear()
+    }
+}
+
+/// Drain recorded structural scroll events (`ScrollMove`) from both screens in order.
+pub fn Terminal.drain_scroll_moves(mut t: Terminal, mut out: Vec<ScrollMove>) {
+    let i: u64 = 0u64
+    while i < t.primary.scroll_moves.len() {
+        out.push(t.primary.scroll_moves[i])
+        i += 1u64
+    }
+    t.primary.scroll_moves.clear()
+    let j: u64 = 0u64
+    while j < t.alt.scroll_moves.len() {
+        out.push(t.alt.scroll_moves[j])
+        j += 1u64
+    }
+    t.alt.scroll_moves.clear()
+}
+
+/// Drain captured pre-mutation snapshots (`PreMutation`) from both screens in order.
+pub fn Terminal.drain_pre_mutations(mut t: Terminal, mut out: Vec<PreMutation>) {
+    for pm in move std.mem.take(mut t.primary.pre_mutations) {
+        out.push(move pm)
+    }
+    for pm in move std.mem.take(mut t.alt.pre_mutations) {
+        out.push(move pm)
+    }
+}
+
+/// Per-row 1-bit-per-cell mutation bitmap (`(cols + 63) / 64` words) for active screen live `row`.
+pub fn Terminal.row_cell_dirty(t: Terminal, row: u64) -> [u64] {
+    let s = active_screen(t)
+    if row >= s.rows { return s.cell_dirty[0..0] }
+    let wpr: u64 = s.cell_dirty_words_per_row
+    let start: u64 = row * wpr
+    let end: u64 = start + wpr
+    if end > s.cell_dirty.len() { return s.cell_dirty[0..0] }
+    s.cell_dirty[start..end]
+}
+
+/// Per-row plane dirty mask (`PLANE_GLYPH | PLANE_FG | PLANE_BG | PLANE_ATTR`) for active screen live `row`.
+pub fn Terminal.row_plane_dirty(t: Terminal, row: u64) -> u8 {
+    let s = active_screen(t)
+    if row >= s.plane_dirty.len() { return PLANE_NONE }
+    s.plane_dirty[row]
+}
+
+/// Cached 64-bit FNV-1a `(glyph_hash, full_hash)` for active screen live `row`.
+pub fn Terminal.row_hashes(mut t: Terminal, row: u64) -> (u64, u64) {
+    match t.modes.screen {
+        .Alternate => hooks_compute_row_hashes(mut t.alt, row),
+        .Primary => hooks_compute_row_hashes(mut t.primary, row),
+    }
+}
+
+/// Direct raw `[u64]` 8-byte cell slice for active screen live `row` (zero-copy borrow).
+pub fn Terminal.active_row_raw(t: Terminal, row: u64) -> [u64] {
+    let s = active_screen(t)
+    if row >= s.rows { return std.buf.slice<u64>(s.pages.pages[0u64].cells, 0u64, 0u64) }
+    let loc: RowLoc = s.pages.locate(s.live_abs_row(row))
+    std.buf.slice<u64>(s.pages.pages[loc.page_id.to_u64()].cells, loc.cell_off, loc.cell_off + s.cols)
+}
+
+/// Boundary-independent inline-TUI upward cursor reach (`max_touched_row - cursor_row + 1`).
+pub fn Terminal.upward_reach(t: Terminal) -> u64 {
+    active_screen(t).upward_reach
+}
+
+/// Reset inline-TUI upward cursor reach counters on active screen.
+pub fn Terminal.reset_upward_reach(mut t: Terminal) {
+    match t.modes.screen {
+        .Alternate => {
+            t.alt.upward_reach = 0u64
+            t.alt.max_touched_row = t.alt.cursor.row
+        },
+        .Primary => {
+            t.primary.upward_reach = 0u64
+            t.primary.max_touched_row = t.primary.cursor.row
+        },
+    }
+}

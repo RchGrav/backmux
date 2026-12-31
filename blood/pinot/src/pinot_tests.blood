@@ -1,0 +1,144 @@
+/// Deterministic pure-Blood test suite for `backmux.pinot` (Pinot v8 compression + Search v2).
+namespace backmux.pinot
+
+test "0 B silence, 0 B fake-damage suppression, and self-inverse forward/backward stepping" {
+    let t: vt.Terminal = vt.Terminal.new(6u64, 30u64)
+    t.enable_hooks(true)
+    let rec: PinotRecorder = PinotRecorder.new(6u16, 30u16)
+
+    // Beat 0: silent idle -> 0 B emitted
+    assert rec.record_beat(mut t, 0u64) == 0u64
+    assert rec.beats.len() == 0u64
+
+    // Beat 1: initial text -> Full Keyframe 1.0
+    t.feed_str("Line0\r\nLine1\r\nLine2\r\nLine3\r\nLine4\r\nLine5")
+    let b1: u64 = rec.record_beat(mut t, 1u64)
+    assert b1 > 0u64 && rec.beats.len() == 1u64
+    assert (rec.beats[0u64].flags & FLAG_KEYFRAME) != 0u8
+    assert rec.kf_major == 1u32 && rec.kf_minor == 0u32
+
+    // Beat 2: identical overwrite (fake damage) -> 0 B emitted!
+    t.feed_str("\x1b[1;1HLine0")
+    assert rec.record_beat(mut t, 2u64) == 0u64
+    assert rec.beats.len() == 1u64
+
+    // Beat 3: natural LF scroll -> SpatialRotate 0xF4
+    t.feed_str("\x1b[6;6H\r\nLine6")
+    let b3: u64 = rec.record_beat(mut t, 3u64)
+    assert b3 > 0u64 && rec.beats.len() == 2u64
+    assert rec.beats[1u64].ops[0u64] is .SpatialRotate { .. }
+
+    // Bidirectional PinotPlayer: step forward to beat 3, verify, then rewind back to beat 1 and 0!
+    let p: PinotPlayer = PinotPlayer.new(6u16, 30u16)
+    assert p.step_forward(rec.beats)?
+    let snap1: Vec<PinotCell> = Vec.with_capacity<PinotCell>(p.grid.len())
+    let i: u64 = 0u64
+    while i < p.grid.len() { snap1.push(p.grid[i]); i += 1u64 }
+    assert p.step_forward(rec.beats)?
+    // Matches recorder's current state cell-for-cell
+    let j: u64 = 0u64
+    while j < p.grid.len() {
+        assert p.grid[j] == rec.spatial_curr[j]
+        j += 1u64
+    }
+    // Rewind 1 beat -> exact snap1 restored!
+    assert p.step_backward(rec.beats)?
+    let k: u64 = 0u64
+    while k < p.grid.len() {
+        assert p.grid[k] == snap1[k]
+        k += 1u64
+    }
+    // Rewind to before beat 0 -> exact empty grid restored!
+    assert p.step_backward(rec.beats)?
+    let e: u64 = 0u64
+    while e < p.grid.len() {
+        assert p.grid[e] == PinotCell.empty()
+        e += 1u64
+    }
+}
+
+test "behavioral spinner 0 B steady state, slow-mo lookup, and immediate retirement" {
+    let gt: GlyphTable = GlyphTable.new()
+    let st: SpinnerTracker = SpinnerTracker.new()
+    let syms: [str; 4] = ["|", "/", "-", "\\"]
+    let promoted: u32 = 0u32
+    let step: u64 = 0u64
+    while step < 16u64 {
+        let s: str = syms[step % 4u64]
+        let gid: u32 = gt.intern(s)
+        let res: SpinnerStep = st.observe(mut gt, 0u8, 2u32, 0u32, 7u64, gid, s, step * 62_500u64)
+        match res {
+            .Promoted(sgid) => { promoted = sgid },
+            _ => {},
+        }
+        step += 1u64
+    }
+    assert promoted >= SLOT_GLYPH_BASE
+    // Subsequent matching frames absorb with 0 B!
+    let next_gid: u32 = gt.intern("|")
+    assert st.observe(mut gt, 0u8, 2u32, 0u32, 7u64, next_gid, "|", 16u64 * 62_500u64) is .AbsorbedZeroBytes
+    // Disruption by alphanumeric 'A' retires immediately!
+    let agid: u32 = gt.intern("A")
+    assert st.observe(mut gt, 0u8, 2u32, 0u32, 7u64, agid, "A", 17u64 * 62_500u64) is .Retired
+}
+
+test "Three-Zone chatline_floor, ClearHold fake-damage skip, FNV-1a 3-line seam, PNCH008 Zstd+PNBM, and strict v8 header" {
+    // 1. Chatbox heuristic anchors >= 5-row bottom spatial band
+    let t: vt.Terminal = vt.Terminal.new(12u64, 40u64)
+    t.enable_hooks(true)
+    t.feed_str("prose 1\r\nprose 2\r\n\x1b[8;1H----------------------------------------\r\n> prompt\r\n----------------------------------------\r\nstatus")
+    let z: ThreeZones = classify_zones(t, 0u64)
+    assert z.spatial_start <= 7u64 && z.total_rows - z.spatial_start >= 5u64
+
+    // 2. FNV-1a 3-line seam match
+    let hist: Vec<LineRecord> = [
+        LineRecord { id: 0u64, text: "alpha", spans: [], hard_newline: true, truncated: false, concealed_tail: "", hash64: fnv1a_64_str("alpha") },
+        LineRecord { id: 1u64, text: "beta", spans: [], hard_newline: true, truncated: false, concealed_tail: "", hash64: fnv1a_64_str("beta") },
+        LineRecord { id: 2u64, text: "gamma", spans: [], hard_newline: true, truncated: false, concealed_tail: "", hash64: fnv1a_64_str("gamma") },
+    ]
+    let inc: [str; 5] = ["alpha", "beta", "gamma", "delta", "epsilon"]
+    assert match_tail_seam(hist, inc) == 3u64
+
+    // 3. PNCH008 chunk Zstd seal + PNBM bitmap roundtrip + rotation policy
+    assert decide_chunk_action(2880u64, SPLIT_BYTES, false) is .SplitRemainder
+    assert decide_chunk_action(3400u64, SPLIT_BYTES * 2u64, false) is .KeepOpen
+    assert decide_chunk_action(0u64, MIN_ROTATE_BYTES - 1u64, true) is .KeepOpen
+    assert decide_chunk_action(0u64, MIN_ROTATE_BYTES, true) is .RotateAtBoundary
+
+    let raw_body: Vec<u8> = Vec.filled<u8>(2048u64, 65u8)
+    let bm: [u8; 4] = [0x01u8, 0x02u8, 0x04u8, 0x08u8]
+    let hdr: ChunkHeader = ChunkHeader { flags: 0u8, rows: 24u16, cols: 80u16, inherited: 0u16, active_thalt: 0u16, session: 42u64, ns: 1000u64, window: 0u64, index: 0u32, base: 0u32 }
+    let sealed: Vec<u8> = seal_pnch008(hdr, raw_body, bm)
+    assert sealed.len() < raw_body.len()
+    let dec: DecodedChunk = decode_pnch008(sealed)?
+    assert dec.body.len() == 2048u64 && dec.bitmap.len() == 4u64 && dec.bitmap[2u64] == 0x04u8
+
+    // 4. Strict v8 header rejects legacy version 7 with traceable UnsupportedVersion
+    let bad_hdr: [u8; 9] = [80u8, 73u8, 78u8, 79u8, 84u8, 48u8, 48u8, 50u8, 7u8]
+    let saw_ver: bool = false
+    let _ = check_pinot_header(bad_hdr) catch {
+        e => {
+            if e.kind is .UnsupportedVersion && e.expected == 8u64 && e.actual == 7u64 { saw_ver = true }
+            0u64
+        }
+    }
+    assert saw_ver
+}
+
+test "Search v2: strip_ansi_inline, FNV-32 #dur & digit preservation, 0.85^2 cosine SlidingDedup" {
+    assert strip_ansi_inline("hel\x1b[31mlo\x1b[0m world") == "hello world"
+
+    // Spinner/timer churn collapses into 1 settled span
+    let sd: SlidingDedup = SlidingDedup.new()
+    sd.push(100u64, 200u64, 1u64, "Building crate target alpha 1s")
+    sd.push(200u64, 300u64, 2u64, "Building crate target alpha 2s")
+    sd.push(300u64, 400u64, 3u64, "Building crate target alpha 350ms")
+    let spans: Vec<SearchHitSpan> = sd.drain_all()
+    assert spans.len() == 1u64
+    assert spans[0u64].start_ns == 100u64 && spans[0u64].end_ns == 400u64
+
+    // Single-digit numbered steps stay distinct ('1' vs '2' preserved!)
+    let p1: Vec<u32> = dedup_profile("Step 1")
+    let p2: Vec<u32> = dedup_profile("Step 2")
+    assert !similar_dedup(p1, p2)
+}

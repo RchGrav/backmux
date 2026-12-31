@@ -295,7 +295,6 @@ dependencies = [
  "monty",
  "monty-types",
  "png",
- "resvg",
  "serde_json",
  "unicode-width",
 ]

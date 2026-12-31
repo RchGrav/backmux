@@ -1,0 +1,82 @@
+/// Bounded peer/agent `chat` inbox & channel hub (`caps: []`) supporting direct
+/// `@11A` / `@agent` targeting, `#general` channels, ticket cross-references, and
+/// unread sequence slicing.
+namespace backmux.todo
+
+pub const MAX_CHAT_HISTORY: u64 = 2048u64
+
+pub struct ChatMessage {
+    pub seq: u64,
+    pub sender: str,
+    pub recipient: str,
+    pub channel: str,
+    pub body: str,
+    pub ticket_ref: Option<u64>,
+    pub sent_ms: u64,
+}
+
+pub struct ChatHub {
+    pub next_seq: u64 = 1u64,
+    pub messages: Vec<ChatMessage>,
+}
+
+pub fn ChatHub.new() -> ChatHub {
+    ChatHub {
+        messages: Vec.new<ChatMessage>(),
+    }
+}
+
+pub struct ChatPost {
+    pub sender: str,
+    pub recipient: str,
+    pub channel: str,
+    pub body: str,
+    pub ticket_ref: Option<u64>,
+    pub sent_ms: u64,
+}
+
+pub fn ChatHub.post(mut h: ChatHub, msg: ChatPost) -> u64 fails { Error } {
+    if msg.body.len() == 0u64 {
+        fail todo_err(5007u16, .EmptyMessage, 0u64, 0u64)
+    }
+    let seq: u64 = h.next_seq
+    h.next_seq += 1u64
+    if h.messages.len() >= MAX_CHAT_HISTORY {
+        let old: Vec<ChatMessage> = std.mem.take(mut h.messages)
+        let kept: Vec<ChatMessage> = Vec.with_capacity<ChatMessage>(MAX_CHAT_HISTORY)
+        let i: u64 = 0u64
+        for m in move old {
+            if i > 0u64 { kept.push(move m) }
+            i += 1u64
+        }
+        h.messages = move kept
+    }
+    h.messages.push(ChatMessage {
+        seq,
+        sender: msg.sender.clone(),
+        recipient: msg.recipient.clone(),
+        channel: msg.channel.clone(),
+        body: msg.body.clone(),
+        ticket_ref: msg.ticket_ref,
+        sent_ms: msg.sent_ms,
+    })
+    seq
+}
+
+/// Return unread message sequence numbers addressed to `recipient` (or broadcast `"*"`)
+/// with `seq > since_seq`.
+pub fn ChatHub.unread_for(h: ChatHub, recipient: str, since_seq: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new<u64>()
+    let i: u64 = 0u64
+    while i < h.messages.len() {
+        let m_seq: u64 = h.messages[i].seq
+        if m_seq > since_seq {
+            let r: str = h.messages[i].recipient
+            if r == recipient || r == "*" || r.len() == 0u64 {
+                out.push(m_seq)
+            }
+        }
+        i += 1u64
+    }
+    out
+}

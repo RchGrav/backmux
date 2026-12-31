@@ -1,0 +1,39 @@
+/// Unit tests for the clean-room diagnostic PNG renderer (`backmux.screen`).
+namespace backmux.screen
+
+test "diagnostic png renders valid signature, ruler, cyan mouse reticle and footer" {
+    let sc: Screen = Screen.new(8i64, 30i64)
+    sc.feed(std.bytes.of_str("Hello Backmux \u{256D}\u{2500}\u{256E} \u{280F}\r\nLine 2"))
+    let snap: Snapshot = sc.snapshot()
+    snap.meta.has_mouse = true
+    snap.meta.mouse_row = 1u16
+    snap.meta.mouse_col = 4u16
+
+    let opts: RenderOptions = RenderOptions { ruler: true, mouse_marker: true, footer: true, scale: 1u32 }
+    let fb: Framebuffer = render_snapshot_rgb(snap, opts, FontAtlas.empty())
+    assert fb.w > 240u64 && fb.h > 128u64
+
+    // Verify cyan mouse targeting reticle pixel (`#00e5ff`) is drawn around (col 4, row 1)
+    let found_cyan: bool = false
+    let found_red: bool = false
+    let y: u64 = 0u64
+    while y < fb.h {
+        let base: u64 = y * (fb.w * 3u64 + 1u64) + 1u64
+        let x: u64 = 0u64
+        while x < fb.w {
+            let r: u8 = fb.px[base + x * 3u64]
+            let g: u8 = fb.px[base + x * 3u64 + 1u64]
+            let b: u8 = fb.px[base + x * 3u64 + 2u64]
+            if r == 0x00u8 && g == 0xE5u8 && b == 0xFFu8 { found_cyan = true }
+            if r == 0xFFu8 && g == 0x3Bu8 && b == 0x30u8 { found_red = true }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    assert found_cyan
+    assert found_red
+
+    let png: Vec<u8> = render_snapshot_png(snap, opts, FontAtlas.empty())
+    assert png.len() > 100u64
+    assert png[0u64] == 0x89u8 && png[1u64] == 80u8 && png[2u64] == 78u8 && png[3u64] == 71u8
+}

@@ -1,0 +1,231 @@
+/// Zero-Friction Guided Networking Engine (`SPEC.md` §8.6):
+/// 1. Localhost zero-config (`127.0.0.1` / `::1`)
+/// 2. Bluetooth-simple LAN `SPAKE2+` pairing (`BMX-XXXX-XXXX`)
+/// 3. Recommended Easy Internet Route: exposed public IPv4/IPv6 + automated short-lease
+///    (~6-day / 144h) IP ACME TLS certificates (zero DNS domain required)
+/// 4. Guided router port-forwarding & copy-pasteable HAProxy (`mode tcp` / `mode http` WSS)
+namespace backmux.shim
+
+pub const SHORT_LEASE_ACME_HOURS: u64 = 144u64
+pub const SHORT_LEASE_RENEW_HOURS: u64 = 96u64
+
+@derive(Copy, Eq, Hash, Show)
+pub enum NetRoute {
+    LocalhostZeroConfig,
+    LanSpake2Pairing,
+    ExposedIpShortLeaseAcme,
+    HaProxyReverseProxy,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum IpKind {
+    Ipv4,
+    Ipv6,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum HaProxyMode {
+    TcpPassthrough,
+    HttpWssTerminate,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct NetProfile {
+    pub needs_internet: bool,
+    pub behind_existing_lb: bool,
+    pub same_lan_only: bool,
+}
+
+/// Recommend the lowest-friction connectivity route.
+/// For direct internet access without an existing load balancer, recommends
+/// `ExposedIpShortLeaseAcme` (exposed public IP + automated 6-day IP ACME TLS, no domain needed).
+pub fn recommend_net_route(profile: NetProfile) -> NetRoute {
+    if !profile.needs_internet {
+        if profile.same_lan_only { return .LanSpake2Pairing }
+        return .LocalhostZeroConfig
+    }
+    if profile.behind_existing_lb {
+        return .HaProxyReverseProxy
+    }
+    .ExposedIpShortLeaseAcme
+}
+
+priv fn is_hex_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+/// Strict IPv4 or IPv6 literal parser (rejects hostnames or malformed strings).
+pub fn parse_public_ip_literal(ip: str) -> IpKind fails { Error } {
+    if ip.len() < 2u64 || ip.len() > 45u64 {
+        fail shim_err(4020u16, .InvalidIpLiteral, 0u64, 4u64, ip.len())
+    }
+    let has_colon: bool = false
+    let has_dot: bool = false
+    let i: u64 = 0u64
+    while i < ip.len() {
+        let b: u8 = ip.byte(i)
+        if b == 58u8 { has_colon = true }
+        if b == 46u8 { has_dot = true }
+        i += 1u64
+    }
+    if has_colon {
+        // Validate IPv6 hex/colon groups
+        let colons: u64 = 0u64
+        let group_len: u64 = 0u64
+        let k: u64 = 0u64
+        while k < ip.len() {
+            let b: u8 = ip.byte(k)
+            if b == 58u8 {
+                colons += 1u64
+                group_len = 0u64
+            } else if is_hex_byte(b) {
+                group_len += 1u64
+                if group_len > 4u64 {
+                    fail shim_err(4021u16, .InvalidIpLiteral, 0u64, 4u64, group_len)
+                }
+            } else {
+                fail shim_err(4022u16, .InvalidIpLiteral, 0u64, 58u64, b.to_u64())
+            }
+            k += 1u64
+        }
+        if colons < 2u64 || colons > 7u64 {
+            fail shim_err(4023u16, .InvalidIpLiteral, 0u64, 2u64, colons)
+        }
+        return .Ipv6
+    }
+    if !has_dot {
+        fail shim_err(4024u16, .InvalidIpLiteral, 0u64, 46u64, 0u64)
+    }
+    // Strict IPv4 dotted-quad (4 octets, 0..=255)
+    let octets: u64 = 0u64
+    let val: u64 = 0u64
+    let digits: u64 = 0u64
+    let p: u64 = 0u64
+    while p <= ip.len() {
+        let end: bool = p == ip.len()
+        let b: u8 = if end { 46u8 } else { ip.byte(p) }
+        if b == 46u8 {
+            if digits == 0u64 || val > 255u64 {
+                fail shim_err(4025u16, .InvalidIpLiteral, 0u64, 255u64, val)
+            }
+            octets += 1u64
+            val = 0u64
+            digits = 0u64
+        } else if b >= 48u8 && b <= 57u8 {
+            val = val * 10u64 + (b - 48u8).to_u64()
+            digits += 1u64
+            if digits > 3u64 {
+                fail shim_err(4026u16, .InvalidIpLiteral, 0u64, 3u64, digits)
+            }
+        } else {
+            fail shim_err(4027u16, .InvalidIpLiteral, 0u64, 48u64, b.to_u64())
+        }
+        p += 1u64
+    }
+    if octets != 4u64 {
+        fail shim_err(4028u16, .InvalidIpLiteral, 0u64, 4u64, octets)
+    }
+    .Ipv4
+}
+
+pub struct ShortLeaseAcmePlan {
+    pub public_ip: str,
+    pub ip_kind: IpKind,
+    pub https_url: str,
+    pub http01_listen: str,
+    pub https_listen: str,
+    pub lease_hours: u64,
+    pub renew_after_hours: u64,
+    pub probe_url: str,
+    pub steps: Vec<str>,
+}
+
+/// Build the recommended easy internet plan: exposed IP + automated 6-day short-lease IP ACME TLS.
+pub fn plan_exposed_ip_short_lease_acme(
+    public_ip: str,
+    external_https_port: u16,
+    local_https_port: u16,
+    local_http01_port: u16,
+) -> ShortLeaseAcmePlan fails { Error } {
+    let kind: IpKind = parse_public_ip_literal(public_ip)?
+    if external_https_port == 0u16 || local_https_port == 0u16 || local_http01_port == 0u16 {
+        fail shim_err(4030u16, .InvalidPort, 0u64, 1u64, 0u64)
+    }
+    if external_https_port == 80u16 {
+        fail shim_err(4031u16, .ReservedHttp01Port, 0u64, 443u64, 80u64)
+    }
+    let host_fmt: str = match kind {
+        .Ipv4 => public_ip.clone(),
+        .Ipv6 => "[${public_ip}]",
+    }
+    let https_url: str = if external_https_port == 443u16 {
+        "https://${host_fmt}"
+    } else {
+        "https://${host_fmt}:${external_https_port}"
+    }
+    let http01_listen: str = match kind {
+        .Ipv4 => "0.0.0.0:${local_http01_port}",
+        .Ipv6 => "[::]:${local_http01_port}",
+    }
+    let https_listen: str = match kind {
+        .Ipv4 => "0.0.0.0:${local_https_port}",
+        .Ipv6 => "[::]:${local_https_port}",
+    }
+    let probe_url: str = "http://${host_fmt}/.well-known/backmux-http01"
+    let steps: Vec<str> = Vec.new<str>()
+    steps.push("1. Forward public TCP 80 -> ${http01_listen} for automated short-lease IP ACME HTTP-01.")
+    steps.push("2. Forward public TCP ${external_https_port} -> ${https_listen} for HTTPS + WSS shim transport.")
+    steps.push("3. Verify external probe ${probe_url} returns Backmux HTTP-01.")
+    steps.push("4. Short-lease IP TLS cert (${SHORT_LEASE_ACME_HOURS}h) renews automatically at ${SHORT_LEASE_RENEW_HOURS}h.")
+    steps.push("5. Connect clients directly to ${https_url} (no DNS domain required).")
+
+    ShortLeaseAcmePlan {
+        public_ip: public_ip.clone(),
+        ip_kind: kind,
+        https_url,
+        http01_listen,
+        https_listen,
+        lease_hours: SHORT_LEASE_ACME_HOURS,
+        renew_after_hours: SHORT_LEASE_RENEW_HOURS,
+        probe_url,
+        steps: move steps,
+    }
+}
+
+/// Generate a copy-pasteable `haproxy.cfg` snippet for either end-to-end TLS passthrough
+/// (`mode tcp`) or TLS-terminated HTTP/WebSocket upgrade (`mode http` with long `timeout tunnel`).
+pub fn generate_haproxy_config(
+    mode: HaProxyMode,
+    public_host_or_ip: str,
+    frontend_port: u16,
+    backend_port: u16,
+) -> str fails { Error } {
+    if frontend_port == 0u16 || backend_port == 0u16 {
+        fail shim_err(4032u16, .InvalidPort, 0u64, 1u64, 0u64)
+    }
+    match mode {
+        .TcpPassthrough => {
+            "# Backmux HAProxy TLS Passthrough (${public_host_or_ip})\nfrontend backmux_tls_in\n    bind *:${frontend_port}\n    mode tcp\n    option tcplog\n    timeout client 3600s\n    default_backend backmux_shim_tls\n\nbackend backmux_shim_tls\n    mode tcp\n    timeout server 3600s\n    timeout tunnel 3600s\n    server shim1 127.0.0.1:${backend_port} check\n"
+        },
+        .HttpWssTerminate => {
+            "# Backmux HAProxy HTTPS + WSS Upgrade (${public_host_or_ip})\nfrontend backmux_https_in\n    bind *:${frontend_port} ssl crt /etc/haproxy/certs/backmux.pem alpn h2,http/1.1\n    mode http\n    http-request set-header X-Forwarded-Proto https\n    acl is_ws hdr(Upgrade) -i websocket\n    timeout client 3600s\n    default_backend backmux_shim_http\n\nbackend backmux_shim_http\n    mode http\n    option http-server-close\n    timeout server 3600s\n    timeout tunnel 3600s\n    server shim1 127.0.0.1:${backend_port} check\n"
+        },
+    }
+}
+
+/// Deterministic human-friendly Bluetooth-simple LAN `SPAKE2+` pairing code (`BMX-XXXX-XXXX`).
+pub fn format_lan_pairing_code(seed64: u64) -> str {
+    let alphabet: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(13u64)
+    out.push_str("BMX-")
+    let v: u64 = seed64
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if i == 4u64 { out.push_byte(45u8) }
+        let idx: u64 = v & 31u64
+        out.push_byte(alphabet.byte(idx))
+        v = v >> 5u64
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}

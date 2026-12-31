@@ -1,0 +1,421 @@
+/// Complete pure-Blood port of `crates/backmux-app/src/float_mgr.rs` & `float_shelf.rs`:
+/// Stationary 9-slot floating window manager (`Chat`, `Window Panel`, `Terminal zones`,
+/// `Zoom bar`, `Todo`, `Agents`, `Server`, `Launch Agent`, `Records`), pointer grabs,
+/// cubic ease-out unshelve/shelve motion, and `Shelf (N)` popup state (`caps: []`).
+/// Invariant: pane focus changes NEVER auto-dodge or auto-shelve open windows.
+namespace backmux.console
+
+pub const HOST_FLOAT_COUNT: u64 = 9u64
+pub const HOST_FLOAT_NONE: u8 = 0xFFu8
+
+pub const HF_OPEN: u8 = 1u8 << 0u8
+pub const HF_PINNED: u8 = 1u8 << 1u8
+pub const HF_SHELVED: u8 = 1u8 << 2u8
+pub const HF_AUTO_SHELVED: u8 = 1u8 << 3u8
+pub const HF_DODGED: u8 = 1u8 << 4u8
+pub const HF_PLACED: u8 = 1u8 << 5u8
+pub const HF_MOVING: u8 = 1u8 << 6u8
+
+pub const HFP_NONE: u8 = 0u8
+pub const HFP_TITLE: u8 = 1u8
+pub const HFP_PIN: u8 = 2u8
+pub const HFP_SHELVE: u8 = 3u8
+pub const HFP_CLOSE: u8 = 4u8
+pub const HFP_BODY: u8 = 5u8
+pub const HFP_RESIZE: u8 = 6u8
+
+pub const HFE_NONE: u8 = 0u8
+pub const HFE_TOOK: u8 = 1u8
+pub const HFE_CLOSED: u8 = 2u8
+pub const HFE_PINNED: u8 = 3u8
+pub const HFE_SHELVED: u8 = 4u8
+
+priv const GRAB_NONE: u8 = 0u8
+priv const GRAB_MOVE: u8 = 1u8
+priv const GRAB_RESIZE: u8 = 2u8
+priv const GRAB_PIN: u8 = 3u8
+priv const GRAB_SHELVE: u8 = 4u8
+priv const GRAB_CLOSE: u8 = 5u8
+
+pub fn host_float_label(id: u8) -> str {
+    match id {
+        0u8 => "Chat",
+        1u8 => "Window Panel",
+        2u8 => "Terminal zones",
+        3u8 => "Zoom bar",
+        4u8 => "Todo",
+        5u8 => "Agents",
+        6u8 => "Server",
+        7u8 => "Launch Agent",
+        8u8 => "Records",
+        _ => "Window",
+    }
+}
+
+priv fn hclamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+priv fn hclamp_rect(x: i32, y: i32, w: i32, h: i32, rows: i32, cols: i32) -> (i16, i16, u16, u16) {
+    let max_c: i32 = hclamp_i32(cols, 1i32, 32767i32)
+    let max_r: i32 = hclamp_i32(rows, 1i32, 32767i32)
+    let fw: i32 = hclamp_i32(w, 1i32, max_c)
+    let fh: i32 = hclamp_i32(h, 1i32, max_r)
+    let fx: i32 = hclamp_i32(x, 0i32, if max_c > fw { max_c - fw } else { 0i32 })
+    let fy: i32 = hclamp_i32(y, 0i32, if max_r > fh { max_r - fh } else { 0i32 })
+    (fx.to_i16(), fy.to_i16(), fw.to_u16(), fh.to_u16())
+}
+
+priv fn hround_i16(v: f64) -> i16 {
+    if v >= 0.0f64 { (v + 0.5f64).floor().to_i16() } else { (v - 0.5f64).ceil().to_i16() }
+}
+
+priv fn hround_u16_min(v: f64, lo: u16) -> u16 {
+    let r: i64 = if v >= 0.0f64 { (v + 0.5f64).floor().to_i64() } else { 0i64 }
+    if r < lo.to_i64() { lo } else if r > 65535i64 { 65535u16 } else { r.to_u16() }
+}
+
+@derive(Copy, Eq, Show)
+pub struct HostFloatWin {
+    pub flags: u8 = 0u8,
+    pub grab: u8 = GRAB_NONE,
+    pub ux: i16 = 0i16,
+    pub uy: i16 = 0i16,
+    pub uw: u16 = 0u16,
+    pub uh: u16 = 0u16,
+    pub x: i16 = 0i16,
+    pub y: i16 = 0i16,
+    pub w: u16 = 0u16,
+    pub h: u16 = 0u16,
+    pub fx: i16 = 0i16,
+    pub fy: i16 = 0i16,
+    pub fw: u16 = 0u16,
+    pub fh: u16 = 0u16,
+    pub min_w: u16 = 0u16,
+    pub min_h: u16 = 0u16,
+    pub grab_dx: i16 = 0i16,
+    pub grab_dy: i16 = 0i16,
+    pub move_start_ms: i64 = 0i64,
+}
+
+pub fn HostFloatWin.has(w: HostFloatWin, flag: u8) -> bool { (w.flags & flag) != 0u8 }
+
+pub fn HostFloatWin.set_flag(mut w: HostFloatWin, flag: u8, on: bool) {
+    if on { w.flags = w.flags | flag } else { w.flags = w.flags & (~flag) }
+}
+
+pub fn HostFloatWin.open_at(mut w: HostFloatWin, x: i16, y: i16, ww: u16, hh: u16, min_w: u16, min_h: u16) {
+    if !w.has(HF_PLACED) {
+        w.ux = x; w.uy = y; w.uw = ww; w.uh = hh
+    }
+    w.set_flag(HF_OPEN, true)
+    w.set_flag(HF_SHELVED | HF_AUTO_SHELVED | HF_DODGED | HF_MOVING, false)
+    w.min_w = min_w
+    w.min_h = min_h
+    w.grab = GRAB_NONE
+    w.x = w.ux
+    w.y = w.uy
+    w.w = if w.uw > 0u16 { w.uw } else { ww }
+    w.h = if w.uh > 0u16 { w.uh } else { hh }
+}
+
+pub fn HostFloatWin.target_rect(w: HostFloatWin, rows: u16, cols: u16) -> (i16, i16, u16, u16) {
+    let tw: u16 = if w.uw > 0u16 { w.uw } else { w.w }
+    let th: u16 = if w.uh > 0u16 { w.uh } else { w.h }
+    hclamp_rect(w.ux.to_i32(), w.uy.to_i32(), tw.to_i32(), th.to_i32(), rows.to_i32(), cols.to_i32())
+}
+
+pub fn HostFloatWin.fit(mut w: HostFloatWin, ww: u16, hh: u16, rows: u16, cols: u16) {
+    if w.has(HF_MOVING) { return }
+    let tw: u16 = if w.uw > 0u16 && w.min_w > 0u16 { w.uw } else { ww }
+    let th: u16 = if w.uh > 0u16 && w.min_h > 0u16 { w.uh } else { hh }
+    let (fx, fy, fw, fh) = hclamp_rect(w.ux.to_i32(), w.uy.to_i32(), tw.to_i32(), th.to_i32(), rows.to_i32(), cols.to_i32())
+    w.x = fx; w.y = fy; w.w = fw; w.h = fh
+}
+
+pub fn HostFloatWin.part_at(w: HostFloatWin, row: i16, col: i16) -> u8 {
+    if !w.has(HF_OPEN) || w.has(HF_SHELVED) { return HFP_NONE }
+    let r: i32 = row.to_i32()
+    let c: i32 = col.to_i32()
+    let x: i32 = w.x.to_i32()
+    let y: i32 = w.y.to_i32()
+    let ww: i32 = w.w.to_i32()
+    let hh: i32 = w.h.to_i32()
+    if r < y || r >= y + hh || c < x || c >= x + ww { return HFP_NONE }
+    if r > y {
+        if w.min_w > 0u16 && w.min_h > 0u16 && r == y + hh - 1i32 && c >= x + ww - 2i32 {
+            return HFP_RESIZE
+        }
+        return HFP_BODY
+    }
+    if ww >= 28i32 {
+        if c >= x + ww - 3i32 { return HFP_CLOSE }
+        if c >= x + ww - 6i32 { return HFP_SHELVE }
+        if c >= x + ww - 9i32 { return HFP_PIN }
+        return HFP_TITLE
+    }
+    if ww >= 16i32 {
+        if c >= x + ww - 2i32 { return HFP_CLOSE }
+        if c >= x + ww - 4i32 { return HFP_SHELVE }
+        if c >= x + ww - 6i32 { return HFP_PIN }
+        return HFP_TITLE
+    }
+    if c >= x + ww - 3i32 { return HFP_CLOSE }
+    HFP_TITLE
+}
+
+pub fn HostFloatWin.pointer(
+    mut w: HostFloatWin,
+    b: u8,
+    row: i16,
+    col: i16,
+    release: bool,
+    rows: u16,
+    cols: u16,
+) -> u8 {
+    let motion: bool = (b & 32u8) != 0u8
+    let wheel: bool = (b & 64u8) != 0u8
+    if wheel { return HFE_NONE }
+    if w.grab == GRAB_NONE {
+        if motion || release { return HFE_NONE }
+        let part: u8 = w.part_at(row, col)
+        if part == HFP_RESIZE && (b & 3u8) == 0u8 {
+            w.grab = GRAB_RESIZE
+            w.grab_dx = (w.x.to_i32() + w.w.to_i32() - 1i32 - col.to_i32()).to_i16()
+            return HFE_TOOK
+        }
+        if part == HFP_CLOSE { w.grab = GRAB_CLOSE }
+        else if part == HFP_SHELVE { w.grab = GRAB_SHELVE }
+        else if part == HFP_PIN { w.grab = GRAB_PIN }
+        else if part == HFP_TITLE { w.grab = GRAB_MOVE }
+        else { return HFE_NONE }
+        w.grab_dx = (col.to_i32() - w.x.to_i32()).to_i16()
+        w.grab_dy = (row.to_i32() - w.y.to_i32()).to_i16()
+        return HFE_TOOK
+    }
+    if motion && w.grab == GRAB_RESIZE {
+        let max_w: i32 = if cols.to_i32() - w.x.to_i32() > 1i32 { cols.to_i32() - w.x.to_i32() } else { 1i32 }
+        let max_h: i32 = if rows.to_i32() - w.y.to_i32() > 1i32 { rows.to_i32() - w.y.to_i32() } else { 1i32 }
+        let nw: u16 = hclamp_i32(col.to_i32() - w.x.to_i32() + 1i32 + w.grab_dx.to_i32(), w.min_w.to_i32(), max_w).to_u16()
+        let nh: u16 = hclamp_i32(row.to_i32() - w.y.to_i32() + 1i32, w.min_h.to_i32(), max_h).to_u16()
+        w.uw = nw; w.uh = nh; w.ux = w.x; w.uy = w.y
+        w.set_flag(HF_DODGED | HF_MOVING, false)
+        w.set_flag(HF_PLACED, true)
+        w.fit(nw, nh, rows, cols)
+    } else if motion && w.grab == GRAB_MOVE {
+        let (fx, fy, fw, fh) = hclamp_rect(
+            col.to_i32() - w.grab_dx.to_i32(),
+            row.to_i32() - w.grab_dy.to_i32(),
+            w.w.to_i32(),
+            w.h.to_i32(),
+            rows.to_i32(),
+            cols.to_i32(),
+        )
+        w.ux = fx; w.uy = fy; w.x = fx; w.y = fy; w.w = fw; w.h = fh
+        w.set_flag(HF_DODGED | HF_MOVING, false)
+        w.set_flag(HF_PLACED, true)
+    } else if release {
+        let part: u8 = w.part_at(row, col)
+        let g: u8 = w.grab
+        w.grab = GRAB_NONE
+        if g == GRAB_CLOSE && part == HFP_CLOSE {
+            w.set_flag(HF_OPEN | HF_SHELVED | HF_DODGED | HF_MOVING, false)
+            return HFE_CLOSED
+        }
+        if g == GRAB_PIN && part == HFP_PIN {
+            let pinned: bool = !w.has(HF_PINNED)
+            w.set_flag(HF_PINNED, pinned)
+            if pinned { w.set_flag(HF_DODGED | HF_MOVING, false) }
+            return HFE_PINNED
+        }
+        if g == GRAB_SHELVE && part == HFP_SHELVE {
+            w.set_flag(HF_SHELVED, true)
+            w.set_flag(HF_AUTO_SHELVED | HF_DODGED | HF_MOVING, false)
+            return HFE_SHELVED
+        }
+        return HFE_TOOK
+    }
+    HFE_TOOK
+}
+
+@derive(Copy, Eq, Show)
+pub struct ShelveFx {
+    pub active: bool = false,
+    pub fx: i16 = 0i16,
+    pub fy: i16 = 0i16,
+    pub fw: u16 = 0u16,
+    pub fh: u16 = 0u16,
+    pub start_ms: i64 = 0i64,
+}
+
+pub struct HostFloatMgr {
+    pub wins: Vec<HostFloatWin>,
+    pub shelf_anchor_x: i16 = 1i16,
+    pub bar_row: u16 = 23u16,
+    pub last_cols: u16 = 80u16,
+    pub last_rows: u16 = 23u16,
+    pub shelve_fx: ShelveFx = ShelveFx {},
+    pub shelf_sel: u8 = 0u8,
+    pub shelf_open: bool = false,
+}
+
+pub fn HostFloatMgr.new() -> HostFloatMgr {
+    HostFloatMgr { wins: Vec.filled<HostFloatWin>(HOST_FLOAT_COUNT, HostFloatWin {}) }
+}
+
+pub fn HostFloatMgr.shelf_ids(m: HostFloatMgr) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(HOST_FLOAT_COUNT)
+    let i: u64 = 0u64
+    while i < HOST_FLOAT_COUNT {
+        let w: HostFloatWin = m.wins[i]
+        if w.has(HF_OPEN) && w.has(HF_SHELVED) { out.push(i.to_u8()) }
+        i += 1u64
+    }
+    out
+}
+
+pub fn HostFloatMgr.on_pane_focus(mut m: HostFloatMgr, arows: u16, tcols: u16) -> bool {
+    m.last_rows = arows
+    m.last_cols = tcols
+    m.bar_row = arows
+    false
+}
+
+pub fn HostFloatMgr.step(mut m: HostFloatMgr, id: u8, now_ms: i64, motion_ms: f64) -> (bool, i16, i16, u16, u16) {
+    if id.to_u64() >= HOST_FLOAT_COUNT { return (false, 0i16, 0i16, 0u16, 0u16) }
+    let rows: u16 = if m.last_rows > 0u16 { m.last_rows } else { 1u16 }
+    let cols: u16 = if m.last_cols > 0u16 { m.last_cols } else { 1u16 }
+    let idx: u64 = id.to_u64()
+    let win: HostFloatWin = m.wins[idx]
+    let (tx, ty, tw, th) = win.target_rect(rows, cols)
+    let animating: bool = false
+    if win.has(HF_MOVING) && motion_ms > 0.0f64 {
+        let t: f64 = (now_ms - win.move_start_ms).to_f64() / motion_ms
+        if t >= 1.0f64 {
+            win.set_flag(HF_MOVING, false)
+            win.x = tx; win.y = ty; win.w = tw; win.h = th
+        } else {
+            let tc: f64 = if t < 0.0f64 { 0.0f64 } else { t }
+            let omt: f64 = 1.0f64 - tc
+            let e: f64 = 1.0f64 - omt * omt * omt
+            win.x = hround_i16(win.fx.to_f64() + (tx - win.fx).to_f64() * e)
+            win.y = hround_i16(win.fy.to_f64() + (ty - win.fy).to_f64() * e)
+            win.w = hround_u16_min(win.fw.to_f64() + (tw.to_f64() - win.fw.to_f64()) * e, 1u16)
+            win.h = hround_u16_min(win.fh.to_f64() + (th.to_f64() - win.fh.to_f64()) * e, 1u16)
+            animating = true
+        }
+    } else if win.has(HF_MOVING) {
+        win.set_flag(HF_MOVING, false)
+        win.x = tx; win.y = ty; win.w = tw; win.h = th
+    }
+    m.wins[idx] = win
+    (animating, win.x, win.y, win.w, win.h)
+}
+
+pub fn HostFloatMgr.shelve_anim(mut m: HostFloatMgr, now_ms: i64, motion_ms: f64) -> (bool, i16, i16, u16, u16) {
+    if !m.shelve_fx.active { return (false, 0i16, 0i16, 0u16, 0u16) }
+    if m.shelve_fx.start_ms == 0i64 { m.shelve_fx.start_ms = now_ms }
+    if motion_ms <= 0.0f64 || now_ms < m.shelve_fx.start_ms {
+        m.shelve_fx.active = false
+        return (false, 0i16, 0i16, 0u16, 0u16)
+    }
+    let t: f64 = (now_ms - m.shelve_fx.start_ms).to_f64() / motion_ms
+    if t >= 1.0f64 {
+        m.shelve_fx.active = false
+        return (false, 0i16, 0i16, 0u16, 0u16)
+    }
+    let tc: f64 = if t < 0.0f64 { 0.0f64 } else { t }
+    let omt: f64 = 1.0f64 - tc
+    let e: f64 = 1.0f64 - omt * omt * omt
+    let tx: i16 = if m.shelf_anchor_x > 1i16 { m.shelf_anchor_x } else { 1i16 }
+    let ty: i16 = if m.bar_row > 0u16 { (m.bar_row - 1u16).to_i16() } else { 0i16 }
+    let ox: i16 = hround_i16(m.shelve_fx.fx.to_f64() + (tx - m.shelve_fx.fx).to_f64() * e)
+    let oy: i16 = hround_i16(m.shelve_fx.fy.to_f64() + (ty - m.shelve_fx.fy).to_f64() * e)
+    let ow: u16 = hround_u16_min(m.shelve_fx.fw.to_f64() + (10.0f64 - m.shelve_fx.fw.to_f64()) * e, 3u16)
+    let oh: u16 = hround_u16_min(m.shelve_fx.fh.to_f64() + (2.0f64 - m.shelve_fx.fh.to_f64()) * e, 2u16)
+    (true, ox, oy, ow, oh)
+}
+
+pub fn HostFloatMgr.shelve(mut m: HostFloatMgr, id: u8) {
+    if id.to_u64() >= HOST_FLOAT_COUNT { return }
+    let idx: u64 = id.to_u64()
+    let w: HostFloatWin = m.wins[idx]
+    if w.has(HF_OPEN) {
+        if !w.has(HF_SHELVED) {
+            m.shelve_fx = ShelveFx { active: true, fx: w.x, fy: w.y, fw: w.w, fh: w.h, start_ms: 0i64 }
+        }
+        w.set_flag(HF_SHELVED, true)
+        w.set_flag(HF_AUTO_SHELVED | HF_DODGED | HF_MOVING, false)
+        m.wins[idx] = w
+    }
+}
+
+pub fn HostFloatMgr.unshelve(mut m: HostFloatMgr, id: u8, now_ms: i64) {
+    if id.to_u64() >= HOST_FLOAT_COUNT { return }
+    let idx: u64 = id.to_u64()
+    let ax: i16 = if m.shelf_anchor_x > 1i16 { m.shelf_anchor_x } else { 1i16 }
+    let ay: i16 = if m.bar_row > 2u16 { (m.bar_row - 2u16).to_i16() } else { 0i16 }
+    let w: HostFloatWin = m.wins[idx]
+    if w.has(HF_OPEN) && w.has(HF_SHELVED) {
+        w.fx = ax; w.fy = ay; w.fw = 12u16; w.fh = 2u16
+        w.x = ax; w.y = ay
+        w.set_flag(HF_SHELVED | HF_AUTO_SHELVED | HF_DODGED, false)
+        w.set_flag(HF_MOVING, true)
+        w.move_start_ms = now_ms
+        m.wins[idx] = w
+    }
+}
+
+pub fn HostFloatMgr.shelf_place(m: HostFloatMgr, arows: u16, tcols: u16) -> (u16, u16, u16, u16) {
+    let ids: Vec<u8> = m.shelf_ids()
+    let count: u16 = if ids.len() > 0u64 { ids.len().to_u16() } else { 1u16 }
+    let tc: u16 = if tcols > 0u16 { tcols } else { 1u16 }
+    let ar: u16 = if arows > 0u16 { arows } else { 1u16 }
+    let pw: u16 = if 24u16 < tc { 24u16 } else { tc }
+    let ph: u16 = if count + 2u16 < ar { count + 2u16 } else { ar }
+    let py: u16 = if ar > ph { ar - ph } else { 0u16 }
+    let max_x: i16 = if tc > pw { (tc - pw).to_i16() } else { 0i16 }
+    let px_i: i16 = if m.shelf_anchor_x < 0i16 { 0i16 } else if m.shelf_anchor_x > max_x { max_x } else { m.shelf_anchor_x }
+    (py, px_i.to_u16(), ph, pw)
+}
+
+pub fn HostFloatMgr.shelf_key(mut m: HostFloatMgr, key: [u8]) -> (u8, bool, bool) {
+    let ids: Vec<u8> = m.shelf_ids()
+    if ids.len() == 0u64 {
+        m.shelf_open = false
+        return (HOST_FLOAT_NONE, false, true)
+    }
+    let count: u8 = ids.len().to_u8()
+    let is_up: bool = key.len() == 3u64 && key[0u64] == 27u8 && (key[1u64] == 91u8 || key[1u64] == 79u8) && key[2u64] == 65u8
+    let is_dn: bool = key.len() == 3u64 && key[0u64] == 27u8 && (key[1u64] == 91u8 || key[1u64] == 79u8) && key[2u64] == 66u8
+    if is_up {
+        m.shelf_sel = ((m.shelf_sel.to_u64() + count.to_u64() - 1u64) % count.to_u64()).to_u8()
+        return (HOST_FLOAT_NONE, false, false)
+    }
+    if is_dn {
+        m.shelf_sel = ((m.shelf_sel.to_u64() + 1u64) % count.to_u64()).to_u8()
+        return (HOST_FLOAT_NONE, false, false)
+    }
+    if key.len() == 1u64 && (key[0u64] == 13u8 || key[0u64] == 10u8 || key[0u64] == 112u8 || key[0u64] == 80u8) {
+        let idx: u64 = if m.shelf_sel < count { m.shelf_sel.to_u64() } else { (count - 1u8).to_u64() }
+        let id: u8 = ids[idx]
+        let pin: bool = key[0u64] == 112u8 || key[0u64] == 80u8
+        m.shelf_open = false
+        return (id, pin, true)
+    }
+    m.shelf_open = false
+    (HOST_FLOAT_NONE, false, true)
+}
+
+test "HostFloatMgr stationary focus and shelf navigation" {
+    let m: HostFloatMgr = HostFloatMgr.new()
+    m.wins[1u64].open_at(0i16, 0i16, 30u16, 12u16, 0u16, 0u16)
+    m.wins[4u64].open_at(10i16, 4i16, 50u16, 16u16, 44u16, 11u16)
+    assert !m.on_pane_focus(30u16, 100u16)
+    assert !m.wins[1u64].has(HF_DODGED) && !m.wins[1u64].has(HF_SHELVED)
+    m.shelve(1u8)
+    assert m.shelf_ids().len() == 1u64
+    let enter: [u8; 1] = [13u8]
+    let (id, pin, closed) = m.shelf_key(enter)
+    assert id == 1u8 && !pin && closed
+}

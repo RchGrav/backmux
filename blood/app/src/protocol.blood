@@ -1,0 +1,182 @@
+/// Typed broker control protocol & hex/length-prefix framing (`docs/SPEC.md` §3.3).
+namespace backmux
+
+pub const EXIT_OK: u8 = 0u8
+pub const EXIT_USAGE: u8 = 1u8
+pub const EXIT_IO: u8 = 3u8
+pub const EXIT_NO_SCREEN: u8 = 5u8
+pub const EXIT_WAIT_TIMEOUT: u8 = 7u8
+pub const EXIT_ENDED: u8 = 8u8
+pub const EXIT_MOUSE_OFF: u8 = 9u8
+
+pub fn hex_encode(bytes: [u8]) -> str {
+    let hx: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len() * 2u64)
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        out.push_byte(hx[(b >> 4u8).to_u64()])
+        out.push_byte(hx[(b & 15u8).to_u64()])
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn hex_val(b: u8) -> i64 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_i64() }
+    if b >= 97u8 && b <= 102u8 { return (b - 97u8 + 10u8).to_i64() }
+    if b >= 65u8 && b <= 70u8 { return (b - 65u8 + 10u8).to_i64() }
+    -1i64
+}
+
+pub fn hex_decode(s: str) -> Option<Vec<u8>> {
+    if (s.len() & 1u64) != 0u64 { return .None }
+    let out: Vec<u8> = Vec.with_capacity<u8>(s.len() / 2u64)
+    let i: u64 = 0u64
+    while i < s.len() {
+        let hi: i64 = hex_val(s.byte(i))
+        let lo: i64 = hex_val(s.byte(i + 1u64))
+        if hi < 0i64 || lo < 0i64 { return .None }
+        out.push(((hi << 4i64) | lo).to_u8())
+        i += 2u64
+    }
+    .Some(out)
+}
+
+pub fn str_split_lines(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 10u8 {
+            out.push(s[start..i].clone())
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < s.len() { out.push(s[start..s.len()].clone()) }
+    out
+}
+
+pub fn str_contains(hay: str, needle: str) -> bool {
+    if needle.len() == 0u64 { return true }
+    if needle.len() > hay.len() { return false }
+    let i: u64 = 0u64
+    let limit: u64 = hay.len() - needle.len()
+    while i <= limit {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if hay.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn str_starts_with(s: str, prefix: str) -> bool {
+    if prefix.len() > s.len() { return false }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if s.byte(i) != prefix.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+pub fn kv_get(args: str, key: str) -> Option<str> {
+    let pat: str = "${key}="
+    let i: u64 = 0u64
+    while i < args.len() {
+        while i < args.len() && args.byte(i) == 32u8 { i += 1u64 }
+        let start: u64 = i
+        while i < args.len() && args.byte(i) != 32u8 && args.byte(i) != 10u8 { i += 1u64 }
+        let tok: str = args[start..i]
+        if str_starts_with(tok, pat) {
+            return .Some(tok[pat.len()..tok.len()].clone())
+        }
+    }
+    .None
+}
+
+pub fn parse_duration_ms(s: str) -> Option<u64> {
+    if s.len() == 0u64 { return .None }
+    let mult: u64 = 1u64
+    let num_s: str = s
+    if s.len() > 2u64 && s[(s.len() - 2u64)..s.len()] == "ms" {
+        num_s = s[0u64..(s.len() - 2u64)]
+    } else if s.len() > 1u64 && s.byte(s.len() - 1u64) == 115u8 { // 's'
+        mult = 1000u64
+        num_s = s[0u64..(s.len() - 1u64)]
+    } else if s.len() > 1u64 && s.byte(s.len() - 1u64) == 109u8 { // 'm'
+        mult = 60000u64
+        num_s = s[0u64..(s.len() - 1u64)]
+    }
+    let v: u64 = try { std.num.parse_u64(num_s)? } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow {} => return .None,
+    }
+    .Some(v * mult)
+}
+
+/// Write a 4-byte BE length-prefixed frame (`header + body`) over a connected socket fd.
+pub fn write_control_frame(fd: std.os.Fd, header: [u8], body: [u8]) -> bool needs { std.sys.Net } {
+    let total: u64 = header.len() + body.len()
+    let len_hdr: [u8; 4] = [
+        ((total >> 24u64) & 0xFFu64).to_u8(),
+        ((total >> 16u64) & 0xFFu64).to_u8(),
+        ((total >> 8u64) & 0xFFu64).to_u8(),
+        (total & 0xFFu64).to_u8(),
+    ]
+    try {
+        std.sys.Net.send(fd, len_hdr)?
+        if header.len() > 0u64 { std.sys.Net.send(fd, header)? }
+        if body.len() > 0u64 { std.sys.Net.send(fd, body)? }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Read one complete 4-byte BE length-prefixed frame from a blocking socket fd.
+pub fn read_control_frame(fd: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let hdr: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64)
+    while hdr.len() < 4u64 {
+        let got: u64 = try {
+            std.sys.Net.recv_upto(fd, mut hdr, 4u64 - hdr.len())?
+        } catch {
+            std.sys.IoError { .. } => return .None,
+        }
+        if got == 0u64 { return .None }
+    }
+    let hb: [u8] = hdr.view_of()
+    let want: u64 = (hb[0u64].to_u64() << 24u64) | (hb[1u64].to_u64() << 16u64) | (hb[2u64].to_u64() << 8u64) | hb[3u64].to_u64()
+    if want > 32u64 * 1024u64 * 1024u64 { return .None }
+    let payload: std.bytes.Bytes = std.bytes.Bytes.with_capacity(want)
+    while payload.len() < want {
+        let got: u64 = try {
+            std.sys.Net.recv_upto(fd, mut payload, want - payload.len())?
+        } catch {
+            std.sys.IoError { .. } => return .None,
+        }
+        if got == 0u64 { return .None }
+    }
+    .Some(std.bytes.Bytes.into_vec(move payload))
+}
+
+/// Connect to a broker on `127.0.0.1:<port>`, send one request frame, and return its reply frame.
+pub fn broker_rpc(port: u16, req_bytes: [u8]) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127u8, 0u8, 0u8, 1u8]), port)
+    let fd: std.os.Fd = try {
+        std.sys.Net.connect(addr, .None)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    let empty: [u8; 0] = []
+    let ok: bool = write_control_frame(fd, req_bytes, empty)
+    let reply: Option<Vec<u8>> = if ok { read_control_frame(fd) } else { .None }
+    std.sys.Net.close_quiet(move fd)
+    reply
+}

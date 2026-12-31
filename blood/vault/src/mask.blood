@@ -1,0 +1,408 @@
+/// Pure-Blood overlapping leftmost-longest Aho-Corasick secret masker & streaming PTY tap.
+///
+/// Any active secret >= `MIN_SECRET_LEN` (8) bytes is replaced with `[secret:NAME]`.
+/// Multi-line secrets also register their `\r\n` (PTY `ONLCR`) form.
+/// `MaskStream` holds back only bytes matching a proper prefix of a registered secret across chunks.
+namespace backmux.vault
+
+pub const MIN_SECRET_LEN: u64 = 8u64
+pub const MIN_PARTIAL_EOF_MASK_LEN: u64 = 4u64
+
+struct AcNode {
+    next: Vec<u32>,     // 256-entry goto table (0 = root/absent)
+    fail_link: u32 = 0u32,
+    outputs: Vec<u64>,  // pattern indices ending at this state (including dict suffix outputs)
+}
+
+@derive(Copy, Eq, Show)
+pub struct MatchSpan {
+    pub start: u64,
+    pub end: u64,
+    pub pat: u64,
+}
+
+pub struct SecretMasker {
+    nodes: Vec<AcNode>,
+    patterns: Vec<Vec<u8>>,
+    replacements: Vec<Vec<u8>>,
+    max_pattern_len: u64 = 0u64,
+}
+
+priv fn new_ac_node() -> AcNode {
+    let nxt: Vec<u32> = Vec.with_capacity<u32>(256u64)
+    let i: u64 = 0u64
+    while i < 256u64 { nxt.push(0u32); i += 1u64 }
+    AcNode { next: move nxt, fail_link: 0u32, outputs: Vec.new<u64>() }
+}
+
+pub fn SecretMasker.empty() -> SecretMasker {
+    SecretMasker {
+        nodes: Vec.new<AcNode>(),
+        patterns: Vec.new<Vec<u8>>(),
+        replacements: Vec.new<Vec<u8>>(),
+        max_pattern_len: 0u64,
+    }
+}
+
+pub fn SecretMasker.is_empty(m: SecretMasker) -> bool {
+    m.patterns.len() == 0u64
+}
+
+/// Build an overlapping Aho-Corasick masker from `SecretEntry` pairs.
+pub fn SecretMasker.from_entries(entries: [SecretEntry]) -> SecretMasker {
+    let patterns: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    let replacements: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    let max_len: u64 = 0u64
+
+    let ei: u64 = 0u64
+    while ei < entries.len() {
+        let vb: [u8] = std.bytes.of_str(entries[ei].value)
+        if vb.len() >= MIN_SECRET_LEN {
+            let rep_b: [u8] = std.bytes.of_str("[secret:${entries[ei].name}]")
+            let rep_v: Vec<u8> = Vec.with_capacity<u8>(rep_b.len())
+            let ri: u64 = 0u64
+            while ri < rep_b.len() { rep_v.push(rep_b[ri]); ri += 1u64 }
+
+            let pv: Vec<u8> = Vec.with_capacity<u8>(vb.len())
+            let has_lf: bool = false
+            let bi: u64 = 0u64
+            while bi < vb.len() {
+                if vb[bi] == 10u8 { has_lf = true }
+                pv.push(vb[bi])
+                bi += 1u64
+            }
+            if pv.len() > max_len { max_len = pv.len() }
+            patterns.push(move pv)
+            replacements.push(rep_v.clone())
+
+            // PTY ONLCR expands '\n' -> "\r\n"; register CRLF form for multi-line secrets.
+            if has_lf {
+                let crlf: Vec<u8> = Vec.with_capacity<u8>(vb.len() + 8u64)
+                bi = 0u64
+                while bi < vb.len() {
+                    if vb[bi] == 10u8 && (crlf.len() == 0u64 || crlf[crlf.len() - 1u64] != 13u8) {
+                        crlf.push(13u8)
+                    }
+                    crlf.push(vb[bi])
+                    bi += 1u64
+                }
+                if crlf.len() != vb.len() {
+                    if crlf.len() > max_len { max_len = crlf.len() }
+                    patterns.push(move crlf)
+                    replacements.push(move rep_v)
+                }
+            }
+        }
+        ei += 1u64
+    }
+
+    if patterns.len() == 0u64 {
+        return SecretMasker.empty()
+    }
+
+    // Build Aho-Corasick trie + BFS failure links (full DFA transitions for O(n) scanning).
+    let nodes: Vec<AcNode> = Vec.new<AcNode>()
+    nodes.push(new_ac_node())
+    let pi: u64 = 0u64
+    while pi < patterns.len() {
+        let cur: u64 = 0u64
+        let bi: u64 = 0u64
+        while bi < patterns[pi].len() {
+            let b: u64 = patterns[pi][bi].to_u64()
+            let nxt: u32 = nodes[cur].next[b]
+            if nxt == 0u32 {
+                let nid: u32 = nodes.len().to_u32()
+                nodes[cur].next[b] = nid
+                nodes.push(new_ac_node())
+                cur = nid.to_u64()
+            } else {
+                cur = nxt.to_u64()
+            }
+            bi += 1u64
+        }
+        nodes[cur].outputs.push(pi)
+        pi += 1u64
+    }
+
+    // BFS to compute failure links and complete DFA goto transitions
+    let queue: Vec<u32> = Vec.with_capacity<u32>(nodes.len())
+    let c: u64 = 0u64
+    while c < 256u64 {
+        let child: u32 = nodes[0u64].next[c]
+        if child != 0u32 {
+            nodes[child.to_u64()].fail_link = 0u32
+            queue.push(child)
+        }
+        c += 1u64
+    }
+    let qh: u64 = 0u64
+    while qh < queue.len() {
+        let u: u64 = queue[qh].to_u64()
+        qh += 1u64
+        let fl: u64 = nodes[u].fail_link.to_u64()
+        c = 0u64
+        while c < 256u64 {
+            let v: u32 = nodes[u].next[c]
+            if v != 0u32 {
+                let vf: u32 = nodes[fl].next[c]
+                nodes[v.to_u64()].fail_link = vf
+                // Inherit overlapping dictionary outputs from failure link
+                let oi: u64 = 0u64
+                while oi < nodes[vf.to_u64()].outputs.len() {
+                    let out_p: u64 = nodes[vf.to_u64()].outputs[oi]
+                    nodes[v.to_u64()].outputs.push(out_p)
+                    oi += 1u64
+                }
+                queue.push(v)
+            } else {
+                nodes[u].next[c] = nodes[fl].next[c]
+            }
+            c += 1u64
+        }
+    }
+
+    SecretMasker {
+        nodes: move nodes,
+        patterns: move patterns,
+        replacements: move replacements,
+        max_pattern_len: max_len,
+    }
+}
+
+priv fn sort_spans_leftmost_longest(mut spans: Vec<MatchSpan>) {
+    // Insertion sort (number of secret hits per chunk is small; O(k^2) worst case, O(k) nearly sorted)
+    let i: u64 = 1u64
+    while i < spans.len() {
+        let key: MatchSpan = spans[i]
+        let j: u64 = i
+        while j > 0u64 {
+            let prev: MatchSpan = spans[j - 1u64]
+            let swap: bool = prev.start > key.start
+                || (prev.start == key.start && prev.end < key.end)
+                || (prev.start == key.start && prev.end == key.end && prev.pat > key.pat)
+            if !swap { break }
+            spans[j] = prev
+            j -= 1u64
+        }
+        spans[j] = key
+        i += 1u64
+    }
+}
+
+/// Find all overlapping matches in `input`, merge overlapping intervals (leftmost-longest wins).
+pub fn SecretMasker.merged_matches(m: SecretMasker, input: [u8]) -> Vec<MatchSpan> {
+    let raw: Vec<MatchSpan> = Vec.new<MatchSpan>()
+    if m.nodes.len() == 0u64 || input.len() == 0u64 { return raw }
+    let state: u64 = 0u64
+    let i: u64 = 0u64
+    while i < input.len() {
+        state = m.nodes[state].next[input[i].to_u64()].to_u64()
+        let oi: u64 = 0u64
+        while oi < m.nodes[state].outputs.len() {
+            let pat: u64 = m.nodes[state].outputs[oi]
+            let plen: u64 = m.patterns[pat].len()
+            let end: u64 = i + 1u64
+            let start: u64 = end - plen
+            raw.push(MatchSpan { start, end, pat })
+            oi += 1u64
+        }
+        i += 1u64
+    }
+    if raw.len() <= 1u64 { return raw }
+    sort_spans_leftmost_longest(mut raw)
+    let merged: Vec<MatchSpan> = Vec.with_capacity<MatchSpan>(raw.len())
+    let ri: u64 = 0u64
+    while ri < raw.len() {
+        let cur: MatchSpan = raw[ri]
+        if merged.len() > 0u64 {
+            let last_idx: u64 = merged.len() - 1u64
+            if cur.start < merged[last_idx].end {
+                if cur.end > merged[last_idx].end {
+                    merged[last_idx].end = cur.end
+                }
+                ri += 1u64
+                continue
+            }
+        }
+        merged.push(cur)
+        ri += 1u64
+    }
+    merged
+}
+
+/// Replace all active secrets in `input` with `[secret:NAME]`.
+pub fn SecretMasker.mask_bytes(m: SecretMasker, input: [u8]) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(input.len())
+    if m.is_empty() || input.len() == 0u64 {
+        out.push_bytes(input)
+        return std.bytes.Bytes.into_vec(move out)
+    }
+    let spans: Vec<MatchSpan> = m.merged_matches(input)
+    if spans.len() == 0u64 {
+        out.push_bytes(input)
+        return std.bytes.Bytes.into_vec(move out)
+    }
+    let cursor: u64 = 0u64
+    let i: u64 = 0u64
+    while i < spans.len() {
+        let sp: MatchSpan = spans[i]
+        if sp.start > cursor { out.push_bytes(input[cursor..sp.start]) }
+        out.push_bytes(m.replacements[sp.pat].view_of())
+        cursor = sp.end
+        i += 1u64
+    }
+    if cursor < input.len() { out.push_bytes(input[cursor..input.len()]) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn SecretMasker.mask_str(m: SecretMasker, input: str) -> str {
+    std.text.from_utf8_lossy(m.mask_bytes(std.bytes.of_str(input)).view_of())
+}
+
+priv fn bytes_starts_with(hay: [u8], needle: [u8]) -> bool {
+    if hay.len() < needle.len() { return false }
+    let i: u64 = 0u64
+    while i < needle.len() {
+        if hay[i] != needle[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Longest suffix of `tail` that is a proper prefix of any registered secret pattern.
+priv fn longest_prefix_suffix_match(m: SecretMasker, tail: [u8]) -> Option<(u64, u64)> {
+    if tail.len() == 0u64 || m.patterns.len() == 0u64 || m.max_pattern_len <= 1u64 { return .None }
+    let max_check: u64 = if tail.len() < (m.max_pattern_len - 1u64) { tail.len() } else { m.max_pattern_len - 1u64 }
+    let len: u64 = max_check
+    while len >= 1u64 {
+        let suffix: [u8] = tail[(tail.len() - len)..tail.len()]
+        let pi: u64 = 0u64
+        while pi < m.patterns.len() {
+            if m.patterns[pi].len() > len && bytes_starts_with(m.patterns[pi].view_of(), suffix) {
+                return .Some((len, pi))
+            }
+            pi += 1u64
+        }
+        len -= 1u64
+    }
+    .None
+}
+
+/// Stateful streaming masker handling secrets split across arbitrary chunk boundaries.
+pub struct MaskStream {
+    pub masker: SecretMasker,
+    pending: Vec<u8>,
+    masked_prefix: u64 = 0u64,
+}
+
+pub fn MaskStream.new(move masker: SecretMasker) -> MaskStream {
+    MaskStream {
+        masker: move masker,
+        pending: Vec.new<u8>(),
+        masked_prefix: 0u64,
+    }
+}
+
+pub fn MaskStream.push(mut st: MaskStream, chunk: [u8]) -> Vec<u8> {
+    if st.masker.is_empty() {
+        let copy: Vec<u8> = Vec.with_capacity<u8>(chunk.len())
+        let i: u64 = 0u64
+        while i < chunk.len() { copy.push(chunk[i]); i += 1u64 }
+        return copy
+    }
+    if chunk.len() == 0u64 { return Vec.new<u8>() }
+
+    let ci: u64 = 0u64
+    while ci < chunk.len() { st.pending.push(chunk[ci]); ci += 1u64 }
+
+    let spans: Vec<MatchSpan> = st.masker.merged_matches(st.pending.view_of())
+    let tail_prefix_len: u64 = match longest_prefix_suffix_match(st.masker, st.pending.view_of()) {
+        .Some((l, _)) => l,
+        .None => 0u64,
+    }
+    let tps: u64 = st.pending.len() - tail_prefix_len
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(tps)
+    let cursor: u64 = st.masked_prefix
+    let si: u64 = 0u64
+    while si < spans.len() {
+        let sp: MatchSpan = spans[si]
+        if sp.start >= tps { break }
+        if sp.start < cursor {
+            if sp.end > cursor { cursor = sp.end }
+            si += 1u64
+            continue
+        }
+        if sp.start > cursor { out.push_bytes(st.pending.view_of()[cursor..sp.start]) }
+        out.push_bytes(st.masker.replacements[sp.pat].view_of())
+        cursor = sp.end
+        si += 1u64
+    }
+
+    if tps > cursor {
+        out.push_bytes(st.pending.view_of()[cursor..tps])
+        cursor = tps
+    }
+
+    if tps > 0u64 {
+        let rem: u64 = st.pending.len() - tps
+        let ri: u64 = 0u64
+        while ri < rem {
+            st.pending[ri] = st.pending[tps + ri]
+            ri += 1u64
+        }
+        // Wipe shifted tail before truncating
+        let wi: u64 = rem
+        while wi < st.pending.len() { st.pending[wi] = 0u8; wi += 1u64 }
+        while st.pending.len() > rem {
+            let _ = try { st.pending.pop()?; 0u8 } catch { std.NotFound { .. } => 0u8 }
+        }
+    }
+    st.masked_prefix = cursor - tps
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Flush remaining bytes at EOF; masks held partial prefixes >= 4 bytes, passes 1–3 bytes plain, and wipes pending.
+pub fn MaskStream.finish(mut st: MaskStream) -> Vec<u8> {
+    if st.pending.len() == 0u64 {
+        st.masked_prefix = 0u64
+        return Vec.new<u8>()
+    }
+    let spans: Vec<MatchSpan> = st.masker.merged_matches(st.pending.view_of())
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(st.pending.len())
+    let cursor: u64 = st.masked_prefix
+    let si: u64 = 0u64
+    while si < spans.len() {
+        let sp: MatchSpan = spans[si]
+        if sp.start < cursor {
+            if sp.end > cursor { cursor = sp.end }
+            si += 1u64
+            continue
+        }
+        if sp.start > cursor { out.push_bytes(st.pending.view_of()[cursor..sp.start]) }
+        out.push_bytes(st.masker.replacements[sp.pat].view_of())
+        cursor = sp.end
+        si += 1u64
+    }
+    if cursor < st.pending.len() {
+        match longest_prefix_suffix_match(st.masker, st.pending.view_of()) {
+            .Some((plen, pat)) => {
+                if plen >= MIN_PARTIAL_EOF_MASK_LEN {
+                    let prefix_start: u64 = st.pending.len() - plen
+                    if prefix_start > cursor {
+                        out.push_bytes(st.pending.view_of()[cursor..prefix_start])
+                    }
+                    out.push_bytes(st.masker.replacements[pat].view_of())
+                } else {
+                    out.push_bytes(st.pending.view_of()[cursor..st.pending.len()])
+                }
+            },
+            .None => out.push_bytes(st.pending.view_of()[cursor..st.pending.len()]),
+        }
+    }
+    let wi: u64 = 0u64
+    while wi < st.pending.len() { st.pending[wi] = 0u8; wi += 1u64 }
+    st.pending.clear()
+    st.masked_prefix = 0u64
+    std.bytes.Bytes.into_vec(move out)
+}

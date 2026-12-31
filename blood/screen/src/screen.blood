@@ -1,0 +1,283 @@
+namespace backmux.screen
+
+// Backmux Screen adapter over Blood's official `vt.Terminal`
+// (https://github.com/anomalyco/blood/tree/dev/pkg/vt).
+
+pub struct Screen {
+    pub term: vt.Terminal
+    pub out_buf: Vec<u8>
+    pub bells: u32 = 0
+    pub mouse_col: i64 = 0
+    pub mouse_row: i64 = 0
+    pub mouse_buttons: u8 = 0
+    priv initial_cursor_shape: vt.CursorShape = vt.CursorShape.Block
+    priv initial_cursor_blink: bool = true
+    priv cursor_style_explicit: bool = false
+}
+
+pub fn Screen.new(rows_in: i64, cols_in: i64) -> Screen {
+    let rows = clamp_dim(rows_in).to_u64()
+    let cols = clamp_dim(cols_in).to_u64()
+    let term = vt.Terminal.new(rows, cols)
+    term.set_palette(move backmux_palette())
+    let cur = term.cursor()
+    Screen {
+        term: move term,
+        out_buf: [],
+        initial_cursor_shape: cur.shape,
+        initial_cursor_blink: cur.blink,
+    }
+}
+
+pub fn Screen.with_config(cfg: vt.Config) -> Screen {
+    let term = vt.Terminal.with_config(cfg)
+    term.set_palette(move backmux_palette())
+    let cur = term.cursor()
+    Screen {
+        term: move term,
+        out_buf: [],
+        initial_cursor_shape: cur.shape,
+        initial_cursor_blink: cur.blink,
+    }
+}
+
+pub fn Screen.feed(mut s: Screen, bytes: [u8]) {
+    if bytes.len() == 0 { return }
+    s.term.feed(bytes)
+    let evs: Vec<vt.Event> = []
+    s.term.drain_events(mut evs)
+    for ev in move evs {
+        match move ev {
+            vt.Event.Bell => { s.bells = s.bells + 1 }
+            vt.Event.Reply(reply) => {
+                let raw = reply.view_of()
+                let i: u64 = 0
+                while i < raw.len() {
+                    s.out_buf.push(raw[i])
+                    i = i + 1
+                }
+            }
+            _ => {}
+        }
+    }
+    let cur = s.term.cursor()
+    if cur.shape != s.initial_cursor_shape || cur.blink != s.initial_cursor_blink {
+        s.cursor_style_explicit = true
+    }
+}
+
+pub fn Screen.resize(mut s: Screen, rows_in: i64, cols_in: i64) {
+    let rows = clamp_dim(rows_in).to_u64()
+    let cols = clamp_dim(cols_in).to_u64()
+    s.term.resize(rows, cols)
+}
+
+pub fn Screen.size(s: Screen) -> (i64, i64) {
+    (s.term.rows().to_i64(), s.term.cols().to_i64())
+}
+
+pub fn Screen.row_continues(s: Screen, row: i64) -> bool {
+    if row <= 0 || row >= s.term.rows().to_i64() { return false }
+    s.term.row_wrapped((row - 1).to_u64())
+}
+
+pub fn Screen.modes(s: Screen) -> ScreenModes {
+    let m = s.term.modes()
+    let mouse = match m.mouse_tracking {
+        vt.MouseTracking.None => MOUSE_NONE,
+        vt.MouseTracking.X10 => MOUSE_CLICK,
+        vt.MouseTracking.Normal => MOUSE_CLICK,
+        vt.MouseTracking.Button => MOUSE_DRAG,
+        vt.MouseTracking.Any => MOUSE_MOVE,
+    }
+    ScreenModes {
+        cursor_visible: m.cursor_visible && s.term.cursor().visible,
+        alt_screen: s.term.is_alt_screen(),
+        app_cursor_keys: m.app_cursor,
+        app_keypad: m.app_keypad,
+        bracketed_paste: m.bracketed_paste,
+        focus_report: m.focus_events,
+        mouse,
+        mouse_sgr: m.mouse_encoding is vt.MouseEncoding.Sgr,
+        sync_output: m.sync_output,
+    }
+}
+
+pub fn Screen.title(s: Screen) -> str { s.term.title() }
+pub fn Screen.cwd(s: Screen) -> str { s.term.cwd() }
+
+pub fn Screen.cursor_style(s: Screen) -> i64 {
+    if !s.cursor_style_explicit { return 0 }
+    let cur = s.term.cursor()
+    let base: i64 = match cur.shape {
+        vt.CursorShape.Block => 1,
+        vt.CursorShape.Underline => 3,
+        vt.CursorShape.Bar => 5,
+    }
+    if cur.blink { base } else { base + 1 }
+}
+
+pub fn Screen.take_bells(mut s: Screen) -> u32 {
+    let n = s.bells
+    s.bells = 0
+    n
+}
+
+pub fn Screen.take_output(mut s: Screen) -> Vec<u8> {
+    std.mem.take(mut s.out_buf)
+}
+
+pub fn Screen.discard_output(mut s: Screen) {
+    s.out_buf.clear()
+}
+
+pub fn Screen.push_out_bytes(mut s: Screen, bytes: [u8]) {
+    let i: u64 = 0
+    while i < bytes.len() {
+        s.out_buf.push(bytes[i])
+        i = i + 1
+    }
+}
+
+pub fn Screen.palette_256(s: Screen) -> (vt.Rgb, vt.Rgb, Vec<vt.Rgb>) {
+    let table: Vec<vt.Rgb> = Vec.with_capacity<vt.Rgb>(256)
+    let i: u64 = 0
+    while i < 256 {
+        table.push(s.term.palette_color(vt.ColorTarget.Palette(i.to_u8())))
+        i = i + 1
+    }
+    (
+        s.term.palette_color(vt.ColorTarget.Foreground),
+        s.term.palette_color(vt.ColorTarget.Background),
+        move table,
+    )
+}
+
+pub fn Screen.cell_at(s: Screen, row_in: i64, col_in: i64) -> Cell {
+    let r = row_in.to_u64()
+    let c = col_in.to_u64()
+    let vcell = s.term.cell(r, c)
+    let st = s.term.style_at(r, c)
+    let global_rev = s.term.modes().reverse_video
+
+    let ch0: u32 = 0
+    let ch1: u32 = 0
+    let ch2: u32 = 0
+    let bg_override = Option<vt.Color>.None
+
+    match vcell.content() {
+        vt.CellContent.Empty => {}
+        vt.CellContent.Scalar(cp) => { ch0 = cp }
+        vt.CellContent.Grapheme(_) => {
+            let g = s.term.grapheme_at(r, c)
+            let k: u64 = 0
+            let pos: u64 = 0
+            while pos < g.len() {
+                let raw = std.text.scalar_at(g, pos)
+                if k == 0 { ch0 = raw }
+                else if k == 1 { ch1 = raw }
+                else if k == 2 { ch2 = raw }
+                k = k + 1
+                let d = std.text.decode_char_bounded(g, pos, g.len())
+                let step = if d.len == 0 { 1 } else { d.len }
+                pos = pos + step
+            }
+        }
+        vt.CellContent.BgPalette(idx) => { bg_override = .Some(vt.Color.Indexed(idx)) }
+        vt.CellContent.BgRgb { r: rr, g: gg, b: bb } => { bg_override = .Some(vt.Color.Rgb { r: rr, g: gg, b: bb }) }
+    }
+
+    let width: u8 = match vcell.width() {
+        vt.CellWidth.Wide => 2,
+        vt.CellWidth.WideTail => 0,
+        vt.CellWidth.Narrow => 1,
+        vt.CellWidth.WideHead => 1,
+    }
+    if width == 0 {
+        let fg_def = s.term.palette_color(vt.ColorTarget.Foreground)
+        let bg_def = s.term.palette_color(vt.ColorTarget.Background)
+        return Cell {
+            ch0: 0,
+            ch1: 0,
+            ch2: 0,
+            width: 0,
+            attrs: 0,
+            flags: CELL_FG_DEFAULT | CELL_BG_DEFAULT,
+            fg_r: fg_def.r,
+            fg_g: fg_def.g,
+            fg_b: fg_def.b,
+            bg_r: bg_def.r,
+            bg_g: bg_def.g,
+            bg_b: bg_def.b,
+            fg_idx: 0,
+            bg_idx: 0,
+        }
+    }
+
+    let attrs: u8 = 0
+    if st.has_attr(ui.tokens.ATTR_BOLD) { attrs = attrs | ATTR_BOLD }
+    if st.has_attr(ui.tokens.ATTR_ITALIC) { attrs = attrs | ATTR_ITALIC }
+    if !(st.underline() is vt.Underline.None) { attrs = attrs | ATTR_UNDERLINE }
+    if st.has_attr(ui.tokens.ATTR_REVERSE) != global_rev { attrs = attrs | ATTR_REVERSE }
+    if st.has_attr(ui.tokens.ATTR_STRIKE) { attrs = attrs | ATTR_STRIKE }
+    if st.has_attr(ui.tokens.ATTR_BLINK) { attrs = attrs | ATTR_BLINK }
+    if st.has_attr(ui.tokens.ATTR_HIDDEN) { attrs = attrs | ATTR_CONCEAL }
+    if st.has_attr(ui.tokens.ATTR_DIM) { attrs = attrs | ATTR_DIM }
+
+    let flags: u8 = 0
+    let fg_idx: u8 = 0
+    let fg_rgb = match st.fg() {
+        vt.Color.Default => {
+            flags = flags | CELL_FG_DEFAULT
+            s.term.palette_color(vt.ColorTarget.Foreground)
+        }
+        vt.Color.Indexed(idx) => {
+            flags = flags | CELL_FG_INDEXED
+            fg_idx = idx
+            s.term.palette_color(vt.ColorTarget.Palette(idx))
+        }
+        vt.Color.Rgb { r: rr, g: gg, b: bb } => vt.Rgb { r: rr, g: gg, b: bb },
+    }
+
+    let bg_col = match bg_override {
+        .Some(ov) => ov,
+        .None => st.bg(),
+    }
+    let bg_idx: u8 = 0
+    let bg_rgb = match bg_col {
+        vt.Color.Default => {
+            flags = flags | CELL_BG_DEFAULT
+            s.term.palette_color(vt.ColorTarget.Background)
+        }
+        vt.Color.Indexed(idx) => {
+            flags = flags | CELL_BG_INDEXED
+            bg_idx = idx
+            s.term.palette_color(vt.ColorTarget.Palette(idx))
+        }
+        vt.Color.Rgb { r: rr, g: gg, b: bb } => vt.Rgb { r: rr, g: gg, b: bb },
+    }
+
+    Cell {
+        ch0,
+        ch1,
+        ch2,
+        width,
+        attrs,
+        flags,
+        fg_r: fg_rgb.r,
+        fg_g: fg_rgb.g,
+        fg_b: fg_rgb.b,
+        bg_r: bg_rgb.r,
+        bg_g: bg_rgb.g,
+        bg_b: bg_rgb.b,
+        fg_idx,
+        bg_idx,
+    }
+}
+
+pub fn char_width(cp: u32) -> u8 {
+    if cp < 0x20 || (cp >= 0x7f && cp < 0xa0) { return 0 }
+    let w = ui.tokens.scalar_width(cp)
+    if w > 2 { return 2 }
+    w.to_u8()
+}

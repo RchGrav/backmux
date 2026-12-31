@@ -1,0 +1,154 @@
+/// `18x18` place map coordinates, reading-order ranks, `"32C"` / `"2C"` address codec,
+/// and traceable structured errors for `backmux.map` (docs/map-spec.md §1).
+namespace backmux.map
+
+pub const MAP_DIM: u64 = 18u64
+pub const MAP_SLOTS: u64 = 324u64
+pub const ZONE_DIM: u64 = 6u64
+pub const WIN_DIM: u64 = 2u64
+pub const MAX_WINDOWS: u64 = 9u64
+pub const MAX_ZONES: u64 = 9u64
+pub const VIEW_MAX: u64 = 16u64
+pub const PCT_MIN: i64 = 15i64
+pub const PCT_MAX: i64 = 85i64
+pub const RESIZE_STEP: i64 = 5i64
+
+pub type MapCoord = u8 where self < 18u8
+pub type ViewCoord = u8 where self <= 16u8
+pub type SlotIdx = u16 where self < 324u16
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ErrorKind {
+    InvalidAddress,
+    OutOfMap,
+    MapFull,
+    NoSuchPane,
+    NoActivePane,
+    SplitOccupied,
+    WindowFull,
+    InvalidWindow,
+    ViewLocked,
+    LayoutSyntax,
+    InvalidPanel,
+}
+
+/// Traceable domain error carrying error code, kind, and concrete numeric context.
+@derive(Copy, Eq, Hash, Show)
+pub struct Error {
+    pub code: u16,
+    pub kind: ErrorKind,
+    pub detail_a: i64,
+    pub detail_b: i64,
+}
+
+pub fn err(code: u16, kind: ErrorKind, detail_a: i64, detail_b: i64) -> Error {
+    Error { code, kind, detail_a, detail_b }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Dir {
+    Up,
+    Down,
+    Right,
+    Left,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum SplitDir {
+    Right,
+    Down,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum GrowPref {
+    TallerFirst,
+    WiderFirst,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Arrangement {
+    Base,
+    Pack,
+    Spread,
+}
+
+/// Strict separation between Window Panel (`Layout 0`) and Layout Panel (`1..9`).
+@derive(Copy, Eq, Hash, Show)
+pub enum OverlayPanel {
+    None,
+    WindowPanel,
+    LayoutPanel(u8),
+}
+
+@inline(always)
+pub fn on_map_i64(x: i64, y: i64) -> bool {
+    x >= 0i64 && y >= 0i64 && x < MAP_DIM.to_i64() && y < MAP_DIM.to_i64()
+}
+
+@inline(always)
+pub fn slot_xy(slot: u64) -> (u64, u64) {
+    (slot % MAP_DIM, slot / MAP_DIM)
+}
+
+@inline(always)
+pub fn xy_slot(x: u64, y: u64) -> u64 {
+    y * MAP_DIM + x
+}
+
+/// Place's reading-order rank (`0..324`): zone (`0..8`), window (`0..8`), letter (`0..3`).
+pub fn slot_rank(slot: u64) -> u64 {
+    let x: u64 = slot % MAP_DIM
+    let y: u64 = slot / MAP_DIM
+    let zone: u64 = (y / ZONE_DIM) * 3u64 + (x / ZONE_DIM)
+    let win: u64 = ((y % ZONE_DIM) / 2u64) * 3u64 + ((x % ZONE_DIM) / 2u64)
+    let let_idx: u64 = (y % 2u64) * 2u64 + (x % 2u64)
+    zone * 36u64 + win * 4u64 + let_idx
+}
+
+/// Inverse of `slot_rank`: reading-order rank (`0..324`) -> `(y * 18 + x)` slot.
+pub fn rank_slot(rank: u64) -> u64 {
+    let zone: u64 = rank / 36u64
+    let win: u64 = (rank % 36u64) / 4u64
+    let let_idx: u64 = rank % 4u64
+    let x: u64 = (zone % 3u64) * ZONE_DIM + (win % 3u64) * 2u64 + (let_idx % 2u64)
+    let y: u64 = (zone / 3u64) * ZONE_DIM + (win / 3u64) * 2u64 + (let_idx / 2u64)
+    y * MAP_DIM + x
+}
+
+/// Format a map slot (`0..324`) as `"11A"`..`"99D"` (zone 1-9, window 1-9, letter A-D).
+pub fn format_address(slot: u64) -> str {
+    if slot >= MAP_SLOTS {
+        return "?"
+    }
+    let r: u64 = slot_rank(slot)
+    let z: u8 = (49u64 + r / 36u64).to_u8()
+    let w: u8 = (49u64 + (r % 36u64) / 4u64).to_u8()
+    let l: u8 = match r % 4u64 {
+        0u64 => 65u8,
+        1u64 => 66u8,
+        2u64 => 67u8,
+        _ => 68u8,
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(3u64)
+    b.push_byte(z)
+    b.push_byte(w)
+    b.push_byte(l)
+    b.to_str() ?? "?"
+}
+
+/// Parse `"32C"` (3-char full address) or `"2C"` (2-char address in `view_zone` `0..8`), case-insensitive.
+pub fn parse_address(word: str, view_zone: u64) -> u64 fails { Error } {
+    let n: u64 = word.len()
+    if n != 2u64 && n != 3u64 {
+        fail err(1001u16, .InvalidAddress, n.to_i64(), view_zone.to_i64())
+    }
+    let zone: i64 = if n == 3u64 { word.byte(0u64).to_i64() - 49i64 } else { view_zone.to_i64() }
+    let win: i64 = word.byte(n - 2u64).to_i64() - 49i64
+    let lb: u8 = word.byte(n - 1u64)
+    let up: u8 = if lb >= 97u8 && lb <= 122u8 { lb - 32u8 } else { lb }
+    let let_idx: i64 = up.to_i64() - 65i64
+    if zone < 0i64 || zone > 8i64 || win < 0i64 || win > 8i64 || let_idx < 0i64 || let_idx > 3i64 {
+        fail err(1002u16, .InvalidAddress, zone * 100i64 + win * 10i64 + let_idx, n.to_i64())
+    }
+    rank_slot(zone.to_u64() * 36u64 + win.to_u64() * 4u64 + let_idx.to_u64())
+}
