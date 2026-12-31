@@ -1,7 +1,9 @@
 //! Rust facade over pure-Blood Pinot v8 (`PNCH008` + `PNBM`) recording,
 //! `1-bit/row/beat` center-out search, and clean VT log extraction.
 
-use crate::blood_ffi::{self, CPinotCenterOutHit};
+use crate::blood_ffi::{self, CPinotCenterOutHit, CPinotRecorderStats};
+
+pub type BloodPinotStats = CPinotRecorderStats;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BloodCenterOutHit {
@@ -67,7 +69,7 @@ impl BloodPinotSession {
         if self.handle == 0 {
             return None;
         }
-        let mut buf = vec![0u8; 4096];
+        let mut buf = vec![0u8; 65_536];
         let mut out_len = 0u64;
         let rc = unsafe {
             blood_ffi::bm_blood_pinot_session_seal_chunk(
@@ -111,6 +113,107 @@ impl BloodPinotSession {
         } else {
             None
         }
+    }
+
+    pub fn stats(&self) -> BloodPinotStats {
+        let mut st = BloodPinotStats::default();
+        if self.handle != 0 {
+            unsafe {
+                let _ = blood_ffi::bm_blood_pinot_session_stats(self.handle, &mut st);
+            }
+        }
+        st
+    }
+
+    pub fn term_modes(&self) -> u16 {
+        if self.handle == 0 {
+            return 0;
+        }
+        unsafe { blood_ffi::bm_blood_pinot_session_term_modes(self.handle) }
+    }
+
+    pub fn sync_held(&self) -> bool {
+        if self.handle == 0 {
+            return false;
+        }
+        unsafe { blood_ffi::bm_blood_pinot_session_sync_held(self.handle) }
+    }
+
+    pub fn verify_replay(&self) -> bool {
+        if self.handle == 0 {
+            return false;
+        }
+        unsafe { blood_ffi::bm_blood_pinot_session_verify_replay(self.handle) == 1 }
+    }
+
+    fn fetch_bytes<F: Fn(*mut u8, usize, *mut u64) -> i32>(&self, f: F) -> Option<Vec<u8>> {
+        if self.handle == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; 65_536];
+        let mut out_len = 0u64;
+        let rc = f(buf.as_mut_ptr(), buf.len(), &mut out_len);
+        if out_len == 0 {
+            return None;
+        }
+        if rc == 0 {
+            buf.truncate(out_len as usize);
+            return Some(buf);
+        }
+        buf.resize(out_len as usize, 0);
+        if f(buf.as_mut_ptr(), buf.len(), &mut out_len) == 0 {
+            buf.truncate(out_len as usize);
+            Some(buf)
+        } else {
+            None
+        }
+    }
+
+    pub fn seal_canonical_chunk(
+        &mut self,
+        session: u64,
+        index: u32,
+        base: u32,
+        promote_spare: bool,
+        clear_beats: bool,
+    ) -> Option<Vec<u8>> {
+        let seal_flags = u32::from(clear_beats) | (u32::from(promote_spare) << 1);
+        self.fetch_bytes(|ptr, len, out_len| unsafe {
+            blood_ffi::bm_blood_pinot_session_seal_canonical(
+                self.handle,
+                session,
+                index,
+                base,
+                seal_flags,
+                ptr,
+                len,
+                out_len,
+            )
+        })
+    }
+
+    pub fn welcome_payload(&self) -> Option<Vec<u8>> {
+        self.fetch_bytes(|ptr, len, out_len| unsafe {
+            blood_ffi::bm_blood_pinot_session_welcome(self.handle, ptr, len, out_len)
+        })
+    }
+
+    pub fn dict_payload(&self) -> Option<Vec<u8>> {
+        self.fetch_bytes(|ptr, len, out_len| unsafe {
+            blood_ffi::bm_blood_pinot_session_dict(self.handle, ptr, len, out_len)
+        })
+    }
+
+    pub fn bootstrap_keyframe_wire(&self) -> Option<Vec<u8>> {
+        self.fetch_bytes(|ptr, len, out_len| unsafe {
+            blood_ffi::bm_blood_pinot_session_bootstrap_kf(self.handle, ptr, len, out_len)
+        })
+    }
+
+    pub fn last_beat_wire(&self) -> Option<Vec<u8>> {
+        self.fetch_bytes(|ptr, len, out_len| unsafe {
+            blood_ffi::bm_blood_pinot_session_last_beat_wire(self.handle, ptr, len, out_len)
+        })
     }
 }
 

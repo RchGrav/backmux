@@ -1,5 +1,6 @@
-/// Self-contained Pinot v8 `PNCH008` + `PNBM` chunk body serializer & decoder
-/// for `PinotRecorder` beats, `GlyphTable`, and Spare Keyframe `M.1` promotion.
+/// Compact Pinot v8 `PNCH008` + `PNBM` chunk body serializer, decoder, and crash recovery.
+/// Uses delta-encoded beat timestamps, flag-gated fields, `2-4 B` resting cursors, zigzag
+/// `SpatialRotate`, and omits duplicate initial-keyframe `SpatialXor` ops.
 namespace backmux.pinot
 
 priv const WIRE_OP_XOR: u8 = 1u8
@@ -28,67 +29,148 @@ priv fn read_len_bytes(data: [u8], mut pos: u64) -> Vec<u8> fails { Error } {
     out
 }
 
-priv fn encode_beat_record(b: BeatRecord, mut out: std.bytes.Bytes) {
-    put_varint(mut out, b.beat)
-    out.push_byte(b.flags)
-    put_u32_le(mut out, b.kf_major)
-    put_u32_le(mut out, b.kf_minor)
-    put_u16_le(mut out, b.rows)
-    put_u16_le(mut out, b.cols)
-    put_u16_le(mut out, b.cursor_row)
-    put_u16_le(mut out, b.cursor_col)
-    out.push_byte(b.active_thalt)
-    put_len_bytes(mut out, b.diff_from_kf.view_of())
-    put_len_bytes(mut out, b.kf_snapshot.view_of())
-    put_varint(mut out, b.ops.len())
+pub fn zigzag_encode_i32(v: i32) -> u64 {
+    let s: i64 = v.to_i64()
+    if s >= 0i64 { (s.to_u64() << 1u64) } else { (((0i64 - s).to_u64() << 1u64) - 1u64) }
+}
+
+priv fn zigzag_decode_i32(u: u64) -> i32 {
+    let mag: i64 = (u >> 1u64).to_i64()
+    if (u & 1u64) == 0u64 { mag.to_i32() } else { (0i64 - mag - 1i64).to_i32() }
+}
+
+priv fn encode_beat_record(
+    b: BeatRecord,
+    prev_beat: u64,
+    prev_rows: u16,
+    prev_cols: u16,
+    is_first: bool,
+    mut out: std.bytes.Bytes,
+) {
+    let delta: u64 = if is_first { b.beat } else if b.beat >= prev_beat { b.beat - prev_beat } else { 0u64 }
+    put_varint(mut out, delta)
+    let is_kf: bool = (b.flags & FLAG_KEYFRAME) != 0u8
+    let is_diff: bool = (b.flags & FLAG_DIFFERENTIAL) != 0u8
+    let geom_changed: bool = is_first || b.rows != prev_rows || b.cols != prev_cols
+    let wf: u8 = b.flags
+    if geom_changed { wf = wf | FLAG_RESIZE_BARRIER }
+    out.push_byte(wf)
+    if is_kf {
+        put_varint(mut out, b.kf_major.to_u64())
+        put_varint(mut out, b.kf_minor.to_u64())
+        put_u16_le(mut out, b.rows)
+        put_u16_le(mut out, b.cols)
+        out.push_byte(b.active_thalt)
+        put_len_bytes(mut out, b.kf_snapshot.view_of())
+    } else {
+        if geom_changed {
+            put_u16_le(mut out, b.rows)
+            put_u16_le(mut out, b.cols)
+        }
+        if is_diff {
+            put_len_bytes(mut out, b.diff_from_kf.view_of())
+        }
+    }
+    let cur: V8Cursor = .Spatial { row: b.cursor_row, col: b.cursor_col, flags: 3u8 }
+    write_v8_cursor(cur, b.rows, b.cols, mut out)
+
+    // On initial keyframe (`is_first && is_kf`), `kf_snapshot` already holds the full grid,
+    // so omit duplicate `SpatialXor` ops while keeping any `LogicalLine` / `ThaltSwitch` ops.
+    let emit_ops: u64 = 0u64
     let i: u64 = 0u64
     while i < b.ops.len() {
-        match b.ops[i] {
-            .SpatialXor { delta } => {
-                out.push_byte(WIRE_OP_XOR)
-                put_len_bytes(mut out, delta.view_of())
-            },
-            .SpatialRotate { top, bot, k, residual } => {
-                out.push_byte(WIRE_OP_ROTATE)
-                put_u16_le(mut out, top)
-                put_u16_le(mut out, bot)
-                put_u32_le(mut out, k.to_u32())
-                put_len_bytes(mut out, residual.view_of())
-            },
-            .SubBeat { is_run, payload } => {
-                out.push_byte(WIRE_OP_SUBBEAT)
-                out.push_byte(if is_run { 1u8 } else { 0u8 })
-                put_len_bytes(mut out, payload.view_of())
-            },
-            .LogicalLine { line_id, text, hard_newline } => {
-                out.push_byte(WIRE_OP_LOGICAL)
-                put_varint(mut out, line_id)
-                out.push_byte(if hard_newline { 1u8 } else { 0u8 })
-                put_len_bytes(mut out, std.bytes.of_str(text))
-            },
-            .ThaltSwitch { delta } => {
-                out.push_byte(WIRE_OP_THALT)
-                out.push_byte(delta)
-            },
+        let skip_dup: bool = is_first && is_kf && (b.ops[i] is .SpatialXor { .. })
+        if !skip_dup { emit_ops += 1u64 }
+        i += 1u64
+    }
+    put_varint(mut out, emit_ops)
+    i = 0u64
+    while i < b.ops.len() {
+        let skip_dup: bool = is_first && is_kf && (b.ops[i] is .SpatialXor { .. })
+        if !skip_dup {
+            match b.ops[i] {
+                .SpatialXor { delta: d } => {
+                    out.push_byte(WIRE_OP_XOR)
+                    put_len_bytes(mut out, d.view_of())
+                },
+                .SpatialRotate { top, bot, k, residual } => {
+                    out.push_byte(WIRE_OP_ROTATE)
+                    put_varint(mut out, top.to_u64())
+                    put_varint(mut out, bot.to_u64())
+                    put_varint(mut out, zigzag_encode_i32(k))
+                    put_len_bytes(mut out, residual.view_of())
+                },
+                .SubBeat { is_run, payload } => {
+                    out.push_byte(WIRE_OP_SUBBEAT)
+                    out.push_byte(if is_run { 1u8 } else { 0u8 })
+                    put_len_bytes(mut out, payload.view_of())
+                },
+                .LogicalLine { line_id, text, hard_newline } => {
+                    out.push_byte(WIRE_OP_LOGICAL)
+                    put_varint(mut out, (line_id << 1u64) | (if hard_newline { 1u64 } else { 0u64 }))
+                    put_len_bytes(mut out, std.bytes.of_str(text))
+                },
+                .ThaltSwitch { delta: td } => {
+                    out.push_byte(WIRE_OP_THALT)
+                    out.push_byte(td)
+                },
+            }
         }
         i += 1u64
     }
 }
 
-priv fn decode_beat_record(data: [u8], mut pos: u64) -> BeatRecord fails { Error } {
-    let beat: u64 = read_varint(data, mut pos)?
+priv fn decode_beat_record(
+    data: [u8],
+    mut pos: u64,
+    prev_beat: u64,
+    prev_rows: u16,
+    prev_cols: u16,
+    prev_kf_major: u32,
+    prev_kf_minor: u32,
+    prev_thalt: u8,
+    is_first: bool,
+) -> BeatRecord fails { Error } {
+    let delta: u64 = read_varint(data, mut pos)?
+    let beat: u64 = if is_first { delta } else { prev_beat + delta }
     if pos >= data.len() { fail pinot_err(2402u16, .Truncated, pos, 1u64, 0u64) }
     let flags: u8 = data[pos]; pos += 1u64
-    let kf_major: u32 = read_u32_le(data, mut pos)?
-    let kf_minor: u32 = read_u32_le(data, mut pos)?
-    let rows: u16 = read_u16_le(data, mut pos)?
-    let cols: u16 = read_u16_le(data, mut pos)?
-    let cursor_row: u16 = read_u16_le(data, mut pos)?
-    let cursor_col: u16 = read_u16_le(data, mut pos)?
-    if pos >= data.len() { fail pinot_err(2403u16, .Truncated, pos, 1u64, 0u64) }
-    let active_thalt: u8 = data[pos]; pos += 1u64
-    let diff_from_kf: Vec<u8> = read_len_bytes(data, mut pos)?
-    let kf_snapshot: Vec<u8> = read_len_bytes(data, mut pos)?
+    let is_kf: bool = (flags & FLAG_KEYFRAME) != 0u8
+    let is_diff: bool = (flags & FLAG_DIFFERENTIAL) != 0u8
+    let geom_changed: bool = is_first || (flags & FLAG_RESIZE_BARRIER) != 0u8
+
+    let kf_major: u32 = prev_kf_major
+    let kf_minor: u32 = prev_kf_minor
+    let rows: u16 = prev_rows
+    let cols: u16 = prev_cols
+    let active_thalt: u8 = prev_thalt
+    let kf_snapshot: Vec<u8> = Vec.new<u8>()
+    let diff_from_kf: Vec<u8> = Vec.new<u8>()
+
+    if is_kf {
+        kf_major = read_varint(data, mut pos)?.to_u32()
+        kf_minor = read_varint(data, mut pos)?.to_u32()
+        rows = read_u16_le(data, mut pos)?
+        cols = read_u16_le(data, mut pos)?
+        if pos >= data.len() { fail pinot_err(2403u16, .Truncated, pos, 1u64, 0u64) }
+        active_thalt = data[pos]; pos += 1u64
+        kf_snapshot = read_len_bytes(data, mut pos)?
+    } else {
+        if geom_changed {
+            rows = read_u16_le(data, mut pos)?
+            cols = read_u16_le(data, mut pos)?
+        }
+        if is_diff {
+            diff_from_kf = read_len_bytes(data, mut pos)?
+        }
+    }
+
+    let cur: V8Cursor = read_v8_cursor(data, mut pos, rows, cols)?
+    let (cursor_row, cursor_col) = match cur {
+        .Spatial { row, col, .. } => (row, col),
+        .Logical { byte_offset, .. } => (0u16, byte_offset.to_u16()),
+    }
+
     let op_count: u64 = read_varint(data, mut pos)?
     let ops: Vec<BeatOp> = Vec.with_capacity<BeatOp>(op_count)
     let i: u64 = 0u64
@@ -96,12 +178,12 @@ priv fn decode_beat_record(data: [u8], mut pos: u64) -> BeatRecord fails { Error
         if pos >= data.len() { fail pinot_err(2404u16, .Truncated, pos, 1u64, 0u64) }
         let tag: u8 = data[pos]; pos += 1u64
         if tag == WIRE_OP_XOR {
-            let delta: Vec<u8> = read_len_bytes(data, mut pos)?
-            ops.push(.SpatialXor { delta: move delta })
+            let d: Vec<u8> = read_len_bytes(data, mut pos)?
+            ops.push(.SpatialXor { delta: move d })
         } else if tag == WIRE_OP_ROTATE {
-            let top: u16 = read_u16_le(data, mut pos)?
-            let bot: u16 = read_u16_le(data, mut pos)?
-            let k: i32 = read_u32_le(data, mut pos)?.to_i32()
+            let top: u16 = read_varint(data, mut pos)?.to_u16()
+            let bot: u16 = read_varint(data, mut pos)?.to_u16()
+            let k: i32 = zigzag_decode_i32(read_varint(data, mut pos)?)
             let residual: Vec<u8> = read_len_bytes(data, mut pos)?
             ops.push(.SpatialRotate { top, bot, k, residual: move residual })
         } else if tag == WIRE_OP_SUBBEAT {
@@ -110,16 +192,16 @@ priv fn decode_beat_record(data: [u8], mut pos: u64) -> BeatRecord fails { Error
             let payload: Vec<u8> = read_len_bytes(data, mut pos)?
             ops.push(.SubBeat { is_run, payload: move payload })
         } else if tag == WIRE_OP_LOGICAL {
-            let line_id: u64 = read_varint(data, mut pos)?
-            if pos >= data.len() { fail pinot_err(2406u16, .Truncated, pos, 1u64, 0u64) }
-            let hard_newline: bool = data[pos] != 0u8; pos += 1u64
+            let packed_id: u64 = read_varint(data, mut pos)?
+            let line_id: u64 = packed_id >> 1u64
+            let hard_newline: bool = (packed_id & 1u64) != 0u64
             let tb: Vec<u8> = read_len_bytes(data, mut pos)?
             let text: str = std.text.from_utf8_lossy(tb.view_of())
             ops.push(.LogicalLine { line_id, text, hard_newline })
         } else if tag == WIRE_OP_THALT {
             if pos >= data.len() { fail pinot_err(2407u16, .Truncated, pos, 1u64, 0u64) }
-            let delta: u8 = data[pos]; pos += 1u64
-            ops.push(.ThaltSwitch { delta })
+            let td: u8 = data[pos]; pos += 1u64
+            ops.push(.ThaltSwitch { delta: td })
         } else {
             fail pinot_err(2408u16, .CorruptPayload, pos - 1u64, 5u64, tag.to_u64())
         }
@@ -195,13 +277,21 @@ pub fn seal_recorder_pnch008(
         gi += 1u64
     }
     put_varint(mut body, rec.beats.len())
+    let prev_beat: u64 = 0u64
+    let prev_rows: u16 = rec.rows
+    let prev_cols: u16 = rec.cols
     let i: u64 = 0u64
     while i < rec.beats.len() {
-        encode_beat_record(rec.beats[i], mut body)
+        let b: BeatRecord = rec.beats[i]
+        encode_beat_record(b, prev_beat, prev_rows, prev_cols, i == 0u64, mut body)
+        prev_beat = b.beat
+        prev_rows = b.rows
+        prev_cols = b.cols
         i += 1u64
     }
 
     let pnbm: Vec<u8> = build_chunk_pnbm(rec.beats, base)
+    rec.stats.uncompressed_bytes += body.len() + pnbm.len()
     let hdr: ChunkHeader = ChunkHeader {
         flags: 0u8,
         rows: rec.rows,
@@ -241,9 +331,25 @@ pub fn decode_pnch008_records(data: [u8]) -> DecodedChunkRecords fails { Error }
     }
     let bcount: u64 = read_varint(body, mut pos)?
     let beats: Vec<BeatRecord> = Vec.with_capacity<BeatRecord>(bcount)
+    let prev_beat: u64 = 0u64
+    let prev_rows: u16 = chunk.header.rows
+    let prev_cols: u16 = chunk.header.cols
+    let prev_kf_major: u32 = 0u32
+    let prev_kf_minor: u32 = 0u32
+    let prev_thalt: u8 = chunk.header.active_thalt.to_u8()
     let bi: u64 = 0u64
     while bi < bcount {
-        beats.push(decode_beat_record(body, mut pos)?)
+        let b: BeatRecord = decode_beat_record(
+            body, mut pos, prev_beat, prev_rows, prev_cols,
+            prev_kf_major, prev_kf_minor, prev_thalt, bi == 0u64,
+        )?
+        prev_beat = b.beat
+        prev_rows = b.rows
+        prev_cols = b.cols
+        prev_kf_major = b.kf_major
+        prev_kf_minor = b.kf_minor
+        prev_thalt = b.active_thalt
+        beats.push(move b)
         bi += 1u64
     }
     DecodedChunkRecords {

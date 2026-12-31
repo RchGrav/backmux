@@ -1394,8 +1394,13 @@ static void broker_serve(struct broker *b) {
         }
         int inq_idx = -1;
         if (b->inq_len > 0 && b->ep.in_fd >= 0) {
-            inq_idx = (int)nfds;
-            pfds[nfds++] = (struct pollfd){.fd = b->ep.in_fd, .events = POLLOUT};
+            if (b->ep.pty && pfds[0].fd == b->ep.in_fd) {
+                pfds[0].events |= POLLOUT;
+                inq_idx = 0;
+            } else {
+                inq_idx = (int)nfds;
+                pfds[nfds++] = (struct pollfd){.fd = b->ep.in_fd, .events = POLLOUT};
+            }
         }
         int tap_idx = -1;
         int tap_fd = bm_broker_tap_fd(b->capture.tap);

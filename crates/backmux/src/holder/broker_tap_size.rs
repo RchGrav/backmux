@@ -7,7 +7,7 @@ use super::size_authority::{
     SizeResult, SizeResultStatus, SizeState, SizeStreamMsg, CAPS_WANT_SIZE_MSG, CONSOLE_VIEW_ID,
     TAG_UP_SIZE_CTRL,
 };
-use th::pinot::holder::HolderCore;
+use crate::pinot_blood_writer::BloodTapCore;
 use th::pinot::wire::{caps, DnEvent, WireFrame};
 
 #[derive(Clone, Debug)]
@@ -128,7 +128,7 @@ pub(crate) fn on_client_handshake(
 pub(crate) fn broadcast_size_state(
     clients: &mut [TapClient],
     tracker: &mut TapSizeTracker,
-    core: &HolderCore<()>,
+    core: &BloodTapCore,
     state: &SizeState,
 ) {
     let pkt = SizeStreamMsg::SizeState(state.clone()).encode_wire_packet();
@@ -145,7 +145,7 @@ pub(crate) fn broadcast_size_state(
 pub(crate) fn broadcast_size_committed(
     clients: &mut [TapClient],
     tracker: &mut TapSizeTracker,
-    core: &HolderCore<()>,
+    core: &BloodTapCore,
     committed: &SizeCommitted,
     state: &SizeState,
     result: Option<&SizeResult>,
@@ -172,7 +172,7 @@ pub(crate) fn broadcast_size_committed(
 pub(crate) fn deliver_result(
     clients: &mut [TapClient],
     tracker: &TapSizeTracker,
-    core: &HolderCore<()>,
+    core: &BloodTapCore,
     res: &SizeResult,
 ) {
     let pkt = SizeStreamMsg::SizeResult(res.clone()).encode_wire_packet();
@@ -189,7 +189,7 @@ fn dispatch_step(
     shared: &TapShared,
     clients: &mut [TapClient],
     tracker: &mut TapSizeTracker,
-    core: &HolderCore<()>,
+    core: &BloodTapCore,
     step: AuthorityStep,
 ) {
     if let Some(sup) = step.superseded {
@@ -217,7 +217,7 @@ pub(crate) fn try_consume_size_ctrl(
     clients: &mut [TapClient],
     tracker: &mut TapSizeTracker,
     idx: usize,
-    core: &HolderCore<()>,
+    core: &BloodTapCore,
 ) -> Result<bool, ()> {
     if clients[idx].rx.first().copied() != Some(TAG_UP_SIZE_CTRL) {
         return Ok(false);
@@ -324,7 +324,7 @@ pub(crate) fn handle_legacy_ctrl_resize(
     clients: &mut [TapClient],
     tracker: &mut TapSizeTracker,
     idx: usize,
-    core: &HolderCore<()>,
+    core: &BloodTapCore,
     (rows, cols): (u16, u16),
     (xpx, ypx): (u16, u16),
 ) {

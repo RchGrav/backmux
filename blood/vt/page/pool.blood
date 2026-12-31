@@ -2,8 +2,8 @@
 /// Both tables stay empty (zero heap allocations) on plain ASCII/SGR pages.
 namespace vt
 
-/// Maximum OSC payload / hyperlink URI length accepted (matches 16 KiB cap).
-pub const MAX_OSC_BYTES: u64 = 16384u64
+/// Maximum OSC payload length accepted (1.4 MB to cover 1 MiB base64 OSC 52 clipboard).
+pub const MAX_OSC_BYTES: u64 = 1_400_000u64
 pub const MAX_HYPERLINK_ID_BYTES: u64 = 1024u64
 pub const MAX_GRAPHEME_SCALARS: u64 = 16u64
 pub const MAX_PAGE_GRAPHEMES: u64 = 65535u64

@@ -14,6 +14,7 @@ use crate::holder::hooks::make_wake_pipe;
 use crate::holder::size_authority::{
     ProposeSize, SetResolution, SetResolutionTarget, SizeAuthority, SizeState, CONSOLE_VIEW_ID,
 };
+use crate::pinot_blood_writer::{BloodChunkWriter, BloodTapCore};
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
@@ -24,15 +25,13 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
-use th::pinot::chunks::ChunkWriter;
-use th::pinot::holder::HolderCore;
 use th::pinot::input_encode::MouseDragState;
 use th::pinot::wire::{caps, TimedFrameKind, WireFrame};
 use th::pinot::wire_frag::WireReassembler;
 #[cfg(test)]
 use std::{io::Read, time::Duration};
 #[cfg(test)]
-use th::pinot::{Codec, BEAT_NS};
+use th::pinot::BEAT_NS;
 
 pub(crate) const MAX_TAP_CLIENTS: usize = 32;
 const MAX_CLIENT_TX_BYTES: usize = 8 * 1024 * 1024;
@@ -71,7 +70,7 @@ impl TapClient {
         }
     }
 
-    pub(crate) fn flush_tx(&mut self, core: &HolderCore<()>) {
+    pub(crate) fn flush_tx(&mut self, core: &BloodTapCore) {
         loop {
             if self.tx.is_empty() {
                 if !std::mem::take(&mut self.resync) {
@@ -351,7 +350,7 @@ impl BrokerTap {
         let dir = root.join(format!("{origin:016x}"));
         builder.create(&dir)?;
         self.shared
-            .push_event(TapEvent::Record(Box::new(ChunkWriter::new(&dir, origin)?)));
+            .push_event(TapEvent::Record(Box::new(BloodChunkWriter::new(&dir, origin)?)));
         Ok(())
     }
 

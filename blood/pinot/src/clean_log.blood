@@ -160,18 +160,25 @@ pub fn extract_pnch008_spatial_lines(data: [u8]) -> Vec<(u64, str)> fails { Erro
         }
         if b.kf_snapshot.len() > 0u64 {
             grid = Vec.filled<PinotCell>(rows.to_u64() * cols.to_u64(), PinotCell.empty())
-            apply_spatial_xor(mut grid, b.kf_snapshot)?
+            apply_v8_spatial(mut grid, rows, cols, b.kf_snapshot, true)?
         } else {
             let oi: u64 = 0u64
             while oi < b.ops.len() {
                 match b.ops[oi] {
-                    .SpatialXor { delta } => apply_spatial_xor(mut grid, delta)?,
+                    .SpatialXor { delta } => apply_v8_spatial(mut grid, rows, cols, delta, false)?,
                     .SpatialRotate { top, bot, k, residual } => {
                         rotate_rows_circular(mut grid, rows.to_u64(), cols.to_u64(), top.to_u64(), bot.to_u64(), k)
-                        if residual.len() > 0u64 { apply_spatial_xor(mut grid, residual)? }
+                        if residual.len() > 0u64 {
+                            apply_v8_spatial(mut grid, rows, cols, residual, false)?
+                        }
                     },
-                    .SubBeat { is_run: _, payload } => apply_spatial_xor(mut grid, payload)?,
-                    .LogicalLine { .. } => {},
+                    .SubBeat { is_run: _, payload } => apply_v8_spatial(mut grid, rows, cols, payload, false)?,
+                    .LogicalLine { line_id: _, text, hard_newline: _ } => {
+                        let lt: str = trim_end_ascii(text)
+                        if lt.len() > 0u64 {
+                            dedup.push(b.beat, b.beat, b.beat, lt)
+                        }
+                    },
                     .ThaltSwitch { .. } => {},
                 }
                 oi += 1u64

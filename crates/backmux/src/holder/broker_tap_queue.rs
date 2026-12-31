@@ -29,7 +29,7 @@ pub enum TapEvent {
         results: Vec<SizeResult>,
     },
     Pointer(Vec<th::pinot::mouse::MouseEvent>),
-    Record(Box<th::pinot::chunks::ChunkWriter>),
+    Record(Box<crate::pinot_blood_writer::BloodChunkWriter>),
     Exit(i32, std::sync::mpsc::Sender<bool>),
     Stop,
 }

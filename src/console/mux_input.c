@@ -378,17 +378,21 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
     }
 }
 
-/* Returns 1 to detach. */
-int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
+/* Returns 1 to detach. Loops over all of buf[0..n] without truncating. */
+int mux_handle_input_more(struct mux *m, const unsigned char *buf, size_t n, bool more_ready) {
+    int rc = 0;
+    size_t offset = 0;
+    do {
     unsigned char all[4096 + 64];
     size_t total = 0;
     memcpy(all, m->esc, m->esc_len);
     total = m->esc_len;
-    size_t take = n < sizeof(all) - total ? n : sizeof(all) - total;
-    memcpy(all + total, buf, take);
+    size_t take = (n - offset) < sizeof(all) - total ? (n - offset) : sizeof(all) - total;
+    if (take) memcpy(all + total, buf + offset, take);
     total += take;
+    offset += take;
+    bool at_end = (offset >= n) && !more_ready;
     m->esc_len = 0;
-    int rc = 0;
     for (size_t i = 0; i < total && !rc;) {
         unsigned char b = all[i];
         if (b == 0x1b) {
@@ -397,7 +401,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                                       m->prefix < 0x20 && m->prefix != 0x1b;
             bool modal_esc_text = !m->lead && modal_takes_plain_esc(m) && i + 1 < total &&
                                   all[i + 1] != '[' && all[i + 1] != 'O' && all[i + 1] != ']';
-            size_t k = (followed_by_prefix || modal_esc_text) ? 1 : esc_len(all + i, total - i, true);
+            size_t k = (followed_by_prefix || modal_esc_text) ? 1 : esc_len(all + i, total - i, at_end);
             if (k == 0) {
                 size_t left = total - i < sizeof(m->esc) ? total - i : sizeof(m->esc);
                 memcpy(m->esc, all + i, left);
@@ -534,6 +538,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 }
                 continue;
             }
+            if (k == 6 && !memcmp(s, "\033[200~", 6)) m->pane_pasting = true;
+            else if (k == 6 && !memcmp(s, "\033[201~", 6)) m->pane_pasting = false;
             key_in(m, s, k);
             continue;
         }
@@ -565,7 +571,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
          * closes: x leaves the terminal there as anywhere. Why: without it,
          * the key after Ctrl-Space was the Record Manager's own (x exported,
          * r launched). backmux manager has no terminal and no prefix. */
-        if (!m->lead && k == 1 && b == m->prefix && !m->panel && m->fl != FL_PREFIX) {
+        if (!m->pane_pasting && !m->lead && k == 1 && b == m->prefix && !m->panel && m->fl != FL_PREFIX) {
             m->lead = true; /* waits for the next key, however long it takes */
             m->dirty = true;
             continue;
@@ -574,7 +580,12 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
         else if (m->settings_ui.open && m->settings_ui.focused && m->fl == FL_NONE && m->prompt == PROMPT_NONE) (void)mux_settings_key(m, s, k);
         else key_in(m, s, k);
     }
+    } while (offset < n && !rc);
     flush_keys(m);
     if (m->chat && chat_wants_frame(m->chat)) m->dirty = true;
     return rc;
+}
+
+int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
+    return mux_handle_input_more(m, buf, n, false);
 }

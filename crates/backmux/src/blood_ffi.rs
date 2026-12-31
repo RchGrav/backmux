@@ -11,6 +11,17 @@ pub struct CPinotCenterOutHit {
     pub beat: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CPinotRecorderStats {
+    pub keyframes: u64,
+    pub spatial_xor: u64,
+    pub spatial_rotate: u64,
+    pub logical_lines: u64,
+    pub glyph_entries: u64,
+    pub uncompressed_bytes: u64,
+}
+
 extern "C" {
     pub fn bm_blood_vault_derive_key(
         machine_id_ptr: *const u8,
@@ -149,4 +160,42 @@ extern "C" {
         out_buf_len: usize,
         out_len: *mut u64,
     ) -> i32;
+    pub fn bm_blood_pinot_session_stats(h: u64, out_stats: *mut CPinotRecorderStats) -> i32;
+    pub fn bm_blood_pinot_session_term_modes(h: u64) -> u16;
+    pub fn bm_blood_pinot_session_sync_held(h: u64) -> bool;
+    pub fn bm_blood_pinot_session_seal_canonical(
+        h: u64,
+        session: u64,
+        index: u32,
+        base: u32,
+        seal_flags: u32,
+        out_buf_ptr: *mut u8,
+        out_buf_len: usize,
+        out_len: *mut u64,
+    ) -> i32;
+    pub fn bm_blood_pinot_session_welcome(
+        h: u64,
+        out_buf_ptr: *mut u8,
+        out_buf_len: usize,
+        out_len: *mut u64,
+    ) -> i32;
+    pub fn bm_blood_pinot_session_dict(
+        h: u64,
+        out_buf_ptr: *mut u8,
+        out_buf_len: usize,
+        out_len: *mut u64,
+    ) -> i32;
+    pub fn bm_blood_pinot_session_bootstrap_kf(
+        h: u64,
+        out_buf_ptr: *mut u8,
+        out_buf_len: usize,
+        out_len: *mut u64,
+    ) -> i32;
+    pub fn bm_blood_pinot_session_last_beat_wire(
+        h: u64,
+        out_buf_ptr: *mut u8,
+        out_buf_len: usize,
+        out_len: *mut u64,
+    ) -> i32;
+    pub fn bm_blood_pinot_session_verify_replay(h: u64) -> i32;
 }

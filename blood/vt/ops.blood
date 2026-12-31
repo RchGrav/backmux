@@ -4342,6 +4342,7 @@ priv fn term_flush_action(mut t: Terminal) {
 }
 
 priv fn term_hard_reset(mut t: Terminal) {
+    let was_hooks: bool = t.primary.hooks_enabled
     let r: u64 = t.primary.rows
     let c: u64 = t.primary.cols
     let mb: u64 = t.scrollback_bytes
@@ -4355,6 +4356,11 @@ priv fn term_hard_reset(mut t: Terminal) {
     t.primary.reflow_gen = next_pri_rg
     t.alt.reflow_gen = next_alt_rg
     t.primary.pages.decode_failures = prev_pri_df
+    if was_hooks {
+        t.enable_hooks(true)
+        hooks_mark_all_cells_dirty(mut t.primary)
+        hooks_mark_all_cells_dirty(mut t.alt)
+    }
     let scheme: ColorScheme = t.modes.color_scheme
     t.modes = Modes { color_scheme: scheme, ..Modes.default() }
     if t.palette.fg_override is .Some(_) {

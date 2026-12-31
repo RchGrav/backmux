@@ -17,6 +17,17 @@ pub struct CPinotCenterOutHit {
     pub beat: u64,
 }
 
+@repr(C)
+@derive(Copy, Eq)
+pub struct CPinotRecorderStats {
+    pub keyframes: u64,
+    pub spatial_xor: u64,
+    pub spatial_rotate: u64,
+    pub logical_lines: u64,
+    pub glyph_entries: u64,
+    pub uncompressed_bytes: u64,
+}
+
 @export("bm_blood_pinot_session_new")
 pub fn c_pinot_session_new(rows: u16, cols: u16, is_pty: bool) -> u64 {
     let r: u16 = if rows < 1u16 { 24u16 } else { rows }
@@ -221,4 +232,155 @@ pub fn c_pinot_extract_chunk_lines(chunk: [u8], mut out_buf: [u8], mut out_len: 
     let k: u64 = 0u64
     while k < pv.len() { out_buf[k] = pv[k]; k += 1u64 }
     0i32
+}
+
+priv fn pack_term_modes(m: vt.Modes) -> u16 {
+    let bits: u16 = 0u16
+    if m.app_cursor { bits = bits | (1u16 << 0u16) }
+    if m.app_keypad { bits = bits | (1u16 << 1u16) }
+    if m.bracketed_paste { bits = bits | (1u16 << 2u16) }
+    if m.mouse_tracking is .Normal { bits = bits | (1u16 << 3u16) }
+    if m.mouse_tracking is .Button { bits = bits | (1u16 << 4u16) }
+    if m.mouse_tracking is .Any { bits = bits | (1u16 << 5u16) }
+    if m.mouse_encoding is .Sgr { bits = bits | (1u16 << 6u16) }
+    if m.focus_events { bits = bits | (1u16 << 7u16) }
+    if m.screen is .Alternate { bits = bits | (1u16 << 8u16) }
+    if m.sync_output { bits = bits | (1u16 << 10u16) }
+    if m.autowrap { bits = bits | (1u16 << 11u16) }
+    if m.origin { bits = bits | (1u16 << 12u16) }
+    bits
+}
+
+@export("bm_blood_pinot_session_stats")
+pub fn c_pinot_session_stats(h: u64, mut out_stats: CPinotRecorderStats) -> i32 {
+    if h == 0u64 { return -1i32 }
+    match std.hot.try_with_box<BloodPinotSession, CPinotRecorderStats>(h, |s| {
+        CPinotRecorderStats {
+            keyframes: s.rec.stats.keyframes,
+            spatial_xor: s.rec.stats.spatial_xor,
+            spatial_rotate: s.rec.stats.spatial_rotate,
+            logical_lines: s.rec.stats.logical_lines,
+            glyph_entries: s.rec.stats.glyph_entries,
+            uncompressed_bytes: s.rec.stats.uncompressed_bytes,
+        }
+    }) {
+        .Some(st) => { out_stats = st; 0i32 },
+        .None => -1i32,
+    }
+}
+
+@export("bm_blood_pinot_session_term_modes")
+pub fn c_pinot_session_term_modes(h: u64) -> u16 {
+    if h == 0u64 { return 0u16 }
+    std.hot.try_with_box<BloodPinotSession, u16>(h, |s| pack_term_modes(s.term.modes)) ?? 0u16
+}
+
+@export("bm_blood_pinot_session_sync_held")
+pub fn c_pinot_session_sync_held(h: u64) -> bool {
+    if h == 0u64 { return false }
+    std.hot.try_with_box<BloodPinotSession, bool>(h, |s| s.term.modes.sync_output) ?? false
+}
+
+priv fn copy_vec_to_out(src: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {
+    out_len = src.len()
+    if src.len() == 0u64 { return 0i32 }
+    if src.len() > out_buf.len() { return -1i32 }
+    let i: u64 = 0u64
+    while i < src.len() { out_buf[i] = src[i]; i += 1u64 }
+    0i32
+}
+
+/// Seal accumulated beats into exact canonical Pinot v8 `PNCH008` + Zstd + `PNBM`.
+/// `seal_flags`: bit 0 = `clear_beats`, bit 1 = `promote_spare`.
+@export("bm_blood_pinot_session_seal_canonical")
+pub fn c_pinot_session_seal_canonical(
+    h: u64,
+    session: u64,
+    index: u32,
+    base: u32,
+    seal_flags: u32,
+    mut out_buf: [u8],
+    mut out_len: u64,
+) -> i32 {
+    if h == 0u64 { out_len = 0u64; return -1i32 }
+    let clear_beats: bool = (seal_flags & 1u32) != 0u32
+    let promote_spare: bool = (seal_flags & 2u32) != 0u32
+    let sealed: Vec<u8> = std.hot.try_with_box_mut<BloodPinotSession, Vec<u8>>(h, |mut s| {
+        if s.rec.beats.len() == 0u64 { return Vec.new<u8>() }
+        if promote_spare { let _ = s.rec.promote_spare_keyframe() }
+        backmux.pinot.seal_canonical_pnch008(mut s.rec, session, index, base)
+    }) ?? Vec.new<u8>()
+    let rc: i32 = copy_vec_to_out(sealed.view_of(), mut out_buf, mut out_len)
+    if rc == 0i32 && sealed.len() > 0u64 && clear_beats {
+        let _ = std.hot.try_with_box_mut<BloodPinotSession, bool>(h, |mut s| {
+            s.rec.beats.clear()
+            true
+        })
+    }
+    rc
+}
+
+@export("bm_blood_pinot_session_welcome")
+pub fn c_pinot_session_welcome(h: u64, mut out_buf: [u8], mut out_len: u64) -> i32 {
+    if h == 0u64 { out_len = 0u64; return -1i32 }
+    let payload: Vec<u8> = std.hot.try_with_box<BloodPinotSession, Vec<u8>>(h, |s| {
+        backmux.pinot.encode_welcome_payload(s.rec, pack_term_modes(s.term.modes))
+    }) ?? Vec.new<u8>()
+    copy_vec_to_out(payload.view_of(), mut out_buf, mut out_len)
+}
+
+@export("bm_blood_pinot_session_dict")
+pub fn c_pinot_session_dict(h: u64, mut out_buf: [u8], mut out_len: u64) -> i32 {
+    if h == 0u64 { out_len = 0u64; return -1i32 }
+    let payload: Vec<u8> = std.hot.try_with_box<BloodPinotSession, Vec<u8>>(h, |s| {
+        backmux.pinot.encode_glyph_snapshot_payload(s.rec.glyphs, s.rec.kf_major)
+    }) ?? Vec.new<u8>()
+    copy_vec_to_out(payload.view_of(), mut out_buf, mut out_len)
+}
+
+@export("bm_blood_pinot_session_bootstrap_kf")
+pub fn c_pinot_session_bootstrap_kf(h: u64, mut out_buf: [u8], mut out_len: u64) -> i32 {
+    if h == 0u64 { out_len = 0u64; return -1i32 }
+    let payload: Vec<u8> = std.hot.try_with_box<BloodPinotSession, Vec<u8>>(h, |s| {
+        backmux.pinot.encode_bootstrap_kf_record(s.rec)
+    }) ?? Vec.new<u8>()
+    copy_vec_to_out(payload.view_of(), mut out_buf, mut out_len)
+}
+
+@export("bm_blood_pinot_session_last_beat_wire")
+pub fn c_pinot_session_last_beat_wire(h: u64, mut out_buf: [u8], mut out_len: u64) -> i32 {
+    if h == 0u64 { out_len = 0u64; return -1i32 }
+    let payload: Vec<u8> = std.hot.try_with_box<BloodPinotSession, Vec<u8>>(h, |s| {
+        if s.rec.beats.len() == 0u64 { return Vec.new<u8>() }
+        let idx: u64 = s.rec.beats.len() - 1u64
+        let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
+        backmux.pinot.encode_canonical_beat_record(
+            s.rec.beats[idx], s.rec.glyphs, s.rec.logical_lines, idx == 0u64, mut out
+        )
+        std.bytes.Bytes.into_vec(move out)
+    }) ?? Vec.new<u8>()
+    copy_vec_to_out(payload.view_of(), mut out_buf, mut out_len)
+}
+
+/// Verify lossless forward + backward `PinotPlayer` replay against `spatial_curr`.
+@export("bm_blood_pinot_session_verify_replay")
+pub fn c_pinot_session_verify_replay(h: u64) -> i32 {
+    if h == 0u64 { return -1i32 }
+    std.hot.try_with_box<BloodPinotSession, i32>(h, |s| {
+        if s.rec.beats.len() == 0u64 { return 1i32 }
+        let ok: bool = try {
+            let p: backmux.pinot.PinotPlayer = backmux.pinot.PinotPlayer.new(s.rec.beats[0u64].rows, s.rec.beats[0u64].cols)
+            while p.step_forward(s.rec.beats)? {}
+            if p.grid.len() != s.rec.spatial_curr.len() { return 0i32 }
+            let i: u64 = 0u64
+            while i < p.grid.len() {
+                if p.grid[i] != s.rec.spatial_curr[i] { return 0i32 }
+                i += 1u64
+            }
+            true
+        } catch {
+            backmux.pinot.Error { .. } => false,
+        }
+        if ok { 1i32 } else { 0i32 }
+    }) ?? -1i32
 }

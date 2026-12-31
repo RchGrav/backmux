@@ -252,7 +252,7 @@ struct mux {
     struct pane *prompt_pane;
     char end_programs[256];
     int end_row, cancel_x, terminate_x;
-    bool end_paste;
+    bool end_paste, pane_pasting;
     char in[ALIAS_MAX_LEN + 1];
     size_t in_cur; /* where typing goes in in (mux_field.h) */
     bool assumed;          /* the frame on the terminal was assumed (inline) */
@@ -594,6 +594,7 @@ int mux_command(struct mux *m, unsigned char key);
 /* mux_input.c */
 void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release);
 void mux_to_pane(struct mux *m, const unsigned char *b, size_t n);
+int mux_handle_input_more(struct mux *m, const unsigned char *buf, size_t n, bool more_ready);
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n);
 #include "mux_launcher.h"
 #endif

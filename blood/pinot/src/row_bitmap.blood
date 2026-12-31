@@ -280,7 +280,7 @@ pub fn build_chunk_row_bitmap(
         if b.kf_snapshot.len() > 0u64 {
             let total: u64 = cur_rows.to_u64() * cur_cols.to_u64()
             grid = Vec.filled<PinotCell>(total, PinotCell.empty())
-            apply_spatial_xor(mut grid, b.kf_snapshot)?
+            apply_v8_spatial(mut grid, cur_rows, cur_cols, b.kf_snapshot, true)?
             let r: u16 = 0u16
             while r < cur_rows {
                 reg.set(r, row_matches_needle(grid, cur_cols.to_u64(), r.to_u64(), glyphs, folded_needle, mut scratch))
@@ -296,7 +296,7 @@ pub fn build_chunk_row_bitmap(
                 .SpatialXor { delta } => {
                     let ci: u64 = 0u64
                     while ci < grid.len() { prev[ci] = grid[ci]; ci += 1u64 }
-                    apply_spatial_xor(mut grid, delta)?
+                    apply_v8_spatial(mut grid, cur_rows, cur_cols, delta, false)?
                     let r: u16 = 0u16
                     while r < cur_rows {
                         let dirty: bool = false
@@ -318,7 +318,7 @@ pub fn build_chunk_row_bitmap(
                     if residual.len() > 0u64 {
                         let ci: u64 = 0u64
                         while ci < grid.len() { prev[ci] = grid[ci]; ci += 1u64 }
-                        apply_spatial_xor(mut grid, residual)?
+                        apply_v8_spatial(mut grid, cur_rows, cur_cols, residual, false)?
                         let r: u16 = 0u16
                         while r < cur_rows {
                             let dirty: bool = false
@@ -336,9 +336,15 @@ pub fn build_chunk_row_bitmap(
                     }
                 },
                 .SubBeat { is_run: _, payload } => {
-                    apply_spatial_xor(mut grid, payload)?
+                    apply_v8_spatial(mut grid, cur_rows, cur_cols, payload, false)?
                 },
-                .LogicalLine { .. } => {},
+                .LogicalLine { text, .. } => {
+                    scratch.clear()
+                    fold_text_into(text, mut scratch)
+                    if fast_contains(scratch.view_of(), folded_needle) {
+                        reg.set(0u16, true)
+                    }
+                },
                 .ThaltSwitch { .. } => {},
             }
             oi += 1u64

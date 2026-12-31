@@ -209,13 +209,23 @@ pub fn Parser.new() -> Parser {
 pub fn Parser.reset(mut p: Parser) {
     p.state = .Ground
     p.csi.clear()
-    p.osc_buf.clear()
+    parser_reset_osc_buf(mut p)
     p.osc_overflow = false
     p.str_clear()
     p.utf8_cp = 0u32
     p.utf8_need = 0u8
     p.utf8_lo = 0x80u8
     p.utf8_hi = 0xBFu8
+}
+
+/// Clear `p.osc_buf`, releasing backing storage above 64 KiB.
+@inline(always)
+priv fn parser_reset_osc_buf(mut p: Parser) {
+    if p.osc_buf.cap() > PARSER_STR_SHRINK_CAP {
+        p.osc_buf = std.bytes.Bytes.new()
+    } else {
+        p.osc_buf.clear()
+    }
 }
 
 /// Push one byte into the capped OSC buffer; oversized payloads remain synchronized
@@ -225,7 +235,7 @@ pub fn Parser.osc_push(mut p: Parser, b: u8) {
     if p.osc_overflow { return }
     if p.osc_buf.len() >= MAX_OSC_BYTES {
         p.osc_overflow = true
-        p.osc_buf.clear()
+        parser_reset_osc_buf(mut p)
         return
     }
     p.osc_buf.push_byte(b)

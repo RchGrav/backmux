@@ -10,6 +10,7 @@ pub use th;
 
 pub(crate) mod blood_ffi;
 pub mod pinot_blood;
+pub mod pinot_blood_writer;
 pub mod agent_registry;
 #[path = "web/term_behavior_index.rs"]
 pub mod behavior_index;

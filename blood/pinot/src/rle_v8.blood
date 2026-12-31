@@ -1,0 +1,359 @@
+/// Canonical Pinot v8 reversible row-major cell instruction stream (`rle_v8`):
+/// - `wire(id)`: `0 -> 0`, `1..=95 -> id + 31` (`32..=126` ASCII), `96+ -> id + 32` (`>= 128`)
+/// - `0x80..=0xBF`: linear skip `1..=64` unchanged cells (`0xF1 + u16 LE` for `> 128`)
+/// - `0xF2`: 2-byte orthogonal 2D vertical/horizontal relative move (`dir` 2 bits + `mag - 1`)
+/// - `0xC0..=0xDF`: repeat run `1..=32` consecutive identical cell deltas in 1 byte
+/// - `0xE0..=0xEF`: 16-slot payload-local round-robin style palette reuse (`Slot 0` = default)
+/// - `0xF3`: masked style definition (`RGB` bitmask `[32, 64, 0, 128, 0]`, 3-byte truecolor or varint)
+/// - `0xF0 + varint(wire - 128)`: non-ASCII glyph substitute ID
+/// - `0xF5`: inline UTF-8 glyph definition inside combined Full Keyframes
+/// - `0xFF`: end-of-stream marker
+namespace backmux.pinot
+
+pub const V8_TRUECOLOR_BASE: u32 = 257u32
+
+@inline(always)
+pub fn v8_wire_glyph(id: u32) -> u32 {
+    if id == 0u32 { return 0u32 }
+    if id <= 95u32 { return id + 31u32 }
+    id + 32u32
+}
+
+@inline(always)
+pub fn v8_internal_glyph(id: u32) -> u32 fails { Error } {
+    if id == 0u32 { return 0u32 }
+    if id >= 32u32 && id <= 126u32 { return id - 31u32 }
+    if id >= 128u32 { return id - 32u32 }
+    fail pinot_err(2501u16, .CorruptPayload, 0u64, 32u64, id.to_u64())
+}
+
+/// Convert `PinotCell` style fields into canonical 5-word `[fg, bg, attr, ul_color, link]`.
+/// Packs underline style (`1..=5`) into `attr` bits `8..=10`, wide flags into `11..=12`.
+@inline(always)
+pub fn v8_cell_attr_word(c: PinotCell) -> u32 {
+    let base: u32 = c.attrs.to_u32() & 0x00FFu32
+    let ul: u32 = (c.underline.to_u32() & 7u32) << 8u32
+    let wide: u32 = if c.width == 2u8 {
+        1u32 << 11u32
+    } else if c.width == 0u8 {
+        1u32 << 12u32
+    } else {
+        0u32
+    }
+    base | ul | wide
+}
+
+@inline(always)
+pub fn v8_cell_from_words(glyph: u32, fg: u32, bg: u32, attr_w: u32, ul_color: u32) -> PinotCell {
+    let width: u8 = if (attr_w & (1u32 << 11u32)) != 0u32 {
+        2u8
+    } else if (attr_w & (1u32 << 12u32)) != 0u32 {
+        0u8
+    } else {
+        1u8
+    }
+    PinotCell {
+        glyph,
+        fg,
+        bg,
+        ul_color,
+        attrs: (attr_w & 0x00FFu32).to_u16(),
+        underline: ((attr_w >> 8u32) & 7u32).to_u8(),
+        width,
+    }
+}
+
+priv struct StylePalette {
+    pub s0: [u32; 16],
+    pub s1: [u32; 16],
+    pub s2: [u32; 16],
+    pub s3: [u32; 16],
+    pub s4: [u32; 16],
+    pub a0: u32 = 0u32,
+    pub a1: u32 = 0u32,
+    pub a2: u32 = 0u32,
+    pub a3: u32 = 0u32,
+    pub a4: u32 = 0u32,
+    pub next: u64 = 1u64,
+}
+
+priv fn StylePalette.new() -> StylePalette {
+    StylePalette {
+        s0: [0u32; 16],
+        s1: [0u32; 16],
+        s2: [0u32; 16],
+        s3: [0u32; 16],
+        s4: [0u32; 16],
+    }
+}
+
+priv fn push_rgb_or_varint(mut out: std.bytes.Bytes, v: u32, rgb_bit: u8, mut mask: u8) {
+    if rgb_bit != 0u8 && v >= 16384u32 && v <= 0x0100_0100u32 {
+        mask = mask | rgb_bit
+        let raw: u32 = v - V8_TRUECOLOR_BASE
+        out.push_byte((raw & 0xFFu32).to_u8())
+        out.push_byte(((raw >> 8u32) & 0xFFu32).to_u8())
+        out.push_byte(((raw >> 16u32) & 0xFFu32).to_u8())
+    } else {
+        put_varint(mut out, v.to_u64())
+    }
+}
+
+priv fn StylePalette.write(
+    mut p: StylePalette,
+    mut out: std.bytes.Bytes,
+    v0: u32,
+    v1: u32,
+    v2: u32,
+    v3: u32,
+    v4: u32,
+) {
+    if p.a0 == v0 && p.a1 == v1 && p.a2 == v2 && p.a3 == v3 && p.a4 == v4 {
+        return
+    }
+    let i: u64 = 0u64
+    while i < 16u64 {
+        if p.s0[i] == v0 && p.s1[i] == v1 && p.s2[i] == v2 && p.s3[i] == v3 && p.s4[i] == v4 {
+            out.push_byte((0xE0u64 + i).to_u8())
+            p.a0 = v0; p.a1 = v1; p.a2 = v2; p.a3 = v3; p.a4 = v4
+            return
+        }
+        i += 1u64
+    }
+    out.push_byte(0xF3u8)
+    let tmp: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
+    let mask: u8 = 0u8
+    if v0 != 0u32 { mask = mask | 1u8; push_rgb_or_varint(mut tmp, v0, 32u8, mut mask) }
+    if v1 != 0u32 { mask = mask | 2u8; push_rgb_or_varint(mut tmp, v1, 64u8, mut mask) }
+    if v2 != 0u32 { mask = mask | 4u8; put_varint(mut tmp, v2.to_u64()) }
+    if v3 != 0u32 { mask = mask | 8u8; push_rgb_or_varint(mut tmp, v3, 128u8, mut mask) }
+    if v4 != 0u32 { mask = mask | 16u8; put_varint(mut tmp, v4.to_u64()) }
+    out.push_byte(mask)
+    out.push_bytes(tmp.view_of())
+    let slot: u64 = p.next
+    p.s0[slot] = v0; p.s1[slot] = v1; p.s2[slot] = v2; p.s3[slot] = v3; p.s4[slot] = v4
+    p.next = (slot + 1u64) & 15u64
+    p.a0 = v0; p.a1 = v1; p.a2 = v2; p.a3 = v3; p.a4 = v4
+}
+
+priv fn v8_emit_skip(mut out: std.bytes.Bytes, n_in: u64, at: u64, cols: u16) {
+    let n: u64 = n_in
+    if n == 0u64 { return }
+    if n > 128u64 && cols > 0u16 {
+        let c: u64 = cols.to_u64()
+        let pos: u64 = at - n
+        if (pos % c) == (at % c) {
+            let dy: u64 = (at - pos) / c
+            if dy >= 1u64 && dy <= 63u64 {
+                out.push_byte(0xF2u8)
+                out.push_byte((64u64 | (dy - 1u64)).to_u8())
+                return
+            }
+        }
+    }
+    while n > 65535u64 {
+        out.push_byte(0xF1u8)
+        put_u16_le(mut out, 65535u16)
+        n -= 65535u64
+    }
+    if n > 128u64 {
+        out.push_byte(0xF1u8)
+        put_u16_le(mut out, n.to_u16())
+    } else {
+        while n > 0u64 {
+            let step: u64 = if n > 64u64 { 64u64 } else { n }
+            out.push_byte((0x80u64 | (step - 1u64)).to_u8())
+            n -= step
+        }
+    }
+}
+
+/// Encode self-inverse canonical Pinot v8 spatial XOR delta from `prev` to `curr`.
+/// Returns `0 B` when `prev` and `curr` are identical.
+pub fn encode_v8_spatial_xor(prev: [PinotCell], curr: [PinotCell], cols: u16) -> Vec<u8> {
+    let total: u64 = curr.len()
+    if total == 0u64 { return Vec.new<u8>() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let pal: StylePalette = StylePalette.new()
+    let lg: u32 = 0u32
+    let l0: u32 = 0u32
+    let l1: u32 = 0u32
+    let l2: u32 = 0u32
+    let l3: u32 = 0u32
+    let rep: u8 = 0u8
+    let pos: u64 = 0u64
+    let i: u64 = 0u64
+    while i < total {
+        let a: PinotCell = if i < prev.len() { prev[i] } else { PinotCell.empty() }
+        let b: PinotCell = curr[i]
+        let a_attr: u32 = v8_cell_attr_word(a)
+        let b_attr: u32 = v8_cell_attr_word(b)
+        if a.glyph == b.glyph && a.fg == b.fg && a.bg == b.bg && a_attr == b_attr && a.ul_color == b.ul_color {
+            i += 1u64
+            continue
+        }
+        let dg: u32 = v8_wire_glyph(a.glyph) ^ v8_wire_glyph(b.glyph)
+        let d0: u32 = a.fg ^ b.fg
+        let d1: u32 = a.bg ^ b.bg
+        let d2: u32 = a_attr ^ b_attr
+        let d3: u32 = a.ul_color ^ b.ul_color
+        if pos == i && lg == dg && l0 == d0 && l1 == d1 && l2 == d2 && l3 == d3 {
+            rep += 1u8
+            if rep == 32u8 {
+                out.push_byte(0xDFu8)
+                rep = 0u8
+            }
+        } else {
+            if rep > 0u8 {
+                out.push_byte(0xBFu8 + rep)
+                rep = 0u8
+            }
+            v8_emit_skip(mut out, i - pos, i, cols)
+            pal.write(mut out, d0, d1, d2, d3, 0u32)
+            if dg < 128u32 {
+                out.push_byte(dg.to_u8())
+            } else {
+                out.push_byte(0xF0u8)
+                put_varint(mut out, (dg - 128u32).to_u64())
+            }
+            lg = dg; l0 = d0; l1 = d1; l2 = d2; l3 = d3
+        }
+        pos = i + 1u64
+        i += 1u64
+    }
+    if rep > 0u8 { out.push_byte(0xBFu8 + rep) }
+    if out.len() > 0u64 { out.push_byte(0xFFu8) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Encode a canonical Pinot v8 Full Keyframe snapshot (from empty screen).
+pub fn encode_v8_spatial_keyframe(grid: [PinotCell], cols: u16) -> Vec<u8> {
+    let empty: Vec<PinotCell> = Vec.new<PinotCell>()
+    encode_v8_spatial_xor(empty.view_of(), grid, cols)
+}
+
+priv fn read_v8_small_num(src: [u8], mut pos: u64) -> u32 fails { Error } {
+    if pos >= src.len() { fail pinot_err(2502u16, .Truncated, pos, 1u64, 0u64) }
+    let b: u8 = src[pos]
+    if b < 128u8 {
+        pos += 1u64
+        return b.to_u32()
+    }
+    read_varint(src, mut pos)?.to_u32()
+}
+
+/// Apply canonical Pinot v8 spatial instruction stream (`full == true` overwrites, `full == false` XORs).
+pub fn apply_v8_spatial(mut grid: [PinotCell], rows: u16, cols: u16, src: [u8], full: bool) fails { Error } {
+    if src.len() == 0u64 { return }
+    let size: u64 = grid.len()
+    let s0: [u32; 16] = [0u32; 16]
+    let s1: [u32; 16] = [0u32; 16]
+    let s2: [u32; 16] = [0u32; 16]
+    let s3: [u32; 16] = [0u32; 16]
+    let pnext: u64 = 1u64
+    let a0: u32 = 0u32
+    let a1: u32 = 0u32
+    let a2: u32 = 0u32
+    let a3: u32 = 0u32
+    let at: u64 = 0u64
+    let glyph: u32 = 0u32
+    let pos: u64 = 0u64
+    let n: u64 = src.len()
+    while pos < n {
+        let b: u8 = src[pos]
+        pos += 1u64
+        let count: u64 = 0u64
+        if b <= 127u8 {
+            glyph = b.to_u32()
+            count = 1u64
+        } else if b <= 191u8 {
+            at += (b - 127u8).to_u64()
+        } else if b <= 223u8 {
+            count = (b - 191u8).to_u64()
+        } else if b <= 239u8 {
+            let slot: u64 = (b & 15u8).to_u64()
+            a0 = s0[slot]; a1 = s1[slot]; a2 = s2[slot]; a3 = s3[slot]
+        } else if b == 0xF0u8 {
+            glyph = read_v8_small_num(src, mut pos)? + 128u32
+            count = 1u64
+        } else if b == 0xF1u8 {
+            at += read_u16_le(src, mut pos)?.to_u64()
+        } else if b == 0xF2u8 {
+            if pos >= n { fail pinot_err(2503u16, .Truncated, pos, 1u64, 0u64) }
+            let hdr: u8 = src[pos]; pos += 1u64
+            let dir: u8 = hdr >> 6u8
+            let lo: u8 = hdr & 0x3Fu8
+            let mag: u64 = if lo < 63u8 { lo.to_u64() + 1u64 } else { read_u16_le(src, mut pos)?.to_u64() }
+            let c: u64 = cols.to_u64()
+            if c == 0u64 || mag == 0u64 { fail pinot_err(2504u16, .CorruptPayload, pos, 1u64, 0u64) }
+            let r: u64 = at / c
+            let col: u64 = at % c
+            if dir == 0u8 && !full && mag <= r { at = at - mag * c }
+            else if dir == 1u8 && r + mag < rows.to_u64() { at = at + mag * c }
+            else if dir == 2u8 && !full && mag <= col { at = at - mag }
+            else if dir == 3u8 && col + mag < c { at = at + mag }
+            else { fail pinot_err(2505u16, .OutOfRange, pos, size, at) }
+        } else if b == 0xF3u8 {
+            if pos >= n { fail pinot_err(2506u16, .Truncated, pos, 1u64, 0u64) }
+            let mask: u8 = src[pos]; pos += 1u64
+            let v0: u32 = 0u32
+            let v1: u32 = 0u32
+            let v2: u32 = 0u32
+            let v3: u32 = 0u32
+            if (mask & 32u8) != 0u8 {
+                if pos + 3u64 > n { fail pinot_err(2507u16, .Truncated, pos, 3u64, n - pos) }
+                v0 = V8_TRUECOLOR_BASE + (src[pos].to_u32() | (src[pos + 1u64].to_u32() << 8u32) | (src[pos + 2u64].to_u32() << 16u32))
+                pos += 3u64
+            } else if (mask & 1u8) != 0u8 {
+                v0 = read_v8_small_num(src, mut pos)?
+            }
+            if (mask & 64u8) != 0u8 {
+                if pos + 3u64 > n { fail pinot_err(2508u16, .Truncated, pos, 3u64, n - pos) }
+                v1 = V8_TRUECOLOR_BASE + (src[pos].to_u32() | (src[pos + 1u64].to_u32() << 8u32) | (src[pos + 2u64].to_u32() << 16u32))
+                pos += 3u64
+            } else if (mask & 2u8) != 0u8 {
+                v1 = read_v8_small_num(src, mut pos)?
+            }
+            if (mask & 4u8) != 0u8 {
+                v2 = read_v8_small_num(src, mut pos)?
+            }
+            if (mask & 128u8) != 0u8 {
+                if pos + 3u64 > n { fail pinot_err(2509u16, .Truncated, pos, 3u64, n - pos) }
+                v3 = V8_TRUECOLOR_BASE + (src[pos].to_u32() | (src[pos + 1u64].to_u32() << 8u32) | (src[pos + 2u64].to_u32() << 16u32))
+                pos += 3u64
+            } else if (mask & 8u8) != 0u8 {
+                v3 = read_v8_small_num(src, mut pos)?
+            }
+            if (mask & 16u8) != 0u8 {
+                let _link: u32 = read_v8_small_num(src, mut pos)?
+            }
+            s0[pnext] = v0; s1[pnext] = v1; s2[pnext] = v2; s3[pnext] = v3
+            pnext = (pnext + 1u64) & 15u64
+            a0 = v0; a1 = v1; a2 = v2; a3 = v3
+        } else if b == 0xFFu8 && pos == n {
+            return
+        } else {
+            fail pinot_err(2510u16, .CorruptPayload, pos - 1u64, 0xFFu64, b.to_u64())
+        }
+        if count == 0u64 { continue }
+        if at + count > size {
+            fail pinot_err(2511u16, .OutOfRange, pos, size, at + count)
+        }
+        let k: u64 = 0u64
+        while k < count {
+            let idx: u64 = at + k
+            if full {
+                let gid: u32 = v8_internal_glyph(glyph)?
+                grid[idx] = v8_cell_from_words(gid, a0, a1, a2, a3)
+            } else {
+                let cur: PinotCell = grid[idx]
+                let ng: u32 = v8_internal_glyph(v8_wire_glyph(cur.glyph) ^ glyph)?
+                let nattr: u32 = v8_cell_attr_word(cur) ^ a2
+                grid[idx] = v8_cell_from_words(ng, cur.fg ^ a0, cur.bg ^ a1, nattr, cur.ul_color ^ a3)
+            }
+            k += 1u64
+        }
+        at += count
+    }
+    fail pinot_err(2512u16, .Truncated, pos, 0xFFu64, 0u64)
+}

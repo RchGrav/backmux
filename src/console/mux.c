@@ -488,9 +488,11 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
             unsigned char buf[4096];
             ssize_t k = read(STDIN_FILENO, buf, sizeof(buf));
             if (k > 0) {
+                int avail = 0;
+                bool more_ready = buf[k - 1] == 0x1b && ioctl(STDIN_FILENO, FIONREAD, &avail) == 0 && avail > 0;
                 mux_motion_cancel(m);
                 ui_dirty = true;
-                if (mux_handle_input(m, buf, (size_t)k) == 1) return BM_DETACH;
+                if (mux_handle_input_more(m, buf, (size_t)k, more_ready) == 1) return BM_DETACH;
             } else if (k == 0) {
                 return BM_DETACH;
             }

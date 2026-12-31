@@ -17,16 +17,18 @@ test "0 B silence, 0 B fake-damage suppression, and self-inverse forward/backwar
     assert (rec.beats[0u64].flags & FLAG_KEYFRAME) != 0u8
     assert rec.kf_major == 1u32 && rec.kf_minor == 0u32
 
-    // Beat 2: identical overwrite (fake damage) -> 0 B emitted!
-    t.feed_str("\x1b[1;1HLine0")
+    // Beat 2: identical overwrite with cursor restored (true fake damage) -> 0 B emitted!
+    t.feed_str("\x1b[1;1HLine0\x1b[6;6H")
     assert rec.record_beat(mut t, 2u64) == 0u64
     assert rec.beats.len() == 1u64
 
-    // Beat 3: natural LF scroll -> SpatialRotate 0xF4
+    // Beat 3: natural LF scroll -> PreMutation ScrollEvictTop (LogicalLine) + SpatialRotate 0xF4
     t.feed_str("\x1b[6;6H\r\nLine6")
     let b3: u64 = rec.record_beat(mut t, 3u64)
     assert b3 > 0u64 && rec.beats.len() == 2u64
-    assert rec.beats[1u64].ops[0u64] is .SpatialRotate { .. }
+    assert rec.beats[1u64].ops.len() == 2u64
+    assert rec.beats[1u64].ops[0u64] is .LogicalLine { .. }
+    assert rec.beats[1u64].ops[1u64] is .SpatialRotate { .. }
 
     // Bidirectional PinotPlayer: step forward to beat 3, verify, then rewind back to beat 1 and 0!
     let p: PinotPlayer = PinotPlayer.new(6u16, 30u16)
@@ -141,4 +143,92 @@ test "Search v2: strip_ansi_inline, FNV-32 #dur & digit preservation, 0.85^2 cos
     let p1: Vec<u32> = dedup_profile("Step 1")
     let p2: Vec<u32> = dedup_profile("Step 2")
     assert !similar_dedup(p1, p2)
+}
+
+test "canonical rle_v8, logical_v8, resting cursor 2 B beat, multi-scroll coalescing, and ScrollEvictTop" {
+    // 1. Canonical V8Cursor 2-4 B round-trip
+    let cb: std.bytes.Bytes = std.bytes.Bytes.new()
+    write_v8_cursor(.Spatial { row: 12u16, col: 45u16, flags: 3u8 }, 24u16, 80u16, mut cb)
+    assert cb.len() == 3u64
+    let cpos: u64 = 0u64
+    let cdec: V8Cursor = read_v8_cursor(cb.view_of(), mut cpos, 24u16, 80u16)?
+    assert cdec == .Spatial { row: 12u16, col: 45u16, flags: 3u8 }
+
+    // 2. Pure resting-cursor jump emits a 2 B cursor-only beat
+    let t: vt.Terminal = vt.Terminal.new(6u64, 30u64)
+    t.enable_hooks(true)
+    let rec: PinotRecorder = PinotRecorder.new(6u16, 30u16)
+    t.feed_str("A0\r\nA1\r\nA2\r\nA3\r\nA4\r\nA5")
+    assert rec.record_beat(mut t, 1u64) > 0u64
+    t.feed_str("\x1b[1;1H")
+    assert rec.record_beat(mut t, 2u64) == 2u64
+    assert rec.beats.len() == 2u64
+
+    // 3. Multi-scroll within one beat coalesces into a single SpatialRotate (k = -3) + 3 LogicalLines
+    t.feed_str("\x1b[6;3H\r\nA6\r\nA7\r\nA8")
+    assert rec.record_beat(mut t, 3u64) > 0u64
+    assert rec.stats.spatial_rotate == 1u64
+    assert rec.stats.logical_lines == 3u64
+    assert rec.logical_lines[0u64].text == "A0"
+    assert rec.logical_lines[2u64].text == "A2"
+
+    // 4. Seal -> decode -> PinotPlayer forward + backward round-trip matches spatial_curr
+    let chunk: Vec<u8> = seal_recorder_pnch008(mut rec, 7u64, BEAT_NS, 0u64, 0u32, 0u32)
+    let dec: DecodedChunkRecords = decode_pnch008_records(chunk)?
+    let pl: PinotPlayer = PinotPlayer.new(6u16, 30u16)
+    while pl.step_forward(dec.beats)? {}
+    let i: u64 = 0u64
+    while i < pl.grid.len() {
+        assert pl.grid[i] == rec.spatial_curr[i]
+        i += 1u64
+    }
+    while pl.step_backward(dec.beats)? {}
+    i = 0u64
+    while i < pl.grid.len() {
+        assert pl.grid[i] == PinotCell.empty()
+        i += 1u64
+    }
+}
+
+test "sync output ?2026h hold + alt-screen + resize + center-out search" {
+    let t: vt.Terminal = vt.Terminal.new(24u64, 80u64)
+    t.enable_hooks(true)
+    let rec: PinotRecorder = PinotRecorder.new(24u16, 80u16)
+    t.feed_str("primary\r\n")
+    assert rec.record_beat(mut t, 1u64) > 0u64
+    t.feed_str("\x1b[?1049h\x1b[2J\x1b[1;1H TUI \x1b[2;22r")
+    assert rec.record_beat(mut t, 2u64) > 0u64
+    t.feed_str("\x1b[?2026h\x1b[5;1HHIDDEN_MID_FRAME\x1b[5;1HGATE1_TUI_NEEDLE_99 \x1b[0m")
+    assert rec.record_beat(mut t, 20u64) == 0u64
+    t.feed_str("\x1b[?2026l")
+    let b21: u64 = rec.record_beat(mut t, 21u64)
+    assert b21 > 0u64
+    t.resize(32u64, 100u64)
+    assert rec.record_beat(mut t, 30u64) > 0u64
+    t.feed_str("\x1b[?1049lreturned\r\n")
+    assert rec.record_beat(mut t, 41u64) > 0u64
+    let ch: Vec<u8> = seal_recorder_pnch008(mut rec, 1u64, BEAT_NS, 0u64, 0u32, 0u32)
+    let dec: DecodedChunkRecords = decode_pnch008_records(ch.view_of())?
+    assert dec.beats.len() == 5u64
+    let chunks: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    chunks.push(move ch)
+    let hits: Vec<CenterOutHit> = search_pnch008_center_out(chunks, 0u64, "GATE1_TUI_NEEDLE_99", 16u64)
+    assert hits.len() > 0u64
+}
+
+test "RIS (ESC c) preserves hooks and records subsequent output" {
+    let t: vt.Terminal = vt.Terminal.new(10u64, 60u64)
+    t.enable_hooks(true)
+    let rec: PinotRecorder = PinotRecorder.new(10u16, 60u16)
+    t.feed_str("earlier-line\r\n")
+    assert rec.record_beat(mut t, 1u64) > 0u64
+    t.feed_str("\x1b[H\x1b[2JPRIMARY-FRAME")
+    assert rec.record_beat(mut t, 2u64) > 0u64
+    t.feed_str("\x1bcsubsequent-line\r\n")
+    assert rec.record_beat(mut t, 3u64) > 0u64
+    let ch: Vec<u8> = seal_recorder_pnch008(mut rec, 1u64, BEAT_NS, 0u64, 0u32, 0u32)
+    let chunks: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    chunks.push(move ch)
+    let hits: Vec<CenterOutHit> = search_pnch008_center_out(chunks, 0u64, "subsequent-line", 16u64)
+    assert hits.len() > 0u64
 }
