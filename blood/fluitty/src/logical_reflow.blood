@@ -1,0 +1,319 @@
+/// Standardized 2D `RecordingPen` scrollback layout mutation codec (`0x08` `LogicalReflowOp`).
+///
+/// Uses the EXACT same two-cursor (`real_cursor` + `buffer_cursor`) relational orthogonal
+/// moves (`0x80..=0xBF`, `0xF1`, `0xF2` `hdr ^ 0x40`) and self-inverse cell XORs as the live
+/// primary/alt screen — ZERO `\r` or `\r\n` opcodes and ZERO hardcoded ellipsis tables!
+///
+/// Truncation identification & `0xF6 WIPE_TO_EOL`:
+/// - On a truncated line (`view.len() < canon.len()`), the cells getting XORs right before
+///   `view.len()` are printable characters (`glyph != 0`, not control codes).
+/// - We preserve `canon` at its longest width and encode ONLY the prior reversible printable
+///   character XORs followed by 1-byte `0xF6 WIPE_TO_EOL` at `(row, view.len())`.
+/// - Forward: wipes `view.len()..canon.len()`.
+/// - Reverse: restores `view.len()..canon.len()` from `canon`, then XORs the printable chars back!
+namespace fluitty
+
+/// One canonical scrollback row stored at its longest observed width (trimmed of trailing NULs).
+/// Zero per-line timecodes — VT operations roll scrollback automatically!
+pub struct CanonicalSbRow {
+    pub cells: Vec<CanonicalCell>,
+    pub layout_width: u32,
+    pub wrapped: bool,
+    pub prefix_hash: u64,
+    pub informative: bool,
+}
+
+@inline(always)
+priv fn is_divider_or_space_glyph(g: u32) -> bool {
+    if g == 0u32 || g == 1u32 { return true } // NUL or ' '
+    // '-' (45 -> id 14), '_' (95 -> id 64), '=' (61 -> id 30)
+    g == 14u32 || g == 64u32 || g == 30u32
+}
+
+@overflow(wrap)
+pub fn compute_row_prefix_sig(cells: [CanonicalCell]) -> (u64, bool) {
+    let h: u64 = 0xCBF2_9CE4_8422_2325u64
+    let count: u64 = 0u64
+    let non_div: u64 = 0u64
+    let i: u64 = 0u64
+    while i < cells.len() && count < 24u64 {
+        let g: u32 = cells[i].glyph
+        if g != 0u32 && g != 1u32 {
+            h = (h ^ g.to_u64()) * 0x0000_0100_0000_01B3u64
+            count += 1u64
+            if !is_divider_or_space_glyph(g) { non_div += 1u64 }
+        }
+        i += 1u64
+    }
+    (h, non_div >= 3u64)
+}
+
+pub fn CanonicalSbRow.from_cells_with_width(
+    src: [CanonicalCell],
+    layout_width: u32,
+    wrapped: bool,
+) -> CanonicalSbRow {
+    let used: u64 = src.len()
+    while used > 0u64 && src[used - 1u64].is_nul() {
+        used -= 1u64
+    }
+    let cells: Vec<CanonicalCell> = Vec.with_capacity<CanonicalCell>(used)
+    let i: u64 = 0u64
+    while i < used {
+        cells.push(src[i])
+        i += 1u64
+    }
+    let lw: u32 = if layout_width.to_u64() >= used { layout_width } else { used.to_u32() }
+    let (ph, inf): (u64, bool) = compute_row_prefix_sig(cells.view_of())
+    CanonicalSbRow { cells: move cells, layout_width: lw, wrapped, prefix_hash: ph, informative: inf }
+}
+
+pub fn CanonicalSbRow.from_cells(src: [CanonicalCell], wrapped: bool) -> CanonicalSbRow {
+    CanonicalSbRow.from_cells_with_width(src, src.len().to_u32(), wrapped)
+}
+
+pub fn CanonicalSbRow.from_str_with_width(
+    mut glyphs: GlyphTable,
+    s: str,
+    layout_width: u32,
+    wrapped: bool,
+) -> CanonicalSbRow {
+    let b: [u8] = std.bytes.of_str(s)
+    let cells: Vec<CanonicalCell> = Vec.with_capacity<CanonicalCell>(b.len())
+    let i: u64 = 0u64
+    while i < b.len() {
+        let ch: u8 = b[i]
+        let gid: u32 = glyphs.intern_scalar(ch.to_u32())
+        cells.push(CanonicalCell { glyph: gid, fg: 0u32, bg: 0u32, attr_word: 0u32, ul_color: 0u32, link_id: 0u32 })
+        i += 1u64
+    }
+    CanonicalSbRow.from_cells_with_width(cells.view_of(), layout_width, wrapped)
+}
+
+pub fn CanonicalSbRow.from_str(mut glyphs: GlyphTable, s: str, wrapped: bool) -> CanonicalSbRow {
+    let lw: u32 = std.bytes.of_str(s).len().to_u32()
+    CanonicalSbRow.from_str_with_width(mut glyphs, s, lw, wrapped)
+}
+
+pub fn CanonicalSbRow.clone_row(r: CanonicalSbRow) -> CanonicalSbRow {
+    let cells: Vec<CanonicalCell> = Vec.with_capacity<CanonicalCell>(r.cells.len())
+    let i: u64 = 0u64
+    while i < r.cells.len() { cells.push(r.cells[i]); i += 1u64 }
+    CanonicalSbRow {
+        cells: move cells,
+        layout_width: r.layout_width,
+        wrapped: r.wrapped,
+        prefix_hash: r.prefix_hash,
+        informative: r.informative,
+    }
+}
+
+pub fn CanonicalSbRow.to_ascii_str(r: CanonicalSbRow) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(r.cells.len())
+    let i: u64 = 0u64
+    while i < r.cells.len() {
+        let g: u32 = r.cells[i].glyph
+        if g == 0u32 {
+            b.push_byte(0x20u8)
+        } else if g <= 95u32 {
+            b.push_byte((g + 31u32).to_u8())
+        } else {
+            b.push_byte('?')
+        }
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+/// Identify whether `view` is a truncated version of `canon`:
+/// `view` is shorter than `canon`, shares a matching leading prefix, and differing cells
+/// before `view.len()` are printable characters (`vc.glyph != 0`) or reversible whiteout-tape
+/// clears (`vc.is_nul() && !cc.is_nul()`).
+pub fn is_truncated_against_canonical(canon: CanonicalSbRow, view: CanonicalSbRow) -> bool {
+    let clen: u64 = canon.cells.len()
+    let vlen: u64 = view.cells.len()
+    if vlen == 0u64 || vlen >= clen || view.wrapped {
+        return false
+    }
+    let first_diff: u64 = 0u64
+    while first_diff < vlen && canon.cells[first_diff] == view.cells[first_diff] {
+        first_diff += 1u64
+    }
+    if first_diff == 0u64 { return false }
+    if first_diff == vlen { return true }
+    let c: u64 = first_diff
+    let printable_or_whiteout: u64 = 0u64
+    while c < vlen {
+        let cc: CanonicalCell = canon.cells[c]
+        let vc: CanonicalCell = view.cells[c]
+        if cc != vc {
+            let is_printable_xor: bool = cc.glyph != 0u32 && vc.glyph != 0u32
+            let is_whiteout: bool = vc.is_nul() && !cc.is_nul()
+            if !is_printable_xor && !is_whiteout {
+                return false
+            }
+            printable_or_whiteout += 1u64
+        }
+        c += 1u64
+    }
+    printable_or_whiteout > 0u64
+}
+
+/// Reversible scrollback layout mutation op (`0x08` `LogicalReflowOp`) encoded exclusively via
+/// `RecordingPen` relational orthogonal moves (`0x80..=0xBF`, `0xF1`, `0xF2` `hdr ^ 0x40`),
+/// self-inverse cell XORs, and 1-byte `0xF6 WIPE_TO_EOL` (zero `\r`, zero `\r\n`!).
+pub struct LogicalReflowOp {
+    pub start_line: u64,
+    pub old_lines: u32,
+    pub new_lines: u32,
+    pub flags: u8,
+    pub stream: Vec<u8>,
+}
+
+/// Encode the relational-move + XOR mutation script transforming `ref_rows` (the single
+/// complete reference scrollback history kept at longest observed widths) into `actual_rows`.
+///
+/// Which characters get whiteout-taped to `NUL` (`ref_cell ^ 0 = ref_cell`, overwriting with
+/// the same character) vs. which remainder gets 1-byte `0xF6 WIPE_TO_EOL` emerges naturally
+/// from comparing `actual_rows[r]` (`0..actual_rows[r].layout_width`) against `ref_rows[r]`!
+pub fn diff_sb_rows_pen(
+    start_line: u64,
+    ref_rows: [CanonicalSbRow],
+    actual_rows: [CanonicalSbRow],
+) -> LogicalReflowOp {
+    let pen: RecordingPen = RecordingPen.new()
+    let nul: CanonicalCell = CanonicalCell.nul()
+    let max_r: u64 = if ref_rows.len() > actual_rows.len() { ref_rows.len() } else { actual_rows.len() }
+    let r: u64 = 0u64
+    while r < max_r {
+        let has_b: bool = r < ref_rows.len()
+        let has_v: bool = r < actual_rows.len()
+        if has_b && has_v && actual_rows[r].cells.len() < ref_rows[r].cells.len() {
+            let b_cells = ref_rows[r].cells
+            let v_cells = actual_rows[r].cells
+            let blen: u64 = b_cells.len()
+            let vlen: u64 = v_cells.len()
+            let act_w: u64 = if actual_rows[r].layout_width.to_u64() > vlen {
+                actual_rows[r].layout_width.to_u64()
+            } else {
+                vlen
+            }
+            let wcol: u64 = if act_w < blen { act_w } else { blen }
+            let c: u64 = 0u64
+            while c < wcol {
+                let vc: CanonicalCell = if c < vlen { v_cells[c] } else { nul }
+                if b_cells[c] != vc {
+                    let _ = pen.emit_cell_xor(r.to_u32(), c.to_u32(), b_cells[c], vc)
+                }
+                c += 1u64
+            }
+            if wcol < blen {
+                let _ = pen.emit_wipe_to_eol(r.to_u32(), wcol.to_u32())
+            }
+        } else {
+            let blen: u64 = if has_b { ref_rows[r].cells.len() } else { 0u64 }
+            let vlen: u64 = if has_v { actual_rows[r].cells.len() } else { 0u64 }
+            let max_c: u64 = if blen > vlen { blen } else { vlen }
+            let c: u64 = 0u64
+            while c < max_c {
+                let bc: CanonicalCell = if has_b && c < blen { ref_rows[r].cells[c] } else { nul }
+                let vc: CanonicalCell = if has_v && c < vlen { actual_rows[r].cells[c] } else { nul }
+                if bc != vc {
+                    let _ = pen.emit_cell_xor(r.to_u32(), c.to_u32(), bc, vc)
+                }
+                c += 1u64
+            }
+        }
+        r += 1u64
+    }
+    LogicalReflowOp {
+        start_line,
+        old_lines: ref_rows.len().to_u32(),
+        new_lines: actual_rows.len().to_u32(),
+        flags: 0u8,
+        stream: pen.finish_run(),
+    }
+}
+
+priv fn trim_row_nuls(mut row: CanonicalSbRow) {
+    while row.cells.len() > 0u64 && row.cells[row.cells.len() - 1u64].is_nul() {
+        let _ = row.cells.pop() ?? CanonicalCell.nul()
+    }
+    let (ph, inf): (u64, bool) = compute_row_prefix_sig(row.cells.view_of())
+    row.prefix_hash = ph
+    row.informative = inf
+}
+
+priv fn apply_one_sb_cell_xor(mut row: CanonicalSbRow, d: DecodedCellXor) fails { FluittyError } {
+    let col: u64 = d.col.to_u64()
+    while row.cells.len() <= col {
+        row.cells.push(CanonicalCell.nul())
+    }
+    let cur: CanonicalCell = row.cells[col]
+    let ng: u32 = internal_glyph(wire_glyph(cur.glyph) ^ d.wire_glyph_xor)?
+    row.cells[col] = CanonicalCell {
+        glyph: ng,
+        fg: cur.fg ^ d.fg_xor,
+        bg: cur.bg ^ d.bg_xor,
+        attr_word: cur.attr_word ^ d.attr_xor,
+        ul_color: cur.ul_color ^ d.ul_color_xor,
+        link_id: cur.link_id ^ d.link_xor,
+    }
+}
+
+/// Apply `LogicalReflowOp` forward (`reverse == false`) or backward (`reverse == true`)
+/// onto `rows`, using `canonical_ref` to restore wiped tails on reverse `0xF6 WIPE_TO_EOL`!
+pub fn apply_sb_rows_pen(
+    mut rows: Vec<CanonicalSbRow>,
+    canonical_ref: [CanonicalSbRow],
+    op: LogicalReflowOp,
+    reverse: bool,
+) fails { FluittyError } {
+    if op.stream.len() == 0u64 { return }
+    let steps: Vec<PenStep> = Vec.new<PenStep>()
+    let _ = decode_pen_steps(op.stream.view_of(), 0u32, 0u32, mut steps)?
+    let n: u64 = steps.len()
+    let k: u64 = 0u64
+    while k < n {
+        let idx: u64 = if !reverse { k } else { n - 1u64 - k }
+        match steps[idx] {
+            .CellXor(d) => {
+                let abs_r: u64 = op.start_line + d.row.to_u64()
+                while rows.len() <= abs_r {
+                    rows.push(CanonicalSbRow.from_cells(Vec.new<CanonicalCell>().view_of(), false))
+                }
+                apply_one_sb_cell_xor(mut rows[abs_r], d)?
+                trim_row_nuls(mut rows[abs_r])
+            },
+            .WipeToEol { row, col } => {
+                let abs_r: u64 = op.start_line + row.to_u64()
+                while rows.len() <= abs_r {
+                    rows.push(CanonicalSbRow.from_cells(Vec.new<CanonicalCell>().view_of(), false))
+                }
+                let cut: u64 = col.to_u64()
+                if !reverse {
+                    while rows[abs_r].cells.len() > cut {
+                        let _ = rows[abs_r].cells.pop() ?? CanonicalCell.nul()
+                    }
+                    trim_row_nuls(mut rows[abs_r])
+                } else if abs_r < canonical_ref.len() {
+                    let c_cells = canonical_ref[abs_r].cells
+                    while rows[abs_r].cells.len() < cut {
+                        rows[abs_r].cells.push(CanonicalCell.nul())
+                    }
+                    let c: u64 = cut
+                    while c < c_cells.len() {
+                        if c < rows[abs_r].cells.len() {
+                            rows[abs_r].cells[c] = c_cells[c]
+                        } else {
+                            rows[abs_r].cells.push(c_cells[c])
+                        }
+                        c += 1u64
+                    }
+                    trim_row_nuls(mut rows[abs_r])
+                }
+            },
+        }
+        k += 1u64
+    }
+}

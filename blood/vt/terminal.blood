@@ -383,6 +383,8 @@ pub fn Terminal.resize_with_pixels(mut t: Terminal, size: GridSize, pixel_size: 
     term_clear_kitty_pending(mut t.sink)
     t.pixel_size = pixel_size
     if grid_changed {
+        let old_r: u32 = t.primary.rows.to_u32()
+        let old_c: u32 = t.primary.cols.to_u32()
         if r < t.primary.rows || c < t.primary.cols {
             hooks_capture_rows(mut t.primary, .ResizeTruncate, 0u32, 0u64, t.primary.rows, 0u64, t.primary.cols)
         }
@@ -399,6 +401,13 @@ pub fn Terminal.resize_with_pixels(mut t: Terminal, size: GridSize, pixel_size: 
         t.alt.selection = .None
         t.alt.marks.clear()
         t.generation = wrap_add_u64(t.generation, 1u64)
+        rec_emit_term_event(mut t, .Resize {
+            seq: 0u64,
+            old_rows: old_r,
+            old_cols: old_c,
+            new_rows: r.to_u32(),
+            new_cols: c.to_u32(),
+        })
     }
     if t.modes.in_band_resize {
         let rep: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -415,6 +424,7 @@ pub fn Terminal.reset(mut t: Terminal) {
 
 pub fn Terminal.clear_scrollback(mut t: Terminal) {
     let sb_before: u64 = t.primary.scrollback_len()
+    rec_emit_ed3(mut t.primary, sb_before)
     if t.primary.hooks_enabled {
         t.primary.pre_mutations.push(PreMutation {
             kind: .EraseScrollback,

@@ -1,0 +1,373 @@
+/// Bounded suspected-region inferred scrolling (`0xF4` `ScrollRotate`).
+///
+/// Ordinary explicit scrolling comes directly from `blood/vt` (`VtRecEvent.ExplicitScroll`,
+/// `cells_examined_beyond_mutated == 0`).
+/// ONLY when an application simulates scrolling via cursor addressing (`CUP` + repaint)
+/// rewriting `>= 3` consecutive rows in one beat without an explicit VT scroll, we compare
+/// pre-beat vs. post-beat row hashes strictly within that contiguous dirty band.
+namespace fluitty
+
+@derive(Copy, Eq, Hash, Show)
+pub struct InferredScroll {
+    pub top: u32,
+    pub bottom: u32,
+    pub delta_signed: i32,
+}
+
+@overflow(wrap)
+pub fn hash_grid_row(grid: [CanonicalCell], cols: u32, row: u32) -> u64 {
+    let base: u64 = row.to_u64() * cols.to_u64()
+    let h: u64 = 0xCBF2_9CE4_8422_2325u64
+    let c: u64 = 0u64
+    let cc: u64 = cols.to_u64()
+    while c < cc && base + c < grid.len() {
+        let cell: CanonicalCell = grid[base + c]
+        h = (h ^ cell.glyph.to_u64()) * 0x0000_0100_0000_01B3u64
+        h = (h ^ cell.fg.to_u64()) * 0x0000_0100_0000_01B3u64
+        h = (h ^ cell.bg.to_u64()) * 0x0000_0100_0000_01B3u64
+        h = (h ^ cell.attr_word.to_u64()) * 0x0000_0100_0000_01B3u64
+        c += 1u64
+    }
+    h
+}
+
+/// Detect a vertical scroll shift `k` (`k < 0` = scroll up, `k > 0` = scroll down)
+/// strictly inside the contiguous dirty band `[band_top..=band_bot]` (`>= 3` rows).
+/// Returns `.Some(InferredScroll)` iff shifting saves strictly more matching rows than staying put.
+pub fn detect_inferred_scroll(
+    pre_grid: [CanonicalCell],
+    post_grid: [CanonicalCell],
+    cols: u32,
+    band_top: u32,
+    band_bot: u32,
+) -> Option<InferredScroll> {
+    if band_bot < band_top + 2u32 || cols == 0u32 {
+        return .None
+    }
+    let reg_len: u32 = band_bot - band_top + 1u32
+    let pre_h: Vec<u64> = Vec.with_capacity<u64>(reg_len.to_u64())
+    let post_h: Vec<u64> = Vec.with_capacity<u64>(reg_len.to_u64())
+    let r: u32 = band_top
+    while r <= band_bot {
+        pre_h.push(hash_grid_row(pre_grid, cols, r))
+        post_h.push(hash_grid_row(post_grid, cols, r))
+        r += 1u32
+    }
+    let stay_matches: u32 = 0u32
+    let i: u64 = 0u64
+    while i < reg_len.to_u64() {
+        if pre_h[i] == post_h[i] { stay_matches += 1u32 }
+        i += 1u64
+    }
+    let best_k: i32 = 0i32
+    let best_m: u32 = stay_matches
+    let max_shift: u32 = if reg_len > 1u32 { reg_len - 1u32 } else { 0u32 }
+    if max_shift > 8u32 { max_shift = 8u32 }
+
+    // Check upward shifts (`k = -shift`: `post[r] == pre[r + shift]`)
+    // and downward shifts (`k = +shift`: `post[r + shift] == pre[r]`).
+    let shift: u32 = 1u32
+    while shift <= max_shift {
+        let up_m: u32 = 0u32
+        let down_m: u32 = 0u32
+        let lim: u64 = (reg_len - shift).to_u64()
+        let idx: u64 = 0u64
+        while idx < lim {
+            if post_h[idx] == pre_h[idx + shift.to_u64()] { up_m += 1u32 }
+            if post_h[idx + shift.to_u64()] == pre_h[idx] { down_m += 1u32 }
+            idx += 1u64
+        }
+        if up_m > best_m && up_m >= 2u32 {
+            best_m = up_m
+            best_k = 0i32 - shift.to_i32()
+        }
+        if down_m > best_m && down_m >= 2u32 {
+            best_m = down_m
+            best_k = shift.to_i32()
+        }
+        shift += 1u32
+    }
+    if best_k == 0i32 { return .None }
+    .Some(InferredScroll { top: band_top, bottom: band_bot, delta_signed: best_k })
+}
+
+/// Apply a reversible vertical or horizontal scroll on a `CanonicalCell` grid in place.
+/// Newly vacated cells initialize to `fill_bg` (0 = NUL).
+pub fn apply_grid_scroll(
+    mut grid: [CanonicalCell],
+    rows: u32,
+    cols: u32,
+    top: u32,
+    bottom: u32,
+    left: u32,
+    right: u32,
+    delta_signed: i32,
+    horizontal: bool,
+    fill_bg: u32,
+) {
+    if delta_signed == 0i32 || top > bottom || bottom >= rows || left > right || right >= cols {
+        return
+    }
+    let fill_c: CanonicalCell = CanonicalCell { bg: fill_bg, ..CanonicalCell.nul() }
+    if horizontal {
+        let reg_w: u32 = right - left + 1u32
+        let to_left: bool = delta_signed < 0i32
+        let mag: u32 = if to_left { (0i32 - delta_signed).to_u32() } else { delta_signed.to_u32() }
+        let n: u32 = if mag > reg_w { reg_w } else { mag }
+        let r: u32 = top
+        while r <= bottom {
+            let base: u64 = r.to_u64() * cols.to_u64()
+            if to_left {
+                let c: u32 = left
+                while c + n <= right {
+                    grid[base + c.to_u64()] = grid[base + (c + n).to_u64()]
+                    c += 1u32
+                }
+                let fc: u32 = right + 1u32 - n
+                while fc <= right {
+                    grid[base + fc.to_u64()] = fill_c
+                    fc += 1u32
+                }
+            } else {
+                let c: u32 = right
+                while c >= left + n {
+                    grid[base + c.to_u64()] = grid[base + (c - n).to_u64()]
+                    if c == 0u32 { break }
+                    c -= 1u32
+                }
+                let fc: u32 = left
+                while fc < left + n {
+                    grid[base + fc.to_u64()] = fill_c
+                    fc += 1u32
+                }
+            }
+            r += 1u32
+        }
+        return
+    }
+    let reg_h: u32 = bottom - top + 1u32
+    let up: bool = delta_signed < 0i32
+    let mag: u32 = if up { (0i32 - delta_signed).to_u32() } else { delta_signed.to_u32() }
+    let n: u32 = if mag > reg_h { reg_h } else { mag }
+    if up {
+        let r: u32 = top
+        while r + n <= bottom {
+            let db: u64 = r.to_u64() * cols.to_u64()
+            let sb: u64 = (r + n).to_u64() * cols.to_u64()
+            let c: u32 = left
+            while c <= right {
+                grid[db + c.to_u64()] = grid[sb + c.to_u64()]
+                c += 1u32
+            }
+            r += 1u32
+        }
+        let fr: u32 = bottom + 1u32 - n
+        while fr <= bottom {
+            let db: u64 = fr.to_u64() * cols.to_u64()
+            let c: u32 = left
+            while c <= right {
+                grid[db + c.to_u64()] = fill_c
+                c += 1u32
+            }
+            fr += 1u32
+        }
+    } else {
+        let r: u32 = bottom
+        while r >= top + n {
+            let db: u64 = r.to_u64() * cols.to_u64()
+            let sb: u64 = (r - n).to_u64() * cols.to_u64()
+            let c: u32 = left
+            while c <= right {
+                grid[db + c.to_u64()] = grid[sb + c.to_u64()]
+                c += 1u32
+            }
+            if r == 0u32 { break }
+            r -= 1u32
+        }
+        let fr: u32 = top
+        while fr < top + n {
+            let db: u64 = fr.to_u64() * cols.to_u64()
+            let c: u32 = left
+            while c <= right {
+                grid[db + c.to_u64()] = fill_c
+                c += 1u32
+            }
+            fr += 1u32
+        }
+    }
+}
+
+/// Bounded cursor-addressed inferred scroll detection (Section 16).
+/// Compares the recorder's current authoritative grid against `target_grid` strictly inside
+/// `[band_top..=band_bot]`: emits a reversible `ScrollRecord` plus ONLY residual cell XORs!
+pub fn FluittyRecorder.record_inferred_scroll(
+    mut r: FluittyRecorder,
+    buffer: u8,
+    target_grid: [CanonicalCell],
+    band_top: u32,
+    band_bot: u32,
+) -> bool {
+    if band_top + 2u32 > band_bot || band_bot >= r.rows { return false }
+    let band_h: u64 = (band_bot - band_top + 1u32).to_u64()
+    let cur_grid: [CanonicalCell] = if buffer == 1u8 { r.alt_grid.view_of() } else { r.primary_grid.view_of() }
+    r.telemetry.cells_examined_beyond_mutated += band_h * r.cols.to_u64()
+    if detect_inferred_scroll(cur_grid, target_grid, r.cols, band_top, band_bot) is .Some(inf) {
+        r.flush_pen_run()
+        let disp_pen: RecordingPen = RecordingPen.new()
+        let nul: CanonicalCell = CanonicalCell.nul()
+        let abs_d: u32 = if inf.delta_signed < 0i32 { (0i32 - inf.delta_signed).to_u32() } else { inf.delta_signed.to_u32() }
+        let k: u32 = 0u32
+        while k < abs_d && k.to_u64() < band_h {
+            let abs_r: u32 = if inf.delta_signed < 0i32 { band_top + k } else { band_bot - k }
+            let base: u64 = abs_r.to_u64() * r.cols.to_u64()
+            let c: u32 = 0u32
+            while c < r.cols && base + c.to_u64() < cur_grid.len() {
+                let cc: CanonicalCell = cur_grid[base + c.to_u64()]
+                if !cc.is_nul() {
+                    let _ = disp_pen.emit_cell_xor(abs_r, c, nul, cc)
+                }
+                c += 1u32
+            }
+            k += 1u32
+        }
+        if buffer == 1u8 {
+            apply_grid_scroll(mut r.alt_grid, r.rows, r.cols, band_top, band_bot, 0u32, r.cols - 1u32, inf.delta_signed, false, 0u32)
+        } else {
+            apply_grid_scroll(mut r.primary_grid, r.rows, r.cols, band_top, band_bot, 0u32, r.cols - 1u32, inf.delta_signed, false, 0u32)
+            r.kf_diff.on_vertical_scroll(band_top, band_bot, inf.delta_signed, 0u32)
+        }
+        r.pending_items.push(.Scroll(ScrollRecord {
+            buffer,
+            horizontal: false,
+            top: band_top,
+            bottom: band_bot,
+            left: 0u32,
+            right: r.cols - 1u32,
+            delta_signed: inf.delta_signed,
+            fill_bg: 0u32,
+            displaced_xor: disp_pen.finish_run(),
+        }))
+        // Emit ONLY residual cell differences (e.g. newly revealed bottom/top row).
+        let ri: u32 = band_top
+        while ri <= band_bot {
+            let base: u64 = ri.to_u64() * r.cols.to_u64()
+            let ci: u32 = 0u32
+            while ci < r.cols && base + ci.to_u64() < target_grid.len() {
+                let tc: CanonicalCell = target_grid[base + ci.to_u64()]
+                r.emit_resolved_mutation(buffer, ri, ci, tc)
+                ci += 1u32
+            }
+            ri += 1u32
+        }
+        r.flush_pen_run()
+        r.telemetry.inferred_scroll_ops += 1u64
+        return true
+    }
+    false
+}
+
+/// Rudimentary inbound mouse-wheel / motion-tracking scroll hint (`\x1b[<btn;col;rowM`).
+/// Combines with LCS normalization of `[reg_top..=reg_bot]` so logical scrollback regions are
+/// captured accurately regardless of whether the terminal OR an alt-screen app owns scrollback.
+@derive(Copy, Eq, Hash, Show)
+pub struct InputScrollHint {
+    pub row: u32,
+    pub col: u32,
+    /// `+1` = wheel up (reveal earlier top history), `-1` = wheel down, `0` = drag/motion.
+    pub dir_signed: i32,
+}
+
+priv fn parse_dec_u32(src: [u8], mut pos: u64) -> Option<u32> {
+    let start: u64 = pos
+    let acc: u32 = 0u32
+    while pos < src.len() && src[pos] >= '0' && src[pos] <= '9' {
+        acc = acc * 10u32 + (src[pos] - '0').to_u32()
+        pos += 1u64
+    }
+    if pos == start { return .None }
+    .Some(acc)
+}
+
+/// Parse an SGR mouse wheel (`<64` up, `<65` down) or drag/motion (`btn & 32 != 0`) hint.
+pub fn parse_sgr_mouse_scroll_hint(input: [u8]) -> Option<InputScrollHint> {
+    let n: u64 = input.len()
+    let i: u64 = 0u64
+    while i + 6u64 < n {
+        if input[i] == 0x1Bu8 && input[i + 1u64] == '[' && input[i + 2u64] == '<' {
+            let p: u64 = i + 3u64
+            if parse_dec_u32(input, mut p) is .Some(btn) {
+                if p < n && input[p] == ';' {
+                    p += 1u64
+                    if parse_dec_u32(input, mut p) is .Some(col1) {
+                        if p < n && input[p] == ';' {
+                            p += 1u64
+                            if parse_dec_u32(input, mut p) is .Some(row1) {
+                                if p < n && (input[p] == 'M' || input[p] == 'm') {
+                                    let row0: u32 = if row1 > 0u32 { row1 - 1u32 } else { 0u32 }
+                                    let col0: u32 = if col1 > 0u32 { col1 - 1u32 } else { 0u32 }
+                                    if btn == 64u32 {
+                                        return .Some(InputScrollHint { row: row0, col: col0, dir_signed: 1i32 })
+                                    }
+                                    if btn == 65u32 {
+                                        return .Some(InputScrollHint { row: row0, col: col0, dir_signed: -1i32 })
+                                    }
+                                    if (btn & 32u32) != 0u32 {
+                                        return .Some(InputScrollHint { row: row0, col: col0, dir_signed: 0i32 })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Normalize `[reg_top..=reg_bot]` from `grid` (primary OR alt-screen app-owned scrollback)
+/// and align via LCS into `store`, prepending newly revealed earlier history on wheel-up hints.
+pub fn capture_normalized_scroll_region(
+    mut store: ThaltStore,
+    grid: [CanonicalCell],
+    cols: u32,
+    reg_top: u32,
+    reg_bot: u32,
+    hint: Option<InputScrollHint>,
+) -> (ThaltAlignResult, LogicalReflowOp) {
+    let rows: Vec<CanonicalSbRow> = Vec.new<CanonicalSbRow>()
+    let r: u32 = reg_top
+    while r <= reg_bot {
+        let base: u64 = r.to_u64() * cols.to_u64()
+        let end: u64 = base + cols.to_u64()
+        if end <= grid.len() {
+            rows.push(CanonicalSbRow.from_cells_with_width(grid[base..end], cols, false))
+        }
+        r += 1u32
+    }
+    // If user wheeled UP (`dir_signed > 0`) and revealed earlier rows above `existing[0]`:
+    if hint is .Some(h) {
+        let hid: u64 = store.active_id.to_u64()
+        if h.dir_signed > 0i32 && hid < store.histories.len() && store.histories[hid].rows.len() > 0u64 && rows.len() >= 2u64 {
+            let top_hash: u64 = store.histories[hid].rows[0u64].prefix_hash
+            let match_k: u64 = 1u64
+            while match_k < rows.len() {
+                if rows[match_k].prefix_hash == top_hash {
+                    let merged: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(match_k + store.histories[hid].rows.len())
+                    let p: u64 = 0u64
+                    while p < match_k { merged.push(CanonicalSbRow.clone_row(rows[p])); p += 1u64 }
+                    let e: u64 = 0u64
+                    while e < store.histories[hid].rows.len() {
+                        merged.push(CanonicalSbRow.clone_row(store.histories[hid].rows[e]))
+                        e += 1u64
+                    }
+                    store.histories[hid].rows = move merged
+                    break
+                }
+                match_k += 1u64
+            }
+        }
+    }
+    store.align_or_swap_rows(rows.view_of())
+}

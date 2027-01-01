@@ -1,0 +1,448 @@
+/// Single-opcode `ED3` (`CSI 3 J`) scrollback buffer swap, unbounded retained full scrollback
+/// buffers (`thalt`, `thalt2`, `thalt3`, ... — expect 2 full scrollbacks typically, no hard limit),
+/// longest-width / longest-row-count canonical extension, and separate zero-timecode `FLTSB001`
+/// scrollback file (never encoded inside `FLTCHK01` Zstd blocks; usable at start or end; always
+/// read from the top and mutated via `RecordingPen` relational moves + XOR to fit current layout).
+namespace fluitty
+
+/// One retained full canonical scrollback buffer, read from the top (`row 0 .. rows.len()`).
+/// Zero per-line timecodes — VT operations roll `scroll_top` automatically!
+pub struct ThaltHistory {
+    pub id: u32,
+    pub rows: Vec<CanonicalSbRow>,
+    /// Number of rows currently rolled above physical screen row `0` by VT operations.
+    pub scroll_top: u64,
+}
+
+pub fn ThaltHistory.new(id: u32) -> ThaltHistory {
+    ThaltHistory {
+        id,
+        rows: Vec.new<CanonicalSbRow>(),
+        scroll_top: 0u64,
+    }
+}
+
+/// Read `h` from the top (`row 0 .. rows.len()`) and produce a layout-fitted copy for `layout_cols`
+/// without mutating `h`'s stored canonical longest widths!
+pub fn ThaltHistory.materialize_for_layout(h: ThaltHistory, layout_cols: u32) -> Vec<CanonicalSbRow> {
+    let out: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(h.rows.len())
+    let max_c: u64 = layout_cols.to_u64()
+    let i: u64 = 0u64
+    while i < h.rows.len() {
+        let src = h.rows[i]
+        let take: u64 = if max_c > 0u64 && src.cells.len() > max_c { max_c } else { src.cells.len() }
+        out.push(CanonicalSbRow.from_cells(src.cells[0u64..take], src.wrapped))
+        i += 1u64
+    }
+    out
+}
+
+/// Result of resolving an `ED3` scrollback buffer swap against retained scrollback buffers.
+@derive(Copy, Eq, Show)
+pub struct ThaltAlignResult {
+    pub matched_history_id: u32,
+    pub is_new_history: bool,
+    pub matched_lines: u64,
+    pub start_anchor: u64,
+}
+
+/// Separate canonical scrollback store (`FLTSB001`, zero timecodes, unbounded buffer count).
+pub struct ThaltStore {
+    pub histories: Vec<ThaltHistory>,
+    pub active_id: u32,
+    pub swap_pending: bool,
+    pub prev_scroll_top: u64,
+    pub staged_rows: Vec<CanonicalSbRow>,
+}
+
+pub fn ThaltStore.new() -> ThaltStore {
+    let h: Vec<ThaltHistory> = Vec.new<ThaltHistory>()
+    h.push(ThaltHistory.new(0u32))
+    ThaltStore {
+        histories: move h,
+        active_id: 0u32,
+        swap_pending: false,
+        prev_scroll_top: 0u64,
+        staged_rows: Vec.new<CanonicalSbRow>(),
+    }
+}
+
+/// Single-opcode `ED3` (`CSI 3 J`) handler — NEVER clears retained scrollback buffers!
+/// Replaces only the working scrollback staging buffer with a fresh empty buffer from the top
+/// while keeping all retained scrollback buffers in memory as XOR/match targets.
+pub fn ThaltStore.on_ed3_swap(mut store: ThaltStore) {
+    let hid: u64 = store.active_id.to_u64()
+    store.prev_scroll_top = store.histories[hid].scroll_top
+    store.staged_rows = Vec.new<CanonicalSbRow>()
+    store.swap_pending = true
+}
+
+/// Extend canonical row `dst` monotonically to the longest observed length over the recording:
+/// - If `src` is longer than `dst`: replace/extend `dst` to `src`'s length (single canonical copy!).
+/// - If `src` is shorter than `dst`: NEVER clobber or shrink `dst` (`diff_sb_rows_pen` encodes the
+///   reversible whiteout-tape + printable-XOR + `0xF6 WIPE_TO_EOL` script from `dst` to `src`).
+priv fn extend_canonical_row(mut dst: CanonicalSbRow, src: CanonicalSbRow) {
+    if src.cells.len() > dst.cells.len() {
+        dst = CanonicalSbRow.clone_row(src)
+        return
+    }
+    if src.cells.len() < dst.cells.len() {
+        return
+    }
+    let i: u64 = 0u64
+    while i < src.cells.len() {
+        dst.cells[i] = src.cells[i]
+        i += 1u64
+    }
+    dst.wrapped = src.wrapped
+    let (ph, inf): (u64, bool) = compute_row_prefix_sig(dst.cells.view_of())
+    dst.prefix_hash = ph
+    dst.informative = inf
+}
+
+/// Record actual VT rows scrolling off primary screen row `0` into scrollback.
+pub fn ThaltStore.on_vt_scroll_rows(mut store: ThaltStore, displaced: [CanonicalSbRow]) {
+    if store.swap_pending {
+        let i: u64 = 0u64
+        while i < displaced.len() {
+            store.staged_rows.push(CanonicalSbRow.clone_row(displaced[i]))
+            i += 1u64
+        }
+        return
+    }
+    let hid: u64 = store.active_id.to_u64()
+    let i: u64 = 0u64
+    while i < displaced.len() {
+        let idx: u64 = store.histories[hid].scroll_top
+        if idx < store.histories[hid].rows.len() {
+            extend_canonical_row(mut store.histories[hid].rows[idx], displaced[i])
+        } else {
+            store.histories[hid].rows.push(CanonicalSbRow.clone_row(displaced[i]))
+        }
+        store.histories[hid].scroll_top += 1u64
+        i += 1u64
+    }
+}
+
+/// Roll `scroll_top` across physical screen row `0` on terminal height resize.
+pub fn ThaltStore.on_height_resize(mut store: ThaltStore, old_rows: u32, new_rows: u32) {
+    let hid: u64 = store.active_id.to_u64()
+    let st: u64 = store.histories[hid].scroll_top
+    if new_rows > old_rows {
+        let pull: u64 = (new_rows - old_rows).to_u64()
+        store.histories[hid].scroll_top = if st > pull { st - pull } else { 0u64 }
+    } else if new_rows < old_rows {
+        let push: u64 = (old_rows - new_rows).to_u64()
+        let next_st: u64 = st + push
+        let max_st: u64 = store.histories[hid].rows.len()
+        store.histories[hid].scroll_top = if next_st > max_st { max_st } else { next_st }
+    }
+}
+
+/// Ordered LCS match over informative row prefix hashes from the top.
+priv fn lcs_sb_match(existing: [CanonicalSbRow], incoming: [CanonicalSbRow]) -> (u64, u64, u64) {
+    let m: u64 = existing.len()
+    let n: u64 = incoming.len()
+    if m == 0u64 || n == 0u64 { return (0u64, 0u64, 0u64) }
+    let inc_inf: u64 = 0u64
+    let first_inf: u64 = n
+    let j: u64 = 0u64
+    while j < n {
+        if incoming[j].informative {
+            if first_inf == n { first_inf = j }
+            inc_inf += 1u64
+        }
+        j += 1u64
+    }
+    if inc_inf == 0u64 {
+        // All rows are short/non-informative: match directly by exact prefix_hash from top 0.
+        let matches: u64 = 0u64
+        let k: u64 = 0u64
+        while k < m && k < n {
+            if existing[k].prefix_hash == incoming[k].prefix_hash { matches += 1u64 }
+            k += 1u64
+        }
+        return (matches, 0u64, n)
+    }
+    let best_matches: u64 = 0u64
+    let best_anchor: u64 = 0u64
+    let start: u64 = 0u64
+    while start < m {
+        if existing[start].informative && existing[start].prefix_hash == incoming[first_inf].prefix_hash {
+            let matches: u64 = 0u64
+            let ei: u64 = start
+            let ii: u64 = first_inf
+            while ei < m && ii < n {
+                if !existing[ei].informative { ei += 1u64; continue }
+                if !incoming[ii].informative { ii += 1u64; continue }
+                if existing[ei].prefix_hash == incoming[ii].prefix_hash {
+                    matches += 1u64
+                    ei += 1u64
+                    ii += 1u64
+                } else if ei + 1u64 < m && existing[ei + 1u64].prefix_hash == incoming[ii].prefix_hash {
+                    ei += 1u64
+                } else if ii + 1u64 < n && existing[ei].prefix_hash == incoming[ii + 1u64].prefix_hash {
+                    ii += 1u64
+                } else {
+                    ei += 1u64
+                    ii += 1u64
+                }
+            }
+            if matches > best_matches {
+                best_matches = matches
+                best_anchor = if start >= first_inf { start - first_inf } else { 0u64 }
+                if matches == inc_inf { return (matches, best_anchor, inc_inf) }
+            }
+        }
+        start += 1u64
+    }
+    (best_matches, best_anchor, inc_inf)
+}
+
+/// Align an incoming scrollback dump from the top against all retained full scrollback buffers:
+/// - If prefix-hash / LCS matches a retained buffer: reuse it as XOR target, extend its longest
+///   width per line & longest row count, and return the compact `RecordingPen` layout mutation op!
+/// - If hash / LCS fails: populate a clean new full scrollback buffer (`thalt2`, `thalt3`, ...)!
+pub fn ThaltStore.align_or_swap_rows(
+    mut store: ThaltStore,
+    incoming: [CanonicalSbRow],
+) -> (ThaltAlignResult, LogicalReflowOp) {
+    let best_id: u32 = 0u32
+    let best_m: u64 = 0u64
+    let best_anchor: u64 = 0u64
+    let best_denom: u64 = 0u64
+    let i: u64 = 0u64
+    while i < store.histories.len() {
+        let (m, anc, denom): (u64, u64, u64) = lcs_sb_match(store.histories[i].rows.view_of(), incoming)
+        if m > best_m {
+            best_m = m
+            best_id = store.histories[i].id
+            best_anchor = anc
+            best_denom = denom
+        }
+        i += 1u64
+    }
+    let threshold: u64 = if best_denom <= 2u64 { best_denom } else { (best_denom + 1u64) / 2u64 }
+    if best_m >= threshold && best_m > 0u64 {
+        let hid: u64 = best_id.to_u64()
+        let base_slice: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(incoming.len())
+        let k: u64 = 0u64
+        while k < incoming.len() {
+            let idx: u64 = best_anchor + k
+            if idx < store.histories[hid].rows.len() {
+                extend_canonical_row(mut store.histories[hid].rows[idx], incoming[k])
+                base_slice.push(CanonicalSbRow.clone_row(store.histories[hid].rows[idx]))
+            } else {
+                store.histories[hid].rows.push(CanonicalSbRow.clone_row(incoming[k]))
+                base_slice.push(CanonicalSbRow.clone_row(incoming[k]))
+            }
+            k += 1u64
+        }
+        let op: LogicalReflowOp = diff_sb_rows_pen(best_anchor, base_slice.view_of(), incoming)
+        store.active_id = best_id
+        store.histories[hid].scroll_top = best_anchor + incoming.len()
+        store.swap_pending = false
+        return (
+            ThaltAlignResult {
+                matched_history_id: best_id,
+                is_new_history: false,
+                matched_lines: best_m,
+                start_anchor: best_anchor,
+            },
+            move op,
+        )
+    }
+    // Hash / LCS failed -> populate clean new full scrollback buffer (unbounded count!).
+    let new_id: u32 = if store.histories.len() == 1u64 && store.histories[0u64].rows.len() == 0u64 {
+        0u32
+    } else {
+        let nid: u32 = store.histories.len().to_u32()
+        store.histories.push(ThaltHistory.new(nid))
+        nid
+    }
+    let hid: u64 = new_id.to_u64()
+    let k: u64 = 0u64
+    while k < incoming.len() {
+        store.histories[hid].rows.push(CanonicalSbRow.clone_row(incoming[k]))
+        k += 1u64
+    }
+    store.histories[hid].scroll_top = incoming.len()
+    store.active_id = new_id
+    store.swap_pending = false
+    let empty_op: LogicalReflowOp = LogicalReflowOp {
+        start_line: 0u64,
+        old_lines: 0u32,
+        new_lines: incoming.len().to_u32(),
+        flags: 0u8,
+        stream: Vec.new<u8>(),
+    }
+    (
+        ThaltAlignResult {
+            matched_history_id: new_id,
+            is_new_history: true,
+            matched_lines: 0u64,
+            start_anchor: 0u64,
+        },
+        move empty_op,
+    )
+}
+
+/// Resolve any pending `ED3` staged scrollback rows against retained buffers.
+pub fn ThaltStore.resolve_pending_swap(mut store: ThaltStore) -> Option<(u32, ThaltAlignResult, LogicalReflowOp)> {
+    if !store.swap_pending { return .None }
+    let staged: Vec<CanonicalSbRow> = std.mem.replace(mut store.staged_rows, Vec.new<CanonicalSbRow>())
+    if staged.len() == 0u64 {
+        let hid: u64 = store.active_id.to_u64()
+        store.histories[hid].scroll_top = 0u64
+        store.swap_pending = false
+        return .None
+    }
+    let prev_id: u32 = store.active_id
+    let (res, op): (ThaltAlignResult, LogicalReflowOp) = store.align_or_swap_rows(staged.view_of())
+    .Some((prev_id, res, move op))
+}
+
+/// Encode the separate zero-timecode `FLTSB001` scrollback file using `RecordingPen` against
+/// all-`0` (`NUL`) from the top (full 7-plane cell fidelity, never inside `FLTCHK01` Zstd blocks!).
+pub fn ThaltStore.encode_flthalt(store: ThaltStore) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str(THALT_MAGIC)
+    put_varint(mut out, store.histories.len())
+    let nul: CanonicalCell = CanonicalCell.nul()
+    let hi: u64 = 0u64
+    while hi < store.histories.len() {
+        let h = store.histories[hi]
+        put_varint(mut out, h.id.to_u64())
+        put_varint(mut out, h.rows.len())
+        let wrap_bytes: u64 = (h.rows.len() + 7u64) / 8u64
+        let wb: Vec<u8> = Vec.filled<u8>(wrap_bytes, 0u8)
+        let pen: RecordingPen = RecordingPen.new()
+        let r: u64 = 0u64
+        while r < h.rows.len() {
+            if h.rows[r].wrapped {
+                wb[r >> 3u64] = wb[r >> 3u64] | (1u8 << (r & 7u64).to_u8())
+            }
+            let c: u64 = 0u64
+            while c < h.rows[r].cells.len() {
+                let cell: CanonicalCell = h.rows[r].cells[c]
+                if !cell.is_nul() {
+                    let _ = pen.emit_cell_xor(r.to_u32(), c.to_u32(), nul, cell)
+                }
+                c += 1u64
+            }
+            r += 1u64
+        }
+        out.push_bytes(wb.view_of())
+        let payload: Vec<u8> = pen.finish_run()
+        put_varint(mut out, payload.len())
+        out.push_bytes(payload.view_of())
+        hi += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decode the separate zero-timecode `FLTSB001` scrollback file from the top.
+pub fn decode_flthalt(src: [u8]) -> ThaltStore fails { FluittyError } {
+    if src.len() < 8u64 { fail FluittyError.InvalidMagic }
+    let mag: [u8] = std.bytes.of_str(THALT_MAGIC)
+    let mi: u64 = 0u64
+    while mi < 8u64 {
+        if src[mi] != mag[mi] { fail FluittyError.InvalidMagic }
+        mi += 1u64
+    }
+    let pos: u64 = 8u64
+    let hcount: u64 = read_varint(src, mut pos)?
+    let histories: Vec<ThaltHistory> = Vec.with_capacity<ThaltHistory>(hcount)
+    let hi: u64 = 0u64
+    while hi < hcount {
+        let hid: u32 = read_varint(src, mut pos)?.to_u32()
+        let rcount: u64 = read_varint(src, mut pos)?
+        let wbytes: u64 = (rcount + 7u64) / 8u64
+        if pos + wbytes > src.len() { fail FluittyError.Truncated }
+        let wrap_slice: [u8] = src[pos..pos + wbytes]
+        pos += wbytes
+        let plen: u64 = read_varint(src, mut pos)?
+        if pos + plen > src.len() { fail FluittyError.Truncated }
+        let payload: [u8] = src[pos..pos + plen]
+        pos += plen
+
+        let rows: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(rcount)
+        let r: u64 = 0u64
+        while r < rcount {
+            let wr: bool = (wrap_slice[r >> 3u64] & (1u8 << (r & 7u64).to_u8())) != 0u8
+            rows.push(CanonicalSbRow.from_cells(Vec.new<CanonicalCell>().view_of(), wr))
+            r += 1u64
+        }
+        let ops: Vec<DecodedCellXor> = Vec.new<DecodedCellXor>()
+        let _ = decode_cell_xor_run(payload, 0u32, 0u32, mut ops)?
+        let oi: u64 = 0u64
+        while oi < ops.len() {
+            let d: DecodedCellXor = ops[oi]
+            let ri: u64 = d.row.to_u64()
+            if ri >= rows.len() { fail FluittyError.OutOfRange }
+            let col: u64 = d.col.to_u64()
+            while rows[ri].cells.len() <= col {
+                rows[ri].cells.push(CanonicalCell.nul())
+            }
+            let cur: CanonicalCell = rows[ri].cells[col]
+            let ng: u32 = internal_glyph(wire_glyph(cur.glyph) ^ d.wire_glyph_xor)?
+            rows[ri].cells[col] = CanonicalCell {
+                glyph: ng,
+                fg: cur.fg ^ d.fg_xor,
+                bg: cur.bg ^ d.bg_xor,
+                attr_word: cur.attr_word ^ d.attr_xor,
+                ul_color: cur.ul_color ^ d.ul_color_xor,
+                link_id: cur.link_id ^ d.link_xor,
+            }
+            oi += 1u64
+        }
+        let ri2: u64 = 0u64
+        while ri2 < rows.len() {
+            let (ph, inf): (u64, bool) = compute_row_prefix_sig(rows[ri2].cells.view_of())
+            rows[ri2].layout_width = rows[ri2].cells.len().to_u32()
+            rows[ri2].prefix_hash = ph
+            rows[ri2].informative = inf
+            ri2 += 1u64
+        }
+        histories.push(ThaltHistory { id: hid, rows: move rows, scroll_top: 0u64 })
+        hi += 1u64
+    }
+    ThaltStore {
+        histories: move histories,
+        active_id: 0u32,
+        swap_pending: false,
+        prev_scroll_top: 0u64,
+        staged_rows: Vec.new<CanonicalSbRow>(),
+    }
+}
+
+/// Record a republished scrollback dump via `ThaltStore` (reusing matching full scrollback
+/// buffers via prefix-hash/LCS & extending longest width/rows, or populating a clean new buffer).
+pub fn FluittyRecorder.record_transcript(mut r: FluittyRecorder, lines: [str]) -> ThaltAlignResult {
+    let rows: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(lines.len())
+    let i: u64 = 0u64
+    while i < lines.len() {
+        rows.push(CanonicalSbRow.from_str(mut r.glyphs, lines[i], false))
+        i += 1u64
+    }
+    let prev_id: u32 = r.thalt.active_id
+    let (res, op): (ThaltAlignResult, LogicalReflowOp) = r.thalt.align_or_swap_rows(rows.view_of())
+    if !res.is_new_history {
+        r.telemetry.thalt_reused_lines += res.matched_lines
+    }
+    let delta: u32 = prev_id ^ res.matched_history_id
+    if delta != 0u32 || op.stream.len() > 0u64 {
+        r.ensure_sync_hold_emitted()
+    }
+    if delta != 0u32 {
+        r.pending_items.push(.ThaltSwitch {
+            delta,
+            anchor: res.start_anchor,
+            count: lines.len(),
+        })
+    }
+    if op.stream.len() > 0u64 {
+        r.pending_items.push(.LogicalReflow(move op))
+    }
+    res
+}

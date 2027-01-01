@@ -1,0 +1,538 @@
+/// Serialization helpers for self-contained `FluittyChunkFile` (`FLTCHK01` + `FLTIDX01`)
+/// and displaced-row XOR encoding.
+namespace fluitty
+
+pub const CHUNK_MAGIC: str = "FLTCHK01"
+
+pub struct ScrollRecord {
+    pub buffer: u8,
+    pub horizontal: bool,
+    pub top: u32,
+    pub bottom: u32,
+    pub left: u32,
+    pub right: u32,
+    pub delta_signed: i32,
+    pub fill_bg: u32,
+    /// Displaced cells encoded via `RecordingPen` against all-`0` (live) or against the
+    /// final full master scrollback row (after `recompress_at_session_end`).
+    pub displaced_xor: Vec<u8>,
+    pub uses_master_sb_ref: bool = false,
+    pub master_sb_row: u32 = 0u32,
+}
+
+/// One ordered structural or cell-XOR op inside a beat (NO `0x13` subbeat wrapper).
+pub enum BeatItem {
+    CellXorRun { start_row: u32, start_col: u32, buffer: u8, payload: Vec<u8> },
+    Scroll(ScrollRecord),
+    BufferSwitch { to_alt: bool },
+    SyncHold { active: bool },
+    Resize { old_rows: u32, old_cols: u32, new_rows: u32, new_cols: u32 },
+    ThaltSwitch { delta: u32, anchor: u64, count: u64 },
+    LogicalReflow(LogicalReflowOp),
+    FullKeyframe { rows: u32, cols: u32, payload: Vec<u8> },
+}
+
+/// One active beat record (idle & false-damage beats emit NO BeatRecord -> `0 B`).
+pub struct BeatFrame {
+    pub beat: u32,
+    pub cursor_changed: bool,
+    pub cursor: RestingCursor,
+    pub items: Vec<BeatItem>,
+    pub raw_bytes: u64,
+    pub dirty_row_bits: Vec<u64>,
+}
+
+/// One self-contained compressed chunk file (always starts in a Full Keyframe).
+pub struct FluittyChunkFile {
+    pub index: u32,
+    pub start_beat: u32,
+    pub end_beat: u32,
+    pub rows: u32,
+    pub cols: u32,
+    pub starts_with_zero_kf: bool,
+    pub opening_kf_payload: Vec<u8>,
+    pub raw_body: Vec<u8>,
+    pub zstd_body: Vec<u8>,
+    pub index_footer: Vec<u8>,
+    pub beats: Vec<BeatFrame>,
+}
+
+pub struct FluittyArchive {
+    pub rows: u32,
+    pub cols: u32,
+    pub thalt_raw: Vec<u8>,
+    pub thalt_zstd: Vec<u8>,
+    pub chunks: Vec<FluittyChunkFile>,
+    pub glyphs: GlyphTable,
+    pub telemetry: RecorderTelemetry,
+}
+
+/// Per-buffer single-opcode `ED2` (`CSI 2 J`) fresh-buffer swap state.
+/// Keeps the old screen buffer untouched in memory as the target of inbound XORs,
+/// tracking ONLY cells written in the fresh working buffer and pre-`ED2` non-`NUL` coordinates.
+pub struct Ed2SwapState {
+    pub active: bool,
+    pub fill_bg: u32,
+    pub written_bits: Vec<u64>,
+    pub pre_nonzero_coords: Vec<u32>,
+}
+
+pub fn Ed2SwapState.new() -> Ed2SwapState {
+    Ed2SwapState {
+        active: false,
+        fill_bg: 0u32,
+        written_bits: Vec.new<u64>(),
+        pre_nonzero_coords: Vec.new<u32>(),
+    }
+}
+
+pub fn Ed2SwapState.begin(
+    mut st: Ed2SwapState,
+    grid: [CanonicalCell],
+    rows: u32,
+    cols: u32,
+    fill_bg: u32,
+) {
+    let total: u64 = rows.to_u64() * cols.to_u64()
+    let words: u64 = (total + 63u64) / 64u64
+    st.written_bits = Vec.filled<u64>(words, 0u64)
+    st.pre_nonzero_coords = Vec.new<u32>()
+    st.fill_bg = fill_bg
+    if fill_bg == 0u32 {
+        let r: u32 = 0u32
+        while r < rows {
+            let base: u64 = r.to_u64() * cols.to_u64()
+            let c: u32 = 0u32
+            while c < cols {
+                if !grid[base + c.to_u64()].is_nul() {
+                    st.pre_nonzero_coords.push((r << 16u32) | (c & 0xFFFFu32))
+                }
+                c += 1u32
+            }
+            r += 1u32
+        }
+    }
+    st.active = true
+}
+
+pub fn Ed2SwapState.mark_written(mut st: Ed2SwapState, idx: u64) {
+    if !st.active { return }
+    let w: u64 = idx >> 6u64
+    if w < st.written_bits.len() {
+        st.written_bits[w] = st.written_bits[w] | (1u64 << (idx & 63u64))
+    }
+}
+
+pub fn Ed2SwapState.is_written(st: Ed2SwapState, idx: u64) -> bool {
+    let w: u64 = idx >> 6u64
+    if w >= st.written_bits.len() { return false }
+    (st.written_bits[w] & (1u64 << (idx & 63u64))) != 0u64
+}
+
+pub fn rec_resolve_vt_cell_pub(
+    term: vt.Terminal,
+    mut glyphs: GlyphTable,
+    buffer: u8,
+    vc: vt.VtRecCell,
+) -> CanonicalCell {
+    let gid: u32 = if vc.glyph_tag == vt.REC_GLYPH_EMPTY {
+        0u32
+    } else if vc.glyph_tag == vt.REC_GLYPH_SCALAR {
+        glyphs.intern_scalar(vc.payload)
+    } else {
+        let sc: Vec<u32> = term.rec_grapheme_scalars(buffer, vc.payload)
+        glyphs.intern_grapheme(sc.view_of())
+    }
+    let lid: u32 = if vc.link_hash == 0u64 {
+        0u32
+    } else if term.rec_hyperlink(buffer, vc.link_hash) is .Some((id, uri)) {
+        glyphs.intern_link(vc.link_hash, id, uri)
+    } else {
+        0u32
+    }
+    CanonicalCell {
+        glyph: gid,
+        fg: encode_packed_color(vc.fg),
+        bg: encode_packed_color(vc.bg),
+        attr_word: pack_attr_word(vc.attrs, vc.underline, vc.width_bits),
+        ul_color: encode_packed_color(vc.ul_color),
+        link_id: lid,
+    }
+}
+
+pub fn encode_displaced_rows_pub(
+    term: vt.Terminal,
+    mut glyphs: GlyphTable,
+    buffer: u8,
+    rows: Vec<vt.VtRecRow>,
+) -> Vec<u8> {
+    let pen: RecordingPen = RecordingPen.new()
+    let nul: CanonicalCell = CanonicalCell.nul()
+    let i: u64 = 0u64
+    while i < rows.len() {
+        let rr = rows[i]
+        let c: u64 = 0u64
+        while c < rr.cells.len() {
+            let cc: CanonicalCell = rec_resolve_vt_cell_pub(term, mut glyphs, buffer, rr.cells[c])
+            if !cc.is_nul() {
+                let _ = pen.emit_cell_xor(rr.row, rr.start_col + c.to_u32(), nul, cc)
+            }
+            c += 1u64
+        }
+        i += 1u64
+    }
+    pen.finish_run()
+}
+
+pub fn convert_displaced_to_sb_rows(
+    term: vt.Terminal,
+    mut glyphs: GlyphTable,
+    buffer: u8,
+    rows: Vec<vt.VtRecRow>,
+) -> Vec<CanonicalSbRow> {
+    let out: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(rows.len())
+    let i: u64 = 0u64
+    while i < rows.len() {
+        let rr = rows[i]
+        let cells: Vec<CanonicalCell> = Vec.with_capacity<CanonicalCell>(rr.cells.len())
+        let c: u64 = 0u64
+        while c < rr.cells.len() {
+            cells.push(rec_resolve_vt_cell_pub(term, mut glyphs, buffer, rr.cells[c]))
+            c += 1u64
+        }
+        out.push(CanonicalSbRow.from_cells(cells.view_of(), rr.wrapped))
+        i += 1u64
+    }
+    out
+}
+
+pub fn current_vt_cursor(t: vt.Terminal) -> RestingCursor {
+    let c: vt.Cursor = t.cursor()
+    let sh: u8 = match c.shape { .Block => 0u8, .Underline => 1u8, .Bar => 2u8 }
+    let flags: u8 = (if c.visible { 1u8 } else { 0u8 })
+        | (if c.blink { 2u8 } else { 0u8 })
+        | (if c.pending_wrap { 4u8 } else { 0u8 })
+        | (sh << 3u8)
+        | (if t.is_alt_screen() { 32u8 } else { 0u8 })
+    RestingCursor { row: c.row.to_u16(), col: c.col.to_u16(), flags }
+}
+
+pub fn item_raw_len(it: BeatItem) -> u64 {
+    match it {
+        .CellXorRun { payload, .. } => 3u64 + payload.len(),
+        .Scroll(s) => 12u64 + s.displaced_xor.len(),
+        .BufferSwitch { .. } | .SyncHold { .. } => 2u64,
+        .Resize { .. } => 9u64,
+        .ThaltSwitch { .. } => 6u64,
+        .LogicalReflow(op) => 6u64 + op.stream.len(),
+        .FullKeyframe { payload, .. } => 5u64 + payload.len(),
+    }
+}
+
+pub struct DecodedIndexEntry {
+    pub beat: u32,
+    pub dirty_row_bits: Vec<u64>,
+}
+
+/// Encode `FLTIDX01` 16 Hz beat-granularity dirty-row bitmap footer (ZERO subbeat indexing).
+/// Uses `start_beat: u32` once + `varint(beat_delta)` (`1 B` for `0..127`, `<= 2 B` across `3,840` beats).
+pub fn encode_index_footer(beats: Vec<BeatFrame>) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str(INDEX_MAGIC)
+    put_varint(mut out, beats.len())
+    if beats.len() > 0u64 {
+        let prev_beat: u32 = beats[0u64].beat
+        put_u32_le(mut out, prev_beat)
+        let i: u64 = 0u64
+        while i < beats.len() {
+            let delta: u32 = beats[i].beat - prev_beat
+            put_varint(mut out, delta.to_u64())
+            prev_beat = beats[i].beat
+            put_varint(mut out, beats[i].dirty_row_bits.len())
+            let w: u64 = 0u64
+            while w < beats[i].dirty_row_bits.len() {
+                let word: u64 = beats[i].dirty_row_bits[w]
+                put_u32_le(mut out, (word & 0xFFFF_FFFFu64).to_u32())
+                put_u32_le(mut out, (word >> 32u64).to_u32())
+                w += 1u64
+            }
+            i += 1u64
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decode `FLTIDX01` footer back into `(beat, dirty_row_bits)` entries, verifying zero subbeat fields.
+pub fn decode_index_footer(src: [u8]) -> Vec<DecodedIndexEntry> fails { FluittyError } {
+    let magic: [u8] = std.bytes.of_str(INDEX_MAGIC)
+    if src.len() < magic.len() { fail FluittyError.InvalidMagic }
+    let m: u64 = 0u64
+    while m < magic.len() {
+        if src[m] != magic[m] { fail FluittyError.InvalidMagic }
+        m += 1u64
+    }
+    let pos: u64 = magic.len()
+    let count: u64 = read_varint(src, mut pos)?
+    let out: Vec<DecodedIndexEntry> = Vec.with_capacity<DecodedIndexEntry>(count)
+    if count == 0u64 { return out }
+    let cur_beat: u32 = read_u32_le(src, mut pos)?
+    let i: u64 = 0u64
+    while i < count {
+        let delta: u64 = read_varint(src, mut pos)?
+        cur_beat += delta.to_u32()
+        let words: u64 = read_varint(src, mut pos)?
+        let bits: Vec<u64> = Vec.with_capacity<u64>(words)
+        let w: u64 = 0u64
+        while w < words {
+            let lo: u32 = read_u32_le(src, mut pos)?
+            let hi: u32 = read_u32_le(src, mut pos)?
+            bits.push(lo.to_u64() | (hi.to_u64() << 32u64))
+            w += 1u64
+        }
+        out.push(DecodedIndexEntry { beat: cur_beat, dirty_row_bits: move bits })
+        i += 1u64
+    }
+    if pos != src.len() { fail FluittyError.CorruptPayload }
+    out
+}
+
+/// Encode all `BeatFrame`s with `bf.beat >= since_beat` across sealed chunks and open beats
+/// for live shim connect (`since_beat == 0`) or reconnect catch-up (`since_beat > 0`).
+/// Handshake returned when connecting to a live FluiTTY transport stream:
+/// 1. Client loads the closest keyframe in the current 4-minute chunk.
+/// 2. Client holds terminal draw while fast-forwarding `draw_hold_catchup_raw` up to real time.
+/// 3. Once at real time, client unholds draw and backfills earlier chunks/beats in the background
+///    so both the host running the process and the connecting client hold a synchronized dual copy.
+pub struct TransportConnectPlan {
+    pub chunk_index: u32,
+    pub anchor_kf_beat: u32,
+    pub starts_with_zero_kf: bool,
+    pub anchor_kf_payload: Vec<u8>,
+    pub draw_hold_catchup_beats: u64,
+    pub draw_hold_catchup_raw: Vec<u8>,
+    pub backfill_sealed_chunks: u32,
+    pub backfill_pre_kf_beats: u64,
+}
+
+pub fn build_transport_connect_plan(
+    sealed: Vec<FluittyChunkFile>,
+    open_beats: Vec<BeatFrame>,
+    open_chunk_index: u32,
+    open_chunk_start_beat: u32,
+    open_chunk_zero_kf: bool,
+    open_chunk_kf: [u8],
+    rows: u32,
+    cols: u32,
+) -> TransportConnectPlan {
+    let anchor_beat: u32 = open_chunk_start_beat
+    let anchor_is_zero: bool = open_chunk_zero_kf
+    let anchor_kf: Vec<u8> = Vec.with_capacity<u8>(open_chunk_kf.len())
+    let k0: u64 = 0u64
+    while k0 < open_chunk_kf.len() { anchor_kf.push(open_chunk_kf[k0]); k0 += 1u64 }
+    let anchor_idx: u64 = 0u64
+
+    // Scan current 4-minute chunk backward for the closest intra-chunk Full Keyframe.
+    let bi: u64 = open_beats.len()
+    let found_intra: bool = false
+    while bi > 0u64 && !found_intra {
+        bi -= 1u64
+        let ii: u64 = open_beats[bi].items.len()
+        while ii > 0u64 && !found_intra {
+            ii -= 1u64
+            if open_beats[bi].items[ii] is .FullKeyframe { payload, .. } {
+                anchor_beat = open_beats[bi].beat
+                anchor_is_zero = false
+                anchor_kf = Vec.with_capacity<u8>(payload.len())
+                let p: u64 = 0u64
+                while p < payload.len() { anchor_kf.push(payload[p]); p += 1u64 }
+                anchor_idx = bi + 1u64
+                found_intra = true
+            }
+        }
+    }
+
+    let catchup_cnt: u64 = if open_beats.len() > anchor_idx { open_beats.len() - anchor_idx } else { 0u64 }
+    let empty_sealed: Vec<FluittyChunkFile> = Vec.new<FluittyChunkFile>()
+    let catchup_since: u32 = if anchor_idx < open_beats.len() { open_beats[anchor_idx].beat } else { anchor_beat + 1u32 }
+    let (_, catchup_raw): (u64, Vec<u8>) = encode_live_slice_since(empty_sealed, open_beats, catchup_since, rows, cols)
+    TransportConnectPlan {
+        chunk_index: open_chunk_index,
+        anchor_kf_beat: anchor_beat,
+        starts_with_zero_kf: anchor_is_zero,
+        anchor_kf_payload: move anchor_kf,
+        draw_hold_catchup_beats: catchup_cnt,
+        draw_hold_catchup_raw: move catchup_raw,
+        backfill_sealed_chunks: sealed.len().to_u32(),
+        backfill_pre_kf_beats: anchor_idx,
+    }
+}
+
+pub fn encode_live_slice_since(
+    sealed: Vec<FluittyChunkFile>,
+    open_beats: Vec<BeatFrame>,
+    since_beat: u32,
+    rows: u32,
+    cols: u32,
+) -> (u64, Vec<u8>) {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str(CHUNK_MAGIC)
+    put_u16_le(mut out, rows.to_u16())
+    put_u16_le(mut out, cols.to_u16())
+    let count: u64 = 0u64
+    let prev_beat: u32 = 0u32
+    let ci: u64 = 0u64
+    while ci < sealed.len() {
+        let bi: u64 = 0u64
+        while bi < sealed[ci].beats.len() {
+            let bf = sealed[ci].beats[bi]
+            if bf.beat >= since_beat {
+                if count == 0u64 {
+                    put_u32_le(mut out, bf.beat)
+                    put_varint(mut out, 0u64)
+                } else {
+                    put_varint(mut out, (bf.beat - prev_beat).to_u64())
+                }
+                prev_beat = bf.beat
+                put_varint(mut out, bf.raw_bytes)
+                count += 1u64
+            }
+            bi += 1u64
+        }
+        ci += 1u64
+    }
+    let oi: u64 = 0u64
+    while oi < open_beats.len() {
+        let bf = open_beats[oi]
+        if bf.beat >= since_beat {
+            if count == 0u64 {
+                put_u32_le(mut out, bf.beat)
+                put_varint(mut out, 0u64)
+            } else {
+                put_varint(mut out, (bf.beat - prev_beat).to_u64())
+            }
+            prev_beat = bf.beat
+            put_varint(mut out, bf.raw_bytes)
+            count += 1u64
+        }
+        oi += 1u64
+    }
+    (count, std.bytes.Bytes.into_vec(move out))
+}
+
+pub fn encode_chunk_raw_body(opening_kf: [u8], beats: Vec<BeatFrame>, rows: u32, cols: u32) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str(CHUNK_MAGIC)
+    put_u16_le(mut out, rows.to_u16())
+    put_u16_le(mut out, cols.to_u16())
+    put_varint(mut out, opening_kf.len())
+    out.push_bytes(opening_kf)
+    put_varint(mut out, beats.len())
+    let prev_beat: u32 = if beats.len() > 0u64 { beats[0u64].beat } else { 0u32 }
+    if beats.len() > 0u64 {
+        put_u32_le(mut out, prev_beat)
+    }
+    let i: u64 = 0u64
+    while i < beats.len() {
+        let bf = beats[i]
+        let beat_delta: u32 = bf.beat - prev_beat
+        put_varint(mut out, beat_delta.to_u64())
+        prev_beat = bf.beat
+        out.push_byte(if bf.cursor_changed { 1u8 } else { 0u8 })
+        if bf.cursor_changed {
+            encode_resting_cursor(bf.cursor, rows.to_u16(), cols.to_u16(), mut out)
+        }
+        put_varint(mut out, bf.items.len())
+        let j: u64 = 0u64
+        while j < bf.items.len() {
+            match bf.items[j] {
+                .CellXorRun { start_row, start_col, buffer, payload } => {
+                    out.push_byte(BEAT_OP_CELL_XOR)
+                    out.push_byte(buffer)
+                    put_varint(mut out, start_row.to_u64())
+                    put_varint(mut out, start_col.to_u64())
+                    put_varint(mut out, payload.len())
+                    out.push_bytes(payload.view_of())
+                },
+                .Scroll(s) => {
+                    out.push_byte(BEAT_OP_SCROLL_ROTATE)
+                    let sflags: u8 = (s.buffer & 1u8)
+                        | (if s.horizontal { 2u8 } else { 0u8 })
+                        | (if s.uses_master_sb_ref { 4u8 } else { 0u8 })
+                    out.push_byte(sflags)
+                    put_varint(mut out, s.top.to_u64())
+                    put_varint(mut out, s.bottom.to_u64())
+                    put_varint(mut out, s.left.to_u64())
+                    put_varint(mut out, s.right.to_u64())
+                    put_varint(mut out, zigzag_i32(s.delta_signed))
+                    put_varint(mut out, s.fill_bg.to_u64())
+                    if s.uses_master_sb_ref {
+                        put_varint(mut out, s.master_sb_row.to_u64())
+                    }
+                    put_varint(mut out, s.displaced_xor.len())
+                    out.push_bytes(s.displaced_xor.view_of())
+                },
+                .BufferSwitch { to_alt } => {
+                    out.push_byte(BEAT_OP_RESIZE_OR_SWITCH)
+                    out.push_byte(if to_alt { 1u8 } else { 0u8 })
+                },
+                .SyncHold { active } => {
+                    out.push_byte(BEAT_OP_RESIZE_OR_SWITCH)
+                    out.push_byte(if active { 3u8 } else { 4u8 })
+                },
+                .Resize { old_rows, old_cols, new_rows, new_cols } => {
+                    out.push_byte(BEAT_OP_RESIZE_OR_SWITCH)
+                    out.push_byte(2u8)
+                    put_u16_le(mut out, old_rows.to_u16())
+                    put_u16_le(mut out, old_cols.to_u16())
+                    put_u16_le(mut out, new_rows.to_u16())
+                    put_u16_le(mut out, new_cols.to_u16())
+                },
+                .ThaltSwitch { delta, anchor, count } => {
+                    out.push_byte(BEAT_OP_THALT_SWITCH)
+                    put_varint(mut out, delta.to_u64())
+                    put_varint(mut out, anchor)
+                    put_varint(mut out, count)
+                },
+                .LogicalReflow(op) => {
+                    out.push_byte(BEAT_OP_LOGICAL_REFLOW)
+                    put_varint(mut out, op.start_line)
+                    put_varint(mut out, op.old_lines.to_u64())
+                    put_varint(mut out, op.new_lines.to_u64())
+                    put_varint(mut out, op.stream.len())
+                    out.push_bytes(op.stream.view_of())
+                },
+                .FullKeyframe { rows: kr, cols: kc, payload } => {
+                    out.push_byte(BEAT_OP_KEYFRAME)
+                    put_u16_le(mut out, kr.to_u16())
+                    put_u16_le(mut out, kc.to_u16())
+                    put_varint(mut out, payload.len())
+                    out.push_bytes(payload.view_of())
+                },
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Deliver full live recording (`since_beat == 0`) or only missing beats recorded while
+/// disconnected (`since_beat > 0`) for live shim reconnect catch-up.
+pub fn FluittyRecorder.deliver_recording_since(r: FluittyRecorder, since_beat: u32) -> (u64, Vec<u8>) {
+    encode_live_slice_since(r.sealed_chunks, r.open_chunk_beats, since_beat, r.rows, r.cols)
+}
+
+/// Prepare a transport-connect handshake loading the closest keyframe in the current 4-minute
+/// chunk, holding terminal draw until fast-forwarded to real time, then backfilling dual copies.
+pub fn FluittyRecorder.prepare_transport_connect(r: FluittyRecorder) -> TransportConnectPlan {
+    build_transport_connect_plan(
+        r.sealed_chunks,
+        r.open_chunk_beats,
+        r.open_chunk_index,
+        r.open_chunk_start_beat,
+        r.open_chunk_zero_kf,
+        r.open_chunk_kf_payload.view_of(),
+        r.rows,
+        r.cols,
+    )
+}

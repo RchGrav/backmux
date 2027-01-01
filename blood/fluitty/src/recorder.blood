@@ -1,0 +1,577 @@
+/// Character-driven `FluittyRecorder` and self-contained compressed `FluittyChunkFile` splitter.
+///
+/// Key laws enforced:
+/// - `blood/vt` owns authoritative state; events arrive inline in exact execution order.
+/// - False damage (`old == new`) does nothing (`0 B`, `0` pen moves).
+/// - DEC Mode `?2026h/l` is 100% transparent (zero holds, zero deferred scans).
+/// - First frame (`t = 0`) is implicitly all `0` (`NUL`); new rows initialize as `0`.
+/// - Intra-file Full Keyframe emitted ONLY when `run_bytes_since_last_kf > new_kf_bytes`.
+/// - Every compressed chunk file starts in a Full Keyframe (100% self-contained, Zstd level 12),
+///   splitting at 4-minute (`3,840`-beat) marks when raw bytes land in `64 KiB..=256 KiB`
+///   (`< 64 KiB` keeps another 4-minute window in the same file; `>= 256 KiB` splits mid-window).
+namespace fluitty
+
+pub struct FluittyRecorder {
+    pub term: vt.Terminal,
+    pub rows: u32,
+    pub cols: u32,
+    pub active_buf: u8,
+    pub vt_sync_active: bool,
+    pub emitted_sync_hold: bool,
+    pub primary_grid: Vec<CanonicalCell>,
+    pub alt_grid: Vec<CanonicalCell>,
+    pub ed2_primary: Ed2SwapState,
+    pub ed2_alt: Ed2SwapState,
+    pub rec_extra_false_damage: u64,
+    pub pen: RecordingPen,
+    pub pen_run_start_row: u32,
+    pub pen_run_start_col: u32,
+    pub pen_run_buf: u8,
+    pub kf_diff: KfDiffMap,
+    pub spinners: SpinnerTracker,
+    pub thalt: ThaltStore,
+    pub glyphs: GlyphTable,
+    pub current_beat: u32,
+    pub last_cursor: RestingCursor,
+    pub pending_items: Vec<BeatItem>,
+    pub pending_dirty_rows: Vec<u64>,
+    pub run_bytes_since_last_kf: u64,
+    pub beats_since_last_kf: u32,
+    pub compression_mode: CompressionMode,
+    pub open_chunk_index: u32,
+    pub open_chunk_start_beat: u32,
+    pub open_chunk_raw_bytes: u64,
+    pub open_chunk_zero_kf: bool,
+    pub open_chunk_kf_payload: Vec<u8>,
+    pub open_chunk_beats: Vec<BeatFrame>,
+    pub sealed_chunks: Vec<FluittyChunkFile>,
+    pub telemetry: RecorderTelemetry,
+}
+
+pub fn FluittyRecorder.new(rows: u32, cols: u32) -> FluittyRecorder {
+    let t: vt.Terminal = vt.Terminal.new(rows.to_u64(), cols.to_u64())
+    t.enable_rec_sink(true)
+    let total: u64 = rows.to_u64() * cols.to_u64()
+    let rwords: u64 = (rows.to_u64() + 63u64) / 64u64
+    FluittyRecorder {
+        term: move t,
+        rows,
+        cols,
+        active_buf: 0u8,
+        vt_sync_active: false,
+        emitted_sync_hold: false,
+        primary_grid: Vec.filled<CanonicalCell>(total, CanonicalCell.nul()),
+        alt_grid: Vec.filled<CanonicalCell>(total, CanonicalCell.nul()),
+        ed2_primary: Ed2SwapState.new(),
+        ed2_alt: Ed2SwapState.new(),
+        rec_extra_false_damage: 0u64,
+        pen: RecordingPen.new(),
+        pen_run_start_row: 0u32,
+        pen_run_start_col: 0u32,
+        pen_run_buf: 0u8,
+        kf_diff: KfDiffMap.new(rows, cols),
+        spinners: SpinnerTracker.new(),
+        thalt: ThaltStore.new(),
+        glyphs: GlyphTable.new(),
+        current_beat: 0u32,
+        last_cursor: RestingCursor.default(),
+        pending_items: Vec.new<BeatItem>(),
+        pending_dirty_rows: Vec.filled<u64>(rwords, 0u64),
+        run_bytes_since_last_kf: 0u64,
+        beats_since_last_kf: 0u32,
+        compression_mode: .DeferUntilFinal,
+        open_chunk_index: 0u32,
+        open_chunk_start_beat: 0u32,
+        open_chunk_raw_bytes: 0u64,
+        open_chunk_zero_kf: true,
+        open_chunk_kf_payload: Vec.new<u8>(),
+        open_chunk_beats: Vec.new<BeatFrame>(),
+        sealed_chunks: Vec.new<FluittyChunkFile>(),
+        telemetry: RecorderTelemetry.new(),
+    }
+}
+
+priv fn rec_mark_dirty_row(mut bits: Vec<u64>, row: u32) {
+    let w: u64 = (row >> 6u32).to_u64()
+    if w < bits.len() {
+        bits[w] = bits[w] | (1u64 << (row & 63u32).to_u64())
+    }
+}
+
+pub fn FluittyRecorder.flush_pen_run(mut r: FluittyRecorder) {
+    let payload: Vec<u8> = r.pen.finish_run()
+    if payload.len() > 0u64 {
+        r.pending_items.push(.CellXorRun {
+            start_row: r.pen_run_start_row,
+            start_col: r.pen_run_start_col,
+            buffer: r.pen_run_buf,
+            payload: move payload,
+        })
+    }
+    r.pen_run_start_row = r.pen.row
+    r.pen_run_start_col = r.pen.col
+    r.pen_run_buf = r.active_buf
+}
+
+pub fn FluittyRecorder.set_compression_mode(mut r: FluittyRecorder, mode: CompressionMode) {
+    r.compression_mode = mode
+}
+
+pub fn FluittyRecorder.ensure_sync_hold_emitted(mut r: FluittyRecorder) {
+    if r.vt_sync_active && !r.emitted_sync_hold {
+        r.pending_items.push(.SyncHold { active: true })
+        r.emitted_sync_hold = true
+    }
+}
+
+pub fn FluittyRecorder.emit_resolved_mutation(
+    mut r: FluittyRecorder,
+    buffer: u8,
+    row: u32,
+    col: u32,
+    new_c: CanonicalCell,
+) {
+    let idx: u64 = row.to_u64() * r.cols.to_u64() + col.to_u64()
+    let prev_c: CanonicalCell = if buffer == 1u8 { r.alt_grid[idx] } else { r.primary_grid[idx] }
+    if prev_c == new_c { return }
+    r.ensure_sync_hold_emitted()
+    if r.pen.buf.len() > 0u64 && r.pen_run_buf != buffer {
+        r.flush_pen_run()
+    }
+    if r.pen.buf.len() == 0u64 {
+        r.pen_run_start_row = r.pen.row
+        r.pen_run_start_col = r.pen.col
+        r.pen_run_buf = buffer
+    }
+    let (did, moves): (bool, u64) = r.pen.emit_cell_xor(row, col, prev_c, new_c)
+    if did {
+        r.telemetry.genuine_mutations += 1u64
+        r.telemetry.pen_movements += moves
+        if buffer == 1u8 { r.alt_grid[idx] = new_c } else { r.primary_grid[idx] = new_c }
+        if buffer == 0u8 { r.kf_diff.on_mutation(row, col, prev_c, new_c) }
+        rec_mark_dirty_row(mut r.pending_dirty_rows, row)
+    }
+}
+
+/// Reconcile any cells left unwritten in the fresh `ED2` (`CSI 2 J`) working buffer against
+/// the retained old screen buffer via typewriter whiteout tape (`old_c XOR fresh_empty`).
+priv fn FluittyRecorder.reconcile_ed2_swap(mut r: FluittyRecorder, buffer: u8) {
+    let active: bool = if buffer == 1u8 { r.ed2_alt.active } else { r.ed2_primary.active }
+    if !active { return }
+    let fbg: u32 = if buffer == 1u8 { r.ed2_alt.fill_bg } else { r.ed2_primary.fill_bg }
+    let fresh: CanonicalCell = CanonicalCell {
+        glyph: 0u32, fg: 0u32, bg: fbg, attr_word: 0u32, ul_color: 0u32, link_id: 0u32,
+    }
+    if fbg == 0u32 {
+        let coords: Vec<u32> = if buffer == 1u8 {
+            std.mem.replace(mut r.ed2_alt.pre_nonzero_coords, Vec.new<u32>())
+        } else {
+            std.mem.replace(mut r.ed2_primary.pre_nonzero_coords, Vec.new<u32>())
+        }
+        let i: u64 = 0u64
+        while i < coords.len() {
+            let pk: u32 = coords[i]
+            let row: u32 = pk >> 16u32
+            let col: u32 = pk & 0xFFFFu32
+            let idx: u64 = row.to_u64() * r.cols.to_u64() + col.to_u64()
+            let was_written: bool = if buffer == 1u8 {
+                r.ed2_alt.is_written(idx)
+            } else {
+                r.ed2_primary.is_written(idx)
+            }
+            if !was_written {
+                r.emit_resolved_mutation(buffer, row, col, fresh)
+            }
+            i += 1u64
+        }
+    } else {
+        let row: u32 = 0u32
+        while row < r.rows {
+            let col: u32 = 0u32
+            while col < r.cols {
+                let idx: u64 = row.to_u64() * r.cols.to_u64() + col.to_u64()
+                let was_written: bool = if buffer == 1u8 {
+                    r.ed2_alt.is_written(idx)
+                } else {
+                    r.ed2_primary.is_written(idx)
+                }
+                if !was_written {
+                    r.emit_resolved_mutation(buffer, row, col, fresh)
+                }
+                col += 1u32
+            }
+            row += 1u32
+        }
+    }
+    if buffer == 1u8 { r.ed2_alt.active = false } else { r.ed2_primary.active = false }
+}
+
+priv fn FluittyRecorder.flush_thalt_swap(mut r: FluittyRecorder) {
+    if r.thalt.resolve_pending_swap() is .Some((prev_id, res, op)) {
+        if !res.is_new_history {
+            r.telemetry.thalt_reused_lines += res.matched_lines
+        }
+        let delta: u32 = prev_id ^ res.matched_history_id
+        if delta != 0u32 || op.stream.len() > 0u64 {
+            r.ensure_sync_hold_emitted()
+        }
+        if delta != 0u32 {
+            r.pending_items.push(.ThaltSwitch {
+                delta,
+                anchor: res.start_anchor,
+                count: op.new_lines.to_u64(),
+            })
+        }
+        if op.stream.len() > 0u64 {
+            r.pending_items.push(.LogicalReflow(move op))
+        }
+    }
+}
+
+priv fn FluittyRecorder.apply_cell_write(
+    mut r: FluittyRecorder,
+    buffer: u8,
+    row: u32,
+    col: u32,
+    vc_old: vt.VtRecCell,
+    vc_new: vt.VtRecCell,
+) {
+    if row >= r.rows || col >= r.cols { return }
+    let idx: u64 = row.to_u64() * r.cols.to_u64() + col.to_u64()
+    if buffer == 1u8 { r.ed2_alt.mark_written(idx) } else { r.ed2_primary.mark_written(idx) }
+    let new_c: CanonicalCell = rec_resolve_vt_cell_pub(r.term, mut r.glyphs, buffer, vc_new)
+    let prev_c: CanonicalCell = if buffer == 1u8 { r.alt_grid[idx] } else { r.primary_grid[idx] }
+    if prev_c == new_c {
+        if vc_old != vc_new {
+            r.rec_extra_false_damage += 1u64
+        }
+        return
+    }
+    r.ensure_sync_hold_emitted()
+    if r.pen.buf.len() > 0u64 && r.pen_run_buf != buffer {
+        r.flush_pen_run()
+    }
+    if r.pen.buf.len() == 0u64 {
+        r.pen_run_start_row = r.pen.row
+        r.pen_run_start_col = r.pen.col
+        r.pen_run_buf = buffer
+    }
+
+    // Per-cell `(xor_delta, zero_count)` behavioral spinner check.
+    let action: SpinnerAction = r.spinners.on_cell_mutation(mut r.glyphs, buffer, row, col, prev_c, new_c)
+    match action {
+        .AbsorbSteady => {
+            if buffer == 1u8 { r.alt_grid[idx] = new_c } else { r.primary_grid[idx] = new_c }
+            r.telemetry.spinner_steady_absorbed += 1u64
+            return
+        },
+        .Promote { spinner_gid, .. } => {
+            let promoted_c: CanonicalCell = CanonicalCell { glyph: spinner_gid, ..new_c }
+            let (_, moves): (bool, u64) = r.pen.emit_cell_xor(row, col, prev_c, promoted_c)
+            r.telemetry.genuine_mutations += 1u64
+            r.telemetry.pen_movements += moves
+            r.telemetry.spinner_promotions += 1u64
+            if buffer == 1u8 { r.alt_grid[idx] = new_c } else { r.primary_grid[idx] = new_c }
+            if buffer == 0u8 { r.kf_diff.on_mutation(row, col, prev_c, promoted_c) }
+            rec_mark_dirty_row(mut r.pending_dirty_rows, row)
+            return
+        },
+        .Disrupt { spinner_gid } => {
+            let from_c: CanonicalCell = CanonicalCell { glyph: spinner_gid, ..prev_c }
+            let (_, moves): (bool, u64) = r.pen.emit_cell_xor(row, col, from_c, new_c)
+            r.telemetry.genuine_mutations += 1u64
+            r.telemetry.pen_movements += moves
+            if buffer == 1u8 { r.alt_grid[idx] = new_c } else { r.primary_grid[idx] = new_c }
+            if buffer == 0u8 { r.kf_diff.on_mutation(row, col, from_c, new_c) }
+            rec_mark_dirty_row(mut r.pending_dirty_rows, row)
+            return
+        },
+        .Normal => {},
+    }
+
+    let (did, moves): (bool, u64) = r.pen.emit_cell_xor(row, col, prev_c, new_c)
+    if did {
+        r.telemetry.genuine_mutations += 1u64
+        r.telemetry.pen_movements += moves
+        if buffer == 1u8 { r.alt_grid[idx] = new_c } else { r.primary_grid[idx] = new_c }
+        if buffer == 0u8 { r.kf_diff.on_mutation(row, col, prev_c, new_c) }
+        rec_mark_dirty_row(mut r.pending_dirty_rows, row)
+    }
+}
+
+/// Feed raw PTY bytes directly into `blood/vt` and consume every inline mutation in execution order.
+pub fn FluittyRecorder.feed_bytes(mut r: FluittyRecorder, data: [u8]) {
+    r.term.feed(data)
+    let evs: Vec<vt.VtRecEvent> = Vec.new<vt.VtRecEvent>()
+    r.term.drain_rec_events(mut evs)
+    let (ci, fd): (u64, u64) = r.term.rec_counters()
+    r.telemetry.chars_interpreted = ci
+
+    for ev in move evs {
+        match ev {
+            .CellWrite { buffer, row, col, old_cell, new_cell, .. } => {
+                r.apply_cell_write(buffer, row, col, old_cell, new_cell)
+            },
+            .RowWrapChanged { .. } => {},
+            .EraseScreen { buffer, fill_bg, .. } => {
+                r.reconcile_ed2_swap(buffer)
+                let fbg: u32 = encode_packed_color(fill_bg)
+                if buffer == 1u8 {
+                    r.ed2_alt.begin(r.alt_grid.view_of(), r.rows, r.cols, fbg)
+                } else {
+                    r.ed2_primary.begin(r.primary_grid.view_of(), r.rows, r.cols, fbg)
+                }
+            },
+            .EraseScrollback { .. } => {
+                r.flush_pen_run()
+                r.flush_thalt_swap()
+                r.thalt.on_ed3_swap()
+            },
+            .ExplicitScroll { buffer, kind, top, bottom, left, right, count, fill_bg, flags, displaced, .. } => {
+                r.reconcile_ed2_swap(buffer)
+                r.flush_pen_run()
+                r.ensure_sync_hold_emitted()
+                let is_horiz: bool = (kind is .InsertChars) || (kind is .DeleteChars)
+                let delta_signed: i32 = match kind {
+                    .NaturalLf | .AutowrapLf | .ScrollUp | .DeleteLines | .DeleteChars => 0i32 - count.to_i32(),
+                    .ReverseIndex | .ScrollDown | .InsertLines | .InsertChars => count.to_i32(),
+                }
+                let fbg: u32 = encode_packed_color(fill_bg)
+                let disp_bytes: Vec<u8> = encode_displaced_rows_pub(r.term, mut r.glyphs, buffer, displaced)
+                if buffer == 1u8 {
+                    apply_grid_scroll(mut r.alt_grid, r.rows, r.cols, top, bottom, left, right, delta_signed, is_horiz, fbg)
+                } else {
+                    apply_grid_scroll(mut r.primary_grid, r.rows, r.cols, top, bottom, left, right, delta_signed, is_horiz, fbg)
+                    if !is_horiz && (flags & vt.REC_SCROLL_FLAG_FULL_WIDTH) != 0u8 {
+                        r.kf_diff.on_vertical_scroll(top, bottom, delta_signed, fbg)
+                        if delta_signed < 0i32 && (flags & vt.REC_SCROLL_FLAG_ALLOW_SB) != 0u8 {
+                            let sb_rows: Vec<CanonicalSbRow> = convert_displaced_to_sb_rows(r.term, mut r.glyphs, buffer, displaced)
+                            r.thalt.on_vt_scroll_rows(sb_rows.view_of())
+                        }
+                    }
+                }
+                r.spinners.on_scroll_region(buffer, top, bottom)
+                r.pending_items.push(.Scroll(ScrollRecord {
+                    buffer,
+                    horizontal: is_horiz,
+                    top,
+                    bottom,
+                    left,
+                    right,
+                    delta_signed,
+                    fill_bg: fbg,
+                    displaced_xor: move disp_bytes,
+                }))
+                r.telemetry.explicit_scroll_ops += 1u64
+                let dr: u32 = top
+                while dr <= bottom { rec_mark_dirty_row(mut r.pending_dirty_rows, dr); dr += 1u32 }
+            },
+            .BufferSwitch { to_alt, .. } => {
+                r.reconcile_ed2_swap(r.active_buf)
+                r.flush_pen_run()
+                r.ensure_sync_hold_emitted()
+                r.active_buf = if to_alt { 1u8 } else { 0u8 }
+                r.pending_items.push(.BufferSwitch { to_alt })
+            },
+            .SyncUpdate { active, .. } => {
+                if !active {
+                    if r.ed2_primary.active { r.reconcile_ed2_swap(0u8) }
+                    if r.ed2_alt.active { r.reconcile_ed2_swap(1u8) }
+                    r.flush_pen_run()
+                    r.flush_thalt_swap()
+                    r.vt_sync_active = false
+                    if r.emitted_sync_hold {
+                        r.pending_items.push(.SyncHold { active: false })
+                        r.emitted_sync_hold = false
+                    }
+                } else {
+                    r.vt_sync_active = true
+                }
+            },
+            .Resize { old_rows, old_cols, new_rows, new_cols, .. } => {
+                r.reconcile_ed2_swap(0u8)
+                r.reconcile_ed2_swap(1u8)
+                r.flush_pen_run()
+                r.flush_thalt_swap()
+                r.ensure_sync_hold_emitted()
+                r.thalt.on_height_resize(old_rows, new_rows)
+                r.rows = new_rows
+                r.cols = new_cols
+                let total: u64 = new_rows.to_u64() * new_cols.to_u64()
+                r.primary_grid = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+                r.alt_grid = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+                r.kf_diff.reset_dimensions(new_rows, new_cols)
+                r.spinners.clear_all()
+                r.pending_dirty_rows = Vec.filled<u64>((new_rows.to_u64() + 63u64) / 64u64, 0u64)
+                r.pending_items.push(.Resize { old_rows, old_cols, new_rows, new_cols })
+            },
+            .HardReset { .. } => {
+                r.ed2_primary.active = false
+                r.ed2_alt.active = false
+                r.vt_sync_active = false
+                r.emitted_sync_hold = false
+                r.flush_pen_run()
+                let total: u64 = r.rows.to_u64() * r.cols.to_u64()
+                r.primary_grid = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+                r.alt_grid = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+                r.kf_diff.reset_dimensions(r.rows, r.cols)
+                r.spinners.clear_all()
+            },
+        }
+    }
+    r.telemetry.false_damage_suppressed = fd + r.rec_extra_false_damage
+}
+
+pub fn FluittyRecorder.feed_str(mut r: FluittyRecorder, s: str) {
+    r.feed_bytes(s[0u64..s.len()])
+}
+
+/// Seal the currently open chunk file (`FLTCHK01` + `FLTIDX01`).
+/// Compresses immediately in `.LiveZstd` mode, or leaves raw until `finish` / menu recompression.
+priv fn FluittyRecorder.seal_open_chunk(mut r: FluittyRecorder, next_start_beat: u32, prepare_next: bool) {
+    if r.open_chunk_beats.len() == 0u64 { return }
+    let beats: Vec<BeatFrame> = std.mem.replace(mut r.open_chunk_beats, Vec.new<BeatFrame>())
+    let end_beat: u32 = beats[beats.len() - 1u64].beat
+    let opening_kf: Vec<u8> = std.mem.replace(mut r.open_chunk_kf_payload, Vec.new<u8>())
+    let footer: Vec<u8> = encode_index_footer(beats)
+    let raw_body: Vec<u8> = encode_chunk_raw_body(opening_kf.view_of(), beats, r.rows, r.cols)
+    let zstd_body: Vec<u8> = if r.compression_mode is .LiveZstd {
+        let zb: Vec<u8> = zstd_compress_bytes(raw_body.view_of())
+        r.telemetry.zstd_compressed_bytes += zb.len()
+        zb
+    } else {
+        Vec.new<u8>()
+    }
+    r.sealed_chunks.push(FluittyChunkFile {
+        index: r.open_chunk_index,
+        start_beat: r.open_chunk_start_beat,
+        end_beat,
+        rows: r.rows,
+        cols: r.cols,
+        starts_with_zero_kf: r.open_chunk_zero_kf,
+        opening_kf_payload: move opening_kf,
+        raw_body: move raw_body,
+        zstd_body: move zstd_body,
+        index_footer: move footer,
+        beats: move beats,
+    })
+    r.open_chunk_index += 1u32
+    r.open_chunk_start_beat = next_start_beat
+    r.open_chunk_raw_bytes = 0u64
+    r.open_chunk_zero_kf = false
+    r.run_bytes_since_last_kf = 0u64
+    r.beats_since_last_kf = 0u32
+    if prepare_next {
+        r.open_chunk_kf_payload = r.kf_diff.encode_full_keyframe()
+        r.kf_diff.reset_diff_anchor()
+        r.telemetry.keyframes_emitted += 1u64
+    }
+}
+
+/// Commit the current beat (`16 Hz`) and advance `delta_beats` (`>= 1`).
+/// Idle or false-damage-only beats emit **0 bytes**.
+pub fn FluittyRecorder.commit_and_advance(mut r: FluittyRecorder, delta_beats: u32) -> u64 {
+    r.reconcile_ed2_swap(0u8)
+    r.reconcile_ed2_swap(1u8)
+    r.flush_pen_run()
+    r.flush_thalt_swap()
+    let cur: RestingCursor = current_vt_cursor(r.term)
+    let cur_changed: bool = cur != r.last_cursor
+    let emitted_bytes: u64 = 0u64
+
+    if r.pending_items.len() > 0u64 || cur_changed {
+        let payload_bytes: u64 = 0u64
+        let i: u64 = 0u64
+        while i < r.pending_items.len() {
+            emitted_bytes += item_raw_len(r.pending_items[i])
+            match r.pending_items[i] {
+                .CellXorRun { payload, .. } => { payload_bytes += payload.len() },
+                .Scroll(s) => { payload_bytes += s.displaced_xor.len() },
+                .LogicalReflow(op) => { payload_bytes += op.stream.len() },
+                _ => {},
+            }
+            i += 1u64
+        }
+        if cur_changed { emitted_bytes += 3u64 }
+        r.run_bytes_since_last_kf += payload_bytes
+        r.beats_since_last_kf += 1u32
+
+        // Dead-simple intra-file keyframe rule:
+        // Emit a new Full Keyframe ONLY when `run_bytes_since_last_kf > new_kf_cost`!
+        if r.beats_since_last_kf >= 2u32 && r.kf_diff.active_live_cells > 0u64 && r.run_bytes_since_last_kf > r.kf_diff.active_live_cells {
+            let kf_payload: Vec<u8> = r.kf_diff.encode_full_keyframe()
+            let full_kf_cost: u64 = 5u64 + kf_payload.len()
+            if kf_payload.len() > 0u64 && r.run_bytes_since_last_kf > full_kf_cost {
+                emitted_bytes += full_kf_cost
+                r.pending_items.push(.FullKeyframe { rows: r.rows, cols: r.cols, payload: move kf_payload })
+                r.kf_diff.reset_diff_anchor()
+                r.run_bytes_since_last_kf = 0u64
+                r.beats_since_last_kf = 0u32
+                r.telemetry.keyframes_emitted += 1u64
+            }
+        }
+
+        let items: Vec<BeatItem> = std.mem.replace(mut r.pending_items, Vec.new<BeatItem>())
+        let rwords: u64 = (r.rows.to_u64() + 63u64) / 64u64
+        let dbits: Vec<u64> = std.mem.replace(mut r.pending_dirty_rows, Vec.filled<u64>(rwords, 0u64))
+        r.open_chunk_beats.push(BeatFrame {
+            beat: r.current_beat,
+            cursor_changed: cur_changed,
+            cursor: cur,
+            items: move items,
+            raw_bytes: emitted_bytes,
+            dirty_row_bits: move dbits,
+        })
+        r.open_chunk_raw_bytes += emitted_bytes
+        r.telemetry.raw_uncompressed_bytes += emitted_bytes
+        r.last_cursor = cur
+    }
+
+    // 4-minute (`3,840`-beat) self-contained compressed file split law (`64 KiB..256 KiB`):
+    let next_beat: u32 = r.current_beat + delta_beats
+    let prev_win: u64 = r.current_beat.to_u64() / WINDOW_BEATS
+    let next_win: u64 = next_beat.to_u64() / WINDOW_BEATS
+    if r.open_chunk_raw_bytes >= MAX_FILE_BYTES {
+        r.seal_open_chunk(next_beat, true)
+    } else if next_win > prev_win && r.open_chunk_raw_bytes >= MIN_FILE_BYTES {
+        r.seal_open_chunk(next_beat, true)
+    }
+
+    r.spinners.on_beats_elapsed(delta_beats)
+    r.current_beat = next_beat
+    emitted_bytes
+}
+
+/// Finalize the session; compresses chunks at Zstd Level 12 unless `.MenuRecompress` defers it.
+pub fn FluittyRecorder.finish(mut r: FluittyRecorder) -> FluittyArchive {
+    if r.pending_items.len() > 0u64 || r.pen.buf.len() > 0u64 {
+        let _ = r.commit_and_advance(1u32)
+    }
+    if r.open_chunk_beats.len() > 0u64 {
+        r.seal_open_chunk(r.current_beat, false)
+    }
+    let chunks: Vec<FluittyChunkFile> = std.mem.replace(mut r.sealed_chunks, Vec.new<FluittyChunkFile>())
+    let zstd_total: u64 = 0u64
+    let do_zstd: bool = !(r.compression_mode is .MenuRecompress)
+    let ci: u64 = 0u64
+    while ci < chunks.len() {
+        if do_zstd && chunks[ci].zstd_body.len() == 0u64 {
+            chunks[ci].zstd_body = zstd_compress_bytes(chunks[ci].raw_body.view_of())
+        }
+        zstd_total += chunks[ci].zstd_body.len()
+        ci += 1u64
+    }
+    let thalt_raw: Vec<u8> = r.thalt.encode_flthalt()
+    let thalt_zstd: Vec<u8> = if do_zstd { zstd_compress_bytes(thalt_raw.view_of()) } else { Vec.new<u8>() }
+    let tel: RecorderTelemetry = std.mem.replace(mut r.telemetry, RecorderTelemetry.new())
+    tel.zstd_compressed_bytes = zstd_total + thalt_zstd.len()
+    FluittyArchive {
+        rows: r.rows,
+        cols: r.cols,
+        thalt_raw: move thalt_raw,
+        thalt_zstd: move thalt_zstd,
+        chunks: move chunks,
+        glyphs: std.mem.replace(mut r.glyphs, GlyphTable.new()),
+        telemetry: move tel,
+    }
+}

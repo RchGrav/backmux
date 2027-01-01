@@ -1,6 +1,7 @@
 Workspace {
     members: [
         "vt",
+        "fluitty",
         "pinot",
         "receiver",
         "screen",

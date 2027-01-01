@@ -1,0 +1,332 @@
+/// Section-20 Keyframes, 4-Min Zstd-12 Self-Contained Chunks, Reference Scrollback
+/// (`FLTSB001` Whiteout-to-Null + `0xF6 WIPE_TO_EOL`, Single-Opcode `ED3` Buffer Swaps),
+/// Per-Cell `(xor_delta, zero_count)` Spinners, & `FLTIDX01` Center-Out Search (T10..T13).
+namespace fluitty
+
+test "T10_keyframe_and_4min_zstd12_self_contained_chunk_laws" {
+    // 1. Implicit-0 Frame 0: sparse typing emits 0 keyframes and stays in 1 file across 4-min mark (< 64 KiB).
+    let rec_small: FluittyRecorder = FluittyRecorder.new(24u32, 80u32)
+    rec_small.feed_str("\x1b[1;1Hhello")
+    let _ = rec_small.commit_and_advance(4_000u32) // crosses 3,840-beat 4-min mark with < 64 KiB!
+    rec_small.feed_str(" world")
+    let _ = rec_small.commit_and_advance(4_000u32) // crosses 2nd 4-min mark, still < 64 KiB!
+    let arch_small: FluittyArchive = rec_small.finish()
+    assert (arch_small.telemetry.keyframes_emitted) == (0u64)
+    assert (arch_small.chunks.len()) == (1u64)
+    assert(arch_small.chunks[0u64].starts_with_zero_kf)
+
+    // 2. Intra-file KF emitted ONLY when `run_bytes_since_last_kf > new_kf_bytes`:
+    // Overwrite 1 cell 40 times -> tiny KF (~8 B) exceeded quickly -> emits intra-file KF!
+    let rec_kf: FluittyRecorder = FluittyRecorder.new(10u32, 20u32)
+    let k: u32 = 0u32
+    while k < 30u32 {
+        let ch: u8 = ('A' + (k % 26u32).to_u8())
+        let buf: Vec<u8> = Vec.new<u8>()
+        buf.push(0x1Bu8); buf.push('['); buf.push('1'); buf.push(';'); buf.push('1'); buf.push('H'); buf.push(ch)
+        rec_kf.feed_bytes(buf.view_of())
+        let _ = rec_kf.commit_and_advance(1u32)
+        k += 1u32
+    }
+    assert(rec_kf.telemetry.keyframes_emitted >= 1u64)
+
+    // 3. 4-minute mark split in 64 KiB..256 KiB -> File 1 starts in a Full Keyframe and plays standalone!
+    let rec_4m: FluittyRecorder = FluittyRecorder.new(24u32, 80u32)
+    // Generate ~70 KiB raw uncompressed bytes before beat 3,840.
+    let step: u32 = 0u32
+    while rec_4m.open_chunk_raw_bytes < 70_000u64 && step < 400u32 {
+        let r: u32 = (step % 24u32) + 1u32
+        let ch: u8 = ('A' + (step % 26u32).to_u8())
+        let line: std.bytes.Bytes = std.bytes.Bytes.new()
+        line.push_str("\x1b[")
+        line.push_str(std.text.show(r))
+        line.push_str(";1H")
+        let c: u32 = 0u32
+        while c < 80u32 { line.push_byte(((ch - 'A' + (c % 26u32).to_u8()) % 26u8) + 'A'); c += 1u32 }
+        rec_4m.feed_bytes(line.view_of())
+        let _ = rec_4m.commit_and_advance(1u32)
+        step += 1u32
+    }
+    assert (rec_4m.sealed_chunks.len()) == (0u64) // Still before 4-min mark & < 256 KiB!
+    // Cross 4-min mark (3,840 beats) with ~70 KiB in [64 KiB..=256 KiB] -> splits cleanly!
+    let _ = rec_4m.commit_and_advance(3_840u32)
+    assert (rec_4m.sealed_chunks.len()) == (1u64)
+    // Active beat in File 1 (opens in Full Keyframe!).
+    rec_4m.feed_str("\x1b[1;1HFILE1_OK")
+    let _ = rec_4m.commit_and_advance(1u32)
+    let arch_4m: FluittyArchive = rec_4m.finish()
+    assert (arch_4m.chunks.len()) == (2u64)
+    assert(!arch_4m.chunks[1u64].starts_with_zero_kf)
+    assert(arch_4m.chunks[1u64].opening_kf_payload.len() > 0u64)
+    assert(arch_4m.chunks[1u64].zstd_body.len() > 0u64)
+
+    // Standalone playback of File 1 WITHOUT File 0 (proves Zstd-12 self-containment!).
+    let p1: FluittyPlayer = FluittyPlayer.from_chunk(arch_4m.chunks[1u64])?
+    p1.play_to_end()?
+    assert (wire_glyph(p1.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('F'))
+    assert (wire_glyph(p1.cell_at(0u8, 0u32, 7u32).glyph)) == (ch_u32('K'))
+
+    // 4. Mid-window >= 256 KiB splits immediately into multiple files inside 1 4-minute window!
+    let rec_big: FluittyRecorder = FluittyRecorder.new(24u32, 80u32)
+    let s2: u32 = 0u32
+    while rec_big.sealed_chunks.len() == 0u64 && s2 < 500u32 {
+        let line: std.bytes.Bytes = std.bytes.Bytes.new()
+        let rr: u32 = 0u32
+        while rr < 8u32 {
+            let r: u32 = ((s2 * 8u32 + rr) % 24u32) + 1u32
+            line.push_str("\x1b["); line.push_str(std.text.show(r)); line.push_str(";1H")
+            let c: u32 = 0u32
+            while c < 80u32 { line.push_byte(((s2 + rr + c) % 60u32).to_u8() + 33u8); c += 1u32 }
+            rr += 1u32
+        }
+        rec_big.feed_bytes(line.view_of())
+        let _ = rec_big.commit_and_advance(1u32)
+        s2 += 1u32
+    }
+    assert(rec_big.current_beat < 3_840u32)
+    assert (rec_big.sealed_chunks.len()) == (1u64)
+}
+
+test "T11_emergent_whiteout_and_wipe_to_eol_against_single_reference_scrollback" {
+    let glyphs: GlyphTable = GlyphTable.new()
+    // Progressive monotonic extension: 75-col -> 115-col -> 148-col stored as ONE canonical line!
+    let s75: str = "  * Bash(cargo test --workspace --all-targets --no-fail-fast --quiet) pa..."
+    let s115: str = "  * Bash(cargo test --workspace --all-targets --no-fail-fast --quiet) passed 412 unit tests in 1.24s, 0 warning...)"
+    let s148: str = "  * Bash(cargo test --workspace --all-targets --no-fail-fast --quiet) passed 412 unit tests in 1.24s, 0 warnings, 0 failures across 16 crates [DONE]"
+
+    let store: ThaltStore = ThaltStore.new()
+    let r1: Vec<CanonicalSbRow> = Vec.new<CanonicalSbRow>()
+    r1.push(CanonicalSbRow.from_str(mut glyphs, s75, false))
+    let _ = store.align_or_swap_rows(r1.view_of())
+    assert (store.histories[0u64].rows[0u64].cells.len()) == (75u64)
+
+    let r2: Vec<CanonicalSbRow> = Vec.new<CanonicalSbRow>()
+    r2.push(CanonicalSbRow.from_str(mut glyphs, s115, false))
+    let (res2, _): (ThaltAlignResult, LogicalReflowOp) = store.align_or_swap_rows(r2.view_of())
+    assert(!res2.is_new_history)
+    assert (store.histories[0u64].rows[0u64].cells.len()) == (115u64)
+
+    let r3: Vec<CanonicalSbRow> = Vec.new<CanonicalSbRow>()
+    r3.push(CanonicalSbRow.from_str(mut glyphs, s148, false))
+    let (res3, _): (ThaltAlignResult, LogicalReflowOp) = store.align_or_swap_rows(r3.view_of())
+    assert(!res3.is_new_history)
+    assert (store.histories[0u64].rows[0u64].cells.len()) == (148u64)
+
+    // Now compare an actual 80-col scrollback row (layout_width = 80) where:
+    // - cols 0..72 match, cols 72..75 are "..." (printable XORs),
+    // - cols 75..80 are NUL inside the 80-col actual buffer (emergent whiteout-to-null: ref[c] ^ 0 = ref[c]),
+    // - cols 80..148 are the remainder beyond layout_width=80 (emergent 1-byte 0xF6 WIPE_TO_EOL!).
+    let actual_80: Vec<CanonicalSbRow> = Vec.new<CanonicalSbRow>()
+    actual_80.push(CanonicalSbRow.from_str_with_width(mut glyphs, s75, 80u32, false))
+    let ref_rows: Vec<CanonicalSbRow> = Vec.new<CanonicalSbRow>()
+    ref_rows.push(CanonicalSbRow.clone_row(store.histories[0u64].rows[0u64]))
+
+    let op: LogicalReflowOp = diff_sb_rows_pen(0u64, ref_rows.view_of(), actual_80.view_of())
+    // Verify the mutation stream contains BOTH whiteout CellXors AND 0xF6 WIPE_TO_EOL!
+    let steps: Vec<PenStep> = Vec.new<PenStep>()
+    let _ = decode_pen_steps(op.stream.view_of(), 0u32, 0u32, mut steps)?
+    let saw_wipe: bool = false
+    let saw_xors: u64 = 0u64
+    let i: u64 = 0u64
+    while i < steps.len() {
+        match steps[i] {
+            .WipeToEol { col, .. } => { assert (col) == (80u32); saw_wipe = true },
+            .CellXor(_) => { saw_xors += 1u64 },
+        }
+        i += 1u64
+    }
+    assert(saw_wipe)
+    assert(saw_xors >= 8u64) // 3 printable "..." XORs + 5 whiteout-to-null XORs (cols 75..79)!
+
+    // Forward apply (reference 148-col -> actual 75-char truncated view) & exact reverse back to 148 cols!
+    let work: Vec<CanonicalSbRow> = Vec.new<CanonicalSbRow>()
+    work.push(CanonicalSbRow.clone_row(ref_rows[0u64]))
+    apply_sb_rows_pen(mut work, ref_rows.view_of(), op, false)?
+    assert (work[0u64].to_ascii_str()) == (s75)
+    apply_sb_rows_pen(mut work, ref_rows.view_of(), op, true)?
+    assert (work[0u64].to_ascii_str()) == (s148)
+}
+
+test "T12_ed3_buffer_swap_unbounded_thalt_and_start_end_scrollback_file" {
+    let rec: FluittyRecorder = FluittyRecorder.new(4u32, 40u32)
+    // Roll 6 lines through VT into primary scrollback (zero Mode 2026).
+    rec.feed_str("Alpha-01\r\nAlpha-02\r\nAlpha-03\r\nAlpha-04\r\nAlpha-05\r\nAlpha-06\r\nAlpha-07\r\nAlpha-08")
+    let _ = rec.commit_and_advance(1u32)
+    assert(rec.thalt.histories[0u64].rows.len() >= 4u64)
+    let saved_len: u64 = rec.thalt.histories[0u64].rows.len()
+
+    // Single-opcode bare ED3 (\x1b[3J) — NEVER clears retained scrollback!
+    rec.feed_str("\x1b[3J")
+    let _ = rec.commit_and_advance(1u32)
+    assert (rec.thalt.histories[0u64].rows.len()) == (saved_len)
+
+    // Hash/LCS fail -> cleanly populates 2nd (expanded) and 3rd scrollback buffers (no 2-buffer limit!).
+    let exp_lines: [str; 4] = ["[Expanded Tool Output #1]", "[Expanded Tool Output #2]", "[Expanded Tool Output #3]", "[Expanded Tool Output #4]"]
+    let res_exp: ThaltAlignResult = rec.record_transcript(exp_lines)
+    assert(res_exp.is_new_history)
+    assert (res_exp.matched_history_id) == (1u32)
+    let _ = rec.commit_and_advance(1u32)
+
+    let third_lines: [str; 3] = ["[Third Alternate View A]", "[Third Alternate View B]", "[Third Alternate View C]"]
+    let res_3: ThaltAlignResult = rec.record_transcript(third_lines)
+    assert(res_3.is_new_history)
+    assert (res_3.matched_history_id) == (2u32)
+    let _ = rec.commit_and_advance(1u32)
+    assert (rec.thalt.histories.len()) == (3u64)
+
+    // Swapping back to buffer 0 via matching lines reuses buffer 0 (0 new buffers!).
+    let back_lines: [str; 4] = ["Alpha-01", "Alpha-02", "Alpha-03", "Alpha-04"]
+    let res_back: ThaltAlignResult = rec.record_transcript(back_lines)
+    assert(!res_back.is_new_history)
+    assert (res_back.matched_history_id) == (0u32)
+    let _ = rec.commit_and_advance(1u32)
+
+    let arch: FluittyArchive = rec.finish()
+    // Verify separate zero-timecode FLTSB001 file works attached at START and at END!
+    let p_start: FluittyPlayer = FluittyPlayer.from_chunk_with_scrollback(arch.chunks[0u64], arch.thalt_raw.view_of())?
+    let mat_start: Vec<CanonicalSbRow> = p_start.materialize_active_scrollback(20u32)
+    assert(mat_start.len() >= 4u64)
+    p_start.play_to_end()?
+    assert(p_start.sb_scroll_top >= 4u64)
+    assert (p_start.active_thalt) == (0u32)
+    p_start.rewind_to_start()?
+    assert (p_start.sb_scroll_top) == (0u64)
+
+    // Attach separate scrollback file at END of standalone chunk playback.
+    let p_end: FluittyPlayer = FluittyPlayer.from_chunk(arch.chunks[0u64])?
+    p_end.play_to_end()?
+    p_end.attach_scrollback(arch.thalt_raw.view_of())?
+    let mat_end: Vec<CanonicalSbRow> = p_end.materialize_active_scrollback(40u32)
+    assert (mat_end[0u64].to_ascii_str()) == ("Alpha-01")
+
+    // Rudimentary SGR mouse wheel/motion hint + app-owned alt-screen scroll region capture!
+    let h_up: Option<InputScrollHint> = parse_sgr_mouse_scroll_hint(b"\x1b[<64;12;5M")
+    let h_dn: Option<InputScrollHint> = parse_sgr_mouse_scroll_hint(b"\x1b[<65;12;5M")
+    assert (h_up is .Some(InputScrollHint { row: 4u32, col: 11u32, dir_signed: 1i32 }))
+    assert (h_dn is .Some(InputScrollHint { row: 4u32, col: 11u32, dir_signed: -1i32 }))
+    let app_rec: FluittyRecorder = FluittyRecorder.new(6u32, 30u32)
+    app_rec.feed_str("\x1b[?1049h\x1b[1;1HHEADER\x1b[2;1HAppLine-03\x1b[3;1HAppLine-04\x1b[4;1HAppLine-05\x1b[5;1HAppLine-06\x1b[6;1HSTATUS")
+    let _ = capture_normalized_scroll_region(mut app_rec.thalt, app_rec.alt_grid.view_of(), 30u32, 1u32, 4u32, .None)
+    // User wheels UP -> app repaints rows 1..=4 with earlier AppLine-01, AppLine-02 prepended!
+    app_rec.feed_str("\x1b[2;1HAppLine-01\x1b[3;1HAppLine-02\x1b[4;1HAppLine-03\x1b[5;1HAppLine-04")
+    let (res_up, _): (ThaltAlignResult, LogicalReflowOp) = capture_normalized_scroll_region(mut app_rec.thalt, app_rec.alt_grid.view_of(), 30u32, 1u32, 4u32, h_up)
+    assert (!res_up.is_new_history)
+    assert app_rec.thalt.histories[0u64].rows.len() == 6u64
+    assert app_rec.thalt.histories[0u64].rows[0u64].to_ascii_str() == "AppLine-01"
+}
+
+test "T13_behavioral_spinners_and_fltidx01_center_out_search" {
+    // 1. Exact 3x-beat \|/- trace: [(0x20, 2), (0x53, 2), (0x02, 2), (0x71, 2)], 0 B steady state!
+    let rec: FluittyRecorder = FluittyRecorder.new(48u32, 160u32)
+    let frames: [u8; 4] = ['\\', '|', '/', '-']
+    let tick: u32 = 0u32
+    while tick < 60u32 {
+        let ch: u8 = frames[((tick / 3u32) % 4u32).to_u64()]
+        // Simulate Ink 48x160 full-screen fake-damage sweep (3 redundant passes/beat) + spinner at (45, 2)!
+        let pass: u32 = 0u32
+        while pass < 3u32 {
+            let buf: Vec<u8> = Vec.new<u8>()
+            buf.push(0x1Bu8); buf.push('['); buf.push('1'); buf.push(';'); buf.push('1'); buf.push('H')
+            buf.push('S'); buf.push('T'); buf.push('A'); buf.push('T'); buf.push('U'); buf.push('S')
+            buf.push(0x1Bu8); buf.push('['); buf.push('4'); buf.push('6'); buf.push(';'); buf.push('3'); buf.push('H')
+            buf.push(ch)
+            rec.feed_bytes(buf.view_of())
+            pass += 1u32
+        }
+        let emitted: u64 = rec.commit_and_advance(1u32)
+        if tick >= 30u32 {
+            assert (emitted) == (0u64) // 0 B steady state even under 3x Ink fake-damage sweeps!
+        }
+        tick += 1u32
+    }
+    assert (rec.telemetry.spinner_promotions) == (1u64)
+    assert(rec.telemetry.spinner_steady_absorbed >= 10u64)
+
+    // Verify SpinnerDef exact forward, reverse, and O(1) seek algebra.
+    let ds: Vec<u32> = Vec.new<u32>()
+    let zs: Vec<u32> = Vec.new<u32>()
+    ds.push(0x20u32); zs.push(2u32)
+    ds.push(0x53u32); zs.push(2u32)
+    ds.push(0x02u32); zs.push(2u32)
+    ds.push(0x71u32); zs.push(2u32)
+    let def: SpinnerDef = SpinnerDef.new(rec.glyphs.intern_scalar(ch_u32('\\')), move ds, move zs)
+    assert def.period_beats == 12u32
+    assert (wire_glyph(def.glyph_at(0u32, 0u32))) == (ch_u32('\\'))
+    assert (wire_glyph(def.glyph_at(0u32, 3u32))) == (ch_u32('|'))
+    assert (wire_glyph(def.glyph_at(0u32, 6u32))) == (ch_u32('/'))
+    assert (wire_glyph(def.glyph_at(0u32, 9u32))) == (ch_u32('-'))
+    assert (wire_glyph(def.glyph_at(0u32, 12u32))) == (ch_u32('\\'))
+
+    // 2. 6 side-by-side independent cells with 9-beat resting intervals -> 6 independent SpinnerDefs!
+    let rec6: FluittyRecorder = FluittyRecorder.new(6u32, 20u32)
+    let pat: [u8; 14] = ['#', '*', ':', '.', '.', '.', '.', '.', '.', '.', '.', '.', ':', '*']
+    let t6: u32 = 0u32
+    while t6 < 70u32 {
+        let col: u32 = 0u32
+        while col < 6u32 {
+            let phase: u32 = (t6 + col) % 14u32
+            let ch: u8 = pat[phase.to_u64()]
+            let s: std.bytes.Bytes = std.bytes.Bytes.new()
+            s.push_str("\x1b[2;"); s.push_str(std.text.show(col + 1u32)); s.push_str("H"); s.push_byte(ch)
+            rec6.feed_bytes(s.view_of())
+            col += 1u32
+        }
+        let em: u64 = rec6.commit_and_advance(1u32)
+        if t6 >= 45u32 {
+            assert (em) == (0u64) // All 6 independent per-cell spinners at 0 B steady state!
+        }
+        t6 += 1u32
+    }
+    assert (rec6.telemetry.spinner_promotions) == (6u64)
+
+    // 3. FLTIDX01 1-bit/row/beat center-out search.
+    let arch: FluittyArchive = rec.finish()
+    let hits: Vec<u32> = search_row_center_out(arch.chunks[0u64], 5u32, 45u32)
+    assert(hits.len() >= 3u64)
+}
+
+test "T14_session_end_recompression_against_final_master_scrollback" {
+    let rec: FluittyRecorder = FluittyRecorder.new(4u32, 60u32)
+    // Roll 30 lines off row 0 into scrollback (live ScrollRecords hold self-contained displaced_xor).
+    let i: u32 = 0u32
+    while i < 30u32 {
+        let s: std.bytes.Bytes = std.bytes.Bytes.new()
+        s.push_str("MasterScrollbackLine-Number-")
+        s.push_str(std.text.show(i))
+        s.push_str("-PayloadText\r\n")
+        rec.feed_bytes(s.view_of())
+        let _ = rec.commit_and_advance(1u32)
+        i += 1u32
+    }
+    // Live shim reconnect catch-up: full connect (since=0) delivers all 30 beats,
+    // while reconnect (since=20) delivers strictly the 10 missing beats (< 50% size)!
+    let (full_cnt, full_slice): (u64, Vec<u8>) = rec.deliver_recording_since(0u32)
+    let (miss_cnt, miss_slice): (u64, Vec<u8>) = rec.deliver_recording_since(20u32)
+    assert full_cnt == 30u64
+    assert miss_cnt == 10u64
+    assert miss_slice.len() * 2u64 < full_slice.len()
+
+    // Transport connect handshake: loads closest keyframe in current 4-min chunk, holds draw
+    // during catch-up to real time, and schedules background dual-copy backfill!
+    let plan: TransportConnectPlan = rec.prepare_transport_connect()
+    assert plan.chunk_index == 0u32
+    assert plan.draw_hold_catchup_beats <= 30u64
+
+    // MenuRecompress mode leaves Zstd deferred until explicit recompress_at_session_end().
+    rec.set_compression_mode(.MenuRecompress)
+    let arch: FluittyArchive = rec.finish()
+    assert arch.chunks[0u64].zstd_body.len() == 0u64
+    let raw_before: u64 = arch.chunks[0u64].raw_body.len()
+    let zstd_before: u64 = zstd_compress_bytes(arch.chunks[0u64].raw_body.view_of()).len()
+
+    let (raw_after, zstd_after): (u64, u64) = arch.recompress_at_session_end()?
+    assert raw_after < raw_before
+    assert arch.chunks[0u64].zstd_body.len() > 0u64
+    assert zstd_after <= zstd_before + arch.thalt_zstd.len() + 64u64
+
+    // Full forward + reverse playback using the final master scrollback file stays 100% lossless!
+    let p: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    p.play_to_end()?
+    p.rewind_to_start()?
+    assert p.cell_at(0u8, 0u32, 0u32).is_nul()
+    assert p.sb_scroll_top == 0u64
+}

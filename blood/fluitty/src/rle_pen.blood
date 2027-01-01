@@ -1,0 +1,477 @@
+/// Two-cursor character-driven `RecordingPen` and intact reversible cell-XOR stream codec.
+///
+/// Intact opcodes (zero `\r`, zero `\r\n`, zero `0x13` subbeat wrapper):
+/// - `0x00..=0x7F`: 1-byte wire glyph XOR (`0x00` valid ONLY when `style_xor != [0; 5]`;
+///   clearing `'X' -> NUL` emits `'X' ^ 0 = 'X'` whiteout tape)
+/// - `0x80..=0xBF`: 1-byte same-row right skip `1..=64` cells
+/// - `0xC0..=0xDF`: 1-byte repeat `1..=32` consecutive identical cell XOR deltas
+/// - `0xE0..=0xEF`: 1-byte 16-slot style-XOR palette recall (`Slot 0 = [0; 5]`)
+/// - `0xF0` + varint(`wire - 128`): non-ASCII / spinner dictionary wire glyph XOR
+/// - `0xF1` + `u16 LE`: extended same-row right skip `1..=65,535` cells
+/// - `0xF2` + `(dir << 6) | (mag - 1)` (+ `u16 LE` when `lo == 63`): orthogonal relative move
+///   (`0=Up, 1=Down, 2=Left, 3=Right`; exact bitwise inverse = `hdr ^ 0x40`)
+/// - `0xF3` + `mask` + 5-plane style-XOR (`[fg, bg, attr, ul_color, link]`, RGB `[32, 64, 0, 128, 0]`)
+/// - `0xFF`: end of cell-XOR opcode run
+namespace fluitty
+
+pub const MOVE_DIR_UP: u8 = 0u8
+pub const MOVE_DIR_DOWN: u8 = 1u8
+pub const MOVE_DIR_LEFT: u8 = 2u8
+pub const MOVE_DIR_RIGHT: u8 = 3u8
+
+@inline(always)
+pub fn invert_move_hdr(hdr: u8) -> u8 { hdr ^ 0x40u8 }
+
+/// Payload-local 16-slot round-robin style-XOR palette (`Slot 0 = [0; 5]`).
+pub struct StylePalette {
+    pub s0: [u32; 16],
+    pub s1: [u32; 16],
+    pub s2: [u32; 16],
+    pub s3: [u32; 16],
+    pub s4: [u32; 16],
+    pub a0: u32 = 0u32,
+    pub a1: u32 = 0u32,
+    pub a2: u32 = 0u32,
+    pub a3: u32 = 0u32,
+    pub a4: u32 = 0u32,
+    pub next: u64 = 1u64,
+}
+
+pub fn StylePalette.new() -> StylePalette {
+    StylePalette {
+        s0: [0u32; 16],
+        s1: [0u32; 16],
+        s2: [0u32; 16],
+        s3: [0u32; 16],
+        s4: [0u32; 16],
+    }
+}
+
+priv fn push_style_lane(mut out: std.bytes.Bytes, v: u32, rgb_bit: u8, mut mask: u8) {
+    if rgb_bit != 0u8 && v >= 16384u32 && v <= 0x0100_0100u32 {
+        mask = mask | rgb_bit
+        let raw: u32 = v - TRUECOLOR_BASE
+        out.push_byte((raw & 0xFFu32).to_u8())
+        out.push_byte(((raw >> 8u32) & 0xFFu32).to_u8())
+        out.push_byte(((raw >> 16u32) & 0xFFu32).to_u8())
+    } else {
+        put_varint(mut out, v.to_u64())
+    }
+}
+
+pub fn StylePalette.write(
+    mut p: StylePalette,
+    mut out: std.bytes.Bytes,
+    v0: u32,
+    v1: u32,
+    v2: u32,
+    v3: u32,
+    v4: u32,
+) {
+    if p.a0 == v0 && p.a1 == v1 && p.a2 == v2 && p.a3 == v3 && p.a4 == v4 {
+        return
+    }
+    let i: u64 = 0u64
+    while i < 16u64 {
+        if p.s0[i] == v0 && p.s1[i] == v1 && p.s2[i] == v2 && p.s3[i] == v3 && p.s4[i] == v4 {
+            out.push_byte((0xE0u64 + i).to_u8())
+            p.a0 = v0; p.a1 = v1; p.a2 = v2; p.a3 = v3; p.a4 = v4
+            return
+        }
+        i += 1u64
+    }
+    out.push_byte(0xF3u8)
+    let tmp: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
+    let mask: u8 = 0u8
+    if v0 != 0u32 { mask = mask | 1u8; push_style_lane(mut tmp, v0, 32u8, mut mask) }
+    if v1 != 0u32 { mask = mask | 2u8; push_style_lane(mut tmp, v1, 64u8, mut mask) }
+    if v2 != 0u32 { mask = mask | 4u8; put_varint(mut tmp, v2.to_u64()) }
+    if v3 != 0u32 { mask = mask | 8u8; push_style_lane(mut tmp, v3, 128u8, mut mask) }
+    if v4 != 0u32 { mask = mask | 16u8; put_varint(mut tmp, v4.to_u64()) }
+    out.push_byte(mask)
+    out.push_bytes(tmp.view_of())
+    let slot: u64 = p.next
+    p.s0[slot] = v0; p.s1[slot] = v1; p.s2[slot] = v2; p.s3[slot] = v3; p.s4[slot] = v4
+    p.next = (slot + 1u64) & 15u64
+    p.a0 = v0; p.a1 = v1; p.a2 = v2; p.a3 = v3; p.a4 = v4
+}
+
+/// Emit orthogonal `0xF2` move along one axis (`inverse_hdr = hdr ^ 0x40`).
+pub fn emit_dir_move(mut out: std.bytes.Bytes, dir: u8, mag_in: u32) {
+    let mag: u32 = mag_in
+    while mag > 0u32 {
+        if mag <= 63u32 {
+            out.push_byte(0xF2u8)
+            out.push_byte((dir << 6u8) | (mag - 1u32).to_u8())
+            break
+        }
+        let step: u32 = if mag > 65535u32 { 65535u32 } else { mag }
+        out.push_byte(0xF2u8)
+        out.push_byte((dir << 6u8) | 63u8)
+        put_u16_le(mut out, step.to_u16())
+        mag -= step
+    }
+}
+
+/// Emit same-row right skip using 1-byte `0x80..=0xBF` or `0xF1 + u16 LE` (never wraps rows).
+pub fn emit_same_row_right(mut out: std.bytes.Bytes, dx_in: u32) {
+    let dx: u32 = dx_in
+    while dx > 65535u32 {
+        out.push_byte(0xF1u8)
+        put_u16_le(mut out, 65535u16)
+        dx -= 65535u32
+    }
+    if dx > 128u32 {
+        out.push_byte(0xF1u8)
+        put_u16_le(mut out, dx.to_u16())
+    } else {
+        while dx > 0u32 {
+            let step: u32 = if dx > 64u32 { 64u32 } else { dx }
+            out.push_byte((0x80u32 | (step - 1u32)).to_u8())
+            dx -= step
+        }
+    }
+}
+
+/// Independent character-driven `RecordingPen` (distinct from VT `true_cursor`).
+pub struct RecordingPen {
+    pub row: u32,
+    pub col: u32,
+    pub pal: StylePalette,
+    pub last_dg: u32,
+    pub last_s0: u32,
+    pub last_s1: u32,
+    pub last_s2: u32,
+    pub last_s3: u32,
+    pub last_s4: u32,
+    pub rep: u8,
+    pub has_last: bool,
+    pub buf: std.bytes.Bytes,
+}
+
+pub fn RecordingPen.new() -> RecordingPen {
+    RecordingPen {
+        row: 0u32,
+        col: 0u32,
+        pal: StylePalette.new(),
+        last_dg: 0u32,
+        last_s0: 0u32,
+        last_s1: 0u32,
+        last_s2: 0u32,
+        last_s3: 0u32,
+        last_s4: 0u32,
+        rep: 0u8,
+        has_last: false,
+        buf: std.bytes.Bytes.new(),
+    }
+}
+
+pub fn RecordingPen.reset_run(mut pen: RecordingPen, start_row: u32, start_col: u32) {
+    pen.row = start_row
+    pen.col = start_col
+    pen.pal = StylePalette.new()
+    pen.last_dg = 0u32
+    pen.last_s0 = 0u32
+    pen.last_s1 = 0u32
+    pen.last_s2 = 0u32
+    pen.last_s3 = 0u32
+    pen.last_s4 = 0u32
+    pen.rep = 0u8
+    pen.has_last = false
+    pen.buf.clear()
+}
+
+pub fn RecordingPen.flush_repeat(mut pen: RecordingPen) {
+    if pen.rep > 0u8 {
+        pen.buf.push_byte(0xBFu8 + pen.rep)
+        pen.rep = 0u8
+    }
+}
+
+/// Emit orthogonal relative move from `pen` to `(target_row, target_col)` without `\r` or `\r\n`.
+/// Returns number of axis moves emitted (`0`, `1`, or `2`).
+pub fn RecordingPen.move_to(mut pen: RecordingPen, target_row: u32, target_col: u32) -> u64 {
+    if pen.row == target_row && pen.col == target_col {
+        return 0u64
+    }
+    pen.flush_repeat()
+    let moves: u64 = 0u64
+    if target_row < pen.row {
+        emit_dir_move(mut pen.buf, MOVE_DIR_UP, pen.row - target_row)
+        pen.row = target_row
+        moves += 1u64
+    } else if target_row > pen.row {
+        emit_dir_move(mut pen.buf, MOVE_DIR_DOWN, target_row - pen.row)
+        pen.row = target_row
+        moves += 1u64
+    }
+    if target_col < pen.col {
+        emit_dir_move(mut pen.buf, MOVE_DIR_LEFT, pen.col - target_col)
+        pen.col = target_col
+        moves += 1u64
+    } else if target_col > pen.col {
+        emit_same_row_right(mut pen.buf, target_col - pen.col)
+        pen.col = target_col
+        moves += 1u64
+    }
+    moves
+}
+
+/// Drop one genuine self-inverse cell XOR at `(row, col)`.
+/// False damage (`old_c == new_c`) emits 0 bytes and 0 pen moves.
+/// Returns `(emitted_damage: bool, pen_moves: u64)`.
+pub fn RecordingPen.emit_cell_xor(
+    mut pen: RecordingPen,
+    row: u32,
+    col: u32,
+    old_c: CanonicalCell,
+    new_c: CanonicalCell,
+) -> (bool, u64) {
+    if old_c == new_c {
+        return (false, 0u64)
+    }
+    let dg: u32 = wire_glyph(old_c.glyph) ^ wire_glyph(new_c.glyph)
+    let d0: u32 = old_c.fg ^ new_c.fg
+    let d1: u32 = old_c.bg ^ new_c.bg
+    let d2: u32 = old_c.attr_word ^ new_c.attr_word
+    let d3: u32 = old_c.ul_color ^ new_c.ul_color
+    let d4: u32 = old_c.link_id ^ new_c.link_id
+    if pen.has_last
+        && pen.row == row
+        && pen.col == col
+        && pen.last_dg == dg
+        && pen.last_s0 == d0
+        && pen.last_s1 == d1
+        && pen.last_s2 == d2
+        && pen.last_s3 == d3
+        && pen.last_s4 == d4
+    {
+        pen.rep += 1u8
+        if pen.rep == 32u8 {
+            pen.buf.push_byte(0xDFu8)
+            pen.rep = 0u8
+        }
+        pen.col += 1u32
+        return (true, 0u64)
+    }
+    pen.flush_repeat()
+    let moves: u64 = pen.move_to(row, col)
+    pen.pal.write(mut pen.buf, d0, d1, d2, d3, d4)
+    if dg < 128u32 {
+        pen.buf.push_byte(dg.to_u8())
+    } else {
+        pen.buf.push_byte(0xF0u8)
+        put_varint(mut pen.buf, (dg - 128u32).to_u64())
+    }
+    pen.last_dg = dg
+    pen.last_s0 = d0
+    pen.last_s1 = d1
+    pen.last_s2 = d2
+    pen.last_s3 = d3
+    pen.last_s4 = d4
+    pen.has_last = true
+    pen.col += 1u32
+    (true, moves)
+}
+
+pub fn RecordingPen.emit_wipe_to_eol(mut pen: RecordingPen, row: u32, col: u32) -> u64 {
+    pen.flush_repeat()
+    let moves: u64 = pen.move_to(row, col)
+    pen.buf.push_byte(PEN_OP_WIPE_TO_EOL)
+    pen.has_last = false
+    moves
+}
+
+pub fn RecordingPen.finish_run(mut pen: RecordingPen) -> Vec<u8> {
+    pen.flush_repeat()
+    if pen.buf.len() == 0u64 {
+        return Vec.new<u8>()
+    }
+    pen.buf.push_byte(0xFFu8)
+    let out: Vec<u8> = std.bytes.Bytes.into_vec(std.mem.replace(mut pen.buf, std.bytes.Bytes.new()))
+    pen.pal = StylePalette.new()
+    pen.has_last = false
+    pen.rep = 0u8
+    out
+}
+
+/// One decoded atomic cell XOR mutation in exact execution order.
+@derive(Copy, Eq, Hash, Show)
+pub struct DecodedCellXor {
+    pub row: u32,
+    pub col: u32,
+    pub wire_glyph_xor: u32,
+    pub fg_xor: u32,
+    pub bg_xor: u32,
+    pub attr_xor: u32,
+    pub ul_color_xor: u32,
+    pub link_xor: u32,
+}
+
+/// Apply one `DecodedCellXor` (self-inverse: identical forward and reverse!).
+pub fn apply_decoded_cell_xor(mut grid: [CanonicalCell], cols: u32, d: DecodedCellXor) fails { FluittyError } {
+    let idx: u64 = d.row.to_u64() * cols.to_u64() + d.col.to_u64()
+    if idx >= grid.len() { fail FluittyError.OutOfRange }
+    let cur: CanonicalCell = grid[idx]
+    let ng: u32 = internal_glyph(wire_glyph(cur.glyph) ^ d.wire_glyph_xor)?
+    grid[idx] = CanonicalCell {
+        glyph: ng,
+        fg: cur.fg ^ d.fg_xor,
+        bg: cur.bg ^ d.bg_xor,
+        attr_word: cur.attr_word ^ d.attr_xor,
+        ul_color: cur.ul_color ^ d.ul_color_xor,
+        link_id: cur.link_id ^ d.link_xor,
+    }
+}
+
+priv fn read_small_num(src: [u8], mut pos: u64) -> u32 fails { FluittyError } {
+    if pos >= src.len() { fail FluittyError.Truncated }
+    let b: u8 = src[pos]
+    if b < 128u8 {
+        pos += 1u64
+        return b.to_u32()
+    }
+    read_varint(src, mut pos)?.to_u32()
+}
+
+/// One decoded atomic pen step (either a cell XOR or a `0xF6 WIPE_TO_EOL` truncation tail wipe).
+@derive(Copy, Eq, Hash, Show)
+pub enum PenStep {
+    CellXor(DecodedCellXor),
+    WipeToEol { row: u32, col: u32 },
+}
+
+/// Decode a flat `0x00..=0xFF` pen stream (including `0xF6 WIPE_TO_EOL`) into ordered `PenStep`s.
+pub fn decode_pen_steps(
+    src: [u8],
+    start_row: u32,
+    start_col: u32,
+    mut out: Vec<PenStep>,
+) -> (u32, u32) fails { FluittyError } {
+    if src.len() == 0u64 { return (start_row, start_col) }
+    let s0: [u32; 16] = [0u32; 16]
+    let s1: [u32; 16] = [0u32; 16]
+    let s2: [u32; 16] = [0u32; 16]
+    let s3: [u32; 16] = [0u32; 16]
+    let s4: [u32; 16] = [0u32; 16]
+    let pnext: u64 = 1u64
+    let a0: u32 = 0u32
+    let a1: u32 = 0u32
+    let a2: u32 = 0u32
+    let a3: u32 = 0u32
+    let a4: u32 = 0u32
+    let row: u32 = start_row
+    let col: u32 = start_col
+    let glyph: u32 = 0u32
+    let pos: u64 = 0u64
+    let n: u64 = src.len()
+    while pos < n {
+        let b: u8 = src[pos]
+        pos += 1u64
+        let count: u32 = 0u32
+        if b <= 127u8 {
+            glyph = b.to_u32()
+            count = 1u32
+        } else if b <= 191u8 {
+            col += (b - 127u8).to_u32()
+        } else if b <= 223u8 {
+            count = (b - 191u8).to_u32()
+        } else if b <= 239u8 {
+            let slot: u64 = (b & 15u8).to_u64()
+            a0 = s0[slot]; a1 = s1[slot]; a2 = s2[slot]; a3 = s3[slot]; a4 = s4[slot]
+        } else if b == 0xF0u8 {
+            glyph = read_small_num(src, mut pos)? + 128u32
+            count = 1u32
+        } else if b == 0xF1u8 {
+            col += read_u16_le(src, mut pos)?.to_u32()
+        } else if b == 0xF2u8 {
+            if pos >= n { fail FluittyError.Truncated }
+            let hdr: u8 = src[pos]; pos += 1u64
+            let dir: u8 = hdr >> 6u8
+            let lo: u8 = hdr & 0x3Fu8
+            let mag: u32 = if lo < 63u8 { lo.to_u32() + 1u32 } else { read_u16_le(src, mut pos)?.to_u32() }
+            if mag == 0u32 { fail FluittyError.CorruptPayload }
+            if dir == MOVE_DIR_UP {
+                if mag > row { fail FluittyError.OutOfRange }
+                row -= mag
+            } else if dir == MOVE_DIR_DOWN {
+                row += mag
+            } else if dir == MOVE_DIR_LEFT {
+                if mag > col { fail FluittyError.OutOfRange }
+                col -= mag
+            } else {
+                col += mag
+            }
+        } else if b == 0xF3u8 {
+            if pos >= n { fail FluittyError.Truncated }
+            let mask: u8 = src[pos]; pos += 1u64
+            let v0: u32 = 0u32
+            let v1: u32 = 0u32
+            let v2: u32 = 0u32
+            let v3: u32 = 0u32
+            let v4: u32 = 0u32
+            if (mask & 32u8) != 0u8 {
+                if pos + 3u64 > n { fail FluittyError.Truncated }
+                v0 = TRUECOLOR_BASE + (src[pos].to_u32() | (src[pos + 1u64].to_u32() << 8u32) | (src[pos + 2u64].to_u32() << 16u32))
+                pos += 3u64
+            } else if (mask & 1u8) != 0u8 { v0 = read_small_num(src, mut pos)? }
+            if (mask & 64u8) != 0u8 {
+                if pos + 3u64 > n { fail FluittyError.Truncated }
+                v1 = TRUECOLOR_BASE + (src[pos].to_u32() | (src[pos + 1u64].to_u32() << 8u32) | (src[pos + 2u64].to_u32() << 16u32))
+                pos += 3u64
+            } else if (mask & 2u8) != 0u8 { v1 = read_small_num(src, mut pos)? }
+            if (mask & 4u8) != 0u8 { v2 = read_small_num(src, mut pos)? }
+            if (mask & 128u8) != 0u8 {
+                if pos + 3u64 > n { fail FluittyError.Truncated }
+                v3 = TRUECOLOR_BASE + (src[pos].to_u32() | (src[pos + 1u64].to_u32() << 8u32) | (src[pos + 2u64].to_u32() << 16u32))
+                pos += 3u64
+            } else if (mask & 8u8) != 0u8 { v3 = read_small_num(src, mut pos)? }
+            if (mask & 16u8) != 0u8 { v4 = read_small_num(src, mut pos)? }
+            s0[pnext] = v0; s1[pnext] = v1; s2[pnext] = v2; s3[pnext] = v3; s4[pnext] = v4
+            pnext = (pnext + 1u64) & 15u64
+            a0 = v0; a1 = v1; a2 = v2; a3 = v3; a4 = v4
+        } else if b == PEN_OP_WIPE_TO_EOL {
+            out.push(.WipeToEol { row, col })
+        } else if b == 0xFFu8 && pos == n {
+            return (row, col)
+        } else {
+            fail FluittyError.CorruptPayload
+        }
+        let k: u32 = 0u32
+        while k < count {
+            out.push(.CellXor(DecodedCellXor {
+                row,
+                col,
+                wire_glyph_xor: glyph,
+                fg_xor: a0,
+                bg_xor: a1,
+                attr_xor: a2,
+                ul_color_xor: a3,
+                link_xor: a4,
+            }))
+            col += 1u32
+            k += 1u32
+        }
+    }
+    fail FluittyError.Truncated
+}
+
+/// Decode a flat `0x00..=0xFF` cell-XOR run starting from `(start_row, start_col)` into
+/// exact execution-order `DecodedCellXor` entries and return the final `(pen_row, pen_col)`.
+pub fn decode_cell_xor_run(
+    src: [u8],
+    start_row: u32,
+    start_col: u32,
+    mut out: Vec<DecodedCellXor>,
+) -> (u32, u32) fails { FluittyError } {
+    let steps: Vec<PenStep> = Vec.new<PenStep>()
+    let end_pos: (u32, u32) = decode_pen_steps(src, start_row, start_col, mut steps)?
+    let i: u64 = 0u64
+    while i < steps.len() {
+        if steps[i] is .CellXor(d) {
+            out.push(d)
+        }
+        i += 1u64
+    }
+    end_pos
+}

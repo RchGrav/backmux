@@ -217,6 +217,37 @@ for cat, ceil, path in allow_entries:
     if not os.path.isfile(path):
         err(f"allowlist entry {cat} {ceil} {path} does not exist: remove it from {allow_path}")
 
+# 5. FluiTTY 16 Hz-only capture & anti-subbeat / anti-float architectural ratchet.
+if os.path.isdir("blood/fluitty"):
+    for req_doc in ["blood/fluitty/SPEC.md", "blood/fluitty/AUDIT-AND-FEATURES.md"]:
+        if not os.path.isfile(req_doc) or os.path.getsize(req_doc) == 0:
+            err(f"missing or empty required FluiTTY specification document: {req_doc}")
+    require_text(
+        "blood/fluitty/SPEC.md",
+        "16 Hz IS THE HIGHEST PRECISION TIMING INTERVAL USED DURING CAPTURE",
+    )
+    banned_capture_re = re.compile(
+        r"\b(?:SubBeat|subbeat|sub_beat|OP_SUBBEAT|CANON_OP_SUBBEAT|WIRE_OP_SUBBEAT|"
+        r"cycles_per_beat|BASE_CYCLES_PER_BEAT|PLAYBACK_BASE_CYCLES_PER_BEAT|"
+        r"f32|f64|dt_us|phase_us|mono_ns)\b|0x13(?:u8)?"
+    )
+    fluitty_capture_files = walk_files(["blood/fluitty/src"], (".blood",))
+    if os.path.isfile("blood/vt/rec_sink.blood"):
+        fluitty_capture_files.append("blood/vt/rec_sink.blood")
+    for bf in sorted(fluitty_capture_files):
+        base = os.path.basename(bf)
+        if base == "player.blood" or base.endswith("_tests.blood"):
+            continue
+        with open(bf, "r", encoding="utf-8", errors="replace") as fh:
+            for lineno, raw in enumerate(fh, 1):
+                code = raw.split("//", 1)[0]
+                m = banned_capture_re.search(code)
+                if m:
+                    err(
+                        f"{bf}:{lineno} contains banned subbeat/playback-cycle/float token "
+                        f"'{m.group(0)}' in capture code (blood/fluitty/SPEC.md §1.5 & §7)"
+                    )
+
 if fail == 0:
     print("architecture and specification invariants: clean")
 sys.exit(fail)

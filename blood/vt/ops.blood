@@ -247,6 +247,10 @@ priv fn clear_abs_wrap(mut s: Screen, abs_r: u64) {
         flags: m.flags & ~ROW_WRAP,
         used_cols: m.used_cols,
     })
+    let sb: u64 = s.scrollback_len()
+    if abs_r >= sb {
+        rec_emit_wrap_change(mut s, abs_r - sb, false)
+    }
     mark_abs_row_dirty(mut s, abs_r)
 }
 
@@ -311,12 +315,14 @@ priv fn wrap_cursor_row(mut s: Screen) {
         if (pm.flags & ROW_WRAP) == 0u16 {
             let wrap_cols: u64 = if pm.is_double_width() { line_size_effective_cols(s.cols, pm.line_size()) } else { s.cols }
             s.mark_dirty_loc(s.cursor.row, prev_loc, ROW_WRAP, wrap_cols)
+            rec_emit_wrap_change(mut s, s.cursor.row, true)
         }
         s.cursor.col = 0u64
         screen_linefeed_ext(mut s, true)
     } else {
         if (pm.flags & ROW_WRAP) != 0u16 {
             clear_row_flag(mut s, prev_loc, ROW_WRAP)
+            rec_emit_wrap_change(mut s, s.cursor.row, false)
             s.mark_dirty(s.cursor.row)
         }
         s.cursor.col = 0u64
@@ -411,10 +417,16 @@ priv fn erase_row_range_raw(mut s: Screen, row: u64, start_col: u64, end_col: u6
             if old_r != fill_raw {
                 let pl: u8 = hooks_diff_planes(s.pages.pages[pid], old_r, fill_raw)
                 s.mark_cell_dirty(row, c_chk, pl)
+                if s.rec_enabled {
+                    rec_emit_cell_change(mut s, pid, row, c_chk, old_r, 0u64, fill_raw, 0u64)
+                }
             }
             c_chk += 1u64
         }
         fill_u64_range(mut s.pages.pages[pid].cells, loc.cell_off + start_col, fill_end - start_col, fill_raw)
+    }
+    if s.rec_enabled && (old_m.flags & ROW_WRAP) != 0u16 && ec == s.cols {
+        rec_emit_wrap_change(mut s, row, false)
     }
     let new_flags: u16 = if start_col == 0u64 && ec == s.cols {
         let kept_sz: u16 = if preserve_line_size { old_m.flags & ROW_SIZE_MASK } else { 0u16 }
@@ -1235,6 +1247,11 @@ priv fn op_erase_display(mut s: Screen, mode: u64, kind: EraseKind) {
             op_erase_line(mut s, mode, eff)
         }
     }
+    let silent_ed2: bool = s.rec_enabled && mode == 2u64 && (eff is .All)
+    if silent_ed2 {
+        rec_emit_ed2(mut s)
+        rec_set_silent_clear(mut s, true)
+    }
     let r: u64 = if mode == 0u64 { s.cursor.row + 1u64 } else { 0u64 }
     let stop: u64 = if mode == 1u64 { s.cursor.row } else { s.rows }
     while r < stop {
@@ -1244,12 +1261,16 @@ priv fn op_erase_display(mut s: Screen, mode: u64, kind: EraseKind) {
         }
         r += 1u64
     }
+    if silent_ed2 {
+        rec_set_silent_clear(mut s, false)
+    }
 }
 
 /// Erase scrollback (`CSI 3 J`), leaving the live screen alone.
 priv fn op_erase_scrollback(mut s: Screen) {
     if !s.has_scrollback { return }
     let sb_before: u64 = s.scrollback_len()
+    rec_emit_ed3(mut s, sb_before)
     if s.hooks_enabled {
         s.pre_mutations.push(PreMutation {
             kind: .EraseScrollback,
@@ -1281,7 +1302,9 @@ priv fn op_wrap_cursor_row(mut s: Screen, modes: Modes) {
     clear_abs_wrap(mut s, s.live_abs_row(s.cursor.row))
     if s.cursor.row == s.scroll_bottom {
         if inside_right {
+            rec_begin_scroll(mut s, .AutowrapLf, s.scroll_top, s.scroll_bottom, left, right, 1u64, 0u8)
             scroll_rect(mut s, s.scroll_top, s.scroll_bottom, left, right, 1, .Up)
+            rec_end_scroll(mut s)
             s.cursor.col = left
         } else {
             s.cursor.col = 0u64
@@ -1318,8 +1341,12 @@ priv fn op_advance_row(mut s: Screen) {
 priv fn screen_linefeed_ext(mut s: Screen, keep_bottom_wide_head: bool) {
     s.cursor.pending_wrap = false
     if s.cursor.row == s.scroll_bottom {
+        let skind: VtRecScrollKind = if keep_bottom_wide_head { .AutowrapLf } else { .NaturalLf }
+        let sflags: u8 = REC_SCROLL_FLAG_FULL_WIDTH | (if s.scroll_top == 0u64 && s.has_scrollback { REC_SCROLL_FLAG_ALLOW_SB } else { 0u8 })
+        rec_begin_scroll(mut s, skind, s.scroll_top, s.scroll_bottom, 0u64, s.cols - 1u64, 1u64, sflags)
         hooks_record_scroll(mut s, .NaturalLf, s.scroll_top, s.scroll_bottom, 0u64, s.cols - 1u64, 1u64, true)
         screen_scroll_up_ext(mut s, s.scroll_top, s.scroll_bottom, 1u64, true, keep_bottom_wide_head)
+        rec_end_scroll(mut s)
     } else if s.cursor.row + 1u64 < s.rows {
         op_advance_row(mut s)
     }
@@ -1342,8 +1369,13 @@ priv fn op_linefeed(mut s: Screen, modes: Modes, keep_bottom_wide_head: bool) {
         let left: u64 = s.effective_left(modes)
         let right: u64 = s.effective_right(modes)
         if s.cursor.col >= left && s.cursor.col <= right {
+            let fw: bool = left == 0u64 && right + 1u64 == s.cols
+            let sflags: u8 = (if fw { REC_SCROLL_FLAG_FULL_WIDTH } else { 0u8 })
+                | (if fw && s.scroll_top == 0u64 && s.has_scrollback { REC_SCROLL_FLAG_ALLOW_SB } else { 0u8 })
+            rec_begin_scroll(mut s, .NaturalLf, s.scroll_top, s.scroll_bottom, left, right, 1u64, sflags)
             hooks_record_scroll(mut s, .NaturalLf, s.scroll_top, s.scroll_bottom, left, right, 1u64, true)
             op_scroll_up_margins(mut s, modes, s.scroll_top, s.scroll_bottom, 1u64, true, keep_bottom_wide_head)
+            rec_end_scroll(mut s)
         }
     } else if s.cursor.row + 1u64 < s.rows {
         op_advance_row(mut s)
@@ -1355,8 +1387,11 @@ priv fn screen_reverse_index(mut s: Screen, modes: Modes) {
         let left: u64 = s.effective_left(modes)
         let right: u64 = s.effective_right(modes)
         if s.cursor.col >= left && s.cursor.col <= right {
+            let fw: bool = left == 0u64 && right + 1u64 == s.cols
+            rec_begin_scroll(mut s, .ReverseIndex, s.scroll_top, s.scroll_bottom, left, right, 1u64, if fw { REC_SCROLL_FLAG_FULL_WIDTH } else { 0u8 })
             hooks_record_scroll(mut s, .ReverseIndex, s.scroll_top, s.scroll_bottom, left, right, 1u64, false)
             op_scroll_down_margins(mut s, modes, s.scroll_top, s.scroll_bottom, 1u64)
+            rec_end_scroll(mut s)
             if s.has_double_width {
                 op_clamp_cursor_dw(mut s)
             }
@@ -1380,6 +1415,7 @@ priv fn op_insert_chars_range(mut s: Screen, row: u64, col: u64, end_col: u64, c
     s.mark_cell_span_dirty(row, col, end_col - col, PLANE_ALL)
     let avail: u64 = end_col - col
     let n: u64 = if count == 0u64 { 1u64 } else if count > avail { avail } else { count }
+    rec_begin_scroll(mut s, .InsertChars, row, row, col, end_col - 1u64, n, 0u8)
     let loc: RowLoc = s.pages.locate(s.live_abs_row(row))
     let pid: u64 = loc.page_id.to_u64()
     let m: RowMeta = std.buf.get<RowMeta>(s.pages.pages[pid].meta, loc.row_in_page.to_u64())
@@ -1438,6 +1474,7 @@ priv fn op_insert_chars_range(mut s: Screen, row: u64, col: u64, end_col: u64, c
     }
     recompute_used_cols(mut s, loc, hi)
     s.mark_dirty(row)
+    rec_end_scroll(mut s)
 }
 
 /// Shift cells left within `[col..end_col)` on live `row` by `count`, filling vacated slots with BCE.
@@ -1446,6 +1483,7 @@ priv fn op_delete_chars_range(mut s: Screen, row: u64, col: u64, end_col: u64, c
     s.mark_cell_span_dirty(row, col, end_col - col, PLANE_ALL)
     let avail: u64 = end_col - col
     let n: u64 = if count == 0u64 { 1u64 } else if count > avail { avail } else { count }
+    rec_begin_scroll(mut s, .DeleteChars, row, row, col, end_col - 1u64, n, 0u8)
     let loc: RowLoc = s.pages.locate(s.live_abs_row(row))
     let pid: u64 = loc.page_id.to_u64()
     let m: RowMeta = std.buf.get<RowMeta>(s.pages.pages[pid].meta, loc.row_in_page.to_u64())
@@ -1493,6 +1531,7 @@ priv fn op_delete_chars_range(mut s: Screen, row: u64, col: u64, end_col: u64, c
     }
     clear_row_flag(mut s, loc, ROW_WRAP)
     s.mark_dirty(row)
+    rec_end_scroll(mut s)
 }
 
 /// Shift cells right at cursor by `count` (used by `ICH` and `IRM` insert mode).
@@ -1827,6 +1866,9 @@ priv fn op_attach_combining_mark(mut s: Screen, modes: Modes, cp: u32) {
     let base: Cell = cell_grapheme_raw(new_gidx, WIDE_NARROW, c.style_id(), c.has_hyperlink())
     let nc: Cell = cell_with_pen(base, raw)
     std.buf.set<u64>(mut s.pages.pages[pid].cells, loc.cell_off + tc, nc.raw())
+    if s.rec_enabled {
+        rec_emit_cell_change(mut s, pid, s.cursor.row, tc, raw, 0u64, nc.raw(), 0u64)
+    }
     s.mark_dirty_loc(s.cursor.row, loc, ROW_HAS_GRAPHEME, tc + 1u64)
 }
 
@@ -2075,6 +2117,9 @@ priv fn op_attach_to_prev(mut s: Screen, modes: Modes, cp: u32, require_join: bo
     } else {
         let nc: Cell = cell_with_pen(cell_grapheme_raw(new_gidx, old_wb, sid, has_link), pen)
         std.buf.set<u64>(mut s.pages.pages[pid].cells, loc.cell_off + target_col, nc.raw())
+        if s.rec_enabled {
+            rec_emit_cell_change(mut s, pid, s.cursor.row, target_col, raw, 0u64, nc.raw(), 0u64)
+        }
         let end_c: u64 = if old_wb == WIDE_PRIMARY { target_col + 2u64 } else { target_col + 1u64 }
         s.mark_dirty_loc(s.cursor.row, loc, ROW_HAS_GRAPHEME, end_c)
     }
@@ -2234,6 +2279,7 @@ priv fn screen_put_scalar_width(mut s: Screen, modes: Modes, cp_in: u32, width_o
     let flags: u16 = if sid != 0u16 { ROW_STYLED } else { 0u16 }
     if has_link { flags = flags | ROW_HAS_HYPERLINK }
     let pen: u64 = screen_pen_bits(s)
+    if s.rec_enabled { s.rec_chars_interpreted += 1u64 }
     if eff_w == 2u64 {
         let cell0: Cell = cell_with_pen(cell_codepoint_raw(cp, WIDE_PRIMARY, sid, has_link), pen)
         let tail_link: bool = if has_link { bind_active_link(mut s, loc, col + 1u64) } else { false }
@@ -2246,11 +2292,15 @@ priv fn screen_put_scalar_width(mut s: Screen, modes: Modes, cp_in: u32, width_o
             let p0: u8 = hooks_diff_planes(s.pages.pages[pid], old0, new0)
             std.buf.set<u64>(mut s.pages.pages[pid].cells, loc.cell_off + col, new0)
             s.mark_cell_dirty(s.cursor.row, col, p0)
+            if s.rec_enabled { rec_emit_cell_change(mut s, pid, s.cursor.row, col, old0, 0u64, new0, 0u64) }
+        } else if s.rec_enabled {
+            s.rec_false_damage += 1u64
         }
         if old1 != new1 {
             let p1: u8 = hooks_diff_planes(s.pages.pages[pid], old1, new1)
             std.buf.set<u64>(mut s.pages.pages[pid].cells, loc.cell_off + col + 1u64, new1)
             s.mark_cell_dirty(s.cursor.row, col + 1u64, p1)
+            if s.rec_enabled { rec_emit_cell_change(mut s, pid, s.cursor.row, col + 1u64, old1, 0u64, new1, 0u64) }
         }
         s.mark_dirty_loc(s.cursor.row, loc, flags | ROW_HAS_WIDE, col + 2u64)
         if col + 2u64 > post_r {
@@ -2267,6 +2317,9 @@ priv fn screen_put_scalar_width(mut s: Screen, modes: Modes, cp_in: u32, width_o
             let p0: u8 = hooks_diff_planes(s.pages.pages[pid], old0, new0)
             std.buf.set<u64>(mut s.pages.pages[pid].cells, loc.cell_off + col, new0)
             s.mark_cell_dirty(s.cursor.row, col, p0)
+            if s.rec_enabled { rec_emit_cell_change(mut s, pid, s.cursor.row, col, old0, 0u64, new0, 0u64) }
+        } else if s.rec_enabled {
+            s.rec_false_damage += 1u64
         }
         s.mark_dirty_loc(s.cursor.row, loc, flags, col + 1u64)
         if col + 1u64 > post_r {
@@ -2732,7 +2785,12 @@ priv fn set_dec_mode(mut s: Screen, mut modes: Modes, mut sink: TermSink, pixel_
             }
         },
         2004u64 => { modes.bracketed_paste = on },
-        2026u64 => { modes.sync_output = on },
+        2026u64 => {
+            if modes.sync_output != on {
+                modes.sync_output = on
+                rec_emit_sync_update(mut s, on)
+            }
+        },
         2027u64 => { modes.grapheme_cluster = on },
         2031u64 => { modes.color_scheme_reports = on },
         2048u64 => {
@@ -3279,11 +3337,17 @@ priv fn screen_dispatch_csi(mut s: Screen, mut modes: Modes, csi: CsiParams, mut
                 s.cursor.col = left
                 s.cursor.pending_wrap = false
                 if final_b == 'L' {
+                    let fw: bool = left == 0u64 && right + 1u64 == s.cols
+                    rec_begin_scroll(mut s, .InsertLines, s.cursor.row, s.scroll_bottom, left, right, n, if fw { REC_SCROLL_FLAG_FULL_WIDTH } else { 0u8 })
                     hooks_record_scroll(mut s, .InsertLines, s.cursor.row, s.scroll_bottom, left, right, n, false)
                     op_scroll_down_margins(mut s, modes, s.cursor.row, s.scroll_bottom, n)
+                    rec_end_scroll(mut s)
                 } else {
+                    let fw: bool = left == 0u64 && right + 1u64 == s.cols
+                    rec_begin_scroll(mut s, .DeleteLines, s.cursor.row, s.scroll_bottom, left, right, n, if fw { REC_SCROLL_FLAG_FULL_WIDTH } else { 0u8 })
                     hooks_record_scroll(mut s, .DeleteLines, s.cursor.row, s.scroll_bottom, left, right, n, true)
                     op_scroll_up_margins(mut s, modes, s.cursor.row, s.scroll_bottom, n, false, false)
+                    rec_end_scroll(mut s)
                 }
                 if s.has_double_width {
                     op_clamp_cursor_dw(mut s)
@@ -3296,8 +3360,13 @@ priv fn screen_dispatch_csi(mut s: Screen, mut modes: Modes, csi: CsiParams, mut
             let n: u64 = csi.primary_nz(0u64, 1u64)
             let left: u64 = s.effective_left(modes)
             let right: u64 = s.effective_right(modes)
+            let fw: bool = left == 0u64 && right + 1u64 == s.cols
+            let sflags: u8 = (if fw { REC_SCROLL_FLAG_FULL_WIDTH } else { 0u8 })
+                | (if fw && s.scroll_top == 0u64 && s.has_scrollback { REC_SCROLL_FLAG_ALLOW_SB } else { 0u8 })
+            rec_begin_scroll(mut s, .ScrollUp, s.scroll_top, s.scroll_bottom, left, right, n, sflags)
             hooks_record_scroll(mut s, .ScrollUp, s.scroll_top, s.scroll_bottom, left, right, n, true)
             op_scroll_up_margins(mut s, modes, s.scroll_top, s.scroll_bottom, n, true, false)
+            rec_end_scroll(mut s)
             if s.has_double_width && s.cursor.row >= s.scroll_top && s.cursor.row <= s.scroll_bottom {
                 op_clamp_cursor_dw(mut s)
             }
@@ -3306,8 +3375,11 @@ priv fn screen_dispatch_csi(mut s: Screen, mut modes: Modes, csi: CsiParams, mut
             let n: u64 = csi.primary_nz(0u64, 1u64)
             let left: u64 = s.effective_left(modes)
             let right: u64 = s.effective_right(modes)
+            let fw: bool = left == 0u64 && right + 1u64 == s.cols
+            rec_begin_scroll(mut s, .ScrollDown, s.scroll_top, s.scroll_bottom, left, right, n, if fw { REC_SCROLL_FLAG_FULL_WIDTH } else { 0u8 })
             hooks_record_scroll(mut s, .ScrollDown, s.scroll_top, s.scroll_bottom, left, right, n, false)
             op_scroll_down_margins(mut s, modes, s.scroll_top, s.scroll_bottom, n)
+            rec_end_scroll(mut s)
             if s.has_double_width && s.cursor.row >= s.scroll_top && s.cursor.row <= s.scroll_bottom {
                 op_clamp_cursor_dw(mut s)
             }
@@ -4271,6 +4343,7 @@ priv fn term_apply_action(mut t: Terminal) {
             t.alt.cursor.blink = t.modes.cursor_blink
             t.modes.screen = .Alternate
             t.generation = wrap_add_u64(t.generation, 1u64)
+            rec_emit_term_event(mut t, .BufferSwitch { seq: 0u64, to_alt: true, clear_alt })
         },
         .LeaveAlt { restore_cursor, clear_alt } => {
             if t.alt.pages.deferred_scroll > 0u64 { t.alt.flush_sb0_ring() }
@@ -4297,6 +4370,7 @@ priv fn term_apply_action(mut t: Terminal) {
             t.primary.all_dirty = false
             t.primary.mark_all_dirty()
             t.generation = wrap_add_u64(t.generation, 1u64)
+            rec_emit_term_event(mut t, .BufferSwitch { seq: 0u64, to_alt: false, clear_alt })
         },
         .HardReset => {
             term_hard_reset(mut t)
@@ -4343,6 +4417,7 @@ priv fn term_flush_action(mut t: Terminal) {
 
 priv fn term_hard_reset(mut t: Terminal) {
     let was_hooks: bool = t.primary.hooks_enabled
+    let was_rec: bool = t.primary.rec_enabled
     let r: u64 = t.primary.rows
     let c: u64 = t.primary.cols
     let mb: u64 = t.scrollback_bytes
@@ -4360,6 +4435,10 @@ priv fn term_hard_reset(mut t: Terminal) {
         t.enable_hooks(true)
         hooks_mark_all_cells_dirty(mut t.primary)
         hooks_mark_all_cells_dirty(mut t.alt)
+    }
+    if was_rec {
+        t.enable_rec_sink(true)
+        rec_emit_term_event(mut t, .HardReset { seq: 0u64 })
     }
     let scheme: ColorScheme = t.modes.color_scheme
     t.modes = Modes { color_scheme: scheme, ..Modes.default() }

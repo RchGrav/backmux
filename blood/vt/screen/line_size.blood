@@ -160,7 +160,21 @@ priv fn screen_set_line_size(mut s: Screen, sz: LineSize) {
             if split_wide {
                 // `clear_range_overlaps` fills the split `WIDE_PRIMARY` at `eff - 1` using
                 // `cached_erase_raw` and may set `ROW_STYLED`; keep truncation blank (non-BCE).
+                let old_e: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, loc.cell_off + eff - 1u64)
                 std.buf.set<u64>(mut s.pages.pages[pid].cells, loc.cell_off + eff - 1u64, 0u64)
+                if s.rec_enabled && old_e != 0u64 {
+                    rec_emit_cell_change(mut s, pid, row, eff - 1u64, old_e, 0u64, 0u64, 0u64)
+                }
+            }
+            if s.rec_enabled {
+                let rc: u64 = eff
+                while rc < s.cols {
+                    let old_r: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, loc.cell_off + rc)
+                    if old_r != 0u64 {
+                        rec_emit_cell_change(mut s, pid, row, rc, old_r, 0u64, 0u64, 0u64)
+                    }
+                    rc += 1u64
+                }
             }
             fill_u64_range(mut s.pages.pages[pid].cells, loc.cell_off + eff, s.cols - eff, 0u64)
             if used > eff {

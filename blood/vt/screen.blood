@@ -160,6 +160,10 @@ pub struct Screen {
     pub upward_reach: u64,
     pub scroll_moves: Vec<ScrollMove>,
     pub pre_mutations: Vec<PreMutation>,
+    pub rec_enabled: bool,
+    pub rec_chars_interpreted: u64,
+    pub rec_false_damage: u64,
+    pub rec_sink: Option<RecScreenSink>,
 }
 
 pub fn Screen.new(rows: u64, cols: u64, max_bytes: u64, has_scrollback: bool, initial_row_id: u64) -> Screen {
@@ -232,6 +236,10 @@ pub fn Screen.new(rows: u64, cols: u64, max_bytes: u64, has_scrollback: bool, in
         upward_reach: 0u64,
         scroll_moves: Vec.new<ScrollMove>(),
         pre_mutations: Vec.new<PreMutation>(),
+        rec_enabled: false,
+        rec_chars_interpreted: 0u64,
+        rec_false_damage: 0u64,
+        rec_sink: .None,
     }
     s.mark_all_dirty()
     s

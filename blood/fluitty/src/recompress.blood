@@ -1,0 +1,165 @@
+/// Session-end recompression using the final full master scrollbacks (`FLTSB001`) as the
+/// single complete reference source.
+///
+/// During live recording, every primary `ScrollRecord` carries self-contained `0 XOR displaced`
+/// row cells so live detach/rewind works immediately. When the session ends, the final master
+/// scrollbacks are complete at their longest width per line and longest row count; recompressing
+/// re-encodes every primary scrollback `ScrollRecord.displaced_xor` strictly as a mutation of
+/// the final master scrollback row (`0 B` when identical to master, or compact printable-XOR +
+/// whiteout-to-null + `0xF6 WIPE_TO_EOL` when an earlier beat held a truncated/different view),
+/// then re-seals each chunk with Zstd Level 12 (`window_log = 22`).
+namespace fluitty
+
+priv fn decode_live_displaced_rows(
+    displaced_xor: [u8],
+    cnt: u64,
+    cols: u32,
+) -> Vec<CanonicalSbRow> fails { FluittyError } {
+    let grids: Vec<Vec<CanonicalCell>> = Vec.with_capacity<Vec<CanonicalCell>>(cnt)
+    let r: u64 = 0u64
+    while r < cnt {
+        grids.push(Vec.filled<CanonicalCell>(cols.to_u64(), CanonicalCell.nul()))
+        r += 1u64
+    }
+    let ops: Vec<DecodedCellXor> = Vec.new<DecodedCellXor>()
+    let _ = decode_cell_xor_run(displaced_xor, 0u32, 0u32, mut ops)?
+    let i: u64 = 0u64
+    while i < ops.len() {
+        let d: DecodedCellXor = ops[i]
+        let ri: u64 = d.row.to_u64()
+        let ci: u64 = d.col.to_u64()
+        if ri < cnt && ci < cols.to_u64() {
+            let cur: CanonicalCell = grids[ri][ci]
+            let ng: u32 = internal_glyph(wire_glyph(cur.glyph) ^ d.wire_glyph_xor)?
+            grids[ri][ci] = CanonicalCell {
+                glyph: ng,
+                fg: cur.fg ^ d.fg_xor,
+                bg: cur.bg ^ d.bg_xor,
+                attr_word: cur.attr_word ^ d.attr_xor,
+                ul_color: cur.ul_color ^ d.ul_color_xor,
+                link_id: cur.link_id ^ d.link_xor,
+            }
+        }
+        i += 1u64
+    }
+    let out: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(cnt)
+    let j: u64 = 0u64
+    while j < cnt {
+        out.push(CanonicalSbRow.from_cells_with_width(grids[j].view_of(), cols, false))
+        j += 1u64
+    }
+    out
+}
+
+/// Recompress a completed `FluittyArchive` at session end using its final full master
+/// scrollbacks (`arch.thalt_raw`) as the reference source.
+/// Returns `(new_raw_total_bytes, new_zstd_total_bytes)`.
+pub fn FluittyArchive.recompress_at_session_end(
+    mut arch: FluittyArchive,
+) -> (u64, u64) fails { FluittyError } {
+    if arch.thalt_raw.len() == 0u64 || arch.chunks.len() == 0u64 {
+        return (arch.telemetry.raw_uncompressed_bytes, arch.telemetry.zstd_compressed_bytes)
+    }
+    let master: ThaltStore = decode_flthalt(arch.thalt_raw.view_of())?
+    let hcount: u64 = master.histories.len()
+    let sb_cursor: Vec<u64> = Vec.filled<u64>(hcount, 0u64)
+    let active_thalt: u32 = 0u32
+
+    let new_raw_total: u64 = 0u64
+    let new_zstd_total: u64 = arch.thalt_zstd.len()
+
+    let ci: u64 = 0u64
+    while ci < arch.chunks.len() {
+        let bi: u64 = 0u64
+        while bi < arch.chunks[ci].beats.len() {
+            let ii: u64 = 0u64
+            while ii < arch.chunks[ci].beats[bi].items.len() {
+                let is_sw: bool = false
+                let sw_delta: u32 = 0u32
+                let sw_anchor: u64 = 0u64
+                let sw_count: u64 = 0u64
+                let is_rsz: bool = false
+                let rsz_old: u32 = 0u32
+                let rsz_new: u32 = 0u32
+                let item: BeatItem = std.mem.replace(mut arch.chunks[ci].beats[bi].items[ii], .BufferSwitch { to_alt: false })
+                let updated: BeatItem = match move item {
+                    .ThaltSwitch { delta, anchor, count } => {
+                        is_sw = true
+                        sw_delta = delta
+                        sw_anchor = anchor
+                        sw_count = count
+                        .ThaltSwitch { delta, anchor, count }
+                    },
+                    .Resize { old_rows, old_cols, new_rows, new_cols } => {
+                        is_rsz = true
+                        rsz_old = old_rows
+                        rsz_new = new_rows
+                        .Resize { old_rows, old_cols, new_rows, new_cols }
+                    },
+                    .Scroll(s) => {
+                        if s.buffer == 0u8 && !s.horizontal && s.top == 0u32 && s.delta_signed < 0i32 && !s.uses_master_sb_ref {
+                            let cnt: u64 = (0i32 - s.delta_signed).to_u64()
+                            let hid: u64 = active_thalt.to_u64()
+                            if hid < hcount {
+                                let base_row: u64 = sb_cursor[hid]
+                                if base_row + cnt <= master.histories[hid].rows.len() {
+                                    let hist_rows: Vec<CanonicalSbRow> = decode_live_displaced_rows(
+                                        s.displaced_xor.view_of(),
+                                        cnt,
+                                        arch.chunks[ci].cols,
+                                    )?
+                                    let ref_slice: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(cnt)
+                                    let k: u64 = 0u64
+                                    while k < cnt {
+                                        ref_slice.push(CanonicalSbRow.clone_row(master.histories[hid].rows[base_row + k]))
+                                        k += 1u64
+                                    }
+                                    let delta_op: LogicalReflowOp = diff_sb_rows_pen(0u64, ref_slice.view_of(), hist_rows.view_of())
+                                    s.displaced_xor = move delta_op.stream
+                                    s.uses_master_sb_ref = true
+                                    s.master_sb_row = base_row.to_u32()
+                                }
+                                sb_cursor[hid] = sb_cursor[hid] + cnt
+                            }
+                        }
+                        .Scroll(move s)
+                    },
+                    other => other,
+                }
+                arch.chunks[ci].beats[bi].items[ii] = move updated
+                if is_sw {
+                    active_thalt = active_thalt ^ sw_delta
+                    let hid: u64 = active_thalt.to_u64()
+                    if hid < hcount { sb_cursor[hid] = sw_anchor + sw_count }
+                } else if is_rsz {
+                    let hid: u64 = active_thalt.to_u64()
+                    if hid < hcount {
+                        if rsz_new > rsz_old {
+                            let pull: u64 = (rsz_new - rsz_old).to_u64()
+                            sb_cursor[hid] = if sb_cursor[hid] > pull { sb_cursor[hid] - pull } else { 0u64 }
+                        } else if rsz_new < rsz_old {
+                            sb_cursor[hid] = sb_cursor[hid] + (rsz_old - rsz_new).to_u64()
+                        }
+                    }
+                }
+                ii += 1u64
+            }
+            bi += 1u64
+        }
+        let raw_b: Vec<u8> = encode_chunk_raw_body(
+            arch.chunks[ci].opening_kf_payload.view_of(),
+            arch.chunks[ci].beats,
+            arch.chunks[ci].rows,
+            arch.chunks[ci].cols,
+        )
+        let zstd_b: Vec<u8> = zstd_compress_bytes(raw_b.view_of())
+        new_raw_total += raw_b.len()
+        new_zstd_total += zstd_b.len()
+        arch.chunks[ci].raw_body = move raw_b
+        arch.chunks[ci].zstd_body = move zstd_b
+        ci += 1u64
+    }
+    arch.telemetry.raw_uncompressed_bytes = new_raw_total
+    arch.telemetry.zstd_compressed_bytes = new_zstd_total
+    (new_raw_total, new_zstd_total)
+}

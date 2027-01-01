@@ -1,0 +1,368 @@
+/// Independent 1-cell `(xor_delta, zero_count)` behavioral spinner compressor.
+///
+/// - Zero multi-cell or pattern-specific special cases: every cell runs its own
+///   independent 1-cell sampler.
+/// - Lazy allocation: 1st qualifying non-alphanumeric mutation on `(row, col)` stores
+///   a lightweight watch entry; 2nd allocates a 256-entry `(xor_delta, zero_count)` ring.
+/// - Actual-damage-row survival: false-damage cursor sweeps across other rows (e.g. Ink
+///   full-screen redraws) NEVER invalidate candidates; unpromoted candidates on row `r`
+///   survive while row `r` is the sole row receiving real non-spinner damage.
+/// - Zero-XOR beats increment `zero_count += 1` once per beat (incidental duplicate
+///   zero-damage passes in the same beat do not double-count).
+/// - Cycle closure proof: period `K` (`2 <= K <= 128`) with repeating `(delta_i, zero_i)`
+///   and `delta_0 ^ ... ^ delta_{K-1} == 0` promotes to `GlyphEntry.Spinner(SpinnerDef)`
+///   for `0 B` steady-state recording, exact 1-beat forward/reverse, and O(1) seek.
+namespace fluitty
+
+priv const RING_CAP: u64 = 256u64
+priv const MAX_PERIOD: u64 = 128u64
+
+@derive(Copy, Eq, Hash, Show)
+pub struct SpinnerPair {
+    pub delta: u32,
+    pub zero_count: u32,
+}
+
+/// Predicate for qualifying non-alphanumeric spinner glyphs (`id != 0` and not ASCII `0-9A-Za-z`).
+@inline(always)
+pub fn is_spinner_glyph(gid: u32) -> bool {
+    if gid == 0u32 { return false }
+    if gid <= 95u32 {
+        let ch: u32 = gid + 31u32
+        if ch <= 0x20u32 { return false }
+        if (ch >= 0x30u32 && ch <= 0x39u32)
+            || (ch >= 0x41u32 && ch <= 0x5Au32)
+            || (ch >= 0x61u32 && ch <= 0x7Au32)
+        {
+            return false
+        }
+        return true
+    }
+    true
+}
+
+/// Per-cell observation or promoted steady-state spinner slot.
+pub struct CellSpinnerSlot {
+    pub buffer: u8,
+    pub row: u32,
+    pub col: u32,
+    pub promoted: bool,
+    pub spinner_gid: u32,
+    pub def_slot: u32,
+    pub step_idx: u32,
+    pub cur_zero: u32,
+    pub last_glyph: u32,
+    pub style_fg: u32,
+    pub style_bg: u32,
+    pub style_attr: u32,
+    pub style_ul: u32,
+    pub style_link: u32,
+    pub mutated_this_beat: bool,
+    pub ring: Vec<SpinnerPair>,
+    pub ring_len: u64,
+    pub ring_head: u64,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SpinnerAction {
+    /// Normal recording continues (not promoted or still observing).
+    Normal,
+    /// Steady-state tick matched active spinner: emit `0 B` and `0` pen moves!
+    AbsorbSteady,
+    /// Newly recognized cycle: promote cell from `old_glyph` to `spinner_gid`.
+    Promote { spinner_gid: u32, base_glyph: u32 },
+    /// Active spinner disrupted: exit from `spinner_gid` back to `new_glyph`.
+    Disrupt { spinner_gid: u32 },
+}
+
+pub struct SpinnerTracker {
+    pub slots: Vec<CellSpinnerSlot>,
+    pub sole_damage_row: Option<(u8, u32)>,
+}
+
+pub fn SpinnerTracker.new() -> SpinnerTracker {
+    SpinnerTracker {
+        slots: Vec.new<CellSpinnerSlot>(),
+        sole_damage_row: .None,
+    }
+}
+
+priv fn slot_find(slots: Vec<CellSpinnerSlot>, buffer: u8, row: u32, col: u32) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < slots.len() {
+        if slots[i].buffer == buffer && slots[i].row == row && slots[i].col == col {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn slot_remove(mut slots: Vec<CellSpinnerSlot>, idx: u64) {
+    let last: u64 = slots.len() - 1u64
+    if idx < last {
+        let moved = std.mem.replace(mut slots[last], CellSpinnerSlot {
+            buffer: 0u8, row: 0u32, col: 0u32, promoted: false, spinner_gid: 0u32,
+            def_slot: 0u32, step_idx: 0u32, cur_zero: 0u32, last_glyph: 0u32,
+            style_fg: 0u32, style_bg: 0u32, style_attr: 0u32, style_ul: 0u32, style_link: 0u32,
+            mutated_this_beat: false, ring: Vec.new<SpinnerPair>(), ring_len: 0u64, ring_head: 0u64,
+        })
+        slots[idx] = move moved
+    }
+    let _ = slots.pop() ?? CellSpinnerSlot {
+        buffer: 0u8, row: 0u32, col: 0u32, promoted: false, spinner_gid: 0u32,
+        def_slot: 0u32, step_idx: 0u32, cur_zero: 0u32, last_glyph: 0u32,
+        style_fg: 0u32, style_bg: 0u32, style_attr: 0u32, style_ul: 0u32, style_link: 0u32,
+        mutated_this_beat: false, ring: Vec.new<SpinnerPair>(), ring_len: 0u64, ring_head: 0u64,
+    }
+}
+
+priv fn ring_push(mut sl: CellSpinnerSlot, delta: u32, z: u32) {
+    if sl.ring.len() < RING_CAP {
+        sl.ring.push(SpinnerPair { delta, zero_count: z })
+        sl.ring_len = sl.ring.len()
+        sl.ring_head = sl.ring_len % RING_CAP
+    } else {
+        sl.ring[sl.ring_head] = SpinnerPair { delta, zero_count: z }
+        sl.ring_head = (sl.ring_head + 1u64) % RING_CAP
+        sl.ring_len = RING_CAP
+    }
+}
+
+@inline(always)
+priv fn ring_get_from_end(sl: CellSpinnerSlot, back: u64) -> SpinnerPair {
+    let idx: u64 = if sl.ring.len() < RING_CAP {
+        sl.ring.len() - 1u64 - back
+    } else {
+        (sl.ring_head + RING_CAP - 1u64 - back) % RING_CAP
+    }
+    sl.ring[idx]
+}
+
+/// Detect smallest repeating period `K` (`2 <= K <= 128`) at the tail of `sl.ring`
+/// with at least 2 full consecutive periods and exact XOR cycle closure `xor(deltas) == 0`.
+priv fn detect_cycle(sl: CellSpinnerSlot) -> Option<(Vec<u32>, Vec<u32>)> {
+    let n: u64 = sl.ring_len
+    if n < 4u64 { return .None }
+    let max_k: u64 = n / 2u64
+    if max_k > MAX_PERIOD { max_k = MAX_PERIOD }
+    let k: u64 = 2u64
+    while k <= max_k {
+        let xor_sum: u32 = 0u32
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < k {
+            let p1: SpinnerPair = ring_get_from_end(sl, j)
+            let p2: SpinnerPair = ring_get_from_end(sl, j + k)
+            if p1.delta != p2.delta || p1.zero_count != p2.zero_count {
+                ok = false
+                break
+            }
+            xor_sum = xor_sum ^ p1.delta
+            j += 1u64
+        }
+        if ok && xor_sum == 0u32 {
+            // Reconstruct forward chronological order `[oldest .. newest]` for one period.
+            let deltas: Vec<u32> = Vec.with_capacity<u32>(k)
+            let zeros: Vec<u32> = Vec.with_capacity<u32>(k)
+            let m: u64 = 0u64
+            while m < k {
+                let p: SpinnerPair = ring_get_from_end(sl, k - 1u64 - m)
+                deltas.push(p.delta)
+                zeros.push(p.zero_count)
+                m += 1u64
+            }
+            return .Some((move deltas, move zeros))
+        }
+        k += 1u64
+    }
+    .None
+}
+
+/// Drop all unpromoted candidates NOT on `(buffer, row)` when real non-spinner damage hits another row.
+priv fn prune_unpromoted_other_rows(mut slots: Vec<CellSpinnerSlot>, buffer: u8, row: u32) {
+    let i: u64 = 0u64
+    while i < slots.len() {
+        if !slots[i].promoted && (slots[i].buffer != buffer || slots[i].row != row) {
+            slot_remove(mut slots, i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+/// Observe one genuine cell mutation `(old_c -> new_c)` at `(buffer, row, col)`.
+pub fn SpinnerTracker.on_cell_mutation(
+    mut st: SpinnerTracker,
+    mut glyphs: GlyphTable,
+    buffer: u8,
+    row: u32,
+    col: u32,
+    old_c: CanonicalCell,
+    new_c: CanonicalCell,
+) -> SpinnerAction {
+    let same_style: bool = old_c.fg == new_c.fg
+        && old_c.bg == new_c.bg
+        && old_c.attr_word == new_c.attr_word
+        && old_c.ul_color == new_c.ul_color
+        && old_c.link_id == new_c.link_id
+    let raw_xor: u32 = wire_glyph(old_c.glyph) ^ wire_glyph(new_c.glyph)
+
+    // 1. Check existing tracked/promoted slot at (buffer, row, col).
+    if slot_find(st.slots, buffer, row, col) is .Some(idx) {
+        if st.slots[idx].promoted {
+            let sgid: u32 = st.slots[idx].spinner_gid
+            let dslot: u64 = st.slots[idx].def_slot.to_u64()
+            let style_ok: bool = new_c.fg == st.slots[idx].style_fg
+                && new_c.bg == st.slots[idx].style_bg
+                && new_c.attr_word == st.slots[idx].style_attr
+                && new_c.ul_color == st.slots[idx].style_ul
+                && new_c.link_id == st.slots[idx].style_link
+            if style_ok && dslot < glyphs.entries.len() {
+                if glyphs.entries[dslot] is .Spinner(def) {
+                    let sidx: u64 = st.slots[idx].step_idx.to_u64()
+                    let expect_delta: u32 = def.deltas[sidx]
+                    let expect_zero: u32 = def.zeros[sidx]
+                    let actual_xor: u32 = wire_glyph(st.slots[idx].last_glyph) ^ wire_glyph(new_c.glyph)
+                    if actual_xor == expect_delta && st.slots[idx].cur_zero == expect_zero {
+                        st.slots[idx].last_glyph = new_c.glyph
+                        st.slots[idx].step_idx = ((sidx + 1u64) % def.deltas.len()).to_u32()
+                        st.slots[idx].cur_zero = 0u32
+                        st.slots[idx].mutated_this_beat = true
+                        return .AbsorbSteady
+                    }
+                }
+            }
+            // Disrupted: retire spinner slot and return to normal XOR.
+            slot_remove(mut st.slots, idx)
+            return .Disrupt { spinner_gid: sgid }
+        }
+        // Unpromoted candidate: check style and qualifying glyph.
+        if !same_style || !is_spinner_glyph(new_c.glyph) || raw_xor == 0u32 {
+            slot_remove(mut st.slots, idx)
+            return .Normal
+        }
+        // Record `(raw_xor, cur_zero)` into the 256-entry ring (lazy allocation on 2nd mutation).
+        let z: u32 = st.slots[idx].cur_zero
+        ring_push(mut st.slots[idx], raw_xor, z)
+        st.slots[idx].cur_zero = 0u32
+        st.slots[idx].last_glyph = new_c.glyph
+        st.slots[idx].mutated_this_beat = true
+        if detect_cycle(st.slots[idx]) is .Some((deltas, zeros)) {
+            let base_w: u32 = wire_glyph(new_c.glyph)
+            let def: SpinnerDef = SpinnerDef.new(base_w, move deltas, move zeros)
+            let sgid: u32 = glyphs.intern_spinner(move def)
+            st.slots[idx].promoted = true
+            st.slots[idx].spinner_gid = sgid
+            st.slots[idx].def_slot = sgid - GLYPH_FIRST_NON_ASCII
+            st.slots[idx].step_idx = 0u32
+            st.slots[idx].cur_zero = 0u32
+            st.slots[idx].ring.clear()
+            st.slots[idx].ring_len = 0u64
+            return .Promote { spinner_gid: sgid, base_glyph: new_c.glyph }
+        }
+        return .Normal
+    }
+
+    // 2. Real damage on a non-tracked cell: maintain sole-damage-row invariant for unpromoted candidates.
+    prune_unpromoted_other_rows(mut st.slots, buffer, row)
+    st.sole_damage_row = .Some((buffer, row))
+
+    // 3. First qualifying non-alphanumeric write on `(buffer, row, col)`: create lightweight watch slot (0 ring alloc).
+    if is_spinner_glyph(new_c.glyph) {
+        st.slots.push(CellSpinnerSlot {
+            buffer,
+            row,
+            col,
+            promoted: false,
+            spinner_gid: 0u32,
+            def_slot: 0u32,
+            step_idx: 0u32,
+            cur_zero: 0u32,
+            last_glyph: new_c.glyph,
+            style_fg: new_c.fg,
+            style_bg: new_c.bg,
+            style_attr: new_c.attr_word,
+            style_ul: new_c.ul_color,
+            style_link: new_c.link_id,
+            mutated_this_beat: true,
+            ring: Vec.new<SpinnerPair>(),
+            ring_len: 0u64,
+            ring_head: 0u64,
+        })
+    }
+    .Normal
+}
+
+/// Advance `zero_count` once per elapsed beat for every tracked cell that did NOT mutate
+/// during that beat (whether idle or overwritten with identical false damage).
+pub fn SpinnerTracker.on_beats_elapsed(mut st: SpinnerTracker, beats: u32) {
+    if beats == 0u32 || st.slots.len() == 0u64 { return }
+    let i: u64 = 0u64
+    while i < st.slots.len() {
+        if st.slots[i].mutated_this_beat {
+            if beats > 1u32 {
+                st.slots[i].cur_zero += beats - 1u32
+            }
+            st.slots[i].mutated_this_beat = false
+        } else {
+            st.slots[i].cur_zero += beats
+        }
+        i += 1u64
+    }
+}
+
+/// Drop candidates on rows touched by an explicit scroll or resize.
+pub fn SpinnerTracker.on_scroll_region(mut st: SpinnerTracker, buffer: u8, top: u32, bottom: u32) {
+    let i: u64 = 0u64
+    while i < st.slots.len() {
+        if st.slots[i].buffer == buffer && st.slots[i].row >= top && st.slots[i].row <= bottom {
+            slot_remove(mut st.slots, i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn SpinnerTracker.clear_all(mut st: SpinnerTracker) {
+    st.slots.clear()
+    st.sole_damage_row = .None
+}
+
+/// Runtime player state for one active `TAG_SPINNER` cell (`1-beat` forward & reverse).
+@derive(Copy, Eq, Hash, Show)
+pub struct ActiveSpinnerPlay {
+    pub row: u32,
+    pub col: u32,
+    pub def_slot: u32,
+    pub step_idx: u32,
+    pub cur_zero: u32,
+    pub cur_wire_glyph: u32,
+}
+
+/// Step one active spinner cell forward by 1 beat.
+pub fn step_spinner_forward(mut sp: ActiveSpinnerPlay, def: SpinnerDef) {
+    if def.deltas.len() == 0u64 { return }
+    let sidx: u64 = sp.step_idx.to_u64()
+    if sp.cur_zero < def.zeros[sidx] {
+        sp.cur_zero += 1u32
+    } else {
+        sp.cur_wire_glyph = sp.cur_wire_glyph ^ def.deltas[sidx]
+        sp.cur_zero = 0u32
+        sp.step_idx = ((sidx + 1u64) % def.deltas.len()).to_u32()
+    }
+}
+
+/// Step one active spinner cell backward by 1 beat (exact inverse of `step_spinner_forward`).
+pub fn step_spinner_reverse(mut sp: ActiveSpinnerPlay, def: SpinnerDef) {
+    if def.deltas.len() == 0u64 { return }
+    if sp.cur_zero > 0u32 {
+        sp.cur_zero -= 1u32
+    } else {
+        let k: u64 = def.deltas.len()
+        let prev_idx: u64 = (sp.step_idx.to_u64() + k - 1u64) % k
+        sp.step_idx = prev_idx.to_u32()
+        sp.cur_wire_glyph = sp.cur_wire_glyph ^ def.deltas[prev_idx]
+        sp.cur_zero = def.zeros[prev_idx]
+    }
+}

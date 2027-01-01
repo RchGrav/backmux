@@ -1,0 +1,11 @@
+/// Clean-slate character-driven FluiTTY reversible terminal recorder, unified THALT
+/// logical history, (xor_delta, zero_count) behavioral spinner dictionary compressor,
+/// incremental keyframe differential accumulator, and integer power-of-two player.
+Package {
+    name: "fluitty"
+    caps: []
+    deps: [
+        Dep { name: "vt", caps: [] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

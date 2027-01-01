@@ -1,0 +1,417 @@
+/// Section-20 Core Anti-Regression Ratchet Suite (T1..T9):
+/// - Identical redraws (`CUP(0,0)` & single-opcode `ED2` `\x1b[2J\x1b[H`) -> `0 B`, `0` pen moves.
+/// - `500x200` (`99,999` unchanged + `1` changed, direct & post-`ED2`) -> `1` mutation, `<= 16 B`.
+/// - Opposite corners `(0,0)` & `(199,99)` + bare `\x1b[2J` whiteout forward & reverse.
+/// - Same-cell `A -> B -> C -> D -> A` in 1 read -> all 4 transitions forward & reverse; `kf_diff == 0`.
+/// - Typewriter whiteout-tape `EL 0` + BCE colored `SGR 44m + EL 0` + `NUL` vs BCE vs `' '`.
+/// - Mid-row `\r` (`col 37 -> \r -> col 2 -> \n -> col 5`) using pure `0xF2` `hdr ^ 0x40` relational moves.
+/// - Explicit VT scrolls (`SU`, `SD`, `IL`, `DL`, `ICH`, `DCH`, `NaturalLf`, `RI`, `DECLRMM`, multi-scroll, alt)
+///   + bounded `record_inferred_scroll` -> lossless forward & reverse.
+/// - DEC Mode `?2026h..l` byte-identical transparency across ordinary writes, `ED2`, and `ED3`.
+/// - Pure integer power-of-two intra-beat cycle scheduler (`1x=64`, `2x=32`, `1/2x=128`, zero floats).
+namespace fluitty
+
+priv fn ch_u32(c: u32) -> u32 { c }
+
+priv fn make_repeated_line(ch: u8, n: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n { b.push_byte(ch); i += 1u64 }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+priv fn make_full_screen_bytes(rows: u32, cols: u32, ch: u8) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rows.to_u64() * (cols.to_u64() + 12u64))
+    let r: u32 = 0u32
+    while r < rows {
+        out.push_str("\x1b[")
+        out.push_str(std.text.show(r + 1u32))
+        out.push_str(";1H")
+        let c: u32 = 0u32
+        while c < cols { out.push_byte(ch); c += 1u32 }
+        r += 1u32
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "T1_identical_redraw_direct_and_ed2_zero_bytes" {
+    let rows: u32 = 24u32
+    let cols: u32 = 80u32
+    let screen_a: Vec<u8> = make_full_screen_bytes(rows, cols, 'A')
+
+    let rec: FluittyRecorder = FluittyRecorder.new(rows, cols)
+    rec.feed_bytes(screen_a.view_of())
+    let b0: u64 = rec.commit_and_advance(1u32)
+    assert(b0 > 0u64)
+
+    let muts_before: u64 = rec.telemetry.genuine_mutations
+    let moves_before: u64 = rec.telemetry.pen_movements
+    // Direct CUP identical redraw: 0 B, 0 pen moves, 0 buffer scans.
+    rec.feed_bytes(screen_a.view_of())
+    let b1: u64 = rec.commit_and_advance(1u32)
+    assert (b1) == (0u64)
+    assert (rec.telemetry.genuine_mutations) == (muts_before)
+    assert (rec.telemetry.pen_movements) == (moves_before)
+    assert (rec.telemetry.full_buffer_acquisitions) == (0u64)
+    assert (rec.telemetry.cells_examined_beyond_mutated) == (0u64)
+    assert (rec.telemetry.false_damage_suppressed) == ((rows * cols).to_u64())
+
+    // Single-opcode ED2 (\x1b[2J) + identical redraw (NO Mode 2026!): 0 B, 0 pen moves!
+    rec.feed_str("\x1b[2J")
+    rec.feed_bytes(screen_a.view_of())
+    let b2: u64 = rec.commit_and_advance(1u32)
+    assert (b2) == (0u64)
+    assert (rec.telemetry.genuine_mutations) == (muts_before)
+    assert (rec.telemetry.pen_movements) == (moves_before)
+    assert (rec.telemetry.false_damage_suppressed) == (2u64 * (rows * cols).to_u64())
+}
+
+test "T2_100k_cells_single_change_direct_and_post_ed2" {
+    let rows: u32 = 200u32
+    let cols: u32 = 500u32
+    let screen_a: Vec<u8> = make_full_screen_bytes(rows, cols, 'M')
+    let rec: FluittyRecorder = FluittyRecorder.new(rows, cols)
+    rec.feed_bytes(screen_a.view_of())
+    let _ = rec.commit_and_advance(1u32)
+
+    let m0: u64 = rec.telemetry.genuine_mutations
+    // Redraw all 100,000 cells after \x1b[2J with ONLY 1 cell changed at (100, 250) -> 'Z'.
+    rec.feed_str("\x1b[2J")
+    rec.feed_bytes(screen_a.view_of())
+    rec.feed_str("\x1b[101;251HZ")
+    let b1: u64 = rec.commit_and_advance(1u32)
+    assert (rec.telemetry.genuine_mutations - m0) == (1u64)
+    assert (rec.telemetry.cells_examined_beyond_mutated) == (0u64)
+    assert (rec.telemetry.full_buffer_acquisitions) == (0u64)
+    assert(b1 <= 24u64)
+    assert(rec.telemetry.false_damage_suppressed >= 99_999u64)
+}
+
+test "T3_opposite_corners_and_bare_ed2_whiteout_reversible" {
+    let rec: FluittyRecorder = FluittyRecorder.new(200u32, 100u32)
+    rec.feed_str("\x1b[1;1HA\x1b[200;100HZ")
+    let _ = rec.commit_and_advance(1u32)
+    assert (rec.telemetry.cells_examined_beyond_mutated) == (0u64)
+
+    // Bare single-opcode ED2 (\x1b[2J) with nothing redrawn -> whiteout-tapes only the 2 non-NUL cells.
+    rec.feed_str("\x1b[2J")
+    let _ = rec.commit_and_advance(1u32)
+    let arch: FluittyArchive = rec.finish()
+    let player: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    player.play_to_end()?
+    assert(player.cell_at(0u8, 0u32, 0u32).is_nul())
+    assert(player.cell_at(0u8, 199u32, 99u32).is_nul())
+
+    // Step backward 2 mutations -> restores 'Z' and 'A' via whiteout inverse!
+    assert(player.step_mutation_reverse()?)
+    assert(player.step_mutation_reverse()?)
+    assert (wire_glyph(player.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('A'))
+    assert (wire_glyph(player.cell_at(0u8, 199u32, 99u32).glyph)) == (ch_u32('Z'))
+}
+
+test "T4_same_cell_abcda_execution_order_and_zero_kf_diff" {
+    let rec: FluittyRecorder = FluittyRecorder.new(10u32, 20u32)
+    rec.feed_str("\x1b[1;1HA")
+    let _ = rec.commit_and_advance(1u32)
+
+    // A -> B -> C -> D -> A in a single feed_str call!
+    rec.feed_str("\x1b[1;1HB\x1b[1;1HC\x1b[1;1HD\x1b[1;1HA")
+    let _ = rec.commit_and_advance(1u32)
+    assert (rec.kf_diff.active_live_cells) == (1u64) // cell (0,0) still holds 'A'
+
+    // Now erase 'A' -> NUL so kf_diff prunes to 0 active cells.
+    rec.feed_str("\x1b[1;1H\x1b[K")
+    let _ = rec.commit_and_advance(1u32)
+    assert (rec.kf_diff.active_live_cells) == (0u64)
+
+    let arch: FluittyArchive = rec.finish()
+    let p: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    // Forward step by step: A, B, C, D, A, NUL.
+    assert(p.step_mutation_forward()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('A'))
+    assert(p.step_mutation_forward()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('B'))
+    assert(p.step_mutation_forward()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('C'))
+    assert(p.step_mutation_forward()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('D'))
+    assert(p.step_mutation_forward()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('A'))
+    assert(p.step_mutation_forward()?); assert(p.cell_at(0u8, 0u32, 0u32).is_nul())
+
+    // Reverse step by step: A, D, C, B, A, NUL.
+    assert(p.step_mutation_reverse()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('A'))
+    assert(p.step_mutation_reverse()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('D'))
+    assert(p.step_mutation_reverse()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('C'))
+    assert(p.step_mutation_reverse()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('B'))
+    assert(p.step_mutation_reverse()?); assert (wire_glyph(p.cell_at(0u8, 0u32, 0u32).glyph)) == (ch_u32('A'))
+    assert(p.step_mutation_reverse()?); assert(p.cell_at(0u8, 0u32, 0u32).is_nul())
+}
+
+test "T5_whiteout_el0_bce_blue_and_printed_space_distinct" {
+    let rec: FluittyRecorder = FluittyRecorder.new(4u32, 16u32)
+    // Col 0='X', Col 1=' ' (printed space), Col 2..5='ABCD', Col 6..15=NUL.
+    rec.feed_str("\x1b[1;1HX ABCD")
+    let _ = rec.commit_and_advance(1u32)
+    // Verify ' ' (glyph=1, wire=32) != NUL (glyph=0, wire=0).
+    assert (rec.primary_grid[1u64].glyph) == (1u32)
+    assert (wire_glyph(rec.primary_grid[1u64].glyph)) == (32u32)
+    assert (rec.primary_grid[7u64].glyph) == (0u32)
+
+    // EL 0 at col 2 whiteouts ONLY cols 2..5 ('ABCD' -> NUL), never touching trailing NULs 6..15!
+    let m0: u64 = rec.telemetry.genuine_mutations
+    rec.feed_str("\x1b[1;3H\x1b[K")
+    let _ = rec.commit_and_advance(1u32)
+    assert (rec.telemetry.genuine_mutations - m0) == (4u64)
+
+    // BCE colored SGR 44m + EL 0 at col 4 paints blue background with glyph == 0 (wire_glyph_xor == 0, bg_xor != 0).
+    rec.feed_str("\x1b[2;5H\x1b[44m\x1b[K\x1b[0m")
+    let _ = rec.commit_and_advance(1u32)
+    let arch: FluittyArchive = rec.finish()
+    let p: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    p.play_to_end()?
+    assert (p.cell_at(0u8, 0u32, 1u32).glyph) == (1u32) // printed space
+    assert(p.cell_at(0u8, 0u32, 2u32).is_nul())       // whiteout NUL
+    let bce_c: CanonicalCell = p.cell_at(0u8, 1u32, 4u32)
+    assert (bce_c.glyph) == (0u32)
+    assert(bce_c.bg != 0u32)
+    p.rewind_to_start()?
+    assert(p.cell_at(0u8, 0u32, 0u32).is_nul())
+    assert(p.cell_at(0u8, 1u32, 4u32).is_nul())
+}
+
+test "T6_mid_row_cr_uses_relational_f2_moves_zero_cr_opcodes" {
+    let rec: FluittyRecorder = FluittyRecorder.new(6u32, 60u32)
+    // Write to col 37, then mid-row \r to col 0, overwrite col 2 ('!'), then \n and col 5 ('#').
+    let pad37: str = make_repeated_line('a', 37u64)
+    rec.feed_str("\x1b[1;1H")
+    rec.feed_str(pad37)
+    rec.feed_str("X\r\x1b[2C!\n\x1b[2C#")
+    let _ = rec.commit_and_advance(1u32)
+
+    let arch: FluittyArchive = rec.finish()
+    let p: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    p.play_to_end()?
+    assert (wire_glyph(p.cell_at(0u8, 0u32, 37u32).glyph)) == (ch_u32('X'))
+    assert (wire_glyph(p.cell_at(0u8, 0u32, 2u32).glyph)) == (ch_u32('!'))
+    assert (wire_glyph(p.cell_at(0u8, 1u32, 5u32).glyph)) == (ch_u32('#'))
+    // Rewind 2 steps: '#' -> NUL, '!' -> 'a' (exact reversal across mid-row \r!).
+    assert(p.step_mutation_reverse()?)
+    assert(p.cell_at(0u8, 1u32, 5u32).is_nul())
+    assert(p.step_mutation_reverse()?)
+    assert (wire_glyph(p.cell_at(0u8, 0u32, 2u32).glyph)) == (ch_u32('a'))
+    p.rewind_to_start()?
+    assert(p.cell_at(0u8, 0u32, 37u32).is_nul())
+
+    // Verify orthogonal 0xF2 hdr ^ 0x40 bijection directly.
+    assert (invert_move_hdr((MOVE_DIR_UP << 6u8) | 5u8)) == ((MOVE_DIR_DOWN << 6u8) | 5u8)
+    assert (invert_move_hdr((MOVE_DIR_LEFT << 6u8) | 35u8)) == ((MOVE_DIR_RIGHT << 6u8) | 35u8)
+}
+
+test "T7_explicit_and_inferred_scrolls_primary_and_alt_reversible" {
+    let rec: FluittyRecorder = FluittyRecorder.new(6u32, 20u32)
+    rec.feed_str("\x1b[1;1HROW0\x1b[2;1HROW1\x1b[3;1HROW2\x1b[4;1HROW3\x1b[5;1HROW4\x1b[6;1HROW5")
+    let _ = rec.commit_and_advance(1u32)
+
+    // Multi-scroll in 1 beat with intervening writes: SU 1, write, SD 1, IL 1, DL 1, ICH 2, DCH 2.
+    rec.feed_str("\x1b[1S\x1b[6;1HNEW6\x1b[1T\x1b[2;1H\x1b[1L\x1b[2;1H\x1b[1M\x1b[1;1H\x1b[2@\x1b[2P")
+    // Alt buffer (?1049h) scroll & back (?1049l).
+    rec.feed_str("\x1b[?1049h\x1b[1;1HALT0\x1b[2;1HALT1\x1b[1S\x1b[?1049l")
+    let _ = rec.commit_and_advance(1u32)
+    assert(rec.telemetry.explicit_scroll_ops >= 7u64)
+
+    // Bounded cursor-addressed inferred scroll on rows 1..=4 (without explicit VT scroll).
+    // Build `target_grid` by shifting rows 2..=4 up to 1..=3 and placing a fresh row on row 4.
+    let target: Vec<CanonicalCell> = Vec.with_capacity<CanonicalCell>(rec.primary_grid.len())
+    let k: u64 = 0u64
+    while k < rec.primary_grid.len() { target.push(rec.primary_grid[k]); k += 1u64 }
+    let cols_u: u64 = 20u64
+    let r_sh: u64 = 1u64
+    while r_sh < 4u64 {
+        let c_sh: u64 = 0u64
+        while c_sh < cols_u {
+            target[r_sh * cols_u + c_sh] = rec.primary_grid[(r_sh + 1u64) * cols_u + c_sh]
+            c_sh += 1u64
+        }
+        r_sh += 1u64
+    }
+    let c_cl: u64 = 0u64
+    while c_cl < cols_u { target[4u64 * cols_u + c_cl] = CanonicalCell.nul(); c_cl += 1u64 }
+    target[4u64 * cols_u] = CanonicalCell { glyph: rec.glyphs.intern_scalar(ch_u32('Z')), fg: 0u32, bg: 0u32, attr_word: 0u32, ul_color: 0u32, link_id: 0u32 }
+    let detected: bool = rec.record_inferred_scroll(0u8, target.view_of(), 1u32, 4u32)
+    assert(detected)
+    assert (rec.telemetry.inferred_scroll_ops) == (1u64)
+    let _ = rec.commit_and_advance(1u32)
+
+    let arch: FluittyArchive = rec.finish()
+    let p: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    p.play_to_end()?
+    p.rewind_to_start()?
+    assert(p.cell_at(0u8, 0u32, 0u32).is_nul())
+    assert(p.cell_at(1u8, 0u32, 0u32).is_nul())
+}
+
+priv fn run_mode2026_workload(use_sync: bool) -> (Vec<u8>, Vec<u8>, u64, u64) {
+    let rec: FluittyRecorder = FluittyRecorder.new(8u32, 40u32)
+    let pre: str = if use_sync { "\x1b[?2026h" } else { "" }
+    let post: str = if use_sync { "\x1b[?2026l" } else { "" }
+    rec.feed_str(pre)
+    rec.feed_str("\x1b[1;1HHello FluiTTY\r\nLine 2\r\nLine 3\r\nLine 4\r\nLine 5\r\nLine 6\r\nLine 7\r\nLine 8\r\nLine 9")
+    rec.feed_str(post)
+    let _ = rec.commit_and_advance(1u32)
+
+    // ED2 + ED3 redraw with or without ?2026h..l MUST be 100% byte-identical!
+    rec.feed_str(pre)
+    rec.feed_str("\x1b[2J\x1b[3J\x1b[1;1HLine 2\x1b[2;1HLine 3\x1b[3;1HLine 4\x1b[4;1HLine 5\x1b[5;1HLine 6\x1b[6;1HLine 7\x1b[7;1HLine 8\x1b[8;1HLine 9!")
+    rec.feed_str(post)
+    let _ = rec.commit_and_advance(1u32)
+    let arch: FluittyArchive = rec.finish()
+    let raw_b: Vec<u8> = if arch.chunks.len() > 0u64 {
+        let v: Vec<u8> = Vec.with_capacity<u8>(arch.chunks[0u64].raw_body.len())
+        let i: u64 = 0u64
+        while i < arch.chunks[0u64].raw_body.len() { v.push(arch.chunks[0u64].raw_body[i]); i += 1u64 }
+        v
+    } else {
+        Vec.new<u8>()
+    }
+    (move raw_b, move arch.thalt_raw, arch.telemetry.genuine_mutations, arch.telemetry.raw_uncompressed_bytes)
+}
+
+test "T8_mode_2026_inline_sync_holds_preserved_and_damage_math_identical" {
+    let (_, sb0, mut0, _) = run_mode2026_workload(false)
+    let (_, sb1, mut1, _) = run_mode2026_workload(true)
+    // 1. Damage math and scrollback history are identical with or without ?2026h..l.
+    assert (mut0) == (mut1)
+    assert (sb0.len()) == (sb1.len())
+    let j: u64 = 0u64
+    while j < sb0.len() { assert (sb0[j]) == (sb1[j]); j += 1u64 }
+
+    // 2. 100% false-damage no-op redraw inside ?2026h..l still emits 0 B!
+    let rec_noop: FluittyRecorder = FluittyRecorder.new(4u32, 20u32)
+    rec_noop.feed_str("\x1b[1;1HSTATIC")
+    let _ = rec_noop.commit_and_advance(1u32)
+    rec_noop.feed_str("\x1b[?2026h\x1b[1;1HSTATIC\x1b[?2026l")
+    let b_noop: u64 = rec_noop.commit_and_advance(1u32)
+    assert b_noop == 0u64
+
+    // 3. Inline ?2026h..?2026l sync holds are preserved across mutations & beat boundaries
+    //    both forward and in reverse, preventing screen tearing!
+    let rec_sync: FluittyRecorder = FluittyRecorder.new(4u32, 20u32)
+    rec_sync.feed_str("\x1b[?2026h\x1b[1;1HTOP")
+    let _ = rec_sync.commit_and_advance(1u32) // Beat 0 ends mid-frame while ?2026h is still held!
+    rec_sync.feed_str("\x1b[2;1HBOT\x1b[?2026l")
+    let _ = rec_sync.commit_and_advance(1u32) // Beat 1 closes ?2026l!
+    let arch: FluittyArchive = rec_sync.finish()
+    let p: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    assert !p.sync_held
+    // First step engages sync_held = true BEFORE any cell mutation draws!
+    assert p.step_mutation_forward()?
+    assert p.sync_held
+    // All 6 cell mutations across Beat 0 -> Beat 1 keep sync_held == true (zero tearing!).
+    let k: u64 = 0u64
+    while k < 6u64 {
+        assert p.step_mutation_forward()?
+        assert p.sync_held
+        k += 1u64
+    }
+    // Final step releases sync_held = false (atomic frame present!).
+    assert p.step_mutation_forward()?
+    assert !p.sync_held
+
+    // Reverse playback re-engages sync_held = true across the reverse frame and releases at top!
+    assert p.step_mutation_reverse()?
+    assert p.sync_held
+    let r: u64 = 0u64
+    while r < 6u64 {
+        assert p.step_mutation_reverse()?
+        assert p.sync_held
+        r += 1u64
+    }
+    assert p.step_mutation_reverse()?
+    assert !p.sync_held
+
+    // 4. Resize scrollback clear + dump inside ?2026h..?2026l keeps sync_held == true across
+    //    every intermediate scroll step (no scrolling dump waterfall on small resize!).
+    let rec_rz: FluittyRecorder = FluittyRecorder.new(3u32, 20u32)
+    rec_rz.feed_str("\x1b[?2026h\x1b[2J\x1b[3J\x1b[1;1HL1\r\nL2\r\nL3\r\nL4\r\nL5\x1b[?2026l")
+    let _ = rec_rz.commit_and_advance(1u32)
+    let arch_rz: FluittyArchive = rec_rz.finish()
+    let p_rz: FluittyPlayer = FluittyPlayer.from_archive(arch_rz)?
+    assert p_rz.step_mutation_forward()?
+    assert p_rz.sync_held
+    let saw_scroll_under_hold: bool = false
+    while p_rz.step_pos + 1u64 < p_rz.steps.len() {
+        if p_rz.steps[p_rz.step_pos] is .Scroll(_) { saw_scroll_under_hold = true }
+        assert p_rz.step_mutation_forward()?
+        assert p_rz.sync_held
+    }
+    assert saw_scroll_under_hold
+    assert p_rz.step_mutation_forward()?
+    assert !p_rz.sync_held
+}
+
+test "T9_integer_power_of_two_intra_beat_cycle_scheduler" {
+    assert (cycles_per_beat(0u32, 0u32)) == (64u64)  // 1x = 64 cycles/beat (1024 Hz)
+    assert (cycles_per_beat(1u32, 0u32)) == (32u64)  // 2x = 32 cycles/beat
+    assert (cycles_per_beat(0u32, 1u32)) == (128u64) // 1/2x = 128 cycles/beat
+
+    let c4_1x: Vec<u64> = schedule_beat_cycles(4u64, 0u32, 0u32)
+    assert (c4_1x[0u64]) == (0u64); assert (c4_1x[1u64]) == (16u64)
+    assert (c4_1x[2u64]) == (32u64); assert (c4_1x[3u64]) == (48u64)
+
+    let c4_2x: Vec<u64> = schedule_beat_cycles(4u64, 1u32, 0u32)
+    assert (c4_2x[0u64]) == (0u64); assert (c4_2x[1u64]) == (8u64)
+    assert (c4_2x[2u64]) == (16u64); assert (c4_2x[3u64]) == (24u64)
+
+    let c4_half: Vec<u64> = schedule_beat_cycles(4u64, 0u32, 1u32)
+    assert (c4_half[0u64]) == (0u64); assert (c4_half[1u64]) == (32u64)
+    assert (c4_half[2u64]) == (64u64); assert (c4_half[3u64]) == (96u64)
+
+    let c8_1x: Vec<u64> = schedule_beat_cycles(8u64, 0u32, 0u32)
+    assert (c8_1x[0u64]) == (0u64); assert (c8_1x[7u64]) == (56u64)
+}
+
+test "T10_zero_subbeat_indexing_and_16hz_beat_delta_ratchet" {
+    let rec: FluittyRecorder = FluittyRecorder.new(24u32, 80u32)
+    // 5 ordered intra-beat mutations inside Beat 0: capture MUST keep flat order inside
+    // ONE single 16 Hz beat record with ZERO subbeat index entries!
+    rec.feed_str("A\x08B\x08C\x08D\x08E")
+    let _ = rec.commit_and_advance(1u32) // commits Beat 0, advances to Beat 1
+
+    // Consecutive Beat 1 (`beat_delta = 1` -> 1-byte varint).
+    rec.feed_str("X")
+    let _ = rec.commit_and_advance(3838u32) // commits Beat 1, advances across 3,837 silent beats to Beat 3,839
+
+    // End of 4-minute (`3,840`-beat) window (`beat_delta = 3,838` -> 2-byte varint; silent beats emit 0 B!).
+    rec.feed_str("Y")
+    let _ = rec.commit_and_advance(1u32)
+
+    let arch: FluittyArchive = rec.finish()
+    assert (arch.chunks.len()) == (1u64)
+    let chunk = arch.chunks[0u64]
+    // 5 intra-beat mutations in Beat 0 + Beat 1 + Beat 3839 = strictly 3 beat frames (0 subbeat records!).
+    assert (chunk.beats.len()) == (3u64)
+    assert (chunk.beats[0u64].beat) == (0u32)
+    assert (chunk.beats[1u64].beat) == (1u32)
+    assert (chunk.beats[2u64].beat) == (3839u32)
+    assert (chunk.beats[0u64].items.len()) == (1u64) // flat CellXorRun, zero 0x13 SubBeat wrappers
+
+    // Verify FLTIDX01 index footer byte-for-byte:
+    // "FLTIDX01" (8 B) + count=3 (1 B) + start_beat=0 (4 B)
+    // + Beat 0: delta=0 (1 B) + words=1 (1 B) + bitmap (8 B) = 10 B
+    // + Beat 1: delta=1 (1 B) + words=1 (1 B) + bitmap (8 B) = 10 B
+    // + Beat 3839: delta=3838 (2 B!) + words=1 (1 B) + bitmap (8 B) = 11 B
+    // Total = 8 + 1 + 4 + 10 + 10 + 11 = 44 B across a full 4-minute 3,840-beat span!
+    assert (chunk.index_footer.len()) == (44u64)
+    let idx_entries: Vec<DecodedIndexEntry> = decode_index_footer(chunk.index_footer.view_of())?
+    assert (idx_entries.len()) == (3u64)
+    assert (idx_entries[0u64].beat) == (0u32)
+    assert (idx_entries[1u64].beat) == (1u32)
+    assert (idx_entries[2u64].beat) == (3839u32)
+
+    // Verify every single intra-beat character transition (0 -> A -> B -> C -> D -> E) remained intact
+    // purely from execution order inside Beat 0 without subbeat indexing!
+    let p: FluittyPlayer = FluittyPlayer.from_archive(arch)?
+    let expected: [u32; 5] = [34u32, 35u32, 36u32, 37u32, 38u32] // 'A'..'E' internal GlyphIds
+    let k: u64 = 0u64
+    while k < 5u64 {
+        assert p.step_mutation_forward()?
+        assert (p.cell_at(0u8, 0u32, 0u32).glyph) == (expected[k])
+        k += 1u64
+    }
+}

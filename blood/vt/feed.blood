@@ -1218,20 +1218,50 @@ priv fn emit_ascii_run(mut s: Screen, modes: Modes, data: [u8], i: u64, n: u64, 
         clear_range_overlaps(mut s, loc, col, col + run)
     }
     let extra_f: u16 = if sid != 0u16 { ROW_STYLED } else { 0u16 }
+    let rec_on: bool = s.rec_enabled
+    let old_links: Vec<u64> = Vec.new<u64>()
+    let new_lh: u64 = 0u64
+    if rec_on && (has_link || (meta.flags & ROW_HAS_HYPERLINK) != 0u16) {
+        let opt_sk = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+        if opt_sk is .Some(sk) {
+            if (meta.flags & ROW_HAS_HYPERLINK) != 0u16 {
+                let rk: u64 = 0u64
+                while rk < run {
+                    let rraw: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, loc.cell_off + col + rk)
+                    old_links.push(rec_link_hash_at(mut sk, s.pages.pages[pid], loc.cell_off + col + rk, rraw))
+                    rk += 1u64
+                }
+            }
+            if has_link {
+                if s.active_link is .Some(hl) {
+                    new_lh = rec_intern_link(mut sk, hl.id, hl.uri)
+                }
+            }
+            s.rec_sink = .Some(move sk)
+        }
+    }
     if has_link {
         if screen_bind_active_link_range(mut s, loc.page_id, loc.cell_off + col, run) {
             extra_f = extra_f | ROW_HAS_HYPERLINK
         } else {
             base = base & ~CELL_HYPERLINK_BIT
+            new_lh = 0u64
         }
     }
     if run == 1u64 {
         let new_raw: u64 = base | data[i].to_u64()
         let old_raw: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, loc.cell_off + col)
-        if old_raw != new_raw {
+        let old_lh: u64 = if old_links.len() > 0u64 { old_links[0u64] } else { 0u64 }
+        if rec_on { s.rec_chars_interpreted += 1u64 }
+        if old_raw != new_raw || old_lh != new_lh {
             let pl: u8 = hooks_diff_planes(s.pages.pages[pid], old_raw, new_raw)
             std.buf.set<u64>(mut s.pages.pages[pid].cells, loc.cell_off + col, new_raw)
             s.mark_cell_dirty(s.cursor.row, col, pl)
+            if rec_on {
+                rec_emit_cell_change(mut s, pid, s.cursor.row, col, old_raw, old_lh, new_raw, new_lh)
+            }
+        } else if rec_on {
+            s.rec_false_damage += 1u64
         }
     } else {
         let k: u64 = 0u64
@@ -1240,11 +1270,13 @@ priv fn emit_ascii_run(mut s: Screen, modes: Modes, data: [u8], i: u64, n: u64, 
         let wpr: u64 = s.cell_dirty_words_per_row
         let row_base: u64 = cur_row * wpr
         let any_diff: bool = false
+        if rec_on { s.rec_chars_interpreted += run }
         while k < run {
             let new_raw: u64 = base | data[i + k].to_u64()
             let off: u64 = loc.cell_off + col + k
             let old_raw: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, off)
-            if old_raw != new_raw {
+            let old_lh: u64 = if k < old_links.len() { old_links[k] } else { 0u64 }
+            if old_raw != new_raw || old_lh != new_lh {
                 let pl: u8 = hooks_diff_planes(s.pages.pages[pid], old_raw, new_raw)
                 std.buf.set<u64>(mut s.pages.pages[pid].cells, off, new_raw)
                 let ccol: u64 = col + k
@@ -1254,6 +1286,11 @@ priv fn emit_ascii_run(mut s: Screen, modes: Modes, data: [u8], i: u64, n: u64, 
                 }
                 planes_acc = planes_acc | pl
                 any_diff = true
+                if rec_on {
+                    rec_emit_cell_change(mut s, pid, cur_row, ccol, old_raw, old_lh, new_raw, new_lh)
+                }
+            } else if rec_on {
+                s.rec_false_damage += 1u64
             }
             k += 1u64
         }
@@ -1619,6 +1656,7 @@ priv fn try_attach_zwj_run(mut s: Screen, modes: Modes, data: [u8], start: u64, 
 /// ill-formed UTF-8 subparts (replaced with `U+FFFD`), and interspersed printable ASCII.
 @overflow(wrap)
 priv fn try_fast_utf8(mut s: Screen, modes: Modes, data: [u8], start: u64, n: u64) -> u64 {
+    if s.rec_enabled { return start }
     let dn: u64 = if n < data.len() { n } else { data.len() }
     if start >= dn { return start }
     let i: u64 = start

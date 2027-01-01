@@ -1,0 +1,598 @@
+/// Inline character-driven mutation and structural scroll observer for `pkg/vt`.
+///
+/// When `Screen.rec_enabled` is false (default), zero events are allocated or queued.
+/// When enabled, every genuine cell mutation (`old_cell != new_cell`), wrap-flag change,
+/// explicit VT scroll (`SU`/`SD`/`IL`/`DL`/`ICH`/`DCH`/`IND`/`RI`), `ED3`, buffer switch,
+/// resize, and hard reset is emitted inline at execution time in exact execution order,
+/// while false-damage writes (`old_cell == new_cell`) only bump `rec_false_damage`.
+namespace vt
+
+pub const REC_GLYPH_EMPTY: u8 = 0u8
+pub const REC_GLYPH_SCALAR: u8 = 1u8
+pub const REC_GLYPH_GRAPHEME: u8 = 2u8
+
+/// Page-independent resolved cell snapshot emitted inline on genuine cell mutations.
+@derive(Copy, Eq, Hash, Show)
+pub struct VtRecCell {
+    pub glyph_tag: u8,
+    pub width_bits: u8,
+    pub underline: u8,
+    pub attrs: u16,
+    pub payload: u32,
+    pub fg: u32,
+    pub bg: u32,
+    pub ul_color: u32,
+    pub link_hash: u64,
+}
+
+@inline(always)
+pub fn VtRecCell.empty() -> VtRecCell {
+    VtRecCell {
+        glyph_tag: REC_GLYPH_EMPTY,
+        width_bits: 0u8,
+        underline: 0u8,
+        attrs: 0u16,
+        payload: 0u32,
+        fg: 0u32,
+        bg: 0u32,
+        ul_color: 0u32,
+        link_hash: 0u64,
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum VtRecScrollKind {
+    NaturalLf,
+    AutowrapLf,
+    ReverseIndex,
+    ScrollUp,
+    ScrollDown,
+    InsertLines,
+    DeleteLines,
+    InsertChars,
+    DeleteChars,
+}
+
+/// Displaced row or horizontal slice captured BEFORE an explicit VT scroll overwrites it.
+pub struct VtRecRow {
+    pub row: u32,
+    pub start_col: u32,
+    pub end_col: u32,
+    pub wrapped: bool,
+    pub cells: Vec<VtRecCell>,
+}
+
+/// Ordered inline mutation event emitted by `blood/vt`.
+pub enum VtRecEvent {
+    CellWrite {
+        seq: u64,
+        buffer: u8,
+        row: u32,
+        col: u32,
+        old_cell: VtRecCell,
+        new_cell: VtRecCell,
+    },
+    RowWrapChanged {
+        seq: u64,
+        buffer: u8,
+        row: u32,
+        wrapped: bool,
+    },
+    EraseScreen {
+        seq: u64,
+        buffer: u8,
+        fill_bg: u32,
+    },
+    EraseScrollback {
+        seq: u64,
+        prev_scrollback_rows: u32,
+    },
+    ExplicitScroll {
+        seq: u64,
+        buffer: u8,
+        kind: VtRecScrollKind,
+        top: u32,
+        bottom: u32,
+        left: u32,
+        right: u32,
+        count: u32,
+        fill_bg: u32,
+        flags: u8,
+        displaced: Vec<VtRecRow>,
+    },
+    BufferSwitch {
+        seq: u64,
+        to_alt: bool,
+        clear_alt: bool,
+    },
+    Resize {
+        seq: u64,
+        old_rows: u32,
+        old_cols: u32,
+        new_rows: u32,
+        new_cols: u32,
+    },
+    HardReset {
+        seq: u64,
+    },
+    SyncUpdate {
+        seq: u64,
+        active: bool,
+    },
+}
+
+pub const REC_SCROLL_FLAG_ALLOW_SB: u8 = 1u8 << 0u8
+pub const REC_SCROLL_FLAG_FULL_WIDTH: u8 = 1u8 << 1u8
+
+/// Per-screen inline recorder event buffer and page-independent grapheme/hyperlink pools.
+pub struct RecScreenSink {
+    pub events: Vec<VtRecEvent>,
+    pub graphemes: Vec<Vec<u32>>,
+    pub links: Vec<(u64, str, str)>,
+    pub next_seq: u64,
+    pub in_scroll_op: bool,
+}
+
+pub fn RecScreenSink.new() -> RecScreenSink {
+    RecScreenSink {
+        events: Vec.new<VtRecEvent>(),
+        graphemes: Vec.new<Vec<u32>>(),
+        links: Vec.new<((u64, str, str))>(),
+        next_seq: 1u64,
+        in_scroll_op: false,
+    }
+}
+
+@inline(always)
+priv fn rec_event_seq(ev: VtRecEvent) -> u64 {
+    match ev {
+        .CellWrite { seq, .. } => seq,
+        .RowWrapChanged { seq, .. } => seq,
+        .EraseScreen { seq, .. } => seq,
+        .EraseScrollback { seq, .. } => seq,
+        .ExplicitScroll { seq, .. } => seq,
+        .BufferSwitch { seq, .. } => seq,
+        .Resize { seq, .. } => seq,
+        .HardReset { seq } => seq,
+        .SyncUpdate { seq, .. } => seq,
+    }
+}
+
+@overflow(wrap)
+priv fn rec_hash_link(id: str, uri: str) -> u64 {
+    let h: u64 = 0xCBF2_9CE4_8422_2325u64
+    let ib: [u8] = std.bytes.of_str(id)
+    let i: u64 = 0u64
+    while i < ib.len() {
+        h = (h ^ ib[i].to_u64()) * 0x0000_0100_0000_01B3u64
+        i += 1u64
+    }
+    h = (h ^ 0x1Fu64) * 0x0000_0100_0000_01B3u64
+    let ub: [u8] = std.bytes.of_str(uri)
+    let j: u64 = 0u64
+    while j < ub.len() {
+        h = (h ^ ub[j].to_u64()) * 0x0000_0100_0000_01B3u64
+        j += 1u64
+    }
+    if h == 0u64 { 1u64 } else { h }
+}
+
+priv fn rec_intern_grapheme(mut sink: RecScreenSink, scalars: [u32]) -> u32 {
+    let i: u64 = 0u64
+    while i < sink.graphemes.len() {
+        let g = sink.graphemes[i]
+        if g.len() == scalars.len() {
+            let k: u64 = 0u64
+            let same: bool = true
+            while k < g.len() {
+                if g[k] != scalars[k] { same = false; break }
+                k += 1u64
+            }
+            if same { return i.to_u32() }
+        }
+        i += 1u64
+    }
+    let idx: u32 = sink.graphemes.len().to_u32()
+    let v: Vec<u32> = Vec.with_capacity<u32>(scalars.len())
+    let k: u64 = 0u64
+    while k < scalars.len() {
+        v.push(scalars[k])
+        k += 1u64
+    }
+    sink.graphemes.push(move v)
+    idx
+}
+
+priv fn rec_intern_link(mut sink: RecScreenSink, id: str, uri: str) -> u64 {
+    let h: u64 = rec_hash_link(id, uri)
+    let i: u64 = 0u64
+    while i < sink.links.len() {
+        let (lh, _, _) = sink.links[i]
+        if lh == h { return h }
+        i += 1u64
+    }
+    sink.links.push((h, id.clone(), uri.clone()))
+    h
+}
+
+priv fn rec_resolve_cell_with_link(
+    mut sink: RecScreenSink,
+    p: Page,
+    raw: u64,
+    link_hash: u64,
+) -> VtRecCell {
+    if raw == 0u64 && link_hash == 0u64 {
+        return VtRecCell.empty()
+    }
+    let c: Cell = Cell.from_raw(raw)
+    let tag: u64 = c.tag_bits()
+    let wb: u8 = c.width_bits().to_u8()
+    let sid: u16 = c.style_id()
+    let base_st: Style = if sid == 0u16 { Style.default() } else { p.styles.get(sid) }
+    let st: Style = resolve_cell_style(c, base_st)
+    let gtag: u8 = REC_GLYPH_EMPTY
+    let payload: u32 = 0u32
+    if tag == TAG_CODEPOINT {
+        let cp: u32 = c.codepoint()
+        if cp != 0u32 {
+            gtag = REC_GLYPH_SCALAR
+            payload = cp
+        }
+    } else if tag == TAG_GRAPHEME {
+        let gslice: [u32] = p.graphemes.get(c.grapheme_index())
+        gtag = REC_GLYPH_GRAPHEME
+        payload = rec_intern_grapheme(mut sink, gslice)
+    }
+    let prot_bit: u16 = if (raw & CELL_PROTECTED_BIT) != 0u64 { 0x8000u16 } else { 0u16 }
+    VtRecCell {
+        glyph_tag: gtag,
+        width_bits: wb,
+        underline: st.underline.to_u64().to_u8(),
+        attrs: st.attrs | prot_bit,
+        payload,
+        fg: st.fg.raw(),
+        bg: st.bg.raw(),
+        ul_color: st.underline_color.raw(),
+        link_hash,
+    }
+}
+
+priv fn rec_link_hash_at(mut sink: RecScreenSink, p: Page, cell_off: u64, raw: u64) -> u64 {
+    if (raw & CELL_HYPERLINK_BIT) == 0u64 { return 0u64 }
+    if p.links.get_for_cell(cell_off.to_u32()) is .Some(hl) {
+        return rec_intern_link(mut sink, hl.id, hl.uri)
+    }
+    0u64
+}
+
+priv fn rec_emit_cell_change(
+    mut s: Screen,
+    pid: u64,
+    row: u64,
+    col: u64,
+    old_raw: u64,
+    old_lh: u64,
+    new_raw: u64,
+    new_lh: u64,
+) {
+    if !s.rec_enabled { return }
+    let buf_id: u8 = hooks_buffer_id(s)
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        if !sink.in_scroll_op {
+            let old_c: VtRecCell = rec_resolve_cell_with_link(mut sink, s.pages.pages[pid], old_raw, old_lh)
+            let new_c: VtRecCell = rec_resolve_cell_with_link(mut sink, s.pages.pages[pid], new_raw, new_lh)
+            if old_c != new_c {
+                let seq: u64 = sink.next_seq
+                sink.next_seq += 1u64
+                sink.events.push(.CellWrite {
+                    seq,
+                    buffer: buf_id,
+                    row: row.to_u32(),
+                    col: col.to_u32(),
+                    old_cell: old_c,
+                    new_cell: new_c,
+                })
+            }
+        }
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_emit_wrap_change(mut s: Screen, row: u64, wrapped: bool) {
+    if !s.rec_enabled || row >= s.rows { return }
+    let buf_id: u8 = hooks_buffer_id(s)
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        if !sink.in_scroll_op {
+            let seq: u64 = sink.next_seq
+            sink.next_seq += 1u64
+            sink.events.push(.RowWrapChanged { seq, buffer: buf_id, row: row.to_u32(), wrapped })
+        }
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_capture_rows_into(
+    mut sink: RecScreenSink,
+    s: Screen,
+    row_start: u64,
+    row_end: u64,
+    col_start: u64,
+    col_end: u64,
+) -> Vec<VtRecRow> {
+    let rs: u64 = if row_start > s.rows { s.rows } else { row_start }
+    let re: u64 = if row_end > s.rows { s.rows } else { row_end }
+    let cs: u64 = if col_start > s.cols { s.cols } else { col_start }
+    let ce: u64 = if col_end > s.cols { s.cols } else { col_end }
+    let out: Vec<VtRecRow> = Vec.with_capacity<VtRecRow>(if re > rs { re - rs } else { 0u64 })
+    let r: u64 = rs
+    while r < re {
+        let loc: RowLoc = s.pages.locate(s.live_abs_row(r))
+        let pid: u64 = loc.page_id.to_u64()
+        let m: RowMeta = std.buf.get<RowMeta>(s.pages.pages[pid].meta, loc.row_in_page.to_u64())
+        let cells: Vec<VtRecCell> = Vec.with_capacity<VtRecCell>(if ce > cs { ce - cs } else { 0u64 })
+        let c: u64 = cs
+        while c < ce {
+            let raw: u64 = std.buf.get<u64>(s.pages.pages[pid].cells, loc.cell_off + c)
+            let lh: u64 = rec_link_hash_at(mut sink, s.pages.pages[pid], loc.cell_off + c, raw)
+            cells.push(rec_resolve_cell_with_link(mut sink, s.pages.pages[pid], raw, lh))
+            c += 1u64
+        }
+        out.push(VtRecRow {
+            row: r.to_u32(),
+            start_col: cs.to_u32(),
+            end_col: ce.to_u32(),
+            wrapped: m.is_wrapped(),
+            cells: move cells,
+        })
+        r += 1u64
+    }
+    out
+}
+
+priv fn rec_begin_scroll(
+    mut s: Screen,
+    kind: VtRecScrollKind,
+    top: u64,
+    bottom: u64,
+    left: u64,
+    right: u64,
+    count: u64,
+    flags: u8,
+) {
+    if !s.rec_enabled || count == 0u64 || top > bottom || bottom >= s.rows || left > right || right >= s.cols {
+        return
+    }
+    let buf_id: u8 = hooks_buffer_id(s)
+    let fill_bg: u32 = s.style.bg.raw()
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        if !sink.in_scroll_op {
+            let reg_h: u64 = bottom - top + 1u64
+            let reg_w: u64 = right - left + 1u64
+            let displaced: Vec<VtRecRow> = match kind {
+                .NaturalLf | .AutowrapLf | .ScrollUp | .DeleteLines => {
+                    let n: u64 = if count > reg_h { reg_h } else { count }
+                    rec_capture_rows_into(mut sink, s, top, top + n, left, right + 1u64)
+                },
+                .ReverseIndex | .ScrollDown | .InsertLines => {
+                    let n: u64 = if count > reg_h { reg_h } else { count }
+                    rec_capture_rows_into(mut sink, s, bottom + 1u64 - n, bottom + 1u64, left, right + 1u64)
+                },
+                .InsertChars => {
+                    let n: u64 = if count > reg_w { reg_w } else { count }
+                    rec_capture_rows_into(mut sink, s, top, top + 1u64, right + 1u64 - n, right + 1u64)
+                },
+                .DeleteChars => {
+                    let n: u64 = if count > reg_w { reg_w } else { count }
+                    rec_capture_rows_into(mut sink, s, top, top + 1u64, left, left + n)
+                },
+            }
+            let seq: u64 = sink.next_seq
+            sink.next_seq += 1u64
+            sink.in_scroll_op = true
+            sink.events.push(.ExplicitScroll {
+                seq,
+                buffer: buf_id,
+                kind,
+                top: top.to_u32(),
+                bottom: bottom.to_u32(),
+                left: left.to_u32(),
+                right: right.to_u32(),
+                count: count.to_u32(),
+                fill_bg,
+                flags,
+                displaced: move displaced,
+            })
+        }
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_end_scroll(mut s: Screen) {
+    if !s.rec_enabled { return }
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        sink.in_scroll_op = false
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_emit_ed2(mut s: Screen) {
+    if !s.rec_enabled { return }
+    let buf_id: u8 = hooks_buffer_id(s)
+    let fbg: u32 = s.style.bg.raw()
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        let seq: u64 = sink.next_seq
+        sink.next_seq += 1u64
+        sink.events.push(.EraseScreen { seq, buffer: buf_id, fill_bg: fbg })
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_set_silent_clear(mut s: Screen, active: bool) {
+    if !s.rec_enabled { return }
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        sink.in_scroll_op = active
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_emit_ed3(mut s: Screen, prev_sb: u64) {
+    if !s.rec_enabled { return }
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        let seq: u64 = sink.next_seq; sink.next_seq += 1u64
+        sink.events.push(.EraseScrollback { seq, prev_scrollback_rows: prev_sb.to_u32() })
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_emit_sync_update(mut s: Screen, active: bool) {
+    if !s.rec_enabled { return }
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut s.rec_sink, .None)
+    if opt is .Some(sink) {
+        let seq: u64 = sink.next_seq; sink.next_seq += 1u64
+        sink.events.push(.SyncUpdate { seq, active })
+        s.rec_sink = .Some(move sink)
+    }
+}
+
+priv fn rec_sync_seq(mut a: Screen, mut b: Screen) {
+    let sa: u64 = if a.rec_sink is .Some(sk) { sk.next_seq } else { 1u64 }
+    let sb: u64 = if b.rec_sink is .Some(sk) { sk.next_seq } else { 1u64 }
+    let mx: u64 = if sa > sb { sa } else { sb }
+    let oa = std.mem.replace<Option<RecScreenSink>>(mut a.rec_sink, .None)
+    if oa is .Some(sk) { sk.next_seq = mx; a.rec_sink = .Some(move sk) }
+    let ob = std.mem.replace<Option<RecScreenSink>>(mut b.rec_sink, .None)
+    if ob is .Some(sk) { sk.next_seq = mx; b.rec_sink = .Some(move sk) }
+}
+
+priv fn rec_emit_term_event(mut t: Terminal, move ev: VtRecEvent) {
+    if !t.primary.rec_enabled { return }
+    rec_sync_seq(mut t.primary, mut t.alt)
+    let opt = std.mem.replace<Option<RecScreenSink>>(mut t.primary.rec_sink, .None)
+    if opt is .Some(sink) {
+        let seq: u64 = sink.next_seq
+        sink.next_seq += 1u64
+        let stamped: VtRecEvent = match ev {
+            .BufferSwitch { to_alt, clear_alt, .. } => .BufferSwitch { seq, to_alt, clear_alt },
+            .Resize { old_rows, old_cols, new_rows, new_cols, .. } => .Resize { seq, old_rows, old_cols, new_rows, new_cols },
+            .HardReset { .. } => .HardReset { seq },
+            other => other,
+        }
+        sink.events.push(move stamped)
+        t.primary.rec_sink = .Some(move sink)
+    }
+    rec_sync_seq(mut t.primary, mut t.alt)
+}
+
+/// Enable or disable the inline character-driven recorder observer on both buffers.
+pub fn Terminal.enable_rec_sink(mut t: Terminal, enabled: bool) {
+    t.primary.rec_enabled = enabled
+    t.alt.rec_enabled = enabled
+    if enabled {
+        if t.primary.rec_sink is .None { t.primary.rec_sink = .Some(RecScreenSink.new()) }
+        if t.alt.rec_sink is .None { t.alt.rec_sink = .Some(RecScreenSink.new()) }
+        rec_sync_seq(mut t.primary, mut t.alt)
+    } else {
+        t.primary.rec_sink = .None
+        t.alt.rec_sink = .None
+    }
+}
+
+/// Drain all recorded inline events across `primary` and `alt` merged in exact `seq` execution order.
+pub fn Terminal.drain_rec_events(mut t: Terminal, mut out: Vec<VtRecEvent>) {
+    let p_evs: Vec<VtRecEvent> = Vec.new<VtRecEvent>()
+    let a_evs: Vec<VtRecEvent> = Vec.new<VtRecEvent>()
+    let op = std.mem.replace<Option<RecScreenSink>>(mut t.primary.rec_sink, .None)
+    if op is .Some(sk) {
+        p_evs = std.mem.replace(mut sk.events, Vec.new<VtRecEvent>())
+        t.primary.rec_sink = .Some(move sk)
+    }
+    let oa = std.mem.replace<Option<RecScreenSink>>(mut t.alt.rec_sink, .None)
+    if oa is .Some(sk) {
+        a_evs = std.mem.replace(mut sk.events, Vec.new<VtRecEvent>())
+        t.alt.rec_sink = .Some(move sk)
+    }
+    if a_evs.len() == 0u64 {
+        for ev in move p_evs { out.push(move ev) }
+        return
+    }
+    if p_evs.len() == 0u64 {
+        for ev in move a_evs { out.push(move ev) }
+        return
+    }
+    // Both lists are strictly increasing in `seq`; merge in O(P + A).
+    let pi: u64 = 0u64
+    let ai: u64 = 0u64
+    let pn: u64 = p_evs.len()
+    let an: u64 = a_evs.len()
+    let p_opt: Vec<Option<VtRecEvent>> = Vec.with_capacity<Option<VtRecEvent>>(pn)
+    for ev in move p_evs { p_opt.push(.Some(move ev)) }
+    let a_opt: Vec<Option<VtRecEvent>> = Vec.with_capacity<Option<VtRecEvent>>(an)
+    for ev in move a_evs { a_opt.push(.Some(move ev)) }
+    while pi < pn && ai < an {
+        let ps: u64 = if p_opt[pi] is .Some(e) { rec_event_seq(e) } else { std.u64.MAX }
+        let aseq: u64 = if a_opt[ai] is .Some(e) { rec_event_seq(e) } else { std.u64.MAX }
+        if ps <= aseq {
+            if std.mem.replace<Option<VtRecEvent>>(mut p_opt[pi], .None) is .Some(e) { out.push(move e) }
+            pi += 1u64
+        } else {
+            if std.mem.replace<Option<VtRecEvent>>(mut a_opt[ai], .None) is .Some(e) { out.push(move e) }
+            ai += 1u64
+        }
+    }
+    while pi < pn {
+        if std.mem.replace<Option<VtRecEvent>>(mut p_opt[pi], .None) is .Some(e) { out.push(move e) }
+        pi += 1u64
+    }
+    while ai < an {
+        if std.mem.replace<Option<VtRecEvent>>(mut a_opt[ai], .None) is .Some(e) { out.push(move e) }
+        ai += 1u64
+    }
+}
+
+/// Return cumulative `(chars_interpreted, false_damage_suppressed)` counters across both screens.
+pub fn Terminal.rec_counters(t: Terminal) -> (u64, u64) {
+    (
+        t.primary.rec_chars_interpreted + t.alt.rec_chars_interpreted,
+        t.primary.rec_false_damage + t.alt.rec_false_damage,
+    )
+}
+
+/// Resolve a `REC_GLYPH_GRAPHEME` payload index on `buffer` (`0` = primary, `1` = alt).
+pub fn Terminal.rec_grapheme_scalars(t: Terminal, buffer: u8, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new<u32>()
+    let s = if buffer == 1u8 { t.alt } else { t.primary }
+    if s.rec_sink is .Some(sk) {
+        let idx: u64 = id.to_u64()
+        if idx < sk.graphemes.len() {
+            let g = sk.graphemes[idx]
+            let i: u64 = 0u64
+            while i < g.len() {
+                out.push(g[i])
+                i += 1u64
+            }
+        }
+    }
+    out
+}
+
+/// Resolve a nonzero `link_hash` on `buffer` (`0` = primary, `1` = alt) into `(id, uri)`.
+pub fn Terminal.rec_hyperlink(t: Terminal, buffer: u8, hash: u64) -> Option<(str, str)> {
+    if hash == 0u64 { return .None }
+    let s = if buffer == 1u8 { t.alt } else { t.primary }
+    if s.rec_sink is .Some(sk) {
+        let i: u64 = 0u64
+        while i < sk.links.len() {
+            let (lh, id, uri) = sk.links[i]
+            if lh == hash { return .Some((id.clone(), uri.clone())) }
+            i += 1u64
+        }
+    }
+    .None
+}

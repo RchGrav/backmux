@@ -1,0 +1,479 @@
+/// Core FluiTTY types, intact wire glyph mapping, fixed-slot `GlyphTable`
+/// (graphemes + `(xor_delta, zero_count)` `SpinnerDef` objects), `CanonicalCell`,
+/// `RestingCursor`, `RecorderTelemetry`, and integer varint/Zstd codecs.
+/// Zero floating-point types or operations anywhere.
+namespace fluitty
+
+pub const BEAT_NS: u64 = 62_500_000u64
+pub const WINDOW_BEATS: u64 = 3_840u64
+pub const MIN_FILE_BYTES: u64 = 65_536u64
+pub const MAX_FILE_BYTES: u64 = 262_144u64
+pub const ZSTD_STANDARD_LEVEL: u32 = 12u32
+pub const ZSTD_LEVEL12_WINDOW_LOG: u64 = 22u64
+
+pub const THALT_MAGIC: str = "FLTSB001"
+pub const STREAM_MAGIC: str = "FLTSTRM1"
+pub const INDEX_MAGIC: str = "FLTIDX01"
+
+pub const PEN_OP_WIPE_TO_EOL: u8 = 0xF6u8
+
+pub const GLYPH_NUL: u32 = 0u32
+pub const GLYPH_FIRST_NON_ASCII: u32 = 96u32
+pub const TRUECOLOR_BASE: u32 = 257u32
+
+/// Structural beat opcode tags (intact codebase opcodes; zero `0x13` subbeat wrapper).
+pub const BEAT_OP_LOGICAL_REFLOW: u8 = 0x08u8
+pub const BEAT_OP_THALT_SWITCH: u8 = 0x09u8
+pub const BEAT_OP_RESIZE_OR_SWITCH: u8 = 0x10u8
+pub const BEAT_OP_CELL_XOR: u8 = 0x11u8
+pub const BEAT_OP_CURSOR: u8 = 0x12u8
+pub const BEAT_OP_SCROLL_ROTATE: u8 = 0xF4u8
+pub const BEAT_OP_KEYFRAME: u8 = 0xF5u8
+
+@derive(Copy, Eq, Hash, Show)
+pub enum CompressionMode {
+    /// Compress each 4-minute (`64..256 KiB`) chunk with Zstd Level 12 while recording.
+    LiveZstd,
+    /// Keep chunks uncompressed during live capture; compress at session end (`finish`).
+    DeferUntilFinal,
+    /// Leave uncompressed until explicit menu/export `recompress_at_session_end`.
+    MenuRecompress,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum FluittyError {
+    InvalidMagic,
+    Truncated,
+    CorruptPayload,
+    OutOfRange,
+}
+
+/// Wire glyph mapping matching `crates/libth/src/pinot/rle.rs`:
+/// `0 -> 0` (NUL), `1..=95 -> 32..=126` (printable ASCII), `96+ -> 128+` (graphemes & spinners).
+@inline(always)
+pub fn wire_glyph(id: u32) -> u32 {
+    if id == 0u32 { return 0u32 }
+    if id <= 95u32 { return id + 31u32 }
+    id + 32u32
+}
+
+@inline(always)
+pub fn internal_glyph(w: u32) -> u32 fails { FluittyError } {
+    if w == 0u32 { return 0u32 }
+    if w >= 32u32 && w <= 126u32 { return w - 31u32 }
+    if w >= 128u32 { return w - 32u32 }
+    fail FluittyError.CorruptPayload
+}
+
+/// 6-plane canonical cell representation (`[0; 6]` is NUL / uninitialized / default-cleared).
+@derive(Copy, Eq, Hash, Show)
+pub struct CanonicalCell {
+    pub glyph: u32,
+    pub fg: u32,
+    pub bg: u32,
+    pub attr_word: u32,
+    pub ul_color: u32,
+    pub link_id: u32,
+}
+
+@inline(always)
+pub fn CanonicalCell.nul() -> CanonicalCell {
+    CanonicalCell {
+        glyph: 0u32,
+        fg: 0u32,
+        bg: 0u32,
+        attr_word: 0u32,
+        ul_color: 0u32,
+        link_id: 0u32,
+    }
+}
+
+@inline(always)
+pub fn CanonicalCell.is_nul(c: CanonicalCell) -> bool {
+    (c.glyph | c.fg | c.bg | c.attr_word | c.ul_color | c.link_id) == 0u32
+}
+
+@inline(always)
+pub fn CanonicalCell.xor_with(a: CanonicalCell, b: CanonicalCell) -> CanonicalCell {
+    CanonicalCell {
+        glyph: a.glyph ^ b.glyph,
+        fg: a.fg ^ b.fg,
+        bg: a.bg ^ b.bg,
+        attr_word: a.attr_word ^ b.attr_word,
+        ul_color: a.ul_color ^ b.ul_color,
+        link_id: a.link_id ^ b.link_id,
+    }
+}
+
+/// Encode `vt.PackedColor` raw bits into canonical color lane:
+/// `0` = default, `1..=256` = indexed `0..255`, `257 + 0xRRGGBB` = exact 24-bit TrueColor.
+@inline(always)
+pub fn encode_packed_color(raw: u32) -> u32 {
+    let tag: u32 = (raw >> 24u32) & 0xFFu32
+    if tag == vt.COLOR_TAG_ANSI || tag == vt.COLOR_TAG_PALETTE {
+        1u32 + (raw & 0xFFu32)
+    } else if tag == vt.COLOR_TAG_RGB {
+        TRUECOLOR_BASE + (raw & 0x00FF_FFFFu32)
+    } else {
+        0u32
+    }
+}
+
+/// Pack `attrs` (`0..15`), `underline` (`0..5`), and `width_bits` (`0..3`) into `attr_word`.
+@inline(always)
+pub fn pack_attr_word(attrs: u16, underline: u8, width_bits: u8) -> u32 {
+    (attrs.to_u32() & 0xFFFFu32)
+        | ((underline.to_u32() & 7u32) << 16u32)
+        | ((width_bits.to_u32() & 3u32) << 19u32)
+}
+
+/// Per-cell `(xor_delta, zero_count)` behavioral spinner dictionary object.
+pub struct SpinnerDef {
+    pub base_glyph: u32,
+    pub deltas: Vec<u32>,
+    pub zeros: Vec<u32>,
+    pub prefix_xor: Vec<u32>,
+    pub period_beats: u32,
+    pub uniform_z: bool,
+}
+
+pub fn SpinnerDef.new(base_glyph: u32, move deltas: Vec<u32>, move zeros: Vec<u32>) -> SpinnerDef {
+    let k: u64 = deltas.len()
+    let prefix: Vec<u32> = Vec.with_capacity<u32>(k)
+    let acc: u32 = 0u32
+    let p: u32 = 0u32
+    let uni: bool = true
+    let z0: u32 = if zeros.len() > 0u64 { zeros[0u64] } else { 0u32 }
+    let i: u64 = 0u64
+    while i < k {
+        prefix.push(acc)
+        acc = acc ^ deltas[i]
+        let zi: u32 = if i < zeros.len() { zeros[i] } else { 0u32 }
+        if zi != z0 { uni = false }
+        p += 1u32 + zi
+        i += 1u64
+    }
+    SpinnerDef {
+        base_glyph,
+        deltas: move deltas,
+        zeros: move zeros,
+        prefix_xor: move prefix,
+        period_beats: if p == 0u32 { 1u32 } else { p },
+        uniform_z: uni,
+    }
+}
+
+pub fn SpinnerDef.clone_def(s: SpinnerDef) -> SpinnerDef {
+    let d: Vec<u32> = Vec.with_capacity<u32>(s.deltas.len())
+    let z: Vec<u32> = Vec.with_capacity<u32>(s.zeros.len())
+    let p: Vec<u32> = Vec.with_capacity<u32>(s.prefix_xor.len())
+    let i: u64 = 0u64
+    while i < s.deltas.len() { d.push(s.deltas[i]); i += 1u64 }
+    let j: u64 = 0u64
+    while j < s.zeros.len() { z.push(s.zeros[j]); j += 1u64 }
+    let m: u64 = 0u64
+    while m < s.prefix_xor.len() { p.push(s.prefix_xor[m]); m += 1u64 }
+    SpinnerDef {
+        base_glyph: s.base_glyph,
+        deltas: move d,
+        zeros: move z,
+        prefix_xor: move p,
+        period_beats: s.period_beats,
+        uniform_z: s.uniform_z,
+    }
+}
+
+/// O(1) direct glyph lookup for beat offset `elapsed` from `phase_tick`.
+pub fn SpinnerDef.glyph_at(s: SpinnerDef, phase_tick: u32, elapsed: u32) -> u32 {
+    if s.deltas.len() == 0u64 || s.period_beats == 0u32 { return s.base_glyph }
+    let rem: u32 = (phase_tick + elapsed) % s.period_beats
+    let acc: u32 = 0u32
+    let i: u64 = 0u64
+    while i < s.deltas.len() {
+        let span: u32 = 1u32 + s.zeros[i]
+        if rem < acc + span {
+            let wg: u32 = wire_glyph(s.base_glyph) ^ s.prefix_xor[i]
+            return internal_glyph(wg) ?? s.base_glyph
+        }
+        acc += span
+        i += 1u64
+    }
+    s.base_glyph
+}
+
+pub fn SpinnerDef.eq_def(a: SpinnerDef, b: SpinnerDef) -> bool {
+    if a.base_glyph != b.base_glyph || a.deltas.len() != b.deltas.len() || a.zeros.len() != b.zeros.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < a.deltas.len() {
+        if a.deltas[i] != b.deltas[i] || a.zeros[i] != b.zeros[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Fixed-slot non-ASCII entry in `GlyphTable` (`id = 96 + slot`, wire `128 + slot`).
+pub enum GlyphEntry {
+    Grapheme(Vec<u32>),
+    Spinner(SpinnerDef),
+}
+
+pub struct GlyphTable {
+    pub entries: Vec<GlyphEntry>,
+    pub links: Vec<(str, str)>,
+    pub link_hashes: Vec<u64>,
+}
+
+pub fn GlyphTable.new() -> GlyphTable {
+    GlyphTable {
+        entries: Vec.new<GlyphEntry>(),
+        links: Vec.new<(str, str)>(),
+        link_hashes: Vec.new<u64>(),
+    }
+}
+
+pub fn GlyphTable.intern_scalar(mut g: GlyphTable, cp: u32) -> u32 {
+    if cp == 0u32 { return 0u32 }
+    if cp >= 0x20u32 && cp <= 0x7Eu32 { return cp - 31u32 }
+    let i: u64 = 0u64
+    while i < g.entries.len() {
+        if g.entries[i] is .Grapheme(sc) {
+            if sc.len() == 1u64 && sc[0u64] == cp {
+                return GLYPH_FIRST_NON_ASCII + i.to_u32()
+            }
+        }
+        i += 1u64
+    }
+    let slot: u32 = g.entries.len().to_u32()
+    let v: Vec<u32> = Vec.with_capacity<u32>(1u64)
+    v.push(cp)
+    g.entries.push(.Grapheme(move v))
+    GLYPH_FIRST_NON_ASCII + slot
+}
+
+pub fn GlyphTable.intern_grapheme(mut g: GlyphTable, scalars: [u32]) -> u32 {
+    if scalars.len() == 0u64 { return 0u32 }
+    if scalars.len() == 1u64 { return g.intern_scalar(scalars[0u64]) }
+    let i: u64 = 0u64
+    while i < g.entries.len() {
+        if g.entries[i] is .Grapheme(sc) {
+            if sc.len() == scalars.len() {
+                let k: u64 = 0u64
+                let same: bool = true
+                while k < sc.len() {
+                    if sc[k] != scalars[k] { same = false; break }
+                    k += 1u64
+                }
+                if same { return GLYPH_FIRST_NON_ASCII + i.to_u32() }
+            }
+        }
+        i += 1u64
+    }
+    let slot: u32 = g.entries.len().to_u32()
+    let v: Vec<u32> = Vec.with_capacity<u32>(scalars.len())
+    let k: u64 = 0u64
+    while k < scalars.len() { v.push(scalars[k]); k += 1u64 }
+    g.entries.push(.Grapheme(move v))
+    GLYPH_FIRST_NON_ASCII + slot
+}
+
+pub fn GlyphTable.intern_spinner(mut g: GlyphTable, move def: SpinnerDef) -> u32 {
+    let i: u64 = 0u64
+    while i < g.entries.len() {
+        if g.entries[i] is .Spinner(existing) {
+            if SpinnerDef.eq_def(existing, def) {
+                return GLYPH_FIRST_NON_ASCII + i.to_u32()
+            }
+        }
+        i += 1u64
+    }
+    let slot: u32 = g.entries.len().to_u32()
+    g.entries.push(.Spinner(move def))
+    GLYPH_FIRST_NON_ASCII + slot
+}
+
+pub fn GlyphTable.is_spinner(g: GlyphTable, gid: u32) -> bool {
+    if gid < GLYPH_FIRST_NON_ASCII { return false }
+    let slot: u64 = (gid - GLYPH_FIRST_NON_ASCII).to_u64()
+    if slot >= g.entries.len() { return false }
+    g.entries[slot] is .Spinner(_)
+}
+
+pub fn GlyphTable.intern_link(mut g: GlyphTable, hash: u64, id: str, uri: str) -> u32 {
+    if hash == 0u64 { return 0u32 }
+    let i: u64 = 0u64
+    while i < g.link_hashes.len() {
+        if g.link_hashes[i] == hash { return (i + 1u64).to_u32() }
+        i += 1u64
+    }
+    g.link_hashes.push(hash)
+    g.links.push((id.clone(), uri.clone()))
+    g.link_hashes.len().to_u32()
+}
+
+/// Independent `2-4 B` resting VT cursor state.
+@derive(Copy, Eq, Hash, Show)
+pub struct RestingCursor {
+    pub row: u16,
+    pub col: u16,
+    pub flags: u8,
+}
+
+pub fn RestingCursor.default() -> RestingCursor {
+    RestingCursor { row: 0u16, col: 0u16, flags: 1u8 }
+}
+
+/// Section-20 anti-regression instrumentation counters.
+@derive(Eq, Show)
+pub struct RecorderTelemetry {
+    pub chars_interpreted: u64 = 0u64,
+    pub genuine_mutations: u64 = 0u64,
+    pub false_damage_suppressed: u64 = 0u64,
+    pub pen_movements: u64 = 0u64,
+    pub cells_examined_beyond_mutated: u64 = 0u64,
+    pub cells_copied: u64 = 0u64,
+    pub full_buffer_acquisitions: u64 = 0u64,
+    pub explicit_scroll_ops: u64 = 0u64,
+    pub inferred_scroll_ops: u64 = 0u64,
+    pub thalt_reused_lines: u64 = 0u64,
+    pub spinner_promotions: u64 = 0u64,
+    pub spinner_steady_absorbed: u64 = 0u64,
+    pub keyframes_emitted: u64 = 0u64,
+    pub raw_uncompressed_bytes: u64 = 0u64,
+    pub zstd_compressed_bytes: u64 = 0u64,
+}
+
+pub fn RecorderTelemetry.new() -> RecorderTelemetry {
+    RecorderTelemetry {}
+}
+
+pub fn put_varint(mut out: std.bytes.Bytes, v_in: u64) {
+    let v: u64 = v_in
+    while v >= 0x80u64 {
+        out.push_byte(((v & 0x7Fu64) | 0x80u64).to_u8())
+        v = v >> 7u64
+    }
+    out.push_byte(v.to_u8())
+}
+
+pub fn read_varint(src: [u8], mut pos: u64) -> u64 fails { FluittyError } {
+    let shift: u64 = 0u64
+    let acc: u64 = 0u64
+    while pos < src.len() {
+        let b: u8 = src[pos]
+        pos += 1u64
+        acc = acc | ((b & 0x7Fu8).to_u64() << shift)
+        if (b & 0x80u8) == 0u8 { return acc }
+        shift += 7u64
+        if shift >= 64u64 { fail FluittyError.CorruptPayload }
+    }
+    fail FluittyError.Truncated
+}
+
+pub fn put_u16_le(mut out: std.bytes.Bytes, v: u16) {
+    out.push_byte((v & 0xFFu16).to_u8())
+    out.push_byte((v >> 8u16).to_u8())
+}
+
+pub fn read_u16_le(src: [u8], mut pos: u64) -> u16 fails { FluittyError } {
+    if pos + 2u64 > src.len() { fail FluittyError.Truncated }
+    let v: u16 = src[pos].to_u16() | (src[pos + 1u64].to_u16() << 8u16)
+    pos += 2u64
+    v
+}
+
+pub fn put_u32_le(mut out: std.bytes.Bytes, v: u32) {
+    out.push_byte((v & 0xFFu32).to_u8())
+    out.push_byte(((v >> 8u32) & 0xFFu32).to_u8())
+    out.push_byte(((v >> 16u32) & 0xFFu32).to_u8())
+    out.push_byte(((v >> 24u32) & 0xFFu32).to_u8())
+}
+
+pub fn read_u32_le(src: [u8], mut pos: u64) -> u32 fails { FluittyError } {
+    if pos + 4u64 > src.len() { fail FluittyError.Truncated }
+    let v: u32 = src[pos].to_u32()
+        | (src[pos + 1u64].to_u32() << 8u32)
+        | (src[pos + 2u64].to_u32() << 16u32)
+        | (src[pos + 3u64].to_u32() << 24u32)
+    pos += 4u64
+    v
+}
+
+pub fn zigzag_i32(v: i32) -> u64 {
+    let s: i64 = v.to_i64()
+    if s >= 0i64 { s.to_u64() << 1u64 } else { (((0i64 - s).to_u64() << 1u64) - 1u64) }
+}
+
+pub fn unzigzag_i32(u: u64) -> i32 {
+    let m: i64 = (u >> 1u64).to_i64()
+    if (u & 1u64) == 0u64 { m.to_i32() } else { (0i64 - m - 1i64).to_i32() }
+}
+
+pub fn zstd_compress_bytes(raw: [u8]) -> Vec<u8> {
+    if raw.len() == 0u64 { return Vec.new<u8>() }
+    let comp: Vec<u8> = Vec.new<u8>()
+    let opts: std.compress.zstd.EncodeOptions = std.compress.zstd.EncodeOptions {
+        window_log: ZSTD_LEVEL12_WINDOW_LOG,
+        checksum: false,
+        content_size: .Some(raw.len()),
+    }
+    let enc: std.compress.zstd.Encoder = std.compress.zstd.Encoder.with_options(opts)
+    enc.push(raw, mut comp)
+    let _ = try {
+        enc.finish(mut comp)?
+        true
+    } catch {
+        std.compress.zstd.EncodeError.ContentSizeMismatch => false,
+    }
+    comp
+}
+
+pub fn zstd_decompress_bytes(comp: [u8]) -> Vec<u8> fails { FluittyError } {
+    if comp.len() == 0u64 { return Vec.new<u8>() }
+    let out: Vec<u8> = Vec.new<u8>()
+    let dec: std.compress.zstd.Decoder = std.compress.zstd.Decoder.new()
+    dec.push(comp, mut out) catch { _ => fail FluittyError.CorruptPayload }
+    dec.finish(mut out) catch { _ => fail FluittyError.CorruptPayload }
+    out
+}
+
+pub fn encode_resting_cursor(c: RestingCursor, rows: u16, cols: u16, mut out: std.bytes.Bytes) {
+    let (n, shift): (u64, u32) = if rows <= 128u16 && cols <= 512u16 {
+        (2u64, 9u32)
+    } else if rows <= 2048u16 && cols <= 8192u16 {
+        (3u64, 13u32)
+    } else {
+        (4u64, 16u32)
+    }
+    out.push_byte(c.flags)
+    let addr: u32 = (c.row.to_u32() << shift) | c.col.to_u32()
+    let i: u64 = 0u64
+    while i < n {
+        out.push_byte(((addr >> (i.to_u32() * 8u32)) & 0xFFu32).to_u8())
+        i += 1u64
+    }
+}
+
+pub fn decode_resting_cursor(src: [u8], mut pos: u64, rows: u16, cols: u16) -> RestingCursor fails { FluittyError } {
+    if pos >= src.len() { fail FluittyError.Truncated }
+    let flags: u8 = src[pos]; pos += 1u64
+    let (n, shift): (u64, u32) = if rows <= 128u16 && cols <= 512u16 {
+        (2u64, 9u32)
+    } else if rows <= 2048u16 && cols <= 8192u16 {
+        (3u64, 13u32)
+    } else {
+        (4u64, 16u32)
+    }
+    if pos + n > src.len() { fail FluittyError.Truncated }
+    let addr: u32 = 0u32
+    let i: u64 = 0u64
+    while i < n {
+        addr = addr | (src[pos + i].to_u32() << (i.to_u32() * 8u32))
+        i += 1u64
+    }
+    pos += n
+    let row: u16 = (addr >> shift).to_u16()
+    let col: u16 = (addr & ((1u32 << shift) - 1u32)).to_u16()
+    RestingCursor { row, col, flags }
+}

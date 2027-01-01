@@ -1,0 +1,279 @@
+/// Incremental keyframe-relative differential accumulator (`KfDiffMap`) and sparse
+/// non-zero screen tracker.
+///
+/// - Initial frame (`t = 0`) is implicitly all `0` (`NUL`) — `0` bytes.
+/// - New rows scrolled/resized in initialize to `0` (`NUL`).
+/// - On every genuine mutation: `diff[slot, col] ^= old_cell ^ new_cell`; when `diff`
+///   becomes `0` (`A -> B -> C -> D -> A`), the entry is pruned immediately (`active == 0`).
+/// - Full-width vertical scroll permutes `row_slot[top..=bottom]` in O(region_rows)
+///   without touching unmodified columns.
+/// - Building a Full Keyframe visits ONLY the currently non-zero cells (never scans `0`s),
+///   enabling the dead-simple keyframe rule: emit KF ONLY when `run_bytes > new_kf_bytes`.
+namespace fluitty
+
+pub struct KfDiffMap {
+    pub rows: u32,
+    pub cols: u32,
+    pub row_slot: Vec<u32>,
+    /// Per-slot sparse `(col, diff_cell)` list (kept sorted by `col`).
+    pub slot_diffs: Vec<Vec<(u16, CanonicalCell)>>,
+    /// Per-slot sparse `(col, current_nonzero_cell)` list (kept sorted by `col`) for O(nonzero) KF.
+    pub slot_live: Vec<Vec<(u16, CanonicalCell)>>,
+    pub active_diff_cells: u64,
+    pub active_live_cells: u64,
+}
+
+pub fn KfDiffMap.new(rows: u32, cols: u32) -> KfDiffMap {
+    let r: u64 = rows.to_u64()
+    let row_slot: Vec<u32> = Vec.with_capacity<u32>(r)
+    let slot_diffs: Vec<Vec<(u16, CanonicalCell)>> = Vec.with_capacity<Vec<(u16, CanonicalCell)>>(r)
+    let slot_live: Vec<Vec<(u16, CanonicalCell)>> = Vec.with_capacity<Vec<(u16, CanonicalCell)>>(r)
+    let i: u64 = 0u64
+    while i < r {
+        row_slot.push(i.to_u32())
+        slot_diffs.push(Vec.new<(u16, CanonicalCell)>())
+        slot_live.push(Vec.new<(u16, CanonicalCell)>())
+        i += 1u64
+    }
+    KfDiffMap {
+        rows,
+        cols,
+        row_slot: move row_slot,
+        slot_diffs: move slot_diffs,
+        slot_live: move slot_live,
+        active_diff_cells: 0u64,
+        active_live_cells: 0u64,
+    }
+}
+
+priv fn sparse_find(entries: Vec<(u16, CanonicalCell)>, col: u16) -> Option<u64> {
+    let lo: u64 = 0u64
+    let hi: u64 = entries.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1u64)
+        let (mc, _) = entries[mid]
+        if mc == col { return .Some(mid) }
+        if mc < col { lo = mid + 1u64 } else { hi = mid }
+    }
+    .None
+}
+
+priv fn sparse_insert_pos(entries: Vec<(u16, CanonicalCell)>, col: u16) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = entries.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1u64)
+        let (mc, _) = entries[mid]
+        if mc < col { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn sparse_set_exact(
+    mut entries: Vec<(u16, CanonicalCell)>,
+    col: u16,
+    val: CanonicalCell,
+    mut active: u64,
+) {
+    if sparse_find(entries, col) is .Some(idx) {
+        if val.is_nul() {
+            let k: u64 = idx
+            let n: u64 = entries.len()
+            while k + 1u64 < n {
+                entries[k] = entries[k + 1u64]
+                k += 1u64
+            }
+            let _ = try { entries.pop()? } catch { std.NotFound { .. } => (0u16, CanonicalCell.nul()) }
+            if active > 0u64 { active -= 1u64 }
+        } else {
+            entries[idx] = (col, val)
+        }
+        return
+    }
+    if val.is_nul() { return }
+    let pos: u64 = sparse_insert_pos(entries, col)
+    entries.push((col, val))
+    let k: u64 = entries.len() - 1u64
+    while k > pos {
+        entries[k] = entries[k - 1u64]
+        k -= 1u64
+    }
+    entries[pos] = (col, val)
+    active += 1u64
+}
+
+priv fn sparse_xor_update(
+    mut entries: Vec<(u16, CanonicalCell)>,
+    col: u16,
+    step_xor: CanonicalCell,
+    mut active: u64,
+) {
+    if step_xor.is_nul() { return }
+    if sparse_find(entries, col) is .Some(idx) {
+        let (_, prev) = entries[idx]
+        let next: CanonicalCell = CanonicalCell.xor_with(prev, step_xor)
+        if next.is_nul() {
+            let k: u64 = idx
+            let n: u64 = entries.len()
+            while k + 1u64 < n {
+                entries[k] = entries[k + 1u64]
+                k += 1u64
+            }
+            let _ = try { entries.pop()? } catch { std.NotFound { .. } => (0u16, CanonicalCell.nul()) }
+            if active > 0u64 { active -= 1u64 }
+        } else {
+            entries[idx] = (col, next)
+        }
+        return
+    }
+    let pos: u64 = sparse_insert_pos(entries, col)
+    entries.push((col, step_xor))
+    let k: u64 = entries.len() - 1u64
+    while k > pos {
+        entries[k] = entries[k - 1u64]
+        k -= 1u64
+    }
+    entries[pos] = (col, step_xor)
+    active += 1u64
+}
+
+/// Update `KfDiffMap` and live sparse cell map in O(1) on a genuine cell mutation.
+pub fn KfDiffMap.on_mutation(
+    mut m: KfDiffMap,
+    row: u32,
+    col: u32,
+    old_c: CanonicalCell,
+    new_c: CanonicalCell,
+) {
+    if row >= m.rows || col >= m.cols { return }
+    let slot: u64 = m.row_slot[row.to_u64()].to_u64()
+    let step_xor: CanonicalCell = CanonicalCell.xor_with(old_c, new_c)
+    let c16: u16 = col.to_u16()
+    sparse_xor_update(mut m.slot_diffs[slot], c16, step_xor, mut m.active_diff_cells)
+    sparse_set_exact(mut m.slot_live[slot], c16, new_c, mut m.active_live_cells)
+}
+
+/// Permute `row_slot[top..=bottom]` in O(region_rows) on a full-width vertical scroll.
+/// Newly scrolled-in rows initialize to `0` (`NUL`, or `fill_bg` BCE if non-zero).
+pub fn KfDiffMap.on_vertical_scroll(
+    mut m: KfDiffMap,
+    top: u32,
+    bottom: u32,
+    delta_signed: i32,
+    fill_bg: u32,
+) {
+    if top > bottom || bottom >= m.rows || delta_signed == 0i32 { return }
+    let reg_len: u32 = bottom - top + 1u32
+    let up: bool = delta_signed < 0i32
+    let mag: u32 = if up { (0i32 - delta_signed).to_u32() } else { delta_signed.to_u32() }
+    let n: u32 = if mag > reg_len { reg_len } else { mag }
+    let recycled: Vec<u32> = Vec.with_capacity<u32>(n.to_u64())
+    if up {
+        let i: u32 = 0u32
+        while i < n {
+            recycled.push(m.row_slot[(top + i).to_u64()])
+            i += 1u32
+        }
+        let r: u32 = top
+        while r + n <= bottom {
+            m.row_slot[r.to_u64()] = m.row_slot[(r + n).to_u64()]
+            r += 1u32
+        }
+        let k: u32 = 0u32
+        while k < n {
+            let sl: u32 = recycled[k.to_u64()]
+            m.row_slot[(bottom + 1u32 - n + k).to_u64()] = sl
+            m.clear_slot_to_fill(sl.to_u64(), fill_bg)
+            k += 1u32
+        }
+    } else {
+        let i: u32 = 0u32
+        while i < n {
+            recycled.push(m.row_slot[(bottom + 1u32 - n + i).to_u64()])
+            i += 1u32
+        }
+        let r: u32 = bottom
+        while r >= top + n {
+            m.row_slot[r.to_u64()] = m.row_slot[(r - n).to_u64()]
+            if r == 0u32 { break }
+            r -= 1u32
+        }
+        let k: u32 = 0u32
+        while k < n {
+            let sl: u32 = recycled[k.to_u64()]
+            m.row_slot[(top + k).to_u64()] = sl
+            m.clear_slot_to_fill(sl.to_u64(), fill_bg)
+            k += 1u32
+        }
+    }
+}
+
+priv fn KfDiffMap.clear_slot_to_fill(mut m: KfDiffMap, slot: u64, fill_bg: u32) {
+    let dl: u64 = m.slot_diffs[slot].len()
+    if m.active_diff_cells >= dl { m.active_diff_cells -= dl } else { m.active_diff_cells = 0u64 }
+    m.slot_diffs[slot].clear()
+    let ll: u64 = m.slot_live[slot].len()
+    if m.active_live_cells >= ll { m.active_live_cells -= ll } else { m.active_live_cells = 0u64 }
+    m.slot_live[slot].clear()
+    if fill_bg != 0u32 {
+        let fc: CanonicalCell = CanonicalCell { bg: fill_bg, ..CanonicalCell.nul() }
+        let c: u32 = 0u32
+        while c < m.cols {
+            m.slot_live[slot].push((c.to_u16(), fc))
+            m.slot_diffs[slot].push((c.to_u16(), fc))
+            c += 1u32
+        }
+        m.active_live_cells += m.cols.to_u64()
+        m.active_diff_cells += m.cols.to_u64()
+    }
+}
+
+/// Reset diff accumulator when a new Full Keyframe is emitted (live cells remain intact).
+pub fn KfDiffMap.reset_diff_anchor(mut m: KfDiffMap) {
+    let i: u64 = 0u64
+    while i < m.slot_diffs.len() {
+        m.slot_diffs[i].clear()
+        i += 1u64
+    }
+    m.active_diff_cells = 0u64
+}
+
+/// Reset all slots to all-`0` (`NUL`) on resize or hard reset.
+pub fn KfDiffMap.reset_dimensions(mut m: KfDiffMap, rows: u32, cols: u32) {
+    let fresh: KfDiffMap = KfDiffMap.new(rows, cols)
+    m.rows = fresh.rows
+    m.cols = fresh.cols
+    m.row_slot = move fresh.row_slot
+    m.slot_diffs = move fresh.slot_diffs
+    m.slot_live = move fresh.slot_live
+    m.active_diff_cells = 0u64
+    m.active_live_cells = 0u64
+}
+
+/// Encode a Full Keyframe strictly from the tracked non-zero `slot_live` cells
+/// (NEVER scans `0` cells!) using the intact `RecordingPen` cell-XOR codec against all-`0`.
+pub fn KfDiffMap.encode_full_keyframe(m: KfDiffMap) -> Vec<u8> {
+    if m.active_live_cells == 0u64 {
+        return Vec.new<u8>()
+    }
+    let pen: RecordingPen = RecordingPen.new()
+    let nul: CanonicalCell = CanonicalCell.nul()
+    let r: u32 = 0u32
+    while r < m.rows {
+        let slot: u64 = m.row_slot[r.to_u64()].to_u64()
+        let entries = m.slot_live[slot]
+        let i: u64 = 0u64
+        while i < entries.len() {
+            let (col, cell) = entries[i]
+            let _ = pen.emit_cell_xor(r, col.to_u32(), nul, cell)
+            i += 1u64
+        }
+        r += 1u32
+    }
+    pen.finish_run()
+}
+
+@inline(always)
+pub fn KfDiffMap.active_cells(m: KfDiffMap) -> u64 {
+    m.active_diff_cells
+}

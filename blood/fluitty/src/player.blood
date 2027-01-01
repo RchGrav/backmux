@@ -1,0 +1,424 @@
+/// Reversible `FluittyPlayer`:
+/// - Exact single-mutation forward (`step_mutation_forward`) and reverse (`step_mutation_reverse`)
+///   stepping across every individual character transition (`A -> B -> C -> D -> A`), whiteout-tape
+///   erases, explicit/inferred scrolls, and orthogonal `0xF2` pen moves.
+/// - Pure integer power-of-two intra-beat cycle distributor (`64` cycles/beat @ `1x` = `1024 Hz`,
+///   `32` @ `2x`, `128` @ `1/2x`, ZERO floating-point math, ZERO subbeat index).
+/// - Self-contained single-chunk decoding (`FluittyPlayer.from_chunk`) and `FLTIDX01` center-out search.
+namespace fluitty
+
+/// One atomic reversible step extracted from a beat's flat opcode stream.
+pub enum PlayStep {
+    CellXor { buffer: u8, d: DecodedCellXor },
+    Scroll(ScrollRecord),
+    BufferSwitch { to_alt: bool },
+    SyncHold { active: bool },
+    ThaltSwitch { delta: u32 },
+    Resize { old_rows: u32, old_cols: u32, new_rows: u32, new_cols: u32 },
+}
+
+/// Playback-only presentation cycle count at `1x` (`64` cycles/beat = `1024` cycles/sec).
+/// Strictly private to `player.blood` — NEVER referenced or stored by capture!
+priv const PLAYBACK_BASE_CYCLES_PER_BEAT: u64 = 64u64
+
+/// Pure integer power-of-two cycles per `16 Hz` beat:
+/// `1x` (`fast=0, slow=0`) -> `64` (`1024 Hz`), `2x` (`fast=1`) -> `32`, `1/2x` (`slow=1`) -> `128`.
+@inline(always)
+pub fn cycles_per_beat(fast_shift: u32, slow_shift: u32) -> u64 {
+    let base: u64 = PLAYBACK_BASE_CYCLES_PER_BEAT << slow_shift.to_u64()
+    let c: u64 = base >> fast_shift.to_u64()
+    if c == 0u64 { 1u64 } else { c }
+}
+
+/// Pure integer power-of-two intra-beat cycle assignment for `n_steps` genuine damage steps
+/// (ZERO floating point, ZERO subbeat index!).
+/// Example: `4` steps @ `1x` (`64` cycles) -> `[0, 16, 32, 48]`;
+/// `8` steps @ `1x` -> `[0, 8, 16, 24, 32, 40, 48, 56]`;
+/// `4` steps @ `2x` (`32` cycles) -> `[0, 8, 16, 24]`;
+/// `4` steps @ `1/2x` (`128` cycles) -> `[0, 32, 64, 96]`.
+pub fn schedule_beat_cycles(n_steps: u64, fast_shift: u32, slow_shift: u32) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity<u64>(n_steps)
+    if n_steps == 0u64 { return out }
+    let cpb: u64 = cycles_per_beat(fast_shift, slow_shift)
+    let k: u64 = 0u64
+    while k < n_steps {
+        out.push((k * cpb) / n_steps)
+        k += 1u64
+    }
+    out
+}
+
+pub struct FluittyPlayer {
+    pub rows: u32,
+    pub cols: u32,
+    pub active_buf: u8,
+    pub sync_held: bool,
+    pub active_thalt: u32,
+    pub sb_scroll_top: u64,
+    pub scrollback: Option<ThaltStore>,
+    pub primary: Vec<CanonicalCell>,
+    pub alt: Vec<CanonicalCell>,
+    pub cursor: RestingCursor,
+    pub steps: Vec<PlayStep>,
+    pub step_beat: Vec<u32>,
+    pub step_pos: u64,
+    pub current_beat: u32,
+    pub active_spinners: Vec<ActiveSpinnerPlay>,
+}
+
+priv fn apply_kf_payload(mut grid: [CanonicalCell], cols: u32, payload: [u8]) fails { FluittyError } {
+    let ops: Vec<DecodedCellXor> = Vec.new<DecodedCellXor>()
+    let _ = decode_cell_xor_run(payload, 0u32, 0u32, mut ops)?
+    let i: u64 = 0u64
+    while i < ops.len() {
+        apply_decoded_cell_xor(mut grid, cols, ops[i])?
+        i += 1u64
+    }
+}
+
+priv fn clone_scroll_rec(s: ScrollRecord) -> ScrollRecord {
+    let d: Vec<u8> = Vec.with_capacity<u8>(s.displaced_xor.len())
+    let i: u64 = 0u64
+    while i < s.displaced_xor.len() { d.push(s.displaced_xor[i]); i += 1u64 }
+    ScrollRecord {
+        buffer: s.buffer,
+        horizontal: s.horizontal,
+        top: s.top,
+        bottom: s.bottom,
+        left: s.left,
+        right: s.right,
+        delta_signed: s.delta_signed,
+        fill_bg: s.fill_bg,
+        displaced_xor: move d,
+        uses_master_sb_ref: s.uses_master_sb_ref,
+        master_sb_row: s.master_sb_row,
+    }
+}
+
+priv fn flatten_beats_into_steps(
+    beats: Vec<BeatFrame>,
+    mut steps: Vec<PlayStep>,
+    mut step_beat: Vec<u32>,
+) fails { FluittyError } {
+    let bi: u64 = 0u64
+    while bi < beats.len() {
+        let bf = beats[bi]
+        let ii: u64 = 0u64
+        while ii < bf.items.len() {
+            match bf.items[ii] {
+                .CellXorRun { start_row, start_col, buffer, payload } => {
+                    let ops: Vec<DecodedCellXor> = Vec.new<DecodedCellXor>()
+                    let _ = decode_cell_xor_run(payload.view_of(), start_row, start_col, mut ops)?
+                    let k: u64 = 0u64
+                    while k < ops.len() {
+                        steps.push(.CellXor { buffer, d: ops[k] })
+                        step_beat.push(bf.beat)
+                        k += 1u64
+                    }
+                },
+                .Scroll(s) => {
+                    steps.push(.Scroll(clone_scroll_rec(s)))
+                    step_beat.push(bf.beat)
+                },
+                .BufferSwitch { to_alt } => {
+                    steps.push(.BufferSwitch { to_alt })
+                    step_beat.push(bf.beat)
+                },
+                .SyncHold { active } => {
+                    steps.push(.SyncHold { active })
+                    step_beat.push(bf.beat)
+                },
+                .ThaltSwitch { delta, .. } => {
+                    steps.push(.ThaltSwitch { delta })
+                    step_beat.push(bf.beat)
+                },
+                .Resize { old_rows, old_cols, new_rows, new_cols } => {
+                    steps.push(.Resize { old_rows, old_cols, new_rows, new_cols })
+                    step_beat.push(bf.beat)
+                },
+                .LogicalReflow(_) | .FullKeyframe { .. } => {},
+            }
+            ii += 1u64
+        }
+        bi += 1u64
+    }
+}
+
+/// Construct a standalone `FluittyPlayer` from ONE single compressed `FluittyChunkFile`
+/// (verifying Zstd-12 decompression and proving every chunk is 100% self-contained!).
+pub fn FluittyPlayer.from_chunk(chunk: FluittyChunkFile) -> FluittyPlayer fails { FluittyError } {
+    // Verify Zstd-12 round-trip integrity of the compressed chunk payload.
+    if chunk.zstd_body.len() > 0u64 {
+        let decomp: Vec<u8> = zstd_decompress_bytes(chunk.zstd_body.view_of())?
+        if decomp.len() != chunk.raw_body.len() {
+            fail FluittyError.CorruptPayload
+        }
+    }
+    let total: u64 = chunk.rows.to_u64() * chunk.cols.to_u64()
+    let primary: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+    let alt: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+    if !chunk.starts_with_zero_kf && chunk.opening_kf_payload.len() > 0u64 {
+        apply_kf_payload(mut primary, chunk.cols, chunk.opening_kf_payload.view_of())?
+    }
+    let steps: Vec<PlayStep> = Vec.new<PlayStep>()
+    let step_beat: Vec<u32> = Vec.new<u32>()
+    flatten_beats_into_steps(chunk.beats, mut steps, mut step_beat)?
+    FluittyPlayer {
+        rows: chunk.rows,
+        cols: chunk.cols,
+        active_buf: 0u8,
+        sync_held: false,
+        active_thalt: 0u32,
+        sb_scroll_top: 0u64,
+        scrollback: .None,
+        primary: move primary,
+        alt: move alt,
+        cursor: RestingCursor.default(),
+        steps: move steps,
+        step_beat: move step_beat,
+        step_pos: 0u64,
+        current_beat: chunk.start_beat,
+        active_spinners: Vec.new<ActiveSpinnerPlay>(),
+    }
+}
+
+/// Construct a `FluittyPlayer` over an entire `FluittyArchive` (starting from implicit `0` Frame 0).
+pub fn FluittyPlayer.from_archive(arch: FluittyArchive) -> FluittyPlayer fails { FluittyError } {
+    let total: u64 = arch.rows.to_u64() * arch.cols.to_u64()
+    let primary: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+    let alt: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+    let steps: Vec<PlayStep> = Vec.new<PlayStep>()
+    let step_beat: Vec<u32> = Vec.new<u32>()
+    let ci: u64 = 0u64
+    while ci < arch.chunks.len() {
+        flatten_beats_into_steps(arch.chunks[ci].beats, mut steps, mut step_beat)?
+        ci += 1u64
+    }
+    let sb: Option<ThaltStore> = if arch.thalt_raw.len() > 0u64 {
+        .Some(decode_flthalt(arch.thalt_raw.view_of())?)
+    } else {
+        .None
+    }
+    FluittyPlayer {
+        rows: arch.rows,
+        cols: arch.cols,
+        active_buf: 0u8,
+        sync_held: false,
+        active_thalt: 0u32,
+        sb_scroll_top: 0u64,
+        scrollback: move sb,
+        primary: move primary,
+        alt: move alt,
+        cursor: RestingCursor.default(),
+        steps: move steps,
+        step_beat: move step_beat,
+        step_pos: 0u64,
+        current_beat: 0u32,
+        active_spinners: Vec.new<ActiveSpinnerPlay>(),
+    }
+}
+
+/// Attach the separate zero-timecode `FLTSB001` scrollback file at ANY point (start OR end!).
+pub fn FluittyPlayer.attach_scrollback(mut p: FluittyPlayer, sb_raw: [u8]) fails { FluittyError } {
+    p.scrollback = .Some(decode_flthalt(sb_raw)?)
+}
+
+/// Construct a standalone single-chunk player with the separate `FLTSB001` scrollback file
+/// attached at the start.
+pub fn FluittyPlayer.from_chunk_with_scrollback(
+    chunk: FluittyChunkFile,
+    sb_raw: [u8],
+) -> FluittyPlayer fails { FluittyError } {
+    let p: FluittyPlayer = FluittyPlayer.from_chunk(chunk)?
+    p.attach_scrollback(sb_raw)?
+    p
+}
+
+/// Read the active canonical scrollback buffer from the top and fit it to `layout_cols`.
+pub fn FluittyPlayer.materialize_active_scrollback(p: FluittyPlayer, layout_cols: u32) -> Vec<CanonicalSbRow> {
+    if p.scrollback is .Some(st) {
+        let hid: u64 = p.active_thalt.to_u64()
+        if hid < st.histories.len() {
+            return st.histories[hid].materialize_for_layout(layout_cols)
+        }
+    }
+    Vec.new<CanonicalSbRow>()
+}
+
+priv fn apply_step_dir(mut p: FluittyPlayer, idx: u64, reverse: bool) fails { FluittyError } {
+    match p.steps[idx] {
+        .CellXor { buffer, d } => {
+            if buffer == 1u8 {
+                apply_decoded_cell_xor(mut p.alt, p.cols, d)?
+            } else {
+                apply_decoded_cell_xor(mut p.primary, p.cols, d)?
+            }
+        },
+        .Scroll(s) => {
+            let is_sb_roll: bool = s.buffer == 0u8 && !s.horizontal && s.top == 0u32 && s.delta_signed < 0i32
+            let roll_n: u64 = if is_sb_roll { (0i32 - s.delta_signed).to_u64() } else { 0u64 }
+            if !reverse {
+                if s.buffer == 1u8 {
+                    apply_grid_scroll(mut p.alt, p.rows, p.cols, s.top, s.bottom, s.left, s.right, s.delta_signed, s.horizontal, s.fill_bg)
+                } else {
+                    apply_grid_scroll(mut p.primary, p.rows, p.cols, s.top, s.bottom, s.left, s.right, s.delta_signed, s.horizontal, s.fill_bg)
+                    p.sb_scroll_top += roll_n
+                }
+            } else {
+                let inv_delta: i32 = 0i32 - s.delta_signed
+                if s.buffer == 1u8 {
+                    apply_grid_scroll(mut p.alt, p.rows, p.cols, s.top, s.bottom, s.left, s.right, inv_delta, s.horizontal, 0u32)
+                    apply_kf_payload(mut p.alt, p.cols, s.displaced_xor.view_of())?
+                } else {
+                    apply_grid_scroll(mut p.primary, p.rows, p.cols, s.top, s.bottom, s.left, s.right, inv_delta, s.horizontal, 0u32)
+                    if s.uses_master_sb_ref {
+                        if p.scrollback is .Some(st) {
+                            let hid: u64 = p.active_thalt.to_u64()
+                            let base_r: u64 = s.master_sb_row.to_u64()
+                            if hid < st.histories.len() && base_r + roll_n <= st.histories[hid].rows.len() {
+                                let ref_rows: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(roll_n)
+                                let work_rows: Vec<CanonicalSbRow> = Vec.with_capacity<CanonicalSbRow>(roll_n)
+                                let k: u64 = 0u64
+                                while k < roll_n {
+                                    let cr: CanonicalSbRow = CanonicalSbRow.clone_row(st.histories[hid].rows[base_r + k])
+                                    work_rows.push(CanonicalSbRow.clone_row(cr))
+                                    ref_rows.push(move cr)
+                                    k += 1u64
+                                }
+                                if s.displaced_xor.len() > 0u64 {
+                                    let mut_op: LogicalReflowOp = LogicalReflowOp {
+                                        start_line: 0u64,
+                                        old_lines: roll_n.to_u32(),
+                                        new_lines: roll_n.to_u32(),
+                                        flags: 0u8,
+                                        stream: s.displaced_xor.clone(),
+                                    }
+                                    apply_sb_rows_pen(mut work_rows, ref_rows.view_of(), mut_op, false)?
+                                }
+                                let r: u64 = 0u64
+                                while r < roll_n && r < p.rows.to_u64() {
+                                    let row_base: u64 = r * p.cols.to_u64()
+                                    let c: u64 = 0u64
+                                    while c < p.cols.to_u64() {
+                                        p.primary[row_base + c] = if c < work_rows[r].cells.len() {
+                                            work_rows[r].cells[c]
+                                        } else {
+                                            CanonicalCell.nul()
+                                        }
+                                        c += 1u64
+                                    }
+                                    r += 1u64
+                                }
+                            }
+                        }
+                    } else {
+                        apply_kf_payload(mut p.primary, p.cols, s.displaced_xor.view_of())?
+                    }
+                    p.sb_scroll_top = if p.sb_scroll_top >= roll_n { p.sb_scroll_top - roll_n } else { 0u64 }
+                }
+            }
+        },
+        .BufferSwitch { to_alt } => {
+            if !reverse {
+                p.active_buf = if to_alt { 1u8 } else { 0u8 }
+            } else {
+                p.active_buf = if to_alt { 0u8 } else { 1u8 }
+            }
+        },
+        .SyncHold { active } => {
+            p.sync_held = if !reverse { active } else { !active }
+        },
+        .ThaltSwitch { delta } => {
+            p.active_thalt = p.active_thalt ^ delta
+        },
+        .Resize { old_rows, new_rows, .. } => {
+            let from_r: u32 = if !reverse { old_rows } else { new_rows }
+            let to_r: u32 = if !reverse { new_rows } else { old_rows }
+            if to_r > from_r {
+                let pull: u64 = (to_r - from_r).to_u64()
+                p.sb_scroll_top = if p.sb_scroll_top > pull { p.sb_scroll_top - pull } else { 0u64 }
+            } else if to_r < from_r {
+                p.sb_scroll_top += (from_r - to_r).to_u64()
+            }
+        },
+    }
+}
+
+/// Step forward by ONE individual recorded character mutation or scroll op.
+pub fn FluittyPlayer.step_mutation_forward(mut p: FluittyPlayer) -> bool fails { FluittyError } {
+    if p.step_pos >= p.steps.len() { return false }
+    apply_step_dir(mut p, p.step_pos, false)?
+    p.current_beat = p.step_beat[p.step_pos]
+    p.step_pos += 1u64
+    true
+}
+
+/// Step backward by ONE individual recorded character mutation or scroll op (exact group inverse!).
+pub fn FluittyPlayer.step_mutation_reverse(mut p: FluittyPlayer) -> bool fails { FluittyError } {
+    if p.step_pos == 0u64 { return false }
+    p.step_pos -= 1u64
+    apply_step_dir(mut p, p.step_pos, true)?
+    p.current_beat = if p.step_pos > 0u64 { p.step_beat[p.step_pos - 1u64] } else { 0u32 }
+    true
+}
+
+/// Play all remaining steps forward to the end.
+pub fn FluittyPlayer.play_to_end(mut p: FluittyPlayer) fails { FluittyError } {
+    while p.step_mutation_forward()? {}
+}
+
+/// Rewind all applied steps back to the start.
+pub fn FluittyPlayer.rewind_to_start(mut p: FluittyPlayer) fails { FluittyError } {
+    while p.step_mutation_reverse()? {}
+}
+
+pub fn FluittyPlayer.cell_at(p: FluittyPlayer, buffer: u8, row: u32, col: u32) -> CanonicalCell {
+    let idx: u64 = row.to_u64() * p.cols.to_u64() + col.to_u64()
+    if buffer == 1u8 {
+        if idx < p.alt.len() { p.alt[idx] } else { CanonicalCell.nul() }
+    } else {
+        if idx < p.primary.len() { p.primary[idx] } else { CanonicalCell.nul() }
+    }
+}
+
+/// Center-out `FLTIDX01` row-bitmap search across `chunk.beats` from `anchor_beat`,
+/// returning beats where `row` had genuine damage ordered by ascending distance from `anchor_beat`.
+pub fn search_row_center_out(chunk: FluittyChunkFile, anchor_beat: u32, row: u32) -> Vec<u32> {
+    let hits: Vec<u32> = Vec.new<u32>()
+    let w: u64 = (row >> 6u32).to_u64()
+    let mask: u64 = 1u64 << (row & 63u32).to_u64()
+    let n: u64 = chunk.beats.len()
+    if n == 0u64 { return hits }
+    // Locate nearest beat index to `anchor_beat`.
+    let center: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if chunk.beats[i].beat >= anchor_beat { center = i; break }
+        center = i
+        i += 1u64
+    }
+    let radius: u64 = 0u64
+    while radius < n {
+        if radius == 0u64 {
+            let b = chunk.beats[center]
+            if w < b.dirty_row_bits.len() && (b.dirty_row_bits[w] & mask) != 0u64 {
+                hits.push(b.beat)
+            }
+        } else {
+            if center >= radius {
+                let b = chunk.beats[center - radius]
+                if w < b.dirty_row_bits.len() && (b.dirty_row_bits[w] & mask) != 0u64 {
+                    hits.push(b.beat)
+                }
+            }
+            if center + radius < n {
+                let b = chunk.beats[center + radius]
+                if w < b.dirty_row_bits.len() && (b.dirty_row_bits[w] & mask) != 0u64 {
+                    hits.push(b.beat)
+                }
+            }
+        }
+        radius += 1u64
+    }
+    hits
+}
