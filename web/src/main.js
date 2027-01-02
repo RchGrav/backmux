@@ -3,6 +3,7 @@ import { authenticate, startupError } from './auth'
 import { Pane, unavailable } from './player'
 import { ViewRegistry, restorePanePrefIds } from './sizing'
 import { showPanel } from './panels'
+import { openSessionContextMenu, closeContextMenu } from './context_menu'
 import { $, all, el, button, icon, modal, close, failure } from './ui'
 import layout from './desktop.html?raw'
 import css from './styles.css?inline'
@@ -84,6 +85,7 @@ class Workspace {
       try {
         await api.auth('logout', {})
         this.lifecycle.abort()
+        closeContextMenu()
         for (const pane of [...this.panes]) {
           pane.clear()
           this.registry.remove(pane)
@@ -394,7 +396,8 @@ class Workspace {
           this.open(item)
         }
       })
-      row.title = reason || item.id
+      row.title = (reason || item.id) + ' (right-click for actions)'
+      row.oncontextmenu = (ev) => openSessionContextMenu(ev, this, item)
       row.setAttribute('aria-current', item.id === this.active?.id ? 'true' : 'false')
       row.prepend(icon('term'), el('span', item.name || item.id))
       const badge = reason

@@ -161,7 +161,7 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
                 | "message.withdraw"
                 | "chat.peers"
                 | "chat.history"
-                | "process.list"
+                | "process.list" | "process.end" | "process.stop" | "process.kill" | "process.rename"
                 | "remote.list"
                 | "history.list"
                 | "history.search"

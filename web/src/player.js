@@ -2,6 +2,7 @@ import styles from './player.css?inline'
 import { attachBehavior } from './behavior_player'
 import { escapeStyle } from './connection'
 import { measureCssGrid, ViewSizeController } from './sizing'
+import { openSessionContextMenu } from './context_menu'
 import { $, el, button, icon, modal, close } from './ui'
 
 const BRIDGE_SCRIPT = `<script>(()=>{
@@ -103,6 +104,8 @@ export class Pane {
     detach.title = 'Close pane and leave the process running'
     detach.setAttribute('aria-label', 'Close pane ' + this.name)
     this.bar.append(name, el('span', '', 'spacer'), this.sizeBtn, this.state, detach)
+    this.bar.oncontextmenu = (ev) =>
+      openSessionContextMenu(ev, workspace, workspace.item(this.id) || item, this)
     this.node.append(this.bar, this.body)
     this.node.onpointerdown = () => workspace.activate(this)
     this.node.onfocusin = () => workspace.activate(this)

@@ -299,3 +299,51 @@ label select {
   grid-area: auto;
   z-index: 1;
 }
+.ctx-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 210px;
+  max-width: 280px;
+  padding: 5px;
+  background: var(--side);
+  border: 1px solid #384658;
+  border-radius: 9px;
+  box-shadow: 0 12px 32px #0009;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ctx-head {
+  padding: 5px 9px 6px;
+  font: 600 11px var(--mono);
+  color: var(--mint);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-item {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 6px 10px;
+  min-height: 30px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+.ctx-item.danger,
+dialog button.danger {
+  color: #ff9c9c;
+}
+.ctx-item.danger:hover:not(:disabled),
+dialog button.danger:hover:not(:disabled) {
+  background: #3d1d24;
+  color: #ffd4d4;
+}
+.ctx-sep {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 3px 0;
+}
