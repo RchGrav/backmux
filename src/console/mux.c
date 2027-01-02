@@ -228,7 +228,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->settings_ui.open && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&
-        !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && !mux_launcher_open(m) && !m->scene.mode && !m->scene.smooth_scroll && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+        !mux_changes_open(m) && !mux_todo_open(m) && !mux_web_open(m) && !mux_launcher_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
          * be in the first */
         struct pane *p = NULL;
@@ -274,7 +274,6 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     m->chat_dirty = false;
     if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
     mux_weather_tick(m);
-    if (bm_scene_due(m->presenter, m->now) == 0) m->dirty = true;
     bool uncapped = false;
     {
         static int v = -1;
@@ -408,7 +407,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         int64_t left = sync_due - (now - sync_now);
         fold_due(&wait->refresh, left > 0 ? left : 0);
     }
-    wait->effect = bm_scene_due(m->presenter, now);
+    wait->effect = -1;
     wait->motion = bm_feedback_due(m->feedback, m->now);
     return BM_WAIT;
 }
@@ -549,7 +548,6 @@ void bm_console_close(struct bm_console *console, int result) {
     mux_share_close(m);
     bus_activity_close(store, console->activity, console->activity_guard);
     bm_watermarks_free(m->watermarks);
-    bm_present_drop(m->presenter);
     comp_free(m->comp);
     bm_feedback_free(m->feedback);
     char mux_path[BACKMUX_PATH_MAX];

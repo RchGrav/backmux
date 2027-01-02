@@ -71,16 +71,15 @@ int comp_text(struct compositor *c, int row, int col, int max_cols, const char *
 /* One codepoint of UTF-8 (malformed bytes read as U+FFFD, one at a time);
  * returns the bytes it took. len must be at least 1. */
 size_t comp_utf8_next(const char *s, size_t len, uint32_t *cp);
-/* Zero on complete synchronous acceptance. Bytes and context are borrowed. */
 typedef int (*comp_writer)(void *, const void *, size_t);
-void comp_bind_screen(struct compositor *, struct backmux_screen *, uint64_t, const struct backmux_snapshot *);
-int comp_present_to(struct compositor *, void **, const struct comp_want *, void *, comp_writer);
-#ifdef BACKMUX_TESTING
+void comp_set_overlay(struct compositor *c, bool overlay);
+const bool *comp_chrome(const struct compositor *c);
+void comp_clear_chrome_rect(struct compositor *c, int row, int col, int rows, int cols);
+void comp_sanitize_title(const char *in, char *out, size_t n);
 /* End the frame: append to *buf the bytes that take the terminal from what
  * it shows to this frame. -1 on allocation failure. */
 int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, size_t *len, size_t *cap);
-
-#endif
+int comp_write(struct compositor *c, const struct comp_want *want, int fd);
 
 /* ---- chat.c: the chat window, its conversations, the terminal's input ----- */
 

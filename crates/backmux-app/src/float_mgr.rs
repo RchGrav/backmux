@@ -2,7 +2,7 @@
 //! Implemented in Blood (`blood/console/src/float_host.blood` + `blood/cabi/src/float_abi.blood`).
 #![allow(dead_code)]
 
-pub const FLOAT_COUNT: usize = 9;
+pub const FLOAT_COUNT: usize = 10;
 pub const FLOAT_NONE: u8 = 0xFF;
 
 #[repr(u8)]

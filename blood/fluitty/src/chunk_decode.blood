@@ -1,0 +1,311 @@
+/// Raw byte-level `FLTCHK01` + `GlyphTable` decoder for `FluittyPlayer` (`ad885506` baseline
+/// format + approved 3-byte signed `i24` 16-beat PTY-vs-FluiTTY differential table).
+/// Zero unapproved format extensions.
+namespace fluitty
+
+priv const DICT_TAG_GRAPHEME: u8 = 1u8
+priv const DICT_TAG_SPINNER: u8 = 2u8
+
+pub struct DecodedChunkBody {
+    pub rows: u32,
+    pub cols: u32,
+    pub glyphs: GlyphTable,
+    pub opening_kf: Vec<u8>,
+    pub diff16_i24: Vec<i32>,
+    pub beats: Vec<BeatFrame>,
+}
+
+/// Serialize baseline `GlyphTable` (`Grapheme` + `(xor_delta, zero_count)` `SpinnerDef` + OSC-8 `links`).
+/// Pure ASCII chunks (`entries.len() == 0 && links.len() == 0`) take 1 single `0x00` byte.
+pub fn encode_glyph_table_section(glyphs: GlyphTable, mut out: std.bytes.Bytes) {
+    let has_links: u64 = if glyphs.links.len() > 0u64 { 1u64 } else { 0u64 }
+    put_varint(mut out, (glyphs.entries.len() << 1u64) | has_links)
+    let i: u64 = 0u64
+    while i < glyphs.entries.len() {
+        match glyphs.entries[i] {
+            .Grapheme(sc) => {
+                out.push_byte(DICT_TAG_GRAPHEME)
+                put_varint(mut out, sc.len())
+                let k: u64 = 0u64
+                while k < sc.len() {
+                    put_varint(mut out, sc[k].to_u64())
+                    k += 1u64
+                }
+            },
+            .Spinner(def) => {
+                out.push_byte(DICT_TAG_SPINNER)
+                put_varint(mut out, def.base_glyph.to_u64())
+                out.push_byte(if def.uniform_z { 1u8 } else { 0u8 })
+                put_varint(mut out, def.deltas.len())
+                let k: u64 = 0u64
+                while k < def.deltas.len() {
+                    put_varint(mut out, def.deltas[k].to_u64())
+                    k += 1u64
+                }
+                if def.uniform_z {
+                    let z0: u32 = if def.zeros.len() > 0u64 { def.zeros[0u64] } else { 0u32 }
+                    put_varint(mut out, z0.to_u64())
+                } else {
+                    let z: u64 = 0u64
+                    while z < def.deltas.len() {
+                        let zi: u32 = if z < def.zeros.len() { def.zeros[z] } else { 0u32 }
+                        put_varint(mut out, zi.to_u64())
+                        z += 1u64
+                    }
+                }
+            },
+        }
+        i += 1u64
+    }
+    if has_links != 0u64 {
+        put_varint(mut out, glyphs.links.len())
+        let li: u64 = 0u64
+        while li < glyphs.links.len() {
+            let (id, uri) = glyphs.links[li]
+            let ib: [u8] = std.bytes.of_str(id)
+            let ub: [u8] = std.bytes.of_str(uri)
+            put_varint(mut out, ib.len())
+            out.push_bytes(ib)
+            put_varint(mut out, ub.len())
+            out.push_bytes(ub)
+            li += 1u64
+        }
+    }
+}
+
+pub fn decode_glyph_table_section(src: [u8], mut pos: u64) -> GlyphTable fails { FluittyError } {
+    let hdr: u64 = read_varint(src, mut pos)?
+    let ecount: u64 = hdr >> 1u64
+    let has_links: bool = (hdr & 1u64) != 0u64
+    let entries: Vec<GlyphEntry> = Vec.with_capacity<GlyphEntry>(ecount)
+    let i: u64 = 0u64
+    while i < ecount {
+        if pos >= src.len() { fail FluittyError.Truncated }
+        let tag: u8 = src[pos]; pos += 1u64
+        if tag == DICT_TAG_GRAPHEME {
+            let slen: u64 = read_varint(src, mut pos)?
+            let sc: Vec<u32> = Vec.with_capacity<u32>(slen)
+            let k: u64 = 0u64
+            while k < slen { sc.push(read_varint(src, mut pos)?.to_u32()); k += 1u64 }
+            entries.push(.Grapheme(move sc))
+        } else if tag == DICT_TAG_SPINNER {
+            let base_g: u32 = read_varint(src, mut pos)?.to_u32()
+            if pos >= src.len() { fail FluittyError.Truncated }
+            let uni: bool = (src[pos] & 1u8) != 0u8; pos += 1u64
+            let klen: u64 = read_varint(src, mut pos)?
+            let ds: Vec<u32> = Vec.with_capacity<u32>(klen)
+            let zs: Vec<u32> = Vec.with_capacity<u32>(klen)
+            let k: u64 = 0u64
+            while k < klen { ds.push(read_varint(src, mut pos)?.to_u32()); k += 1u64 }
+            if uni {
+                let z0: u32 = read_varint(src, mut pos)?.to_u32()
+                let z: u64 = 0u64
+                while z < klen { zs.push(z0); z += 1u64 }
+            } else {
+                let z: u64 = 0u64
+                while z < klen { zs.push(read_varint(src, mut pos)?.to_u32()); z += 1u64 }
+            }
+            entries.push(.Spinner(SpinnerDef.new(base_g, move ds, move zs)))
+        } else {
+            fail FluittyError.CorruptPayload
+        }
+        i += 1u64
+    }
+    let links: Vec<(str, str)> = Vec.new<(str, str)>()
+    let hashes: Vec<u64> = Vec.new<u64>()
+    if has_links {
+        let lcnt: u64 = read_varint(src, mut pos)?
+        let li: u64 = 0u64
+        while li < lcnt {
+            let ilen: u64 = read_varint(src, mut pos)?
+            if pos + ilen > src.len() { fail FluittyError.Truncated }
+            let id_s: str = std.text.from_utf8_lossy(src[pos..pos + ilen])
+            pos += ilen
+            let ulen: u64 = read_varint(src, mut pos)?
+            if pos + ulen > src.len() { fail FluittyError.Truncated }
+            let uri_s: str = std.text.from_utf8_lossy(src[pos..pos + ulen])
+            pos += ulen
+            links.push((move id_s, move uri_s))
+            hashes.push(li + 1u64)
+            li += 1u64
+        }
+    }
+    GlyphTable { entries: move entries, links: move links, link_hashes: move hashes }
+}
+
+priv fn copy_bytes_slice(s: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(s.len())
+    let i: u64 = 0u64
+    while i < s.len() { v.push(s[i]); i += 1u64 }
+    v
+}
+
+pub fn decode_beat_frame_items(
+    src: [u8],
+    mut pos: u64,
+    beat: u32,
+    mut cur_rows: u16,
+    mut cur_cols: u16,
+) -> BeatFrame fails { FluittyError } {
+    if pos >= src.len() { fail FluittyError.Truncated }
+    let cur_changed: bool = src[pos] != 0u8; pos += 1u64
+    let cur: RestingCursor = if cur_changed {
+        decode_resting_cursor(src, mut pos, cur_rows, cur_cols)?
+    } else {
+        RestingCursor.default()
+    }
+    let icount: u64 = read_varint(src, mut pos)?
+    let items: Vec<BeatItem> = Vec.with_capacity<BeatItem>(icount)
+    let raw_bytes: u64 = if cur_changed { 3u64 } else { 0u64 }
+    let j: u64 = 0u64
+    while j < icount {
+        if pos >= src.len() { fail FluittyError.Truncated }
+        let tag: u8 = src[pos]; pos += 1u64
+        if tag == BEAT_OP_CELL_XOR {
+            if pos >= src.len() { fail FluittyError.Truncated }
+            let buffer: u8 = src[pos]; pos += 1u64
+            let sr: u32 = read_varint(src, mut pos)?.to_u32()
+            let sc: u32 = read_varint(src, mut pos)?.to_u32()
+            let plen: u64 = read_varint(src, mut pos)?
+            if pos + plen > src.len() { fail FluittyError.Truncated }
+            let payload: Vec<u8> = copy_bytes_slice(src[pos..pos + plen])
+            pos += plen
+            raw_bytes += 3u64 + plen
+            items.push(.CellXorRun { start_row: sr, start_col: sc, buffer, payload: move payload })
+        } else if tag == BEAT_OP_SCROLL_ROTATE {
+            if pos >= src.len() { fail FluittyError.Truncated }
+            let sflags: u8 = src[pos]; pos += 1u64
+            let buffer: u8 = sflags & 1u8
+            let horizontal: bool = (sflags & 2u8) != 0u8
+            let uses_master: bool = (sflags & 4u8) != 0u8
+            let top: u32 = read_varint(src, mut pos)?.to_u32()
+            let bottom: u32 = read_varint(src, mut pos)?.to_u32()
+            let left: u32 = read_varint(src, mut pos)?.to_u32()
+            let right: u32 = read_varint(src, mut pos)?.to_u32()
+            let ds: i32 = unzigzag_i32(read_varint(src, mut pos)?)
+            let fill_bg: u32 = read_varint(src, mut pos)?.to_u32()
+            let master_row: u32 = if uses_master { read_varint(src, mut pos)?.to_u32() } else { 0u32 }
+            let dlen: u64 = read_varint(src, mut pos)?
+            if pos + dlen > src.len() { fail FluittyError.Truncated }
+            let disp: Vec<u8> = copy_bytes_slice(src[pos..pos + dlen])
+            pos += dlen
+            raw_bytes += 12u64 + dlen
+            items.push(.Scroll(ScrollRecord {
+                buffer, horizontal, top, bottom, left, right, delta_signed: ds,
+                fill_bg, displaced_xor: move disp, uses_master_sb_ref: uses_master, master_sb_row: master_row,
+            }))
+        } else if tag == BEAT_OP_RESIZE_OR_SWITCH {
+            if pos >= src.len() { fail FluittyError.Truncated }
+            let sub: u8 = src[pos]; pos += 1u64
+            if sub == 0u8 || sub == 1u8 {
+                raw_bytes += 2u64
+                items.push(.BufferSwitch { to_alt: sub == 1u8 })
+            } else if sub == 3u8 || sub == 4u8 {
+                raw_bytes += 2u64
+                items.push(.SyncHold { active: sub == 3u8 })
+            } else if sub == 2u8 {
+                let orow: u16 = read_u16_le(src, mut pos)?
+                let ocol: u16 = read_u16_le(src, mut pos)?
+                let nrow: u16 = read_u16_le(src, mut pos)?
+                let ncol: u16 = read_u16_le(src, mut pos)?
+                cur_rows = nrow
+                cur_cols = ncol
+                raw_bytes += 9u64
+                items.push(.Resize {
+                    old_rows: orow.to_u32(), old_cols: ocol.to_u32(),
+                    new_rows: nrow.to_u32(), new_cols: ncol.to_u32(),
+                })
+            } else {
+                fail FluittyError.CorruptPayload
+            }
+        } else if tag == BEAT_OP_THALT_SWITCH {
+            let delta: u32 = read_varint(src, mut pos)?.to_u32()
+            let anchor: u64 = read_varint(src, mut pos)?
+            let count: u64 = read_varint(src, mut pos)?
+            raw_bytes += 6u64
+            items.push(.ThaltSwitch { delta, anchor, count })
+        } else if tag == BEAT_OP_LOGICAL_REFLOW {
+            let sline: u64 = read_varint(src, mut pos)?
+            let ol: u32 = read_varint(src, mut pos)?.to_u32()
+            let nl: u32 = read_varint(src, mut pos)?.to_u32()
+            let slen: u64 = read_varint(src, mut pos)?
+            if pos + slen > src.len() { fail FluittyError.Truncated }
+            let stream: Vec<u8> = copy_bytes_slice(src[pos..pos + slen])
+            pos += slen
+            raw_bytes += 6u64 + slen
+            items.push(.LogicalReflow(LogicalReflowOp {
+                start_line: sline, old_lines: ol, new_lines: nl, flags: 0u8, stream: move stream,
+            }))
+        } else if tag == BEAT_OP_KEYFRAME {
+            let kr: u16 = read_u16_le(src, mut pos)?
+            let kc: u16 = read_u16_le(src, mut pos)?
+            let plen: u64 = read_varint(src, mut pos)?
+            if pos + plen > src.len() { fail FluittyError.Truncated }
+            let payload: Vec<u8> = copy_bytes_slice(src[pos..pos + plen])
+            pos += plen
+            raw_bytes += 5u64 + plen
+            items.push(.FullKeyframe { rows: kr.to_u32(), cols: kc.to_u32(), payload: move payload })
+        } else {
+            fail FluittyError.CorruptPayload
+        }
+        j += 1u64
+    }
+    BeatFrame {
+        beat,
+        cursor_changed: cur_changed,
+        cursor: cur,
+        items: move items,
+        raw_bytes,
+        dirty_row_bits: Vec.new<u64>(),
+    }
+}
+
+/// Decode a standalone `FLTCHK01` chunk body strictly from raw bytes.
+pub fn decode_chunk_raw_body(src: [u8]) -> DecodedChunkBody fails { FluittyError } {
+    let mag: [u8] = std.bytes.of_str(CHUNK_MAGIC)
+    if src.len() < mag.len() + 4u64 { fail FluittyError.InvalidMagic }
+    let m: u64 = 0u64
+    while m < mag.len() {
+        if src[m] != mag[m] { fail FluittyError.InvalidMagic }
+        m += 1u64
+    }
+    let pos: u64 = mag.len()
+    let rows16: u16 = read_u16_le(src, mut pos)?
+    let cols16: u16 = read_u16_le(src, mut pos)?
+    let glyphs: GlyphTable = decode_glyph_table_section(src, mut pos)?
+    let kflen: u64 = read_varint(src, mut pos)?
+    if pos + kflen > src.len() { fail FluittyError.Truncated }
+    let opening_kf: Vec<u8> = copy_bytes_slice(src[pos..pos + kflen])
+    pos += kflen
+    let dcnt: u64 = read_varint(src, mut pos)?
+    let diff16: Vec<i32> = Vec.with_capacity<i32>(dcnt)
+    let di: u64 = 0u64
+    while di < dcnt {
+        diff16.push(read_i24_le(src, mut pos)?)
+        di += 1u64
+    }
+    let bcount: u64 = read_varint(src, mut pos)?
+    let beats: Vec<BeatFrame> = Vec.with_capacity<BeatFrame>(bcount)
+    if bcount > 0u64 {
+        let cur_beat: u32 = read_u32_le(src, mut pos)?
+        let cur_r: u16 = rows16
+        let cur_c: u16 = cols16
+        let i: u64 = 0u64
+        while i < bcount {
+            let delta: u64 = read_varint(src, mut pos)?
+            cur_beat += delta.to_u32()
+            let bf: BeatFrame = decode_beat_frame_items(src, mut pos, cur_beat, mut cur_r, mut cur_c)?
+            beats.push(move bf)
+            i += 1u64
+        }
+    }
+    if pos != src.len() { fail FluittyError.CorruptPayload }
+    DecodedChunkBody {
+        rows: rows16.to_u32(),
+        cols: cols16.to_u32(),
+        glyphs: move glyphs,
+        opening_kf: move opening_kf,
+        diff16_i24: move diff16,
+        beats: move beats,
+    }
+}

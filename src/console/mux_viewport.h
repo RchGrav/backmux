@@ -9,7 +9,6 @@
 
 struct mux;
 struct pane;
-struct bm_pick;
 struct backmux_snapshot;
 struct comp_want;
 
@@ -18,7 +17,7 @@ void mux_pane_elect_fit(struct mux *m, struct pane *p);
 void mux_pane_fit_in(struct mux *m, struct pane *p, int rows, int cols);
 void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snapshot *snap);
 void mux_viewport_cursor(const struct pane *f, const struct backmux_snapshot *snap, struct comp_want *want);
-bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release, bool changed_focus, const struct bm_pick *pick);
+bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release, bool changed_focus, bool clamped_grab);
 void mux_zoom_motion_start(struct mux *m, struct pane *p, struct bm_zoom_rect from, struct bm_zoom_rect to);
 bool mux_zoom_frame(struct mux *m, struct comp_want *want);
 void mux_draw_zoom_part(struct mux *m, struct pane *p, struct bm_zoom_rect zr, struct comp_want *want);

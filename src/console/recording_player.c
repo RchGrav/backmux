@@ -10,14 +10,15 @@
 #include "mux_play_async.h"
 #include "play_bar.h"
 #include "play_agent.h"
+#include "play_ratio.h"
 #include "th_rec.h"
 #include "mux.h"
 #include "play_search.h"
-#include "compose_internal.h"
 
 struct recording_player {
     struct play_search search;
     struct play_jog jog;
+    struct play_ratio ratio;
     char path[BACKMUX_PATH_MAX];
     struct mux_play_async async;
     th_cursor cursor;
@@ -95,6 +96,7 @@ static void poll_loader(struct recording_player *p, int64_t now) {
         else if (p->at > end) p->at = end;
     }
     p->painted = now;
+    play_ratio_sync(&p->ratio, p->async.pinot_path, p->start);
     apply_pending_time(p);
 }
 
@@ -125,6 +127,7 @@ struct recording_player *recording_player_open(const char *path, uint64_t run, i
     struct recording_player *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
     p->recording.fd = -1;
+    play_ratio_init(&p->ratio, NULL, 0, 0, 0, 0, false);
     snprintf(p->path, sizeof(p->path), "%s", path);
     if (!mux_play_pinot_path(path, p->async.pinot_path, sizeof(p->async.pinot_path)) || !backmux_path_exists(p->async.pinot_path)) {
         free(p);
@@ -172,6 +175,7 @@ void recording_player_close(struct recording_player *p) {
     if (!p) return;
     mux_play_async_close(&p->async);
     play_search_close(&p->search);
+    play_ratio_close(&p->ratio, NULL);
     backmux_recording_close(&p->recording);
     link_files_close(p->link); /* after the readers that read through it */
     backmux_snapshot_free(&p->frame);
@@ -271,6 +275,7 @@ void recording_player_growth(struct recording_player *p) {
     } else backmux_moves_refresh(&p->recording.moves);
     if (th_play_select_run(p->recording.reader, p->recording.moves.play, p->run, &start, &end) == TH_OK)
         p->end = end;
+    play_ratio_sync(&p->ratio, p->async.pinot_path, p->start);
 }
 
 int recording_player_search_fd(struct recording_player *p) {
@@ -354,6 +359,7 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
         else if (key[0] == '[' && p->run > 1) (void)select_run(p, p->run - 1, now);
         else if (key[0] == ']' && p->run < p->run_count) (void)select_run(p, p->run + 1, now);
         else if (key[0] == 't') p->remaining = !p->remaining;
+        else if (key[0] == 'r') play_ratio_toggle(&p->ratio, NULL, 0, 0, 0, 0, false);
         else if (!p->ranging && key[0] == 'v') p->agent_view = !p->agent_view;
         else if (key[0] == ' ') {
             if (recording_player_moving(p)) vcr_stop(&p->transport);
@@ -370,6 +376,14 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
 
 bool recording_player_jog(struct recording_player *p, int b, int row, int col, bool release, int64_t now) {
     if (player_unavailable(p)) return false;
+    if (p->frame.rows > 0 && p->frame.cols > 0 &&
+        play_ratio_mouse(&p->ratio, NULL, b, row, col, release,
+                         (int)p->frame.rows + 1, (int)p->frame.cols, 0, 0,
+                         (int)p->frame.rows, (int)p->frame.cols,
+                         p->recording.moves.history_rows > 0)) {
+        p->painted = now;
+        return true;
+    }
     if (!play_jog_mouse(&p->jog, &p->transport, b, row, col, release)) return false;
     p->painted = now;
     p->search.landed = false;
@@ -453,7 +467,7 @@ void recording_player_seek(struct recording_player *p, int col) {
 
 static int draw_loading(struct recording_player *p, struct compositor *comp, int rows, int cols, int64_t now) {
     int body = rows - 1;
-    mux_snapshot_view(comp, NULL, now);
+    comp_begin(comp, NULL);
     const char *msg = p->async.loading || p->async.seeking ? "Loading recording..."
                     : p->recording.moves.unsupported ? "Unsupported recording format."
                     : "Recording unavailable";
@@ -512,7 +526,7 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
         if (!p->frame.cells) return draw_loading(p, comp, rows, cols, now);
         cursor = p->cursor;
     }
-    mux_snapshot_view(comp, NULL, now);
+    comp_begin(comp, NULL);
     int r_off = 0, c_off = 0;
     play_agent_blit(comp, &p->frame, &cursor, p->recording.moves.play, p->at,
                     0, 0, body, cols, p->agent_view, &r_off, &c_off);
@@ -532,6 +546,9 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     play_jog_draw(&p->jog, comp, rows - 1, 0, rows, cols, &p->transport);
     if (p->jog.open && want->cursor_row >= rows - 4 - p->jog.idle_visible && want->cursor_col >= p->jog.left)
         want->cursor_visible = false;
+    comp_set_overlay(comp, true);
+    play_ratio_draw(&p->ratio, NULL, comp, want, rows, cols, 0, 0, body, cols,
+                    p->recording.moves.history_rows > 0, bar.done_ns, bar.total_ns);
     play_search_draw(&p->search, comp, 0, 0, rows, cols, r_off, c_off, p->at, p->end);
     if (play_search_covers(&p->search, want->cursor_row, want->cursor_col)) want->cursor_visible = false;
     return 0;

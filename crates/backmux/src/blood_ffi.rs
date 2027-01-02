@@ -168,6 +168,8 @@ extern "C" {
         session: u64,
         index: u32,
         base: u32,
+        min_beat: u64,
+        max_beat: u64,
         seal_flags: u32,
         out_buf_ptr: *mut u8,
         out_buf_len: usize,

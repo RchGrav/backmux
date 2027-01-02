@@ -41,6 +41,7 @@
 #define CONSOLE_FRAME_NO_TERMINAL 'N'
 #define CONSOLE_FRAME_SIZE_V2 'V'
 #define CONSOLE_FRAME_SET_FIT 'F'
+#define CONSOLE_FRAME_SET_FIXED 'L'
 /* The workspace is about to read the recording (its scrollback, playback):
  * the broker commits what it holds, so the newest lines are there. Why not
  * wait for the next commit: the recorder spaces commits a second or more

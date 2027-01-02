@@ -100,6 +100,10 @@ impl BackmuxHolderHooks {
         self.typing.is_dirty()
     }
 
+    pub(crate) fn take_mask_stream(&mut self) -> Option<MaskStream> {
+        self.mask_stream.take()
+    }
+
     pub fn flush_masker_tail(&mut self) -> Option<Vec<u8>> {
         let ms = self.mask_stream.as_mut()?;
         let tail = ms.finish();

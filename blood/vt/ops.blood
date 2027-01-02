@@ -1285,7 +1285,8 @@ priv fn op_erase_scrollback(mut s: Screen) {
         if s.marks.len() > 0u64 { s.marks.evict_before(sb_before) }
         if s.selection is .Some(sel) { s.selection = selection_evict_before(sel, sb_before) }
     }
-    s.scroll_offset = 0u64
+    let sb_after: u64 = s.scrollback_len()
+    if s.scroll_offset > sb_after { s.scroll_offset = sb_after }
     s.invalidate_row_cache()
     s.all_dirty = false
     s.mark_all_dirty()

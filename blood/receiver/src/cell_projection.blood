@@ -1,0 +1,292 @@
+/// Reusable per-pane Mode 3 Behavioral Resize projector (`PaneProjector`).
+/// Partitions a canonical `(src_rows x src_cols)` cell grid into Top Header, Middle Logical,
+/// and Bottom Spatial + Active Prompt zones, projecting deterministically into `(view_rows x view_cols)`.
+namespace backmux.receiver
+
+pub const PROJ_FLAG_ALT_SCREEN: u8 = 1u8
+pub const PROJ_FLAG_CURSOR_VISIBLE: u8 = 2u8
+
+pub struct PaneProjector {
+    pub view_rows: u16 = 0u16
+    pub view_cols: u16 = 0u16
+    pub cells: Vec<backmux.screen.CBackmuxCell>
+    pub vis_to_src_row: Vec<i16>
+    pub vis_to_src_col: Vec<i16>
+    pub row_wraps: Vec<u8>
+    pub row_gutter: Vec<u16>
+    pub row_content_end: Vec<u16>
+    pub cursor_row: u16 = 0u16
+    pub cursor_col: u16 = 0u16
+    pub cursor_visible: bool = false
+}
+
+pub fn PaneProjector.new() -> PaneProjector {
+    PaneProjector {
+        cells: Vec.new<backmux.screen.CBackmuxCell>(),
+        vis_to_src_row: Vec.new<i16>(),
+        vis_to_src_col: Vec.new<i16>(),
+        row_wraps: Vec.new<u8>(),
+        row_gutter: Vec.new<u16>(),
+        row_content_end: Vec.new<u16>(),
+    }
+}
+
+priv fn write_vrow_into(mut p: PaneProjector, dst_row: u64, vr: VisualRow, view_cols: u64) {
+    let base: u64 = dst_row * view_cols
+    let c: u64 = 0u64
+    while c < view_cols && c < vr.cells.len() {
+        p.cells[base + c] = vr.cells[c]
+        p.vis_to_src_row[base + c] = vr.src_rows[c]
+        p.vis_to_src_col[base + c] = vr.src_cols[c]
+        c += 1u64
+    }
+    p.row_wraps[dst_row] = vr.wraps
+    p.row_gutter[dst_row] = vr.gutter
+    p.row_content_end[dst_row] = vr.content_end
+}
+
+pub fn PaneProjector.project_mode3(
+    mut p: PaneProjector,
+    src_cells: [backmux.screen.CBackmuxCell],
+    src_rows_u16: u16,
+    src_cols_u16: u16,
+    row_wrapped: [u8],
+    proj_flags: u8,
+    cursor_row_u16: u16,
+    cursor_col_u16: u16,
+    view_rows_u16: u16,
+    view_cols_u16: u16,
+) {
+    let cursor_visible: bool = (proj_flags & PROJ_FLAG_CURSOR_VISIBLE) != 0u8
+    let sr: u64 = src_rows_u16.to_u64()
+    let sc: u64 = src_cols_u16.to_u64()
+    let vr: u64 = view_rows_u16.to_u64()
+    let vc: u64 = view_cols_u16.to_u64()
+    p.view_rows = view_rows_u16
+    p.view_cols = view_cols_u16
+    let blank: backmux.screen.CBackmuxCell = blank_c_cell()
+    p.cells = Vec.filled<backmux.screen.CBackmuxCell>(vr * vc, blank)
+    p.vis_to_src_row = Vec.filled<i16>(vr * vc, -1i16)
+    p.vis_to_src_col = Vec.filled<i16>(vr * vc, -1i16)
+    p.row_wraps = Vec.filled<u8>(vr, 0u8)
+    p.row_gutter = Vec.filled<u16>(vr, 0u16)
+    p.row_content_end = Vec.filled<u16>(vr, 0u16)
+    p.cursor_visible = false
+    p.cursor_row = 0u16
+    p.cursor_col = 0u16
+    if sr == 0u64 || sc == 0u64 || vr == 0u64 || vc == 0u64 || src_cells.len() < sr * sc {
+        return
+    }
+
+    let cur_r: u64 = if cursor_row_u16.to_u64() < sr { cursor_row_u16.to_u64() } else { sr - 1u64 }
+    let cur_c: u64 = if cursor_col_u16.to_u64() < sc { cursor_col_u16.to_u64() } else { sc - 1u64 }
+
+    // 1. Detect Top Header (0..top_end)
+    let top_end: u64 = 0u64
+    if sr >= 4u64 && vr >= 6u64 {
+        if cell_row_divider(src_cells, 1u64, sc) && cell_row_nonempty(src_cells, 0u64, sc) {
+            top_end = 2u64
+        } else if (src_cells[0u64].flags & backmux.screen.CELL_BG_DEFAULT) == 0u8
+            && (src_cells[sc - 1u64].flags & backmux.screen.CELL_BG_DEFAULT) == 0u8
+            && cell_row_nonempty(src_cells, 0u64, sc) {
+            top_end = 1u64
+        }
+    }
+
+    // 2. Detect Bottom Spatial & Active Prompt Band (bot_start..content_end_row)
+    let last_used: i64 = -1i64
+    let ri: i64 = sr.to_i64() - 1i64
+    while ri >= top_end.to_i64() {
+        if cell_row_nonempty(src_cells, ri.to_u64(), sc) || (cursor_visible && ri.to_u64() == cur_r) {
+            last_used = ri
+            break
+        }
+        ri -= 1i64
+    }
+    let content_end_row: u64 = if last_used < 0i64 { top_end } else { (last_used + 1i64).to_u64() }
+
+    let bot_rule: i64 = -1i64
+    if last_used >= top_end.to_i64() {
+        let scan_lo: i64 = if last_used >= 3i64 { last_used - 3i64 } else { top_end.to_i64() }
+        let rb: i64 = last_used
+        while rb >= scan_lo {
+            if cell_row_divider(src_cells, rb.to_u64(), sc) { bot_rule = rb; break }
+            rb -= 1i64
+        }
+    }
+    let top_rule: i64 = -1i64
+    if bot_rule > top_end.to_i64() {
+        let up_lo: i64 = if bot_rule >= 16i64 { bot_rule - 16i64 } else { top_end.to_i64() }
+        let rt: i64 = bot_rule - 1i64
+        while rt >= up_lo && rt >= top_end.to_i64() {
+            if cell_row_divider(src_cells, rt.to_u64(), sc) { top_rule = rt; break }
+            rt -= 1i64
+        }
+    }
+
+    let bot_start: u64 = content_end_row
+    if top_rule >= top_end.to_i64() && bot_rule > top_rule {
+        let floor_r: i64 = top_rule
+        let ra: i64 = top_rule - 1i64
+        while ra >= top_end.to_i64() && top_rule - ra <= 4i64 {
+            if cell_row_has_activity(src_cells, ra.to_u64(), sc) { floor_r = ra } else { break }
+            ra -= 1i64
+        }
+        bot_start = floor_r.to_u64()
+    } else if last_used >= top_end.to_i64() && bot_rule >= top_end.to_i64() {
+        bot_start = bot_rule.to_u64()
+    }
+
+    // Trim trailing blank spacer rows between Middle Logical and Bottom Spatial so real output stays visible!
+    let mid_end: u64 = bot_start
+    while mid_end > top_end {
+        let prev_r: u64 = mid_end - 1u64
+        if cell_row_nonempty(src_cells, prev_r, sc) || (cursor_visible && prev_r == cur_r) {
+            break
+        }
+        mid_end = prev_r
+    }
+
+    // 3. Project Top Header rows
+    let top_vrows: Vec<VisualRow> = Vec.new<VisualRow>()
+    let r0: u64 = 0u64
+    while r0 < top_end {
+        top_vrows.push(project_spatial_cells_row(src_cells, r0, sc, vc))
+        r0 += 1u64
+    }
+
+    // 4. Project Middle Logical rows (`top_end .. mid_end`) via 5.1 hanging-gutter wrapping
+    let mid_vrows: Vec<VisualRow> = Vec.new<VisualRow>()
+    let mid_cur_set: bool = false
+    let mid_cur_idx: u64 = 0u64
+    let mid_cur_col: u64 = 0u64
+    let rm: u64 = top_end
+    while rm < mid_end {
+        let group_end: u64 = rm + 1u64
+        while group_end < mid_end && group_end < row_wrapped.len() && row_wrapped[group_end] != 0u8 {
+            group_end += 1u64
+        }
+        let line_cells: Vec<backmux.screen.CBackmuxCell> = Vec.new<backmux.screen.CBackmuxCell>()
+        let line_sr: Vec<i16> = Vec.new<i16>()
+        let line_sc: Vec<i16> = Vec.new<i16>()
+        let grp_has_cur: bool = false
+        let grp_cur_idx: u64 = 0u64
+        let gr: u64 = rm
+        while gr < group_end {
+            let is_last: bool = gr + 1u64 == group_end
+            let rlen: u64 = if is_last { cell_row_eff_len(src_cells, gr, sc) } else { sc }
+            if cursor_visible && gr == cur_r {
+                grp_has_cur = true
+                grp_cur_idx = line_cells.len() + cur_c
+                if cur_c + 1u64 > rlen { rlen = cur_c + 1u64 }
+            }
+            let c: u64 = 0u64
+            while c < rlen {
+                line_cells.push(src_cells[gr * sc + c])
+                line_sr.push(gr.to_i16())
+                line_sc.push(c.to_i16())
+                c += 1u64
+            }
+            gr += 1u64
+        }
+        let wres: WrappedLineResult = wrap_logical_cells_line(
+            line_cells.view_of(), line_sr.view_of(), line_sc.view_of(),
+            line_cells.len(), vc, grp_has_cur, grp_cur_idx,
+        )
+        if wres.has_cursor {
+            mid_cur_set = true
+            mid_cur_idx = mid_vrows.len() + wres.cursor_fold
+            mid_cur_col = wres.cursor_col
+        }
+        for wrow in move wres.rows { mid_vrows.push(move wrow) }
+        rm = group_end
+    }
+
+    // 5. Project Bottom Band (`bot_start .. content_end_row`):
+    let bot_vrows: Vec<VisualRow> = Vec.new<VisualRow>()
+    let bot_cur_set: bool = false
+    let bot_cur_idx: u64 = 0u64
+    let bot_cur_col: u64 = 0u64
+    let rb2: u64 = bot_start
+    while rb2 < content_end_row {
+        let is_div: bool = cell_row_divider(src_cells, rb2, sc)
+        let is_prompt_row: bool = !is_div && ((cursor_visible && rb2 == cur_r) || cell_row_has_prompt(src_cells, rb2, sc))
+        if is_prompt_row {
+            let rlen: u64 = cell_row_eff_len(src_cells, rb2, sc)
+            let has_c: bool = cursor_visible && rb2 == cur_r
+            if has_c && cur_c + 1u64 > rlen { rlen = cur_c + 1u64 }
+            let lcells: Vec<backmux.screen.CBackmuxCell> = Vec.with_capacity<backmux.screen.CBackmuxCell>(rlen)
+            let lsr: Vec<i16> = Vec.with_capacity<i16>(rlen)
+            let lsc: Vec<i16> = Vec.with_capacity<i16>(rlen)
+            let c: u64 = 0u64
+            while c < rlen {
+                lcells.push(src_cells[rb2 * sc + c]); lsr.push(rb2.to_i16()); lsc.push(c.to_i16()); c += 1u64
+            }
+            let wres: WrappedLineResult = wrap_logical_cells_line(
+                lcells.view_of(), lsr.view_of(), lsc.view_of(), rlen, vc, has_c, cur_c,
+            )
+            if wres.has_cursor {
+                bot_cur_set = true
+                bot_cur_idx = bot_vrows.len() + wres.cursor_fold
+                bot_cur_col = wres.cursor_col
+            }
+            for wrow in move wres.rows { bot_vrows.push(move wrow) }
+        } else {
+            bot_vrows.push(project_spatial_cells_row(src_cells, rb2, sc, vc))
+        }
+        rb2 += 1u64
+    }
+
+    // 6. Assemble into `vr` rows, keeping Top Header anchored, Bottom Band pinned,
+    //    and advancing scroll so the active cursor fold stays on-screen.
+    let top_h: u64 = if top_vrows.len() < vr { top_vrows.len() } else { vr }
+    let rem_after_top: u64 = vr - top_h
+    let bot_h: u64 = if bot_vrows.len() < rem_after_top { bot_vrows.len() } else { rem_after_top }
+    let bot_slice_start: u64 = if bot_vrows.len() > bot_h {
+        if bot_cur_set && bot_cur_idx < bot_vrows.len() - bot_h { bot_cur_idx } else { bot_vrows.len() - bot_h }
+    } else { 0u64 }
+
+    let mid_cap: u64 = rem_after_top - bot_h
+    let mid_start: u64 = if mid_vrows.len() > mid_cap {
+        let def_start: u64 = mid_vrows.len() - mid_cap
+        if mid_cur_set && mid_cur_idx < def_start { mid_cur_idx }
+        else if mid_cur_set && mid_cur_idx >= def_start + mid_cap { mid_cur_idx + 1u64 - mid_cap }
+        else { def_start }
+    } else { 0u64 }
+
+    let dst: u64 = 0u64
+    let ti: u64 = 0u64
+    while ti < top_h { write_vrow_into(mut p, dst, top_vrows[ti], vc); dst += 1u64; ti += 1u64 }
+    let mi: u64 = mid_start
+    while mi < mid_vrows.len() && dst < top_h + mid_cap {
+        if mid_cur_set && mi == mid_cur_idx {
+            p.cursor_visible = true; p.cursor_row = dst.to_u16(); p.cursor_col = mid_cur_col.to_u16()
+        }
+        write_vrow_into(mut p, dst, mid_vrows[mi], vc)
+        dst += 1u64; mi += 1u64
+    }
+    let bot_dst_start: u64 = vr - bot_h
+    let bi: u64 = 0u64
+    while bi < bot_h {
+        let src_bi: u64 = bot_slice_start + bi
+        if bot_cur_set && src_bi == bot_cur_idx {
+            p.cursor_visible = true; p.cursor_row = (bot_dst_start + bi).to_u16(); p.cursor_col = bot_cur_col.to_u16()
+        }
+        write_vrow_into(mut p, bot_dst_start + bi, bot_vrows[src_bi], vc)
+        bi += 1u64
+    }
+}
+
+/// Invert a visual pane coordinate `(vis_row, vis_col)` back to canonical `(src_row, src_col)`.
+pub fn PaneProjector.map_mouse(p: PaneProjector, vis_row: i32, vis_col: i32) -> Option<(u16, u16)> {
+    if vis_row < 0i32 || vis_col < 0i32 { return .None }
+    let r: u64 = vis_row.to_u64()
+    let c: u64 = vis_col.to_u64()
+    if r >= p.view_rows.to_u64() || c >= p.view_cols.to_u64() { return .None }
+    let idx: u64 = r * p.view_cols.to_u64() + c
+    if idx >= p.vis_to_src_row.len() { return .None }
+    let sr: i16 = p.vis_to_src_row[idx]
+    let sc: i16 = p.vis_to_src_col[idx]
+    if sr < 0i16 || sc < 0i16 { return .None }
+    .Some((sr.to_u16(), sc.to_u16()))
+}

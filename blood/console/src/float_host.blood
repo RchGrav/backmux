@@ -5,7 +5,7 @@
 /// Invariant: pane focus changes NEVER auto-dodge or auto-shelve open windows.
 namespace backmux.console
 
-pub const HOST_FLOAT_COUNT: u64 = 9u64
+pub const HOST_FLOAT_COUNT: u64 = 10u64
 pub const HOST_FLOAT_NONE: u8 = 0xFFu8
 
 pub const HF_OPEN: u8 = 1u8 << 0u8
@@ -48,6 +48,7 @@ pub fn host_float_label(id: u8) -> str {
         6u8 => "Server",
         7u8 => "Launch Agent",
         8u8 => "Records",
+        9u8 => "Ratio",
         _ => "Window",
     }
 }

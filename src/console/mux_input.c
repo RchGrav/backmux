@@ -1,7 +1,6 @@
 /* console/mux_input.c - the terminal's input: keys split from escape
  * sequences, the prefix, the mouse, and keys passed to the focused pane. */
 #include "mux.h"
-#include "backmux/app_fluitty.h"
 #include "mux_utf8.h"
 #include "mux_approval.h"
 
@@ -20,35 +19,16 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
-    if (m->fl == FL_SCENE && m->speed_drag && (motion || release)) {
-        mux_scene_mouse(m, b, col, row, release);
-        return;
-    }
-    struct bm_pick pick = {0};
-    int phase = wheel || (motion && button == 3) ? 3 : release ? 2 : motion ? 1 : 0;
-    if (!m->assumed)
-        bm_display_pick(m->presenter, wheel ? 4 : button, phase, row, col, &pick);
-    if (pick.program) {
-        for (int i = 0; i < MUX_SLOTS; ++i) {
-            struct pane *owner = m->base[i];
-            if (owner && backmux_screen_surface_id(owner->scr) == pick.source) {
-                mux_viewport_mouse(m, owner, b, row, col, release, false, &pick);
-                break;
-            }
+    if (!wheel && button < 3 && (motion || release) && m->mouse_grab[button]) {
+        struct pane *owner = m->mouse_grab[button];
+        if (release) m->mouse_grab[button] = NULL;
+        bool alive = false;
+        for (int i = 0; i < MUX_SLOTS && !alive; ++i)
+            if (m->base[i] == owner && owner->visible && !owner->ended) alive = true;
+        if (alive) {
+            mux_viewport_mouse(m, owner, b, row, col, release, false, true);
+            return;
         }
-        return;
-    }
-    if (m->scene.grabbed && button == 2 && !wheel && (motion || release)) {
-        bm_scene_pointer(m->presenter, release ? 2 : 1, col, row, m->now);
-        if (m->scene.behavior_attached) mux_scene_drain_behavior(m);
-        if (release) m->scene.grabbed = false;
-        m->dirty = true;
-        return;
-    }
-    if (m->scene.mode && motion && !wheel && button == 3 && m->fl == FL_NONE &&
-        m->prompt == PROMPT_NONE && row >= 0 && row < m->arows && col >= 0 && col < m->tcols) {
-        bm_scene_pointer(m->presenter, 3, col, row, m->now);
-        if (m->scene.behavior_attached) mux_scene_drain_behavior(m);
     }
     /* A divider owns its drag even when the pointer crosses a history
      * view, playback controls or a floating panel. */
@@ -97,10 +77,6 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         if (press && button == 0) mux_weather_mouse(m, col, row);
         return;
     }
-    if (m->fl == FL_SCENE) {
-        mux_scene_mouse(m, b, col, row, release);
-        return;
-    }
     if (m->fl == FL_SPEED) {
         mux_speed_mouse(m, b, col, row, release);
         return;
@@ -131,18 +107,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     /* A click changes focus; pointer motion alone does not. A click on a
      * name box types a new name over it. */
     struct pane *p = mux_pane_at(m, row, col);
-    /* Program coordinates come from the published view. Never send a
-     * gesture to a new process that happens to occupy the old slot. */
-    if (pick.source) {
-        p = NULL;
-        for (int i = 0; i < MUX_SLOTS; ++i)
-            if (m->base[i] && backmux_screen_surface_id(m->base[i]->scr) == pick.source) {
-                p = m->base[i];
-                break;
-            }
-        if (!p) return;
-    }
-    if (!pick.source && press && p && mux_info_on(m) && row == p->brow && p->brow == p->row - 1) {
+    if (press && p && mux_info_on(m) && row == p->brow && p->brow == p->row - 1) {
         if (p->close_col >= 0 && col >= p->close_col - 1 && col <= p->close_col + 1) { /* the x: end its process */
             mux_end_ask(m, p);
             return;
@@ -156,28 +121,18 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         if (col >= p->box_col && col < p->box_col + p->box_w && p->id[0]) mux_prompt_open(m, PROMPT_RENAME);
         return; /* the name bar is not the program's */
     }
-    /* Native controls and mouse-aware programs keep first refusal. */
-    if (press && b == 2 && m->scene.percent && p && !mux_scroll_on(m, p)) {
-        struct backmux_screen_modes mouse;
-        backmux_screen_modes(p->scr, &mouse);
-        if (mouse.mouse == BACKMUX_MOUSE_NONE && bm_scene_pointer(m->presenter, 0, col, row, m->now)) {
-            if (m->scene.behavior_attached) mux_scene_drain_behavior(m);
-            m->scene.grabbed = m->dirty = true;
-            return;
-        }
-    }
     bool changed_focus = press && p && p != m->active;
     if (changed_focus) mux_set_focus(m, p);
     else if (press && p) mux_floats_on_pane_focus(m, p);
-    if (!p || (p != m->active && !(pick.source && pick.grabbed))) return;
-    if (!pick.source && (row < p->row || row >= p->row + p->rows)) return; /* its name bar is not the program's */
+    if (!p || p != m->active) return;
+    if (row < p->row || row >= p->row + p->rows) return; /* its name bar is not the program's */
     /* Ctrl-click on a web address opens it, whatever the program asked of
      * the mouse; its release goes with it */
     if (release && m->link_click) {
         m->link_click = false;
         return;
     }
-    (void)mux_viewport_mouse(m, p, b, row, col, release, changed_focus, &pick);
+    (void)mux_viewport_mouse(m, p, b, row, col, release, changed_focus, false);
 }
 
 static void flush_keys(struct mux *m) {
@@ -191,6 +146,8 @@ void mux_to_pane(struct mux *m, const unsigned char *b, size_t n) {
         bool focus_report = n == 3 && b[0] == 0x1b && b[1] == '[' && (b[2] == 'I' || b[2] == 'O');
         bool mouse_report = n > 3 && b[0] == 0x1b && b[1] == '[' && (b[2] == '<' || b[2] == 'M');
         if (!focus_report && !mouse_report) {
+            if (m->active->display_mode == BM_DMODE_LOWER_LEFT && m->active->cursor_follow_pan)
+                m->active->keystroke_pan_pending = true;
             bool prev = m->active->prompt_empty;
             for (size_t i = 0; i < n; i++) {
                 if (b[i] == '\r' || b[i] == '\n' || b[i] == 0x03) m->active->prompt_empty = true;
@@ -272,7 +229,7 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
         bool was_latched = m->help_ui.latched;
         int was_page = m->help_ui.latched_page;
         int rc = mux_command(m, (unsigned char)key);
-        if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_SCENE && m->fl != FL_SPEED && m->prompt == PROMPT_NONE) {
+        if (keep_help && m->fl != FL_MANAGER && m->fl != FL_JUMP && m->fl != FL_SPEED && m->prompt == PROMPT_NONE) {
             m->help = true;
             m->help_ui.latched = was_latched;
             m->help_ui.latched_page = was_page;

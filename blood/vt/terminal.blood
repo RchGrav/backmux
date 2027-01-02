@@ -447,7 +447,8 @@ pub fn Terminal.clear_scrollback(mut t: Terminal) {
             t.sink.kitty_last_pruned = t.primary.evicted_rows
         }
     }
-    t.primary.scroll_offset = 0u64
+    let sb_after: u64 = t.primary.scrollback_len()
+    if t.primary.scroll_offset > sb_after { t.primary.scroll_offset = sb_after }
     t.primary.invalidate_row_cache()
     t.primary.all_dirty = false
     t.primary.mark_all_dirty()
@@ -726,6 +727,11 @@ pub fn Terminal.row_key(t: Terminal, row: u64) -> RowKey {
 
 pub fn Terminal.row_wrapped(t: Terminal, row: u64) -> bool {
     active_viewport_meta(t, row).is_wrapped()
+}
+
+pub fn Terminal.scrollback_row_wrapped(t: Terminal, sb_row: u64) -> bool {
+    if sb_row >= t.primary.scrollback_len() { return false }
+    t.primary.row_meta(sb_row).is_wrapped()
 }
 
 pub fn Terminal.is_dirty(t: Terminal, row: u64) -> bool {

@@ -1,20 +1,7 @@
 #pragma once
 #ifndef BACKMUX_CONSOLE_MUX_H
 #define BACKMUX_CONSOLE_MUX_H
-/* console/mux.h - the compositor: pane composition and floating windows,
- * shared by the mux_*.c files (each says what it holds).
- *
- * A single process uses plain attach (attach.c) until a compositor command
- * is requested. Ctrl-Space r opens the Record Manager; Ctrl-Space c opens
- * chat; Ctrl-Space ? opens keyboard help. The compositor returns to plain
- * attach when one pane remains with no floating window, zoom, or arrows
- * that select or move after the prefix.
- *
- * Panes live on a map of zones, windows and quads (mux_map.h,
- * docs/map-spec.md): each has one home quad and fills the free quads of its
- * window by the window's H or V setting. The screen shows 2 by 2 quads, or
- * more as chosen (mux_view.c), and moves inside one zone half a window at a
- * time. */
+/* mux.h - compositor state and internal pane/window declarations. */
 #include "backmux/config.h"
 #include "mux_service.h"
 #include "backmux/types.h"
@@ -31,6 +18,7 @@
 #include "mux_panel.h"
 #include "mux_settings.h"
 #include "mux_viewport.h"
+#include "mux_display_mode.h"
 #include "motion.h"
 #define MUX_FRAME_MS MOTION_FRAME_MS
 #define MUX_LOOK_MS 250      /* fallback chat/inbox refresh without OS dir watches */
@@ -83,11 +71,14 @@ struct pane {
     int order;    /* its place in the base's reading order (a stable sort by name) */
     int saved;    /* its home in the layout last saved or loaded, -1 none: where it goes back to */
     unsigned char rx_hdr[CONSOLE_FRAME_HEADER_LEN], rx_size_buf[CONSOLE_SIZE_PAYLOAD_LEN];
-    uint8_t rx_hdr_used, rx_size_used;
+    uint8_t rx_hdr_used, rx_size_used, display_mode, user_display_mode;
     uint16_t rx_rem, committed_rows, committed_cols, proposed_rows, proposed_cols, pan_right, pan_up;
+    uint16_t logical_cols, logical_rows, vis_cursor_row, vis_cursor_col;
     uint32_t size_epoch, size_rev, size_req_id, proposed_epoch;
+    uint64_t projector;
     int64_t pan_bar_until;
     bool pane_v2, pane_v2_decided, rx_is_size, size_controller, size_fixed, pan_drag_v, pan_drag_h;
+    bool user_logical_size, auto_llm_mode, record_is_agent, cursor_follow_pan, keystroke_pan_pending, vis_cursor_visible;
 };
 
 static inline const char *mux_pane_harness(const struct pane *p) {
@@ -97,7 +88,7 @@ static inline const char *mux_pane_harness(const struct pane *p) {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_SCENE, FL_SPEED, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_SPEED, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF, FL_PREFIX };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -156,7 +147,7 @@ struct mux {
     struct bm_todo *todo;
     struct float_win todo_win;
     struct bm_web *web;
-    struct float_win web_win, records_win;
+    struct float_win web_win, records_win, ratio_win;
     bool records_background; /* Retain the list while shelved or the pane has focus. */
     struct bm_launcher *launcher;
     struct float_win launcher_win;
@@ -184,7 +175,7 @@ struct mux {
     struct pane *active;   /* the pane keys go to */
     struct mux_play *play; /* a pane showing its recording (mux_play.c); NULL when every pane is live */
     struct { struct pane *pane; int row, col, end_row, end_col; struct backmux_snapshot snap;
-             struct bm_live_rows *rows; uint8_t *wraps; bool replaced; } copying;
+             struct bm_live_rows *rows; uint8_t *wraps; uint16_t *gutter, *content_end; bool replaced; } copying;
     struct mux_scroll *scroll; /* a pane showing its scrollback (mux_scroll.c); NULL when none is */
     /* the pane being moved a place at a time, and the pane it last pushed
      * off its saved home: that one goes back when the mover moves on */
@@ -257,8 +248,7 @@ struct mux {
     size_t in_cur; /* where typing goes in in (mux_field.h) */
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
-    void *presenter;
-    struct mux_scene scene;
+    struct pane *mouse_grab[3]; /* PTY mouse-mode drag grab owner per button (0..2) */
     bool output_failed;
     int trows, tcols;
     struct bm_feedback *feedback;
@@ -400,6 +390,7 @@ int mux_play_search_fd(struct mux *m);
 int mux_manager_search_fd(struct mux *m);
 bool mux_play_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_play_tick(struct mux *m);
+void mux_play_draw_overlay(struct mux *m, struct comp_want *want);
 bool mux_play_blit(struct mux *m, const struct pane *p);
 bool mux_play_on(const struct mux *m, const struct pane *p);
 void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want *want);
@@ -453,6 +444,7 @@ struct pane *mux_pane_open(const char *id, const char *name, const char *sock, i
 struct pane *mux_pane_over(const char *id, const char *name, const char *sock, int fd, int w, int rows, int cols,
                            int refusal_ms, const char **why, bool *busy);
 void mux_pane_identify(struct mux *m, struct pane *p);
+void mux_pane_refresh_foreground(struct mux *m, struct pane *p);
 struct pane *mux_pane_for_record(const struct mux *m, const char *id);
 void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);

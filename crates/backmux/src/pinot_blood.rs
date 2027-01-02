@@ -15,6 +15,7 @@ pub struct BloodCenterOutHit {
 /// Live Pinot v8 session driven by `blood/vt` (all 6 hooks active) + `blood/pinot`.
 pub struct BloodPinotSession {
     handle: u64,
+    pending_pty_bytes: u64,
 }
 
 unsafe impl Send for BloodPinotSession {}
@@ -22,16 +23,24 @@ unsafe impl Send for BloodPinotSession {}
 impl BloodPinotSession {
     pub fn new(rows: u16, cols: u16, is_pty: bool) -> Self {
         let handle = unsafe { blood_ffi::bm_blood_pinot_session_new(rows.max(1), cols.max(1), is_pty) };
-        Self { handle }
+        Self {
+            handle,
+            pending_pty_bytes: 0,
+        }
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
         if self.handle == 0 || bytes.is_empty() {
             return;
         }
+        self.pending_pty_bytes = self.pending_pty_bytes.saturating_add(bytes.len() as u64);
         unsafe {
             let _ = blood_ffi::bm_blood_pinot_session_feed(self.handle, bytes.as_ptr(), bytes.len());
         }
+    }
+
+    pub fn take_pending_pty_bytes(&mut self) -> u64 {
+        std::mem::take(&mut self.pending_pty_bytes)
     }
 
     pub fn resize(&mut self, rows: u16, cols: u16) {
@@ -174,6 +183,8 @@ impl BloodPinotSession {
         session: u64,
         index: u32,
         base: u32,
+        min_beat: u64,
+        max_beat: u64,
         promote_spare: bool,
         clear_beats: bool,
     ) -> Option<Vec<u8>> {
@@ -184,6 +195,8 @@ impl BloodPinotSession {
                 session,
                 index,
                 base,
+                min_beat,
+                max_beat,
                 seal_flags,
                 ptr,
                 len,

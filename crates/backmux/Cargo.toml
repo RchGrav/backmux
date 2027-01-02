@@ -49,7 +49,7 @@ web = [
 ]
 monty = ["api-core"]
 fx = ["weather"]
-weather = ["http"]
+weather = []
 player = ["th/player"]
 holder-tls = ["dep:rustls", "dep:rustls-pki-types"]
 http = ["holder-tls", "dep:tokio-rustls", "dep:reqwest", "dep:tokio", "dep:time", "dep:ring", "dep:x509-parser"]

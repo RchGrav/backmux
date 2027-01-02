@@ -106,3 +106,134 @@ test "Mode 1 single-connection lock, Mode 2 lower-left full-scrollback pinning, 
     assert frame1.len() > 16u64 && frame1[0..8] == "\x1b[?2026h"
     assert pres.present(v3_narrow.lines).len() == 0u64
 }
+
+priv fn make_test_grid(rows: u64, cols: u64) -> Vec<backmux.screen.CBackmuxCell> {
+    let blank: backmux.screen.CBackmuxCell = backmux.screen.CBackmuxCell {
+        ch: 32u32, marks: 0u32, width: 1u8, attrs: 0u8,
+        flags: backmux.screen.CELL_FG_DEFAULT | backmux.screen.CELL_BG_DEFAULT,
+        fg_r: 240u8, fg_g: 240u8, fg_b: 240u8,
+        bg_r: 0u8, bg_g: 0u8, bg_b: 0u8, fg_idx: 0u8, bg_idx: 0u8, link: 0u16,
+    }
+    Vec.filled<backmux.screen.CBackmuxCell>(rows * cols, blank)
+}
+
+priv fn put_test_str(mut grid: Vec<backmux.screen.CBackmuxCell>, cols: u64, row: u64, text: str, fg_idx: u8, bg_idx: u8) {
+    let pos: u64 = 0u64
+    let col: u64 = 0u64
+    while pos < text.len() && col < cols {
+        let cp: u32 = std.text.scalar_at(text, pos)
+        let d: std.text.Decoded = std.text.decode_char_bounded(text, pos, text.len())
+        pos += if d.len == 0u64 { 1u64 } else { d.len }
+        let c: backmux.screen.CBackmuxCell = grid[row * cols + col]
+        c.ch = cp
+        if fg_idx > 0u8 {
+            c.flags = (c.flags & (0xFFu8 ^ backmux.screen.CELL_FG_DEFAULT)) | backmux.screen.CELL_FG_INDEXED
+            c.fg_idx = fg_idx
+        }
+        if bg_idx > 0u8 {
+            c.flags = (c.flags & (0xFFu8 ^ backmux.screen.CELL_BG_DEFAULT)) | backmux.screen.CELL_BG_INDEXED
+            c.bg_idx = bg_idx
+        }
+        grid[row * cols + col] = c
+        col += 1u64
+    }
+}
+
+priv fn row_as_str(cells: [backmux.screen.CBackmuxCell], row: u64, cols: u64) -> str {
+    let out: str = ""
+    let c: u64 = 0u64
+    while c < cols {
+        let cp: u32 = cells[row * cols + c].ch
+        out.push(std.text.from_scalar(if cp == 0u32 { 32u32 } else { cp }))
+        c += 1u64
+    }
+    out
+}
+
+test "default display mode routing: regular shell Mode 1, LLM client auto Mode 3 @ 160x48, user overrides" {
+    let sh: ResolvedPaneMode = resolve_default_display_mode(false, DISPLAY_MODE_AUTO, 0u16, 0u16, 0u16, 0u16, 90u16, 30u16)
+    assert sh.mode == DISPLAY_MODE_VIEWPORT && !sh.lock_pty_size && sh.target_pty_cols == 90u16 && sh.target_pty_rows == 30u16
+
+    let llm: ResolvedPaneMode = resolve_default_display_mode(true, DISPLAY_MODE_AUTO, 0u16, 0u16, 0u16, 0u16, 78u16, 28u16)
+    assert llm.mode == DISPLAY_MODE_BEHAVIORAL && llm.lock_pty_size && llm.target_pty_cols == 160u16 && llm.target_pty_rows == 48u16
+
+    let llm_custom: ResolvedPaneMode = resolve_default_display_mode(true, DISPLAY_MODE_AUTO, 200u16, 60u16, 160u16, 48u16, 78u16, 28u16)
+    assert llm_custom.mode == DISPLAY_MODE_BEHAVIORAL && llm_custom.target_pty_cols == 200u16 && llm_custom.target_pty_rows == 60u16
+
+    let llm_m1: ResolvedPaneMode = resolve_default_display_mode(true, DISPLAY_MODE_VIEWPORT, 0u16, 0u16, 160u16, 48u16, 78u16, 28u16)
+    assert llm_m1.mode == DISPLAY_MODE_VIEWPORT && !llm_m1.lock_pty_size && llm_m1.target_pty_cols == 78u16
+
+    let sh_m2: ResolvedPaneMode = resolve_default_display_mode(false, DISPLAY_MODE_LOWER_LEFT, 140u16, 40u16, 160u16, 48u16, 78u16, 28u16)
+    assert sh_m2.mode == DISPLAY_MODE_LOWER_LEFT && sh_m2.lock_pty_size && sh_m2.target_pty_cols == 140u16 && sh_m2.target_pty_rows == 40u16
+}
+
+test "Mode 3 cell projector: hanging gutters + copy-seam strip, spatial collapse/expand/ellipsis, live prompt wrap & mouse inversion" {
+    let rows: u64 = 10u64
+    let cols: u64 = 160u64
+    let grid: Vec<backmux.screen.CBackmuxCell> = make_test_grid(rows, cols)
+    let wraps: Vec<u8> = Vec.filled<u8>(rows, 0u8)
+
+    // Row 0: styled bullet item (hanging gutter = 4)
+    let bullet: str = "  - alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"
+    put_test_str(mut grid, cols, 0u64, bullet, 0u8, 0u8)
+    // Row 6: top rule of framed chatbox
+    let rule: str = ""
+    let k: u64 = 0u64
+    while k < 160u64 { rule.push("\u{2500}"); k += 1u64 }
+    put_test_str(mut grid, cols, 6u64, rule, 244u8, 0u8)
+    // Row 7: long active user prompt typed past 50 cols (cursor at col 70!)
+    let prompt: str = "> Please refactor the display mode projection engine across every split pane cleanly"
+    put_test_str(mut grid, cols, 7u64, prompt, 0u8, 0u8)
+    // Row 8: bottom rule
+    put_test_str(mut grid, cols, 8u64, rule, 244u8, 0u8)
+    // Row 9: spatial status bar with repeating spaces and right-pinned model badge
+    let status: str = "esc to cancel"
+    let sp: u64 = 0u64
+    while sp < 130u64 { status.push(" "); sp += 1u64 }
+    status.push("Gemini Carbon")
+    put_test_str(mut grid, cols, 9u64, status, 250u8, 236u8)
+
+    // 1. Narrowing 160 -> 48 cols
+    let p: PaneProjector = PaneProjector.new()
+    p.project_mode3(grid.view_of(), 10u16, 160u16, wraps.view_of(), PROJ_FLAG_CURSOR_VISIBLE, 7u16, 70u16, 10u16, 48u16)
+    // Verify hanging-gutter continuation row + exact copy-seam reassembly!
+    assert p.row_wraps[1u64] == 1u8 && p.row_gutter[1u64] == 4u16
+    let reassembled: str = ""
+    let vr: u64 = 0u64
+    while vr < 4u64 && (vr == 0u64 || p.row_wraps[vr] == 1u8) {
+        let start_c: u64 = if vr > 0u64 && p.row_wraps[vr] == 1u8 { p.row_gutter[vr].to_u64() } else { 0u64 }
+        let end_c: u64 = p.row_content_end[vr].to_u64()
+        let c: u64 = start_c
+        while c < end_c {
+            reassembled.push(std.text.from_scalar(p.cells[vr * 48u64 + c].ch))
+            c += 1u64
+        }
+        vr += 1u64
+    }
+    assert reassembled == bullet
+
+    // Verify bottom spatial status bar slid `Gemini Carbon` inward intact without truncation!
+    let bot_line: str = row_as_str(p.cells.view_of(), 9u64, 48u64)
+    assert bot_line[0..13] == "esc to cancel"
+    assert bot_line[35..48] == "Gemini Carbon"
+
+    // Verify live user prompt wrapped across 2 folds with prompt gutter 2 and cursor on-screen!
+    assert p.cursor_visible
+    let cur_vis_r: u64 = p.cursor_row.to_u64()
+    let cur_vis_c: u64 = p.cursor_col.to_u64()
+    assert cur_vis_r < 9u64 && cur_vis_c < 48u64
+    assert p.row_wraps[cur_vis_r] == 1u8 && p.row_gutter[cur_vis_r] == 2u16
+    // Verify O(1) mouse hit-test inversion on the wrapped cursor cell maps back to (7, 70)!
+    assert p.map_mouse(p.cursor_row.to_i32(), p.cursor_col.to_i32()) == .Some((7u16, 70u16))
+
+    // 2. Widening 160 -> 200 cols: spatial status bar expands fill style so right cluster stays flush at col 199!
+    p.project_mode3(grid.view_of(), 10u16, 160u16, wraps.view_of(), PROJ_FLAG_CURSOR_VISIBLE, 7u16, 70u16, 10u16, 200u16)
+    let wide_line: str = row_as_str(p.cells.view_of(), 9u64, 200u64)
+    assert wide_line[0..13] == "esc to cancel"
+    assert wide_line[187..200] == "Gemini Carbon"
+    assert p.cells[9u64 * 200u64 + 100u64].bg_idx == 236u8
+
+    // 3. Extreme narrowing (10 cols): left-priority ellipsis `…`
+    let ell_row: VisualRow = project_spatial_cells_row(grid.view_of(), 9u64, 160u64, 10u64)
+    assert ell_row.cells[9u64].ch == 0x2026u32
+}

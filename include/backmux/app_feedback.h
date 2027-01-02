@@ -19,7 +19,6 @@ struct bm_pointer_step {
 };
 
 struct bm_feedback *bm_feedback_new(void);
-struct bm_paint;
 void bm_feedback_free(struct bm_feedback *);
 void bm_feedback_view(struct bm_feedback *, const char *id, int64_t now);
 bool bm_feedback_queue(struct bm_feedback *, const char *action, int x, int y,
@@ -31,6 +30,6 @@ int64_t bm_feedback_due(const struct bm_feedback *, int64_t now);
 struct bm_pointer_step bm_feedback_tick(struct bm_feedback *, int64_t now, int speed);
 struct bm_pointer_step bm_feedback_cancel(struct bm_feedback *);
 void bm_feedback_draw(struct bm_feedback *, struct backmux_cell *frame, int rows, int cols,
-                      int pane_rows, const struct bm_feedback_pane *panes, size_t count, int64_t now, bool animate, struct bm_paint *paint);
+                      int pane_rows, const struct bm_feedback_pane *panes, size_t count, int64_t now, bool animate);
 bool bm_feedback_restore(const struct bm_feedback *, struct backmux_cell *frame, int rows,
                          int cols, uint16_t *x, uint16_t *y);

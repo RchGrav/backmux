@@ -302,6 +302,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                     cols, rows, BACKMUX_TERM_MAX_DIM);
             return BACKMUX_EXIT_USAGE;
         }
+        if (!cols) {
+            extern bool backmux_default_llm_launch_size(const char *, char *const *, int, int *, int *);
+            (void)backmux_default_llm_launch_size(backmux_console_home(), argv, argc, &cols, &rows);
+        }
         if (!cols && !tail) {
             int saved = backmux_saved_detach_size(inv, &cols, &rows);
             if (saved < 0) return BACKMUX_EXIT_USAGE;

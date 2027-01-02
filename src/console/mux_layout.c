@@ -50,12 +50,11 @@ void mux_go_alt(struct mux *m) {
         comp_begin(m->comp, NULL);
         if (snap) {
             comp_blit(m->comp, snap, 0, 0, snap->rows, snap->cols);
-            comp_bind_screen(m->comp, f->scr, id, snap);
             want.cursor_row = snap->cursor_row;
             want.cursor_col = snap->cursor_col;
             want.cursor_visible = snap->modes.cursor_visible;
         }
-        if (mux_present_plain(m, &want) != 0) m->output_failed = true;
+        if (comp_write(m->comp, &want, STDOUT_FILENO) != 0) m->output_failed = true;
     }
     backmux_console_leave_inline();
     comp_invalidate(m->comp);

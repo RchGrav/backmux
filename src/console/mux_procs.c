@@ -13,15 +13,17 @@
 
 /* Refresh a live pane's foreground program/agent via OS process queries only,
  * performing zero store disk reads when store directories are unchanged. */
-static void refresh_pane_foreground(struct mux *m, struct pane *p) {
+void mux_pane_refresh_foreground(struct mux *m, struct pane *p) {
     if (!p || p->ended || p->machine[0] || p->interface || p->pid <= 1) return;
     char prev_prog[sizeof(p->program)], prev_agent[sizeof(p->agent)];
     memcpy(prev_prog, p->program, sizeof(prev_prog));
     memcpy(prev_agent, p->agent, sizeof(prev_agent));
     char agent[AGENT_NAME_MAX] = "";
-    if (backmux_agent_in_foreground(-1, p->pid, agent, sizeof(agent)) && agent[0]) {
+    bool found = backmux_agent_in_foreground(-1, p->pid, agent, sizeof(agent)) && agent[0];
+    if (found) {
         snprintf(p->agent, sizeof(p->agent), "%s", agent);
-    } else if (!p->agent[0]) {
+    } else if (!p->record_is_agent) {
+        p->agent[0] = '\0';
         pid_t fg = 0;
         char **argv = NULL;
         int argc = 0;
@@ -33,7 +35,12 @@ static void refresh_pane_foreground(struct mux *m, struct pane *p) {
         }
         backmux_free_argv_alloc(argv, argc);
     }
-    if (strcmp(prev_prog, p->program) != 0 || strcmp(prev_agent, p->agent) != 0) m->dirty = true;
+    if (strcmp(prev_agent, p->agent) != 0) {
+        mux_pane_sync_display_mode(m, p, NULL);
+        m->dirty = true;
+    } else if (strcmp(prev_prog, p->program) != 0) {
+        m->dirty = true;
+    }
 }
 
 /* Whether a record's process runs now. A console's broker and program must
@@ -224,7 +231,7 @@ void mux_refresh_stats(struct mux *m) {
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i]) {
             if (store_changed || m->base[i]->pid <= 0) mux_pane_identify(m, m->base[i]);
-            else refresh_pane_foreground(m, m->base[i]);
+            else mux_pane_refresh_foreground(m, m->base[i]);
             mux_pane_load(m->base[i], m->now);
         }
     if (m->n_tty != prev_tty || m->n_scroll != prev_scroll || m->n_ended != prev_ended ||

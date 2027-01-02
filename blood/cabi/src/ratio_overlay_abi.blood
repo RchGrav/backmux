@@ -1,0 +1,323 @@
+/// C11 ABI exports for the FluiTTY 3-byte signed `i24` 16-beat (`1.0 s`) PTY-vs-FluiTTY
+/// differential stream and 60fps 1-second-delayed sliding-window diagnostic player overlay.
+namespace backmux.cabi
+
+priv const BEAT_NS: u64 = 62_500_000u64
+
+pub struct ChunkRawSecs {
+    pub chunk_idx: u32,
+    pub byte_len: u64,
+    pub base_sec: u64,
+    pub secs: Vec<u64>,
+}
+
+pub struct BloodRatioOverlay {
+    pub chunks: Vec<ChunkRawSecs>,
+    pub diff_i24: Vec<i32>,
+    pub diff_byte_len: u64,
+    pub diff_tail_raw: u32,
+    pub has_diff16: bool,
+    pub timeline: fluitty.RatioOverlayTimeline,
+    pub dirty: bool,
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct CRatioOverlaySample {
+    pub sec_flt: u64 = 0u64,
+    pub sec_pty: u64 = 0u64,
+    pub min_flt: u64 = 0u64,
+    pub min_pty: u64 = 0u64,
+    pub tot_flt: u64 = 0u64,
+    pub tot_pty: u64 = 0u64,
+    pub sec_ratio_pct: u16 = 100u16,
+    pub min_ratio_pct: u16 = 100u16,
+    pub tot_ratio_pct: u16 = 100u16,
+    pub gauge_subcells: i16 = 0i16,
+    pub has_diff16: u32 = 0u32,
+    pub pad: u32 = 0u32,
+}
+
+priv fn read_u64_le_at(src: [u8], off: u64) -> u64 {
+    src[off].to_u64()
+        | (src[off + 1u64].to_u64() << 8u64)
+        | (src[off + 2u64].to_u64() << 16u64)
+        | (src[off + 3u64].to_u64() << 24u64)
+        | (src[off + 4u64].to_u64() << 32u64)
+        | (src[off + 5u64].to_u64() << 40u64)
+        | (src[off + 6u64].to_u64() << 48u64)
+        | (src[off + 7u64].to_u64() << 56u64)
+}
+
+priv fn read_varint_opt(src: [u8], mut pos: u64) -> Option<u64> {
+    let val: u64 = 0u64
+    let shift: u64 = 0u64
+    while pos < src.len() {
+        let b: u8 = src[pos]
+        pos += 1u64
+        val = val | ((b & 0x7Fu8).to_u64() << shift)
+        if (b & 0x80u8) == 0u8 {
+            return .Some(val)
+        }
+        shift += 7u64
+        if shift >= 64u64 {
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn parse_chunk_raw_secs(chunk_idx: u32, data: [u8]) -> Option<ChunkRawSecs> {
+    if data.len() < 48u64 { return .None }
+    let m: [u8; 7] = [80u8, 78u8, 67u8, 72u8, 48u8, 48u8, 56u8]
+    let mi: u64 = 0u64
+    while mi < 7u64 {
+        if data[mi] != m[mi] { return .None }
+        mi += 1u64
+    }
+    let n: u64 = data.len()
+    let has_pnbm: bool = n >= 55u64
+        && data[n - 4u64] == 80u8
+        && data[n - 3u64] == 78u8
+        && data[n - 2u64] == 66u8
+        && data[n - 1u64] == 77u8
+
+    let chunk_ns: u64 = 0u64
+    let owned_body: Vec<u8> = Vec.new<u8>()
+    let body: [u8] = if has_pnbm {
+        let dec_opt: Option<backmux.pinot.DecodedChunk> = try {
+            .Some(backmux.pinot.decode_pnch008(data)?)
+        } catch {
+            backmux.pinot.Error { .. } => .None,
+        }
+        match dec_opt {
+            .Some(dec) => {
+                chunk_ns = dec.header.ns
+                owned_body = dec.body
+                owned_body.view_of()
+            }
+            .None => return .None,
+        }
+    } else {
+        if (data[7u64] & 2u8) != 0u8 { return .None }
+        chunk_ns = read_u64_le_at(data, 24u64)
+        data[48..n]
+    }
+
+    let first_beat: u64 = chunk_ns / BEAT_NS
+    let base_sec: u64 = first_beat >> 4u64
+    let secs: Vec<u64> = Vec.new<u64>()
+    let pos: u64 = 0u64
+    while pos < body.len() {
+        let frame_start: u64 = pos
+        let flen: u64 = match read_varint_opt(body, mut pos) {
+            .Some(v) => v,
+            .None => break,
+        }
+        if pos + flen > body.len() { break }
+        let hdr_bytes: u64 = pos - frame_start
+        let inner_pos: u64 = 0u64
+        let delta_beat: u64 = match read_varint_opt(body[pos..pos + flen], mut inner_pos) {
+            .Some(v) => v,
+            .None => {
+                pos += flen
+                continue
+            }
+        }
+        let abs_beat: u64 = first_beat + delta_beat
+        let sec_idx: u64 = abs_beat >> 4u64
+        let rel_sec: u64 = if sec_idx >= base_sec { sec_idx - base_sec } else { 0u64 }
+        let need: u64 = rel_sec + 1u64
+        if secs.len() < need {
+            secs.reserve(need - secs.len())
+            while secs.len() < need {
+                secs.push(0u64)
+            }
+        }
+        secs[rel_sec] += hdr_bytes + flen
+        pos += flen
+    }
+
+    .Some(ChunkRawSecs {
+        chunk_idx,
+        byte_len: data.len(),
+        base_sec,
+        secs: move secs,
+    })
+}
+
+priv fn rebuild_overlay_timeline(mut st: BloodRatioOverlay) {
+    if !st.dirty { return }
+    let max_sec: u64 = st.diff_i24.len()
+    let ci0: u64 = 0u64
+    while ci0 < st.chunks.len() {
+        let end_sec: u64 = st.chunks[ci0].base_sec + st.chunks[ci0].secs.len()
+        if end_sec > max_sec { max_sec = end_sec }
+        ci0 += 1u64
+    }
+    let flt_sec: Vec<u64> = Vec.filled<u64>(max_sec, 0u64)
+    let ci: u64 = 0u64
+    while ci < st.chunks.len() {
+        let base: u64 = st.chunks[ci].base_sec
+        let si: u64 = 0u64
+        while si < st.chunks[ci].secs.len() {
+            flt_sec[base + si] += st.chunks[ci].secs[si]
+            si += 1u64
+        }
+        ci += 1u64
+    }
+    let eff_diff: [i32] = if st.has_diff16 { st.diff_i24.view_of() } else { [] }
+    st.timeline = fluitty.RatioOverlayTimeline.from_raw_and_i24(flt_sec.view_of(), eff_diff)
+    st.dirty = false
+}
+
+@export("bm_blood_ratio_overlay_new")
+pub fn c_ratio_overlay_new() -> u64 {
+    let empty: [u64] = []
+    let empty_d: [i32] = []
+    let st: BloodRatioOverlay = BloodRatioOverlay {
+        chunks: Vec.new<ChunkRawSecs>(),
+        diff_i24: Vec.new<i32>(),
+        diff_byte_len: 0u64,
+        diff_tail_raw: 0u32,
+        has_diff16: false,
+        timeline: fluitty.RatioOverlayTimeline.from_raw_and_i24(empty, empty_d),
+        dirty: false,
+    }
+    match std.hot.try_box_new_shared(move st) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_blood_ratio_overlay_free")
+pub fn c_ratio_overlay_free(h: u64) {
+    if h != 0u64 { let _ = std.hot.try_box_drop<BloodRatioOverlay>(h) }
+}
+
+@export("bm_blood_ratio_overlay_reset")
+pub fn c_ratio_overlay_reset(h: u64) {
+    if h == 0u64 { return }
+    let _ = std.hot.try_with_box_mut<BloodRatioOverlay, i32>(h, |mut st| {
+        st.chunks.clear()
+        st.diff_i24.clear()
+        st.diff_byte_len = 0u64
+        st.diff_tail_raw = 0u32
+        st.has_diff16 = false
+        st.dirty = true
+        0i32
+    })
+}
+
+/// Ingest or update one `PNCH008` chunk (sealed or live unsealed).
+/// Cached per `(chunk_idx, byte_len)` so unchanged chunks cost `O(1)` (`0` decompressions).
+@export("bm_blood_ratio_overlay_ingest_chunk")
+pub fn c_ratio_overlay_ingest_chunk(h: u64, chunk_idx: u32, chunk_bytes: [u8]) -> i32 {
+    if h == 0u64 || chunk_bytes.len() < 48u64 { return -1i32 }
+    std.hot.try_with_box_mut<BloodRatioOverlay, i32>(h, |mut st| {
+        let i: u64 = 0u64
+        while i < st.chunks.len() {
+            if st.chunks[i].chunk_idx == chunk_idx && st.chunks[i].byte_len == chunk_bytes.len() {
+                return 0i32
+            }
+            i += 1u64
+        }
+        let parsed: ChunkRawSecs = match parse_chunk_raw_secs(chunk_idx, chunk_bytes) {
+            .Some(c) => c,
+            .None => return -1i32,
+        }
+        let k: u64 = 0u64
+        while k < st.chunks.len() {
+            if st.chunks[k].chunk_idx == chunk_idx {
+                st.chunks[k] = move parsed
+                st.dirty = true
+                return 0i32
+            }
+            k += 1u64
+        }
+        st.chunks.push(move parsed)
+        st.dirty = true
+        0i32
+    }) ?? -1i32
+}
+
+/// Ingest 3-byte signed `i24` 16-beat (`1.0 s`) differential records from `<origin>.diff16`.
+/// Appends only newly grown 3-byte records when `diff16_bytes` grows monotonically.
+@export("bm_blood_ratio_overlay_set_diff16")
+pub fn c_ratio_overlay_set_diff16(h: u64, has_file: bool, diff16_bytes: [u8]) -> i32 {
+    if h == 0u64 { return -1i32 }
+    std.hot.try_with_box_mut<BloodRatioOverlay, i32>(h, |mut st| {
+        if !has_file {
+            if st.has_diff16 {
+                st.diff_i24.clear()
+                st.diff_byte_len = 0u64
+                st.has_diff16 = false
+                st.dirty = true
+            }
+            return 0i32
+        }
+        let usable_len: u64 = (diff16_bytes.len() / 3u64) * 3u64
+        let tail_raw: u32 = if usable_len >= 3u64 {
+            diff16_bytes[usable_len - 3u64].to_u32()
+                | (diff16_bytes[usable_len - 2u64].to_u32() << 8u32)
+                | (diff16_bytes[usable_len - 1u64].to_u32() << 16u32)
+        } else {
+            0u32
+        }
+        if st.has_diff16 && usable_len == st.diff_byte_len && tail_raw == st.diff_tail_raw {
+            return 0i32
+        }
+        if !st.has_diff16 || usable_len <= st.diff_byte_len {
+            st.diff_i24.clear()
+            st.diff_byte_len = 0u64
+        }
+        let pos: u64 = st.diff_byte_len
+        while pos + 3u64 <= usable_len {
+            let v: i32 = try {
+                fluitty.read_i24_le(diff16_bytes, mut pos)?
+            } catch {
+                fluitty.FluittyError.InvalidMagic
+                | fluitty.FluittyError.Truncated
+                | fluitty.FluittyError.CorruptPayload
+                | fluitty.FluittyError.OutOfRange => return -1i32,
+            }
+            st.diff_i24.push(v)
+        }
+        st.diff_byte_len = usable_len
+        st.diff_tail_raw = tail_raw
+        st.has_diff16 = true
+        st.dirty = true
+        0i32
+    }) ?? -1i32
+}
+
+/// Evaluate the 60fps 1-second-delayed sliding-window diagnostic overlay at `rel_ns` (`0..total_ns`).
+@export("bm_blood_ratio_overlay_sample")
+pub fn c_ratio_overlay_sample(
+    h: u64,
+    rel_ns: u64,
+    total_ns: u64,
+    mut out_sample: CRatioOverlaySample,
+) -> i32 {
+    out_sample = CRatioOverlaySample {}
+    if h == 0u64 { return -1i32 }
+    std.hot.try_with_box_mut<BloodRatioOverlay, i32>(h, |mut st| {
+        rebuild_overlay_timeline(mut st)
+        let f: fluitty.RatioOverlayFrame = st.timeline.sample_at_ns(rel_ns, total_ns)
+        out_sample = CRatioOverlaySample {
+            sec_flt: f.sec_flt,
+            sec_pty: f.sec_pty,
+            min_flt: f.min_flt,
+            min_pty: f.min_pty,
+            tot_flt: f.tot_flt,
+            tot_pty: f.tot_pty,
+            sec_ratio_pct: f.sec_ratio_pct.to_u16(),
+            min_ratio_pct: f.min_ratio_pct.to_u16(),
+            tot_ratio_pct: f.tot_ratio_pct.to_u16(),
+            gauge_subcells: f.gauge_subcells.to_i16(),
+            has_diff16: if st.has_diff16 { 1u32 } else { 0u32 },
+            pad: 0u32,
+        }
+        0i32
+    }) ?? -1i32
+}

@@ -237,7 +237,7 @@ fn run_blood(w: &Workload) -> BenchResult {
     assert!(sess.verify_replay(), "Blood lossless PinotPlayer replay failed on {}", w.name);
 
     let canon_chunk = sess
-        .seal_canonical_chunk(1, 0, 0, false, false)
+        .seal_canonical_chunk(1, 0, 0, 0, u64::MAX, false, false)
         .expect("Blood canonical PNCH008 chunk");
     let secs = t0.elapsed().as_secs_f64().max(1e-6);
 

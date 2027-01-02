@@ -69,7 +69,6 @@ pub mod vault;
 pub mod web;
 #[cfg(feature = "web")]
 pub mod web_panel;
-#[cfg(feature = "weather")]
 mod weather;
 
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).

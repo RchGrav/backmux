@@ -1,0 +1,148 @@
+/// C11 ABI exports for Blood Receiving-Side Display Modes (`backmux.receiver`):
+/// - Default client-type mode routing (Regular -> Mode 1, LLM harness -> Mode 3 @ 160x48)
+/// - Reusable `PaneProjector` handle for Mode 3 cell projection, live prompt cursor wrap,
+///   O(1) mouse coordinate inversion, and copy-seam hanging-gutter metadata.
+namespace backmux.cabi
+
+@export("bm_blood_resolve_display_mode")
+pub fn c_resolve_display_mode(
+    is_llm_harness: bool,
+    user_mode_override: u8,
+    user_cols: u16,
+    user_rows: u16,
+    default_llm_cols: u16,
+    default_llm_rows: u16,
+    viewport_cols: u16,
+    viewport_rows: u16,
+) -> backmux.receiver.ResolvedPaneMode {
+    backmux.receiver.resolve_default_display_mode(
+        is_llm_harness,
+        user_mode_override,
+        user_cols,
+        user_rows,
+        default_llm_cols,
+        default_llm_rows,
+        viewport_cols,
+        viewport_rows,
+    )
+}
+
+@export("bm_blood_projector_new")
+pub fn c_projector_new() -> u64 {
+    match std.hot.try_box_new_shared(backmux.receiver.PaneProjector.new()) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bm_blood_projector_free")
+pub fn c_projector_free(h: u64) {
+    if h != 0u64 {
+        let _ = std.hot.try_box_drop<backmux.receiver.PaneProjector>(h)
+    }
+}
+
+@export("bm_blood_projector_project_mode3")
+pub fn c_projector_project_mode3(
+    h: u64,
+    src_cells: [backmux.screen.CBackmuxCell],
+    src_rows: u16,
+    src_cols: u16,
+    row_wrapped: [u8],
+    proj_flags: u8,
+    cursor_row: u16,
+    cursor_col: u16,
+    view_rows: u16,
+    view_cols: u16,
+    out_cursor_row: Option<std.ffi.MutPtr<u16>>,
+    out_cursor_col: Option<std.ffi.MutPtr<u16>>,
+    out_cursor_vis: Option<std.ffi.MutPtr<u8>>,
+) -> i32 {
+    if h == 0u64 { return -1i32 }
+    let (cr, cc, cv) = std.hot.try_with_box_mut<backmux.receiver.PaneProjector, (u16, u16, u8)>(h, |mut p| {
+        p.project_mode3(
+            src_cells, src_rows, src_cols, row_wrapped, proj_flags,
+            cursor_row, cursor_col, view_rows, view_cols,
+        )
+        (p.cursor_row, p.cursor_col, if p.cursor_visible { 1u8 } else { 0u8 })
+    }) ?? (0u16, 0u16, 0u8)
+    provide { std.Unsafe } {
+        match out_cursor_row {
+            .Some(ptr) => if !std.ffi.MutPtr.is_null(ptr) { std.ffi.MutPtr.write(ptr, cr) },
+            .None => {},
+        }
+        match out_cursor_col {
+            .Some(ptr) => if !std.ffi.MutPtr.is_null(ptr) { std.ffi.MutPtr.write(ptr, cc) },
+            .None => {},
+        }
+        match out_cursor_vis {
+            .Some(ptr) => if !std.ffi.MutPtr.is_null(ptr) { std.ffi.MutPtr.write(ptr, cv) },
+            .None => {},
+        }
+    }
+    0i32
+}
+
+@export("bm_blood_projector_copy_cells")
+pub fn c_projector_copy_cells(h: u64, mut out_cells: [backmux.screen.CBackmuxCell]) -> i32 {
+    if h == 0u64 { return -1i32 }
+    std.hot.try_with_box<backmux.receiver.PaneProjector, i32>(h, |p| {
+        let n: u64 = p.cells.len()
+        if n > out_cells.len() { return -1i32 }
+        let i: u64 = 0u64
+        while i < n { out_cells[i] = p.cells[i]; i += 1u64 }
+        0i32
+    }) ?? -1i32
+}
+
+@export("bm_blood_projector_map_mouse")
+pub fn c_projector_map_mouse(
+    h: u64,
+    vis_row: i32,
+    vis_col: i32,
+    out_src_row: Option<std.ffi.MutPtr<u16>>,
+    out_src_col: Option<std.ffi.MutPtr<u16>>,
+) -> bool {
+    if h == 0u64 { return false }
+    let mapped: Option<(u16, u16)> = std.hot.try_with_box<backmux.receiver.PaneProjector, Option<(u16, u16)>>(h, |p| {
+        p.map_mouse(vis_row, vis_col)
+    }) ?? .None
+    match mapped {
+        .None => false,
+        .Some((sr, sc)) => {
+            provide { std.Unsafe } {
+                match out_src_row {
+                    .Some(ptr) => if !std.ffi.MutPtr.is_null(ptr) { std.ffi.MutPtr.write(ptr, sr) },
+                    .None => {},
+                }
+                match out_src_col {
+                    .Some(ptr) => if !std.ffi.MutPtr.is_null(ptr) { std.ffi.MutPtr.write(ptr, sc) },
+                    .None => {},
+                }
+            }
+            true
+        },
+    }
+}
+
+@export("bm_blood_projector_copy_meta")
+pub fn c_projector_copy_meta(
+    h: u64,
+    mut out_wraps: [u8],
+    mut out_gutter: [u16],
+    mut out_content_end: [u16],
+) -> i32 {
+    if h == 0u64 { return -1i32 }
+    std.hot.try_with_box<backmux.receiver.PaneProjector, i32>(h, |p| {
+        let nr: u64 = p.row_wraps.len()
+        if nr > out_wraps.len() || nr > out_gutter.len() || nr > out_content_end.len() { return -1i32 }
+        let i: u64 = 0u64
+        while i < nr {
+            out_wraps[i] = p.row_wraps[i]
+            out_gutter[i] = p.row_gutter[i]
+            out_content_end[i] = p.row_content_end[i]
+            i += 1u64
+        }
+        0i32
+    }) ?? -1i32
+}

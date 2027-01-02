@@ -63,6 +63,8 @@ pub struct FluittyPlayer {
     pub step_beat: Vec<u32>,
     pub step_pos: u64,
     pub current_beat: u32,
+    pub glyphs: GlyphTable,
+    pub ratio: RatioOverlayTimeline,
     pub active_spinners: Vec<ActiveSpinnerPlay>,
 }
 
@@ -144,28 +146,35 @@ priv fn flatten_beats_into_steps(
     }
 }
 
-/// Construct a standalone `FluittyPlayer` from ONE single compressed `FluittyChunkFile`
-/// (verifying Zstd-12 decompression and proving every chunk is 100% self-contained!).
+/// Construct a standalone `FluittyPlayer` strictly from raw/Zstd `FLTCHK01` bytes (zero struct shortcuts!).
 pub fn FluittyPlayer.from_chunk(chunk: FluittyChunkFile) -> FluittyPlayer fails { FluittyError } {
-    // Verify Zstd-12 round-trip integrity of the compressed chunk payload.
-    if chunk.zstd_body.len() > 0u64 {
+    let raw_b: Vec<u8> = if chunk.zstd_body.len() > 0u64 {
         let decomp: Vec<u8> = zstd_decompress_bytes(chunk.zstd_body.view_of())?
         if decomp.len() != chunk.raw_body.len() {
             fail FluittyError.CorruptPayload
         }
+        decomp
+    } else {
+        let cp: Vec<u8> = Vec.with_capacity<u8>(chunk.raw_body.len())
+        let k: u64 = 0u64
+        while k < chunk.raw_body.len() { cp.push(chunk.raw_body[k]); k += 1u64 }
+        cp
     }
-    let total: u64 = chunk.rows.to_u64() * chunk.cols.to_u64()
+    let dec: DecodedChunkBody = decode_chunk_raw_body(raw_b.view_of())?
+    let total: u64 = dec.rows.to_u64() * dec.cols.to_u64()
     let primary: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
     let alt: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
-    if !chunk.starts_with_zero_kf && chunk.opening_kf_payload.len() > 0u64 {
-        apply_kf_payload(mut primary, chunk.cols, chunk.opening_kf_payload.view_of())?
+    if !chunk.starts_with_zero_kf && dec.opening_kf.len() > 0u64 {
+        apply_kf_payload(mut primary, dec.cols, dec.opening_kf.view_of())?
     }
+    let ratio: RatioOverlayTimeline =
+        RatioOverlayTimeline.from_beats_and_i24(chunk.start_beat, dec.beats.view_of(), dec.diff16_i24.view_of())
     let steps: Vec<PlayStep> = Vec.new<PlayStep>()
     let step_beat: Vec<u32> = Vec.new<u32>()
-    flatten_beats_into_steps(chunk.beats, mut steps, mut step_beat)?
+    flatten_beats_into_steps(dec.beats, mut steps, mut step_beat)?
     FluittyPlayer {
-        rows: chunk.rows,
-        cols: chunk.cols,
+        rows: dec.rows,
+        cols: dec.cols,
         active_buf: 0u8,
         sync_held: false,
         active_thalt: 0u32,
@@ -178,22 +187,44 @@ pub fn FluittyPlayer.from_chunk(chunk: FluittyChunkFile) -> FluittyPlayer fails 
         step_beat: move step_beat,
         step_pos: 0u64,
         current_beat: chunk.start_beat,
+        glyphs: dec.glyphs,
+        ratio: move ratio,
         active_spinners: Vec.new<ActiveSpinnerPlay>(),
     }
 }
 
-/// Construct a `FluittyPlayer` over an entire `FluittyArchive` (starting from implicit `0` Frame 0).
+/// Construct a `FluittyPlayer` over an entire `FluittyArchive` (decoding each chunk strictly from bytes).
 pub fn FluittyPlayer.from_archive(arch: FluittyArchive) -> FluittyPlayer fails { FluittyError } {
     let total: u64 = arch.rows.to_u64() * arch.cols.to_u64()
     let primary: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
     let alt: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
     let steps: Vec<PlayStep> = Vec.new<PlayStep>()
     let step_beat: Vec<u32> = Vec.new<u32>()
+    let all_beats: Vec<BeatFrame> = Vec.new<BeatFrame>()
+    let all_i24: Vec<i32> = Vec.new<i32>()
+    let glyphs: GlyphTable = GlyphTable.new()
     let ci: u64 = 0u64
     while ci < arch.chunks.len() {
-        flatten_beats_into_steps(arch.chunks[ci].beats, mut steps, mut step_beat)?
+        let raw_b: Vec<u8> = if arch.chunks[ci].zstd_body.len() > 0u64 {
+            zstd_decompress_bytes(arch.chunks[ci].zstd_body.view_of())?
+        } else {
+            let cp: Vec<u8> = Vec.with_capacity<u8>(arch.chunks[ci].raw_body.len())
+            let k: u64 = 0u64
+            while k < arch.chunks[ci].raw_body.len() { cp.push(arch.chunks[ci].raw_body[k]); k += 1u64 }
+            cp
+        }
+        let dec: DecodedChunkBody = decode_chunk_raw_body(raw_b.view_of())?
+        if dec.glyphs.entries.len() > glyphs.entries.len() {
+            glyphs = dec.glyphs
+        }
+        let di: u64 = 0u64
+        while di < dec.diff16_i24.len() { all_i24.push(dec.diff16_i24[di]); di += 1u64 }
+        flatten_beats_into_steps(dec.beats, mut steps, mut step_beat)?
+        for bf in move dec.beats { all_beats.push(move bf) }
         ci += 1u64
     }
+    let ratio: RatioOverlayTimeline =
+        RatioOverlayTimeline.from_beats_and_i24(0u32, all_beats.view_of(), all_i24.view_of())
     let sb: Option<ThaltStore> = if arch.thalt_raw.len() > 0u64 {
         .Some(decode_flthalt(arch.thalt_raw.view_of())?)
     } else {
@@ -214,8 +245,14 @@ pub fn FluittyPlayer.from_archive(arch: FluittyArchive) -> FluittyPlayer fails {
         step_beat: move step_beat,
         step_pos: 0u64,
         current_beat: 0u32,
+        glyphs: move glyphs,
+        ratio: move ratio,
         active_spinners: Vec.new<ActiveSpinnerPlay>(),
     }
+}
+
+pub fn FluittyPlayer.ratio_overlay_at_ns(p: FluittyPlayer, rel_ns: u64, total_ns: u64) -> RatioOverlayFrame {
+    p.ratio.sample_at_ns(rel_ns, total_ns)
 }
 
 /// Attach the separate zero-timecode `FLTSB001` scrollback file at ANY point (start OR end!).

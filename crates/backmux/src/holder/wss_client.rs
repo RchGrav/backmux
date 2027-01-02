@@ -7,10 +7,12 @@
 pub use super::ws_proto::{WsConn, WsConnectError, WsStream, WsUrl};
 
 use super::hooks::BackmuxHolderHooks;
+use crate::pinot_blood_writer::{BloodChunkWriter, BloodTapCore};
+use crate::vault::mask::MaskStream;
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use th::pinot::holder::{drain_pty_final, HolderCore};
+use th::pinot::holder::HolderCore;
 use th::pinot::hooks::HolderHooks;
 use th::pinot::input_encode::MouseDragState;
 use th::pinot::live_seek::seek_recorder_tick;
@@ -37,11 +39,16 @@ pub struct WssHolderConfig {
 /// Run the unified `th::pinot` holder connected outbound to a Backmux Hub
 /// over `ws://` or `wss://` with persistent local `PNK2`/`PNLG`/`PNUN` spooling,
 /// reconnect replay, monotonic `CTRL_SPOOL_ACK` pruning, and `CTRL_TOMBSTONE_REAP`.
-pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::Result<i32> {
-    let mut writer = cfg.out_path.as_deref().map(th::pinot::chunks::ChunkWriter::create).transpose()?;
+pub fn run_wss_holder(cfg: &WssHolderConfig, mut hooks: BackmuxHolderHooks) -> io::Result<i32> {
+    let mut local_blood = cfg
+        .out_path
+        .as_deref()
+        .map(|p| Ok::<_, io::Error>((BloodChunkWriter::create(p)?, BloodTapCore::new(cfg.rows, cfg.cols, true))))
+        .transpose()?;
     let child = PtyChild::spawn(&cfg.command, cfg.rows, cfg.cols)?;
     let mut spool = SpoolDir::open_or_create(&cfg.spool_dir, cfg.rows, cfg.cols, cfg.codec)?;
     let tombstone_flag = hooks.tombstone_flag();
+    let mut mask_stream = hooks.take_mask_stream();
     let mut core = HolderCore::new(cfg.rows, cfg.cols, cfg.codec, hooks);
 
     let mut ws: Option<WsConn> = None;
@@ -138,6 +145,9 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                             let res = core.handle_client_frame_with_drag(ctrl_caps, &mut scroll_up, &mut drag, frame);
                             if let Some((r, c, x, y)) = res.resize {
                                 child.resize(r, c, x, y);
+                                if let Some((_, tap)) = &mut local_blood {
+                                    tap.resize(r, c);
+                                }
                             }
                             if let Some(sig) = res.signal {
                                 child.signal(i32::from(sig));
@@ -234,8 +244,10 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                 }
                 Ok(Some(0)) => {}
                 Ok(Some(n)) => {
-                    core.on_pty_output(&buf[..n]);
-                    if core.needs_beat_timer() && beat_deadline.is_none() {
+                    feed_masked(&mut mask_stream, &mut core, &mut local_blood, &buf[..n]);
+                    let need_beat = core.needs_beat_timer()
+                        || local_blood.as_ref().is_some_and(|(_, tap)| tap.needs_beat_timer());
+                    if need_beat && beat_deadline.is_none() {
                         beat_deadline = Some(Instant::now() + Duration::from_nanos(BEAT_NS));
                     }
                     core.input_ring.flush_with(|chunk| child.write_nonblocking(chunk));
@@ -251,7 +263,6 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
         // Commit beat & spool sealed blocks/scrollback (even while disconnected!).
         if beat_deadline.is_some_and(|dl| Instant::now() >= dl) {
             if let Some(rec) = core.try_commit_beat() {
-                if let Some(w) = &mut writer { w.append(&core.rec, &rec)?; }
                 let mut enc = Vec::new();
                 rec.encode(&mut enc);
                 let tf = core.timed_live_frame(core.rec.beat, enc);
@@ -264,6 +275,11 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
                     }
                 }
             }
+            if let Some((w, tap)) = &mut local_blood {
+                if let Some((b, wire)) = tap.try_commit_beat() {
+                    w.append(&mut tap.sess, b, tap.rows, tap.cols, &wire)?;
+                }
+            }
             let mut sync_st = SpoolSyncState {
                 last_sealed: &mut last_sealed,
                 last_lg_gen: &mut last_lg_gen,
@@ -273,7 +289,9 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
             };
             let frames = spool_sync(&core, &mut spool, &mut sync_st, ws.is_none());
             flush_spool_ws(&mut ws, frames, &mut next_frag_id);
-            beat_deadline = if core.needs_beat_timer() {
+            let need_beat = core.needs_beat_timer()
+                || local_blood.as_ref().is_some_and(|(_, tap)| tap.needs_beat_timer());
+            beat_deadline = if need_beat {
                 beat_deadline.map(|dl| dl + Duration::from_nanos(BEAT_NS))
             } else {
                 None
@@ -282,16 +300,22 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
     }
 
     // Drain any final child PTY bytes before committing & spooling the last beat.
-    drain_pty_final(&child, &mut core);
+    drain_pty_final_masked(&child, &mut mask_stream, &mut core, &mut local_blood);
     core.vt.finish(&mut core.rec);
     if let Some(rec) = core.try_commit_beat() {
-        if let Some(w) = &mut writer { w.append(&core.rec, &rec)?; }
         let mut enc = Vec::new();
         rec.encode(&mut enc);
         let tf = core.timed_live_frame(core.rec.beat, enc);
         if let Some(conn) = ws.as_mut() {
             let _ = send_wire(conn, &tf, &mut next_frag_id);
         }
+    }
+    if let Some((mut w, mut tap)) = local_blood {
+        tap.finish_eof();
+        if let Some((b, wire)) = tap.try_commit_beat() {
+            w.append(&mut tap.sess, b, tap.rows, tap.cols, &wire)?;
+        }
+        w.seal(&mut tap.sess)?;
     }
     if tombstoned {
         let _ = std::fs::remove_dir_all(spool.dir());
@@ -306,13 +330,61 @@ pub fn run_wss_holder(cfg: &WssHolderConfig, hooks: BackmuxHolderHooks) -> io::R
         let frames = spool_sync(&core, &mut spool, &mut sync_st, true);
         flush_spool_ws(&mut ws, frames, &mut next_frag_id);
     }
-    if let Some(w) = &mut writer { w.seal()?; }
     core.hooks.on_child_exit(exit_code);
     if let Some(conn) = ws.as_mut() {
         let _ = send_wire(conn, &WireFrame::Event(DnEvent::ChildExit(exit_code)), &mut next_frag_id);
         conn.send_close();
     }
     Ok(exit_code)
+}
+
+fn feed_masked(
+    mask_stream: &mut Option<MaskStream>,
+    core: &mut HolderCore<BackmuxHolderHooks>,
+    local_blood: &mut Option<(BloodChunkWriter, BloodTapCore)>,
+    raw: &[u8],
+) {
+    if raw.is_empty() {
+        return;
+    }
+    if let Some(ms) = mask_stream.as_mut() {
+        let masked = ms.push(raw);
+        if !masked.is_empty() {
+            core.on_pty_output(&masked);
+            if let Some((_, tap)) = local_blood.as_mut() {
+                tap.feed(&masked);
+            }
+        }
+    } else {
+        core.on_pty_output(raw);
+        if let Some((_, tap)) = local_blood.as_mut() {
+            tap.feed(raw);
+        }
+    }
+}
+
+fn drain_pty_final_masked(
+    child: &PtyChild,
+    mask_stream: &mut Option<MaskStream>,
+    core: &mut HolderCore<BackmuxHolderHooks>,
+    local_blood: &mut Option<(BloodChunkWriter, BloodTapCore)>,
+) {
+    let mut buf = [0u8; 8192];
+    loop {
+        match child.read_nonblocking(&mut buf) {
+            Ok(Some(n)) if n > 0 => feed_masked(mask_stream, core, local_blood, &buf[..n]),
+            _ => break,
+        }
+    }
+    if let Some(ms) = mask_stream.as_mut() {
+        let tail = ms.finish();
+        if !tail.is_empty() {
+            core.on_pty_output(&tail);
+            if let Some((_, tap)) = local_blood.as_mut() {
+                tap.feed(&tail);
+            }
+        }
+    }
 }
 
 fn send_wire(conn: &mut WsConn, frame: &WireFrame, next_frag_id: &mut u32) -> io::Result<()> {

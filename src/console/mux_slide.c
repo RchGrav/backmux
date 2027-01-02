@@ -1,7 +1,6 @@
 /* Nearby views interpolate pane positions. Distant views also draw
  * intermediate windows. Zoom draws the live pane over the other panes. */
 #include "mux.h"
-#include "compose_internal.h"
 #include "motion.h"
 
 bool mux_sliding(const struct mux *m) {
@@ -309,7 +308,7 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
             }
         }
     }
-    mux_snapshot_view(m->comp, NULL, m->now); /* raster travel tile */
+    comp_begin(m->comp, NULL);
     comp_blit(m->comp, &frame, 0, 0, rows, cols);
     free(frame.cells);
     want->cursor_visible = false; /* no cursor while the screen moves */

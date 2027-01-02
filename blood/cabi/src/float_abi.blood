@@ -254,6 +254,7 @@ pub fn c_float_shelf_label(id: u8) -> u64 {
         6u8 => c"Server".as_ptr(),
         7u8 => c"Launch Agent".as_ptr(),
         8u8 => c"Records".as_ptr(),
+        9u8 => c"Ratio".as_ptr(),
         _ => c"Window".as_ptr(),
     }
 }

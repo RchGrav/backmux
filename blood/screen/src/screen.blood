@@ -77,7 +77,12 @@ pub fn Screen.size(s: Screen) -> (i64, i64) {
 }
 
 pub fn Screen.row_continues(s: Screen, row: i64) -> bool {
-    if row <= 0 || row >= s.term.rows().to_i64() { return false }
+    if row < 0 || row >= s.term.rows().to_i64() { return false }
+    if row == 0 {
+        if s.term.is_alt_screen() { return false }
+        let sb: u64 = s.term.scrollback_len()
+        return sb > 0u64 && s.term.scrollback_row_wrapped(sb - 1u64)
+    }
     s.term.row_wrapped((row - 1).to_u64())
 }
 

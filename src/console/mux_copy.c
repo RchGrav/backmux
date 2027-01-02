@@ -239,10 +239,12 @@ void mux_copy_draw(struct mux *m) {
 }
 
 static bool copy_snap_range(struct mux_copy_buffer *b, const struct backmux_snapshot *snap,
-                            const uint8_t *wraps_arr, const struct pane *p, int r0, int c0, int r1, int c1,
+                            const uint8_t *wraps_arr, const uint16_t *gutter_arr, const uint16_t *cend_arr,
+                            const struct pane *p, int r0, int c0, int r1, int c1,
                             bool next_line) {
     size_t first, last;
     range_bounds(snap, r0, c0, r1, c1, &first, &last);
+    size_t first_row = first / snap->cols;
     for (size_t at = first; at <= last;) {
         size_t row = at / snap->cols, next = (row + 1) * snap->cols;
         size_t end = next <= last ? next : last + 1;
@@ -251,6 +253,15 @@ static bool copy_snap_range(struct mux_copy_buffer *b, const struct backmux_snap
             if (wraps_arr && row + 1 < snap->rows) wraps = wraps_arr[row + 1] != 0;
             else if (p && p->scr) wraps = backmux_screen_row_continues(p->scr, (int)row + 1);
             else if (row + 1 < snap->rows) wraps = (snap->cells[next].flags & BACKMUX_CELL_WRAPPED) != 0;
+        }
+        /* Strip virtual hanging-gutter spaces on Mode 3 wrapped continuation rows. */
+        if (row > first_row && wraps_arr && gutter_arr && wraps_arr[row] && gutter_arr[row] > 0) {
+            size_t g_skip = row * snap->cols + (size_t)gutter_arr[row];
+            if (g_skip > at && g_skip <= end) at = g_skip;
+        }
+        if (wraps && cend_arr && cend_arr[row] > 0 && cend_arr[row] <= snap->cols) {
+            size_t cend = row * snap->cols + (size_t)cend_arr[row];
+            if (cend < end) end = cend;
         }
         if ((next <= last || next_line) && !wraps)
             while (end > at && (!snap->cells[end - 1].ch || snap->cells[end - 1].ch == ' ') && snap->cells[end - 1].width)
@@ -274,6 +285,8 @@ void mux_copy_cancel(struct mux *m) {
     backmux_snapshot_free(&m->copying.snap);
     bm_live_rows_free(m->copying.rows);
     free(m->copying.wraps);
+    free(m->copying.gutter);
+    free(m->copying.content_end);
     memset(&m->copying, 0, sizeof(m->copying));
 }
 
@@ -281,6 +294,10 @@ void mux_copy_cancel(struct mux *m) {
  * cannot scroll text out from under the selection. */
 bool mux_copy_blit(struct mux *m, const struct pane *p) {
     if (m->copying.pane != p || !m->copying.snap.cells) return false;
+    if (p->display_mode == BM_DMODE_BEHAVIORAL && m->copying.snap.rows == p->rows && m->copying.snap.cols == p->cols) {
+        comp_blit(m->comp, &m->copying.snap, p->row, p->col, p->rows, p->cols);
+        return true;
+    }
     mux_viewport_blit(m, (struct pane *)p, &m->copying.snap);
     return true;
 }
@@ -297,16 +314,29 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
     if (!m->copying.pane) {
         if (!p || release || (b & 32)) return false;
         struct backmux_snapshot snap = {0};
-        if (backmux_screen_snapshot(p->scr, &snap) != 0 || snap.rows <= 0 || snap.cols <= 0) {
+        uint8_t *m3_wraps = NULL;
+        uint16_t *m3_gutter = NULL, *m3_cend = NULL;
+        bool is_m3 = p->display_mode == BM_DMODE_BEHAVIORAL &&
+                     mux_display_mode_copy_snapshot(p, &snap, &m3_wraps, &m3_gutter, &m3_cend);
+        if (!is_m3 && (backmux_screen_snapshot(p->scr, &snap) != 0 || snap.rows <= 0 || snap.cols <= 0)) {
             backmux_snapshot_free(&snap);
             return false;
         }
-        struct bm_viewport_map vp = bm_viewport_compute(snap.cols, snap.rows, (uint16_t)p->cols, (uint16_t)p->rows,
-                                                        p->pan_right, p->pan_up);
         uint16_t sc = 0, sr = 0;
-        if (!bm_viewport_pane_to_mouse(vp, col - p->col, row - p->row, &sc, &sr)) {
-            backmux_snapshot_free(&snap);
-            return false;
+        if (is_m3) {
+            int pc = col - p->col, pr = row - p->row;
+            if (pc < 0 || pr < 0 || pc >= snap.cols || pr >= snap.rows) {
+                backmux_snapshot_free(&snap); free(m3_wraps); free(m3_gutter); free(m3_cend);
+                return false;
+            }
+            sc = (uint16_t)pc; sr = (uint16_t)pr;
+        } else {
+            struct bm_viewport_map vp = bm_viewport_compute(snap.cols, snap.rows, (uint16_t)p->cols, (uint16_t)p->rows,
+                                                            p->pan_right, p->pan_up);
+            if (!bm_viewport_pane_to_mouse(vp, col - p->col, row - p->row, &sc, &sr)) {
+                backmux_snapshot_free(&snap);
+                return false;
+            }
         }
         mux_copy_cancel(m);
         m->copying.pane = p;
@@ -316,10 +346,16 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
         if (p->live_rows) m->copying.rows = bm_live_rows_snapshot(p->live_rows);
         m->copying.row = m->copying.end_row = (int)sr;
         m->copying.col = m->copying.end_col = resolve_grapheme_col(&m->copying.snap, (int)sr, (int)sc);
-        m->copying.wraps = calloc(m->copying.snap.rows, 1);
-        if (m->copying.wraps)
-            for (int r = 0; r < m->copying.snap.rows; r++)
-                m->copying.wraps[r] = backmux_screen_row_continues(p->scr, r) ? 1 : 0;
+        if (is_m3) {
+            m->copying.wraps = m3_wraps;
+            m->copying.gutter = m3_gutter;
+            m->copying.content_end = m3_cend;
+        } else {
+            m->copying.wraps = calloc(m->copying.snap.rows, 1);
+            if (m->copying.wraps)
+                for (int r = 0; r < m->copying.snap.rows; r++)
+                    m->copying.wraps[r] = backmux_screen_row_continues(p->scr, r) ? 1 : 0;
+        }
         return true;
     }
     const struct pane *selected = m->active;
@@ -340,13 +376,13 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
         if (m->copying.row != m->copying.end_row || m->copying.col != m->copying.end_col) {
             struct mux_copy_buffer next = {0};
             if (m->copying.snap.cells) {
-                bool ok = copy_snap_range(&next, &m->copying.snap, m->copying.wraps, selected,
+                bool ok = copy_snap_range(&next, &m->copying.snap, m->copying.wraps, m->copying.gutter, m->copying.content_end, selected,
                                           m->copying.row, m->copying.col, m->copying.end_row, m->copying.end_col, false);
                 (void)finish_copy(m, next, ok);
             } else {
                 struct backmux_snapshot snap;
                 if (backmux_screen_snapshot(selected->scr, &snap) == 0) {
-                    bool ok = copy_snap_range(&next, &snap, NULL, selected,
+                    bool ok = copy_snap_range(&next, &snap, NULL, NULL, NULL, selected,
                                               m->copying.row, m->copying.col, m->copying.end_row, m->copying.end_col, false);
                     backmux_snapshot_free(&snap);
                     (void)finish_copy(m, next, ok);
@@ -432,7 +468,7 @@ void mux_copy_spatial(struct mux *m, struct mux_scroll *s) {
         bool more = c.last >= start + page.rows;
         c.pending_break = more && page.rows == 1;
         int last = more ? (page.rows > 1 ? page.rows - 2 : 0) : (int)(c.last - start);
-        ok = copy_snap_range(&c.text, &page, NULL, NULL, (int)(c.first - start), c.left,
+        ok = copy_snap_range(&c.text, &page, NULL, NULL, NULL, NULL, (int)(c.first - start), c.left,
                              last, more ? page.cols - 1 : c.right, more && !c.pending_break);
         if (!ok || !more) break;
         c.first = start + last + 1;

@@ -410,7 +410,10 @@ static int add_key(struct reqbuf *b, struct backmux_screen *probe, const char *n
 }
 
 static const char send_usage[] =
-    "usage: backmux send --mux --mouse ACTION,COL,ROW[,END_COL,END_ROW]\n"
+    "usage: backmux send --mux [TEXT]... [--text TEXT] [-k KEY]...\n"
+    "                 [--keys \"K1 K2\"] [--enter] [--paste TEXT|-] [--stdin]\n"
+    "                 [--mouse ACTION,COL,ROW[,END_COL,END_ROW]]\n"
+    "                 [--viewport pan,DX,DY|corner|reveal|fit|zoom,keep|zoom,fit]\n"
     "       backmux send --mux --share BROKER_ID|off\n"
     "       backmux send <target> [TEXT]... [--text TEXT] [-k KEY]...\n"
     "                 [--keys \"K1 K2\"] [--enter] [--paste TEXT|-] [--stdin] [--seq]\n"

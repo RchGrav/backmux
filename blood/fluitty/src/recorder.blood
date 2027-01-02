@@ -45,6 +45,7 @@ pub struct FluittyRecorder {
     pub open_chunk_kf_payload: Vec<u8>,
     pub open_chunk_beats: Vec<BeatFrame>,
     pub sealed_chunks: Vec<FluittyChunkFile>,
+    pub ratio: RecorderRatioState,
     pub telemetry: RecorderTelemetry,
 }
 
@@ -87,6 +88,7 @@ pub fn FluittyRecorder.new(rows: u32, cols: u32) -> FluittyRecorder {
         open_chunk_kf_payload: Vec.new<u8>(),
         open_chunk_beats: Vec.new<BeatFrame>(),
         sealed_chunks: Vec.new<FluittyChunkFile>(),
+        ratio: RecorderRatioState.new(),
         telemetry: RecorderTelemetry.new(),
     }
 }
@@ -301,6 +303,7 @@ priv fn FluittyRecorder.apply_cell_write(
 
 /// Feed raw PTY bytes directly into `blood/vt` and consume every inline mutation in execution order.
 pub fn FluittyRecorder.feed_bytes(mut r: FluittyRecorder, data: [u8]) {
+    r.ratio.on_pty_bytes(data.len())
     r.term.feed(data)
     let evs: Vec<vt.VtRecEvent> = Vec.new<vt.VtRecEvent>()
     r.term.drain_rec_events(mut evs)
@@ -433,8 +436,9 @@ priv fn FluittyRecorder.seal_open_chunk(mut r: FluittyRecorder, next_start_beat:
     let beats: Vec<BeatFrame> = std.mem.replace(mut r.open_chunk_beats, Vec.new<BeatFrame>())
     let end_beat: u32 = beats[beats.len() - 1u64].beat
     let opening_kf: Vec<u8> = std.mem.replace(mut r.open_chunk_kf_payload, Vec.new<u8>())
+    let diff16: Vec<i32> = r.ratio.take_chunk_i24(!prepare_next)
     let footer: Vec<u8> = encode_index_footer(beats)
-    let raw_body: Vec<u8> = encode_chunk_raw_body(opening_kf.view_of(), beats, r.rows, r.cols)
+    let raw_body: Vec<u8> = encode_chunk_raw_body_with_meta(opening_kf.view_of(), r.glyphs, diff16.view_of(), beats, r.rows, r.cols)
     let zstd_body: Vec<u8> = if r.compression_mode is .LiveZstd {
         let zb: Vec<u8> = zstd_compress_bytes(raw_body.view_of())
         r.telemetry.zstd_compressed_bytes += zb.len()
@@ -453,6 +457,7 @@ priv fn FluittyRecorder.seal_open_chunk(mut r: FluittyRecorder, next_start_beat:
         raw_body: move raw_body,
         zstd_body: move zstd_body,
         index_footer: move footer,
+        diff16_i24: move diff16,
         beats: move beats,
     })
     r.open_chunk_index += 1u32
@@ -529,6 +534,7 @@ pub fn FluittyRecorder.commit_and_advance(mut r: FluittyRecorder, delta_beats: u
 
     // 4-minute (`3,840`-beat) self-contained compressed file split law (`64 KiB..256 KiB`):
     let next_beat: u32 = r.current_beat + delta_beats
+    r.ratio.on_beat_committed(r.current_beat, emitted_bytes, next_beat)
     let prev_win: u64 = r.current_beat.to_u64() / WINDOW_BEATS
     let next_win: u64 = next_beat.to_u64() / WINDOW_BEATS
     if r.open_chunk_raw_bytes >= MAX_FILE_BYTES {

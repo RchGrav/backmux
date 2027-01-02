@@ -299,7 +299,6 @@ int chat_render(struct chat *c, int64_t now, void *context, comp_writer emit) {
     const struct backmux_snapshot *snap = backmux_screen_view(c->host.screen, &id);
     if (!snap) return -1;
     comp_begin(c->comp, snap);
-    comp_bind_screen(c->comp, c->host.screen, id, snap);
     if (c->visible) {
         chat_move_step(c, now);
         chat_draw_window(c);
@@ -338,7 +337,13 @@ int chat_render(struct chat *c, int64_t now, void *context, comp_writer emit) {
     want.title = backmux_screen_title(c->host.screen);
     want.bell = backmux_screen_take_bells(c->host.screen) > 0;
     c->dirty = c->screen_dirty = false;
-    return comp_present_to(c->comp, &c->presenter, &want, context, emit);
+    size_t len = 0;
+    if (comp_flush(c->comp, &want, &c->out_buf, &len, &c->out_cap) != 0) return -1;
+    if (len && emit(context, c->out_buf, len) != 0) {
+        comp_invalidate(c->comp);
+        return -1;
+    }
+    return 0;
 }
 
 /* ---- life ----------------------------------------------------------------------------------------- */
@@ -370,7 +375,7 @@ void chat_free(struct chat *c) {
         if (c->out[i].pid && c->out[i].fd >= 0) close(c->out[i].fd);
     bm_chat_cache_close(c->cache);
     bm_chat_free(c->selection);
-    bm_present_drop(c->presenter);
+    free(c->out_buf);
     comp_free(c->comp);
     free(c->input);
     free(c);

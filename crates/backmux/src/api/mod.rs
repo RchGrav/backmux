@@ -36,6 +36,7 @@ mod peer;
 #[cfg(feature = "http")]
 mod peer_api;
 #[cfg(not(feature = "http"))]
+#[allow(unused_imports)]
 use disabled::peer_api;
 mod persona_api;
 mod private;

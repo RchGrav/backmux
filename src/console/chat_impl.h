@@ -97,7 +97,8 @@ struct chat {
      * after the broker starts, and a rename changes it). */
     char self[CHAT_LABEL_LEN];
     struct compositor *comp;
-    void *presenter;
+    char *out_buf;
+    size_t out_cap;
     bool attached;
     int trows, tcols; /* the attached terminal */
 

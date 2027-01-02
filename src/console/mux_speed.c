@@ -14,7 +14,7 @@ void mux_motion_load(struct mux *m) {
     const char *home = backmux_console_home();
     char v[64];
     int speed = preference(zone, home, "fx-speed", v, sizeof(v)) ? backmux_fx_percent(v, true) : 0;
-    if (!m->scene.session_speed) g_motion_percent = speed ? speed : 100;
+    g_motion_percent = speed ? speed : 100;
     g_slide = !preference(zone, home, "slide", v, sizeof(v)) || !strcmp(v, "on");
 }
 
@@ -50,12 +50,7 @@ static void change_speed(struct mux *m, int percent, bool save) {
     if (save) {
         char v[16];
         snprintf(v, sizeof(v), "%d", percent);
-        m->scene.session_speed = m->fl == FL_SCENE;
-        if (m->scene.session_speed) {
-            const char *home = backmux_console_home();
-            if (!home || backmux_settings_put(home, "fx-speed", v) != 0)
-                mux_notice(m, "Could not save the animation speed.");
-        } else mux_motion_save(m, "fx-speed", v);
+        mux_motion_save(m, "fx-speed", v);
     }
     m->dirty = true;
 }

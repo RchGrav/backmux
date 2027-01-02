@@ -18,7 +18,8 @@ enum bm_float_id {
     BM_FLOAT_WEB = 6,
     BM_FLOAT_LAUNCHER = 7,
     BM_FLOAT_RECORDS = 8,
-    BM_FLOAT_COUNT = 9,
+    BM_FLOAT_RATIO = 9,
+    BM_FLOAT_COUNT = 10,
     BM_FLOAT_NONE = 0xFF
 };
 

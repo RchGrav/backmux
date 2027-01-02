@@ -146,8 +146,10 @@ pub fn FluittyArchive.recompress_at_session_end(
             }
             bi += 1u64
         }
-        let raw_b: Vec<u8> = encode_chunk_raw_body(
+        let raw_b: Vec<u8> = encode_chunk_raw_body_with_meta(
             arch.chunks[ci].opening_kf_payload.view_of(),
+            arch.glyphs,
+            arch.chunks[ci].diff16_i24.view_of(),
             arch.chunks[ci].beats,
             arch.chunks[ci].rows,
             arch.chunks[ci].cols,

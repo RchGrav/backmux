@@ -4,43 +4,50 @@
 #include "backmux/screen.h"
 #include "overlay.h"
 
-/* Host-side scratch for widgets, capture and inline endpoints. The
- * full-screen output graph and terminal diff live in the Rust adapter. */
-#include "compose_internal.h"
+/* Compose screen snapshots and overlays into a frame, then emit the cells
+ * and terminal modes that differ from the previous frame. Both pane
+ * composition and broker-hosted chat use this layer. Rebuilding from current
+ * snapshots restores program content when an overlay moves or closes. */
+
+struct term_state {
+    bool app_cursor_keys, app_keypad, bracketed_paste, focus_report;
+    uint8_t mouse;
+    bool cursor_visible;
+    int cursor_row, cursor_col;
+    int cursor_style;
+    char title[256];
+};
+
+struct compositor {
+    int rows, cols;
+    struct backmux_cell *frame; /* the frame being composed */
+    struct backmux_cell *shown; /* what the terminal shows */
+    bool *chrome;               /* true on UI overlay cells so watermarks skip them */
+    bool overlay;
+    bool shown_valid;
+    bool term_known;            /* term below is what the terminal is set to */
+    bool sync_output;           /* host terminal confirmed DEC mode 2026 via DECRPM */
+    struct term_state term;
+    char *out_buf;
+    size_t out_cap;
+};
+
 static const struct backmux_cell blank_cell = {
     .ch = ' ',
     .width = 1,
     .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT,
 };
 
-struct compositor *comp_new(void) {
-    return calloc(1, sizeof(struct compositor));
-}
+struct compositor *comp_new(void) { return calloc(1, sizeof(struct compositor)); }
 
 void comp_free(struct compositor *c) {
     if (!c) return;
-    comp_protection_reset(c);
-    free(c->exposed);
-    free(c->paint.indices);
-    free(c->paint.tags);
-    free(c->paint.values);
-    free(c->frame);
-    free(c->shown);
-    free(c->chrome);
-    free(c->roles);
+    free(c->frame); free(c->shown); free(c->chrome); free(c->out_buf);
     free(c);
 }
 
-void comp_invalidate(struct compositor *c) {
-    c->shown_valid = false;
-    c->term_known = false;
-}
+void comp_invalidate(struct compositor *c) { c->shown_valid = c->term_known = false; }
 
-/* The terminal already shows base (an inline session: the program's own
- * output is on it, from where the launch began, and above that the
- * person's lines): take that as what is shown, so the next frame paints
- * only what differs - a chat window's cells, not the whole screen. The
- * terminal's modes are still sent. */
 void comp_assume(struct compositor *c, const struct backmux_snapshot *base) {
     if (!c->frame) return;
     comp_begin(c, base);
@@ -64,53 +71,44 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
     if (cols > BACKMUX_TERM_MAX_DIM) cols = BACKMUX_TERM_MAX_DIM;
     if (rows == c->rows && cols == c->cols && c->frame) return 0;
     size_t n = (size_t)rows * (size_t)cols;
-    struct backmux_cell *frame = calloc(n, sizeof(*frame)), *shown = calloc(n, sizeof(*shown));
+    struct backmux_cell *frame = calloc(n, sizeof(*frame));
+    struct backmux_cell *shown = calloc(n, sizeof(*shown));
     bool *chrome = calloc(n, sizeof(*chrome));
-    uint8_t *roles = calloc(n, 1);
-    struct bm_paint paint = {calloc(n, sizeof(uint32_t)), calloc(n, sizeof(uint16_t)), 0, n, calloc(n, sizeof(*frame))};
-    if (!frame || !shown || !chrome || !roles || !paint.indices || !paint.tags || !paint.values) {
-        free(paint.indices);
-        free(paint.tags);
-        free(paint.values);
-        free(roles);
-        free(chrome);
+    if (!frame || !shown || !chrome) {
         free(frame);
         free(shown);
+        free(chrome);
         return -1;
     }
-    comp_protection_reset(c);
-    free(c->exposed);
-    free(c->paint.indices);
-    free(c->paint.tags);
-    free(c->paint.values);
     free(c->frame);
     free(c->shown);
     free(c->chrome);
-    free(c->roles);
-    c->exposed = calloc(rows, sizeof(*c->exposed));
-    c->paint = paint;
     c->frame = frame;
     c->shown = shown;
     c->chrome = chrome;
-    c->roles = roles;
     c->rows = rows;
     c->cols = cols;
-    /* A resized terminal has rearranged what it showed: repaint it all. Its
-     * modes are untouched. */
     c->shown_valid = false;
     return 0;
 }
 
-void comp_set_sync_output(struct compositor *c, bool on) {
-    if (c) c->sync_output = on;
+void comp_set_sync_output(struct compositor *c, bool on) { if (c) c->sync_output = on; }
+bool comp_sync_output(const struct compositor *c) { return c && c->sync_output; }
+void comp_set_overlay(struct compositor *c, bool overlay) { if (c) c->overlay = overlay; }
+const bool *comp_chrome(const struct compositor *c) { return c ? c->chrome : NULL; }
+
+void comp_clear_chrome_rect(struct compositor *c, int row, int col, int rows, int cols) {
+    if (!c || !c->chrome) return;
+    int lo = col < 0 ? 0 : col;
+    int hi = col + cols < c->cols ? col + cols : c->cols;
+    if (hi <= lo) return;
+    for (int r = 0; r < rows; r++) {
+        int fr = row + r;
+        if (fr < 0 || fr >= c->rows) continue;
+        memset(c->chrome + (size_t)fr * c->cols + lo, c->overlay ? 1 : 0, (size_t)(hi - lo) * sizeof(bool));
+    }
 }
 
-bool comp_sync_output(const struct compositor *c) {
-    return c && c->sync_output;
-}
-
-/* The frame composed so far, copied out (cells only): what the slide
- * moves between. -1 when there is none or no memory. */
 int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out) {
     memset(out, 0, sizeof(*out));
     if (!c->frame) return -1;
@@ -123,9 +121,7 @@ int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out) {
     return 0;
 }
 
-struct backmux_cell *comp_frame_cells(struct compositor *c) {
-    return c ? c->frame : NULL;
-}
+struct backmux_cell *comp_frame_cells(struct compositor *c) { return c ? c->frame : NULL; }
 
 int comp_shown(const struct compositor *c, struct backmux_snapshot *out) {
     if (!c->shown_valid || !c->term_known) return -1;
@@ -139,27 +135,11 @@ int comp_shown(const struct compositor *c, struct backmux_snapshot *out) {
     return 0;
 }
 
-void comp_size(const struct compositor *c, int *rows, int *cols) {
-    *rows = c->rows;
-    *cols = c->cols;
-}
+void comp_size(const struct compositor *c, int *rows, int *cols) { *rows = c->rows; *cols = c->cols; }
 
 void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
     if (!c->frame) return;
-    c->overlay = c->reuse = false;
-    comp_begin_views(c);
-    c->layer = BM_LABEL;
-    while (c->paint.count) {
-        size_t i = c->paint.indices[--c->paint.count];
-        c->paint.tags[i] = 0;
-        if (c->protection_slots) {
-            c->chrome[i] = false;
-            c->roles[i] = 0;
-            comp_protection_change(c, i);
-        }
-    }
-    c->transient = base != NULL;
-    memset(c->roles, 0, (size_t)c->rows * c->cols);
+    c->overlay = false;
     memset(c->chrome, 0, (size_t)c->rows * c->cols * sizeof(*c->chrome));
     for (int r = 0; r < c->rows; r++) {
         struct backmux_cell *row = c->frame + (size_t)r * c->cols;
@@ -172,8 +152,6 @@ void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
             if (row[col].width > 2) row[col].width = 1;
             if (row[col].ch == 0 && row[col].width != 0) row[col].ch = ' ';
         }
-        /* A wide character the terminal's edge cuts in half, or a right half
-         * with nothing to its left, cannot be drawn. */
         if (row[c->cols - 1].width == 2) {
             row[c->cols - 1].ch = ' ';
             row[c->cols - 1].marks = 0;
@@ -188,7 +166,6 @@ void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
     }
 }
 
-/* Clip the pane's top-left rectangle. Blank wide glyphs split by a clip edge. */
 void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int row, int col, int rows, int cols) {
     if (!c->frame || !snap) return;
     for (int r = 0; r < rows && r < snap->rows; r++) {
@@ -201,19 +178,15 @@ void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int ro
             struct backmux_cell cell = snap->cells[(size_t)r * snap->cols + k];
             if (cell.width > 2) cell.width = 1;
             if (cell.ch == 0 && cell.width != 0) cell.ch = ' ';
-            bool cut = (cell.width == 2 && (k == cols - 1 || fc == c->cols - 1)) || (cell.width == 0 && (k == 0 || fc == 0));
+            bool cut = (cell.width == 2 && (k == cols - 1 || fc == c->cols - 1)) ||
+                       (cell.width == 0 && (k == 0 || fc == 0));
             if (cut) {
                 cell.ch = ' ';
                 cell.marks = 0;
                 cell.width = 1;
             }
             dst[fc] = cell;
-            size_t i = (size_t)fr * c->cols + fc;
-            bool replaced = c->protection_slots && (c->chrome[i] || c->roles[i]);
-            c->roles[i] = 0;
-            c->chrome[i] = c->overlay;
-            if (c->overlay) comp_mark(c, i);
-            else if (replaced) comp_protection_change(c, i);
+            c->chrome[(size_t)fr * c->cols + fc] = c->overlay;
         }
     }
 }
@@ -236,20 +209,16 @@ static void style_cell(struct backmux_cell *cell, const struct comp_style *st) {
     }
 }
 
-/* Make (row, col) a blank of its own: whatever half of a wide character sat
- * there takes its other half with it. */
 static void unpair(struct compositor *c, struct backmux_cell *row, int col) {
     if (row[col].width == 0 && col > 0 && row[col - 1].width == 2) {
         row[col - 1].ch = ' ';
         row[col - 1].marks = 0;
         row[col - 1].width = 1;
-        c->paint.values[row + col - 1 - c->frame] = row[col - 1];
     }
     if (row[col].width == 2 && col + 1 < c->cols && row[col + 1].width == 0) {
         row[col + 1].ch = ' ';
         row[col + 1].marks = 0;
         row[col + 1].width = 1;
-        c->paint.values[row + col + 1 - c->frame] = row[col + 1];
     }
 }
 
@@ -267,7 +236,6 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
     }
     unpair(c, cells, col);
     if (w == 2) unpair(c, cells, col + 1);
-    memset(c->roles + (size_t)row * c->cols + col, 0, w);
     c->chrome[(size_t)row * c->cols + col] = true;
     if (w == 2) c->chrome[(size_t)row * c->cols + col + 1] = true;
     cells[col].ch = cp;
@@ -279,26 +247,21 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
         cells[col + 1].ch = 0;
         cells[col + 1].width = 0;
     }
-    for (int i = 0; i < w; i++) comp_mark(c, (size_t)row * c->cols + col + i);
 }
 
-/* Preserve the glyphs and their widths when changing the selection. */
 void comp_restyle(struct compositor *c, int row, int col, int width, const struct comp_style *st, bool selected) {
+    (void)selected;
     if (!c->frame || row < 0 || row >= c->rows) return;
     for (int x = col; x < col + width && x < c->cols; x++) {
         if (x < 0) continue;
         struct backmux_cell *cell = &c->frame[(size_t)row * c->cols + x];
         c->chrome[(size_t)row * c->cols + x] = true;
-        c->roles[(size_t)row * c->cols + x] = selected ? BM_SELECTION : 0;
         bool concealed = cell->attrs & BACKMUX_ATTR_CONCEAL;
         style_cell(cell, st);
         if (concealed) cell->attrs |= BACKMUX_ATTR_CONCEAL;
-        comp_mark(c, (size_t)row * c->cols + x);
     }
 }
 
-/* Keep the glyph at the edge of a full row, including both cells of a
- * wide character. Only an unused cell can hold the scrollbar glyph. */
 void comp_scroll_thumb(struct compositor *c, int row, int col) {
     if (!c->frame || row < 0 || row >= c->rows || col < 0 || col >= c->cols) return;
     struct backmux_cell *cell = c->frame + (size_t)row * c->cols + col;
@@ -307,8 +270,6 @@ void comp_scroll_thumb(struct compositor *c, int row, int col) {
     } else {
         if (!cell->width && col > 0 && cell[-1].width == 2) cell[-1].attrs ^= BACKMUX_ATTR_REVERSE;
         cell->attrs ^= BACKMUX_ATTR_REVERSE;
-        c->paint.values[cell - c->frame] = *cell;
-        if (!cell->width && col > 0) c->paint.values[cell - c->frame - 1] = cell[-1];
     }
 }
 
@@ -316,7 +277,6 @@ void comp_fill(struct compositor *c, int row, int col, int n, const struct comp_
     for (int i = 0; i < n; i++) comp_put(c, row, col + i, ' ', st);
 }
 
-/* One codepoint of UTF-8; malformed bytes read as U+FFFD, one at a time. */
 size_t comp_utf8_next(const char *s, size_t len, uint32_t *cp) {
     const unsigned char *u = (const unsigned char *)s;
     size_t need = mux_utf8_span(u, len);
@@ -341,11 +301,7 @@ int comp_text(struct compositor *c, int row, int col, int max_cols, const char *
         if (cp < 0x20 || cp == 0x7f || (cp >= 0x80 && cp <= 0x9f)) cp = 0xfffd;
         int w = cp < 0x80 ? 1 : backmux_char_width(cp);
         if (w == 0) {
-            /* a combining mark rides on the character before it */
-            if (last && cp >= 0x80) {
-                last->marks = backmux_marks_add(last->marks, cp);
-                c->paint.values[last - c->frame] = *last;
-            }
+            if (last && cp >= 0x80) last->marks = backmux_marks_add(last->marks, cp);
             continue;
         }
         if (used + w > max_cols) break;
@@ -364,74 +320,261 @@ void comp_sanitize_title(const char *in, char *out, size_t n) {
     out[k] = '\0';
 }
 
-#ifdef BACKMUX_TESTING
-#include "../../tests/legacy_compose_reference.h"
-#endif
+/* ---- the difference, as bytes -------------------------------------------- */
 
-// Track net changes while the compositor already clears and draws each
-// journal entry. Repainting the original role cancels its pending removal.
-// Low bits hold a one-based index into the dense set, high bits the last
-// published chrome bit and role. At most one entry per display cell.
-enum { SLOT_BITS = 21, SLOT_MASK = (1u << SLOT_BITS) - 1 };
-_Static_assert(BACKMUX_TERM_MAX_DIM * BACKMUX_TERM_MAX_DIM <= SLOT_MASK, "protection slot overflow");
+struct obuf {
+    char *p;
+    size_t len, cap;
+    bool bad;
+};
 
-static uint32_t protection_value(const struct compositor *c, size_t i) {
-    return ((uint32_t)c->roles[i] * 2 + c->chrome[i]) << SLOT_BITS;
-}
-
-void comp_protection_change(struct compositor *c, size_t i) {
-    uint32_t *slots = c->protection_slots, *changes = c->protection_changes;
-    uint32_t previous = slots[i] & ~SLOT_MASK;
-    uint32_t pos = slots[i] & SLOT_MASK;
-    if (previous != protection_value(c, i)) {
-        if (!pos) {
-            if (c->protection_count == c->protection_capacity) {
-                size_t cap = c->protection_capacity ? 2 * c->protection_capacity : 64;
-                if (cap > c->paint.capacity) cap = c->paint.capacity;
-                changes = realloc(changes, cap * sizeof(*changes));
-                if (!changes) {
-                    comp_protection_reset(c);
-                    return;
-                }
-                c->protection_changes = changes;
-                c->protection_capacity = cap;
-            }
-            changes[c->protection_count++] = (uint32_t)i;
-            slots[i] = previous | (uint32_t)c->protection_count;
+static void ob_add(struct obuf *o, const char *s, size_t n) {
+    if (o->bad) return;
+    if (o->len + n + 1 > o->cap) {
+        size_t cap = o->cap ? o->cap : 4096;
+        while (cap < o->len + n + 1) cap *= 2;
+        char *p = realloc(o->p, cap);
+        if (!p) {
+            o->bad = true;
+            return;
         }
-    } else if (pos) {
-        uint32_t last = changes[--c->protection_count];
-        changes[pos - 1] = last;
-        slots[last] = (slots[last] & ~SLOT_MASK) | pos;
-        slots[i] = previous;
+        o->p = p;
+        o->cap = cap;
     }
+    memcpy(o->p + o->len, s, n);
+    o->len += n;
 }
 
-void comp_protection_reset(struct compositor *c) {
-    free(c->protection_slots);
-    free(c->protection_changes);
-    c->protection_slots = c->protection_changes = NULL;
-    c->protection_count = c->protection_capacity = 0;
+static void ob_str(struct obuf *o, const char *s) {
+    ob_add(o, s, strlen(s));
 }
 
-bool comp_protection_publish(struct compositor *c, struct bm_protection_delta *out) {
-    uint64_t base = c->protection_generation;
-    if (!c->protection_slots) {
-        size_t n = (size_t)c->rows * c->cols;
-        c->protection_slots = calloc(n, sizeof(uint32_t));
-        if (!c->protection_slots) return false;
-        base = 0;
-        for (size_t k = 0; k < c->paint.count; k++) {
-            size_t i = c->paint.indices[k];
-            c->protection_slots[i] = protection_value(c, i);
-        }
+static void ob_fmt(struct obuf *o, const char *fmt, ...) {
+    char tmp[96];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
+    va_end(ap);
+    if (n > 0) ob_add(o, tmp, (size_t)n < sizeof(tmp) ? (size_t)n : sizeof(tmp) - 1);
+}
+
+static bool pen_eq(const struct backmux_cell *a, const struct backmux_cell *b) {
+    const uint8_t mask = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT |
+                         BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_INDEXED;
+    if (a->attrs != b->attrs || (a->flags & mask) != (b->flags & mask)) return false;
+    if (!(a->flags & BACKMUX_CELL_FG_DEFAULT)) {
+        if (a->flags & BACKMUX_CELL_FG_INDEXED) {
+            if (a->fg_idx != b->fg_idx) return false;
+        } else if (memcmp(a->fg, b->fg, 3)) return false;
     }
-    for (size_t k = 0; k < c->protection_count; k++) {
-        size_t i = c->protection_changes[k];
-        c->protection_slots[i] = protection_value(c, i);
+    if (!(a->flags & BACKMUX_CELL_BG_DEFAULT)) {
+        if (a->flags & BACKMUX_CELL_BG_INDEXED) {
+            if (a->bg_idx != b->bg_idx) return false;
+        } else if (memcmp(a->bg, b->bg, 3)) return false;
     }
-    if (!base || c->protection_count) c->protection_generation++;
-    *out = (struct bm_protection_delta){base, c->protection_generation, c->protection_changes, c->protection_count};
-    c->protection_count = 0;
     return true;
+}
+
+static bool cell_eq(const struct backmux_cell *a, const struct backmux_cell *b) {
+    return a->width == b->width && a->ch == b->ch && a->marks == b->marks && pen_eq(a, b);
+}
+
+static void emit_pen(struct obuf *o, const struct backmux_cell *c) {
+    static const struct {
+        uint8_t attr;
+        char code;
+    } attrs[] = {
+        {BACKMUX_ATTR_BOLD, '1'},      {BACKMUX_ATTR_DIM, '2'},     {BACKMUX_ATTR_ITALIC, '3'},
+        {BACKMUX_ATTR_UNDERLINE, '4'}, {BACKMUX_ATTR_BLINK, '5'},   {BACKMUX_ATTR_REVERSE, '7'},
+        {BACKMUX_ATTR_CONCEAL, '8'},   {BACKMUX_ATTR_STRIKE, '9'},
+    };
+    ob_str(o, "\033[0");
+    for (size_t i = 0; i < sizeof(attrs) / sizeof(attrs[0]); i++)
+        if (c->attrs & attrs[i].attr) ob_fmt(o, ";%c", attrs[i].code);
+    if (c->flags & BACKMUX_CELL_FG_INDEXED) {
+        if (c->fg_idx < 8) ob_fmt(o, ";3%u", c->fg_idx);
+        else if (c->fg_idx < 16) ob_fmt(o, ";9%u", c->fg_idx - 8);
+        else ob_fmt(o, ";38;5;%u", c->fg_idx);
+    } else if (!(c->flags & BACKMUX_CELL_FG_DEFAULT)) {
+        ob_fmt(o, ";38;2;%u;%u;%u", c->fg[0], c->fg[1], c->fg[2]);
+    }
+    if (c->flags & BACKMUX_CELL_BG_INDEXED) {
+        if (c->bg_idx < 8) ob_fmt(o, ";4%u", c->bg_idx);
+        else if (c->bg_idx < 16) ob_fmt(o, ";10%u", c->bg_idx - 8);
+        else ob_fmt(o, ";48;5;%u", c->bg_idx);
+    } else if (!(c->flags & BACKMUX_CELL_BG_DEFAULT)) {
+        ob_fmt(o, ";48;2;%u;%u;%u", c->bg[0], c->bg[1], c->bg[2]);
+    }
+    ob_str(o, "m");
+}
+
+static bool blank_bce_cell(const struct backmux_cell *c) {
+    return c->ch == ' ' && c->width == 1 && c->marks == 0 && c->attrs == 0;
+}
+
+/* Diff c->frame against c->shown with BCE EL/ECH blank runs and local_echo
+ * detection (keeps cursor hidden on non-echo paints for terminals without ?2026). */
+static void paint(struct compositor *c, struct obuf *o, int crow, int ccol, bool *out_local_echo) {
+    const struct backmux_cell *pen = NULL;
+    bool local_echo = c->term_known && c->term.cursor_visible && c->term.cursor_row == crow;
+    bool saw_run = false;
+    for (int r = 0; r < c->rows; r++) {
+        const struct backmux_cell *row = c->frame + (size_t)r * c->cols;
+        const struct backmux_cell *old = c->shown + (size_t)r * c->cols;
+        int at = -1, drawn = -1, run_start = -1, run_row = -1;
+        for (int col = 0; col < c->cols;) {
+            if (cell_eq(&row[col], &old[col])) {
+                col++;
+                continue;
+            }
+            if (row[col].width == 0) {
+                if (col > 0 && row[col - 1].width == 2 && drawn != col - 1) col--;
+                else {
+                    col++;
+                    continue;
+                }
+            }
+            const struct backmux_cell *cell = &row[col];
+            if (blank_bce_cell(cell)) {
+                int rem = c->cols - col;
+                int run = 1;
+                while (run < rem && cell_eq(&row[col + run], cell)) run++;
+                if (run == rem && rem >= 4) {
+                    if (at != col) ob_fmt(o, "\033[%d;%dH", r + 1, col + 1);
+                    if (!pen || !pen_eq(pen, cell)) {
+                        emit_pen(o, cell);
+                        pen = cell;
+                    }
+                    ob_str(o, "\033[K");
+                    local_echo = false;
+                    at = -1;
+                    break;
+                }
+                if (run >= 8) {
+                    if (at != col) ob_fmt(o, "\033[%d;%dH", r + 1, col + 1);
+                    if (!pen || !pen_eq(pen, cell)) {
+                        emit_pen(o, cell);
+                        pen = cell;
+                    }
+                    ob_fmt(o, "\033[%dX", run);
+                    local_echo = false;
+                    drawn = col + run - 1;
+                    col += run;
+                    at = -1;
+                    continue;
+                }
+            }
+            if (at != col) {
+                ob_fmt(o, "\033[%d;%dH", r + 1, col + 1);
+                if (saw_run) local_echo = false;
+                saw_run = true;
+                run_row = r;
+                run_start = col;
+                if (run_row != crow || run_start != c->term.cursor_col) local_echo = false;
+            }
+            if (!pen || !pen_eq(pen, cell)) {
+                emit_pen(o, cell);
+                pen = cell;
+            }
+            char u[BACKMUX_CELL_UTF8];
+            size_t n = backmux_cell_utf8(cell, u);
+            if (n == 0) ob_add(o, " ", 1);
+            ob_add(o, u, n);
+            bool plain = cell->ch < 0x80 && cell->marks == 0;
+            if (!plain || r != crow) local_echo = false;
+            drawn = col;
+            col += cell->width == 2 ? 2 : 1;
+            at = plain ? col : -1;
+        }
+        if (local_echo && run_row == crow && at != ccol) local_echo = false;
+    }
+    if (pen) ob_str(o, "\033[0m");
+    *out_local_echo = local_echo && saw_run;
+}
+
+int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, size_t *len, size_t *cap) {
+    if (!c->frame) return 0;
+    size_t ncells = (size_t)c->rows * (size_t)c->cols;
+    bool cleared = !c->shown_valid;
+    if (cleared)
+        for (size_t i = 0; i < ncells; i++) c->shown[i] = blank_cell;
+    struct obuf cells = {0}, o = {.p = *buf, .len = *len, .cap = *cap};
+    int crow = want->cursor_row < 0 ? 0 : want->cursor_row >= c->rows ? c->rows - 1 : want->cursor_row;
+    int ccol = want->cursor_col < 0 ? 0 : want->cursor_col >= c->cols ? c->cols - 1 : want->cursor_col;
+    bool local_echo = false;
+    paint(c, &cells, crow, ccol, &local_echo);
+    bool painting = cleared || cells.len > 0;
+    bool known = c->term_known;
+    struct term_state *t = &c->term;
+    bool hide_during_paint = cleared || !want->cursor_visible || (cells.len > 0 && !local_echo);
+    bool steady_sync_cursor = c->sync_output && !cleared && known && t->cursor_visible && want->cursor_visible;
+    bool cursor_hidden = false;
+
+    if (painting) ob_str(&o, "\033[?2026h");
+    if (!steady_sync_cursor && (!known || t->cursor_visible || cleared) && hide_during_paint) {
+        ob_str(&o, "\033[?25l");
+        cursor_hidden = true;
+    }
+    if (cleared) ob_str(&o, "\033[0m\033[H\033[2J");
+    if (cells.len) ob_add(&o, cells.p, cells.len);
+    if (!known || t->app_cursor_keys != want->app_cursor_keys)
+        ob_str(&o, want->app_cursor_keys ? "\033[?1h" : "\033[?1l");
+    if (!known || t->app_keypad != want->app_keypad) ob_str(&o, want->app_keypad ? "\033=" : "\033>");
+    if (!known || t->bracketed_paste != want->bracketed_paste)
+        ob_str(&o, want->bracketed_paste ? "\033[?2004h" : "\033[?2004l");
+    if (!known || t->focus_report != want->focus_report) ob_str(&o, want->focus_report ? "\033[?1004h" : "\033[?1004l");
+    if (!known || t->mouse != want->mouse) {
+        ob_str(&o, "\033[?1000l\033[?1002l\033[?1003l");
+        if (want->mouse == BACKMUX_MOUSE_NONE) ob_str(&o, "\033[?1006l");
+        else
+            ob_fmt(&o, "\033[?%dh\033[?1006h",
+                   want->mouse == BACKMUX_MOUSE_MOVE ? 1003 : want->mouse == BACKMUX_MOUSE_DRAG ? 1002 : 1000);
+    }
+    if (known ? t->cursor_style != want->cursor_style : want->cursor_style != 0)
+        ob_fmt(&o, "\033[%d q", want->cursor_style);
+    char title[sizeof(t->title)];
+    comp_sanitize_title(want->title, title, sizeof(title));
+    if (title[0] && (!known || strcmp(title, t->title) != 0)) {
+        ob_str(&o, "\033]2;");
+        ob_str(&o, title);
+        ob_str(&o, "\033\\");
+        memcpy(t->title, title, sizeof(t->title));
+    }
+    if (want->bell) ob_str(&o, "\a");
+    if (painting || !known || t->cursor_row != crow || t->cursor_col != ccol)
+        ob_fmt(&o, "\033[%d;%dH", crow + 1, ccol + 1);
+    if (want->cursor_visible && (!known || !t->cursor_visible || cleared || cursor_hidden)) ob_str(&o, "\033[?25h");
+    if (painting) ob_str(&o, "\033[?2026l");
+
+    free(cells.p);
+    *buf = o.p;
+    *len = o.len;
+    *cap = o.cap;
+    if (cells.bad || o.bad) {
+        comp_invalidate(c);
+        return -1;
+    }
+    t->app_cursor_keys = want->app_cursor_keys;
+    t->app_keypad = want->app_keypad;
+    t->bracketed_paste = want->bracketed_paste;
+    t->focus_report = want->focus_report;
+    t->mouse = want->mouse;
+    t->cursor_style = want->cursor_style;
+    t->cursor_row = crow;
+    t->cursor_col = ccol;
+    t->cursor_visible = want->cursor_visible;
+    memcpy(c->shown, c->frame, ncells * sizeof(*c->shown));
+    c->shown_valid = true;
+    c->term_known = true;
+    return 0;
+}
+
+int comp_write(struct compositor *c, const struct comp_want *want, int fd) {
+    size_t len = 0;
+    if (comp_flush(c, want, &c->out_buf, &len, &c->out_cap) != 0) return -1;
+    if (len && backmux_write_all(fd, c->out_buf, len) != 0) {
+        comp_invalidate(c);
+        return -1;
+    }
+    return 0;
 }

@@ -8,6 +8,7 @@ use std::{
 pub struct CallerScope {
     pub operator: bool,
     /// Verified transport identity, never accepted from action parameters.
+    #[cfg_attr(not(feature = "http"), allow(dead_code))]
     pub(crate) authenticated_peer: Option<String>,
     pub(crate) local_account: bool,
     #[cfg(feature = "ai")]

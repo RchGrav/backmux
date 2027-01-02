@@ -120,6 +120,7 @@ void mux_pane_free(struct pane *p) {
     p->scroll_cache = NULL;
     bm_live_rows_free(p->live_rows);
     bm_live_rows_free(p->staged_live_rows);
+    mux_pane_display_free(p);
     backmux_screen_free(p->scr);
     free(p->out);
     free(p);
@@ -132,6 +133,8 @@ void mux_pane_forget(struct mux *m, struct pane *p) {
     if (m->mover == p || m->displaced == p) m->mover = m->displaced = NULL;
     if (m->app == p) m->app = NULL;
     if (m->glide == p) m->glide = NULL;
+    for (int i = 0; i < 3; i++)
+        if (m->mouse_grab[i] == p) m->mouse_grab[i] = NULL;
     if (m->prompt_pane == p) {
         m->prompt = PROMPT_NONE;
         m->prompt_pane = NULL;
@@ -160,6 +163,8 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
     p->rfd = fd;
     p->wfd = w;
     p->prompt_empty = true;
+    p->display_mode = BM_DMODE_VIEWPORT;
+    p->cursor_follow_pan = true;
     snprintf(p->id, sizeof(p->id), "%s", id);
     snprintf(p->name, sizeof(p->name), "%s", name);
     snprintf(p->sock, sizeof(p->sock), "%s", sock);
@@ -299,6 +304,7 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     memcpy(prev_agent, p->agent, sizeof(prev_agent));
     p->agent[0] = '\0';
     (void)backmux_agent_of_record(&r, p->agent, sizeof(p->agent));
+    p->record_is_agent = p->agent[0] != '\0';
     if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
         const char *b = strrchr(r.recipe.argv[0], '/');
         snprintf(p->program, sizeof(p->program), "%s", b ? b + 1 : r.recipe.argv[0]);
@@ -350,6 +356,7 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
         if (m->chat && p == m->active) chat_set_screen(m->chat, p->scr, p->name);
         m->advertise = m->dirty = true;
     }
+    mux_pane_sync_display_mode(m, p, &r);
     backmux_free_run_record(&r);
     if (!p->machine[0] && !p->interface && !p->ended && !p->scroll_cache && !mux_scroll_on(m, p))
         mux_scroll_cache_prewarm(m, p);
@@ -515,6 +522,8 @@ bool mux_pane_drain(struct mux *m, struct pane *p) {
     char buf[65536];
     size_t total = 0;
     uint64_t gen0 = backmux_screen_pub_gen(p->scr);
+    struct backmux_screen_modes m0 = {0}, m1 = {0};
+    backmux_screen_modes(p->scr, &m0);
     bool size_dirty = false;
     while (total < 1024 * 1024) {
         ssize_t k = read(p->rfd, buf, sizeof(buf));
@@ -529,6 +538,10 @@ bool mux_pane_drain(struct mux *m, struct pane *p) {
             break;
         }
     }
+    backmux_screen_modes(p->scr, &m1);
+    if (m && !p->ended && !p->record_is_agent && m0.alt_screen != m1.alt_screen)
+        mux_pane_refresh_foreground(m, p);
+    mux_display_mode_follow_cursor(p);
     return p->visible && (size_dirty || backmux_screen_pub_gen(p->scr) != gen0);
 }
 

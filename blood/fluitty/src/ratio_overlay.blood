@@ -1,0 +1,403 @@
+/// Signed 3-byte (`i24`, `±8 MiB/s` = `±512 KiB / 62.5 ms`) 16-beat (`1,000 ms`) PTY-vs-FluiTTY
+/// differential codec and compositor-only 1-second-delayed 60fps floating diagnostic engine:
+///
+/// - Rows 0–2 (`1s`, `1m` 60s window, `Tot`):
+///   two-decimal-place `fluitty / pty` ratio + exact `fluitty / pty` byte counts, delayed by
+///   1 second (`16` beats) so both boundary endpoints are known and linearly interpolated across
+///   60 sub-second frames (`1/60th` of delta per frame at 60fps, zero floats!).
+/// - Row 3 (`Zero-Center Bipolar Rate-of-Change Delta Gauge` / `Bipolar Differential Velocity Meter`):
+///   - Geometry & Resolution: 12-character-wide zero-center bipolar indicator (`±48` sub-cell
+///     steps = `6` character cells per side at `1/8`-block increments).
+///   - Polarity & State:
+///     - Center (`0` steps / empty bar): steady, unchanging differential rate across consecutive
+///       1-second intervals (`d_curr == d_prev`), regardless of absolute compression/expansion ratio.
+///     - Left Half (Green, `-1` to `-48` steps): positive efficiency acceleration (`d_curr > d_prev`:
+///       net byte reduction increasing, or net byte expansion decreasing, vs. prior interval).
+///     - Right Half (Red, `+1` to `+48` steps): negative efficiency acceleration (`d_curr < d_prev`:
+///       net byte expansion increasing, or net byte reduction decreasing, vs. prior interval).
+///     - Clamp pegging: pegs solid `-48` green on `+MAX_I24` or solid `+48` red on `MIN_I24`.
+///   - Scale Curve: binary octave scale (`2^block`, `8` sub-cell steps per `2x` shift in
+///     differential rate, spanning `1x` at center to `64x` at full `6`-block = `48`-step
+///     deflection, `2^(n/8)` ≈ `9.05%` per sub-cell step).
+///   - Sampling & 1-Second Delayed Interpolation: computes sample-to-sample derivative every
+///     16 beats (`1,000 ms`) against the immediately preceding 1-second capture, delayed by
+///     1 second and linearly interpolated across 60 sub-second frames (`1/60th` delta per frame).
+namespace fluitty
+
+pub const MIN_I24: i64 = -8_388_608i64
+pub const MAX_I24: i64 = 8_388_607i64
+priv const ONE_SEC_NS: u64 = 1_000_000_000u64
+priv const SUBSEC_TICKS: i64 = 60_000i64
+priv const MAX_GAUGE_Q10: i32 = 49_152i32 // 48 * 1024
+
+@inline(always)
+pub fn clamp_i24(v: i64) -> i32 {
+    if v < MIN_I24 { return -8_388_608i32 }
+    if v > MAX_I24 { return 8_388_607i32 }
+    v.to_i32()
+}
+
+/// Serialize signed 24-bit integer in 3 two's-complement little-endian bytes (`[b0, b1, b2]`).
+@inline(always)
+pub fn put_i24_le(v_in: i32, mut out: std.bytes.Bytes) {
+    let v: i32 = clamp_i24(v_in.to_i64())
+    let bits: u32 = if v >= 0i32 {
+        v.to_u32() & 0x00FF_FFFFu32
+    } else {
+        ((0i64 - v.to_i64()).to_u32() ^ 0x00FF_FFFFu32).wrapping_add(1u32) & 0x00FF_FFFFu32
+    }
+    out.push_byte((bits & 0xFFu32).to_u8())
+    out.push_byte(((bits >> 8u32) & 0xFFu32).to_u8())
+    out.push_byte(((bits >> 16u32) & 0xFFu32).to_u8())
+}
+
+/// Deserialize signed 24-bit integer from 3 little-endian bytes (`[-8,388,608 .. +8,388,607]`).
+@inline(always)
+pub fn read_i24_le(src: [u8], mut pos: u64) -> i32 fails { FluittyError } {
+    if pos + 3u64 > src.len() { fail FluittyError.Truncated }
+    let raw: u32 = src[pos].to_u32()
+        | (src[pos + 1u64].to_u32() << 8u32)
+        | (src[pos + 2u64].to_u32() << 16u32)
+    pos += 3u64
+    if (raw & 0x0080_0000u32) == 0u32 {
+        raw.to_i32()
+    } else {
+        let mag: i64 = (((raw ^ 0x00FF_FFFFu32) + 1u32) & 0x00FF_FFFFu32).to_i64()
+        (0i64 - mag).to_i32()
+    }
+}
+
+/// Capture-side 16-beat (`1.0 s`) accumulator inside `FluittyRecorder`.
+pub struct RecorderRatioState {
+    pub cur_win16: u32,
+    pub win_pty_bytes: u64,
+    pub win_flt_bytes: u64,
+    pub has_partial: bool,
+    pub open_chunk_i24: Vec<i32>,
+}
+
+pub fn RecorderRatioState.new() -> RecorderRatioState {
+    RecorderRatioState {
+        cur_win16: 0u32,
+        win_pty_bytes: 0u64,
+        win_flt_bytes: 0u64,
+        has_partial: false,
+        open_chunk_i24: Vec.new<i32>(),
+    }
+}
+
+pub fn RecorderRatioState.on_pty_bytes(mut st: RecorderRatioState, n: u64) {
+    if n > 0u64 {
+        st.win_pty_bytes += n
+        st.has_partial = true
+    }
+}
+
+pub fn RecorderRatioState.on_beat_committed(mut st: RecorderRatioState, beat: u32, flt_bytes: u64, next_beat: u32) {
+    if flt_bytes > 0u64 {
+        st.win_flt_bytes += flt_bytes
+        st.has_partial = true
+    }
+    let beat_win: u32 = beat >> 4u32
+    let next_win: u32 = next_beat >> 4u32
+    if beat_win > st.cur_win16 {
+        while st.cur_win16 < beat_win {
+            st.open_chunk_i24.push(0i32)
+            st.cur_win16 += 1u32
+        }
+    }
+    if next_win > st.cur_win16 {
+        let d: i32 = clamp_i24(st.win_pty_bytes.to_i64() - st.win_flt_bytes.to_i64())
+        st.open_chunk_i24.push(d)
+        st.win_pty_bytes = 0u64
+        st.win_flt_bytes = 0u64
+        st.has_partial = false
+        st.cur_win16 += 1u32
+        while st.cur_win16 < next_win {
+            st.open_chunk_i24.push(0i32)
+            st.cur_win16 += 1u32
+        }
+    }
+}
+
+pub fn RecorderRatioState.take_chunk_i24(mut st: RecorderRatioState, flush_partial: bool) -> Vec<i32> {
+    if flush_partial && st.has_partial {
+        let d: i32 = clamp_i24(st.win_pty_bytes.to_i64() - st.win_flt_bytes.to_i64())
+        st.open_chunk_i24.push(d)
+        st.win_pty_bytes = 0u64
+        st.win_flt_bytes = 0u64
+        st.has_partial = false
+    }
+    std.mem.replace(mut st.open_chunk_i24, Vec.new<i32>())
+}
+
+/// 60fps interpolated compositor diagnostic frame (`1s`, `1m`, `Tot` + `[-48..+48]` velocity gauge).
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct RatioOverlayFrame {
+    pub sec_flt: u64,
+    pub sec_pty: u64,
+    pub min_flt: u64,
+    pub min_pty: u64,
+    pub tot_flt: u64,
+    pub tot_pty: u64,
+    /// Two-decimal `fluitty / pty` ratios in hundredths (`100` = `1.00`, `3` = `0.03`).
+    pub sec_ratio_pct: u32,
+    pub min_ratio_pct: u32,
+    pub tot_ratio_pct: u32,
+    /// Zero-Center Bipolar Rate-of-Change Delta Gauge in `[-48 .. +48]` (`2^block` octave scale).
+    pub gauge_subcells: i32,
+}
+
+@inline(always)
+pub fn compute_ratio_hundredths(flt: u64, pty: u64) -> u32 {
+    if pty == 0u64 {
+        return if flt == 0u64 { 100u32 } else { 9999u32 }
+    }
+    let pct: u64 = ((flt * 100u64) + (pty >> 1u64)) / pty
+    if pct > 9999u64 { 9999u32 } else { pct.to_u32() }
+}
+
+@inline(always)
+priv fn abs_i64_to_u64(v: i64) -> u64 {
+    if v >= 0i64 { v.to_u64() } else { (0i64 - v).to_u64() }
+}
+
+@inline(always)
+priv fn q10_to_subcells(q10: i32) -> i32 {
+    let s: i32 = q10 / 1024i32
+    if s < -48i32 { -48i32 } else if s > 48i32 { 48i32 } else { s }
+}
+
+/// Compute the Q10 (`1024` units/sub-cell, `[-49,152 .. +49,152]`) sample-to-sample binary octave
+/// differential velocity between consecutive 16-beat (`1,000 ms`) signed `i24` samples `(d_prev, d_curr)`.
+///
+/// - `d_curr <= -8,388,608` (`MIN_I24` clamp) -> `+48 * 1024` (solid 6-block red).
+/// - `d_curr >= +8,388,607` (`MAX_I24` clamp) -> `-48 * 1024` (solid 6-block green).
+/// - `d_curr == d_prev` -> `0` (steady rate, empty center bar).
+/// - `d_curr > d_prev` -> negative Q10 (`-1 .. -48` steps, Left Green: positive efficiency acceleration).
+/// - `d_curr < d_prev` -> positive Q10 (`+1 .. +48` steps, Right Red: negative efficiency acceleration).
+/// - Magnitude follows `2^(n/8)` (`1x -> 0`, `2x -> 8`, `4x -> 16`, `8x -> 24`, `16x -> 32`,
+///   `32x -> 40`, `>= 64x -> 48`), using exact Q20 integer octave knots (`2^(k/8) * 2^20`).
+pub fn compute_octave_velocity_q10(d_prev: i32, d_curr: i32) -> i32 {
+    if d_curr <= -8_388_608i32 { return MAX_GAUGE_Q10 }
+    if d_curr >= 8_388_607i32 { return 0i32 - MAX_GAUGE_Q10 }
+    if d_curr == d_prev { return 0i32 }
+
+    let sign: i32 = if d_curr > d_prev { -1i32 } else { 1i32 }
+    let same_sign_nonzero: bool = (d_prev > 0i32 && d_curr > 0i32) || (d_prev < 0i32 && d_curr < 0i32)
+    let hi: u64 = 1u64
+    let lo: u64 = 1u64
+    if same_sign_nonzero {
+        let a: u64 = abs_i64_to_u64(d_prev.to_i64())
+        let b: u64 = abs_i64_to_u64(d_curr.to_i64())
+        hi = if a > b { a } else { b }
+        lo = if a < b { a } else { b }
+    } else {
+        lo = 1u64
+        hi = 1u64 + abs_i64_to_u64(d_curr.to_i64() - d_prev.to_i64())
+    }
+
+    if hi >= lo * 64u64 {
+        return sign * MAX_GAUGE_Q10
+    }
+
+    let oct: u32 = 0u32
+    while oct < 5u32 && hi >= (lo << (oct + 1u32).to_u64()) {
+        oct += 1u32
+    }
+    let base: u64 = lo << oct.to_u64()
+    let mant_q20: u64 = (hi << 20u64) / base
+
+    // Exact integer knots for `round(2^(k/8) * 2^20)` (`k = 0..8`, `1.00x .. 2.00x`).
+    let knots: [u64; 9] = [
+        1_048_576u64,
+        1_143_480u64,
+        1_246_974u64,
+        1_359_835u64,
+        1_482_910u64,
+        1_617_125u64,
+        1_763_488u64,
+        1_923_097u64,
+        2_097_152u64,
+    ]
+    let k: u64 = 0u64
+    while k < 7u64 && mant_q20 >= knots[k + 1u64] {
+        k += 1u64
+    }
+    let span: u64 = knots[k + 1u64] - knots[k]
+    let num: u64 = if mant_q20 > knots[k] { mant_q20 - knots[k] } else { 0u64 }
+    let frac_q10: u64 = (num << 10u64) / span
+    let mag_q10: i32 = ((oct * 8u32 + k.to_u32()) * 1024u32 + frac_q10.to_u32()).to_i32()
+    let clamped: i32 = if mag_q10 > MAX_GAUGE_Q10 { MAX_GAUGE_Q10 } else { mag_q10 }
+    sign * clamped
+}
+
+/// Evaluate discrete `[-48 .. +48]` sub-cell steps for `(d_prev, d_curr)` directly.
+@inline(always)
+pub fn compute_bipolar_velocity_gauge(d_prev: i32, d_curr: i32) -> i32 {
+    q10_to_subcells(compute_octave_velocity_q10(d_prev, d_curr))
+}
+
+/// Compositor-side timeline of per-second (`16`-beat) `(flt_bytes, pty_bytes, diff_i24, gauge_q10)`.
+pub struct RatioOverlayTimeline {
+    pub flt_sec: Vec<u64>,
+    pub pty_sec: Vec<u64>,
+    pub diff_i24: Vec<i32>,
+    pub pref_flt: Vec<u64>,
+    pub pref_pty: Vec<u64>,
+    pub gauge_q10: Vec<i32>,
+}
+
+pub fn RatioOverlayTimeline.from_beats_and_i24(
+    start_beat: u32,
+    beats: [BeatFrame],
+    diff16_i24: [i32],
+) -> RatioOverlayTimeline {
+    let base_w: u64 = (start_beat >> 4u32).to_u64()
+    let max_w: u64 = diff16_i24.len()
+    let bi0: u64 = 0u64
+    while bi0 < beats.len() {
+        let bw: u64 = (beats[bi0].beat >> 4u32).to_u64()
+        let rel: u64 = if bw >= base_w { bw - base_w + 1u64 } else { 1u64 }
+        if rel > max_w { max_w = rel }
+        bi0 += 1u64
+    }
+    let flt_sec: Vec<u64> = Vec.filled<u64>(max_w, 0u64)
+    let bi: u64 = 0u64
+    while bi < beats.len() {
+        let bw: u64 = (beats[bi].beat >> 4u32).to_u64()
+        let idx: u64 = if bw >= base_w { bw - base_w } else { 0u64 }
+        if idx < flt_sec.len() {
+            flt_sec[idx] += beats[bi].raw_bytes
+        }
+        bi += 1u64
+    }
+    RatioOverlayTimeline.from_raw_and_i24(flt_sec.view_of(), diff16_i24)
+}
+
+pub fn RatioOverlayTimeline.from_raw_and_i24(flt_in: [u64], diff_in: [i32]) -> RatioOverlayTimeline {
+    let n: u64 = if flt_in.len() > diff_in.len() { flt_in.len() } else { diff_in.len() }
+    let flt_sec: Vec<u64> = Vec.with_capacity<u64>(n)
+    let pty_sec: Vec<u64> = Vec.with_capacity<u64>(n)
+    let diff_i24: Vec<i32> = Vec.with_capacity<i32>(n)
+    let pref_flt: Vec<u64> = Vec.with_capacity<u64>(n + 1u64)
+    let pref_pty: Vec<u64> = Vec.with_capacity<u64>(n + 1u64)
+    let gauge_q10: Vec<i32> = Vec.with_capacity<i32>(n + 1u64)
+    pref_flt.push(0u64)
+    pref_pty.push(0u64)
+    gauge_q10.push(0i32)
+    let af: u64 = 0u64
+    let ap: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let f: u64 = if i < flt_in.len() { flt_in[i] } else { 0u64 }
+        let d: i32 = if i < diff_in.len() { diff_in[i] } else { 0i32 }
+        let p_signed: i64 = f.to_i64() + d.to_i64()
+        let p: u64 = if p_signed > 0i64 { p_signed.to_u64() } else { 0u64 }
+        let d_prev: i32 = if i == 0u64 { 0i32 } else { diff_i24[i - 1u64] }
+        flt_sec.push(f)
+        pty_sec.push(p)
+        diff_i24.push(d)
+        af += f
+        ap += p
+        pref_flt.push(af)
+        pref_pty.push(ap)
+        gauge_q10.push(compute_octave_velocity_q10(d_prev, d))
+        i += 1u64
+    }
+    RatioOverlayTimeline {
+        flt_sec: move flt_sec,
+        pty_sec: move pty_sec,
+        diff_i24: move diff_i24,
+        pref_flt: move pref_flt,
+        pref_pty: move pref_pty,
+        gauge_q10: move gauge_q10,
+    }
+}
+
+@inline(always)
+priv fn lerp_u64_60k(a: u64, b: u64, alpha_60k: i64) -> u64 {
+    if b >= a {
+        a + (((b - a).to_i64() * alpha_60k) / SUBSEC_TICKS).to_u64()
+    } else {
+        let dec: u64 = (((a - b).to_i64() * alpha_60k) / SUBSEC_TICKS).to_u64()
+        if a > dec { a - dec } else { 0u64 }
+    }
+}
+
+@inline(always)
+priv fn lerp_i32_60k(a: i32, b: i32, alpha_60k: i64) -> i32 {
+    let ai: i64 = a.to_i64()
+    let bi: i64 = b.to_i64()
+    (ai + ((bi - ai) * alpha_60k) / SUBSEC_TICKS).to_i32()
+}
+
+/// Evaluate the 1-second-delayed 60fps compositor diagnostic overlay at `rel_ns` (`0 .. total_ns`).
+///
+/// Display output is delayed by 1 second (`16` beats) so both boundary endpoints (`end_a`, `end_b`)
+/// of the active interval are known, allowing linear interpolation across 60 sub-second frames
+/// (`1/60th` of the delta per frame at 60fps) as values enter and exit the window.
+pub fn RatioOverlayTimeline.sample_at_ns(tl: RatioOverlayTimeline, rel_ns: u64, total_ns: u64) -> RatioOverlayFrame {
+    let n: u64 = tl.flt_sec.len()
+    if n == 0u64 {
+        return RatioOverlayFrame {
+            sec_flt: 0u64, sec_pty: 0u64, min_flt: 0u64, min_pty: 0u64, tot_flt: 0u64, tot_pty: 0u64,
+            sec_ratio_pct: 100u32, min_ratio_pct: 100u32, tot_ratio_pct: 100u32, gauge_subcells: 0i32,
+        }
+    }
+    if total_ns > 0u64 && rel_ns >= total_ns {
+        let last: u64 = n - 1u64
+        let sf: u64 = tl.flt_sec[last]
+        let sp: u64 = tl.pty_sec[last]
+        let m_lo: u64 = if n > 60u64 { n - 60u64 } else { 0u64 }
+        let mf: u64 = tl.pref_flt[n] - tl.pref_flt[m_lo]
+        let mp: u64 = tl.pref_pty[n] - tl.pref_pty[m_lo]
+        let tf: u64 = tl.pref_flt[n]
+        let tp: u64 = tl.pref_pty[n]
+        return RatioOverlayFrame {
+            sec_flt: sf, sec_pty: sp,
+            min_flt: mf, min_pty: mp,
+            tot_flt: tf, tot_pty: tp,
+            sec_ratio_pct: compute_ratio_hundredths(sf, sp),
+            min_ratio_pct: compute_ratio_hundredths(mf, mp),
+            tot_ratio_pct: compute_ratio_hundredths(tf, tp),
+            gauge_subcells: q10_to_subcells(tl.gauge_q10[n]),
+        }
+    }
+
+    let sec: u64 = rel_ns / ONE_SEC_NS
+    let alpha_60k: i64 = (((rel_ns % ONE_SEC_NS) * 60_000u64) / ONE_SEC_NS).to_i64()
+
+    // Strict 1-second delay: during `sec == 0` (`[0..1s)`), sample 0 is still accumulating (`end_a = 0, end_b = 0`).
+    // During `sec >= 1` (`[sec .. sec+1s)`), transitions smoothly from `end_a = min(sec - 1, n)` to `end_b = min(sec, n)`.
+    let end_a: u64 = if sec == 0u64 { 0u64 } else if sec - 1u64 < n { sec - 1u64 } else { n }
+    let end_b: u64 = if sec == 0u64 { 0u64 } else if sec < n { sec } else { n }
+
+    let sec_flt_a: u64 = if end_a == 0u64 { 0u64 } else { tl.flt_sec[end_a - 1u64] }
+    let sec_pty_a: u64 = if end_a == 0u64 { 0u64 } else { tl.pty_sec[end_a - 1u64] }
+    let sec_flt_b: u64 = if end_b == 0u64 { 0u64 } else { tl.flt_sec[end_b - 1u64] }
+    let sec_pty_b: u64 = if end_b == 0u64 { 0u64 } else { tl.pty_sec[end_b - 1u64] }
+    let sec_flt: u64 = lerp_u64_60k(sec_flt_a, sec_flt_b, alpha_60k)
+    let sec_pty: u64 = lerp_u64_60k(sec_pty_a, sec_pty_b, alpha_60k)
+
+    let min_lo_a: u64 = if end_a > 60u64 { end_a - 60u64 } else { 0u64 }
+    let min_lo_b: u64 = if end_b > 60u64 { end_b - 60u64 } else { 0u64 }
+    let min_flt: u64 = lerp_u64_60k(tl.pref_flt[end_a] - tl.pref_flt[min_lo_a], tl.pref_flt[end_b] - tl.pref_flt[min_lo_b], alpha_60k)
+    let min_pty: u64 = lerp_u64_60k(tl.pref_pty[end_a] - tl.pref_pty[min_lo_a], tl.pref_pty[end_b] - tl.pref_pty[min_lo_b], alpha_60k)
+
+    let tot_flt: u64 = lerp_u64_60k(tl.pref_flt[end_a], tl.pref_flt[end_b], alpha_60k)
+    let tot_pty: u64 = lerp_u64_60k(tl.pref_pty[end_a], tl.pref_pty[end_b], alpha_60k)
+
+    let g_q10: i32 = lerp_i32_60k(tl.gauge_q10[end_a], tl.gauge_q10[end_b], alpha_60k)
+
+    RatioOverlayFrame {
+        sec_flt, sec_pty,
+        min_flt, min_pty,
+        tot_flt, tot_pty,
+        sec_ratio_pct: compute_ratio_hundredths(sec_flt, sec_pty),
+        min_ratio_pct: compute_ratio_hundredths(min_flt, min_pty),
+        tot_ratio_pct: compute_ratio_hundredths(tot_flt, tot_pty),
+        gauge_subcells: q10_to_subcells(g_q10),
+    }
+}

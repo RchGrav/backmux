@@ -415,3 +415,66 @@ test "T10_zero_subbeat_indexing_and_16hz_beat_delta_ratchet" {
         k += 1u64
     }
 }
+
+test "T10b_byte_decode_3byte_i24_differential_and_60fps_bipolar_gauge" {
+    // 1. Exact 3-byte signed i24 round-trip & solid-half clamp pegging (`-48` green / `+48` red).
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    put_i24_le(8_388_607i32, mut b)
+    put_i24_le(-8_388_608i32, mut b)
+    put_i24_le(-42i32, mut b)
+    put_i24_le(12_345i32, mut b)
+    let raw: [u8] = b.view_of()
+    assert (raw.len()) == (12u64) // Strictly 3 bytes * 4 samples!
+    let pos: u64 = 0u64
+    assert (read_i24_le(raw, mut pos)?) == (8_388_607i32)
+    assert (read_i24_le(raw, mut pos)?) == (-8_388_608i32)
+    assert (read_i24_le(raw, mut pos)?) == (-42i32)
+    assert (read_i24_le(raw, mut pos)?) == (12_345i32)
+
+    assert (compute_bipolar_velocity_gauge(100i32, 8_388_607i32)) == (-48i32)    // Solid green half on +MAX_I24 clamp!
+    assert (compute_bipolar_velocity_gauge(-100i32, -8_388_608i32)) == (48i32)   // Solid red half on MIN_I24 clamp!
+    assert (compute_bipolar_velocity_gauge(5000i32, 5000i32)) == (0i32)          // Steady compression -> empty center (0)!
+    assert (compute_bipolar_velocity_gauge(-500i32, -500i32)) == (0i32)          // Steady expansion -> empty center (0)!
+    assert (compute_bipolar_velocity_gauge(1000i32, 1091i32)) == (-1i32)         // +9.1% >= 2^(1/8) -> -1 green step!
+    assert (compute_bipolar_velocity_gauge(1000i32, 2000i32)) == (-8i32)         // 2x reduction increase -> -8 (1 block green)!
+    assert (compute_bipolar_velocity_gauge(2000i32, 1000i32)) == (8i32)          // 2x reduction decrease -> +8 (1 block red)!
+    assert (compute_bipolar_velocity_gauge(-2000i32, -1000i32)) == (-8i32)       // 2x expansion decrease -> -8 (1 block green)!
+    assert (compute_bipolar_velocity_gauge(-1000i32, -2000i32)) == (8i32)        // 2x expansion increase -> +8 (1 block red)!
+    assert (compute_bipolar_velocity_gauge(1000i32, 4000i32)) == (-16i32)        // 4x -> 2 blocks (-16)!
+    assert (compute_bipolar_velocity_gauge(1000i32, 8000i32)) == (-24i32)        // 8x -> 3 blocks (-24)!
+    assert (compute_bipolar_velocity_gauge(1000i32, 16000i32)) == (-32i32)       // 16x -> 4 blocks (-32)!
+    assert (compute_bipolar_velocity_gauge(1000i32, 32000i32)) == (-40i32)       // 32x -> 5 blocks (-40)!
+    assert (compute_bipolar_velocity_gauge(1000i32, 64000i32)) == (-48i32)       // 64x -> 6 blocks (-48)!
+
+    // 2. FreeBSD `twiddle()` 5,000fps single-cell stress + raw Zstd byte decode + 1s-delayed 60fps overlay!
+    let rec: FluittyRecorder = FluittyRecorder.new(10u32, 40u32)
+    rec.set_compression_mode(.LiveZstd)
+    let tw: [u8; 4] = ['|', '/', '-', '\\']
+    let beat: u32 = 0u32
+    while beat < 32u32 {
+        // 320 twiddle steps per 62.5ms beat (> 5,120 fps in 1 cell!)
+        let chunk_pty: Vec<u8> = Vec.with_capacity<u8>(640u64)
+        let f: u64 = 0u64
+        while f < 320u64 {
+            chunk_pty.push(tw[f & 3u64])
+            chunk_pty.push(0x08u8)
+            f += 1u64
+        }
+        rec.feed_bytes(chunk_pty.view_of())
+        let _ = rec.commit_and_advance(1u32)
+        beat += 1u32
+    }
+    let arch: FluittyArchive = rec.finish()
+    // Wipe in-memory `beats` to prove `FluittyPlayer.from_chunk` decodes 100% from Zstd bytes!
+    arch.chunks[0u64].beats.clear()
+    let p: FluittyPlayer = FluittyPlayer.from_chunk(arch.chunks[0u64])?
+    // Strict 1-second delay: at 0.5s still waiting for 1s window; at 1.5s smoothly mid-ramp!
+    let f_lead: RatioOverlayFrame = p.ratio_overlay_at_ns(500_000_000u64, 3_000_000_000u64)
+    let f_mid: RatioOverlayFrame = p.ratio_overlay_at_ns(1_500_000_000u64, 3_000_000_000u64)
+    let f_end: RatioOverlayFrame = p.ratio_overlay_at_ns(2_000_000_000u64, 2_000_000_000u64)
+    assert (f_lead.tot_pty) == (0u64) && (f_lead.gauge_subcells) == (0i32)
+    assert f_mid.tot_pty > 0u64 && f_mid.tot_pty < f_end.tot_pty // Smooth 1s-delayed 60fps interpolation!
+    assert (f_end.tot_pty) == (32u64 * 640u64)                   // Exact 20,480 PTY bytes reconstructed from 3B i24!
+    assert f_end.tot_flt < f_end.tot_pty
+    assert (f_mid.gauge_subcells) == (-24i32)                    // Halfway (1.5s) through 0 -> -48 60fps linear ramp!
+}

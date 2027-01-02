@@ -1,5 +1,4 @@
 #include "mux_manager.h"
-#include "compose_internal.h"
 #include "backmux/app.h"
 #include "mux_export.h"
 
@@ -59,10 +58,9 @@ static int panel_loop(struct mux *m, struct backmux_event_watch *inventory, bool
         if (list && !armed) mux_manager_look(m);
         if (comp_set_size(m->comp, m->trows, m->tcols) != 0) { rc = -1; break; }
         comp_begin(m->comp, NULL);
-        m->comp->overlay = true;
-        m->comp->layer = BM_RECORDS;
+        comp_set_overlay(m->comp, true);
         mux_manager_draw(m, &want);
-        if (mux_present_plain(m, &want) != 0) { rc = -1; break; }
+        if (comp_write(m->comp, &want, STDOUT_FILENO) != 0) { rc = -1; break; }
         if (m->fl != FL_MANAGER) { rc = -1; break; }
 
         struct pollfd input[7] = {{.fd = STDIN_FILENO, .events = POLLIN},
@@ -129,7 +127,6 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
     backmux_event_watch_close(&inventory);
     mux_manager_close(m);
     mux_export_forget(m);
-    bm_present_drop(m->presenter);
     comp_free(m->comp);
     free(m);
     if (rc < 0) errno = error;

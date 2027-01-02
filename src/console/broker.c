@@ -426,6 +426,12 @@ static int process_framed(struct broker *b, struct attach_client *c) {
         } else if (type == CONSOLE_FRAME_SET_FIT) {
             (void)bm_broker_tap_console_set_fit(b->capture.tap);
             sync_attached_pane_size(b, c, false);
+        } else if (type == CONSOLE_FRAME_SET_FIXED && len == 4) {
+            uint16_t rows = console_load_be16(payload), cols = console_load_be16(payload + 2);
+            uint64_t tk = 0;
+            if (!b->capture.tap || bm_broker_tap_begin_fixed_resize(b->capture.tap, rows, cols, &tk))
+                (void)apply_size_ticket(b, rows, cols, false, tk, true);
+            else sync_attached_pane_size(b, c, false);
         } else if (type == CONSOLE_FRAME_RESIZE) {
             c->pane_start = false;
             if (len == 4 || len == 12) {

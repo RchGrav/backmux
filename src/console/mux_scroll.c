@@ -5,7 +5,6 @@
  * Bar: partial-row thumb on right column, hidden SCROLL_BAR_MS after scroll. */
 #include "mux_scroll_internal.h"
 #include "mux_play_async.h"
-#include "compose_internal.h"
 
 #define SCROLL_BAR_MS 1500 /* the bar hides this long after the last scroll */
 
@@ -354,14 +353,7 @@ bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up) {
         } else if (up) mux_scroll_enter(m, SCROLL_WHEEL_ROWS);
         return true; /* down at the live end: nothing below */
     }
-    /* A downward wheel can close history before the next draw. Carry only
-     * the distance from the last page actually shown to the live grid. */
-    uint64_t shown = m->scroll->drawn_spatial_up;
     scroll_by(m, up ? -SCROLL_WHEEL_ROWS : SCROLL_WHEEL_ROWS);
-    if (!up && !m->scroll && m->scene.smooth_scroll && shown && shown < (uint64_t)p->rows) {
-        m->comp->wheel_return_id = backmux_screen_surface_id(p->scr);
-        m->comp->wheel_return_rows = (int)shown;
-    }
     return true;
 }
 
@@ -475,11 +467,8 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     }
     if (s->terminal_owned || s->archive_changed) (void)mux_scroll_refresh(s);
     if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
-        bool translate = m->scene.smooth_scroll && !s->sp_sel && !s->resizing &&
-                         (s->drawn || s->page_pending || !s->drawn_spatial_up);
         s->drawn = false;
         if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return retain(m, s, p);
-        if (translate) mux_history_motion(m, p, s->drawn_spatial_up, s->spatial_up);
         s->live_dirty = false;
         s->drawn_spatial_up = s->spatial_up;
         s->drawn = true;

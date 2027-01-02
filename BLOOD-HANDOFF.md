@@ -12,6 +12,7 @@
 | **Milestone 1** | `4cc948f1` | `bm_blood_main` executable entry point, `backmux-app` pure layout/compositor/UI state machines (`zones_cabi`, `float_host`, `zoom_peek`, `viewport`, `zoom_motion`, `compositor_wait`, `agy_delivery`), pure-Blood 47-harness SVG Braille watermarks (`blood/watermark`, `resvg` removed), unified 16-package `blood/` workspace + `bt --selftest`. |
 | **Milestone 2** | `56722fde` | Live VT parser & screen grid cutover (`blood/vt` with all 6 hooks + `blood/screen` `HostVtScreen` via `src/screen/screen_blood.c`, `s->vt == NULL` in `backmux`), `blood/vault` `BMV1` crypto + streaming Aho-Corasick `MaskStream` (`aho-corasick` removed from `crates/backmux`), `blood/pinot` v8 `1-bit/row/beat` center-out search + clean VT log extraction, `@indirect` `BmHostFns` (zero unresolved host symbols in `libbackmux_blood_cabi.a`). |
 | **Milestone 3** | `95947a05` | Canonical Pinot v8 (`rle_v8`, `logical_v8`, `canonical_v8`) alignment, Gate 1 4-workload head-to-head benchmark (`crates/backmux/tests/gate1_pinot_benchmark.rs`), single-parser `BrokerTap` cutover (`BloodTapCore` + `BloodChunkWriter` in `crates/backmux/src/pinot_blood_writer.rs`, retiring `libth::HolderCore` and `th::pinot::chunks::ChunkWriter` from `BrokerTap`), 4 paste/clipboard fixes, and `RIS` (`\033c`) `hooks_enabled` preservation fix. |
+| **Wave 4** | *(working tree)* | Retired legacy FluiTTY V1+V2 scene effects, `crates/backmux-weather`, and `comp_capture.rs` `libth::HolderCore` capture (keeping lean zero-dep ANSI presenter + inert CLI/config stubs); shipped Blood receiving-side Display Modes 1/2/3 (`blood/receiver/src/{cell_wrap,cell_projection}.blood` + `src/console/mux_display_mode.c`) with auto Mode 3 @ `160×48` on detected LLM harnesses (direct & dynamic in-shell), hanging-gutter copy-seam stripping, bidirectional spatial fill collapse/expansion + left-priority ellipsis, live prompt wrapping, and `O(1)` mouse hit-test inversion; retired last production `th::pinot::chunks::ChunkWriter` caller in `crates/backmux/src/holder/wss_client.rs` onto `BloodChunkWriter` + `BloodTapCore`. |
 
 ### Toolchain, Build & Test Commands
 ```bash
@@ -48,14 +49,14 @@ cmp ./backmux "$HOME/.local/bin/backmux" && backmux --version && backmux bt --se
 | Harness SVG Braille watermarks | `blood/watermark` (47 offline icons) | `resvg` + `usvg` + `tiny-skia` (7 crates) |
 | Secret vault & streaming PTY masker | `blood/vault` (`BMV1` linear `Secret<[u8; 32]>` + Aho-Corasick `MaskStream` via `bm_blood_vault_*` / `bm_blood_mask_*`) | Rust `hkdf`/`chacha20poly1305` + `aho-corasick` |
 | Live VT emulator & screen grid | `blood/vt` (all 6 hooks) + `blood/screen` (`HostVtScreen` via `src/screen/screen_blood.c`) | Vendored C `third_party/libvterm` (`s->vt == NULL` in `backmux`) |
-| Live Pinot v8 recording & `PNSTRM02` stream | `blood/pinot` (`rle_v8`, `logical_v8`, `canonical_v8`, `row_bitmap`, `clean_log`) -> `BloodTapCore` + `BloodChunkWriter` in `BrokerTap` | `libth::HolderCore` + `th::pinot::chunks::ChunkWriter` dual-feed |
+| Live Pinot v8 recording & `PNSTRM02` stream | `blood/pinot` (`rle_v8`, `logical_v8`, `canonical_v8`, `row_bitmap`, `clean_log`) -> `BloodTapCore` + `BloodChunkWriter` in `BrokerTap` & `wss_client.rs` | `libth::HolderCore` + `th::pinot::chunks::ChunkWriter` (zero production `ChunkWriter` callers remain) |
+| Receiving-side Display Modes (1/2/3) | `blood/receiver` (`cell_wrap`, `cell_projection`) + `blood/cabi` (`display_modes_abi`) -> `src/console/mux_display_mode.c` | Legacy FluiTTY V1+V2 scene effects, `crates/backmux-weather`, and `comp_capture.rs` |
 | Behavioral transport | `blood/behavioral_transport` (`backmux bt --selftest`) | Native Blood subsystem |
 
-### Remaining Rust Platform (`crates/backmux`, `crates/backmux-app`, `crates/backmux-weather` — 188,013 LOC)
-- **Platform orchestration (intentionally intact):** MCP & A2A servers, `backmux todo` / SQLite + FTS5 / personas / supervisor / LAN peer mesh, FluiTTY V1+V2 scene & Weather V3 compositor physics, Button Manager, and `web/` Axum server.
+### Remaining Rust Platform (`crates/backmux`, `crates/backmux-app`)
+- **Platform orchestration (intentionally intact):** MCP & A2A servers, `backmux todo` / SQLite + FTS5 / personas / supervisor / LAN peer mesh, lean zero-dep ANSI presenter (`crates/backmux-app/src/fluitty/`), Button Manager, and `web/` Axum server.
 - **Remaining Rust `crates/libth` (`th::pinot`) callers:**
-  - Compositor capture: `crates/backmux-app/src/comp_capture.rs` (`HolderCore`, `ChunkWriter`)
-  - Remote WSS shim cord & web cord: `crates/backmux/src/holder/wss_client.rs`, `crates/backmux/src/web/{cord_registry.rs,cord_ws.rs,cord_history.rs}`
+  - Remote WSS shim cord & web cord: `crates/backmux/src/holder/wss_client.rs` (`HolderCore`/`SpoolDir` only; `out_path` chunk writing now uses `BloodChunkWriter` + `BloodTapCore`), `crates/backmux/src/web/{cord_registry.rs,cord_ws.rs,cord_history.rs}`
   - Web export / live player section: `crates/backmux/src/web/{term_export.rs,term_ui.rs}`
   - Archive/recording readers: `crates/backmux/src/api/recording/source.rs`, `crates/backmux/src/console_search/extract.rs` (archive fallback; `PNCH008`, `strip_ansi`, and `extract_log_file` already run in Blood)
   - Shared `PNSTRM02` wire/input helpers (`WireFrame`, `encode_key`/`encode_paste`/`route_mouse_stateful`) imported by `crates/backmux/src/pinot_blood_writer.rs`

@@ -35,6 +35,7 @@ void mux_ui_managers_open(struct mux *m) {
     float_bind(&m->records_win, m->floats, BM_FLOAT_RECORDS);
     float_bind(&m->web_win, m->floats, BM_FLOAT_WEB);
     float_bind(&m->launcher_win, m->floats, BM_FLOAT_LAUNCHER);
+    float_bind(&m->ratio_win, m->floats, BM_FLOAT_RATIO);
     if (m->chat) chat_set_float_mgr(m->chat, m->floats);
 }
 
@@ -63,6 +64,7 @@ void mux_floats_sync(struct mux *m) {
     float_sync(&m->web_win);
     float_sync(&m->records_win);
     float_sync(&m->launcher_win);
+    float_sync(&m->ratio_win);
     if (m->chat) {
         if (bm_float_is_shelved(m->floats, BM_FLOAT_CHAT)) {
             if (chat_has_keyboard(m->chat)) chat_toggle(m->chat);

@@ -98,6 +98,7 @@ fn valid(s: &str) -> bool {
 /// Validate a peer alias or remote sender token (matching `backmux_valid_at_machine`
 /// in `src/core/validate.c`): 1..=64 ASCII bytes from `[A-Za-z0-9_.-]`, never
 /// starting with `-` or `.`, never ending with `.`, and never containing `..`.
+#[cfg_attr(not(feature = "http"), allow(dead_code))]
 pub(crate) fn valid_peer_token(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.is_empty()

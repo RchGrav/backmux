@@ -22,7 +22,7 @@ pub const BACKMUX_CELL_BG_DEFAULT: u8 = 0x02;
 pub const BACKMUX_CELL_FG_INDEXED: u8 = 0x04;
 pub const BACKMUX_CELL_BG_INDEXED: u8 = 0x08;
 
-/// Shared by watermark blending and FluiTTY. Delegated to Blood (`backmux.watermark.indexed_rgb`).
+/// Shared by watermark and pointer-highlight blending (`backmux.watermark.indexed_rgb`).
 pub(crate) fn indexed_rgb(idx: u8) -> [u8; 3] {
     let packed = unsafe { crate::blood_abi::bm_blood_indexed_rgb(idx) };
     [

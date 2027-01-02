@@ -6,6 +6,7 @@ pub struct BloodPinotSession {
     pub term: vt.Terminal,
     pub rec: backmux.pinot.PinotRecorder,
     pub is_pty: bool,
+    pub pending_sealed: Vec<u8>,
 }
 
 @repr(C)
@@ -38,6 +39,7 @@ pub fn c_pinot_session_new(rows: u16, cols: u16, is_pty: bool) -> u64 {
         term: move t,
         rec: backmux.pinot.PinotRecorder.new(r, c),
         is_pty,
+        pending_sealed: Vec.new<u8>(),
     }
     match std.hot.try_box_new_shared(move sess) {
         .Ok(h) => h,
@@ -290,30 +292,92 @@ priv fn copy_vec_to_out(src: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {
     0i32
 }
 
-/// Seal accumulated beats into exact canonical Pinot v8 `PNCH008` + Zstd + `PNBM`.
-/// `seal_flags`: bit 0 = `clear_beats`, bit 1 = `promote_spare`.
+/// Seal accumulated beats in `[min_beat..=max_beat]` into exact canonical Pinot v8 `PNCH008` + Zstd + `PNBM`.
+/// Guarantees every sealed chunk starts in a Full Keyframe on `beats[0]` (`base == index`, `filename == hdr.name()`),
+/// preserves any post-rotation `carry` beats (`b.beat > max_beat`) for the next chunk, and caches `pending_sealed`
+/// across buffer-resize retries so `s.rec` is never double-mutated on chunks > 64 KiB.
 @export("bm_blood_pinot_session_seal_canonical")
 pub fn c_pinot_session_seal_canonical(
     h: u64,
     session: u64,
     index: u32,
     base: u32,
+    min_beat: u64,
+    max_beat: u64,
     seal_flags: u32,
     mut out_buf: [u8],
     mut out_len: u64,
 ) -> i32 {
     if h == 0u64 { out_len = 0u64; return -1i32 }
     let clear_beats: bool = (seal_flags & 1u32) != 0u32
-    let promote_spare: bool = (seal_flags & 2u32) != 0u32
-    let sealed: Vec<u8> = std.hot.try_with_box_mut<BloodPinotSession, Vec<u8>>(h, |mut s| {
+    let cached_or_new: Vec<u8> = std.hot.try_with_box_mut<BloodPinotSession, Vec<u8>>(h, |mut s| {
+        if s.pending_sealed.len() > 0u64 {
+            return std.mem.replace(mut s.pending_sealed, Vec.new<u8>())
+        }
         if s.rec.beats.len() == 0u64 { return Vec.new<u8>() }
-        if promote_spare { let _ = s.rec.promote_spare_keyframe() }
-        backmux.pinot.seal_canonical_pnch008(mut s.rec, session, index, base)
+        let all_beats: Vec<backmux.pinot.BeatRecord> =
+            std.mem.replace(mut s.rec.beats, Vec.new<backmux.pinot.BeatRecord>())
+        let to_seal: Vec<backmux.pinot.BeatRecord> = Vec.new<backmux.pinot.BeatRecord>()
+        let carry: Vec<backmux.pinot.BeatRecord> = Vec.new<backmux.pinot.BeatRecord>()
+        for b in move all_beats {
+            if b.beat < min_beat {
+                // Drop pre-writer beats recorded before TapEvent::Record attached.
+            } else if b.beat <= max_beat {
+                to_seal.push(move b)
+            } else {
+                carry.push(move b)
+            }
+        }
+        if to_seal.len() == 0u64 {
+            s.rec.beats = move carry
+            return Vec.new<u8>()
+        }
+        // Guarantee every chunk starts in a real Full Keyframe (`base == index`, zero SPARE_KEYFRAME).
+        let eff_base: u32 = if (to_seal[0u64].flags & backmux.pinot.FLAG_KEYFRAME) != 0u8 {
+            index
+        } else {
+            base
+        }
+        s.rec.beats = move to_seal
+        let sealed: Vec<u8> = backmux.pinot.seal_canonical_pnch008(mut s.rec, session, index, eff_base)
+        if clear_beats {
+            if carry.len() > 0u64 {
+                // Promote the opening beat of the newly rotated chunk (`carry[0]`) to a Full Keyframe!
+                if (carry[0u64].flags & backmux.pinot.FLAG_KEYFRAME) == 0u8 {
+                    s.rec.kf_major += 1u32
+                    s.rec.kf_minor = 0u32
+                    let snap: Vec<u8> = backmux.pinot.encode_v8_spatial_keyframe(s.rec.spatial_curr, s.rec.cols)
+                    s.rec.kf_rle_len = snap.len()
+                    let total: u64 = s.rec.spatial_curr.len()
+                    let new_kf: Vec<backmux.pinot.PinotCell> = Vec.with_capacity<backmux.pinot.PinotCell>(total)
+                    let ki: u64 = 0u64
+                    while ki < total { new_kf.push(s.rec.spatial_curr[ki]); ki += 1u64 }
+                    s.rec.spatial_kf = move new_kf
+                    s.rec.stream_bytes_since_anchor = 0u64
+                    s.rec.steps_since_anchor = 0u32
+                    carry[0u64].kf_major = s.rec.kf_major
+                    carry[0u64].kf_minor = 0u32
+                    carry[0u64].flags = backmux.pinot.FLAG_KEYFRAME
+                    carry[0u64].diff_from_kf = Vec.new<u8>()
+                    carry[0u64].kf_snapshot = move snap
+                    s.rec.stats.keyframes += 1u64
+                }
+                s.rec.beats = move carry
+            } else {
+                // `split_after`: arm `s.rec` so the very first beat of the next chunk promotes to a Full Keyframe!
+                s.rec.beats.clear()
+                s.rec.kf_rle_len = 0u64
+                s.rec.steps_since_anchor = 240u32
+                s.rec.stream_bytes_since_anchor = 256u64
+            }
+        }
+        sealed
     }) ?? Vec.new<u8>()
-    let rc: i32 = copy_vec_to_out(sealed.view_of(), mut out_buf, mut out_len)
-    if rc == 0i32 && sealed.len() > 0u64 && clear_beats {
+
+    let rc: i32 = copy_vec_to_out(cached_or_new.view_of(), mut out_buf, mut out_len)
+    if rc != 0i32 && cached_or_new.len() > 0u64 {
         let _ = std.hot.try_with_box_mut<BloodPinotSession, bool>(h, |mut s| {
-            s.rec.beats.clear()
+            s.pending_sealed = move cached_or_new
             true
         })
     }

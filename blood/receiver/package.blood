@@ -5,6 +5,7 @@ Package {
         Dep { name: "vt", caps: [] }
         Dep { name: "backmux.map", caps: [] }
         Dep { name: "backmux.pinot", caps: [] }
+        Dep { name: "backmux.screen", caps: [] }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "motion", source: .Blood }
     ]

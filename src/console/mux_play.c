@@ -1,12 +1,11 @@
 /* Playback reconstructs the active pane's recording at the playhead.
  * The playback bar (play_bar.c) covers the pane's last row. */
 #include "mux_th.h"
-#include "backmux/app_fluitty.h"
-#include "compose_internal.h"
 #include "mux_play_async.h"
 #include "play_search.h"
 #include "play_bar.h"
 #include "play_agent.h"
+#include "play_ratio.h"
 #include "backmux/recording.h"
 #include "backmux/vcr.h"
 #include "backmux/timecode.h"
@@ -14,6 +13,7 @@
 struct mux_play {
     struct play_search search;
     struct play_jog jog;
+    struct play_ratio ratio;
     struct pane *pane; /* whose recording */
     struct mux_th_src src;
     th_reader *r;
@@ -40,7 +40,6 @@ struct mux_play {
     bool start_at_first, start_search;
     unsigned char initial_query[512];
     size_t initial_len;
-    struct mux_behavior_player *behavior;
 };
 
 /* The pane's rows above the playback bar. */
@@ -66,13 +65,6 @@ static bool take_frame(struct mux_play *pl) {
     pl->cursor = (th_cursor){0};
     (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
     if (!inset && !pl->moves.history_up) mux_play_fit_frame(&pl->frame, &pl->cursor, pl->pane->rows);
-    /* The snapshot is a fresh presentation copy. Keep Pinot and scrollback clean. */
-    struct mux_behavior_player *fx = pl->behavior;
-    if (fx && !pl->moves.history_up && pl->at_ns >= pl->first_ns && pl->at_ns >= fx->origin_ns) {
-        uint64_t target = pl->at_ns - (fx->origin_ns >= pl->first_ns ? fx->origin_ns : pl->first_ns);
-        if (bm_behavior_player_seek(fx->engine, target, &fx->checkpoint_ns, &fx->suffix_count) && fx->checkpoint_ns <= target)
-            (void)bm_behavior_player_render(fx->engine, pl->frame.cells, pl->frame.rows, pl->frame.cols, fx->digest, backmux_marks);
-    }
     pl->frame_cols = pl->pane->cols;
     pl->frame_rows = pl->pane->rows;
     pl->have_frame = true;
@@ -101,6 +93,7 @@ static bool refresh_range(struct mux_play *pl, bool probe) {
         uint64_t now = (uint64_t)wall.tv_sec * TH_SECOND_NS + (uint64_t)wall.tv_nsec;
         if (now > pl->through_ns) pl->through_ns = now;
     }
+    play_ratio_sync(&pl->ratio, pl->async.pinot_path, pl->first_ns);
     return true;
 }
 
@@ -109,11 +102,11 @@ void mux_play_leave(struct mux *m) {
     if (!pl) return;
     mux_play_async_close(&pl->async);
     play_search_close(&pl->search);
+    play_ratio_close(&pl->ratio, &m->ratio_win);
     mux_th_wait_close(&pl->wait, NULL);
     if (pl->r) th_reader_close(pl->r);
     backmux_moves_close(&pl->moves);
     mux_th_close(&pl->src); /* after the readers that read through it */
-    if (pl->behavior) mux_play_close_behavior(pl->behavior);
     free(pl->frame.cells);
     free(pl);
     m->play = NULL;
@@ -132,7 +125,6 @@ static void load_playback(struct mux *m) {
     bool ok = refresh_range(pl, false);
     pl->at_ns = pl->start_at_first ? pl->first_ns : pl->through_ns;
     pl->bar_end_ns = pl->through_ns;
-    if (ok && !pl->src.link && !pl->behavior) pl->behavior = mux_play_open_behavior(m->store->log_dir, pl->pane->id);
     if (!ok || !take_frame(pl)) { no_recording(m); return; }
     pl->wall_ms = mux_mono_ms();
     if (pl->start_search) {
@@ -168,6 +160,7 @@ void mux_play_enter(struct mux *m) {
     struct mux_play *pl = calloc(1, sizeof(*pl));
     if (!pl) return;
     pl->pane = p; pl->src.fd = -1; m->play = pl;
+    play_ratio_init(&pl->ratio, &m->ratio_win, p->row, p->col, content_rows(p), p->cols, false);
     pl->vcr = (vcr_transport){.mode = VCR_PLAYING, .dir = -1, .v = 8.0};
     mux_th_wait_arm(&pl->wait, m, p);
     pl->r = mux_th_open(m, p, &pl->src, &pl->pending);
@@ -426,6 +419,8 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     case ',': case '.': shuttle_play(m, pl, k[0] == '.' ? 1 : -1); break;
     case ' ': toggle_play(m, pl); break;
     case '/': pl->big_clock = !pl->big_clock; break;
+    case 'r': play_ratio_toggle(&pl->ratio, &m->ratio_win, pl->pane->row, pl->pane->col,
+                                content_rows(pl->pane), pl->pane->cols, pl->moves.history_rows > 0); break;
     case 'v': pl->agent_view = !pl->agent_view; (void)take_frame(pl); break;
     case 't': pl->remaining = !pl->remaining; break;
     case 'h': m->help = true; m->help_ui.focused = true; break;
@@ -445,6 +440,10 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool inside = p->visible && row >= p->row && row < p->row + p->rows &&
                   col >= p->col && col < p->col + p->cols;
     if (pl->pending.deadline || pl->async.loading) return inside;
+    if (!pl->dragging && play_ratio_mouse(&pl->ratio, &m->ratio_win, b, row, col, release,
+                                          m->arows, m->tcols, p->row, p->col,
+                                          content_rows(p), p->cols, pl->moves.history_rows > 0))
+        return (m->dirty = true);
     if (!pl->dragging && play_jog_mouse(&pl->jog, &pl->vcr, b, row, col, release)) {
         pl->wall_ms = m->now;
         pl->search.landed = false;
@@ -585,8 +584,15 @@ bool mux_play_blit(struct mux *m, const struct pane *p) {
     play_search_fill_bar(&pl->search, pl->first_ns, &bar);
     play_bar_draw(m->comp, p->row + p->rows - 1, p->col, p->cols, &bar, &pl->hit);
     play_jog_draw(&pl->jog, m->comp, pl->hit.row, p->col, p->rows, p->cols, &pl->vcr);
-    m->comp->layer = BM_SEARCH;
     play_search_draw(&pl->search, m->comp, p->row, p->col, p->rows, p->cols, r_off, c_off, pl->at_ns, pl->through_ns);
-    m->comp->layer = BM_LABEL;
     return true;
+}
+
+void mux_play_draw_overlay(struct mux *m, struct comp_want *want) {
+    struct mux_play *pl = m->play;
+    if (!pl || !pl->pane || !pl->pane->visible || !pl->have_frame || pl->async.loading) return;
+    const struct pane *p = pl->pane;
+    play_ratio_draw(&pl->ratio, &m->ratio_win, m->comp, want, m->arows, m->tcols,
+                    p->row, p->col, content_rows(p), p->cols, pl->moves.history_rows > 0,
+                    pl->at_ns - pl->first_ns, pl->bar_end_ns - pl->first_ns);
 }

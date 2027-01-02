@@ -70,10 +70,9 @@ Every struct below was audited directly against `blood/fluitty/src/*.blood` and 
 
 ---
 
-## Part II — Cell-by-Cell, Byte-by-Byte & Memory-Structure Feature Delta Ledger
+## Part II — Future Spec Ledger (SPEC ONLY — DO NOT IMPLEMENT UNTIL BASELINE RECORDER & LIVE PLAYER ARE VALIDATED)
 
-> **Status:** Entry 0 applied first as permanent `16 Hz` capture protection baseline; Entries A–E queued next.
-> **Non-Negotiable Constraint:** Zero existing FluiTTY recording mechanisms are flattened; raw uncompressed byte density is unchanged or **strictly smaller**.
+> **HARD HOLD:** Entry 0 is committed (`ad885506`). **Entries A–F below are recorded as future design specifications ONLY.** Do NOT iterate on the recording format or implement Entries A–F until the baseline FluiTTY recording and a working end-to-end player are verified live by Rich.
 
 ---
 
@@ -205,3 +204,26 @@ Every struct below was audited directly against `blood/fluitty/src/*.blood` and 
   - Wire dictionary entry drops `base_wire_varint` (**`-1..2 B` raw per spinner definition**); steady-state 2D stream stays **`0 B`**; frame seek uses direct `glyphs[0]` (or beat-granularity `glyphs[idx]`) with **`0 B`** of subbeat index data.
 - **Files & Functions Involved:**
   - `blood/fluitty/src/types.blood` (`SpinnerDef`), `blood/fluitty/src/spinner.blood` (`SpinnerTracker` `#1`/`#2` intertick state & direct cycle equality check), `blood/fluitty/src/player.blood`.
+
+---
+
+### Entry F — Signed 3-Byte (`i24`) 16-Beat (`1.0 s`) PTY-vs-FluiTTY Differential & Live/Playback Ratio Overlay
+
+- **Why:** Provides an always-available, visual + programmatic anti-regression odometer inside every recording and live session: if any change ever flattens an optimization or bloats FluiTTY relative to raw PTY traffic, the 1-second (`16`-beat) and cumulative deviation overlay exposes it immediately during real use and testing.
+- **Exact Byte-by-Byte Wire Layout (`3 B` per 16 beats = `3 B/sec`):**
+  - Helper codec (`types.blood`):
+    - `put_i24_le(v: i32, mut out: Bytes)`: clamps `v` to `[-8_388_608, +8_388_607]` and emits `[b0, b1, b2]` (`3 B` two's-complement little-endian).
+    - `read_i24_le(src: [u8], mut pos: u64) -> i32`: reads 3 bytes and sign-extends bit 23 (`if (u & 0x0080_0000) != 0 { (u | 0xFF00_0000).to_i32() }`).
+  - Inside `FLTCHK01` (`encode_chunk_raw_body_with_glyphs` / `decode_chunk_raw_body`):
+    - Stores `[diff16_count: varint]` followed by `diff16_count * 3 B` contiguous `i24` samples (`1` sample per 16-beat `1.0 s` window covered by the chunk: `pty_bytes_in_16beats - fluitty_raw_bytes_in_16beats`).
+    - Wire cost: **strictly `3 B` per 16 beats (`720 B` raw max per full 4-minute `3,840`-beat chunk; `~9 B` after Zstd-12 when idle)**.
+- **Exact Memory Structures & RAM Budget:**
+  - `RatioOverlaySample` (`@derive(Copy, Eq, Show)`): `{ window_idx: u32, recent_16beat_diff: i32, cumulative_diff: i64 }` = **`16 B`**.
+  - `FluittyRecorder` adds: `cur_win16_idx: u32`, `cur_win16_pty: u64`, `cur_win16_flt: u64`, `cumulative_pty_flt_diff: i64`, `last_win16_diff: i32`, `open_chunk_diff16: Vec<i32>` = **`+64 B` header + `4 B * 240 = 960 B` max per open 4-minute chunk (`< 1 KiB`)**.
+  - `FluittyChunkFile` & `DecodedChunkBody` add `diff16_samples: Vec<i32>` (`960 B` per 4m chunk); `FluittyPlayer` precomputes `diff16_recent: Vec<i32>` + `diff16_cum: Vec<i64>` (`12 B/sec` = `~43 KiB` per hour of recording) for $O(1)$ overlay readout at any playhead beat forward, reverse, or scrubbed.
+- **Files & Functions Involved:**
+  - `blood/fluitty/src/types.blood` (`MIN_I24`, `MAX_I24`, `RatioOverlaySample`, `put_i24_le`, `read_i24_le`)
+  - `blood/fluitty/src/chunk_io.blood` & `blood/fluitty/src/chunk_decode.blood` (`diff16_samples` 3-byte `i24` serialization & parsing)
+  - `blood/fluitty/src/recorder.blood` (`feed_bytes` PTY byte counter, 16-beat window sealer, `ratio_overlay_sample()`)
+  - `blood/fluitty/src/player.blood` (`ratio_overlay_at_beat(beat)` & `current_ratio_overlay()`)
+  - TUI live/playback overlay badge (`src/console/mux_play.c`, `src/console/mux_draw.c`, `src/console/mux_display_mode.c`).

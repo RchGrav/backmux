@@ -3,7 +3,6 @@
  * animation + KeepResolution/FitApplication policies, and §6 authoritative
  * pane_v2 broker SizeCommitted/SizeState framing. */
 #include "mux.h"
-#include "compose_internal.h"
 #include "motion.h"
 #include "backmux/app.h"
 
@@ -135,6 +134,7 @@ void mux_pane_elect_fit(struct mux *m, struct pane *p) {
 
 void mux_pane_fit_in(struct mux *m, struct pane *p, int rows, int cols) {
     if (!p || p->rfd < 0 || p->ended) return;
+    if (p->display_mode != BM_DMODE_VIEWPORT) return;
     if (rows < 1) rows = 1;
     if (cols < 1) cols = 1;
     if (m) {
@@ -177,6 +177,7 @@ void mux_pane_fit_in(struct mux *m, struct pane *p, int rows, int cols) {
 
 void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snapshot *snap) {
     if (!m || !m->comp || !p || !snap || !snap->cells || p->rows <= 0 || p->cols <= 0) return;
+    if (p->display_mode == BM_DMODE_BEHAVIORAL && mux_display_mode_blit(m, p, snap)) return;
     int c_rows = 0, c_cols = 0;
     comp_size(m->comp, &c_rows, &c_cols);
     struct backmux_cell *frame = comp_frame_cells(m->comp);
@@ -192,33 +193,7 @@ void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snaps
         for (int r = (int)vp.dst_y; r < p->rows; r++)
             comp_fill(comp, p->row + r, p->col + (int)vp.visible_cols, pad_w, &ST_BACKING);
     }
-    bool reuse = comp->reuse && !comp->transient && comp->view_count < 72 &&
-                 p->rows == snap->rows && p->cols == snap->cols;
-    uint64_t base = 0;
-    const struct backmux_row_damage *delta = backmux_screen_delta(p->scr, &base);
-    uint64_t prev = reuse ? comp->sources[comp->view_count].generation : 0;
-    if (!reuse) {
-        int lo = p->col < 0 ? 0 : p->col;
-        int hi = p->col + p->cols < c_cols ? p->col + p->cols : c_cols;
-        for (int r = 0; r < p->rows && hi > lo; r++) {
-            int fr = p->row + r;
-            if (fr < 0 || fr >= c_rows) continue;
-            size_t offset = (size_t)fr * c_cols + lo;
-            memset(comp->roles + offset, 0, hi - lo);
-            memset(comp->chrome + offset, comp->overlay, (hi - lo) * sizeof(bool));
-        }
-        /* Only earlier paint commands can be covered by a full viewport
-         * blit. Reconcile those indices without scanning the cleared rows. */
-        if (!comp->overlay && comp->protection_slots) {
-            for (size_t k = 0; k < comp->paint.count; ++k) {
-                size_t i = comp->paint.indices[k];
-                int y = i / c_cols, x = i % c_cols;
-                if (x >= lo && x < hi && y >= p->row && y < p->row + p->rows)
-                    comp_protection_change(comp, i);
-                if (!comp->protection_slots) break;
-            }
-        }
-    }
+    comp_clear_chrome_rect(comp, p->row, p->col, p->rows, p->cols);
     for (int r = 0; r < (int)vp.visible_rows; r++) {
         int fr = p->row + (int)vp.dst_y + r;
         int sr = (int)vp.src_y + r;
@@ -226,17 +201,6 @@ void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snaps
         int offset = p->col + vp.dst_x;
         int left = offset < 0 ? 0 : offset, right = offset + vp.visible_cols;
         if (right > c_cols) right = c_cols;
-        if (reuse && (prev == backmux_screen_pub_gen(p->scr) || (delta && prev == base))) {
-            struct backmux_row_damage d = comp->exposed[fr];
-            if (prev != backmux_screen_pub_gen(p->scr) && delta && delta[sr].end) {
-                int x = offset + delta[sr].first;
-                if (!d.end || x < d.first) d.first = x;
-                if (offset + delta[sr].end > d.end) d.end = offset + delta[sr].end;
-            }
-            if (!d.end) continue;
-            if (left < d.first - 1) left = d.first - 1;
-            if (right > d.end + 1) right = d.end + 1;
-        }
         if (left >= right) continue;
         struct backmux_cell *dst = frame + (size_t)fr * c_cols;
         const struct backmux_cell *src = snap->cells + (size_t)sr * snap->cols + vp.src_x + (left - offset);
@@ -279,6 +243,7 @@ void mux_viewport_blit(struct mux *m, struct pane *p, const struct backmux_snaps
 }
 
 void mux_viewport_cursor(const struct pane *f, const struct backmux_snapshot *snap, struct comp_want *want) {
+    if (f->display_mode == BM_DMODE_BEHAVIORAL && mux_display_mode_cursor(f, want)) return;
     struct bm_viewport_map vp = bm_viewport_compute(snap->cols, snap->rows, (uint16_t)f->cols, (uint16_t)f->rows,
                                                     f->pan_right, f->pan_up);
     uint16_t pc = 0, pr = 0;
@@ -291,7 +256,7 @@ void mux_viewport_cursor(const struct pane *f, const struct backmux_snapshot *sn
     }
 }
 
-bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release, bool changed_focus, const struct bm_pick *pick) {
+bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release, bool changed_focus, bool clamped_grab) {
     bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
@@ -325,26 +290,28 @@ bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, 
         return true;
     }
 
-    if (press && button == 0 && bar_shown) {
+    if (p->display_mode != BM_DMODE_BEHAVIORAL && press && button == 0 && bar_shown) {
         if (srows > p->rows && p->cols >= 2 && pcol == p->cols - 1) {
             p->pan_drag_v = true;
-            return mux_viewport_mouse(m, p, b | 32, row, col, false, false, pick);
+            return mux_viewport_mouse(m, p, b | 32, row, col, false, false, clamped_grab);
         }
         if (scols > p->cols && p->rows >= 2 && prow == p->rows - 1) {
             p->pan_drag_h = true;
-            return mux_viewport_mouse(m, p, b | 32, row, col, false, false, pick);
+            return mux_viewport_mouse(m, p, b | 32, row, col, false, false, clamped_grab);
         }
     }
 
-    uint16_t src_col = 0, src_row = 0;
-    bool hit = bm_viewport_pane_to_mouse(vp, pcol, prow, &src_col, &src_row);
-    if (pick && pick->source) {
-        hit = pick->row >= 0 && pick->col >= 0 && pick->row < srows && pick->col < scols;
-        if (hit) {
-            src_row = (uint16_t)pick->row;
-            src_col = (uint16_t)pick->col;
-        }
+    int map_col = pcol, map_row = prow;
+    if (clamped_grab) {
+        if (map_col < 0) map_col = 0;
+        else if (map_col >= p->cols) map_col = p->cols - 1;
+        if (map_row < 0) map_row = 0;
+        else if (map_row >= p->rows) map_row = p->rows - 1;
     }
+    uint16_t src_col = 0, src_row = 0;
+    bool hit = p->display_mode == BM_DMODE_BEHAVIORAL
+                   ? mux_display_mode_map_mouse(p, map_row, map_col, &src_row, &src_col)
+                   : bm_viewport_pane_to_mouse(vp, map_col, map_row, &src_col, &src_row);
     /* Blank padding above and right has no application coordinate (§5 / V05). */
     if (!hit && !m->copying.pane) return true;
 
@@ -361,7 +328,7 @@ bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, 
     bool selecting = m->copying.pane == p;
     bool lock_wheel = mux_pane_locked(p) && !(b & 4) && !scrolled && !selecting;
     /* §5: Pan within an overflowing live grid first on wheel before history scrollback. */
-    if (wheel && !scrolled && !selecting && modes.mouse == BACKMUX_MOUSE_NONE && srows > p->rows && !(b & 4)) {
+    if (p->display_mode != BM_DMODE_BEHAVIORAL && wheel && !scrolled && !selecting && modes.mouse == BACKMUX_MOUSE_NONE && srows > p->rows && !(b & 4)) {
         int next = (int)p->pan_up + (button == 0 ? 3 : -3);
         if (next < 0) next = 0;
         if (next > (int)vp.max_y) next = (int)vp.max_y;
@@ -390,8 +357,7 @@ bool mux_viewport_mouse(struct mux *m, struct pane *p, int b, int row, int col, 
     size_t k = backmux_screen_take_output(p->scr, enc, sizeof(enc));
     if (k) {
         mux_pane_send(p, enc, k);
-        if (press && pick && pick->source)
-            bm_display_program_grab(m->presenter, button, pick);
+        if (press && button < 3) m->mouse_grab[button] = p;
     }
     return true;
 }
@@ -538,10 +504,15 @@ int mux_viewport_control(struct mux *m, const char *cmd, char *why, size_t cap) 
         return 0;
     }
     if (!strcmp(cmd, "fit")) {
+        p->user_display_mode = BM_DMODE_VIEWPORT;
+        p->display_mode = BM_DMODE_VIEWPORT;
+        p->user_logical_size = false;
         mux_pane_elect_fit(m, p);
         mux_render(m);
         return 0;
     }
+    int dm_rc = mux_display_mode_control(m, p, cmd, why, cap);
+    if (dm_rc <= 0) return dm_rc;
     snprintf(why, cap, "Unknown viewport action.");
     return -1;
 }

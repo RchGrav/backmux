@@ -506,6 +506,17 @@ static int parse_toggle_value(const char *name, int argc, char **argv, char *out
     return 0;
 }
 
+static int parse_display_mode_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1 || (strcmp(argv[0], "auto") && strcmp(argv[0], "1") && strcmp(argv[0], "2") &&
+                      strcmp(argv[0], "3") && strcmp(argv[0], "viewport") && strcmp(argv[0], "pin") &&
+                      strcmp(argv[0], "behavioral"))) {
+        fprintf(diagnostics, "backmux: error: display-mode is auto, 1 (viewport), 2 (pin), or 3 (behavioral)\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
 static int parse_confirm_end_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     return parse_toggle_value("confirm-end", argc, argv, out, n, diagnostics);
 }
@@ -554,6 +565,8 @@ static const struct config_setting settings[] = {
     {"confirm-end", parse_confirm_end_value, "confirm-end is unset: ending a pane does not ask for confirmation (off)"},
     {"actions-popup", parse_actions_popup_value, "actions-popup is unset: pressing the prefix waits quietly (off)"},
     {"help-layout", parse_help_layout_value, "help-layout is unset: Help window opens wide when both layouts fit (wide)"},
+    {"display-mode", parse_display_mode_value, "display-mode is unset: auto (Mode 1 for regular consoles, Mode 3 @ 160x48 for LLM clients)"},
+    {"llm-size", parse_size_value, "llm-size is unset: detected LLM clients default to 160 columns by 48 rows"},
 };
 
 const struct config_setting *backmux_config_setting(const char *name) {

@@ -254,10 +254,6 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_weather_key(m, seq, n);
         return;
     }
-    if (m->fl == FL_SCENE) {
-        mux_scene_key(m, seq, n);
-        return;
-    }
     if (m->fl == FL_SPEED) {
         mux_speed_key(m, seq, n);
         return;
@@ -372,19 +368,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'x': /* leave the terminal: every pane lets go, every process keeps running */
         return 1;
     case 'e':
-        if (!bm_has_feature(BM_FEAT_FX)) {
-            mux_notice(m, "Effects require a full-screen console with FluiTTY effects enabled.");
-            return 0;
-        }
-        if (m->assumed) mux_go_alt(m);
-        if (!m->scene.percent) {
-            m->scene.percent = 100;
-            m->scene.inhabitants = true;
-        }
-        m->scene.row = 0;
-        m->speed_drag = false;
-        mux_open_floater(m, FL_SCENE);
-        m->dirty = true;
+        mux_notice(m, "Screen effects have been retired.");
         return 0;
     case 'p':
         m->speed_drag = false;

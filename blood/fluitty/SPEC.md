@@ -95,6 +95,8 @@ Spinners are detected strictly **per cell** (zero multi-cell or pattern-specific
   - Both live primary/alt buffers AND scrollback layout-fitting mutation scripts (`0x08`) use the exact same two-cursor (`real_cursor` + `buffer_cursor` / `RecordingPen`) relational orthogonal moves (`0x80..=0xBF`, `0xF1`, `0xF2` `hdr ^ 0x40`) and self-inverse cell XORs — even when `\r` occurs mid-row in primary/logical output!
   - Truncated lines (whether ending in `"..."`, `"…)"`, or any other pattern) are identified naturally because the cells getting XORs are **printable characters** (not control codes); which characters get whiteout-taped to `NUL` (`old ^ 0 = old`) vs. which remainder gets 1-byte `0xF6 WIPE_TO_EOL` emerges automatically from comparing the actual scrollback buffer against the single reference complete scrollback history file, preserving full reversibility.
 - **Unified terminal-owned & app-owned logical region capture + mouse/motion hinting:** Normalizing `[reg_top..=reg_bot]` + LCS prefix matching (`capture_normalized_scroll_region`) captures the logical reflow region identically whether the terminal owns scrollback (primary screen) or an app owns scrollback (alt-screen TUI viewport); rudimentary SGR mouse-wheel (`<64`/`<65`) and motion-tracking (`<32..`) monitoring (`parse_sgr_mouse_scroll_hint`) pinpoints the scrolled sub-region and direction (including wheel-up prepends of unseen earlier history) without full-screen scanning.
+- **Standard VT primary + scrollback geometry (zero artificial screen slicing):** `[Primary Scrollback + Primary Screen]` is one continuous vertical strip of rows. Top-anchored scroll regions (`0..bottom`) scrolling above static bottom rows push displaced row-`0` lines naturally into unbounded primary scrollback without clamping, truncating, or disabling primary scrollback (never slice the primary buffer with Three-Zone / `chatline_floor` / `upward_reach` heuristics, and never lump primary bottom rows into the `?1049h` alternate buffer).
+- **Viewport scroll & primary-buffer independence:** User scrollback position is strictly viewer state and completely independent of primary-buffer updates. Primary buffer writes, cursor moves, `ED2`, `ED3`, and `?2026h/l` frames must never bottom-pin (`PINNED_BOTTOM`), reset `scroll_offset`, or exit an active scrollback view; only explicit user navigation or input returns the viewport to live bottom.
 - **Session-end recompression (`recompress_at_session_end`):** During live recording, `ScrollRecord.displaced_xor` is self-contained for instant live detach/rewind. When the session ends, FluiTTY recompresses the archive using the final full master scrollbacks (`FLTSB001`) as the reference source, replacing duplicated displaced scrollback rows with **`0 B`** (when identical to master) or tiny printable-XOR + whiteout + `0xF6 WIPE_TO_EOL` mutations of the master scrollbacks before Zstd Level 12 re-sealing.
 
 ## 6. Keyframes, Self-Contained Compressed Files & Anti-Regression Ratchets
@@ -119,6 +121,11 @@ Spinners are detected strictly **per cell** (zero multi-cell or pattern-specific
 - **Incremental `KfDiffMap`:**
   - Maintains `diff[row_slot[row], col] ^= old_cell ^ new_cell` in $O(1)$ per genuine mutation, pruning zeroed entries immediately (`A -> B -> C -> D -> A` leaves `active_cells == 0`) and rotating `row_slot` in $O(\text{region\_rows})$ on vertical scroll.
 - **`FLTIDX01` search bitmap:** Stores a `1-bit/row/active-beat` search bitmap + beat offset table.
+- **Signed 3-byte (`i24`) 16-beat (`1.0 s`) PTY-vs-FluiTTY differential & ratio overlay:**
+  - Every `16` beats (`1.0 s` at `16 Hz`), FluiTTY records one signed 3-byte little-endian `i24` differential (`[-8,388,608 .. +8,388,607]`):
+    $$\Delta_{16} = \text{clamp}_{i24}(\text{pty\_bytes}_{16} - \text{fluitty\_bytes}_{16})$$
+  - Positive `+\Delta_{16}` indicates bytes saved vs. raw PTY over those 16 beats; negative `-\Delta_{16}` immediately flags encoding bloat/regression.
+  - Stored as a compact `3 B / 16-beat` `i24` table in `FLTCHK01` (`diff16_i24`), driving a toggleable live & playback overlay updating every `16` beats (`1.0 s`) with both **recent 16-beat deviation** and **cumulative session deviation** ($\sum \Delta_{16}$).
 - **Hard ratchet invariants (never weaken or delete tests):**
   - `full_buffer_acquisitions == 0`
   - `cells_examined_beyond_mutated == 0` on ordinary writes, identical redraws, and opposite-corner writes
@@ -138,6 +145,8 @@ No future change or agent pass may EVER reintroduce any of the following:
 9. **Debouncing the local viewer VT OR spamming the recording shim VT with intermediate drag-resize `SIGWINCH` bursts** (drag resizing MUST emit `0 B` of intermediate resize churn into the FluiTTY recording).
 
 ## 8. Dual-VT Live Behavioral Reflow, Single-Settle Shim Resize & Learned Truncation Backfill
+
+> **STATUS: PARKED FUTURE DESIGN SPEC (`HARD HOLD` — DO NOT IMPLEMENT OR ALTER BASELINE RECORDING FORMAT UNTIL BASELINE RECORDER + PLAYER ARE VERIFIED LIVE AND SIGNED OFF BY USER).**
 
 FluiTTY decouples **live local viewport responsiveness** from **authoritative recording density** by running two cooperating custom `blood/vt` instances (`Mux/Viewer VT` + `Shim/Recorder VT`) backed by the same dual-copy `FLTSB001` canonical reference scrollback:
 
@@ -171,3 +180,24 @@ FluiTTY decouples **live local viewport responsiveness** from **authoritative re
    - Expected worst-case and typical RAM usage (bytes per cell, per row, per `10,000`-row scrollback, and per pane).
    - Exact list of files and functions involved.
 3. **Post-Change Anti-Regression Ratchet Proof:** Run `blood check && blood lint && blood test` and verify every `T1..T14`+ telemetry ratchet passes with `full_buffer_acquisitions == 0`, `cells_examined_beyond_mutated == 0`, `100%` execution-order forward/reverse XOR fidelity, and equal or strictly smaller `raw_uncompressed_bytes` (before Zstd).
+
+---
+
+## 10. Signed 3-Byte 16-Beat Differential & Compositor Floating Diagnostic Window
+
+### 10.1 Capture-Side Differential (`3` Bytes / `16` Beats = `1,000 ms`)
+- Every `16` beats (`1,000 ms` at `16 Hz`, `62.5 ms/beat`), the recorder emits one signed 3-byte two's-complement little-endian integer (`i24`, `[-8,388,608 .. +8,388,607]` = `±8 MiB/s` = `±512 KiB / 62.5 ms`):
+  `diff_i24 = clamp_i24(pty_bytes - raw_pre_zstd_recorded_bytes)`.
+
+### 10.2 Compositor-Only Floating Diagnostic Window (`1s`, `1m`, `Tot` + Zero-Center Bipolar Rate-of-Change Delta Gauge)
+- Rendered **exclusively in the compositor overlay layer** inside a floating window (`0 B` impact on VT buffers, pane layout, or recording bytes; visible by default during testing and toggleable via `r` / `[×]`):
+  1. **Rows 0–2 (`1s`, `1m`, `Tot`):** Two-decimal-place `fluitty / pty` ratio to the left of exact integer `fluitty / pty` byte counts, delayed by `1` second (`16` beats) and linearly interpolated at `60fps` (`1/60th` delta per frame).
+  2. **Row 3 — Zero-Center Bipolar Rate-of-Change Delta Gauge (Bipolar Differential Velocity Meter):**
+     - **Geometry & Resolution:** `12`-character-wide zero-center bipolar indicator providing `±48` sub-cell steps (`6` character cells per side at `1/8`-block increments).
+     - **Polarity & State Representation:**
+       - **Center (`0` steps / empty bar):** Steady, unchanging differential rate across consecutive `1`-second intervals (`d_curr == d_prev`), regardless of absolute compression or expansion ratio.
+       - **Left Half (Green, `-1` to `-48` steps):** Positive efficiency acceleration (`d_curr > d_prev`: net byte reduction is increasing, or net byte expansion is decreasing, relative to the prior interval).
+       - **Right Half (Red, `+1` to `+48` steps):** Negative efficiency acceleration (`d_curr < d_prev`: net byte expansion is increasing, or net byte reduction is decreasing, relative to the prior interval).
+       - **Clamp Pegging:** Pegs solid `-48` green on `+MAX_I24` (`+8,388,607`) and solid `+48` red on `MIN_I24` (`-8,388,608`).
+     - **Scale Curve:** Binary octave scale (`2^block`) where each whole character block (`8` sub-cell steps) represents a `2×` shift in differential rate, spanning `1×` at center to `64×` at full `6`-block (`48`-step) deflection (`2^(n/8)` ≈ `9.05%` per sub-cell step).
+     - **Sampling & 1-Second Delayed Interpolation:** Ingests one signed `i24` differential sample every `16` beats (`1,000 ms`), computes the sample-to-sample derivative against the immediately preceding `1`-second capture, and delays display output by `1` second so both boundary endpoints of the active interval are known for `60fps` linear interpolation (`1/60th` of delta per frame).

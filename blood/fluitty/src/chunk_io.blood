@@ -54,6 +54,7 @@ pub struct FluittyChunkFile {
     pub raw_body: Vec<u8>,
     pub zstd_body: Vec<u8>,
     pub index_footer: Vec<u8>,
+    pub diff16_i24: Vec<i32>,
     pub beats: Vec<BeatFrame>,
 }
 
@@ -420,12 +421,32 @@ pub fn encode_live_slice_since(
 }
 
 pub fn encode_chunk_raw_body(opening_kf: [u8], beats: Vec<BeatFrame>, rows: u32, cols: u32) -> Vec<u8> {
+    let empty_g: GlyphTable = GlyphTable.new()
+    let empty_d: Vec<i32> = Vec.new<i32>()
+    encode_chunk_raw_body_with_meta(opening_kf, empty_g, empty_d.view_of(), beats, rows, cols)
+}
+
+pub fn encode_chunk_raw_body_with_meta(
+    opening_kf: [u8],
+    glyphs: GlyphTable,
+    diff16_i24: [i32],
+    beats: Vec<BeatFrame>,
+    rows: u32,
+    cols: u32,
+) -> Vec<u8> {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     out.push_str(CHUNK_MAGIC)
     put_u16_le(mut out, rows.to_u16())
     put_u16_le(mut out, cols.to_u16())
+    encode_glyph_table_section(glyphs, mut out)
     put_varint(mut out, opening_kf.len())
     out.push_bytes(opening_kf)
+    put_varint(mut out, diff16_i24.len())
+    let di: u64 = 0u64
+    while di < diff16_i24.len() {
+        put_i24_le(diff16_i24[di], mut out)
+        di += 1u64
+    }
     put_varint(mut out, beats.len())
     let prev_beat: u32 = if beats.len() > 0u64 { beats[0u64].beat } else { 0u32 }
     if beats.len() > 0u64 {

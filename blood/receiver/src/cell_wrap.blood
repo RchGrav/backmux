@@ -1,0 +1,443 @@
+/// Mode routing and per-row cell projection primitives (5.1 hanging-gutter wrapping,
+/// 5.2 bidirectional spatial fill collapse/expansion + left-priority ellipsis, and
+/// live prompt/cursor wrapping) over `backmux.screen.CBackmuxCell`.
+namespace backmux.receiver
+
+pub const DISPLAY_MODE_AUTO: u8 = 0u8
+pub const DISPLAY_MODE_VIEWPORT: u8 = 1u8
+pub const DISPLAY_MODE_LOWER_LEFT: u8 = 2u8
+pub const DISPLAY_MODE_BEHAVIORAL: u8 = 3u8
+
+pub const DEFAULT_LLM_COLS: u16 = 160u16
+pub const DEFAULT_LLM_ROWS: u16 = 48u16
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ResolvedPaneMode {
+    pub mode: u8 = 1u8
+    pub pad: u8 = 0u8
+    pub target_pty_cols: u16 = 80u16
+    pub target_pty_rows: u16 = 24u16
+    pub lock_pty_size: bool = false
+}
+
+/// Default routing rule:
+/// - Regular consoles -> Mode 1 (Resize to Viewport) unless explicitly overridden.
+/// - Detected LLM / AI harness clients -> Mode 3 (Behavioral Resize) @ 160x48 (or configured
+///   `default_llm_cols x default_llm_rows` / explicit user size override).
+pub fn resolve_default_display_mode(
+    is_llm_harness: bool,
+    user_mode_override: u8,
+    user_cols: u16,
+    user_rows: u16,
+    default_llm_cols: u16,
+    default_llm_rows: u16,
+    viewport_cols: u16,
+    viewport_rows: u16,
+) -> ResolvedPaneMode {
+    let vc: u16 = if viewport_cols < 1u16 { 80u16 } else { viewport_cols }
+    let vr: u16 = if viewport_rows < 1u16 { 24u16 } else { viewport_rows }
+    let llm_c: u16 = if default_llm_cols >= 20u16 { default_llm_cols } else { DEFAULT_LLM_COLS }
+    let llm_r: u16 = if default_llm_rows >= 6u16 { default_llm_rows } else { DEFAULT_LLM_ROWS }
+    let has_user_sz: bool = user_cols > 0u16 && user_rows > 0u16
+
+    if user_mode_override == DISPLAY_MODE_VIEWPORT {
+        return ResolvedPaneMode { mode: DISPLAY_MODE_VIEWPORT, pad: 0u8, target_pty_cols: vc, target_pty_rows: vr, lock_pty_size: false }
+    }
+    if user_mode_override == DISPLAY_MODE_LOWER_LEFT {
+        let tc: u16 = if has_user_sz { user_cols } else if is_llm_harness { llm_c } else { vc }
+        let tr: u16 = if has_user_sz { user_rows } else if is_llm_harness { llm_r } else { vr }
+        return ResolvedPaneMode { mode: DISPLAY_MODE_LOWER_LEFT, pad: 0u8, target_pty_cols: tc, target_pty_rows: tr, lock_pty_size: true }
+    }
+    if user_mode_override == DISPLAY_MODE_BEHAVIORAL {
+        let tc: u16 = if has_user_sz { user_cols } else { llm_c }
+        let tr: u16 = if has_user_sz { user_rows } else { llm_r }
+        return ResolvedPaneMode { mode: DISPLAY_MODE_BEHAVIORAL, pad: 0u8, target_pty_cols: tc, target_pty_rows: tr, lock_pty_size: true }
+    }
+    if is_llm_harness {
+        let tc: u16 = if has_user_sz { user_cols } else { llm_c }
+        let tr: u16 = if has_user_sz { user_rows } else { llm_r }
+        return ResolvedPaneMode { mode: DISPLAY_MODE_BEHAVIORAL, pad: 0u8, target_pty_cols: tc, target_pty_rows: tr, lock_pty_size: true }
+    }
+    if has_user_sz {
+        return ResolvedPaneMode { mode: DISPLAY_MODE_LOWER_LEFT, pad: 0u8, target_pty_cols: user_cols, target_pty_rows: user_rows, lock_pty_size: true }
+    }
+    ResolvedPaneMode { mode: DISPLAY_MODE_VIEWPORT, pad: 0u8, target_pty_cols: vc, target_pty_rows: vr, lock_pty_size: false }
+}
+
+pub fn blank_c_cell() -> backmux.screen.CBackmuxCell {
+    backmux.screen.CBackmuxCell {
+        ch: 32u32, marks: 0u32, width: 1u8, attrs: 0u8,
+        flags: backmux.screen.CELL_FG_DEFAULT | backmux.screen.CELL_BG_DEFAULT,
+        fg_r: 240u8, fg_g: 240u8, fg_b: 240u8,
+        bg_r: 0u8, bg_g: 0u8, bg_b: 0u8,
+        fg_idx: 0u8, bg_idx: 0u8, link: 0u16,
+    }
+}
+
+pub fn cell_cp(c: backmux.screen.CBackmuxCell) -> u32 {
+    if c.ch == 0u32 { 32u32 } else { c.ch }
+}
+
+pub fn cell_is_blank_default(c: backmux.screen.CBackmuxCell) -> bool {
+    cell_cp(c) == 32u32 && c.marks == 0u32 && c.attrs == 0u8
+        && (c.flags & backmux.screen.CELL_BG_DEFAULT) != 0u8
+}
+
+pub fn cell_is_rule_glyph(cp: u32) -> bool {
+    cp == 0x2500u32 || cp == 0x2501u32 || cp == 0x2550u32 || cp == 45u32 || cp == 95u32
+}
+
+priv fn cell_is_elastic_fill(cp: u32) -> bool {
+    cp == 32u32 || cell_is_rule_glyph(cp)
+}
+
+priv fn cell_same_fill_style(a: backmux.screen.CBackmuxCell, b: backmux.screen.CBackmuxCell) -> bool {
+    cell_cp(a) == cell_cp(b)
+        && a.attrs == b.attrs
+        && (a.flags & 0x0Fu8) == (b.flags & 0x0Fu8)
+        && a.fg_r == b.fg_r && a.fg_g == b.fg_g && a.fg_b == b.fg_b
+        && a.bg_r == b.bg_r && a.bg_g == b.bg_g && a.bg_b == b.bg_b
+        && a.fg_idx == b.fg_idx && a.bg_idx == b.bg_idx
+}
+
+pub fn cell_row_divider(src: [backmux.screen.CBackmuxCell], row: u64, cols: u64) -> bool {
+    let need: u64 = if cols / 2u64 < 4u64 { 4u64 } else if cols / 2u64 > 16u64 { 16u64 } else { cols / 2u64 }
+    let base: u64 = row * cols
+    let count: u64 = 0u64
+    let c: u64 = 0u64
+    while c < cols {
+        if cell_is_rule_glyph(cell_cp(src[base + c])) { count += 1u64 }
+        c += 1u64
+    }
+    count >= need
+}
+
+pub fn cell_row_nonempty(src: [backmux.screen.CBackmuxCell], row: u64, cols: u64) -> bool {
+    let base: u64 = row * cols
+    let c: u64 = 0u64
+    while c < cols {
+        if !cell_is_blank_default(src[base + c]) { return true }
+        c += 1u64
+    }
+    false
+}
+
+pub fn cell_row_has_prompt(src: [backmux.screen.CBackmuxCell], row: u64, cols: u64) -> bool {
+    let base: u64 = row * cols
+    let c: u64 = 0u64
+    while c < cols && c < 8u64 {
+        let cp: u32 = cell_cp(src[base + c])
+        if cp == 62u32 || cp == 0x276Fu32 || cp == 0x203Au32 { return true }
+        if cp != 32u32 && cp != 0x2502u32 { return false }
+        c += 1u64
+    }
+    false
+}
+
+pub fn cell_row_has_activity(src: [backmux.screen.CBackmuxCell], row: u64, cols: u64) -> bool {
+    let base: u64 = row * cols
+    let c: u64 = 0u64
+    while c < cols && c < 12u64 {
+        let cp: u32 = cell_cp(src[base + c])
+        if (cp >= 0x2800u32 && cp <= 0x28FFu32)
+            || cp == 0x25CFu32 || cp == 0x2713u32 || cp == 0x2714u32
+            || cp == 0x2514u32 || cp == 0x251Cu32 {
+            return true
+        }
+        c += 1u64
+    }
+    false
+}
+
+pub fn cell_row_eff_len(src: [backmux.screen.CBackmuxCell], row: u64, cols: u64) -> u64 {
+    let base: u64 = row * cols
+    let c: i64 = cols.to_i64() - 1i64
+    while c >= 0i64 {
+        if !cell_is_blank_default(src[base + c.to_u64()]) { return (c + 1i64).to_u64() }
+        c -= 1i64
+    }
+    0u64
+}
+
+priv fn base_bg_cell(src: [backmux.screen.CBackmuxCell], base: u64, cols: u64) -> backmux.screen.CBackmuxCell {
+    if cols == 0u64 { return blank_c_cell() }
+    let last: backmux.screen.CBackmuxCell = src[base + cols - 1u64]
+    let out: backmux.screen.CBackmuxCell = blank_c_cell()
+    out.flags = (last.flags & (backmux.screen.CELL_BG_DEFAULT | backmux.screen.CELL_BG_INDEXED))
+        | backmux.screen.CELL_FG_DEFAULT
+    out.bg_r = last.bg_r; out.bg_g = last.bg_g; out.bg_b = last.bg_b; out.bg_idx = last.bg_idx
+    out
+}
+
+pub struct VisualRow {
+    pub cells: Vec<backmux.screen.CBackmuxCell>
+    pub src_rows: Vec<i16>
+    pub src_cols: Vec<i16>
+    pub wraps: u8
+    pub gutter: u16
+    pub content_end: u16
+}
+
+priv fn make_empty_vrow(view_cols: u64, pad: backmux.screen.CBackmuxCell) -> VisualRow {
+    VisualRow {
+        cells: Vec.filled<backmux.screen.CBackmuxCell>(view_cols, pad),
+        src_rows: Vec.filled<i16>(view_cols, -1i16),
+        src_cols: Vec.filled<i16>(view_cols, -1i16),
+        wraps: 0u8, gutter: 0u16, content_end: 0u16,
+    }
+}
+
+/// 5.2 Spatial row projection over styled `CBackmuxCell`:
+/// - Narrowing: collapses repeating elastic fill runs (`>= 3` identical fill cells) first
+///   so right-pinned clusters slide inward intact; once all fill runs hit 0, applies
+///   Left-Priority Ellipsis (`…`, U+2026).
+/// - Widening: expands repeating fill runs inheriting exact fill cell style so right-pinned
+///   clusters remain flush against `view_cols - 1`; else pads with base background style.
+pub fn project_spatial_cells_row(
+    src: [backmux.screen.CBackmuxCell],
+    src_row: u64,
+    src_cols: u64,
+    view_cols: u64,
+) -> VisualRow {
+    let base: u64 = src_row * src_cols
+    let pad: backmux.screen.CBackmuxCell = base_bg_cell(src, base, src_cols)
+    if view_cols == 0u64 { return make_empty_vrow(0u64, pad) }
+    let eff: u64 = cell_row_eff_len(src, src_row, src_cols)
+    if eff == 0u64 {
+        let vr: VisualRow = make_empty_vrow(view_cols, pad)
+        let k: u64 = 0u64
+        while k < view_cols {
+            vr.src_rows[k] = src_row.to_i16()
+            vr.src_cols[k] = (if k < src_cols { k } else { src_cols - 1u64 }).to_i16()
+            k += 1u64
+        }
+        return vr
+    }
+
+    let run_starts: Vec<u64> = Vec.new<u64>()
+    let run_lens: Vec<u64> = Vec.new<u64>()
+    let i: u64 = 0u64
+    while i < eff {
+        let ci: backmux.screen.CBackmuxCell = src[base + i]
+        if ci.width == 1u8 && cell_is_elastic_fill(cell_cp(ci)) {
+            let j: u64 = i + 1u64
+            while j < eff && src[base + j].width == 1u8 && cell_same_fill_style(ci, src[base + j]) { j += 1u64 }
+            if j - i >= 3u64 { run_starts.push(i); run_lens.push(j - i) }
+            i = j
+        } else { i += 1u64 }
+    }
+
+    let vr: VisualRow = make_empty_vrow(view_cols, pad)
+    let out_c: u64 = 0u64
+    if view_cols >= eff {
+        let extra: u64 = view_cols - eff
+        let nruns: u64 = run_starts.len()
+        if extra > 0u64 && nruns > 0u64 {
+            let per: u64 = extra / nruns
+            let rem: u64 = extra % nruns
+            let pos: u64 = 0u64
+            let ri: u64 = 0u64
+            while ri < nruns {
+                while pos < run_starts[ri] && out_c < view_cols {
+                    vr.cells[out_c] = src[base + pos]; vr.src_rows[out_c] = src_row.to_i16(); vr.src_cols[out_c] = pos.to_i16()
+                    out_c += 1u64; pos += 1u64
+                }
+                let fill_cell: backmux.screen.CBackmuxCell = src[base + run_starts[ri]]
+                let total_r: u64 = run_lens[ri] + per + (if ri == nruns - 1u64 { rem } else { 0u64 })
+                let k: u64 = 0u64
+                while k < total_r && out_c < view_cols {
+                    let mapped: u64 = run_starts[ri] + (if k < run_lens[ri] { k } else { run_lens[ri] - 1u64 })
+                    vr.cells[out_c] = fill_cell; vr.src_rows[out_c] = src_row.to_i16(); vr.src_cols[out_c] = mapped.to_i16()
+                    out_c += 1u64; k += 1u64
+                }
+                pos = run_starts[ri] + run_lens[ri]; ri += 1u64
+            }
+            while pos < eff && out_c < view_cols {
+                vr.cells[out_c] = src[base + pos]; vr.src_rows[out_c] = src_row.to_i16(); vr.src_cols[out_c] = pos.to_i16()
+                out_c += 1u64; pos += 1u64
+            }
+            vr.content_end = out_c.to_u16()
+            return vr
+        }
+        let k: u64 = 0u64
+        while k < eff && k < view_cols {
+            vr.cells[k] = src[base + k]; vr.src_rows[k] = src_row.to_i16(); vr.src_cols[k] = k.to_i16()
+            k += 1u64
+        }
+        vr.content_end = k.to_u16()
+        return vr
+    }
+
+    // Narrowing: collapse elastic fill runs in 2 passes (down to 1, then down to 0)
+    let need_cut: u64 = eff - view_cols
+    let nruns: u64 = run_starts.len()
+    let cuts: Vec<u64> = Vec.filled<u64>(nruns, 0u64)
+    let cut_done: u64 = 0u64
+    let ri: u64 = 0u64
+    while ri < nruns && cut_done < need_cut {
+        let avail: u64 = if run_lens[ri] > 1u64 { run_lens[ri] - 1u64 } else { 0u64 }
+        let take: u64 = if avail < need_cut - cut_done { avail } else { need_cut - cut_done }
+        cuts[ri] = take; cut_done += take; ri += 1u64
+    }
+    let ri2: u64 = 0u64
+    while ri2 < nruns && cut_done < need_cut {
+        let avail: u64 = run_lens[ri2] - cuts[ri2]
+        let take: u64 = if avail < need_cut - cut_done { avail } else { need_cut - cut_done }
+        cuts[ri2] += take; cut_done += take; ri2 += 1u64
+    }
+
+    let col_cells: Vec<backmux.screen.CBackmuxCell> = Vec.with_capacity<backmux.screen.CBackmuxCell>(eff - cut_done)
+    let col_src: Vec<u64> = Vec.with_capacity<u64>(eff - cut_done)
+    let pos: u64 = 0u64
+    let rj: u64 = 0u64
+    while rj < nruns {
+        while pos < run_starts[rj] { col_cells.push(src[base + pos]); col_src.push(pos); pos += 1u64 }
+        let keep: u64 = run_lens[rj] - cuts[rj]
+        let k: u64 = 0u64
+        while k < keep { col_cells.push(src[base + run_starts[rj] + k]); col_src.push(run_starts[rj] + k); k += 1u64 }
+        pos = run_starts[rj] + run_lens[rj]; rj += 1u64
+    }
+    while pos < eff { col_cells.push(src[base + pos]); col_src.push(pos); pos += 1u64 }
+
+    if col_cells.len() <= view_cols {
+        let k: u64 = 0u64
+        while k < col_cells.len() {
+            vr.cells[k] = col_cells[k]; vr.src_rows[k] = src_row.to_i16(); vr.src_cols[k] = col_src[k].to_i16()
+            k += 1u64
+        }
+        if view_cols > 0u64 && col_cells.len() == view_cols && vr.cells[view_cols - 1u64].width == 2u8 {
+            vr.cells[view_cols - 1u64] = pad
+        }
+        vr.content_end = col_cells.len().to_u16()
+        return vr
+    }
+
+    // Left-Priority Ellipsis (`…`, U+2026) once all fill runs collapsed to 0
+    let keep_n: u64 = if view_cols > 1u64 { view_cols - 1u64 } else { 0u64 }
+    let k: u64 = 0u64
+    while k < keep_n {
+        vr.cells[k] = col_cells[k]; vr.src_rows[k] = src_row.to_i16(); vr.src_cols[k] = col_src[k].to_i16()
+        k += 1u64
+    }
+    if keep_n > 0u64 && vr.cells[keep_n - 1u64].width == 2u8 { vr.cells[keep_n - 1u64] = pad }
+    let ell: backmux.screen.CBackmuxCell = col_cells[keep_n]
+    ell.ch = 0x2026u32; ell.marks = 0u32; ell.width = 1u8
+    vr.cells[keep_n] = ell; vr.src_rows[keep_n] = src_row.to_i16(); vr.src_cols[keep_n] = col_src[keep_n].to_i16()
+    vr.content_end = view_cols.to_u16()
+    vr
+}
+
+/// 5.1 Compute indent-aware hanging gutter (`min(gutter_cols, view_cols / 2)`) over `CBackmuxCell`.
+pub fn compute_hanging_gutter_cells(line: [backmux.screen.CBackmuxCell], len: u64, view_cols: u64) -> u64 {
+    let i: u64 = 0u64
+    while i < len && cell_cp(line[i]) == 32u32 { i += 1u64 }
+    let gutter: u64 = i
+    if i < len {
+        let c0: u32 = cell_cp(line[i])
+        if (c0 == 45u32 || c0 == 42u32 || c0 == 43u32 || c0 == 62u32 || c0 == 0x2502u32 || c0 == 0x276Fu32 || c0 == 0x203Au32)
+            && i + 1u64 < len && cell_cp(line[i + 1u64]) == 32u32 {
+            gutter = i + 2u64
+        } else if c0 == 91u32 && i + 3u64 < len && cell_cp(line[i + 2u64]) == 93u32 && cell_cp(line[i + 3u64]) == 32u32 {
+            gutter = i + 4u64
+        } else if c0 >= 48u32 && c0 <= 57u32 {
+            let d: u64 = i
+            while d < len && cell_cp(line[d]) >= 48u32 && cell_cp(line[d]) <= 57u32 { d += 1u64 }
+            if d + 1u64 < len && (cell_cp(line[d]) == 46u32 || cell_cp(line[d]) == 41u32) && cell_cp(line[d + 1u64]) == 32u32 {
+                gutter = d + 2u64
+            }
+        }
+    }
+    let max_g: u64 = view_cols / 2u64
+    if gutter > max_g { max_g } else { gutter }
+}
+
+pub struct WrappedLineResult {
+    pub rows: Vec<VisualRow>
+    pub has_cursor: bool
+    pub cursor_fold: u64
+    pub cursor_col: u64
+}
+
+/// 5.1 + Live User Input Wrapping: deterministically wrap a logical line of `CBackmuxCell`
+/// into `view_cols`-wide visual rows with hanging `gutter_cols`, exact `(src_row, src_col)`
+/// coordinate bijection, copy-seam metadata, and on-screen cursor projection.
+pub fn wrap_logical_cells_line(
+    cells: [backmux.screen.CBackmuxCell],
+    srows: [i16],
+    scols: [i16],
+    len_in: u64,
+    view_cols: u64,
+    has_cursor: bool,
+    cursor_idx: u64,
+) -> WrappedLineResult {
+    let out: Vec<VisualRow> = Vec.new<VisualRow>()
+    let pad: backmux.screen.CBackmuxCell = if cells.len() > 0u64 {
+        let p: backmux.screen.CBackmuxCell = blank_c_cell()
+        p.flags = (cells[0u64].flags & (backmux.screen.CELL_BG_DEFAULT | backmux.screen.CELL_BG_INDEXED)) | backmux.screen.CELL_FG_DEFAULT
+        p.bg_r = cells[0u64].bg_r; p.bg_g = cells[0u64].bg_g; p.bg_b = cells[0u64].bg_b; p.bg_idx = cells[0u64].bg_idx
+        p
+    } else { blank_c_cell() }
+    if view_cols == 0u64 {
+        return WrappedLineResult { rows: move out, has_cursor: false, cursor_fold: 0u64, cursor_col: 0u64 }
+    }
+    let eff_len: u64 = len_in
+    if has_cursor && cursor_idx + 1u64 > eff_len && cursor_idx + 1u64 <= cells.len() { eff_len = cursor_idx + 1u64 }
+    if eff_len == 0u64 {
+        let vr: VisualRow = make_empty_vrow(view_cols, pad)
+        if srows.len() > 0u64 { vr.src_rows[0u64] = srows[0u64]; vr.src_cols[0u64] = scols[0u64] }
+        out.push(move vr)
+        return WrappedLineResult { rows: move out, has_cursor, cursor_fold: 0u64, cursor_col: 0u64 }
+    }
+    let gutter: u64 = compute_hanging_gutter_cells(cells, eff_len, view_cols)
+    let pos: u64 = 0u64
+    let fold: u64 = 0u64
+    let cur_fold: u64 = 0u64
+    let cur_col: u64 = 0u64
+    let cur_placed: bool = false
+
+    while pos < eff_len {
+        let prefix: u64 = if fold == 0u64 { 0u64 } else { gutter }
+        let avail: u64 = if view_cols > prefix { view_cols - prefix } else { 1u64 }
+        let rem: u64 = eff_len - pos
+        let take: u64 = if rem <= avail {
+            rem
+        } else {
+            let cut: u64 = avail
+            if !has_cursor {
+                let s: u64 = avail
+                while s > 0u64 && cell_cp(cells[pos + s - 1u64]) != 32u32 { s -= 1u64 }
+                if s > 0u64 { cut = s }
+            }
+            if cut > 1u64 && cells[pos + cut - 1u64].width == 2u8 { cut -= 1u64 }
+            if cut == 0u64 { 1u64 } else { cut }
+        }
+        let vr: VisualRow = make_empty_vrow(view_cols, pad)
+        vr.wraps = if fold == 0u64 { 0u8 } else { 1u8 }
+        vr.gutter = prefix.to_u16()
+        vr.content_end = (prefix + take).to_u16()
+
+        let g: u64 = 0u64
+        while g < prefix {
+            vr.cells[g] = pad; vr.src_rows[g] = srows[pos]; vr.src_cols[g] = scols[pos]; g += 1u64
+        }
+        let k: u64 = 0u64
+        while k < take && prefix + k < view_cols {
+            vr.cells[prefix + k] = cells[pos + k]
+            vr.src_rows[prefix + k] = srows[pos + k]
+            vr.src_cols[prefix + k] = scols[pos + k]
+            if has_cursor && !cur_placed && pos + k == cursor_idx {
+                cur_fold = fold; cur_col = prefix + k; cur_placed = true
+            }
+            k += 1u64
+        }
+        out.push(move vr)
+        pos += take
+        fold += 1u64
+    }
+    if has_cursor && !cur_placed {
+        cur_fold = if out.len() > 0u64 { out.len() - 1u64 } else { 0u64 }
+        cur_col = if view_cols > 0u64 { view_cols - 1u64 } else { 0u64 }
+    }
+    WrappedLineResult { rows: move out, has_cursor, cursor_fold: cur_fold, cursor_col: cur_col }
+}

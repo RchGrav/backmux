@@ -5,9 +5,9 @@
 use crate::pinot_blood::BloodPinotSession;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use th::pinot::input_encode::{
     encode_focus, encode_key, encode_paste, route_mouse_stateful, MouseDragState, MouseRoute,
 };
@@ -72,9 +72,91 @@ struct ActiveChunk {
     has_keyframe: bool,
 }
 
-/// On-disk canonical `PNCH008` + `PNBM` chunk writer powered by `blood/pinot`.
-/// Writes crash-recoverable unsealed frames live, and atomically replaces each
-/// closing chunk with Blood's Zstd-compressed `PNCH008` + `PNBM` (+ Spare `M.1`).
+/// Clamp `pty_bytes - raw_recorded_bytes` into a signed 24-bit integer (`[-8,388,608 .. +8,388,607]`)
+/// and serialize in 3 little-endian two's-complement bytes (`[b0, b1, b2]`).
+fn encode_i24_le(diff: i64) -> [u8; 3] {
+    let clamped = diff.clamp(-8_388_608, 8_388_607) as i32;
+    let le = clamped.to_le_bytes();
+    [le[0], le[1], le[2]]
+}
+
+struct Diff16Writer {
+    file: Option<File>,
+    cur_win16: Option<u64>,
+    win_pty_bytes: u64,
+    win_raw_bytes: u64,
+}
+
+impl Diff16Writer {
+    fn open_for_run_dir(run_dir: &Path) -> Self {
+        let mut os = run_dir.as_os_str().to_os_string();
+        os.push(".diff16");
+        let diff_path = PathBuf::from(os);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(diff_path)
+            .ok();
+        let active = file.is_some();
+        Self {
+            file,
+            cur_win16: active.then_some(0),
+            win_pty_bytes: 0,
+            win_raw_bytes: 0,
+        }
+    }
+
+    fn record_beat(&mut self, beat: u64, pty_delta: u64, raw_rec_delta: u64) {
+        let win = beat >> 4;
+        match self.cur_win16 {
+            None => {
+                self.cur_win16 = Some(win);
+                self.win_pty_bytes = pty_delta;
+                self.win_raw_bytes = raw_rec_delta;
+                self.write_current_slot();
+            }
+            Some(cur) if win == cur => {
+                self.win_pty_bytes = self.win_pty_bytes.saturating_add(pty_delta);
+                self.win_raw_bytes = self.win_raw_bytes.saturating_add(raw_rec_delta);
+                self.write_current_slot();
+            }
+            Some(mut cur) => {
+                self.write_current_slot();
+                cur += 1;
+                while cur < win {
+                    if let Some(f) = self.file.as_ref() {
+                        let _ = f.write_all_at(&[0, 0, 0], cur * 3);
+                    }
+                    cur += 1;
+                }
+                self.cur_win16 = Some(win);
+                self.win_pty_bytes = pty_delta;
+                self.win_raw_bytes = raw_rec_delta;
+                self.write_current_slot();
+            }
+        }
+    }
+
+    fn write_current_slot(&self) {
+        let Some(cur) = self.cur_win16 else {
+            return;
+        };
+        let diff = (self.win_pty_bytes as i128 - self.win_raw_bytes as i128)
+            .clamp(-8_388_608, 8_388_607) as i64;
+        if let Some(f) = self.file.as_ref() {
+            let _ = f.write_all_at(&encode_i24_le(diff), cur * 3);
+        }
+    }
+
+    fn flush_window(&mut self) {
+        self.write_current_slot();
+    }
+}
+
+/// On-disk canonical `PNCH008` + `PNBM` chunk writer powered by `blood/pinot`,
+/// plus 3-byte signed `i24` 16-beat (`1.0 s`) PTY-vs-raw-recording differential stream.
 pub struct BloodChunkWriter {
     _exclusive: File,
     root: PathBuf,
@@ -83,15 +165,25 @@ pub struct BloodChunkWriter {
     index: u32,
     base: u32,
     last_beat: Option<u64>,
+    diff16: Diff16Writer,
 }
 
 impl BloodChunkWriter {
+    pub fn create(path: &Path) -> io::Result<Self> {
+        fs::DirBuilder::new().mode(0o700).create(path)?;
+        let start = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        Self::new(path, start.as_nanos() as u64)
+    }
+
     pub fn new(root: &Path, session: u64) -> io::Result<Self> {
         let exclusive = File::open(root)?;
         exclusive.try_lock().map_err(io::Error::from)?;
         if fs::read_dir(root)?.next().is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
+        let diff16 = Diff16Writer::open_for_run_dir(root);
         Ok(Self {
             _exclusive: exclusive,
             root: root.to_owned(),
@@ -100,6 +192,7 @@ impl BloodChunkWriter {
             index: 0,
             base: 0,
             last_beat: None,
+            diff16,
         })
     }
 
@@ -120,16 +213,22 @@ impl BloodChunkWriter {
                 "non-monotonic beat in BloodChunkWriter",
             ));
         }
+        let mut rotated = false;
         if let (Some(prev), Some(act)) = (self.last_beat, self.active.as_ref()) {
             if rotate_before(prev, beat, act.size + 16) {
                 self.seal_active(sess, true)?;
+                rotated = true;
             }
         }
+        let refreshed_wire = if rotated { sess.last_beat_wire() } else { None };
+        let beat_wire = refreshed_wire.as_deref().unwrap_or(beat_wire);
         let is_kf = (beat_wire[0] & FLAG_KEYFRAME) != 0;
         if is_kf {
             self.base = self.index;
         }
         if self.active.is_none() {
+            // Every chunk starts in a Full Keyframe (`base == index`).
+            self.base = self.index;
             let ns = beat.saturating_mul(BEAT_NS);
             let path = self.root.join(format!("{}_{:x}", self.index, ns));
             let mut file = unique_file(&path)?;
@@ -139,7 +238,7 @@ impl BloodChunkWriter {
                 path,
                 first_beat: beat,
                 size: HEADER_BYTES,
-                has_keyframe: false,
+                has_keyframe: true,
             });
         }
         let act = self.active.as_mut().unwrap();
@@ -153,9 +252,12 @@ impl BloodChunkWriter {
         put_varint(&mut len_buf, frame.len() as u64);
         act.file.write_all(&len_buf)?;
         act.file.write_all(&frame)?;
-        act.size += len_buf.len() + frame.len();
+        let raw_rec_bytes = (len_buf.len() + frame.len()) as u64;
+        act.size += raw_rec_bytes as usize;
         act.has_keyframe |= is_kf;
         self.last_beat = Some(beat);
+        let pty_delta = sess.take_pending_pty_bytes();
+        self.diff16.record_beat(beat, pty_delta, raw_rec_bytes);
 
         if split_after(beat, act.size + 16) {
             self.seal_active(sess, true)?;
@@ -168,10 +270,16 @@ impl BloodChunkWriter {
             return Ok(());
         };
         drop(act.file);
-        let promote_spare = !act.has_keyframe;
-        if let Some(sealed) =
-            sess.seal_canonical_chunk(self.session, self.index, self.base, promote_spare, clear_beats)
-        {
+        let max_beat = self.last_beat.unwrap_or(act.first_beat);
+        if let Some(sealed) = sess.seal_canonical_chunk(
+            self.session,
+            self.index,
+            act.has_keyframe.then_some(self.index).unwrap_or(self.base),
+            act.first_beat,
+            max_beat,
+            false,
+            clear_beats,
+        ) {
             let tmp = act
                 .path
                 .with_extension(format!("{}.{}.tmp", std::process::id(), self.index));
@@ -190,6 +298,7 @@ impl BloodChunkWriter {
     }
 
     pub fn seal(mut self, sess: &mut BloodPinotSession) -> io::Result<()> {
+        self.diff16.flush_window();
         self.seal_active(sess, false)
     }
 }
@@ -246,6 +355,13 @@ impl BloodTapCore {
         self.sess.resize(self.rows, self.cols);
         self.snapshot_gen = self.snapshot_gen.saturating_add(1);
         self.beat_dirty = true;
+    }
+
+    pub fn finish_eof(&mut self) {
+        if self.sess.sync_held() {
+            self.sess.feed(b"\x1b[?2026l");
+            self.beat_dirty = true;
+        }
     }
 
     pub fn needs_beat_timer(&self) -> bool {
@@ -340,9 +456,10 @@ impl BloodTapCore {
     }
 
     fn vt_modes(&self) -> VtModes {
-        let mut m = VtModes::default();
-        m.bits = self.sess.term_modes();
-        m
+        VtModes {
+            bits: self.sess.term_modes(),
+            ..Default::default()
+        }
     }
 
     pub fn handle_client_frame(

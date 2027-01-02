@@ -1,7 +1,6 @@
 /* console/mux_draw.c - drawing a frame: panes, split lines, name bars,
  * framed floating windows, then chat, help and the bar over them. */
 #include "mux.h"
-#include "compose_internal.h"
 #include "backmux/app.h"
 #include "mux_agent_color.h"
 #include "mux_links.h"
@@ -153,12 +152,10 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
         bool left = separate ? focus : backmux_lines_arm(&m->borders, bx, row, BACKMUX_LINE_LEFT) == BACKMUX_LINE_HEAVY;
         bool right = separate ? focus : backmux_lines_arm(&m->borders, bx + bw - 1, row, BACKMUX_LINE_RIGHT) == BACKMUX_LINE_HEAVY;
         comp_put(m->comp, row, bx, left ? 0x2525 : 0x2524, line);
-        if (!editing && !separate) m->comp->layer = BM_TITLE;
         comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
         /* typing: a text field, its cursor allowed the cell before ├ */
         if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
         else mux_put(m, row, bx + 2, bw - 4, shown, nst);
-        m->comp->layer = BM_LABEL;
         comp_put(m->comp, row, bx + bw - 1, right ? 0x251d : 0x251c, line);
     }
     int lx = col + 1, lend = bx - 1;
@@ -208,33 +205,43 @@ static void draw_empty(struct mux *m) {
 
 static void draw_content(struct mux *m, struct pane *p) {
     /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
-    if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) {
-        /* Playback, scrollback and copy are pane-local snapshots. Keep
-         * every other live session bound even while history is visible. */
-        mux_snapshot_view(m->comp, p, m->now);
-        return;
-    }
+    if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) return;
     uint64_t id;
     const struct backmux_snapshot *snap = backmux_screen_view(p->scr, &id);
     if (!snap) return;
-    struct compositor *c = m->comp;
     mux_viewport_blit(m, p, snap);
-    uint64_t gen = backmux_screen_pub_gen(p->scr);
-    if (p->pan_up || p->pan_right || snap->rows != p->rows || snap->cols != p->cols) {
-        uint64_t vstate = ((uint64_t)p->pan_up << 48) | ((uint64_t)p->pan_right << 32) |
-                          ((uint64_t)(uint16_t)snap->rows << 16) | (uint64_t)(uint16_t)snap->cols;
-        gen ^= vstate * 0x9e3779b97f4a7c15ULL;
+}
+
+/* Shared edges take the heavier weight. Resolve the complete junction
+ * before drawing any labels, including the first row of name bars. */
+static void mux_draw_splits(struct mux *m, const struct mux_part *parts, int count) {
+    int rows = m->arows, cols = m->tcols;
+    if (rows < 1 || cols < 1) return;
+    struct backmux_lines *grid = &m->borders;
+    uint8_t *cells = grid->cell;
+    if (grid->w != cols || grid->h != rows) {
+        cells = realloc(grid->cell, (size_t)rows * cols);
+        if (!cells) {
+            grid->w = grid->h = 0;
+            return;
+        }
     }
-    if (c->view_count < sizeof(c->views) / sizeof(c->views[0])) {
-        uint64_t base = 0;
-        const struct backmux_row_damage *damage = backmux_screen_delta(p->scr, &base);
-        if (m->scene.smooth_scroll && snap->rows == p->rows && snap->cols == p->cols)
-            mux_live_motion(m, p, base);
-        c->sources[c->view_count] = (struct bm_source){id, backmux_screen_pub_gen(p->scr), base, p->row, p->col,
-            p->rows, p->cols, snap->rows, snap->cols, p->pan_up, p->pan_right, snap->modes.alt_screen, snap->cells, damage};
-        c->views[c->view_count++] = (struct bm_surface_view){
-            id, gen, p->row, p->col, p->rows, p->cols, snap->modes.alt_screen};
-    } else c->transient = true;
+    backmux_lines_init(grid, cells, cols, rows);
+    for (int i = 0; i < count; i++) {
+        const struct mux_part *p = &parts[i];
+        if ((m->dry && !p->pane) || p->r1 <= p->r0 || p->c1 <= p->c0) continue;
+        int weight = p->pane && p->pane == m->active ? BACKMUX_LINE_HEAVY : BACKMUX_LINE_LIGHT;
+        int top = p->r0 - 1;
+        bool field = (m->prompt == PROMPT_RENAME || m->prompt == PROMPT_SAVE) && m->prompt_pane == p->pane;
+        if (!p->r0 && (mux_info_on(m) || field)) top = 0;
+        backmux_lines_rect(grid, p->c0 - 1, top, p->c1 - p->c0 + 2, p->r1 - top + 1, weight);
+    }
+    for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+            uint32_t cp = backmux_lines_piece(grid, c, r);
+            if (cp) comp_put(m->comp, r, c, cp, &ST_SEP);
+        }
+    }
 }
 
 /* Moving boxes overlap. Paint each outline with its contents so a pane
@@ -322,12 +329,11 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         for (int k = 0; k < n; k++) seen = seen || vis[k] == p;
         if (p && !seen) vis[n++] = p;
     }
-    mux_begin_views(m, vis, n);
+    comp_begin(m->comp, NULL);
     /* The zoomed pane moves over this background. Draw it only once. */
     struct pane *moving = m->zooming < 0 ? m->glide : NULL;
     for (int k = 0; k < n; k++)
         if (vis[k] != moving) draw_content(m, vis[k]);
-    m->comp->wheel_return_id = 0;
     if (!m->dry || n) mux_draw_splits(m, m->part, m->nparts);
     if (n > 0 && !full && !m->dry && !m->edges.count) draw_empty(m);
     if (n == 0 && m->arows > 2 && !m->dry && !m->edges.count) { /* nothing in this part of the grid */
@@ -399,28 +405,25 @@ static void draw_bar_line(struct mux *m, struct comp_want *want) {
 }
 
 static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
-    m->comp->layer = BM_RECORDS;
     if (m->records_background && m->records_win.open && m->manager && m->fl == FL_NONE) {
         struct comp_want background = *want;
         mux_manager_draw(m, &background);
     }
-    m->comp->layer = BM_CHAT;
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
     if (m->fl == FL_NONE) {
         if (m->todo_top) {
-            m->comp->layer = BM_CHANGES; mux_changes_draw(m, want);
-            m->comp->layer = BM_TODO; mux_todo_draw(m, want);
+            mux_changes_draw(m, want);
+            mux_todo_draw(m, want);
         } else {
-            m->comp->layer = BM_TODO; mux_todo_draw(m, want);
-            m->comp->layer = BM_CHANGES; mux_changes_draw(m, want);
+            mux_todo_draw(m, want);
+            mux_changes_draw(m, want);
         }
-        m->comp->layer = BM_WEB; mux_web_draw(m, want);
-        m->comp->layer = BM_LAUNCHER; mux_launcher_draw(m, want);
+        mux_web_draw(m, want);
+        mux_launcher_draw(m, want);
     }
-    m->comp->layer = BM_CHAT;
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
-    m->comp->layer = BM_MENU;
+    if (m->fl == FL_NONE) mux_play_draw_overlay(m, want);
     if (m->fl == FL_NONE) mux_pane_menu_draw(m); /* the Window Panel's menu, over all of them */
     if (m->active && m->active->visible && m->now < m->notice_until && m->fl == FL_NONE && !m->help && m->prompt == PROMPT_NONE) {
         struct pane *p = m->active;
@@ -428,7 +431,6 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         if (width > p->cols) width = p->cols;
         mux_put(m, p->row + p->rows - 1, p->col + (p->cols - width) / 2, width, m->notice, &ST_NOTE);
     }
-    m->comp->layer = BM_POPUPS + m->fl;
     if (m->fl == FL_JUMP) {
         draw_jump(m);
         want->cursor_visible = false;
@@ -437,9 +439,6 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         mux_manager_draw(m, want);
     } else if (m->fl == FL_WEATHER) {
         mux_weather_draw(m, want);
-    } else if (m->fl == FL_SCENE) {
-        mux_scene_draw(m);
-        want->cursor_visible = false;
     } else if (m->fl == FL_SPEED) {
         mux_speed_draw(m);
         want->cursor_visible = false;
@@ -453,11 +452,9 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         mux_shelf_draw(m);
         want->cursor_visible = false;
     }
-    m->comp->layer = BM_SETTINGS;
     mux_settings_draw(m, want);
     if (!m->help) m->help_ui.latched = false;
     if (m->help) {
-        m->comp->layer = BM_HELP;
         mux_draw_help(m);
         if (m->help_ui.focused || m->lead) want->cursor_visible = false;
     } else if (m->lead && m->actions_popup) {
@@ -465,7 +462,6 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
         want->cursor_visible = false;
     }
     mux_floats_draw_shelve_anim(m);
-    m->comp->layer = BM_APPROVAL;
     mux_approval_draw(m);
 }
 
@@ -487,26 +483,22 @@ static size_t logo_panes(struct mux *m, struct bm_logo_pane *panes) {
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
     if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
-    mux_scene_prepare(m);
-    m->comp->overlay = true;
-    m->comp->layer = BM_SELECTION_UI;
+    comp_set_overlay(m->comp, true);
     mux_copy_draw(m);
     draw_gui_chrome(m, want);
-    m->comp->layer = BM_BAR;
     draw_bar_line(m, want);
     if (m->prompt == PROMPT_END) mux_end_draw(m, want);
     if (cap_mode == 1)
         bm_comp_capture_frame(m->comp_cap, false, m->trows, m->tcols, comp_frame_cells(m->comp),
                               want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
-    /* Static artwork respects even opaque spaces in the completed UI.
-     * Only explicit whole-display capture includes this decoration. */
+    /* Static artwork respects even opaque spaces in the completed UI. */
     struct bm_logo_pane logos[MUX_VIEW_CELLS];
     size_t nlogos = logo_panes(m, logos);
     if (nlogos) {
         const struct bm_logo_theme theme = {{0xd8, 0xda, 0xdf}, {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B}};
         int rows, cols;
         comp_size(m->comp, &rows, &cols);
-        bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme, m->comp->chrome, &m->comp->paint);
+        bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme, comp_chrome(m->comp));
     }
     if (m->feedback) {
         struct bm_feedback_pane panes[MUX_VIEW_CELLS];
@@ -519,17 +511,13 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         int rows, cols;
         comp_size(m->comp, &rows, &cols);
         bm_feedback_draw(m->feedback, comp_frame_cells(m->comp), rows, cols, m->arows,
-                         panes, count, m->now, g_slide, &m->comp->paint);
+                         panes, count, m->now, g_slide);
     }
-    /* Capture unpressed motion over every pane and dialog. mux_handle_mouse
-     * still filters reports according to each program's own mouse mode. */
-    if (cap_mode || m->scene.mode) want->mouse = BACKMUX_MOUSE_MOVE;
-    if (mux_present(m, want) != 0) m->output_failed = true;
+    if (cap_mode) want->mouse = BACKMUX_MOUSE_MOVE;
+    if (comp_write(m->comp, want, STDOUT_FILENO) != 0) m->output_failed = true;
     else if (cap_mode == 2) {
-        /* Presentation pixels must never become the source of a later slide. */
         struct backmux_snapshot copy;
         if (comp_take_frame(m->comp, &copy) == 0) {
-            if (!m->assumed) bm_scene_capture(m->presenter, copy.cells, (size_t)copy.rows * copy.cols);
             bm_comp_capture_frame(m->comp_cap, true, copy.rows, copy.cols, copy.cells,
                                   want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
             backmux_snapshot_free(&copy);
