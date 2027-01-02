@@ -8,6 +8,7 @@ namespace backmux.shim
 pub const STREAM_MAGIC: str = "PNSTRM02"
 pub const SHIM_PROTOCOL_VERSION: u8 = 2u8
 pub const MAX_SPOOL_FRAMES: u64 = 4096u64
+pub const FLAG_LIVE_STEP: u8 = 1u8 << 0u8
 
 pub type ShimVersion = u8 where self == 2u8
 
@@ -216,13 +217,13 @@ pub fn decode_pnstrm02_frame(data: [u8]) -> DecodedStreamFrame fails { Error } {
     }
 }
 
-/// Thin headless shim session state (`PTY -> pkg/vt -> pkg/pinot -> PNSTRM02`).
+/// Thin headless shim session state (`PTY -> vt -> fluitty -> PNSTRM02`).
 pub struct ShimSession {
     pub session_id: u64,
     pub child_title: str,
     pub takeover_key_hash: u64,
     pub term: vt.Terminal,
-    pub recorder: backmux.pinot.PinotRecorder,
+    pub recorder: fluitty.FluittyRecorder,
     pub clients: Vec<AttachedClient>,
     pub next_seq: u64 = 1u64,
     pub spool: Vec<StreamFrame>,
@@ -242,12 +243,13 @@ pub fn ShimSession.new(
     let title: str = if argv.len() > 0u64 { path_basename(argv[0u64]) } else { "shell" }
     let t: vt.Terminal = vt.Terminal.new(rows.to_u64(), cols.to_u64())
     t.enable_hooks(true)
+    t.enable_rec_sink(true)
     ShimSession {
         session_id,
         child_title: title,
         takeover_key_hash: compute_takeover_digest(session_id, takeover_token),
         term: move t,
-        recorder: backmux.pinot.PinotRecorder.new(rows, cols),
+        recorder: fluitty.FluittyRecorder.new_external_observer(rows.to_u32(), cols.to_u32()),
         clients: Vec.new<AttachedClient>(),
         spool: Vec.new<StreamFrame>(),
     }
@@ -328,45 +330,32 @@ pub fn ShimSession.detach_client(mut s: ShimSession, client_id: u64) fails { Err
     }
 }
 
-/// Feed raw PTY bytes untouched into `pkg/vt` and record one Pinot v8 beat.
+/// Feed raw PTY bytes untouched into `vt` and record one `16 Hz` FluiTTY beat.
 /// Emits `.None` (`0 B` wire traffic) on silent or fake-damage beats; otherwise frames
 /// a `PNSTRM02` `LIVE_STEP` packet and spools it for offline catch-up.
 pub fn ShimSession.ingest_pty_and_beat(mut s: ShimSession, pty_bytes: [u8], beat: u64) -> Option<Vec<u8>> {
+    if beat.to_u32() > s.recorder.current_beat {
+        let gap: u32 = beat.to_u32() - s.recorder.current_beat
+        let _ = s.recorder.commit_and_advance_with_term(s.term, gap)
+    }
     if pty_bytes.len() > 0u64 {
         s.term.feed(pty_bytes)
+        s.recorder.ingest_external_term(mut s.term, pty_bytes.len())
     }
-    let wire_bytes: u64 = s.recorder.record_beat(mut s.term, beat)
+    let commit_beat: u32 = s.recorder.current_beat
+    let wire_bytes: u64 = s.recorder.commit_and_advance_with_term(s.term, 1u32)
     if wire_bytes == 0u64 {
         return .None
     }
-    let last_i: u64 = s.recorder.beats.len() - 1u64
-    let flags: u8 = s.recorder.beats[last_i].flags | backmux.pinot.FLAG_LIVE_STEP
-    let payload: Vec<u8> = Vec.new<u8>()
-    if s.recorder.beats[last_i].ops.len() > 0u64 {
-        match s.recorder.beats[last_i].ops[0u64] {
-            .SpatialXor { delta } => {
-                let di: u64 = 0u64
-                while di < delta.len() { payload.push(delta[di]); di += 1u64 }
-            },
-            .SpatialRotate { residual, .. } => {
-                let ri: u64 = 0u64
-                while ri < residual.len() { payload.push(residual[ri]); ri += 1u64 }
-            },
-            .SubBeat { payload: p, .. } => {
-                let pi: u64 = 0u64
-                while pi < p.len() { payload.push(p[pi]); pi += 1u64 }
-            },
-            _ => {},
-        }
-    }
+    let (_cnt, payload) = s.recorder.deliver_recording_since(commit_beat)
     let seq: u64 = s.next_seq
     s.next_seq += 1u64
     let f: StreamFrame = StreamFrame {
         seq,
         beat,
-        flags,
-        rows: s.recorder.rows,
-        cols: s.recorder.cols,
+        flags: FLAG_LIVE_STEP,
+        rows: s.recorder.rows.to_u16(),
+        cols: s.recorder.cols.to_u16(),
         live_payload: move payload,
     }
     let encoded: Vec<u8> = encode_pnstrm02_frame(s.session_id, f)
@@ -411,8 +400,8 @@ pub fn ShimSession.takeover_wss(
         s.clients.push(AttachedClient {
             client_id,
             mode: .BehavioralResize,
-            view_rows: s.recorder.rows,
-            view_cols: s.recorder.cols,
+            view_rows: s.recorder.rows.to_u16(),
+            view_cols: s.recorder.cols.to_u16(),
             last_acked_seq,
             over_wss_takeover: true,
         })

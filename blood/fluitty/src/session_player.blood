@@ -1,0 +1,539 @@
+/// Multi-chunk bidirectional `FluittySessionPlayer` over self-contained `FLTCHK01` chunks
+/// (raw or Zstd Level 12) + separate zero-timecode `FLTSB001` master scrollback.
+///
+/// Features:
+/// - Exact single-mutation forward (`step_mutation_forward`) & reverse (`step_mutation_reverse`)
+///   within chunks, and self-contained `opening_kf` re-anchoring across chunk boundaries or resizes.
+/// - Pure-integer power-of-two `64`-cycle intra-beat distribution (`1/128x .. 1024x`, zero floats).
+/// - Inline `?2026h/l` (`SyncHold`) anti-tearing hold during slow-motion intra-beat playback.
+/// - 1D `(glyphs, interticks)` per-cell spinner resolution at `current_beat`.
+/// - `FLTSB001` wheel scrollback at any paused or playing beat.
+/// - Embedded 3-byte signed `i24` `RatioOverlayTimeline` (`1s`, `1m`, `Tot` + `±48` velocity gauge).
+namespace fluitty
+
+pub struct LoadedChunk {
+    pub index: u32,
+    pub byte_len: u64,
+    pub start_beat: u32,
+    pub end_beat: u32,
+    pub open_rows: u32,
+    pub open_cols: u32,
+    pub open_buf: u8,
+    pub open_thalt: u32,
+    pub open_sb_top: u64,
+    pub open_cursor: RestingCursor,
+    pub opening_kf: Vec<u8>,
+    pub glyphs: GlyphTable,
+    pub diff16_i24: Vec<i32>,
+    pub raw_sec_bytes: Vec<u64>,
+    pub base_sec: u64,
+    pub cursor_beats: Vec<(u32, RestingCursor)>,
+    pub steps: Vec<PlayStep>,
+    pub step_beat: Vec<u32>,
+}
+
+pub struct FluittySessionPlayer {
+    pub chunks: Vec<LoadedChunk>,
+    pub scrollback: Option<ThaltStore>,
+    pub sb_byte_len: u64,
+    pub active_chunk: i64,
+    pub player: Option<FluittyPlayer>,
+    pub ratio: RatioOverlayTimeline,
+    pub ratio_dirty: bool,
+    pub max_beat: u32,
+}
+
+pub fn FluittySessionPlayer.new() -> FluittySessionPlayer {
+    let empty_f: [u64] = []
+    let empty_d: [i32] = []
+    FluittySessionPlayer {
+        chunks: Vec.new<LoadedChunk>(),
+        scrollback: .None,
+        sb_byte_len: 0u64,
+        active_chunk: -1i64,
+        player: .None,
+        ratio: RatioOverlayTimeline.from_raw_and_i24(empty_f, empty_d),
+        ratio_dirty: false,
+        max_beat: 0u32,
+    }
+}
+
+priv fn is_zstd_magic(data: [u8]) -> bool {
+    data.len() >= 4u64
+        && data[0u64] == 0x28u8
+        && data[1u64] == 0xB5u8
+        && data[2u64] == 0x2Fu8
+        && data[3u64] == 0xFDu8
+}
+
+priv fn clone_glyph_table(g: GlyphTable) -> GlyphTable {
+    let ents: Vec<GlyphEntry> = Vec.with_capacity<GlyphEntry>(g.entries.len())
+    let i: u64 = 0u64
+    while i < g.entries.len() {
+        match g.entries[i] {
+            .Grapheme(sc) => {
+                let cp: Vec<u32> = Vec.with_capacity<u32>(sc.len())
+                let k: u64 = 0u64
+                while k < sc.len() { cp.push(sc[k]); k += 1u64 }
+                ents.push(.Grapheme(move cp))
+            },
+            .Spinner(def) => ents.push(.Spinner(SpinnerDef.clone_def(def))),
+        }
+        i += 1u64
+    }
+    let lks: Vec<(str, str)> = Vec.with_capacity<(str, str)>(g.links.len())
+    let lhs: Vec<u64> = Vec.with_capacity<u64>(g.link_hashes.len())
+    let li: u64 = 0u64
+    while li < g.links.len() {
+        let (id, uri) = g.links[li]
+        lks.push((id.clone(), uri.clone()))
+        lhs.push(if li < g.link_hashes.len() { g.link_hashes[li] } else { li + 1u64 })
+        li += 1u64
+    }
+    GlyphTable { entries: move ents, links: move lks, link_hashes: move lhs }
+}
+
+/// Recompute cumulative opening `(open_buf, open_thalt, open_sb_top, open_cursor)` across ordered chunks
+/// and rebuild the 1-second monotonic `RatioOverlayTimeline`.
+priv fn rebuild_session_metadata(mut sp: FluittySessionPlayer) {
+    // Sort chunks by `index` ascending (insertion sort; chunk count is small).
+    let i: u64 = 1u64
+    while i < sp.chunks.len() {
+        let j: u64 = i
+        while j > 0u64 && sp.chunks[j - 1u64].index > sp.chunks[j].index {
+            sp.chunks.swap(j - 1u64, j)
+            j -= 1u64
+        }
+        i += 1u64
+    }
+
+    let cur_buf: u8 = 0u8
+    let cur_thalt: u32 = 0u32
+    let cur_sb: u64 = 0u64
+    let cur_c: RestingCursor = RestingCursor.default()
+    let max_b: u32 = 0u32
+    let max_sec: u64 = 0u64
+    let all_i24: Vec<i32> = Vec.new<i32>()
+
+    let ci: u64 = 0u64
+    while ci < sp.chunks.len() {
+        sp.chunks[ci].open_buf = cur_buf
+        sp.chunks[ci].open_thalt = cur_thalt
+        sp.chunks[ci].open_sb_top = cur_sb
+        sp.chunks[ci].open_cursor = cur_c
+        if sp.chunks[ci].end_beat > max_b { max_b = sp.chunks[ci].end_beat }
+
+        let end_sec: u64 = sp.chunks[ci].base_sec + sp.chunks[ci].raw_sec_bytes.len()
+        if end_sec > max_sec { max_sec = end_sec }
+        let di: u64 = 0u64
+        while di < sp.chunks[ci].diff16_i24.len() {
+            all_i24.push(sp.chunks[ci].diff16_i24[di])
+            di += 1u64
+        }
+
+        let si: u64 = 0u64
+        while si < sp.chunks[ci].steps.len() {
+            match sp.chunks[ci].steps[si] {
+                .Scroll(s) => {
+                    if s.buffer == 0u8 && !s.horizontal && s.top == 0u32 && s.delta_signed < 0i32 {
+                        cur_sb += (0i32 - s.delta_signed).to_u64()
+                    }
+                },
+                .BufferSwitch { to_alt } => { cur_buf = if to_alt { 1u8 } else { 0u8 } },
+                .ThaltSwitch { delta } => { cur_thalt = cur_thalt ^ delta },
+                .Resize { old_rows, new_rows, .. } => {
+                    if new_rows > old_rows {
+                        let pull: u64 = (new_rows - old_rows).to_u64()
+                        cur_sb = if cur_sb > pull { cur_sb - pull } else { 0u64 }
+                    } else if new_rows < old_rows {
+                        cur_sb += (old_rows - new_rows).to_u64()
+                    }
+                },
+                _ => {},
+            }
+            si += 1u64
+        }
+        let cbi: u64 = 0u64
+        while cbi < sp.chunks[ci].cursor_beats.len() {
+            let (_cb, cc) = sp.chunks[ci].cursor_beats[cbi]
+            cur_c = cc
+            cbi += 1u64
+        }
+        ci += 1u64
+    }
+
+    if all_i24.len() > max_sec { max_sec = all_i24.len() }
+    let flt_sec: Vec<u64> = Vec.filled<u64>(max_sec, 0u64)
+    let ci2: u64 = 0u64
+    while ci2 < sp.chunks.len() {
+        let base: u64 = sp.chunks[ci2].base_sec
+        let k: u64 = 0u64
+        while k < sp.chunks[ci2].raw_sec_bytes.len() {
+            flt_sec[base + k] += sp.chunks[ci2].raw_sec_bytes[k]
+            k += 1u64
+        }
+        ci2 += 1u64
+    }
+    sp.max_beat = max_b
+    sp.ratio = RatioOverlayTimeline.from_raw_and_i24(flt_sec.view_of(), all_i24.view_of())
+    sp.ratio_dirty = false
+    sp.active_chunk = -1i64
+    sp.player = .None
+}
+
+/// Ingest or refresh one `FLTCHK01` chunk file (raw `"FLTCHK01"` or Zstd Level 12).
+/// Cached by `(chunk_index, data.len())` so unchanged chunks cost `O(1)` (`0` decompressions).
+pub fn FluittySessionPlayer.ingest_chunk_bytes(
+    mut sp: FluittySessionPlayer,
+    chunk_index: u32,
+    start_ns_hint: u64,
+    data: [u8],
+) fails { FluittyError } {
+    let ei: u64 = 0u64
+    while ei < sp.chunks.len() {
+        if sp.chunks[ei].index == chunk_index && sp.chunks[ei].byte_len == data.len() {
+            return
+        }
+        ei += 1u64
+    }
+    let owned_decomp: Vec<u8> = Vec.new<u8>()
+    let raw: [u8] = if is_zstd_magic(data) {
+        owned_decomp = zstd_decompress_bytes(data)?
+        owned_decomp.view_of()
+    } else {
+        data
+    }
+    let dec: DecodedChunkBody = decode_chunk_raw_body(raw)?
+    let hint_beat: u32 = (start_ns_hint / BEAT_NS).to_u32()
+    let start_beat: u32 = if chunk_index == 0u32 {
+        0u32
+    } else if dec.beats.len() > 0u64 && dec.beats[0u64].beat < hint_beat {
+        dec.beats[0u64].beat
+    } else {
+        hint_beat
+    }
+    let end_beat: u32 = if dec.beats.len() > 0u64 {
+        dec.beats[dec.beats.len() - 1u64].beat
+    } else {
+        start_beat
+    }
+    let base_sec: u64 = (start_beat >> 4u32).to_u64()
+    let raw_secs: Vec<u64> = Vec.new<u64>()
+    let cursor_beats: Vec<(u32, RestingCursor)> = Vec.new<(u32, RestingCursor)>()
+    let bi: u64 = 0u64
+    while bi < dec.beats.len() {
+        let sec_i: u64 = (dec.beats[bi].beat >> 4u32).to_u64()
+        let rel_s: u64 = if sec_i >= base_sec { sec_i - base_sec } else { 0u64 }
+        let need_s: u64 = rel_s + 1u64
+        if raw_secs.len() < need_s {
+            raw_secs.reserve(need_s - raw_secs.len())
+            while raw_secs.len() < need_s { raw_secs.push(0u64) }
+        }
+        raw_secs[rel_s] += dec.beats[bi].raw_bytes
+        if dec.beats[bi].cursor_changed {
+            cursor_beats.push((dec.beats[bi].beat, dec.beats[bi].cursor))
+        }
+        bi += 1u64
+    }
+
+    let steps: Vec<PlayStep> = Vec.new<PlayStep>()
+    let step_beat: Vec<u32> = Vec.new<u32>()
+    flatten_beats_into_steps(dec.beats, mut steps, mut step_beat)?
+
+    let lc: LoadedChunk = LoadedChunk {
+        index: chunk_index,
+        byte_len: data.len(),
+        start_beat,
+        end_beat,
+        open_rows: dec.rows,
+        open_cols: dec.cols,
+        open_buf: 0u8,
+        open_thalt: 0u32,
+        open_sb_top: 0u64,
+        open_cursor: RestingCursor.default(),
+        opening_kf: dec.opening_kf,
+        glyphs: dec.glyphs,
+        diff16_i24: dec.diff16_i24,
+        raw_sec_bytes: move raw_secs,
+        base_sec,
+        cursor_beats: move cursor_beats,
+        steps: move steps,
+        step_beat: move step_beat,
+    }
+    let found_k: i64 = -1i64
+    let k: u64 = 0u64
+    while k < sp.chunks.len() {
+        if sp.chunks[k].index == chunk_index {
+            found_k = k.to_i64()
+            break
+        }
+        k += 1u64
+    }
+    if found_k >= 0i64 {
+        sp.chunks[found_k.to_u64()] = move lc
+    } else {
+        sp.chunks.push(move lc)
+    }
+    sp.ratio_dirty = true
+    rebuild_session_metadata(mut sp)
+}
+
+/// Ingest or refresh the separate zero-timecode `FLTSB001` master scrollback file (raw or Zstd).
+pub fn FluittySessionPlayer.ingest_scrollback_bytes(mut sp: FluittySessionPlayer, data: [u8]) fails { FluittyError } {
+    if data.len() == 0u64 || data.len() == sp.sb_byte_len { return }
+    let owned_decomp: Vec<u8> = Vec.new<u8>()
+    let raw: [u8] = if is_zstd_magic(data) {
+        owned_decomp = zstd_decompress_bytes(data)?
+        owned_decomp.view_of()
+    } else {
+        data
+    }
+    sp.scrollback = .Some(decode_flthalt(raw)?)
+    sp.sb_byte_len = data.len()
+}
+
+pub fn FluittySessionPlayer.duration_ns(sp: FluittySessionPlayer) -> u64 {
+    if sp.chunks.len() == 0u64 { return 0u64 }
+    (sp.max_beat.to_u64() + 1u64) * BEAT_NS
+}
+
+priv fn instantiate_chunk_player(sp: FluittySessionPlayer, ci: u64) -> FluittyPlayer fails { FluittyError } {
+    let ch = sp.chunks[ci]
+    let total: u64 = ch.open_rows.to_u64() * ch.open_cols.to_u64()
+    let primary: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+    let alt: Vec<CanonicalCell> = Vec.filled<CanonicalCell>(total, CanonicalCell.nul())
+    if ch.index > 0u32 && ch.opening_kf.len() > 0u64 {
+        apply_kf_payload(mut primary, ch.open_cols, ch.opening_kf.view_of())?
+    }
+    let steps_cp: Vec<PlayStep> = Vec.with_capacity<PlayStep>(ch.steps.len())
+    let sb_cp: Vec<u32> = Vec.with_capacity<u32>(ch.step_beat.len())
+    let i: u64 = 0u64
+    while i < ch.steps.len() {
+        let st_item: PlayStep = match ch.steps[i] {
+            .CellXor { buffer, d } => .CellXor { buffer, d },
+            .Scroll(s) => .Scroll(clone_scroll_rec(s)),
+            .BufferSwitch { to_alt } => .BufferSwitch { to_alt },
+            .SyncHold { active } => .SyncHold { active },
+            .ThaltSwitch { delta } => .ThaltSwitch { delta },
+            .Resize { old_rows, old_cols, new_rows, new_cols } => .Resize { old_rows, old_cols, new_rows, new_cols },
+        }
+        steps_cp.push(move st_item)
+        sb_cp.push(ch.step_beat[i])
+        i += 1u64
+    }
+    // Use the richest GlyphTable across ingested chunks (append-only fixed slots).
+    let best_g: GlyphTable = if sp.chunks.len() > 0u64 {
+        clone_glyph_table(sp.chunks[sp.chunks.len() - 1u64].glyphs)
+    } else {
+        clone_glyph_table(ch.glyphs)
+    }
+    let empty_f: [u64] = []
+    let empty_d: [i32] = []
+    FluittyPlayer {
+        rows: ch.open_rows,
+        cols: ch.open_cols,
+        active_buf: ch.open_buf,
+        sync_held: false,
+        active_thalt: ch.open_thalt,
+        sb_scroll_top: ch.open_sb_top,
+        scrollback: .None,
+        primary: move primary,
+        alt: move alt,
+        cursor: ch.open_cursor,
+        steps: move steps_cp,
+        step_beat: move sb_cp,
+        step_pos: 0u64,
+        current_beat: ch.start_beat,
+        glyphs: move best_g,
+        ratio: RatioOverlayTimeline.from_raw_and_i24(empty_f, empty_d),
+        active_spinners: Vec.new<ActiveSpinnerPlay>(),
+    }
+}
+
+priv fn has_resize_between(steps: [PlayStep], a: u64, b: u64) -> bool {
+    let lo: u64 = if a < b { a } else { b }
+    let hi: u64 = if a < b { b } else { a }
+    let i: u64 = lo
+    while i < hi && i < steps.len() {
+        if steps[i] is .Resize { .. } { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Seek bidirectionally to `rel_ns` (`spread == true` uses pure-integer `64`-cycle intra-beat pacing
+/// with inline `?2026h/l` `SyncHold` anti-tearing protection; `spread == false` lands at beat end).
+pub fn FluittySessionPlayer.seek_ns(
+    mut sp: FluittySessionPlayer,
+    rel_ns: u64,
+    spread: bool,
+    speed_shift: i32,
+) fails { FluittyError } {
+    if sp.chunks.len() == 0u64 { return }
+    if sp.ratio_dirty { rebuild_session_metadata(mut sp) }
+    let target_beat: u32 = (rel_ns / BEAT_NS).to_u32()
+    let rem_ns: u64 = rel_ns % BEAT_NS
+    let fast_shift: u32 = if speed_shift > 0i32 { speed_shift.to_u32() } else { 0u32 }
+    let slow_shift: u32 = if speed_shift < 0i32 { (0i32 - speed_shift).to_u32() } else { 0u32 }
+    let cpb: u64 = cycles_per_beat(fast_shift, slow_shift)
+    let cur_cycle: u64 = (rem_ns * cpb) / BEAT_NS
+
+    let target_ci: u64 = 0u64
+    let ci: u64 = 0u64
+    while ci < sp.chunks.len() {
+        if sp.chunks[ci].start_beat <= target_beat { target_ci = ci }
+        ci += 1u64
+    }
+
+    // Determine exact `target_pos` inside `sp.chunks[target_ci].steps`.
+    let sb_vec: [u32] = sp.chunks[target_ci].step_beat.view_of()
+    let st_vec: [PlayStep] = sp.chunks[target_ci].steps.view_of()
+    let b_start: u64 = 0u64
+    while b_start < sb_vec.len() && sb_vec[b_start] < target_beat {
+        b_start += 1u64
+    }
+    let b_end: u64 = b_start
+    while b_end < sb_vec.len() && sb_vec[b_end] == target_beat {
+        b_end += 1u64
+    }
+    let target_pos: u64 = if !spread || b_end == b_start {
+        b_end
+    } else {
+        let n_in: u64 = b_end - b_start
+        let k: u64 = 0u64
+        while k < n_in {
+            let cyc: u64 = (k * cpb) / n_in
+            if cyc > cur_cycle { break }
+            k += 1u64
+        }
+        b_start + k
+    }
+
+    // Inline `?2026h/l` (`SyncHold`) anti-tearing check: never stop mid-sync-hold if `?2026l` closes.
+    let held: bool = false
+    let hold_open_idx: u64 = 0u64
+    let si: u64 = 0u64
+    while si < target_pos {
+        if st_vec[si] is .SyncHold { active } {
+            if active { held = true; hold_open_idx = si } else { held = false }
+        }
+        si += 1u64
+    }
+    if held {
+        // Hold display at `hold_open_idx` until `?2026l` cycle is reached.
+        target_pos = hold_open_idx
+    }
+
+    let need_reinit: bool = sp.active_chunk != target_ci.to_i64() || (sp.player is .None)
+    if !need_reinit {
+        if sp.player is .Some(pl) {
+            if target_pos < pl.step_pos && has_resize_between(st_vec, target_pos, pl.step_pos) {
+                need_reinit = true
+            }
+        }
+    }
+    if need_reinit {
+        sp.player = .Some(instantiate_chunk_player(sp, target_ci)?)
+        sp.active_chunk = target_ci.to_i64()
+    }
+
+    let pl_opt: Option<FluittyPlayer> = std.mem.replace(mut sp.player, .None)
+    if pl_opt is .Some(pl) {
+        while pl.step_pos < target_pos {
+            let _ = pl.step_mutation_forward()?
+        }
+        while pl.step_pos > target_pos {
+            let _ = pl.step_mutation_reverse()?
+        }
+        let resolved_c: RestingCursor = sp.chunks[target_ci].open_cursor
+        let cbi: u64 = 0u64
+        while cbi < sp.chunks[target_ci].cursor_beats.len() {
+            let (cb, cc) = sp.chunks[target_ci].cursor_beats[cbi]
+            if cb > target_beat { break }
+            resolved_c = cc
+            cbi += 1u64
+        }
+        pl.cursor = resolved_c
+        pl.current_beat = target_beat
+        sp.player = .Some(move pl)
+    }
+}
+
+/// Resolve glyph ID `gid` (including 1D `(glyphs, interticks)` `SpinnerDef` at `beat`) to base Unicode scalar.
+pub fn resolve_glyph_scalar(glyphs: GlyphTable, gid: u32, beat: u32) -> u32 {
+    if gid == 0u32 { return 32u32 }
+    if gid <= 95u32 { return gid + 31u32 }
+    let slot: u64 = (gid - GLYPH_FIRST_NON_ASCII).to_u64()
+    if slot >= glyphs.entries.len() { return 32u32 }
+    match glyphs.entries[slot] {
+        .Grapheme(sc) => if sc.len() > 0u64 { sc[0u64] } else { 32u32 },
+        .Spinner(def) => {
+            let active_gid: u32 = def.glyph_at(0u32, beat)
+            if active_gid == 0u32 { 32u32 }
+            else if active_gid <= 95u32 { active_gid + 31u32 }
+            else {
+                let s2: u64 = (active_gid - GLYPH_FIRST_NON_ASCII).to_u64()
+                if s2 < glyphs.entries.len() {
+                    match glyphs.entries[s2] {
+                        .Grapheme(sc2) => if sc2.len() > 0u64 { sc2[0u64] } else { 32u32 },
+                        .Spinner(_) => 32u32,
+                    }
+                } else { 32u32 }
+            }
+        },
+    }
+}
+
+/// Available primary scrollback rows above the live screen at the current playback position.
+pub fn FluittySessionPlayer.available_history_rows(sp: FluittySessionPlayer) -> u64 {
+    if sp.player is .Some(pl) {
+        if pl.active_buf != 0u8 { return 0u64 }
+        if sp.scrollback is .Some(st) {
+            let hid: u64 = pl.active_thalt.to_u64()
+            if hid < st.histories.len() {
+                let n: u64 = st.histories[hid].rows.len()
+                return if pl.sb_scroll_top < n { pl.sb_scroll_top } else { n }
+            }
+        }
+    }
+    0u64
+}
+
+/// Read cell `(vis_row, col)` at the current playback position + `scroll_up` wheel offset.
+pub fn FluittySessionPlayer.view_cell(
+    sp: FluittySessionPlayer,
+    vis_row: u32,
+    col: u32,
+    scroll_up: u64,
+) -> (u32, CanonicalCell) {
+    if sp.player is .Some(pl) {
+        let avail: u64 = sp.available_history_rows()
+        let eff_up: u64 = if scroll_up > avail { avail } else { scroll_up }
+        let vr: u64 = vis_row.to_u64()
+        if eff_up > 0u64 && vr < eff_up {
+            if sp.scrollback is .Some(st) {
+                let hid: u64 = pl.active_thalt.to_u64()
+                if hid < st.histories.len() {
+                    let sb_idx: u64 = avail - eff_up + vr
+                    if sb_idx < st.histories[hid].rows.len() {
+                        let cells = st.histories[hid].rows[sb_idx].cells
+                        let cc: CanonicalCell = if col.to_u64() < cells.len() {
+                            cells[col.to_u64()]
+                        } else {
+                            CanonicalCell.nul()
+                        }
+                        let ch: u32 = resolve_glyph_scalar(pl.glyphs, cc.glyph, pl.current_beat)
+                        return (ch, cc)
+                    }
+                }
+            }
+        }
+        let scr_row: u64 = vr - (if eff_up > 0u64 && vr >= eff_up { eff_up } else { 0u64 })
+        if scr_row < pl.rows.to_u64() && col < pl.cols {
+            let cc: CanonicalCell = pl.cell_at(pl.active_buf, scr_row.to_u32(), col)
+            let ch: u32 = resolve_glyph_scalar(pl.glyphs, cc.glyph, pl.current_beat)
+            return (ch, cc)
+        }
+    }
+    (32u32, CanonicalCell.nul())
+}

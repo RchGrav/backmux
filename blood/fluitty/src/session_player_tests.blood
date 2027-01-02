@@ -1,0 +1,92 @@
+/// Unit verification for single-VT external observer recording (`FluittyRecorder.new_external_observer`)
+/// and multi-chunk bidirectional `FluittySessionPlayer` off serialized Zstd `FLTCHK01` + `FLTSB001` bytes.
+namespace fluitty
+
+test "single-VT external observer never bottom-pins live vt scrollback and replays multi-chunk forward/reverse" {
+    let rows: u32 = 8u32
+    let cols: u32 = 40u32
+    let term: vt.Terminal = vt.Terminal.new(rows.to_u64(), cols.to_u64())
+    term.enable_hooks(true)
+    term.enable_rec_sink(true)
+    let rec: FluittyRecorder = FluittyRecorder.new_external_observer(rows, cols)
+
+    // Phase 1: push 20 lines so 12 lines enter primary scrollback, then user scrolls up 6 lines.
+    let i: u64 = 0u64
+    while i < 20u64 {
+        let s: str = "HIST_LINE_${i}_ALPHA_BETA\r\n"
+        term.feed_str(s)
+        rec.ingest_external_term(mut term, s.len())
+        let _ = rec.commit_and_advance_with_term(term, 1u32)
+        i += 1u64
+    }
+    assert term.scrollback_len() >= 12u64
+    term.scroll(.Delta(6i64))
+    let off_before: u64 = term.viewport_offset()
+    let sb_before: u64 = term.scrollback_len()
+    let visible_top_before: str = term.row_text(0u64)
+    assert off_before == 6u64
+
+    // Phase 2: stream real >64 KiB output + cross 4-minute WINDOW_BEATS boundary -> seals chunk 0!
+    let j: u64 = 0u64
+    while j < 420u64 {
+        let s2: str = "\x1b[38;5;${(j % 200u64) + 16u64}mSTREAM_CHUNK0_ROW_${j}_0123456789_ABCDEFGHIJ\r\n"
+        term.feed_str(s2)
+        rec.ingest_external_term(mut term, s2.len())
+        let _ = rec.commit_and_advance_with_term(term, 1u32)
+        j += 1u64
+    }
+    // Live scrollback MUST NOT bottom-pin: visible scrolled row stays 100% stationary!
+    assert term.viewport_offset() == off_before + (term.scrollback_len() - sb_before)
+    assert term.row_text(0u64) == visible_top_before
+    let _ = rec.commit_and_advance_with_term(term, WINDOW_BEATS.to_u32())
+
+    // Phase 3: stream >64 KiB in chunk 1 + cross 2nd 4-minute WINDOW_BEATS boundary -> seals chunk 1!
+    let m: u64 = 0u64
+    while m < 420u64 {
+        let s3: str = "\x1b[38;5;${((m * 3u64) % 200u64) + 16u64}mSTREAM_CHUNK1_ROW_${m}_ZYXWVUTSRQ_9876543210\r\n"
+        term.feed_str(s3)
+        rec.ingest_external_term(mut term, s3.len())
+        let _ = rec.commit_and_advance_with_term(term, 1u32)
+        m += 1u64
+    }
+    let _ = rec.commit_and_advance_with_term(term, WINDOW_BEATS.to_u32())
+
+    let fin_s: str = "\x1b[0m\x1b[1;1HCHUNK2_FINAL_HEADLINE"
+    term.feed_str(fin_s)
+    rec.ingest_external_term(mut term, fin_s.len())
+    let _ = rec.commit_and_advance_with_term(term, 16u32)
+    let arch: FluittyArchive = rec.finish()
+    assert arch.chunks.len() >= 3u64
+
+    // Load strictly from serialized Zstd `FLTCHK01` chunk bytes + `FLTSB001` bytes into `FluittySessionPlayer`.
+    let sp: FluittySessionPlayer = FluittySessionPlayer.new()
+    let ci: u64 = 0u64
+    while ci < arch.chunks.len() {
+        let ch = arch.chunks[ci]
+        let bytes: [u8] = if ch.zstd_body.len() > 0u64 { ch.zstd_body.view_of() } else { ch.raw_body.view_of() }
+        sp.ingest_chunk_bytes(ch.index, ch.start_beat.to_u64() * BEAT_NS, bytes)?
+        ci += 1u64
+    }
+    let sb_bytes: [u8] = if arch.thalt_zstd.len() > 0u64 { arch.thalt_zstd.view_of() } else { arch.thalt_raw.view_of() }
+    sp.ingest_scrollback_bytes(sb_bytes)?
+
+    // Seek forward to end (chunk 2): verify headline, FLTSB001 scrollback rows, and 3-byte i24 Ratio sample!
+    let total_ns: u64 = sp.duration_ns()
+    sp.seek_ns(total_ns, false, 0i32)?
+    let (ch0, _) = sp.view_cell(0u32, 0u32, 0u64)
+    let (ch5, _) = sp.view_cell(0u32, 5u32, 0u64)
+    assert ch0 == 67u32 && ch5 == 50u32 // 'C', '2' ("CHUNK2_FINAL_HEADLINE")
+    assert sp.available_history_rows() >= 20u64
+    let sample_end: RatioOverlayFrame = sp.ratio.sample_at_ns(total_ns, total_ns)
+    assert sample_end.tot_flt > 0u64 && sample_end.tot_pty > 0u64
+
+    // Seek backward into chunk 1 and back to beat 0 (chunk 0), then forward to end again!
+    let mid_ns: u64 = arch.chunks[1u64].end_beat.to_u64() * BEAT_NS
+    sp.seek_ns(mid_ns, false, 0i32)?
+    assert sp.active_chunk == 1i64
+    sp.seek_ns(0u64, false, 0i32)?
+    assert sp.active_chunk == 0i64
+    sp.seek_ns(total_ns, false, 0i32)?
+    let (ch0_again, _) = sp.view_cell(0u32, 0u32, 0u64)
+    assert ch0_again == 67u32
+}

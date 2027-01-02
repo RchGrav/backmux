@@ -70,6 +70,12 @@ pub fn ConsoleView.apply(mut v: ConsoleView, ev: ConsoleEvent, arows: u64, tcols
                 v.floats.open(.TerminalZones, 22i64, 10i64, ZONE_PANEL_W, ZONE_PANEL_H + 1u64, arows, tcols)
             } else if kind is .Chat {
                 v.floats.open(.Chat, 54i64, 1i64, 50u64, 15u64, arows, tcols)
+            } else if kind is .Ratio {
+                let rx: i64 = if tcols > PLAY_RATIO_W + 1u64 { (tcols - PLAY_RATIO_W - 1u64).to_i64() } else { 0i64 }
+                v.floats.open(.Ratio, rx, 1i64, PLAY_RATIO_W, PLAY_RATIO_H, arows, tcols)
+                v.floats.wins[FloatKind.Ratio.index()].min_w = 24u64
+                v.floats.wins[FloatKind.Ratio.index()].min_h = 5u64
+                v.floats.wins[FloatKind.Ratio.index()].pinned = true
             } else {
                 v.floats.open(kind, 4i64, 2i64, 44u64, 16u64, arows, tcols)
             }

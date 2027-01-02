@@ -51,7 +51,7 @@ test "shim pnstrm02 zero byte silence and wss takeover catchup" {
             assert dec.version == 2u8
             assert dec.frame.seq == 1u64
             assert dec.frame.beat == 1u64
-            assert (dec.frame.flags & backmux.pinot.FLAG_LIVE_STEP) != 0u8
+            assert (dec.frame.flags & FLAG_LIVE_STEP) != 0u8
         },
         .None => assert false,
     }

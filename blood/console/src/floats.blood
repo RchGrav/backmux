@@ -5,7 +5,7 @@
 /// stays strictly where the user opened, dragged, or resized it.
 namespace backmux.console
 
-pub const FLOAT_COUNT: u64 = 11u64
+pub const FLOAT_COUNT: u64 = 12u64
 
 pub const WINDOWS_PANEL_W: u64 = 49u64 // 3 * (2 * (7 + 1)) + 1 = 49
 pub const WINDOWS_PANEL_H: u64 = 19u64 // 3 * (2 * (2 + 1)) + 1 = 19
@@ -13,6 +13,8 @@ pub const ZONE_PANEL_W: u64 = 22u64    // 3 * (6 + 1) + 1 = 22
 pub const ZONE_PANEL_H: u64 = 13u64    // 3 * (3 + 1) + 1 = 13
 pub const ZOOM_PANEL_W: u64 = 18u64
 pub const ZOOM_PANEL_H: u64 = 3u64
+pub const PLAY_RATIO_W: u64 = 30u64
+pub const PLAY_RATIO_H: u64 = 5u64
 
 @derive(Copy, Eq, Hash, Show)
 pub enum FloatKind {
@@ -27,6 +29,7 @@ pub enum FloatKind {
     LaunchAgent,
     RecordManager,
     Help,
+    Ratio,
 }
 
 pub fn FloatKind.index(k: FloatKind) -> u64 {
@@ -42,6 +45,7 @@ pub fn FloatKind.index(k: FloatKind) -> u64 {
         .LaunchAgent => 8u64,
         .RecordManager => 9u64,
         .Help => 10u64,
+        .Ratio => 11u64,
     }
 }
 
@@ -58,6 +62,7 @@ pub fn FloatKind.label(k: FloatKind) -> str {
         .LaunchAgent => "Launch Agent",
         .RecordManager => "Records",
         .Help => "Help",
+        .Ratio => "Ratio",
     }
 }
 

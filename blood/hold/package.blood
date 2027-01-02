@@ -1,0 +1,9 @@
+/// Shared `hold`-style process record store, control-socket framing, and standalone `fluitty`
+/// shim launcher (`backmux.hold`). Keeps pure logic (`backmux.store`, `caps: []`) separate from I/O.
+Package {
+    name: "backmux.hold"
+    caps: [.Clock, .Env, .Fs, .Net, .Process]
+    deps: [
+        Dep { name: "backmux.store", caps: [] }
+    ]
+}

@@ -3,7 +3,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "vt", caps: [] }
-        Dep { name: "backmux.pinot", caps: [] }
+        Dep { name: "fluitty", caps: [] }
         Dep { name: "backmux.receiver", caps: [] }
         Dep { name: "ui.tokens", source: .Blood }
     ]

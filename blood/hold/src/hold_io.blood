@@ -1,0 +1,551 @@
+/// Atomic `0600` on-disk process-record store (`records/`, `logs/`, `inbox/`, `layouts/`),
+/// 4-byte BE length-prefixed control-socket framing, and standalone `fluitty` shim spawner.
+/// Never re-execs full `backmux` (`__broker`); strictly launches the tiny `fluitty` shim binary.
+namespace backmux.hold
+
+pub const EXIT_OK: u8 = 0u8
+pub const EXIT_USAGE: u8 = 1u8
+pub const EXIT_IO: u8 = 3u8
+pub const EXIT_NO_SCREEN: u8 = 5u8
+pub const EXIT_WAIT_TIMEOUT: u8 = 7u8
+pub const EXIT_ENDED: u8 = 8u8
+pub const EXIT_MOUSE_OFF: u8 = 9u8
+
+pub struct DiskRecord {
+    pub id: str,
+    pub name: str,
+    pub program: str,
+    pub args: Vec<str>,
+    pub rows: u16 = 24u16,
+    pub cols: u16 = 80u16,
+    pub pid: u32 = 0u32,
+    pub broker_pid: u32 = 0u32,
+    pub control_port: u16 = 0u16,
+    pub started_ms: u64 = 0u64,
+    pub origin_ns: u64 = 0u64,
+    pub running: bool = true,
+    pub has_exit_code: bool = false,
+    pub exit_code: i32 = 0i32,
+    pub saved: bool = false,
+}
+
+pub fn hex_encode(bytes: [u8]) -> str {
+    let hx: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len() * 2u64)
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        out.push_byte(hx[(b >> 4u8).to_u64()])
+        out.push_byte(hx[(b & 15u8).to_u64()])
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+pub fn format_hex_u64_16(v: u64) -> str {
+    let hx: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        let shift: u64 = (15u64 - i) * 4u64
+        out.push_byte(hx[((v >> shift) & 15u64)])
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+pub fn format_hex_u64_min(v_in: u64) -> str {
+    if v_in == 0u64 { return "0" }
+    let hx: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let rev: Vec<u8> = Vec.with_capacity<u8>(16u64)
+    let v: u64 = v_in
+    while v > 0u64 {
+        rev.push(hx[(v & 15u64)])
+        v = v >> 4u64
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rev.len())
+    let k: u64 = rev.len()
+    while k > 0u64 {
+        k -= 1u64
+        out.push_byte(rev[k])
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn hex_val(b: u8) -> i64 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_i64() }
+    if b >= 97u8 && b <= 102u8 { return (b - 97u8 + 10u8).to_i64() }
+    if b >= 65u8 && b <= 70u8 { return (b - 65u8 + 10u8).to_i64() }
+    -1i64
+}
+
+pub fn hex_decode(s: str) -> Option<Vec<u8>> {
+    if (s.len() & 1u64) != 0u64 { return .None }
+    let out: Vec<u8> = Vec.with_capacity<u8>(s.len() / 2u64)
+    let i: u64 = 0u64
+    while i < s.len() {
+        let hi: i64 = hex_val(s.byte(i))
+        let lo: i64 = hex_val(s.byte(i + 1u64))
+        if hi < 0i64 || lo < 0i64 { return .None }
+        out.push(((hi << 4i64) | lo).to_u8())
+        i += 2u64
+    }
+    .Some(out)
+}
+
+pub fn parse_hex_u64(s: str) -> Option<u64> {
+    if s.len() == 0u64 || s.len() > 16u64 { return .None }
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() {
+        let v: i64 = hex_val(s.byte(i))
+        if v < 0i64 { return .None }
+        acc = (acc << 4u64) | v.to_u64()
+        i += 1u64
+    }
+    .Some(acc)
+}
+
+pub fn str_split_lines(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 10u8 {
+            out.push(s[start..i].clone())
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < s.len() { out.push(s[start..s.len()].clone()) }
+    out
+}
+
+pub fn str_contains(hay: str, needle: str) -> bool {
+    if needle.len() == 0u64 { return true }
+    if needle.len() > hay.len() { return false }
+    let i: u64 = 0u64
+    let limit: u64 = hay.len() - needle.len()
+    while i <= limit {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if hay.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn str_starts_with(s: str, prefix: str) -> bool {
+    if prefix.len() > s.len() { return false }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if s.byte(i) != prefix.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+pub fn kv_get(args: str, key: str) -> Option<str> {
+    let pat: str = "${key}="
+    let i: u64 = 0u64
+    while i < args.len() {
+        while i < args.len() && args.byte(i) == 32u8 { i += 1u64 }
+        let start: u64 = i
+        while i < args.len() && args.byte(i) != 32u8 && args.byte(i) != 10u8 { i += 1u64 }
+        let tok: str = args[start..i]
+        if str_starts_with(tok, pat) {
+            return .Some(tok[pat.len()..tok.len()].clone())
+        }
+    }
+    .None
+}
+
+pub fn parse_u64_default(s: str, def: u64) -> u64 {
+    try { std.num.parse_u64(s)? } catch {
+        std.Malformed { .. } => def,
+        std.Overflow {} => def,
+    }
+}
+
+pub fn parse_i64_default(s: str, def: i64) -> i64 {
+    try { std.num.parse_i64(s)? } catch {
+        std.Malformed { .. } => def,
+        std.Overflow {} => def,
+    }
+}
+
+pub fn parse_duration_ms(s: str) -> Option<u64> {
+    if s.len() == 0u64 { return .None }
+    let mult: u64 = 1u64
+    let num_s: str = s
+    if s.len() > 2u64 && s[(s.len() - 2u64)..s.len()] == "ms" {
+        num_s = s[0u64..(s.len() - 2u64)]
+    } else if s.len() > 1u64 && s.byte(s.len() - 1u64) == 115u8 {
+        mult = 1000u64
+        num_s = s[0u64..(s.len() - 1u64)]
+    } else if s.len() > 1u64 && s.byte(s.len() - 1u64) == 109u8 {
+        mult = 60000u64
+        num_s = s[0u64..(s.len() - 1u64)]
+    }
+    let v: u64 = try { std.num.parse_u64(num_s)? } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow {} => return .None,
+    }
+    .Some(v * mult)
+}
+
+pub fn resolve_store_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty("BACKMUX_STORE_DIR") {
+        .Some(d) => d,
+        .None => match std.sys.Env.var_non_empty("BACKMUX_STORE") {
+            .Some(d2) => d2,
+            .None => {
+                let home: str = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
+                "${home}/.local/state/backmux"
+            },
+        },
+    }
+}
+
+pub fn ensure_store_dirs(store_dir: str) -> bool needs { std.sys.Fs } {
+    let dirs: [str; 5] = [
+        store_dir.clone(),
+        "${store_dir}/records",
+        "${store_dir}/logs",
+        "${store_dir}/inbox",
+        "${store_dir}/layouts",
+    ]
+    let all_ok: bool = true
+    let i: u64 = 0u64
+    while i < 5u64 {
+        let ok: bool = try { std.sys.Fs.create_dir(dirs[i])?; true } catch { std.sys.IoError { .. } => false }
+        if !ok { all_ok = false }
+        i += 1u64
+    }
+    all_ok
+}
+
+pub fn record_path(store_dir: str, id: str) -> str { "${store_dir}/records/${id}.rec" }
+pub fn log_path(store_dir: str, id: str) -> str { "${store_dir}/logs/${id}.log" }
+pub fn screen_path(store_dir: str, id: str) -> str { "${store_dir}/logs/${id}.screen" }
+pub fn altscreen_path(store_dir: str, id: str) -> str { "${store_dir}/logs/${id}.altscreen" }
+pub fn fluitty_dir_path(store_dir: str, id: str) -> str { "${store_dir}/logs/${id}.pinot" }
+pub fn fluitty_run_dir_path(store_dir: str, id: str, origin_ns: u64) -> str {
+    "${store_dir}/logs/${id}.pinot/${format_hex_u64_16(origin_ns)}"
+}
+pub fn msgs_path(store_dir: str, id: str) -> str { "${store_dir}/logs/${id}.msgs" }
+pub fn inbox_msgs_path(store_dir: str, name: str) -> str { "${store_dir}/inbox/${name}.msgs" }
+pub fn inbox_seen_path(store_dir: str, name: str) -> str { "${store_dir}/inbox/${name}.seen" }
+pub fn inbox_port_path(store_dir: str, name: str) -> str { "${store_dir}/inbox/${name}.port" }
+pub fn vault_path(store_dir: str) -> str { "${store_dir}/vault.bmv1" }
+
+pub fn write_file_0600_atomic(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let af: std.sys.AtomicFile = try {
+        std.sys.AtomicFile.create(path, 0o600u32)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    let wrote: bool = try {
+        af.write_all(bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !wrote {
+        std.sys.AtomicFile.abort(move af)
+        return false
+    }
+    try {
+        std.sys.AtomicFile.commit(move af)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn append_file_bytes(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let prev: Vec<u8> = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(prev.len() + bytes.len())
+    let i: u64 = 0u64
+    while i < prev.len() { out.push_byte(prev[i]); i += 1u64 }
+    i = 0u64
+    while i < bytes.len() { out.push_byte(bytes[i]); i += 1u64 }
+    write_file_0600_atomic(path, out.view_of())
+}
+
+pub fn encode_disk_record(rec: DiskRecord) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(280u64)
+    out.push_str("id=${rec.id}\n")
+    out.push_str("name=${rec.name}\n")
+    out.push_str("program=${hex_encode(std.bytes.of_str(rec.program))}\n")
+    out.push_str("rows=${rec.rows}\n")
+    out.push_str("cols=${rec.cols}\n")
+    out.push_str("pid=${rec.pid}\n")
+    out.push_str("broker_pid=${rec.broker_pid}\n")
+    out.push_str("control_port=${rec.control_port}\n")
+    out.push_str("started_ms=${rec.started_ms}\n")
+    out.push_str("origin_ns=${rec.origin_ns}\n")
+    out.push_str(if rec.running { "running=1\n" } else { "running=0\n" })
+    out.push_str(if rec.has_exit_code { "has_exit_code=1\n" } else { "has_exit_code=0\n" })
+    out.push_str("exit_code=${rec.exit_code}\n")
+    out.push_str(if rec.saved { "saved=1\n" } else { "saved=0\n" })
+    let i: u64 = 0u64
+    while i < rec.args.len() {
+        out.push_str("arg=${hex_encode(std.bytes.of_str(rec.args[i]))}\n")
+        i += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+pub fn decode_disk_record(text: str) -> Option<DiskRecord> {
+    let rec: DiskRecord = DiskRecord { id: "", name: "", program: "", args: Vec.new<str>() }
+    let lines: Vec<str> = str_split_lines(text)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let ln: str = lines[i]
+        let eq: i64 = -1i64
+        let k: u64 = 0u64
+        while k < ln.len() {
+            if ln.byte(k) == 61u8 { eq = k.to_i64(); break }
+            k += 1u64
+        }
+        if eq > 0i64 {
+            let key: str = ln[0u64..eq.to_u64()]
+            let val: str = ln[(eq.to_u64() + 1u64)..ln.len()]
+            if key == "id" { rec.id = val.clone() }
+            else if key == "name" { rec.name = val.clone() }
+            else if key == "program" {
+                if hex_decode(val) is .Some(b) { rec.program = std.text.from_utf8_lossy(b) }
+            } else if key == "arg" {
+                if hex_decode(val) is .Some(b) { rec.args.push(std.text.from_utf8_lossy(b)) }
+            } else if key == "rows" { rec.rows = parse_u64_default(val, 24u64).to_u16() }
+            else if key == "cols" { rec.cols = parse_u64_default(val, 80u64).to_u16() }
+            else if key == "pid" { rec.pid = parse_u64_default(val, 0u64).to_u32() }
+            else if key == "broker_pid" { rec.broker_pid = parse_u64_default(val, 0u64).to_u32() }
+            else if key == "control_port" { rec.control_port = parse_u64_default(val, 0u64).to_u16() }
+            else if key == "started_ms" { rec.started_ms = parse_u64_default(val, 0u64) }
+            else if key == "origin_ns" { rec.origin_ns = parse_u64_default(val, 0u64) }
+            else if key == "running" { rec.running = val == "1" }
+            else if key == "has_exit_code" { rec.has_exit_code = val == "1" }
+            else if key == "exit_code" { rec.exit_code = parse_i64_default(val, 0i64).to_i32() }
+            else if key == "saved" { rec.saved = val == "1" }
+        }
+        i += 1u64
+    }
+    if rec.id.len() == 0u64 { return .None }
+    .Some(rec)
+}
+
+pub fn save_disk_record(store_dir: str, rec: DiskRecord) -> bool needs { std.sys.Fs } {
+    let _ = ensure_store_dirs(store_dir)
+    write_file_0600_atomic(record_path(store_dir, rec.id), std.bytes.of_str(encode_disk_record(rec)))
+}
+
+pub fn load_disk_record(store_dir: str, id: str) -> Option<DiskRecord> needs { std.sys.Fs } {
+    let raw: Vec<u8> = try {
+        std.sys.Fs.read(record_path(store_dir, id))?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    decode_disk_record(std.text.from_utf8_lossy(raw))
+}
+
+pub fn list_disk_records(store_dir: str) -> Vec<DiskRecord> needs { std.sys.Fs } {
+    let out: Vec<DiskRecord> = Vec.new<DiskRecord>()
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list("${store_dir}/records")?
+    } catch {
+        std.sys.IoError { .. } => return out,
+    }
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let nm: str = entries[i].name
+        if nm.len() > 4u64 && nm[(nm.len() - 4u64)..nm.len()] == ".rec" {
+            let id: str = nm[0u64..(nm.len() - 4u64)]
+            if load_disk_record(store_dir, id) is .Some(r) { out.push(r) }
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn resolve_disk_target(store_dir: str, token: str) -> Option<DiskRecord> needs { std.sys.Fs } {
+    let all: Vec<DiskRecord> = list_disk_records(store_dir)
+    let i: u64 = 0u64
+    while i < all.len() {
+        if all[i].name == token || all[i].id == token {
+            return load_disk_record(store_dir, all[i].id)
+        }
+        i += 1u64
+    }
+    let found_id: str = ""
+    let matches: u64 = 0u64
+    i = 0u64
+    while i < all.len() {
+        if str_starts_with(all[i].id, token) {
+            found_id = all[i].id.clone()
+            matches += 1u64
+        }
+        i += 1u64
+    }
+    if matches == 1u64 && found_id.len() > 0u64 { return load_disk_record(store_dir, found_id) }
+    .None
+}
+
+pub fn write_control_frame(fd: std.os.Fd, header: [u8], body: [u8]) -> bool needs { std.sys.Net } {
+    let total: u64 = header.len() + body.len()
+    let len_hdr: [u8; 4] = [
+        ((total >> 24u64) & 0xFFu64).to_u8(),
+        ((total >> 16u64) & 0xFFu64).to_u8(),
+        ((total >> 8u64) & 0xFFu64).to_u8(),
+        (total & 0xFFu64).to_u8(),
+    ]
+    try {
+        std.sys.Net.send(fd, len_hdr)?
+        if header.len() > 0u64 { std.sys.Net.send(fd, header)? }
+        if body.len() > 0u64 { std.sys.Net.send(fd, body)? }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn read_control_frame(fd: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let hdr: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64)
+    while hdr.len() < 4u64 {
+        let got: u64 = try {
+            std.sys.Net.recv_upto(fd, mut hdr, 4u64 - hdr.len())?
+        } catch {
+            std.sys.IoError { .. } => return .None,
+        }
+        if got == 0u64 { return .None }
+    }
+    let hb: [u8] = hdr.view_of()
+    let want: u64 = (hb[0u64].to_u64() << 24u64) | (hb[1u64].to_u64() << 16u64) | (hb[2u64].to_u64() << 8u64) | hb[3u64].to_u64()
+    if want > 32u64 * 1024u64 * 1024u64 { return .None }
+    let payload: std.bytes.Bytes = std.bytes.Bytes.with_capacity(want)
+    while payload.len() < want {
+        let got: u64 = try {
+            std.sys.Net.recv_upto(fd, mut payload, want - payload.len())?
+        } catch {
+            std.sys.IoError { .. } => return .None,
+        }
+        if got == 0u64 { return .None }
+    }
+    .Some(std.bytes.Bytes.into_vec(move payload))
+}
+
+pub fn broker_rpc(port: u16, req_bytes: [u8]) -> Option<Vec<u8>> needs { std.sys.Net } {
+    if port == 0u16 { return .None }
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127u8, 0u8, 0u8, 1u8]), port)
+    let fd: std.os.Fd = try {
+        std.sys.Net.connect(addr, .None)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    let empty: [u8; 0] = []
+    let ok: bool = write_control_frame(fd, req_bytes, empty)
+    let reply: Option<Vec<u8>> = if ok { read_control_frame(fd) } else { .None }
+    std.sys.Net.close_quiet(move fd)
+    reply
+}
+
+priv fn parent_dir(path: str) -> str {
+    let last_slash: i64 = -1i64
+    let i: u64 = 0u64
+    while i < path.len() {
+        if path.byte(i) == 47u8 { last_slash = i.to_i64() }
+        i += 1u64
+    }
+    if last_slash <= 0i64 { return "." }
+    path[0u64..last_slash.to_u64()].clone()
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.stat(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Resolve the standalone tiny `fluitty` shim executable (never spawning `backmux` as shim!).
+pub fn locate_fluitty_bin() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var_non_empty("BACKMUX_FLUITTY_BIN") is .Some(b) { return b }
+    let self_opt: Option<str> = try { .Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => .None }
+    if self_opt is .Some(self_p) {
+        let sib: str = "${parent_dir(self_p)}/fluitty"
+        if file_exists(sib) { return sib }
+    }
+    let home: str = std.sys.Env.var_non_empty("HOME") ?? ""
+    if home.len() > 0u64 {
+        let loc: str = "${home}/.local/bin/fluitty"
+        if file_exists(loc) { return loc }
+    }
+    "fluitty"
+}
+
+/// Launch a managed program inside the standalone `fluitty` shim daemon (`fluitty --hold <id> <store_dir>`).
+pub fn spawn_fluitty_shim(
+    store_dir: str,
+    name_in: str,
+    cols: u16,
+    rows: u16,
+    prog: str,
+    move prog_args: Vec<str>,
+) -> Option<DiskRecord> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let _ = ensure_store_dirs(store_dir)
+    let now_ns: u64 = std.sys.Clock.now()
+    let now_ms: u64 = now_ns / 1_000_000u64
+    let existing: Vec<DiskRecord> = list_disk_records(store_dir)
+    let id: str = backmux.store.format_hex_id12(now_ms ^ (existing.len() * 0x9E37_79B9u64 + 1u64))
+    let final_name: str = if name_in.len() > 0u64 {
+        name_in.clone()
+    } else {
+        backmux.store.generate_proc_name(existing.len())
+    }
+    let rec: DiskRecord = DiskRecord {
+        id: id.clone(),
+        name: final_name,
+        program: prog.clone(),
+        args: move prog_args,
+        rows,
+        cols,
+        started_ms: now_ms,
+        origin_ns: if now_ns == 0u64 { 1u64 } else { now_ns },
+        running: true,
+    }
+    if !save_disk_record(store_dir, rec) { return .None }
+
+    let shim_bin: str = locate_fluitty_bin()
+    let cmd: std.sys.Command = std.sys.command(shim_bin)
+    std.sys.arg(mut cmd, "--hold")
+    std.sys.arg(mut cmd, id)
+    std.sys.arg(mut cmd, store_dir)
+    let sopts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .Capture,
+        stderr: .Null,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    let child: std.sys.IoChild = try {
+        std.sys.spawn_io(cmd, sopts)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    let ready: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+    let _ = try { child.read_stdout_within(mut ready, 5_000_000_000u64)? } catch { std.sys.IoError { .. } => 0u64 }
+    let det: std.Result<u32, std.sys.IoDetachError> = std.sys.IoChild.detach(move child)
+    match move det {
+        .Ok(_) => (),
+        .Err(std.sys.IoDetachError { child: ch, error: _ }) => std.sys.IoChild.abort(move ch),
+    }
+    load_disk_record(store_dir, id)
+}

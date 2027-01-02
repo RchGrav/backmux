@@ -1,8 +1,0 @@
-Package {
-    name: "backmux.pinot"
-    caps: []
-    deps: [
-        Dep { name: "vt", caps: [] }
-        Dep { name: "ui.tokens", source: .Blood }
-    ]
-}

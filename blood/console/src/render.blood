@@ -173,6 +173,14 @@ pub fn draw_bottom_bar(mut s: Surface, opts: BottomBarOpts, floats: FloatMgr) {
     }
 }
 
+priv fn encode_vt_color(c: vt.Color) -> u32 {
+    match c {
+        .Default => 0u32,
+        .Indexed(i) => 1u32 + i.to_u32(),
+        .Rgb { r, g, b } => 257u32 + ((r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32()),
+    }
+}
+
 /// Blit a `vt.Terminal` screen directly into `Surface` inside `[r0..r1) x [c0..c1)`.
 pub fn blit_vt_into_surface(mut s: Surface, t: vt.Terminal, r0: u64, c0: u64, r1: u64, c1: u64) {
     let h: u64 = if r1 > r0 { r1 - r0 } else { 0u64 }
@@ -189,8 +197,8 @@ pub fn blit_vt_into_surface(mut s: Surface, t: vt.Terminal, r0: u64, c0: u64, r1
                 .Scalar(u) => u,
                 _ => 32u32,
             }
-            let fg: u32 = backmux.pinot.encode_vt_color(st.fg())
-            let bg: u32 = backmux.pinot.encode_vt_color(st.bg())
+            let fg: u32 = encode_vt_color(st.fg())
+            let bg: u32 = encode_vt_color(st.bg())
             s.put_cp((r0 + r).to_i64(), (c0 + c).to_i64(), cp, fg, bg, st.attrs)
             c += 1u64
         }

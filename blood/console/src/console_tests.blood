@@ -189,4 +189,27 @@ test "unified ConsoleView state transitions, multi-pane residency, and stationar
     clines.push(ChatLine { sender: "leeward_bridge", time_hm: "05:00", status: "delivered", text: "unified pipeline check" })
     compose_workspace_chrome(mut s, view, panes, parts, clines, "operator")
     assert s.cell_at(29u64, 18u64).bg == 151u32 // green ST_WIN_CUR Window Panel mini-map
+
+    // Borderless floating Ratio / Bipolar Differential Velocity Meter window (30x5, zero box border)
+    view.apply(.TogglePanel(.Ratio), 29u64, 110u64)
+    let rw: FloatWin = view.floats.wins[FloatKind.Ratio.index()]
+    assert rw.open && rw.pinned && rw.w == PLAY_RATIO_W && rw.h == PLAY_RATIO_H
+    let sample_green: fluitty.RatioOverlayFrame = fluitty.RatioOverlayFrame {
+        sec_flt: 120u64, sec_pty: 480u64,
+        min_flt: 900u64, min_pty: 3600u64,
+        tot_flt: 1800u64, tot_pty: 7200u64,
+        sec_ratio_pct: 25u32, min_ratio_pct: 25u32, tot_ratio_pct: 25u32,
+        gauge_subcells: -20i32, // 2 full green blocks + 4/8 right-aligned green partial block
+    }
+    draw_ratio_float(mut s, rw, sample_green, false)
+    let gx: u64 = rw.x.to_u64() + (rw.w - 12u64) / 2u64
+    let grow: u64 = (rw.y + 4i64).to_u64()
+    // Zero box border on bottom corners
+    assert s.cell_at(grow, rw.x.to_u64()).ch == 32u32
+    assert s.cell_at(grow, rw.x.to_u64() + rw.w - 1u64).ch == 32u32
+    // Left half cols 5, 4 are full green blocks (fg=115), col 3 is 4/8 partial (U+258C, bg=115), right half empty
+    assert s.cell_at(grow, gx + 5u64).ch == 0x2588u32 && s.cell_at(grow, gx + 5u64).fg == 115u32
+    assert s.cell_at(grow, gx + 4u64).ch == 0x2588u32 && s.cell_at(grow, gx + 4u64).fg == 115u32
+    assert s.cell_at(grow, gx + 3u64).ch == 0x258Cu32 && s.cell_at(grow, gx + 3u64).bg == 115u32
+    assert s.cell_at(grow, gx + 6u64).ch == 32u32
 }

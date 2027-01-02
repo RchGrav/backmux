@@ -1,0 +1,146 @@
+/// Borderless Compositor Floating `Ratio` & Zero-Center Bipolar Rate-of-Change Delta Gauge
+/// (`FloatKind.Ratio`, default `30 × 5`, non-modal, zero 4-sided box border).
+///
+/// Layout:
+/// - Row `win.y`: standard floating window titlebar (`Ratio` + `◈/◇` pin, `−` shelve, `×` close).
+/// - Rows `win.y + 1 ..= win.y + 3` (`1s`, `1m`, `Tot` on borderless dark backdrop):
+///   two-decimal `fluitty/pty` ratio (`X.XX`) on the left + exact `fluitty/pty` integer byte counts.
+/// - Row `win.y + 4` (centered on the bottom row, no bottom border):
+///   12-character Zero-Center Bipolar Rate-of-Change Delta Gauge (`±48` sub-cell steps, `6` cells
+///   per side at `1/8`-block resolution, binary octave `2^block` velocity curve).
+namespace backmux.console
+
+priv fn format_ratio_two_dec(pct: u32) -> str {
+    let whole: u32 = pct / 100u32
+    let frac: u32 = pct % 100u32
+    let tens: u32 = frac / 10u32
+    let ones: u32 = frac % 10u32
+    "${whole}.${tens}${ones}"
+}
+
+priv fn left_eighth_block(eighths: u64) -> u32 {
+    match eighths {
+        1u64 => 0x258Fu32, // ▏ (1/8)
+        2u64 => 0x258Eu32, // ▎ (2/8)
+        3u64 => 0x258Du32, // ▍ (3/8)
+        4u64 => 0x258Cu32, // ▌ (4/8)
+        5u64 => 0x258Bu32, // ▋ (5/8)
+        6u64 => 0x258Au32, // ▊ (6/8)
+        7u64 => 0x2589u32, // ▉ (7/8)
+        _ => 0x2588u32,    // █ (8/8)
+    }
+}
+
+priv fn draw_ratio_metric_row(
+    mut s: Surface,
+    row: i64,
+    x: i64,
+    w: u64,
+    label: str,
+    ratio_pct: u32,
+    flt_bytes: u64,
+    pty_bytes: u64,
+) {
+    let bg_body: u32 = 237u32 // 256-idx 236
+    let fg_lbl: u32 = 246u32  // 256-idx 245
+    let fg_cnt: u32 = 251u32  // 256-idx 250
+    let fg_rat: u32 = if flt_bytes < pty_bytes {
+        115u32 // 256-idx 114 (green: net byte reduction)
+    } else if flt_bytes > pty_bytes {
+        204u32 // 256-idx 203 (red: net byte expansion)
+    } else {
+        253u32 // 256-idx 252 (neutral 1.00)
+    }
+
+    let inner_w: u64 = if w > 2u64 { w - 2u64 } else { w }
+    let _ = s.put_str(row, x + 1i64, 3u64, label, fg_lbl, bg_body, 0u16)
+    let rat_s: str = format_ratio_two_dec(ratio_pct)
+    let rat_col: i64 = x + 5i64
+    let max_rat: u64 = if inner_w > 4u64 { inner_w - 4u64 } else { 0u64 }
+    let rw: u64 = s.put_str(row, rat_col, max_rat, rat_s, fg_rat, bg_body, ATTR_BOLD)
+
+    let cnt_s: str = "${flt_bytes}/${pty_bytes}"
+    let min_cnt_col: i64 = rat_col + rw.to_i64() + 1i64
+    let right_edge: i64 = x + w.to_i64() - 1i64
+    if right_edge > min_cnt_col {
+        let avail: u64 = (right_edge - min_cnt_col).to_u64()
+        let ccol: i64 = if cnt_s.len() <= avail {
+            right_edge - cnt_s.len().to_i64()
+        } else {
+            min_cnt_col
+        }
+        let _ = s.put_str(row, ccol, avail, cnt_s, fg_cnt, bg_body, 0u16)
+    }
+}
+
+/// Draw the 12-character (`±48` sub-cell) Zero-Center Bipolar Rate-of-Change Delta Gauge
+/// centered on row `row` inside `[x .. x + w)`.
+pub fn draw_bipolar_velocity_gauge(mut s: Surface, row: i64, x: i64, w: u64, subcells_in: i32) {
+    if w < 12u64 { return }
+    let bg_track: u32 = 235u32 // 256-idx 234
+    let fg_green: u32 = 115u32 // 256-idx 114
+    let fg_red: u32 = 204u32   // 256-idx 203
+
+    let steps: i32 = if subcells_in < -48i32 {
+        -48i32
+    } else if subcells_in > 48i32 {
+        48i32
+    } else {
+        subcells_in
+    }
+
+    let gx: i64 = x + ((w - 12u64) / 2u64).to_i64()
+    s.fill_rect(row, gx, 1u64, 12u64, 245u32, bg_track, 0u16)
+
+    if steps < 0i32 {
+        let mag: u64 = (0i32 - steps).to_u64()
+        let d: u64 = 0u64
+        while d < 6u64 {
+            let col: i64 = gx + (5u64 - d).to_i64()
+            let lo: u64 = d * 8u64
+            let hi: u64 = lo + 8u64
+            if mag >= hi {
+                s.put_cp(row, col, 0x2588u32, fg_green, bg_track, 0u16)
+            } else if mag > lo {
+                let rem: u64 = mag - lo // 1..=7 rightmost eighths green -> left (8-rem)/8 is track
+                let cp: u32 = left_eighth_block(8u64 - rem)
+                s.put_cp(row, col, cp, bg_track, fg_green, 0u16)
+            }
+            d += 1u64
+        }
+    } else if steps > 0i32 {
+        let mag: u64 = steps.to_u64()
+        let d: u64 = 0u64
+        while d < 6u64 {
+            let col: i64 = gx + (6u64 + d).to_i64()
+            let lo: u64 = d * 8u64
+            let hi: u64 = lo + 8u64
+            if mag >= hi {
+                s.put_cp(row, col, 0x2588u32, fg_red, bg_track, 0u16)
+            } else if mag > lo {
+                let rem: u64 = mag - lo // 1..=7 leftmost eighths red
+                let cp: u32 = left_eighth_block(rem)
+                s.put_cp(row, col, cp, fg_red, bg_track, 0u16)
+            }
+            d += 1u64
+        }
+    }
+}
+
+/// Render the borderless floating `Ratio` diagnostic window (`30 × 5` default, zero box border).
+pub fn draw_ratio_float(
+    mut s: Surface,
+    win: FloatWin,
+    sample: fluitty.RatioOverlayFrame,
+    focused: bool,
+) {
+    if !win.open || win.shelved || win.w < 12u64 || win.h < 5u64 { return }
+    let bg_body: u32 = 237u32 // 256-idx 236
+    draw_float_title(mut s, win, "Ratio", focused, "")
+    s.fill_rect(win.y + 1i64, win.x, win.h - 1u64, win.w, 251u32, bg_body, 0u16)
+    draw_ratio_metric_row(mut s, win.y + 1i64, win.x, win.w, "1s ", sample.sec_ratio_pct, sample.sec_flt, sample.sec_pty)
+    draw_ratio_metric_row(mut s, win.y + 2i64, win.x, win.w, "1m ", sample.min_ratio_pct, sample.min_flt, sample.min_pty)
+    draw_ratio_metric_row(mut s, win.y + 3i64, win.x, win.w, "Tot", sample.tot_ratio_pct, sample.tot_flt, sample.tot_pty)
+    let gauge_row: i64 = win.y + win.h.to_i64() - 1i64
+    draw_bipolar_velocity_gauge(mut s, gauge_row, win.x, win.w, sample.gauge_subcells)
+}

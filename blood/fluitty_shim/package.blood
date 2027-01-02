@@ -1,0 +1,18 @@
+/// Standalone tiny `fluitty` process-holder shim executable (`~/.local/bin/fluitty`).
+/// Owns ONLY PTY + `blood/vt` + `blood/fluitty` (`FluittyRecorder`) + `backmux.hold` store/socket
+/// + `backmux.vault` streaming secret masker. Zero TUI, zero compositor, zero SVG/PNG, zero panels/todo.
+Package {
+    name: "fluitty_cli"
+    entry: "fluitty_cli.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "vt", caps: [] }
+        Dep { name: "fluitty", caps: [] }
+        Dep { name: "backmux.screen", caps: [] }
+        Dep { name: "backmux.store", caps: [] }
+        Dep { name: "backmux.hold", caps: [.Clock, .Env, .Fs, .Net, .Process] }
+        Dep { name: "backmux.vault", caps: [.Fs, .Random, .Env] }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+    ]
+}

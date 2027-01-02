@@ -2,7 +2,8 @@ Workspace {
     members: [
         "vt",
         "fluitty",
-        "pinot",
+        "hold",
+        "fluitty_shim",
         "receiver",
         "screen",
         "map",

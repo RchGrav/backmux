@@ -1,0 +1,575 @@
+/// Multi-Chunk `FluittySessionPlayer` Disk Loader, Interactive Playback TUI (`Ctrl-Space ,`
+/// & `backmux play <target>`), and Borderless Floating `Ratio` / Velocity Meter Overlay.
+namespace backmux
+
+priv fn parse_chunk_filename(nm: str) -> Option<(u32, u64)> {
+    if nm.len() > 4u64 && nm[(nm.len() - 4u64)..nm.len()] == ".idx" { return .None }
+    let us: i64 = -1i64
+    let i: u64 = 0u64
+    while i < nm.len() {
+        if nm.byte(i) == 95u8 { us = i.to_i64(); break }
+        i += 1u64
+    }
+    if us <= 0i64 || (us.to_u64() + 1u64) >= nm.len() { return .None }
+    let idx_s: str = nm[0u64..us.to_u64()]
+    let hex_s: str = nm[(us.to_u64() + 1u64)..nm.len()]
+    let idx: u64 = try { std.num.parse_u64(idx_s)? } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow {} => return .None,
+    }
+    let start_ns: u64 = match backmux.hold.parse_hex_u64(hex_s) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    .Some((idx.to_u32(), start_ns))
+}
+
+priv fn locate_run_dir(store_dir: str, rec: backmux.hold.DiskRecord) -> str needs { std.sys.Fs } {
+    if rec.origin_ns > 0u64 {
+        let exact: str = backmux.hold.fluitty_run_dir_path(store_dir, rec.id, rec.origin_ns)
+        let ok: bool = try { let _ = std.sys.Fs.list(exact)?; true } catch { std.sys.IoError { .. } => false }
+        if ok { return exact }
+    }
+    let base: str = backmux.hold.fluitty_dir_path(store_dir, rec.id)
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(base)? } catch {
+        std.sys.IoError { .. } => return base,
+    }
+    let best: str = ""
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let nm: str = entries[i].name
+        if nm.len() == 16u64 && (backmux.hold.parse_hex_u64(nm) is .Some(_)) {
+            if nm > best { best = nm.clone() }
+        }
+        i += 1u64
+    }
+    if best.len() > 0u64 { "${base}/${best}" } else { base }
+}
+
+/// Flush live `fluitty` shim recording (if running) and load all `FLTCHK01` chunks + `FLTSB001`
+/// master scrollback from `<store_dir>/logs/<id>.pinot/<origin_hex16>` into `sp`.
+pub fn refresh_session_player_from_disk(
+    mut sp: fluitty.FluittySessionPlayer,
+    store_dir: str,
+    rec: backmux.hold.DiskRecord,
+    flush_live: bool,
+) -> u64 needs { std.sys.Fs, std.sys.Net } {
+    if flush_live && rec.running && rec.control_port > 0u16 {
+        let _ = backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str("flush_recording"))
+    }
+    let run_dir: str = locate_run_dir(store_dir, rec)
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(run_dir)? } catch {
+        std.sys.IoError { .. } => return sp.chunks.len(),
+    }
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let nm: str = entries[i].name
+        if nm == "scrollback.fltsb" {
+            let sb_raw: Vec<u8> = try { std.sys.Fs.read("${run_dir}/scrollback.fltsb")? } catch {
+                std.sys.IoError { .. } => Vec.new<u8>(),
+            }
+            if sb_raw.len() > 0u64 {
+                let _ = try { sp.ingest_scrollback_bytes(sb_raw.view_of())?; true } catch {
+                    fluitty.FluittyError.InvalidMagic
+                    | fluitty.FluittyError.Truncated
+                    | fluitty.FluittyError.CorruptPayload
+                    | fluitty.FluittyError.OutOfRange => false,
+                }
+            }
+        } else if parse_chunk_filename(nm) is .Some((idx, start_ns)) {
+            let ch_raw: Vec<u8> = try { std.sys.Fs.read("${run_dir}/${nm}")? } catch {
+                std.sys.IoError { .. } => Vec.new<u8>(),
+            }
+            if ch_raw.len() > 0u64 {
+                let _ = try { sp.ingest_chunk_bytes(idx, start_ns, ch_raw.view_of())?; true } catch {
+                    fluitty.FluittyError.InvalidMagic
+                    | fluitty.FluittyError.Truncated
+                    | fluitty.FluittyError.CorruptPayload
+                    | fluitty.FluittyError.OutOfRange => false,
+                }
+            }
+        }
+        i += 1u64
+    }
+    sp.chunks.len()
+}
+
+priv fn format_speed_label(playing: bool, reverse: bool, speed_shift: i32) -> str {
+    if !playing { return "PAUSE" }
+    let sign: str = if reverse { "-" } else { "+" }
+    if speed_shift >= 0i32 {
+        let mult: u64 = 1u64 << speed_shift.to_u64()
+        "${sign}${mult}x"
+    } else {
+        let div: u64 = 1u64 << (0i32 - speed_shift).to_u64()
+        "${sign}1/${div}x"
+    }
+}
+
+priv fn format_time_ms(ns: u64) -> str {
+    let total_ms: u64 = ns / 1_000_000u64
+    let secs: u64 = total_ms / 1000u64
+    let ms_tenth: u64 = (total_ms % 1000u64) / 100u64
+    let mins: u64 = secs / 60u64
+    let rem_s: u64 = secs % 60u64
+    let s_pad: str = if rem_s < 10u64 { "0${rem_s}" } else { "${rem_s}" }
+    "${mins}:${s_pad}.${ms_tenth}"
+}
+
+priv fn advance_playhead_ns(
+    rel_ns: u64,
+    total_ns: u64,
+    dt_wall_ns: u64,
+    playing: bool,
+    reverse: bool,
+    speed_shift: i32,
+) -> (u64, bool) {
+    if !playing || total_ns == 0u64 { return (rel_ns, playing) }
+    let step_ns: u64 = if speed_shift >= 0i32 {
+        dt_wall_ns << speed_shift.to_u64()
+    } else {
+        dt_wall_ns >> (0i32 - speed_shift).to_u64()
+    }
+    if reverse {
+        if step_ns >= rel_ns {
+            (0u64, false)
+        } else {
+            (rel_ns - step_ns, true)
+        }
+    } else if rel_ns + step_ns >= total_ns {
+        (total_ns, false)
+    } else {
+        (rel_ns + step_ns, true)
+    }
+}
+
+/// Render the current `FluittySessionPlayer` viewport, playback transport bar, and borderless
+/// floating `Ratio` / Velocity Meter window onto `surf`.
+priv fn render_playback_surface(
+    mut surf: backmux.console.Surface,
+    view: backmux.console.ConsoleView,
+    sp: fluitty.FluittySessionPlayer,
+    rec_name: str,
+    rel_ns: u64,
+    scroll_up: u64,
+    playing: bool,
+    reverse: bool,
+    speed_shift: i32,
+) -> (u64, u64, bool) {
+    surf.clear(0u32)
+    let arows: u64 = if surf.rows > 1u64 { surf.rows - 1u64 } else { 1u64 }
+    let tcols: u64 = surf.cols
+
+    let pl_rows: u64 = if sp.player is .Some(pl) { pl.rows.to_u64() } else { arows }
+    let pl_cols: u64 = if sp.player is .Some(pl) { pl.cols.to_u64() } else { tcols }
+    let max_r: u64 = if arows < pl_rows { arows } else { pl_rows }
+    let max_c: u64 = if tcols < pl_cols { tcols } else { pl_cols }
+
+    let r: u64 = 0u64
+    while r < max_r {
+        let c: u64 = 0u64
+        while c < max_c {
+            let (cp_raw, cc) = sp.view_cell(r.to_u32(), c.to_u32(), scroll_up)
+            let cp: u32 = if cp_raw < 32u32 { 32u32 } else { cp_raw }
+            surf.put_cp(r.to_i64(), c.to_i64(), cp, cc.fg, cc.bg, (cc.attr_word & 0xFFFFu32).to_u16())
+            c += 1u64
+        }
+        r += 1u64
+    }
+
+    // Right-edge scrollback thumb when scrolled up into FLTSB001 master scrollback
+    let avail_sb: u64 = sp.available_history_rows()
+    let eff_up: u64 = if scroll_up > avail_sb { avail_sb } else { scroll_up }
+    if eff_up > 0u64 && avail_sb > 0u64 && tcols > 2u64 && arows > 2u64 {
+        let total_doc: u64 = avail_sb + max_r
+        let thumb_h: u64 = if (max_r * max_r) / total_doc < 1u64 { 1u64 } else { (max_r * max_r) / total_doc }
+        let top_doc: u64 = avail_sb - eff_up
+        let track_span: u64 = if max_r > thumb_h { max_r - thumb_h } else { 0u64 }
+        let thumb_y: u64 = if avail_sb > 0u64 { (top_doc * track_span) / avail_sb } else { 0u64 }
+        let sr: u64 = 0u64
+        while sr < max_r {
+            let in_thumb: bool = sr >= thumb_y && sr < thumb_y + thumb_h
+            surf.put_cp(
+                sr.to_i64(),
+                (tcols - 1u64).to_i64(),
+                if in_thumb { 0x2588u32 } else { 0x2502u32 },
+                if in_thumb { 151u32 } else { 241u32 },
+                0u32,
+                0u16,
+            )
+            sr += 1u64
+        }
+    }
+
+    // Playback transport / scrub bar on bottom row `surf.rows - 1`
+    let total_ns: u64 = sp.duration_ns()
+    let bar_row: i64 = (surf.rows - 1u64).to_i64()
+    surf.fill_rect(bar_row, 0i64, 1u64, tcols, 253u32, 238u32, 0u16)
+    let spd: str = format_speed_label(playing, reverse, speed_shift)
+    let sb_tag: str = if eff_up > 0u64 { "  SB +${eff_up}/${avail_sb}" } else { "" }
+    let left_s: str = " PLAY ${rec_name}  [${spd}]  ${format_time_ms(rel_ns)} / ${format_time_ms(total_ns)}  chunks:${sp.chunks.len()}${sb_tag} "
+    let lw: u64 = surf.put_str(bar_row, 0i64, tcols, left_s, 232u32, 151u32, backmux.console.ATTR_BOLD)
+    let hint_s: str = " [Space] play [,/ .] speed [←/→] beat [r] Ratio [q] live "
+    if tcols > lw + hint_s.len() + 4u64 {
+        let rx: i64 = (tcols - hint_s.len()).to_i64()
+        let _ = surf.put_str(bar_row, rx, hint_s.len(), hint_s, 250u32, 238u32, 0u16)
+        // Scrub progress track between left badge and right hint
+        let tr_x0: u64 = lw + 1u64
+        let tr_w: u64 = rx.to_u64() - tr_x0 - 1u64
+        let fill_x: u64 = if total_ns > 0u64 { (rel_ns * tr_w) / total_ns } else { 0u64 }
+        let ti: u64 = 0u64
+        while ti < tr_w {
+            let active_t: bool = ti <= fill_x
+            surf.put_cp(
+                bar_row,
+                (tr_x0 + ti).to_i64(),
+                if ti == fill_x { 0x25CFu32 } else { 0x2501u32 },
+                if active_t { 115u32 } else { 242u32 },
+                238u32,
+                0u16,
+            )
+            ti += 1u64
+        }
+    }
+
+    // Borderless floating `Ratio` / Velocity Meter window (`FloatKind.Ratio`, `30 × 5`)
+    let rw: backmux.console.FloatWin = view.floats.wins[backmux.console.FloatKind.Ratio.index()]
+    if rw.open && !rw.shelved {
+        let sample: fluitty.RatioOverlayFrame = sp.ratio.sample_at_ns(rel_ns, total_ns)
+        let focused: bool = view.floats.focused == .Some(backmux.console.FloatKind.Ratio)
+        backmux.console.draw_ratio_float(mut surf, rw, sample, focused)
+    }
+
+    let cur_vis: bool = eff_up == 0u64 && (if sp.player is .Some(pl) { (pl.cursor.flags & 1u8) != 0u8 } else { false })
+    let cur_r: u64 = if sp.player is .Some(pl) { pl.cursor.row.to_u64() } else { 0u64 }
+    let cur_c: u64 = if sp.player is .Some(pl) { pl.cursor.col.to_u64() } else { 0u64 }
+    (cur_r, cur_c, cur_vis)
+}
+
+/// Interactive `FluittySessionPlayer` playback loop inside an open `terminal.Host` session.
+pub fn run_playback_on_host(
+    mut host: terminal.Host,
+    mut surf: backmux.console.Surface,
+    mut view: backmux.console.ConsoleView,
+    store_dir: str,
+    rec: backmux.hold.DiskRecord,
+) needs { terminal.HostSys, std.sys.Fs, std.sys.Net, std.os.Libc, std.os.ExitCleanup } {
+    let sp: fluitty.FluittySessionPlayer = fluitty.FluittySessionPlayer.new()
+    let _ = refresh_session_player_from_disk(mut sp, store_dir, rec, true)
+    if sp.chunks.len() == 0u64 { return }
+
+    let arows: u64 = if surf.rows > 1u64 { surf.rows - 1u64 } else { 1u64 }
+    let tcols: u64 = surf.cols
+    let ridx: u64 = backmux.console.FloatKind.Ratio.index()
+    if !view.floats.wins[ridx].open {
+        view.apply(.TogglePanel(.Ratio), arows, tcols)
+    }
+
+    let total_ns: u64 = sp.duration_ns()
+    let rel_ns: u64 = total_ns
+    let playing: bool = total_ns > fluitty.BEAT_NS
+    let reverse: bool = true
+    let speed_shift: i32 = 3i32 // starts rewinding smoothly at -8x (press Space to pause/+1x)
+    let scroll_up: u64 = 0u64
+    let dragging_ratio: bool = false
+    let drag_dx: i64 = 0i64
+    let drag_dy: i64 = 0i64
+
+    let last_wall_ns: u64 = host.now()
+    let in_buf: [u8; 256] = [0u8; 256]
+
+    loop {
+        let now_ns: u64 = host.now()
+        let dt_ns: u64 = if now_ns >= last_wall_ns { now_ns - last_wall_ns } else { 0u64 }
+        last_wall_ns = now_ns
+
+        total_ns = sp.duration_ns()
+        let (next_ns, next_play) = advance_playhead_ns(rel_ns, total_ns, dt_ns, playing, reverse, speed_shift)
+        rel_ns = next_ns
+        playing = next_play
+
+        let spread: bool = playing && speed_shift <= 0i32
+        let _ = try { sp.seek_ns(rel_ns, spread, speed_shift)?; true } catch {
+            fluitty.FluittyError.InvalidMagic
+            | fluitty.FluittyError.Truncated
+            | fluitty.FluittyError.CorruptPayload
+            | fluitty.FluittyError.OutOfRange => false,
+        }
+
+        let (cr, cc, cvis) = render_playback_surface(
+            mut surf, view, sp, rec.name, rel_ns, scroll_up, playing, reverse, speed_shift
+        )
+        let frame: Vec<u8> = surf.present_ansi_diff(cr, cc, cvis)
+        let _ = host.write(frame)
+
+        let wait_ns: u64 = if playing { 16_666_667u64 } else { 50_000_000u64 }
+        let n: i64 = host.read(host.now() + wait_ns, mut in_buf)
+        if n <= 0i64 { continue }
+        let slice: [u8] = in_buf[0u64..n.to_u64()]
+
+        // SGR mouse events (`\x1b[<btn;col;rowM/m`) for Ratio float titlebar drag/buttons + wheel scrollback
+        if parse_sgr_mouse(slice) is .Some(mev) {
+            let mrow: i64 = mev.row - 1i64
+            let mcol: i64 = mev.col - 1i64
+            if mev.btn == 64u64 {
+                let avail: u64 = sp.available_history_rows()
+                scroll_up = if scroll_up + 3u64 > avail { avail } else { scroll_up + 3u64 }
+                continue
+            }
+            if mev.btn == 65u64 {
+                scroll_up = if scroll_up > 3u64 { scroll_up - 3u64 } else { 0u64 }
+                continue
+            }
+            if !mev.press && (mev.btn & 3u64) == 0u64 {
+                dragging_ratio = false
+                continue
+            }
+            if dragging_ratio {
+                view.floats.drag_move(.Ratio, mcol - drag_dx, mrow - drag_dy, arows, tcols)
+                continue
+            }
+            if mev.press && mev.btn == 0u64 {
+                let part: backmux.console.FloatPart = view.floats.part_at(.Ratio, mrow, mcol)
+                if part is .Close {
+                    view.floats.close(.Ratio)
+                    continue
+                } else if part is .Shelve {
+                    view.floats.shelve(.Ratio)
+                    continue
+                } else if part is .Pin {
+                    let _ = view.floats.toggle_pin(.Ratio)
+                    continue
+                } else if part is .Title {
+                    let rw: backmux.console.FloatWin = view.floats.wins[ridx]
+                    dragging_ratio = true
+                    drag_dx = mcol - rw.x
+                    drag_dy = mrow - rw.y
+                    continue
+                } else if mrow == (surf.rows - 1u64).to_i64() && tcols > 1u64 {
+                    // Bottom bar scrub jump
+                    rel_ns = (mcol.to_u64() * total_ns) / (tcols - 1u64)
+                    playing = false
+                    continue
+                }
+            }
+            continue
+        }
+
+        let b0: u8 = slice[0u64]
+        if b0 == 113u8 || b0 == 13u8 || b0 == 10u8 || (b0 == 27u8 && slice.len() == 1u64) {
+            break // `q`, `Enter`, or bare `Esc` exits back to live pane
+        } else if b0 == 32u8 {
+            if playing {
+                playing = false
+            } else {
+                playing = true
+                reverse = false
+                speed_shift = 0i32
+                if rel_ns >= total_ns { rel_ns = 0u64 }
+            }
+        } else if b0 == 114u8 {
+            view.apply(.TogglePanel(.Ratio), arows, tcols)
+        } else if b0 == 44u8 {
+            // `,`: shuttle backward / faster reverse / slower forward
+            if !playing {
+                playing = true; reverse = true; speed_shift = 0i32
+            } else if !reverse {
+                if speed_shift > -7i32 { speed_shift -= 1i32 } else { reverse = true; speed_shift = -7i32 }
+            } else if speed_shift < 10i32 {
+                speed_shift += 1i32
+            }
+        } else if b0 == 46u8 {
+            // `.`: shuttle forward / faster forward / slower reverse
+            if !playing {
+                playing = true; reverse = false; speed_shift = 0i32
+            } else if reverse {
+                if speed_shift > -7i32 { speed_shift -= 1i32 } else { reverse = false; speed_shift = -7i32 }
+            } else if speed_shift < 10i32 {
+                speed_shift += 1i32
+            }
+        } else if slice.len() >= 3u64 && slice[0u64] == 27u8 && slice[1u64] == 91u8 {
+            let code: u8 = slice[2u64]
+            if code == 68u8 {
+                // Left arrow: step 1 beat backward
+                playing = false
+                rel_ns = if rel_ns > fluitty.BEAT_NS { rel_ns - fluitty.BEAT_NS } else { 0u64 }
+            } else if code == 67u8 {
+                // Right arrow: step 1 beat forward
+                playing = false
+                rel_ns = if rel_ns + fluitty.BEAT_NS < total_ns { rel_ns + fluitty.BEAT_NS } else { total_ns }
+            } else if code == 65u8 {
+                // Up arrow: scroll up 1 line in FLTSB001 scrollback
+                let avail: u64 = sp.available_history_rows()
+                if scroll_up < avail { scroll_up += 1u64 }
+            } else if code == 66u8 {
+                // Down arrow: scroll down 1 line
+                if scroll_up > 0u64 { scroll_up -= 1u64 }
+            } else if code == 72u8 {
+                // Home: jump to start
+                playing = false; rel_ns = 0u64
+            } else if code == 70u8 {
+                // End: jump to end
+                playing = false; rel_ns = total_ns
+            } else if slice.len() >= 4u64 && code == 53u8 && slice[3u64] == 126u8 {
+                // PgUp
+                let avail: u64 = sp.available_history_rows()
+                let step: u64 = if arows > 2u64 { arows / 2u64 } else { 1u64 }
+                scroll_up = if scroll_up + step > avail { avail } else { scroll_up + step }
+            } else if slice.len() >= 4u64 && code == 54u8 && slice[3u64] == 126u8 {
+                // PgDn
+                let step: u64 = if arows > 2u64 { arows / 2u64 } else { 1u64 }
+                scroll_up = if scroll_up > step { scroll_up - step } else { 0u64 }
+            }
+        }
+    }
+}
+
+/// CLI `backmux play <target> [--at-ms MS] [--scroll-up N] [--no-ratio] [--text] [--image FILE] [--verify]`.
+pub fn cmd_play(args: [str]) -> u8 needs {
+    terminal.HostSys, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup,
+} {
+    let store_dir: str = backmux.hold.resolve_store_dir()
+    let target: str = ""
+    let has_at: bool = false
+    let at_ms: u64 = 0u64
+    let scroll_up: u64 = 0u64
+    let show_ratio: bool = true
+    let want_text: bool = false
+    let want_verify: bool = false
+    let image: str = ""
+
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--text" { want_text = true }
+        else if a == "--verify" { want_verify = true }
+        else if a == "--no-ratio" { show_ratio = false }
+        else if a == "--at-ms" && i + 1u64 < args.len() {
+            i += 1u64
+            has_at = true
+            at_ms = backmux.hold.parse_u64_default(args[i], 0u64)
+        } else if a == "--scroll-up" && i + 1u64 < args.len() {
+            i += 1u64
+            scroll_up = backmux.hold.parse_u64_default(args[i], 0u64)
+        } else if (a == "--image" || a == "-o") && i + 1u64 < args.len() {
+            i += 1u64
+            image = args[i].clone()
+        } else if target.len() == 0u64 && a.len() > 0u64 && a.byte(0u64) != 45u8 {
+            target = a.clone()
+        }
+        i += 1u64
+    }
+    if target.len() == 0u64 {
+        std.sys.Stdio.eprintln("usage: backmux play <target> [--at-ms MS] [--scroll-up N] [--text] [--image FILE] [--verify]")
+        return backmux.hold.EXIT_USAGE
+    }
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, target) {
+        .Some(r) => r,
+        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return backmux.hold.EXIT_USAGE },
+    }
+
+    let sp: fluitty.FluittySessionPlayer = fluitty.FluittySessionPlayer.new()
+    let n_chunks: u64 = refresh_session_player_from_disk(mut sp, store_dir, rec, true)
+    if n_chunks == 0u64 {
+        std.sys.Stdio.eprintln("backmux: ${rec.name} has no FluiTTY recording chunks on disk")
+        return backmux.hold.EXIT_NO_SCREEN
+    }
+
+    if want_verify {
+        // Bidirectional off-disk multi-chunk forward (0 -> end) + reverse (end -> 0) sweep!
+        let total_ns: u64 = sp.duration_ns()
+        let probe_steps: u64 = if sp.max_beat > 16u32 { 16u64 } else if sp.max_beat > 0u32 { sp.max_beat.to_u64() } else { 1u64 }
+        let k: u64 = 0u64
+        while k <= probe_steps {
+            let t_ns: u64 = (total_ns * k) / probe_steps
+            let ok_f: bool = try { sp.seek_ns(t_ns, false, 0i32)?; true } catch {
+                fluitty.FluittyError.InvalidMagic
+                | fluitty.FluittyError.Truncated
+                | fluitty.FluittyError.CorruptPayload
+                | fluitty.FluittyError.OutOfRange => false,
+            }
+            if !ok_f {
+                std.sys.Stdio.eprintln("backmux: forward seek failed at ${t_ns}ns")
+                return backmux.hold.EXIT_IO
+            }
+            k += 1u64
+        }
+        let end_sample: fluitty.RatioOverlayFrame = sp.ratio.sample_at_ns(total_ns, total_ns)
+        let end_sb: u64 = sp.available_history_rows()
+        let rk: u64 = probe_steps + 1u64
+        while rk > 0u64 {
+            rk -= 1u64
+            let t_ns: u64 = (total_ns * rk) / probe_steps
+            let ok_r: bool = try { sp.seek_ns(t_ns, false, 0i32)?; true } catch {
+                fluitty.FluittyError.InvalidMagic
+                | fluitty.FluittyError.Truncated
+                | fluitty.FluittyError.CorruptPayload
+                | fluitty.FluittyError.OutOfRange => false,
+            }
+            if !ok_r {
+                std.sys.Stdio.eprintln("backmux: reverse seek failed at ${t_ns}ns")
+                return backmux.hold.EXIT_IO
+            }
+        }
+        let _ = write_stdout(
+            "ok chunks=${n_chunks} max_beat=${sp.max_beat} duration_ms=${total_ns / 1_000_000u64} sb_rows=${end_sb} tot_flt=${end_sample.tot_flt} tot_pty=${end_sample.tot_pty} tot_ratio_pct=${end_sample.tot_ratio_pct} gauge=${end_sample.gauge_subcells}\n"
+        )
+        return backmux.hold.EXIT_OK
+    }
+
+    if has_at || want_text || image.len() > 0u64 {
+        let total_ns: u64 = sp.duration_ns()
+        let rel_ns: u64 = if has_at {
+            let ns: u64 = at_ms * 1_000_000u64
+            if ns > total_ns { total_ns } else { ns }
+        } else {
+            total_ns
+        }
+        let ok: bool = try { sp.seek_ns(rel_ns, false, 0i32)?; true } catch {
+            fluitty.FluittyError.InvalidMagic
+            | fluitty.FluittyError.Truncated
+            | fluitty.FluittyError.CorruptPayload
+            | fluitty.FluittyError.OutOfRange => false,
+        }
+        if !ok { return backmux.hold.EXIT_IO }
+
+        let trows: u64 = rec.rows.to_u64() + 1u64
+        let tcols: u64 = if rec.cols < 40u16 { 80u64 } else { rec.cols.to_u64() }
+        let surf: backmux.console.Surface = backmux.console.Surface.new(trows, tcols)
+        let view: backmux.console.ConsoleView = backmux.console.ConsoleView.new()
+        if show_ratio {
+            view.apply(.TogglePanel(.Ratio), trows - 1u64, tcols)
+        }
+        let _ = render_playback_surface(mut surf, view, sp, rec.name, rel_ns, scroll_up, false, false, 0i32)
+        let snap: backmux.screen.Snapshot = surface_to_snapshot(surf)
+        if image.len() > 0u64 {
+            let atlas: backmux.screen.FontAtlas = load_font_atlas()
+            let ro: backmux.screen.RenderOptions = backmux.screen.RenderOptions { ruler: false, footer: false, mouse_marker: false }
+            let png: Vec<u8> = backmux.screen.render_snapshot_png(snap, ro, atlas)
+            if !backmux.hold.write_file_0600_atomic(image, png) {
+                std.sys.Stdio.eprintln("backmux: failed to write image ${image}")
+                return backmux.hold.EXIT_IO
+            }
+        }
+        if want_text || image.len() == 0u64 {
+            let _ = write_stdout(snap.format_text(false))
+        }
+        return backmux.hold.EXIT_OK
+    }
+
+    // Interactive TUI player
+    let host: terminal.Host = terminal.Host.open()
+    let sz: terminal.Winsize = host.size()
+    let trows: u64 = if sz.ws_row > 6u16 { sz.ws_row.to_u64() } else { (rec.rows + 1u16).to_u64() }
+    let tcols: u64 = if sz.ws_col > 32u16 { sz.ws_col.to_u64() } else { rec.cols.to_u64() }
+    let surf: backmux.console.Surface = backmux.console.Surface.new(trows, tcols)
+    let view: backmux.console.ConsoleView = backmux.console.ConsoleView.new()
+    if show_ratio {
+        view.apply(.TogglePanel(.Ratio), trows - 1u64, tcols)
+    }
+    let _ = host.write(std.bytes.of_str("\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h"))
+    run_playback_on_host(mut host, mut surf, mut view, store_dir, rec)
+    let _ = host.write(std.bytes.of_str("\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l"))
+    let _ = host.close()
+    backmux.hold.EXIT_OK
+}

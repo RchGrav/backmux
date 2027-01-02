@@ -236,7 +236,7 @@ if os.path.isdir("blood/fluitty"):
         fluitty_capture_files.append("blood/vt/rec_sink.blood")
     for bf in sorted(fluitty_capture_files):
         base = os.path.basename(bf)
-        if base == "player.blood" or base.endswith("_tests.blood"):
+        if base == "player.blood" or base.endswith("_player.blood") or base.endswith("_tests.blood"):
             continue
         with open(bf, "r", encoding="utf-8", errors="replace") as fh:
             for lineno, raw in enumerate(fh, 1):

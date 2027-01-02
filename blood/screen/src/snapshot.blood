@@ -36,11 +36,28 @@ pub fn Screen.snapshot(s: Screen) -> Snapshot {
     let cols = s.term.cols().to_i64()
     let total = (rows * cols).to_u64()
     let cells: Vec<Cell> = Vec.with_capacity<Cell>(total)
+    let sb_len: u64 = s.term.scrollback_len()
+    let vp_off: u64 = s.term.viewport_offset()
+    let vp_base: u64 = if vp_off >= sb_len { 0u64 } else { sb_len - vp_off }
+    let sel_opt: Option<vt.Selection> = s.term.selection()
     let r: i64 = 0
     while r < rows {
+        let abs_r: u64 = vp_base + r.to_u64()
         let c: i64 = 0
         while c < cols {
-            cells.push(s.cell_at(r, c))
+            let cell: Cell = s.cell_at(r, c)
+            if sel_opt is .Some(sel) {
+                let (p0, p1) = sel.ordered()
+                let cu: u64 = c.to_u64()
+                let in_sel: bool = abs_r > p0.abs_row && abs_r < p1.abs_row
+                    || (p0.abs_row == p1.abs_row && abs_r == p0.abs_row && cu >= p0.col && cu <= p1.col)
+                    || (p0.abs_row < p1.abs_row && abs_r == p0.abs_row && cu >= p0.col)
+                    || (p0.abs_row < p1.abs_row && abs_r == p1.abs_row && cu <= p1.col)
+                if in_sel {
+                    cell.attrs = cell.attrs ^ ATTR_REVERSE
+                }
+            }
+            cells.push(cell)
             c = c + 1
         }
         r = r + 1
@@ -48,12 +65,14 @@ pub fn Screen.snapshot(s: Screen) -> Snapshot {
     let cur = s.term.cursor()
     let cur_r = std.num.clamp(cur.row.to_i64(), 0, rows - 1).to_u16()
     let cur_c = std.num.clamp(cur.col.to_i64(), 0, cols - 1).to_u16()
+    let m: ScreenModes = s.modes()
+    if vp_off > 0u64 { m.cursor_visible = false }
     Snapshot {
         rows: rows.to_u16(),
         cols: cols.to_u16(),
         cursor_row: cur_r,
         cursor_col: cur_c,
-        modes: s.modes(),
+        modes: m,
         meta: ScreenMeta {},
         title: s.title(),
         cells: move cells,

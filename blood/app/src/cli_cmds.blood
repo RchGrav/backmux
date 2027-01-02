@@ -1,13 +1,13 @@
-/// Core Backmux CLI command handlers: `detach`, `list`/`ps`, `send` (`--mouse`), `wait`,
-/// `peek`/`screenshot` (`--image`), `search`, `msg` (`--received`), `inbox` (`--wait` via `kqueue`),
-/// `resize`, and `end`/`stop`/`kill`.
+/// Core Backmux CLI command handlers: `detach` (spawning standalone `fluitty`), `list`/`ps`,
+/// `send` (`--mouse`), `wait`, `peek`/`screenshot` (`--image`), `scroll`, `copy`, `search`,
+/// `msg` (`--received`), `inbox` (`--wait` via `kqueue`), `vault`, `resize`, and `end`/`stop`/`kill`.
 namespace backmux
 
-priv fn write_stdout(s: str) -> bool needs { std.sys.Stdio } {
+pub fn write_stdout(s: str) -> bool needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out(std.bytes.of_str(s))?; true } catch { std.sys.IoError { .. } => false }
 }
 
-priv fn load_font_atlas() -> backmux.screen.FontAtlas needs { std.sys.Fs } {
+pub fn load_font_atlas() -> backmux.screen.FontAtlas needs { std.sys.Fs } {
     let candidates: Vec<str> = Vec.new<str>()
     candidates.push("blood/screen/assets/font_data.bin")
     candidates.push("screen/assets/font_data.bin")
@@ -36,65 +36,10 @@ priv fn load_font_atlas() -> backmux.screen.FontAtlas needs { std.sys.Fs } {
     backmux.screen.FontAtlas.empty()
 }
 
-/// Shared process-first launcher used by both `backmux detach` and the client-only TUI (`live_mux.blood`).
-pub fn spawn_detached_broker(
-    store_dir: str,
-    name_in: str,
-    cols: u16,
-    rows: u16,
-    prog: str,
-    move prog_args: Vec<str>,
-) -> Option<DiskRecord> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let _ = ensure_store_dirs(store_dir)
-    let now: u64 = std.sys.Clock.now() / 1_000_000u64
-    let existing: Vec<DiskRecord> = list_disk_records(store_dir)
-    let id: str = backmux.store.format_hex_id12(now ^ (existing.len() * 0x9E37_79B9u64 + 1u64))
-    let final_name: str = if name_in.len() > 0u64 { name_in.clone() } else { backmux.store.generate_proc_name(existing.len()) }
-    let rec: DiskRecord = DiskRecord {
-        id: id.clone(),
-        name: final_name,
-        program: prog.clone(),
-        args: move prog_args,
-        rows,
-        cols,
-        started_ms: now,
-        running: true,
-    }
-    if !save_disk_record(store_dir, rec) { return .None }
-
-    let self_bin: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => return .None }
-    let cmd: std.sys.Command = std.sys.command(self_bin)
-    std.sys.arg(mut cmd, "__broker")
-    std.sys.arg(mut cmd, id)
-    std.sys.arg(mut cmd, store_dir)
-    let sopts: std.sys.SpawnOptions = std.sys.SpawnOptions {
-        stdin: .Null,
-        stdout: .Capture,
-        stderr: .Null,
-        own_group: true,
-        reset_sigpipe: true,
-        detached: true,
-    }
-    let child: std.sys.IoChild = try {
-        std.sys.spawn_io(cmd, sopts)?
-    } catch {
-        std.sys.IoError { .. } => return .None,
-    }
-    // Event-driven readiness wait on broker stdout ("READY\n")
-    let ready: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
-    let _ = try { child.read_stdout_within(mut ready, 5_000_000_000u64)? } catch { std.sys.IoError { .. } => 0u64 }
-    let det: std.Result<u32, std.sys.IoDetachError> = std.sys.IoChild.detach(move child)
-    match move det {
-        .Ok(_) => (),
-        .Err(std.sys.IoDetachError { child: ch, error: _ }) => std.sys.IoChild.abort(move ch),
-    }
-    load_disk_record(store_dir, id)
-}
-
 pub fn cmd_detach(args: [str]) -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio,
 } {
-    let store_dir: str = resolve_store_dir()
+    let store_dir: str = backmux.hold.resolve_store_dir()
     let name: str = ""
     let cols: u16 = 80u16
     let rows: u16 = 24u16
@@ -112,8 +57,8 @@ pub fn cmd_detach(args: [str]) -> u8 needs {
             i += 1u64
             name = args[i].clone()
         } else if !literal && a == "--size" && i + 2u64 < args.len() {
-            cols = parse_u64_default(args[i + 1u64], 80u64).to_u16()
-            rows = parse_u64_default(args[i + 2u64], 24u64).to_u16()
+            cols = backmux.hold.parse_u64_default(args[i + 1u64], 80u64).to_u16()
+            rows = backmux.hold.parse_u64_default(args[i + 2u64], 24u64).to_u16()
             i += 2u64
         } else {
             prog = a.clone()
@@ -122,23 +67,23 @@ pub fn cmd_detach(args: [str]) -> u8 needs {
     }
     if prog.len() == 0u64 {
         std.sys.Stdio.eprintln("usage: backmux detach [--name NAME] [--size COLS ROWS] <program> [<args>...]")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
-    match spawn_detached_broker(store_dir, name, cols, rows, prog, move prog_args) {
+    match backmux.hold.spawn_fluitty_shim(store_dir, name, cols, rows, prog, move prog_args) {
         .Some(rec) => {
             let _ = write_stdout("${rec.name}\n")
-            EXIT_OK
+            backmux.hold.EXIT_OK
         },
         .None => {
-            std.sys.Stdio.eprintln("backmux: failed to spawn detached broker")
-            EXIT_IO
+            std.sys.Stdio.eprintln("backmux: failed to spawn detached fluitty shim")
+            backmux.hold.EXIT_IO
         },
     }
 }
 
 pub fn cmd_list(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let store_dir: str = resolve_store_dir()
-    let recs: Vec<DiskRecord> = list_disk_records(store_dir)
+    let store_dir: str = backmux.hold.resolve_store_dir()
+    let recs: Vec<backmux.hold.DiskRecord> = backmux.hold.list_disk_records(store_dir)
     let json: bool = false
     let i: u64 = 0u64
     while i < args.len() { if args[i] == "--json" { json = true }; i += 1u64 }
@@ -146,47 +91,52 @@ pub fn cmd_list(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdi
         let _ = write_stdout("[\n")
         let ri: u64 = 0u64
         while ri < recs.len() {
-            let r: DiskRecord = recs[ri]
+            let r: backmux.hold.DiskRecord = recs[ri]
             let comma: str = if ri + 1u64 < recs.len() { "," } else { "" }
             let run_s: str = if r.running { "true" } else { "false" }
-            let _ = write_stdout("  {\"id\":\"${r.id}\",\"name\":\"${r.name}\",\"running\":${run_s},\"pid\":${r.pid},\"program\":\"${r.program}\"}${comma}\n")
+            let _ = write_stdout("  {\"id\":\"${r.id}\",\"name\":\"${r.name}\",\"running\":${run_s},\"pid\":${r.pid},\"broker_pid\":${r.broker_pid},\"program\":\"${r.program}\"}${comma}\n")
             ri += 1u64
         }
         let _ = write_stdout("]\n")
-        return EXIT_OK
+        return backmux.hold.EXIT_OK
     }
     let _ = write_stdout("NAME            ID            STATE    SIZE    PROGRAM\n")
     let ri: u64 = 0u64
     while ri < recs.len() {
-        let r: DiskRecord = recs[ri]
+        let r: backmux.hold.DiskRecord = recs[ri]
         let st_s: str = if r.running { "running" } else { "ended" }
         let _ = write_stdout("${r.name}  ${r.id}  ${st_s}  ${r.cols}x${r.rows}  ${r.program}\n")
         ri += 1u64
     }
-    EXIT_OK
+    backmux.hold.EXIT_OK
 }
 
-priv fn wait_rpc(rec: DiskRecord, wait_req: str, after_send: bool) -> u8 needs { std.sys.Net, std.sys.Stdio } {
-    let reply_raw: Vec<u8> = match broker_rpc(rec.control_port, std.bytes.of_str(wait_req)) {
+priv fn wait_rpc(rec: backmux.hold.DiskRecord, wait_req: str, after_send: bool) -> u8 needs { std.sys.Net, std.sys.Stdio } {
+    let asked_exit: bool = backmux.hold.str_contains(wait_req, "exit=1")
+        || (!after_send && !backmux.hold.str_contains(wait_req, "match=") && !backmux.hold.str_contains(wait_req, "idle="))
+    if !rec.running && asked_exit {
+        return backmux.hold.EXIT_OK
+    }
+    let reply_raw: Vec<u8> = match backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str(wait_req)) {
         .Some(v) => v,
-        .None => return EXIT_ENDED,
+        .None => return if asked_exit { backmux.hold.EXIT_OK } else { backmux.hold.EXIT_ENDED },
     }
     let reply: str = std.text.from_utf8_lossy(reply_raw)
-    if str_starts_with(reply, "ok") { return EXIT_OK }
-    if str_starts_with(reply, "timeout") {
+    if backmux.hold.str_starts_with(reply, "ok") { return backmux.hold.EXIT_OK }
+    if backmux.hold.str_starts_with(reply, "timeout") {
         std.sys.Stdio.eprintln(if after_send { "backmux: input sent; ${rec.name} wait timed out" } else { "backmux: ${rec.name}: wait timed out" })
-        return EXIT_WAIT_TIMEOUT
+        return backmux.hold.EXIT_WAIT_TIMEOUT
     }
-    if str_starts_with(reply, "ended") {
+    if backmux.hold.str_starts_with(reply, "ended") {
         std.sys.Stdio.eprintln("backmux: ${rec.name} ended before wait condition held")
-        return EXIT_ENDED
+        return backmux.hold.EXIT_ENDED
     }
     std.sys.Stdio.eprintln("backmux: ${reply}")
-    EXIT_USAGE
+    backmux.hold.EXIT_USAGE
 }
 
 pub fn cmd_send(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
-    let store_dir: str = resolve_store_dir()
+    let store_dir: str = backmux.hold.resolve_store_dir()
     let target: str = ""
     let wait_ms: i64 = -1i64
     let timeout_ms: u64 = 10000u64
@@ -203,13 +153,13 @@ pub fn cmd_send(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
         if target.len() == 0u64 && !literal && (a.len() == 0u64 || a.byte(0u64) != 45u8) {
             target = a.clone()
         } else if literal || a.len() == 0u64 || a.byte(0u64) != 45u8 {
-            req.push_str("text ${hex_encode(std.bytes.of_str(a))}\n")
+            req.push_str("text ${backmux.hold.hex_encode(std.bytes.of_str(a))}\n")
             any_op = true
         } else if a == "--" {
             literal = true
         } else if a == "--text" && i + 1u64 < args.len() {
             i += 1u64
-            req.push_str("text ${hex_encode(std.bytes.of_str(args[i]))}\n")
+            req.push_str("text ${backmux.hold.hex_encode(std.bytes.of_str(args[i]))}\n")
             any_op = true
         } else if (a == "-k" || a == "--key") && i + 1u64 < args.len() {
             i += 1u64
@@ -232,7 +182,7 @@ pub fn cmd_send(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
             any_op = true
         } else if a == "--paste" && i + 1u64 < args.len() {
             i += 1u64
-            req.push_str("paste ${hex_encode(std.bytes.of_str(args[i]))}\n")
+            req.push_str("paste ${backmux.hold.hex_encode(std.bytes.of_str(args[i]))}\n")
             any_op = true
         } else if a == "--mouse" && i + 1u64 < args.len() {
             i += 1u64
@@ -249,30 +199,30 @@ pub fn cmd_send(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
             }
             if parts.len() < 3u64 {
                 std.sys.Stdio.eprintln("backmux: error: --mouse requires ACTION,COL,ROW[,BUTTON]")
-                return EXIT_USAGE
+                return backmux.hold.EXIT_USAGE
             }
             let act: str = parts[0u64]
-            let col: i64 = parse_i64_default(parts[1u64], -1i64)
-            let row: i64 = parse_i64_default(parts[2u64], -1i64)
-            let btn: i64 = if parts.len() >= 4u64 { parse_i64_default(parts[3u64], 1i64) } else { 1i64 }
+            let col: i64 = backmux.hold.parse_i64_default(parts[1u64], -1i64)
+            let row: i64 = backmux.hold.parse_i64_default(parts[2u64], -1i64)
+            let btn: i64 = if parts.len() >= 4u64 { backmux.hold.parse_i64_default(parts[3u64], 1i64) } else { 1i64 }
             if col < 0i64 || row < 0i64 {
                 std.sys.Stdio.eprintln("backmux: error: --mouse coordinates must be >= 0")
-                return EXIT_USAGE
+                return backmux.hold.EXIT_USAGE
             }
             req.push_str("mouse ${act} ${btn} ${row} ${col}\n")
             any_op = true
             mouse_op = true
         } else if a == "--wait" && i + 1u64 < args.len() {
             i += 1u64
-            match parse_duration_ms(args[i]) {
+            match backmux.hold.parse_duration_ms(args[i]) {
                 .Some(ms) => wait_ms = ms.to_i64(),
-                .None => return EXIT_USAGE,
+                .None => return backmux.hold.EXIT_USAGE,
             }
         } else if a == "--timeout" && i + 1u64 < args.len() {
             i += 1u64
-            match parse_duration_ms(args[i]) {
+            match backmux.hold.parse_duration_ms(args[i]) {
                 .Some(ms) => timeout_ms = ms,
-                .None => return EXIT_USAGE,
+                .None => return backmux.hold.EXIT_USAGE,
             }
         } else if a == "--seq" {
             print_seq = true
@@ -281,42 +231,42 @@ pub fn cmd_send(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
     }
     if target.len() == 0u64 || !any_op {
         std.sys.Stdio.eprintln("usage: backmux send <target> [TEXT]... [--text TEXT] [-k KEY] [--mouse ACTION,COL,ROW[,BTN]] [--wait MS]")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
-    let rec: DiskRecord = match resolve_disk_target(store_dir, target) {
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, target) {
         .Some(r) => r,
-        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return EXIT_USAGE },
+        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return backmux.hold.EXIT_USAGE },
     }
     if !rec.running || rec.control_port == 0u16 {
         std.sys.Stdio.eprintln("backmux: ${rec.name} has ended")
-        return EXIT_ENDED
+        return backmux.hold.EXIT_ENDED
     }
-    let reply_raw: Vec<u8> = match broker_rpc(rec.control_port, req.view_of()) {
+    let reply_raw: Vec<u8> = match backmux.hold.broker_rpc(rec.control_port, req.view_of()) {
         .Some(v) => v,
-        .None => { std.sys.Stdio.eprintln("backmux: cannot reach ${rec.name}'s console"); return EXIT_IO },
+        .None => { std.sys.Stdio.eprintln("backmux: cannot reach ${rec.name}'s console"); return backmux.hold.EXIT_IO },
     }
     let reply: str = std.text.from_utf8_lossy(reply_raw)
-    if !str_starts_with(reply, "ok") {
+    if !backmux.hold.str_starts_with(reply, "ok") {
         std.sys.Stdio.eprintln("backmux: ${reply}")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
-    let sv: u64 = match kv_get(reply, "seq") { .Some(v) => parse_u64_default(v, 0u64), .None => 0u64 }
-    let mouse_off: bool = mouse_op && str_contains(reply, "mouse=off")
+    let sv: u64 = match backmux.hold.kv_get(reply, "seq") { .Some(v) => backmux.hold.parse_u64_default(v, 0u64), .None => 0u64 }
+    let mouse_off: bool = mouse_op && backmux.hold.str_contains(reply, "mouse=off")
     if mouse_off {
         std.sys.Stdio.eprintln("backmux: ${rec.name} has mouse reporting off; the mouse event was not delivered")
     }
     if print_seq { let _ = write_stdout("${sv}\n") }
-    let rc: u8 = EXIT_OK
+    let rc: u8 = backmux.hold.EXIT_OK
     if wait_ms >= 0i64 {
         let wms: u64 = if wait_ms == 0i64 { 1u64 } else { wait_ms.to_u64() }
         rc = wait_rpc(rec, "wait idle=${wms} since=${sv} timeout=${timeout_ms}", true)
     }
-    if mouse_off && rc == EXIT_OK { return EXIT_MOUSE_OFF }
+    if mouse_off && rc == backmux.hold.EXIT_OK { return backmux.hold.EXIT_MOUSE_OFF }
     rc
 }
 
 pub fn cmd_wait(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
-    let store_dir: str = resolve_store_dir()
+    let store_dir: str = backmux.hold.resolve_store_dir()
     let target: str = ""
     let idle_ms: u64 = 0u64
     let timeout_ms: u64 = 10000u64
@@ -332,13 +282,13 @@ pub fn cmd_wait(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
         } else if a == "--idle" {
             if i + 1u64 < args.len() && args[i + 1u64].byte(0u64) != 45u8 {
                 i += 1u64
-                idle_ms = parse_duration_ms(args[i]) ?? 300u64
+                idle_ms = backmux.hold.parse_duration_ms(args[i]) ?? 300u64
             } else {
                 idle_ms = 300u64
             }
         } else if a == "--timeout" && i + 1u64 < args.len() {
             i += 1u64
-            timeout_ms = parse_duration_ms(args[i]) ?? 10000u64
+            timeout_ms = backmux.hold.parse_duration_ms(args[i]) ?? 10000u64
         } else if a == "--since" && i + 1u64 < args.len() {
             i += 1u64
             since_s = args[i].clone()
@@ -350,10 +300,10 @@ pub fn cmd_wait(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
         }
         i += 1u64
     }
-    if target.len() == 0u64 { return EXIT_USAGE }
-    let rec: DiskRecord = match resolve_disk_target(store_dir, target) {
+    if target.len() == 0u64 { return backmux.hold.EXIT_USAGE }
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, target) {
         .Some(r) => r,
-        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return EXIT_USAGE },
+        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return backmux.hold.EXIT_USAGE },
     }
     let req: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
     req.push_str("wait")
@@ -361,12 +311,12 @@ pub fn cmd_wait(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
     if timeout_ms > 0u64 { req.push_str(" timeout=${timeout_ms}") }
     if since_s.len() > 0u64 { req.push_str(" since=${since_s}") }
     if want_exit { req.push_str(" exit=1") }
-    if match_s.len() > 0u64 { req.push_str(" match=${hex_encode(std.bytes.of_str(match_s))}") }
+    if match_s.len() > 0u64 { req.push_str(" match=${backmux.hold.hex_encode(std.bytes.of_str(match_s))}") }
     wait_rpc(rec, std.bytes.Bytes.into_str_lossy(move req), false)
 }
 
 pub fn cmd_peek(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
-    let store_dir: str = resolve_store_dir()
+    let store_dir: str = backmux.hold.resolve_store_dir()
     let target: str = ""
     let image: str = ""
     let json: bool = false
@@ -389,42 +339,51 @@ pub fn cmd_peek(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
         else if a == "--no-mouse-marker" { ro.mouse_marker = false }
         else if a == "--no-footer" { ro.footer = false }
         else if (a == "--image" || a == "-o") && i + 1u64 < args.len() { i += 1u64; image = args[i].clone() }
-        else if a == "--scale" && i + 1u64 < args.len() { i += 1u64; ro.scale = parse_u64_default(args[i], 0u64).to_u32() }
+        else if a == "--scale" && i + 1u64 < args.len() { i += 1u64; ro.scale = backmux.hold.parse_u64_default(args[i], 0u64).to_u32() }
         else if target.len() == 0u64 && a.len() > 0u64 && a.byte(0u64) != 45u8 { target = a.clone() }
         i += 1u64
     }
     if tui_preview {
         if image.len() == 0u64 {
             std.sys.Stdio.eprintln("usage: backmux peek --tui --image FILE")
-            return EXIT_USAGE
+            return backmux.hold.EXIT_USAGE
         }
         let snap: backmux.screen.Snapshot = render_tui_preview_snapshot(store_dir, 36u64, 120u64)
         let atlas: backmux.screen.FontAtlas = load_font_atlas()
         let tui_ro: backmux.screen.RenderOptions = backmux.screen.RenderOptions { ruler: false, footer: false, mouse_marker: false }
         let png: Vec<u8> = backmux.screen.render_snapshot_png(snap, tui_ro, atlas)
-        if !write_file_0600_atomic(image, png) {
+        if !backmux.hold.write_file_0600_atomic(image, png) {
             std.sys.Stdio.eprintln("backmux: failed to write image ${image}")
-            return EXIT_IO
+            return backmux.hold.EXIT_IO
         }
-        return EXIT_OK
+        return backmux.hold.EXIT_OK
     }
     if target.len() == 0u64 {
         std.sys.Stdio.eprintln("usage: backmux peek <target> [--json] [--ruler] [--image FILE]")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
-    let rec: DiskRecord = match resolve_disk_target(store_dir, target) {
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, target) {
         .Some(r) => r,
-        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return EXIT_USAGE },
+        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return backmux.hold.EXIT_USAGE },
     }
     let blob: Vec<u8> = Vec.new<u8>()
+    let scroll_off: u64 = 0u64
+    let sb_len: u64 = 0u64
     if rec.running && rec.control_port > 0u16 {
         let req_s: str = if last_alt { "peek alt=1" } else { "peek" }
-        match broker_rpc(rec.control_port, std.bytes.of_str(req_s)) {
+        match backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str(req_s)) {
             .Some(rep) => {
                 let nl: i64 = -1i64
                 let k: u64 = 0u64
                 while k < rep.len() { if rep[k] == 10u8 { nl = k.to_i64(); break }; k += 1u64 }
                 if nl >= 2i64 && rep[0u64] == 111u8 && rep[1u64] == 107u8 {
+                    let hdr_s: str = std.text.from_utf8_lossy(rep[0u64..nl.to_u64()])
+                    if backmux.hold.kv_get(hdr_s, "scroll_offset") is .Some(v) {
+                        scroll_off = backmux.hold.parse_u64_default(v, 0u64)
+                    }
+                    if backmux.hold.kv_get(hdr_s, "scrollback_len") is .Some(v) {
+                        sb_len = backmux.hold.parse_u64_default(v, 0u64)
+                    }
                     let b0: u64 = nl.to_u64() + 1u64
                     while b0 < rep.len() { blob.push(rep[b0]); b0 += 1u64 }
                 }
@@ -433,65 +392,152 @@ pub fn cmd_peek(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net,
         }
     }
     if blob.len() == 0u64 {
-        let sp: str = if last_alt { altscreen_path(store_dir, rec.id) } else { screen_path(store_dir, rec.id) }
+        let sp: str = if last_alt { backmux.hold.altscreen_path(store_dir, rec.id) } else { backmux.hold.screen_path(store_dir, rec.id) }
         blob = try { std.sys.Fs.read(sp)? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
     }
     if blob.len() == 0u64 {
         std.sys.Stdio.eprintln("backmux: ${rec.name} has no available screen")
-        return EXIT_NO_SCREEN
+        return backmux.hold.EXIT_NO_SCREEN
     }
     let snap: backmux.screen.Snapshot = try {
         backmux.screen.Snapshot.parse(blob)?
     } catch {
-        _ => { std.sys.Stdio.eprintln("backmux: corrupt screen snapshot"); return EXIT_IO },
+        _ => { std.sys.Stdio.eprintln("backmux: corrupt screen snapshot"); return backmux.hold.EXIT_IO },
     }
     if image.len() > 0u64 {
         let atlas: backmux.screen.FontAtlas = load_font_atlas()
         let png: Vec<u8> = backmux.screen.render_snapshot_png(snap, ro, atlas)
-        if !write_file_0600_atomic(image, png) {
+        if !backmux.hold.write_file_0600_atomic(image, png) {
             std.sys.Stdio.eprintln("backmux: failed to write image ${image}")
-            return EXIT_IO
+            return backmux.hold.EXIT_IO
         }
     }
     if image.len() == 0u64 || want_text || json {
         if json {
             let run_s: str = if snap.meta.running { "true" } else { "false" }
             let ms_s: str = if snap.meta.has_mouse { "{\"row\":${snap.meta.mouse_row},\"col\":${snap.meta.mouse_col}}" } else { "null" }
-            let _ = write_stdout("{\"process\":\"${rec.id}\",\"name\":\"${rec.name}\",\"running\":${run_s},\"rows\":${snap.rows},\"cols\":${snap.cols},\"cursor\":{\"row\":${snap.cursor_row},\"col\":${snap.cursor_col}},\"last_mouse\":${ms_s}}\n")
+            let _ = write_stdout("{\"process\":\"${rec.id}\",\"name\":\"${rec.name}\",\"running\":${run_s},\"rows\":${snap.rows},\"cols\":${snap.cols},\"scroll_offset\":${scroll_off},\"scrollback_len\":${sb_len},\"cursor\":{\"row\":${snap.cursor_row},\"col\":${snap.cursor_col}},\"last_mouse\":${ms_s}}\n")
         } else {
             let _ = write_stdout(snap.format_text(text_ruler))
         }
     }
-    EXIT_OK
+    backmux.hold.EXIT_OK
+}
+
+/// Drive `blood/vt`'s native unified `[Primary Scrollback + Primary Screen]` viewport directly.
+pub fn cmd_scroll(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
+    let store_dir: str = backmux.hold.resolve_store_dir()
+    let target: str = ""
+    let req: str = ""
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--top" { req = "scroll top=1" }
+        else if a == "--bottom" { req = "scroll bottom=1" }
+        else if a == "--page-up" { req = "scroll page_up=1" }
+        else if a == "--page-down" { req = "scroll page_down=1" }
+        else if a == "--up" && i + 1u64 < args.len() {
+            i += 1u64
+            let n: u64 = backmux.hold.parse_u64_default(args[i], 3u64)
+            req = "scroll delta=${n}"
+        } else if a == "--down" && i + 1u64 < args.len() {
+            i += 1u64
+            let n: u64 = backmux.hold.parse_u64_default(args[i], 3u64)
+            req = "scroll delta=-${n}"
+        } else if target.len() == 0u64 && a.len() > 0u64 && a.byte(0u64) != 45u8 {
+            target = a.clone()
+        }
+        i += 1u64
+    }
+    if target.len() == 0u64 || req.len() == 0u64 {
+        std.sys.Stdio.eprintln("usage: backmux scroll <target> (--up N | --down N | --page-up | --page-down | --top | --bottom)")
+        return backmux.hold.EXIT_USAGE
+    }
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, target) {
+        .Some(r) => r,
+        .None => { std.sys.Stdio.eprintln("backmux: no process named '${target}'"); return backmux.hold.EXIT_USAGE },
+    }
+    match backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str(req)) {
+        .Some(rep) => {
+            let s: str = std.text.from_utf8_lossy(rep)
+            if backmux.hold.str_starts_with(s, "ok") {
+                let _ = write_stdout(s)
+                return backmux.hold.EXIT_OK
+            }
+            backmux.hold.EXIT_USAGE
+        },
+        .None => backmux.hold.EXIT_IO,
+    }
+}
+
+/// Select & copy text directly across `blood/vt`'s unified `[Primary Scrollback + Primary Screen]` strip
+/// using `AbsPoint` coordinates (visible viewport `(r0, c0)` .. `(r1, c1)`).
+pub fn cmd_copy(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio } {
+    if args.len() < 5u64 {
+        std.sys.Stdio.eprintln("usage: backmux copy <target> <r0> <c0> <r1> <c1> [--pbcopy]")
+        return backmux.hold.EXIT_USAGE
+    }
+    let store_dir: str = backmux.hold.resolve_store_dir()
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, args[0u64]) {
+        .Some(r) => r,
+        .None => { std.sys.Stdio.eprintln("backmux: no process named '${args[0u64]}'"); return backmux.hold.EXIT_USAGE },
+    }
+    let r0: u64 = backmux.hold.parse_u64_default(args[1u64], 0u64)
+    let c0: u64 = backmux.hold.parse_u64_default(args[2u64], 0u64)
+    let r1: u64 = backmux.hold.parse_u64_default(args[3u64], 0u64)
+    let c1: u64 = backmux.hold.parse_u64_default(args[4u64], 0u64)
+    let want_pbcopy: bool = args.len() > 5u64 && args[5u64] == "--pbcopy"
+
+    let _ = backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str("select action=start row=${r0} col=${c0}"))
+    let _ = backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str("select action=move row=${r1} col=${c1}"))
+    match backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str("select action=end row=${r1} col=${c1}")) {
+        .Some(rep) => {
+            let nl: i64 = -1i64
+            let k: u64 = 0u64
+            while k < rep.len() { if rep[k] == 10u8 { nl = k.to_i64(); break }; k += 1u64 }
+            if nl >= 2i64 && rep[0u64] == 111u8 && rep[1u64] == 107u8 {
+                let body: [u8] = rep[(nl.to_u64() + 1u64)..rep.len()]
+                let txt: str = std.text.from_utf8_lossy(body)
+                if want_pbcopy { copy_to_pbcopy(body) }
+                let _ = write_stdout(txt)
+                if txt.len() > 0u64 && txt.byte(txt.len() - 1u64) != 10u8 {
+                    let _ = write_stdout("\n")
+                }
+                return backmux.hold.EXIT_OK
+            }
+            backmux.hold.EXIT_USAGE
+        },
+        .None => backmux.hold.EXIT_IO,
+    }
 }
 
 pub fn cmd_search(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
     if args.len() < 2u64 {
         std.sys.Stdio.eprintln("usage: backmux search <target> <query>")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
-    let store_dir: str = resolve_store_dir()
-    let rec: DiskRecord = match resolve_disk_target(store_dir, args[0u64]) {
+    let store_dir: str = backmux.hold.resolve_store_dir()
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, args[0u64]) {
         .Some(r) => r,
-        .None => { std.sys.Stdio.eprintln("backmux: no process named '${args[0u64]}'"); return EXIT_USAGE },
+        .None => { std.sys.Stdio.eprintln("backmux: no process named '${args[0u64]}'"); return backmux.hold.EXIT_USAGE },
     }
-    let req: str = "search query=${hex_encode(std.bytes.of_str(args[1u64]))}"
-    match broker_rpc(rec.control_port, std.bytes.of_str(req)) {
+    let req: str = "search query=${backmux.hold.hex_encode(std.bytes.of_str(args[1u64]))}"
+    match backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str(req)) {
         .Some(rep) => {
             let s: str = std.text.from_utf8_lossy(rep)
-            if str_starts_with(s, "ok\n") {
+            if backmux.hold.str_starts_with(s, "ok\n") {
                 let _ = write_stdout(s[3u64..s.len()])
-                return EXIT_OK
+                return backmux.hold.EXIT_OK
             }
-            EXIT_USAGE
+            backmux.hold.EXIT_USAGE
         },
-        .None => EXIT_IO,
+        .None => backmux.hold.EXIT_IO,
     }
 }
 
 priv fn wake_inbox_waiter(store_dir: str, inbox_name: str) needs { std.sys.Fs, std.sys.Net } {
-    let raw: Vec<u8> = try { std.sys.Fs.read(inbox_port_path(store_dir, inbox_name))? } catch { std.sys.IoError { .. } => return }
-    let port: u16 = parse_u64_default(std.text.from_utf8_lossy(raw), 0u64).to_u16()
+    let raw: Vec<u8> = try { std.sys.Fs.read(backmux.hold.inbox_port_path(store_dir, inbox_name))? } catch { std.sys.IoError { .. } => return }
+    let port: u16 = backmux.hold.parse_u64_default(std.text.from_utf8_lossy(raw), 0u64).to_u16()
     if port == 0u16 { return }
     let addr: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127u8, 0u8, 0u8, 1u8]), port)
     let fd: std.os.Fd = try { std.sys.Net.connect(addr, .None)? } catch { std.sys.IoError { .. } => return }
@@ -501,7 +547,7 @@ priv fn wake_inbox_waiter(store_dir: str, inbox_name: str) needs { std.sys.Fs, s
 }
 
 pub fn cmd_msg(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } {
-    let store_dir: str = resolve_store_dir()
+    let store_dir: str = backmux.hold.resolve_store_dir()
     let target: str = ""
     let received: bool = false
     let submit: bool = true
@@ -523,12 +569,12 @@ pub fn cmd_msg(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, 
     }
     if received {
         let who: str = if target.len() > 0u64 { target } else { std.sys.Env.var_non_empty("BACKMUX_ID") ?? "" }
-        let rec: DiskRecord = match resolve_disk_target(store_dir, who) {
+        let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, who) {
             .Some(r) => r,
-            .None => { std.sys.Stdio.eprintln("backmux: no process named '${who}'"); return EXIT_USAGE },
+            .None => { std.sys.Stdio.eprintln("backmux: no process named '${who}'"); return backmux.hold.EXIT_USAGE },
         }
-        let raw: Vec<u8> = try { std.sys.Fs.read(msgs_path(store_dir, rec.id))? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
-        let lines: Vec<str> = str_split_lines(std.text.from_utf8_lossy(raw))
+        let raw: Vec<u8> = try { std.sys.Fs.read(backmux.hold.msgs_path(store_dir, rec.id))? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
+        let lines: Vec<str> = backmux.hold.str_split_lines(std.text.from_utf8_lossy(raw))
         let li: u64 = 0u64
         while li < lines.len() {
             let parts: Vec<str> = Vec.new<str>()
@@ -542,52 +588,51 @@ pub fn cmd_msg(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, 
                 k += 1u64
             }
             if parts.len() >= 5u64 {
-                let txt: str = match hex_decode(parts[4u64]) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" }
+                let txt: str = match backmux.hold.hex_decode(parts[4u64]) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" }
                 let _ = write_stdout("${parts[0u64]} from ${parts[3u64]}: ${txt}\n")
             }
             li += 1u64
         }
-        return EXIT_OK
+        return backmux.hold.EXIT_OK
     }
     if target.len() == 0u64 || body.len() == 0u64 {
         std.sys.Stdio.eprintln("usage: backmux msg <target> TEXT... [--no-enter] | backmux msg [<target>] --received")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
     let sender: str = std.sys.Env.var_non_empty("BACKMUX_NAME") ?? (std.sys.Env.var_non_empty("BACKMUX_ID") ?? "operator")
-    match resolve_disk_target(store_dir, target) {
+    match backmux.hold.resolve_disk_target(store_dir, target) {
         .Some(rec) => {
             let sub_s: str = if submit { "1" } else { "0" }
-            let req: str = "msg from=${hex_encode(std.bytes.of_str(sender))} submit=${sub_s}\n${hex_encode(body.view_of())}"
-            let reply_raw: Vec<u8> = match broker_rpc(rec.control_port, std.bytes.of_str(req)) {
+            let req: str = "msg from=${backmux.hold.hex_encode(std.bytes.of_str(sender))} submit=${sub_s}\n${backmux.hold.hex_encode(body.view_of())}"
+            let reply_raw: Vec<u8> = match backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str(req)) {
                 .Some(v) => v,
-                .None => { std.sys.Stdio.eprintln("backmux: cannot reach ${rec.name}'s console"); return EXIT_IO },
+                .None => { std.sys.Stdio.eprintln("backmux: cannot reach ${rec.name}'s console"); return backmux.hold.EXIT_IO },
             }
             let reply: str = std.text.from_utf8_lossy(reply_raw)
-            if !str_starts_with(reply, "ok") {
+            if !backmux.hold.str_starts_with(reply, "ok") {
                 std.sys.Stdio.eprintln("backmux: ${reply}")
-                return EXIT_USAGE
+                return backmux.hold.EXIT_USAGE
             }
-            EXIT_OK
+            backmux.hold.EXIT_OK
         },
         .None => {
-            // Deliver to named operator/chat inbox + instant kqueue wake!
-            let _ = ensure_store_dirs(store_dir)
+            let _ = backmux.hold.ensure_store_dirs(store_dir)
             let now_s: u64 = std.sys.Clock.now() / 1_000_000_000u64
-            let line: str = "${now_s} ${sender} ${hex_encode(body.view_of())}\n"
-            let _ = append_file_bytes(inbox_msgs_path(store_dir, target), std.bytes.of_str(line))
+            let line: str = "${now_s} ${sender} ${backmux.hold.hex_encode(body.view_of())}\n"
+            let _ = backmux.hold.append_file_bytes(backmux.hold.inbox_msgs_path(store_dir, target), std.bytes.of_str(line))
             wake_inbox_waiter(store_dir, target)
-            EXIT_OK
+            backmux.hold.EXIT_OK
         },
     }
 }
 
 priv fn drain_inbox_unread(store_dir: str, name: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
-    let raw: Vec<u8> = try { std.sys.Fs.read(inbox_msgs_path(store_dir, name))? } catch { std.sys.IoError { .. } => return 0u64 }
-    let seen_raw: Vec<u8> = try { std.sys.Fs.read(inbox_seen_path(store_dir, name))? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
-    let seen: u64 = parse_u64_default(std.text.from_utf8_lossy(seen_raw), 0u64)
+    let raw: Vec<u8> = try { std.sys.Fs.read(backmux.hold.inbox_msgs_path(store_dir, name))? } catch { std.sys.IoError { .. } => return 0u64 }
+    let seen_raw: Vec<u8> = try { std.sys.Fs.read(backmux.hold.inbox_seen_path(store_dir, name))? } catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    let seen: u64 = backmux.hold.parse_u64_default(std.text.from_utf8_lossy(seen_raw), 0u64)
     if raw.len() <= seen { return 0u64 }
     let slice: [u8] = raw[seen..raw.len()]
-    let lines: Vec<str> = str_split_lines(std.text.from_utf8_lossy(slice))
+    let lines: Vec<str> = backmux.hold.str_split_lines(std.text.from_utf8_lossy(slice))
     let printed: u64 = 0u64
     let i: u64 = 0u64
     while i < lines.len() {
@@ -602,19 +647,18 @@ priv fn drain_inbox_unread(store_dir: str, name: str) -> u64 needs { std.sys.Fs,
             k += 1u64
         }
         if parts.len() >= 3u64 {
-            let txt: str = match hex_decode(parts[2u64]) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" }
+            let txt: str = match backmux.hold.hex_decode(parts[2u64]) { .Some(b) => std.text.from_utf8_lossy(b), .None => "" }
             let _ = write_stdout("[from ${parts[1u64]}] ${txt}\n")
             printed += 1u64
         }
         i += 1u64
     }
-    let _ = write_file_0600_atomic(inbox_seen_path(store_dir, name), std.bytes.of_str("${raw.len()}"))
+    let _ = backmux.hold.write_file_0600_atomic(backmux.hold.inbox_seen_path(store_dir, name), std.bytes.of_str("${raw.len()}"))
     printed
 }
 
-/// Event-driven `backmux inbox [<name>] [--wait] [--timeout MS]` using `std.sys.Poll` (`kqueue`, zero polling).
 pub fn cmd_inbox(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
-    let store_dir: str = resolve_store_dir()
+    let store_dir: str = backmux.hold.resolve_store_dir()
     let name: str = "operator"
     let wait_mode: bool = false
     let timeout_ms: u64 = 30000u64
@@ -622,47 +666,45 @@ pub fn cmd_inbox(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net
     while i < args.len() {
         let a: str = args[i]
         if a == "--wait" { wait_mode = true }
-        else if a == "--timeout" && i + 1u64 < args.len() { i += 1u64; timeout_ms = parse_duration_ms(args[i]) ?? 30000u64 }
+        else if a == "--timeout" && i + 1u64 < args.len() { i += 1u64; timeout_ms = backmux.hold.parse_duration_ms(args[i]) ?? 30000u64 }
         else if a.len() > 0u64 && a.byte(0u64) != 45u8 { name = a.clone() }
         i += 1u64
     }
-    let _ = ensure_store_dirs(store_dir)
+    let _ = backmux.hold.ensure_store_dirs(store_dir)
     if !wait_mode {
         let _ = drain_inbox_unread(store_dir, name)
-        return EXIT_OK
+        return backmux.hold.EXIT_OK
     }
-    // Register loopback wake listener BEFORE checking current state to eliminate races!
     let listen_addr: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127u8, 0u8, 0u8, 1u8]), 0u16)
-    let lis: std.os.Fd = try { std.sys.Net.listen(listen_addr, std.sys.ListenOptions {})? } catch { std.sys.IoError { .. } => return EXIT_IO }
+    let lis: std.os.Fd = try { std.sys.Net.listen(listen_addr, std.sys.ListenOptions {})? } catch { std.sys.IoError { .. } => return backmux.hold.EXIT_IO }
     let port: u16 = try { std.sys.Net.local_port(lis)? } catch { std.sys.IoError { .. } => 0u16 }
     let _ = try { std.sys.Net.set_nonblocking(lis, true)?; true } catch { std.sys.IoError { .. } => false }
-    let _ = write_file_0600_atomic(inbox_port_path(store_dir, name), std.bytes.of_str("${port}"))
+    let _ = backmux.hold.write_file_0600_atomic(backmux.hold.inbox_port_path(store_dir, name), std.bytes.of_str("${port}"))
 
     if drain_inbox_unread(store_dir, name) > 0u64 {
         std.sys.Net.close_quiet(move lis)
-        return EXIT_OK
+        return backmux.hold.EXIT_OK
     }
 
     let poller: std.sys.Poller = try { std.sys.Poll.open()? } catch {
-        std.sys.IoError { .. } => { std.sys.Net.close_quiet(move lis); return EXIT_IO },
+        std.sys.IoError { .. } => { std.sys.Net.close_quiet(move lis); return backmux.hold.EXIT_IO },
     }
     let lis_fd: i32 = std.os.Fd.borrow(lis).raw_fd()
     let _ = try { std.sys.Poll.register(mut poller, lis_fd, std.sys.Token { raw: 1u64 }, std.sys.Interest.of(.Readable))?; true } catch { std.sys.IoError { .. } => false }
     let deadline: u64 = (std.sys.Clock.now() / 1_000_000u64) + timeout_ms
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity<std.sys.PollEvent>(4u64)
-    let rc: u8 = EXIT_WAIT_TIMEOUT
+    let rc: u8 = backmux.hold.EXIT_WAIT_TIMEOUT
     loop {
         let now: u64 = std.sys.Clock.now() / 1_000_000u64
         if now >= deadline { break }
         events.clear()
         let rem_ns: u64 = (deadline - now) * 1_000_000u64
         let _ = try { std.sys.Poll.wait(mut poller, mut events, .Some(rem_ns))? } catch { std.sys.IoError { .. } => 0u64 }
-        // Drain wake connection(s)
         loop {
             let cfd: std.os.Fd = try { std.sys.Net.accept_nonblocking(lis)? } catch { std.sys.IoError { .. } => break }
             std.sys.Net.close_quiet(move cfd)
         }
-        if drain_inbox_unread(store_dir, name) > 0u64 { rc = EXIT_OK; break }
+        if drain_inbox_unread(store_dir, name) > 0u64 { rc = backmux.hold.EXIT_OK; break }
     }
     let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
     std.sys.Net.close_quiet(move lis)
@@ -670,15 +712,15 @@ pub fn cmd_inbox(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net
 }
 
 pub fn cmd_signal(args: [str], sig_num: i64) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
-    let store_dir: str = resolve_store_dir()
+    let store_dir: str = backmux.hold.resolve_store_dir()
     let i: u64 = 0u64
     while i < args.len() {
         let tok: str = args[i]
         if tok.len() > 0u64 && tok.byte(0u64) != 45u8 {
-            match resolve_disk_target(store_dir, tok) {
+            match backmux.hold.resolve_disk_target(store_dir, tok) {
                 .Some(rec) => {
                     if rec.running && rec.control_port > 0u16 {
-                        let _ = broker_rpc(rec.control_port, std.bytes.of_str("signal sig=${sig_num}"))
+                        let _ = backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str("signal sig=${sig_num}"))
                     }
                 },
                 .None => {},
@@ -686,52 +728,51 @@ pub fn cmd_signal(args: [str], sig_num: i64) -> u8 needs { std.sys.Env, std.sys.
         }
         i += 1u64
     }
-    EXIT_OK
+    backmux.hold.EXIT_OK
 }
 
 pub fn cmd_resize(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
     if args.len() < 3u64 {
         std.sys.Stdio.eprintln("usage: backmux resize <target> <cols> <rows>")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
-    let store_dir: str = resolve_store_dir()
-    let rec: DiskRecord = match resolve_disk_target(store_dir, args[0u64]) {
+    let store_dir: str = backmux.hold.resolve_store_dir()
+    let rec: backmux.hold.DiskRecord = match backmux.hold.resolve_disk_target(store_dir, args[0u64]) {
         .Some(r) => r,
-        .None => return EXIT_USAGE,
+        .None => return backmux.hold.EXIT_USAGE,
     }
-    let cols: u64 = parse_u64_default(args[1u64], 80u64)
-    let rows: u64 = parse_u64_default(args[2u64], 24u64)
-    let _ = broker_rpc(rec.control_port, std.bytes.of_str("resize rows=${rows} cols=${cols}"))
-    EXIT_OK
+    let cols: u64 = backmux.hold.parse_u64_default(args[1u64], 80u64)
+    let rows: u64 = backmux.hold.parse_u64_default(args[2u64], 24u64)
+    let _ = backmux.hold.broker_rpc(rec.control_port, std.bytes.of_str("resize rows=${rows} cols=${cols}"))
+    backmux.hold.EXIT_OK
 }
 
-/// Encrypted `BMV1` vault CLI: `backmux vault set <NAME> <VALUE> | list | rm <NAME>`.
 pub fn cmd_vault(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     if args.len() == 0u64 {
         std.sys.Stdio.eprintln("usage: backmux vault set <NAME> <VALUE> | list | rm <NAME>")
-        return EXIT_USAGE
+        return backmux.hold.EXIT_USAGE
     }
-    let store_dir: str = resolve_store_dir()
-    let _ = ensure_store_dirs(store_dir)
-    let vp: str = vault_path(store_dir)
+    let store_dir: str = backmux.hold.resolve_store_dir()
+    let _ = backmux.hold.ensure_store_dirs(store_dir)
+    let vp: str = backmux.hold.vault_path(store_dir)
     let sub: str = args[0u64]
 
     if sub == "list" {
         let entries: Vec<backmux.vault.SecretEntry> = try {
             backmux.vault.load_vault_file(vp)?
         } catch {
-            backmux.vault.VaultError.InvalidArg => { std.sys.Stdio.eprintln("backmux: invalid vault argument"); return EXIT_USAGE },
-            backmux.vault.VaultError.Io => { std.sys.Stdio.eprintln("backmux: vault I/O error"); return EXIT_IO },
-            backmux.vault.VaultError.DecryptionFailed => { std.sys.Stdio.eprintln("backmux: vault decryption failed"); return EXIT_IO },
-            backmux.vault.VaultError.Corrupt => { std.sys.Stdio.eprintln("backmux: corrupt vault file"); return EXIT_IO },
-            backmux.vault.VaultError.CryptoInternal => { std.sys.Stdio.eprintln("backmux: vault crypto error"); return EXIT_IO },
+            backmux.vault.VaultError.InvalidArg => { std.sys.Stdio.eprintln("backmux: invalid vault argument"); return backmux.hold.EXIT_USAGE },
+            backmux.vault.VaultError.Io => { std.sys.Stdio.eprintln("backmux: vault I/O error"); return backmux.hold.EXIT_IO },
+            backmux.vault.VaultError.DecryptionFailed => { std.sys.Stdio.eprintln("backmux: vault decryption failed"); return backmux.hold.EXIT_IO },
+            backmux.vault.VaultError.Corrupt => { std.sys.Stdio.eprintln("backmux: corrupt vault file"); return backmux.hold.EXIT_IO },
+            backmux.vault.VaultError.CryptoInternal => { std.sys.Stdio.eprintln("backmux: vault crypto error"); return backmux.hold.EXIT_IO },
         }
         let i: u64 = 0u64
         while i < entries.len() {
             let _ = write_stdout("${entries[i].name}\n")
             i += 1u64
         }
-        return EXIT_OK
+        return backmux.hold.EXIT_OK
     }
 
     if sub == "set" && args.len() >= 3u64 {
@@ -749,7 +790,7 @@ pub fn cmd_vault(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Ran
         }
         if !valid {
             std.sys.Stdio.eprintln("backmux: invalid secret name (must match [A-Za-z0-9._:-]+ and not resemble an API key)")
-            return EXIT_USAGE
+            return backmux.hold.EXIT_USAGE
         }
         let entries: Vec<backmux.vault.SecretEntry> = try {
             backmux.vault.load_vault_file(vp)?
@@ -785,9 +826,9 @@ pub fn cmd_vault(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Ran
         }
         if !saved {
             std.sys.Stdio.eprintln("backmux: failed to save vault")
-            return EXIT_IO
+            return backmux.hold.EXIT_IO
         }
-        return EXIT_OK
+        return backmux.hold.EXIT_OK
     }
 
     if (sub == "rm" || sub == "delete") && args.len() >= 2u64 {
@@ -795,11 +836,11 @@ pub fn cmd_vault(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Ran
         let entries: Vec<backmux.vault.SecretEntry> = try {
             backmux.vault.load_vault_file(vp)?
         } catch {
-            backmux.vault.VaultError.InvalidArg => return EXIT_IO,
-            backmux.vault.VaultError.Io => return EXIT_IO,
-            backmux.vault.VaultError.DecryptionFailed => return EXIT_IO,
-            backmux.vault.VaultError.Corrupt => return EXIT_IO,
-            backmux.vault.VaultError.CryptoInternal => return EXIT_IO,
+            backmux.vault.VaultError.InvalidArg => return backmux.hold.EXIT_IO,
+            backmux.vault.VaultError.Io => return backmux.hold.EXIT_IO,
+            backmux.vault.VaultError.DecryptionFailed => return backmux.hold.EXIT_IO,
+            backmux.vault.VaultError.Corrupt => return backmux.hold.EXIT_IO,
+            backmux.vault.VaultError.CryptoInternal => return backmux.hold.EXIT_IO,
         }
         let kept: Vec<backmux.vault.SecretEntry> = Vec.with_capacity<backmux.vault.SecretEntry>(entries.len())
         let i: u64 = 0u64
@@ -817,9 +858,9 @@ pub fn cmd_vault(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Ran
             backmux.vault.VaultError.Corrupt => false,
             backmux.vault.VaultError.CryptoInternal => false,
         }
-        return if saved { EXIT_OK } else { EXIT_IO }
+        return if saved { backmux.hold.EXIT_OK } else { backmux.hold.EXIT_IO }
     }
 
     std.sys.Stdio.eprintln("usage: backmux vault set <NAME> <VALUE> | list | rm <NAME>")
-    EXIT_USAGE
+    backmux.hold.EXIT_USAGE
 }

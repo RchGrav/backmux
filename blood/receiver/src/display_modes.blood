@@ -375,54 +375,42 @@ pub fn project_terminal(
             }
         },
         .BehavioralResize => {
-            let zones: backmux.pinot.ThreeZones = backmux.pinot.classify_zones(t, 0u64)
-            let top_lines: Vec<str> = Vec.new<str>()
-            let r_top: u64 = 0u64
-            while r_top < zones.top_header_rows {
-                top_lines.push(project_spatial_row(t.row_text(r_top), view_cols))
-                r_top += 1u64
-            }
-            let bot_lines: Vec<str> = Vec.new<str>()
-            let r_bot: u64 = zones.spatial_start
-            while r_bot < canon_rows {
-                bot_lines.push(project_spatial_row(t.row_text(r_bot), view_cols))
-                r_bot += 1u64
-            }
-            let mid_wrapped: Vec<str> = Vec.new<str>()
-            let r_mid: u64 = zones.logical_start
-            while r_mid < zones.logical_end {
-                let txt: str = t.row_text(r_mid)
-                let wrapped: Vec<str> = wrap_logical_line(txt, view_cols)
-                for wl in move wrapped { mid_wrapped.push(move wl) }
-                r_mid += 1u64
+            let wrapped_all: Vec<str> = Vec.new<str>()
+            let r_idx: u64 = 0u64
+            while r_idx < canon_rows {
+                let txt: str = t.row_text(r_idx)
+                let sc: Vec<u32> = str_scalars(txt)
+                let box_cnt: u64 = 0u64
+                let si: u64 = 0u64
+                while si < sc.len() {
+                    if sc[si] >= 0x2500u32 && sc[si] <= 0x257Fu32 { box_cnt += 1u64 }
+                    si += 1u64
+                }
+                if box_cnt >= 3u64 {
+                    wrapped_all.push(project_spatial_row(txt, view_cols))
+                } else {
+                    let wrapped: Vec<str> = wrap_logical_line(txt, view_cols)
+                    for wl in move wrapped { wrapped_all.push(move wl) }
+                }
+                r_idx += 1u64
             }
             let lines: Vec<str> = Vec.with_capacity<str>(view_rows)
-            for tl in move top_lines {
-                if lines.len() < view_rows { lines.push(move tl) }
-            }
-            let bot_cap: u64 = if bot_lines.len() < view_rows - lines.len() { bot_lines.len() } else { view_rows - lines.len() }
-            let mid_cap: u64 = view_rows - lines.len() - bot_cap
-            let mid_start: u64 = if mid_wrapped.len() > mid_cap { mid_wrapped.len() - mid_cap } else { 0u64 }
-            let mi: u64 = mid_start
-            while mi < mid_wrapped.len() && lines.len() < view_rows - bot_cap {
-                lines.push(mid_wrapped[mi].clone())
+            let start_i: u64 = if wrapped_all.len() > view_rows { wrapped_all.len() - view_rows } else { 0u64 }
+            let mi: u64 = start_i
+            while mi < wrapped_all.len() && lines.len() < view_rows {
+                lines.push(wrapped_all[mi].clone())
                 mi += 1u64
             }
-            if lines.len() < view_rows - bot_cap {
-                let pad_n: u64 = (view_rows - bot_cap) - lines.len()
+            if lines.len() < view_rows {
+                let pad_n: u64 = view_rows - lines.len()
                 lines.reserve(pad_n)
-                while lines.len() < view_rows - bot_cap { lines.push("") }
-            }
-            let bi: u64 = 0u64
-            while bi < bot_cap {
-                lines.push(bot_lines[bi].clone())
-                bi += 1u64
+                while lines.len() < view_rows { lines.push("") }
             }
             ProjectedView {
                 rows: view_rows,
                 cols: view_cols,
                 lines: move lines,
-                scrollbars: compute_scrollbars(mid_wrapped.len(), view_cols, view_rows, view_cols, mid_start, 0u64),
+                scrollbars: compute_scrollbars(wrapped_all.len(), view_cols, view_rows, view_cols, start_i, 0u64),
             }
         },
     }

@@ -368,9 +368,17 @@ priv fn apply_step_dir(mut p: FluittyPlayer, idx: u64, reverse: bool) fails { Fl
         .ThaltSwitch { delta } => {
             p.active_thalt = p.active_thalt ^ delta
         },
-        .Resize { old_rows, new_rows, .. } => {
+        .Resize { old_rows, old_cols, new_rows, new_cols } => {
             let from_r: u32 = if !reverse { old_rows } else { new_rows }
             let to_r: u32 = if !reverse { new_rows } else { old_rows }
+            let to_c: u32 = if !reverse { new_cols } else { old_cols }
+            if !reverse {
+                p.rows = to_r
+                p.cols = to_c
+                let tot: u64 = to_r.to_u64() * to_c.to_u64()
+                p.primary = Vec.filled<CanonicalCell>(tot, CanonicalCell.nul())
+                p.alt = Vec.filled<CanonicalCell>(tot, CanonicalCell.nul())
+            }
             if to_r > from_r {
                 let pull: u64 = (to_r - from_r).to_u64()
                 p.sb_scroll_top = if p.sb_scroll_top > pull { p.sb_scroll_top - pull } else { 0u64 }
